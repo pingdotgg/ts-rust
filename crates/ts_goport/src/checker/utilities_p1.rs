@@ -657,7 +657,7 @@ impl Checker {
     /// name is `__@<name>@<id>` (checker.go:23519), and the ids are in the
     /// order in which the checker asked for the symbols. So are the numbers of
     /// the two unique symbol types. When another file asked for one of them,
-    /// the order is a sign.
+    /// or an import can have asked, the order is a sign.
     fn compare_internal_names(&self, s1: SymbolId, s2: SymbolId) -> i32 {
         let (name1, name2) = (s1.name(), s2.name());
         let type1 = self.value_symbol_links_without_id(s1).name_type();
@@ -673,13 +673,15 @@ impl Checker {
         if r != 0 {
             return r;
         }
+        // The list of the members keeps the order of this file.
+        self.leaves_order.set(true);
+        let (symbol1, symbol2) = (type1.symbol(), type2.symbol());
+        self.symbol_order_decides([type1, type2]);
         if self.is_of_this_file(type1) && self.is_of_this_file(type2) {
-            // The list of the members keeps the order of this file.
-            self.leaves_order.set(true);
             return type1.number().cmp(&type2.number()) as i32;
         }
         self.first_decides();
-        self.compare_symbol_parts(type1.symbol(), type2.symbol())
+        self.compare_symbol_parts(symbol1, symbol2)
     }
 
     // Go: checker/utilities.go:393 compareNodes

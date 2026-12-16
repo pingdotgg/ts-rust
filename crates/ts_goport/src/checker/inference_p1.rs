@@ -1024,7 +1024,7 @@ impl Checker {
             }
         } else {
             if expanding_flags.intersects(ExpandingFlags::CUT) {
-                self.first_decides();
+                self.inference_order_decides(n);
             }
             n.inference_priority = InferencePriority::CIRCULARITY;
         }
@@ -1045,9 +1045,13 @@ impl Checker {
     /// one, Go would not infer here (`ExpandingFlags::is_unsure`).
     fn inference_changed(&mut self, n: &InferenceState, ctx: InferenceContextId) {
         if n.expanding_flags.is_unsure() {
-            self.first_decides();
+            self.inference_order_decides(n);
         }
         self.clear_cached_inferences(ctx);
+    }
+
+    fn inference_order_decides(&self, n: &InferenceState) {
+        self.order_decides(&[&n.source_stack.types, &n.target_stack.types]);
     }
 
     // PORT: perf. Go `isDeeplyNestedType(t, stack, maxDepth)` where `t` is
@@ -1467,9 +1471,6 @@ impl Checker {
             // encountered above (meaning we explored the types fully), create a union of the source
             // types from which no inferences have been made so far and infer from that union to the
             // naked type variable.
-            if type_variable_count == 1 && unsure && !inference_circularity {
-                self.first_decides();
-            }
             if type_variable_count == 1 && !inference_circularity {
                 let mut unmatched: SmallVec<[TypeId; 8]> = SmallVec::new();
                 for (i, &s) in sources.iter().enumerate() {
@@ -1478,6 +1479,9 @@ impl Checker {
                     }
                 }
                 if !unmatched.is_empty() {
+                    if unsure {
+                        self.inference_order_decides(n);
+                    }
                     let union = self.get_union_type(&unmatched);
                     self.infer_from_types(n, union, naked_type_variable);
                     return;

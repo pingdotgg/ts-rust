@@ -49,6 +49,8 @@ pub(super) struct Split {
     kept: Vec<usize>,
     /// The work of each program file.
     weights: Vec<u64>,
+    /// The checker of each program file in Go (`same_checker_in_go`).
+    pub(super) go_checkers: Vec<usize>,
     threads: Threads,
 }
 
@@ -61,7 +63,12 @@ impl Split {
     // files of a program come after their imports, so neighbours have much in
     // common: on 11 projects this order needs as many instructions as groups
     // by directory or by import, and t3-server 17% fewer.
-    pub(super) fn new(weights: Vec<u64>, imports: &[Vec<usize>], count: usize) -> Split {
+    pub(super) fn new(
+        weights: Vec<u64>,
+        imports: &[Vec<usize>],
+        go_checkers: Vec<usize>,
+        count: usize,
+    ) -> Split {
         let mut queues = vec![Vec::new(); count];
         let mut kept = vec![0; count];
         if let Some(seed) = crate::fast_mode::random_split() {
@@ -76,6 +83,7 @@ impl Split {
                 queues,
                 kept,
                 weights,
+                go_checkers,
                 threads: Threads::default(),
             };
         }
@@ -131,6 +139,7 @@ impl Split {
             queues,
             kept,
             weights,
+            go_checkers,
             threads: Threads::default(),
         }
     }
@@ -209,14 +218,15 @@ impl Checked {
 }
 
 /// What a checker does after the check of a file.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 enum Next {
     /// It checks other files.
     Go,
     /// It checks no other file.
     End,
-    /// A new checker checks the file again.
-    Again,
+    /// A new checker checks these files, which come before the file and decide
+    /// a result in it, and then the file again.
+    Again(Vec<usize>),
 }
 
 /// Files are positions in `Pass::files`.
@@ -361,23 +371,29 @@ impl Pass {
             let mut ends = false;
             while let Some((i, renews)) = self.next(me) {
                 let renews = renews || ends || crate::fast_mode::splits_alone();
-                let mut again = false;
+                // The imports that a new checker checks before the file.
+                let mut again = None;
                 loop {
-                    if again || renews && !checked.is_empty() {
+                    if again.is_some() || renews && !checked.is_empty() {
                         renew_checker(me, &checked);
                         self.lock().other_errors[me].clear();
                         checked.clear();
                     }
                     let is_new = checked.is_empty();
                     let next = with_checker_at(me, |checker| {
-                        checker.checks_again = again;
+                        checker.checks_again = again.is_some();
+                        for import in again.take().unwrap_or_default() {
+                            check(checker, self.files[import]);
+                        }
                         self.check_file(me, checker, i, check, is_new)
                     });
-                    if next != Next::Again {
-                        ends = next == Next::End;
-                        break;
+                    match next {
+                        Next::Again(imports) => again = Some(imports),
+                        Next::End | Next::Go => {
+                            ends = next == Next::End;
+                            break;
+                        }
                     }
-                    again = true;
                 }
                 checked.push(self.files[i]);
                 mine.push(self.files[i]);
@@ -417,9 +433,21 @@ impl Pass {
         let limit = checker.limit_decides;
         let first = checker.first_file_decides.get();
         if limit && !is_new || first && !checker.checks_again {
-            return Next::Again;
+            let deciding = checker.deciding_imports.take().into_iter();
+            let mut imports: Vec<usize> = deciding
+                .filter_map(|file| self.position[file.file_index()])
+                .filter(|&import| import < i)
+                .collect();
+            imports.sort_unstable();
+            imports.dedup();
+            return Next::Again(imports);
         }
-        let ends = limit || first || checker.cycle_decides || checker.leaves_order.get();
+        // The values of a second check have the order of this file.
+        let ends = limit
+            || first
+            || checker.checks_again
+            || checker.cycle_decides
+            || checker.leaves_order.get();
         let mut errors = Vec::new();
         for error in &checker.diagnostics.all()[seen..] {
             // A global diagnostic has no file.

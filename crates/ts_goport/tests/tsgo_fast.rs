@@ -15,6 +15,7 @@ const FAST_VARS: &[&str] = &[
     "GOPORT_FAST",
     "GOPORT_FAST_NEVER_ORDER",
     "GOPORT_FAST_SPLIT",
+    "GOPORT_SHARED_RULES",
 ];
 
 /// Writes `files` to a new scratch dir and returns it.
@@ -326,6 +327,133 @@ a.ts(4,14): error TS7022: 'x' implicitly has type 'any' because it does not have
     ),
 ];
 
+/// Programs for which Go reads the order of two types, a limit or a value
+/// that is not computed yet (`checker/shared_rules.rs`). A `_user` file fills
+/// caches that its import reads.
+const ORDER_TS: &[(&str, &str)] = &[
+    (
+        "infer.ts",
+        "export type Box<T> = { data: T };
+export type User = { id: number; name: string };
+export type Page = { rows: Box<User[]>; next: string | null };
+export declare function rowsOf<R>(r: { body: Box<{ rows: Box<R[]> }> }): R[];
+export declare const response: { body: Box<Page>; status: number };
+export const rows = rowsOf(response);
+export const names: string[] = rowsOf(response).map((user) => user.name);
+export const none: null = rows;
+",
+    ),
+    (
+        "infer_user.ts",
+        "import { rows } from \"./infer\";
+export const first: null = rows;
+",
+    ),
+    (
+        "relation.ts",
+        "export type Signal<T> = { readonly value: T; peek(): T };
+export type Zip = { zip: number };
+export type Customer = { zip: Signal<Zip> };
+export type Order = { customer: Signal<Customer> };
+export type Store = { orders: Signal<Order> };
+export type Zip2 = { zip: string };
+export type Customer2 = { zip: Signal<Zip2> };
+export type Order2 = { customer: Signal<Customer2> };
+export type Store2 = { orders: Signal<Order2> };
+export declare const store: Store;
+export const dto: Store2 = store;
+",
+    ),
+    (
+        "relation_user.ts",
+        "import type { Store, Store2 } from \"./relation\";
+declare const s: Store;
+export const x: Store2 = s;
+",
+    ),
+    (
+        "levels.ts",
+        "export interface H<T, D extends any[] = []> {
+  h: T extends string ? { a: H<T, [...D, 1]>[\"h\"] } : never;
+}
+type P<A> = { p6: H<A, [1, 1, 1, 1, 1, 1]>[\"h\"]; p2: H<A, [1, 1]>[\"h\"] };
+export function levels<A>(p: P<A>, s: H<A>[\"h\"]) {
+  const x: { a: { a: { a: null } } } = p.p6;
+  const y: { a: null } = p.p2;
+  const z: { a: { a: { a: { a: { a: { a: { a: { a: { a: { a: 1 } } } } } } } } } } = s;
+}
+",
+    ),
+    (
+        "levels_user.ts",
+        "import { levels } from \"./levels\";
+export const f: typeof levels = (p: any, s: { a: { a: { a: { a: { a: { a: 1 } } } } } }) => {};
+",
+    ),
+    (
+        "pattern.ts",
+        "export function pattern({ a: { x = 0, y = 0 } } = { a: {} }) { return x; }
+",
+    ),
+    (
+        "pattern_user.ts",
+        "import { pattern } from \"./pattern\";
+export const q: Parameters<typeof pattern> = [{ a: { x: 1 } }];
+",
+    ),
+    (
+        "as_clause.ts",
+        "export type M<T> = { [K in keyof T as Exclude<K, \"length\">]: T[K] };
+export function asClause<T extends any[]>(x: M<T>, y: M<T>) {
+  x = y;
+  x = [1, \"s\"];
+}
+",
+    ),
+    (
+        "as_clause_user.ts",
+        "import type { M } from \"./as_clause\";
+export const m: M<[1]> = null! as M<[string]>;
+",
+    ),
+    (
+        "chain.ts",
+        "export interface Link { next: Link; value: string }
+type Deep<T extends Link> = T[\"next\"][\"next\"][\"next\"][\"next\"][\"next\"][\"next\"][\"next\"][\"next\"][\"next\"][\"next\"][\"next\"][\"next\"];
+export function chain<T extends Link>(deep: Deep<T>, step: T[\"next\"][\"next\"][\"next\"]) {
+  step.value;
+  deep.value;
+}
+",
+    ),
+    (
+        "chain_user.ts",
+        "import { chain } from \"./chain\";
+export const c: typeof chain = (deep, step) => { deep.value; step.value; };
+",
+    ),
+    (
+        "restrictive.ts",
+        "type W<U> = U extends string | number ? 1 : 2;
+export function restrictive<T>(y: Exclude<keyof T, symbol>) {
+  const x: W<Exclude<keyof T, symbol>> = 1;
+  const z: string | number = y;
+}
+",
+    ),
+    (
+        "symbols.ts",
+        "type Early = { [N2.k]: 1; [N1.k]: 2 };
+export declare const early: Early;
+export declare namespace N0 { export const k: unique symbol; }
+export declare namespace N1 { export const k: unique symbol; }
+export declare namespace N2 { export const k: unique symbol; }
+export declare const m: { [K in typeof N0.k | typeof N1.k | typeof N2.k]: K };
+export const bad: string = { ...m };
+",
+    ),
+];
+
 /// Each mode gives the output of Go on `LOOKUPS`.
 #[test]
 fn lookups_give_the_output_of_go_in_each_mode() {
@@ -574,4 +702,28 @@ fn inferred_types_are_those_of_go() {
         }
         fs::remove_dir_all(&dir).unwrap();
     }
+}
+
+/// `--fast` gives the output of the default mode, also when a checker gets a
+/// file before its import.
+#[test]
+fn the_order_of_the_files_changes_no_answer() {
+    let mut files: Vec<(String, String)> = ORDER_TS
+        .iter()
+        .map(|&(name, text)| (name.into(), text.into()))
+        .collect();
+    files.push((
+        "tsconfig.json".into(),
+        r#"{ "compilerOptions": { "noEmit": true, "strict": true, "skipLibCheck": true, "types": [], "module": "preserve", "target": "es2020" }, "include": ["*.ts"] }"#.into(),
+    ));
+    let dir = scratch("order", &files);
+    let expected = stdout(&tsgo(&dir, &[], &[]));
+    assert_eq!(expected.matches(": error TS").count(), 13, "{expected}");
+    for seed in 1..=8 {
+        let split = format!("random:{seed}");
+        let vars = [("GOPORT_FAST_SPLIT", split.as_str())];
+        let output = tsgo(&dir, &["--fast", "--checkers", "2"], &vars);
+        assert_eq!(stdout(&output), expected, "{split}");
+    }
+    fs::remove_dir_all(&dir).unwrap();
 }

@@ -9,12 +9,14 @@
 //! yet, whether a limit is reached, where a cycle starts.
 //!
 //! A rule gives no other answer than Go. It gives the answer of a check of
-//! only this file:
+//! only this file, or of this file after its imports:
 //! - What the check of this file made or asked for is as in that check
-//!   (`Checker::is_of_this_file`).
+//!   (`Checker::is_of_this_file`), when no import can have made it before. In
+//!   Go a checker checks an import before its importer, when it has both
+//!   (`Checker::import_with`).
 //! - Where something of another file decides, that is a sign
-//!   (`Checker::first_decides`, `Checker::reach_limit`), and a new checker
-//!   checks the file again.
+//!   (`Checker::first_decides`, `Checker::reach_limit`). A new checker checks
+//!   the imports that decide, and then the file again.
 //! - A result that needed the order of this file is only for this file
 //!   (`RelationComparisonResult::READS_ORDER`, `Checker::start_file`,
 //!   `Checker::leaves_order`). So is a cycle that started in it
@@ -69,8 +71,8 @@ rules! {
     /// sign.
     known,
     /// `isDeeplyNestedType` reads the order of two types only when the check
-    /// of the current file made both. Where another order decides a result,
-    /// that is a sign (`Checker::nesting`).
+    /// of the current file made both, and no import can have made them. Where
+    /// another order decides a result, that is a sign (`Checker::nesting`).
     nesting,
     /// `CompareTypes` ends with the parts that the constructors of the types
     /// got, not with their ids (`Checker::compare_type_structure`).
@@ -340,6 +342,12 @@ impl Checker {
     /// other files, and no answer that depends on what they asked for.
     pub fn start_file(&mut self, file: Node) {
         self.file_in_check = file;
+        self.deciding_imports.borrow_mut().clear();
+        if self.checks_again {
+            // As Go: all files of this checker come in the order of Go.
+            self.has_checked_file = true;
+            return;
+        }
         if (self.shared_rules.nesting || self.shared_rules.known || self.shared_rules.depth)
             && self.has_checked_file
         {
@@ -426,8 +434,11 @@ impl Checker {
     #[cold]
     #[inline(never)]
     pub fn first_decides(&self) {
-        let decides = self.first_file_decides.get() || self.shared_rules.creators;
-        self.first_file_decides.set(decides);
+        if self.shared_rules.creators && !self.first_file_decides.replace(true) {
+            // The value of a declaration has the order of its own file.
+            let mut imports = self.deciding_imports.borrow_mut();
+            imports.extend(self.files_in_evaluation());
+        }
         // As in `reach_limit`.
         lazy::touch();
     }
@@ -494,7 +505,9 @@ impl Checker {
         let t = stack[stack.len() - 1];
         let nesting = match is_nested {
             true if !self.shared_rules.nesting => Nesting::Yes,
-            true if self.evaluates_other_file() => self.nesting_for_other_file(t, stack, max_depth),
+            true if self.files_in_evaluation().next().is_some() => {
+                self.nesting_for_other_file(t, stack, max_depth)
+            }
             true => self.nesting(t, stack, max_depth),
             false => Nesting::No,
         };
@@ -520,17 +533,21 @@ impl Checker {
         nested
     }
 
-    /// Is the check in the evaluation of a declaration of another file, such
-    /// as the initializer of a variable without a type?
-    fn evaluates_other_file(&self) -> bool {
-        self.type_resolutions.iter().any(|resolution| {
+    /// The other files with a declaration that is in evaluation, such as the
+    /// initializer of a variable without a type.
+    fn files_in_evaluation(&self) -> impl Iterator<Item = Node> {
+        self.type_resolutions.iter().filter_map(|resolution| {
             let declaration = match resolution.target {
                 TypeSystemEntity::Node(node) => node,
                 TypeSystemEntity::Symbol(symbol) => symbol.value_declaration(),
                 TypeSystemEntity::Signature(signature) => signature.declaration(),
-                TypeSystemEntity::Type(_) => Node::NIL,
+                TypeSystemEntity::Type(_) => return None,
             };
-            declaration.is_some() && get_source_file_of_node(declaration) != self.file_in_check
+            if declaration.is_nil() {
+                return None;
+            }
+            let file = get_source_file_of_node(declaration);
+            (file != self.file_in_check).then_some(file)
         })
     }
 
@@ -606,10 +623,12 @@ impl Checker {
             }
         }
         if highest < max_depth {
-            Nesting::No
-        } else if lowest >= max_depth {
-            Nesting::Yes
-        } else if highest < max_depth + MORE {
+            return Nesting::No;
+        }
+        if lowest >= max_depth {
+            return Nesting::Yes;
+        }
+        if highest < max_depth + MORE {
             Nesting::Unsure
         } else if same
             .windows(2)
@@ -625,12 +644,99 @@ impl Checker {
         }
     }
 
+    /// The import that can have made `t` first, or nil. When one checker of Go
+    /// has both files, it checks the import before the importer, so `t` has
+    /// the order of the import.
+    fn import_with(&self, t: TypeId) -> Node {
+        let import = self.last_import_of(t);
+        if import.is_some() && same_checker_in_go(import, self.file_in_check) {
+            import
+        } else {
+            Node::NIL
+        }
+    }
+
+    /// The last import with a declaration of a name in `t`, or nil. Only a file
+    /// that comes after the declarations of all names in `t` can make `t`. So
+    /// there is none when this file has one of them.
+    fn last_import_of(&self, t: TypeId) -> Node {
+        if self.checks_again || t.number() <= self.start_type_count {
+            return Node::NIL;
+        }
+        let mut last = Node::NIL;
+        self.last_file_of(t, &mut last, &mut 200);
+        let is_before = last.is_some()
+            && self.file_in_check.is_some()
+            && self.compare_nodes(last, self.file_in_check) < 0;
+        if is_before { last } else { Node::NIL }
+    }
+
+    /// Sets `last` to the last checked file with a declaration of a name in `t`.
+    fn last_file_of(&self, t: TypeId, last: &mut Node, budget: &mut u32) {
+        if *budget == 0 {
+            return;
+        }
+        *budget -= 1;
+        let symbol = t.symbol();
+        if symbol.is_some()
+            && let Some(&declaration) = symbol.declarations().first()
+        {
+            let file = get_source_file_of_node(declaration);
+            if file != *last
+                && (last.is_nil() || self.compare_nodes(*last, file) < 0)
+                && !skip_type_checking(file, false)
+            {
+                *last = file;
+            }
+        }
+        self.for_each_part(t, &mut |part| self.last_file_of(part, last, budget));
+    }
+
+    /// `first_decides` when an import can have given `t` another value or
+    /// another place.
+    pub fn import_decides(&self, t: TypeId) {
+        if self.import_with(t).is_some() {
+            self.order_decides(&[&[t]]);
+        }
+    }
+
+    /// `first_decides` when an import can have asked for one of these unique
+    /// symbols. Go counts the symbols of all checkers together
+    /// (`GetSymbolId`), so another checker can have the import.
+    pub fn symbol_order_decides(&self, types: [TypeId; 2]) {
+        let imports = types.map(|t| self.last_import_of(t));
+        let mut imports = imports.into_iter().filter(|import| import.is_some());
+        if !self.first_file_decides.get() {
+            self.deciding_imports.borrow_mut().extend(imports.clone());
+        }
+        if imports.next().is_some() {
+            self.first_decides();
+        }
+    }
+
+    /// `first_decides` where the order of the types in these stacks decides.
+    /// The imports that can have made them are checked before the second check
+    /// of this file.
+    pub fn order_decides(&self, stacks: &[&[TypeId]]) {
+        if !self.first_file_decides.get() {
+            let types = stacks.iter().copied().flatten();
+            let imports = types.map(|&t| self.import_with(t));
+            self.deciding_imports
+                .borrow_mut()
+                .extend(imports.filter(|import| import.is_some()));
+        }
+        self.first_decides();
+    }
+
     /// Is `t` newer than `last` or the same (relater.go:783), also when other
     /// files were checked before? `None` when that depends on those files.
     fn is_newer(&self, t: TypeId, last: TypeId) -> Option<bool> {
         let (number, last_number) = (t.number(), last.number());
-        let oldest = if number < last_number { t } else { last };
-        if t == last || !self.is_of_other_file(oldest) {
+        let (oldest, newest) = match number < last_number {
+            true => (t, last),
+            false => (last, t),
+        };
+        if t == last || !self.is_of_other_file(oldest) && self.import_with(newest).is_nil() {
             Some(number >= last_number)
         } else if self.is_made_from(t, last, &mut 200) || is_declared_conditional(last) {
             Some(true)

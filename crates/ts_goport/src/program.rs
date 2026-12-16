@@ -567,6 +567,9 @@ pub(crate) struct VersionTables {
     /// the checker pool is made. Only the check pass of fast mode
     /// (`fast_check`) and `restart_checkers` change an entry; Go never does.
     file_associations: OnceLock<Vec<AtomicUsize>>,
+    /// Fast mode: the checker that each file has in Go, by file index
+    /// (`same_checker_in_go`).
+    go_checkers: OnceLock<Vec<usize>>,
     /// Go `Program.declarationDiagnosticCache`.
     declaration_diagnostic_cache: Mutex<FxHashMap<Node, Vec<Diagnostic>>>,
     /// Fast mode: see `with_shared_variances`. Not in Go.
@@ -607,6 +610,7 @@ impl VersionTables {
             source_files,
             _kept_files: Vec::new(),
             file_associations: OnceLock::new(),
+            go_checkers: OnceLock::new(),
             declaration_diagnostic_cache: Mutex::new(FxHashMap::default()),
             shared_variances: Mutex::default(),
             host_fs_cache: Default::default(),
@@ -2661,6 +2665,14 @@ fn has_files_to_share(np: &crate::frontend::compiler::NewProgram) -> bool {
     !np.single_threaded() && np.options().checkers != Some(1) && program_size(np).source_files > 1
 }
 
+/// PORT: not in Go. The count of `checker_count_of` without fast mode.
+fn go_checker_count(np: &crate::frontend::compiler::NewProgram) -> usize {
+    let checkers = np.options().checkers.or(Some(4));
+    checker_count_of(np.single_threaded(), checkers, np.files.len(), || {
+        unreachable!("the count is given")
+    })
+}
+
 // Go: compiler/checkerpool.go:309 newCheckerPoolWithTracing (the count)
 fn checker_count_of(
     single_threaded: bool,
@@ -2708,6 +2720,15 @@ fn create_checkers() -> CheckerPool {
     let associations = match go_frontend_program() {
         Some(np) => {
             let (associations, split) = ls_program::take_checker_split(&np, count);
+            if let Some(split) = &split {
+                tables.go_checkers.get_or_init(|| {
+                    let mut checkers = vec![0; tables.file_id_limit()];
+                    for (file, &checker) in tables.source_files.iter().zip(&split.go_checkers) {
+                        checkers[file.file_index()] = checker;
+                    }
+                    checkers
+                });
+            }
             pool.split = split;
             associations
         }
@@ -2722,6 +2743,15 @@ fn create_checkers() -> CheckerPool {
         file_associations[file.file_index()].store(checker, Ordering::Relaxed);
     }
     pool
+}
+
+/// PORT: not in Go. Does one checker check both files in Go? Then it checks the
+/// first one in program order first. True outside of fast mode.
+pub fn same_checker_in_go(a: Node, b: Node) -> bool {
+    with_tables(|tables| {
+        let checkers = tables.go_checkers.get();
+        checkers.is_none_or(|checkers| checkers[a.file_index()] == checkers[b.file_index()])
+    })
 }
 
 /// PORT: not in Go. Ends the checkers of the current program and makes new
