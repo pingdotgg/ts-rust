@@ -52,8 +52,13 @@ mod pauses {
     pub static LEVEL: AtomicU32 = AtomicU32::new(0);
     static THREADS: AtomicU64 = AtomicU64::new(0);
 
+    /// So many pauses has a thread at most. So a high level does not take
+    /// minutes in a program that computes much.
+    const MOST: u32 = 5_000;
+
     thread_local! {
         static RANDOM: Cell<u64> = const { Cell::new(0) };
+        static PAUSES: Cell<u32> = const { Cell::new(0) };
     }
 
     /// splitmix64
@@ -82,9 +87,10 @@ mod pauses {
                 Place::Commit | Place::Taken | Place::Values | Place::Job => 16 >> level.min(3),
             };
             let number = next(random);
-            if !number.is_multiple_of(chance) {
+            if !number.is_multiple_of(chance) || PAUSES.get() == MOST {
                 return;
             }
+            PAUSES.set(PAUSES.get() + 1);
             // Mostly short. A long one lets others end whole computations.
             match (number >> 32) % 16 {
                 0 => std::thread::sleep(Duration::from_micros(200 << (level / 3))),
