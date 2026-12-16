@@ -1038,7 +1038,7 @@ impl Checker {
         } else {
             self.error_type
         };
-        let resolved_symbol = self.get_resolved_symbol_or_nil(node);
+        let resolved_symbol = self.linked_property(node);
         let flow_type = self.get_flow_type_of_access_expression(
             node,
             resolved_symbol,
