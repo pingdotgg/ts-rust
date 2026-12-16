@@ -461,6 +461,7 @@ impl Checker {
         self.first_file_decides.set(false);
         self.has_open_order.set(false);
         self.cycle_decides = false;
+        self.meets_cycle.set(false);
         self.job.hides_errors = false;
         self.unsettled = None;
     }
@@ -559,6 +560,7 @@ impl Checker {
     #[inline(never)]
     pub fn cycle_decides(&mut self) {
         self.cycle_decides = true;
+        self.meets_cycle.set(true);
         self.never_final();
     }
 
@@ -872,6 +874,10 @@ impl Checker {
     /// So when another job has made the failure, there are two answers:
     /// this job knows it, or it compares the types here. The second run of
     /// `settle_doubt` takes the other answer.
+    ///
+    /// Go also takes types that are nested too deep as related, but it does not
+    /// look at the types below a failure that it knows. Then the second run
+    /// knows no failure at all: this job can have made some from that one.
     #[cold]
     #[inline(never)]
     pub fn known_failure(
@@ -880,15 +886,22 @@ impl Checker {
         key: RelationKey,
         result: RelationComparisonResult,
     ) -> RelationComparisonResult {
-        if r.error_node.is_nil() || !self.relation_of(r.kind).borrow().is_failure_of_other(key) {
+        let is_of_other = || self.relation_of(r.kind).borrow().is_failure_of_other(key);
+        if r.error_node.is_nil() || !(r.knows_deep_failure || is_of_other()) {
             return result;
         }
-        r.knows_failure = true;
         match &r.doubt {
-            Some(doubt) if doubt.is_second => doubt.results.get(&key).copied(),
-            _ => return result,
+            Some(doubt) if doubt.is_second => {
+                r.questions += 1;
+                doubt.results.get(&key).copied().unwrap_or_default()
+            }
+            _ => {
+                let above = r.source_stack.len().min(r.target_stack.len());
+                r.knows_deep_failure |= above > 0 && above + result.failure_depth() >= 3;
+                r.knows_failure = true;
+                result
+            }
         }
-        .unwrap_or_default()
     }
 
     /// An error at Go's `c.currentNode`: what is checked now, not what is

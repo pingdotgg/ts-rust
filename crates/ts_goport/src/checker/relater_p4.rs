@@ -760,6 +760,9 @@ impl Checker {
                 self.end(frame);
                 return Ternary::MAYBE;
             }
+            if let Some(low) = rb.low_of_target.take() {
+                self.depends_on(low);
+            }
             let maybe_start = rb.maybe_keys.len() as i32;
             rb.push_maybe_key(id, self.now());
             let save_expanding_flags = rb.expanding_flags;
@@ -863,7 +866,8 @@ impl Checker {
             }
             rb.expanding_flags = save_expanding_flags;
             // Go does not look into types that are nested too deep: the result
-            // is `Maybe` with no flags. Else it can be another one.
+            // is `Maybe` with no flags. Else it can be another one. It is also
+            // open for all types below them, which Go does not compare then.
             // PERF: without a store a doubt can cost a second check of the
             // program, so there only `False` is one (vscode: 2.8 to 1.0 s).
             if expanding_flags.0 > ExpandingFlags::BOTH.0
@@ -872,7 +876,6 @@ impl Checker {
                         && (expanding_flags.contains(ExpandingFlags::BOTH)
                             || propagating_variance_flags != RelationComparisonResult::NONE))
                 && expanding_flags.has_question()
-                && !save_expanding_flags.has_question()
             {
                 self.open_question(rb, expanding_flags);
             }

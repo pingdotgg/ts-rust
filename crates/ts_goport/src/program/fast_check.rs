@@ -28,8 +28,10 @@
 //! statement to the first (`check_backwards`). When it finds other errors, or
 //! one of a cycle in a file that has not found it itself, the order decides.
 //! Then all files with a cycle are checked again (`Pass::check_again`): each
-//! checker of Go is one line of these files, in the order of the program.
-//! Another file does not enter a cycle, so it changes nothing there.
+//! checker of Go is one line of these files, in the order of the program. Also
+//! the files with a cycle that is the same in each order
+//! (`Checker::meets_cycle`): a later file of the line finds it closed. Another
+//! file does not enter a cycle, so it changes nothing there.
 //!
 //! # No result
 //!
@@ -546,6 +548,7 @@ impl Pass {
             .filter_map(|error| Some((i, self.place_of(error)?, error.code, error.pos)));
         let cycle_errors: Vec<_> = cycle_errors.collect();
         // The errors do not tell each cycle.
+        let meets_cycle = checker.meets_cycle.take();
         let has_cycle = std::mem::take(&mut checker.cycle_decides)
             || cycle_errors.iter().any(|&(_, place, ..)| place == i);
         // Go keeps what a value inside of a cycle had when the cycle closed. No
@@ -602,7 +605,7 @@ impl Pass {
         });
         let mut state = self.lock();
         state.has_errors |= !checked.diagnostics.is_empty();
-        if has_cycle {
+        if has_cycle || meets_cycle {
             state.cycles.push(i);
         }
         state.order_shows |= order_shows;
@@ -736,12 +739,20 @@ impl Pass {
         goes_before(self.files[a], self.files[b])
     }
 
-    /// True when the errors of the cycles depend on the order of the files.
-    fn order_shows(&self, state: &State) -> bool {
-        let is_missing = |&&(_, file, code, pos): &&(usize, usize, i32, i32)| {
-            !state.cycle_errors.contains(&(file, file, code, pos))
-        };
-        state.order_shows || state.cycle_errors.iter().any(|error| is_missing(&error))
+    /// The files whose errors depend on the order of the files, because of a
+    /// cycle: all that have one, and the ones that do not see an error of it.
+    fn files_with_cycles(state: &mut State) -> Vec<usize> {
+        let errors = &state.cycle_errors;
+        let missing = errors.iter().filter_map(|&(_, file, code, pos)| {
+            (!errors.contains(&(file, file, code, pos))).then_some(file)
+        });
+        let missing: Vec<usize> = missing.collect();
+        if !state.order_shows && missing.is_empty() {
+            return missing;
+        }
+        let mut files = std::mem::take(&mut state.cycles);
+        files.extend(missing);
+        files
     }
 
     /// The result of each file of `files` from the checkers of Go. Each of them
@@ -857,11 +868,7 @@ impl Pass {
             })
         }));
         let limits = std::mem::take(&mut state.limits);
-        let mut again = if self.order_shows(&state) {
-            std::mem::take(&mut state.cycles)
-        } else {
-            Vec::new()
-        };
+        let mut again = Self::files_with_cycles(&mut state);
         // In Go the check of the file can lose the error, too.
         let hidden = |e: &&LaterError| {
             let result = &results[e.file];
