@@ -20,7 +20,6 @@ pub mod cost;
 mod exit;
 pub mod fact;
 pub mod frames;
-pub mod frees;
 pub mod heap;
 pub mod ids;
 pub mod index;

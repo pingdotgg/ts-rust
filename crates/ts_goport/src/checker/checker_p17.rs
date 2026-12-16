@@ -1334,7 +1334,7 @@ impl Checker {
 
     // Go: checker/checker.go:15944 GetAmbientModules
     // PORT: Go `sync.Once` becomes the `ambient_modules_once` flag.
-    pub fn get_ambient_modules(&mut self) -> Frees<Vec<SymbolId>> {
+    pub fn get_ambient_modules(&mut self) -> Vec<SymbolId> {
         if !self.ambient_modules_once {
             self.ambient_modules_once = true;
             let mut seen: FxHashSet<SymbolId> = FxHashSet::default();
@@ -1351,7 +1351,7 @@ impl Checker {
                 }
             }
         }
-        frees(self.ambient_modules.clone())
+        self.ambient_modules.clone()
     }
 
     // Go: checker/checker.go:15964 resolveExternalModuleSymbol

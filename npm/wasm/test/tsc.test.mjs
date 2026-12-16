@@ -332,30 +332,74 @@ test("keeps the BOM of an emitted file in memory (--emitBOM)", async () => {
     assert.equal(result.files.get("/b/out/a.d.ts"), "\uFEFFexport declare const n = 1;\n");
 });
 
+/** `runTsc`. Before the run, `start` gets the memory of the module. */
+function runTscWith(start, module, options) {
+    const { Instance } = WebAssembly;
+    WebAssembly.Instance = function(...args) {
+        const instance = new Instance(...args);
+        start(instance.exports.memory);
+        return instance;
+    };
+    try {
+        return runTsc(module, options);
+    } finally {
+        WebAssembly.Instance = Instance;
+    }
+}
+
 // A program that needs more than 2 GiB failed at its first write: JS sees the
 // address of its text as a negative number.
 test("writes files from addresses above 2 GiB", async () => {
     const module = await loadModule();
-    const { Instance } = WebAssembly;
     const run = pages => {
         const fs = memoryFileSystem({ ...project });
-        WebAssembly.Instance = function(...args) {
-            const instance = new Instance(...args);
-            // The compiler gets its memory after these pages. They cost nothing.
-            instance.exports.memory.grow(pages);
-            return instance;
-        };
-        try {
-            const result = runTsc(module, { args: ["-p", "/p", "--incremental"], fs, diagnosticsJson: true });
-            return { ...result, files: fs.files };
-        } finally {
-            WebAssembly.Instance = Instance;
-        }
+        // The compiler gets its memory after these pages. They cost nothing.
+        const result = runTscWith(memory => memory.grow(pages), module, {
+            args: ["-p", "/p", "--incremental"],
+            fs,
+            diagnosticsJson: true,
+        });
+        return { ...result, files: fs.files };
     };
     const result = run(2 ** 15);
     assert.deepEqual(result.diagnostics.map(d => d.code), [2322, 2345]);
     assert.ok(result.files.has("/p/out/a.js"));
     assert.deepEqual(result, run(0));
+});
+
+// When the lists, `Rc`s and `Arc`s that a loop makes do not go back, a small
+// program can use all 4 GB. Each program here has such a loop and takes 49 to
+// 55 MB. The first took 494 MB when a `Vec` had no drop code in the module, the
+// second 190 MB without the one of `IntoIter`, and the third 142 MB without the
+// one of `Rc` and 94 MB without the one of `Arc`.
+test("gives memory back during a run", async () => {
+    const module = await loadModule();
+    const lines = (n, line) => Array.from({ length: n }, (_, i) => line(i)).join("\n");
+    const config = (options, references) =>
+        JSON.stringify({ compilerOptions: { strict: true, lib: ["es5"], types: [], ...options }, references });
+    const run = (name, args, exitCode, files) => {
+        let memory;
+        const result = runTscWith(m => (memory = m), module, { args, fs: memoryFileSystem(files) });
+        const mb = memory.buffer.byteLength / 2 ** 20;
+        assert.ok(mb < 72, `${name}: ${mb} MB`);
+        assert.equal(result.exitCode, exitCode, name);
+    };
+    const cases = lines(200, i => `    if (k === "k${i}") return ${i};`);
+    run("narrowing", ["-p", "/m"], 0, {
+        "/m/tsconfig.json": config({ noEmit: true }),
+        "/m/a.ts": `type K = "k"${lines(200, i => ` | "k${i}"`)};\n`
+            + lines(40, f => `export function f${f}(k: K): number {\n${cases}\n    return 0;\n}`),
+    });
+    run("names", ["-p", "/m"], 2, {
+        "/m/tsconfig.json": config({ noEmit: true }),
+        "/m/a.ts": lines(3000, i => `export const variable${i}Name = ${i};`)
+            + lines(1500, i => `\nexport const y${i} = variabl${i}Name;`),
+    });
+    const projects = Array.from({ length: 500 }, (_, i) => [
+        [`/m/p${i}/tsconfig.json`, config({ composite: true, outDir: "out" }, i ? [{ path: `../p${i - 1}` }] : [])],
+        [`/m/p${i}/a.ts`, `export const a = ${i};\n`],
+    ]);
+    run("projects", ["-b", "/m/p499"], 0, Object.fromEntries(projects.flat()));
 });
 
 test("reports a trap of the module as a panic", async () => {
