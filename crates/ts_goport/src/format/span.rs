@@ -429,7 +429,7 @@ impl<'t> FormatSpanWorker<'t> {
         is_list_item: bool,
         is_first_list_item: bool,
     ) -> i32 {
-        debug_assert!(!node_is_synthesized(child));
+        crate::go_assert!(!node_is_synthesized(child));
 
         if node_is_missing(child) || child.flags().intersects(NodeFlags::REPARSED) {
             return inherited_indentation;
@@ -516,7 +516,7 @@ impl<'t> FormatSpanWorker<'t> {
             let token_info = self.formatting_scanner().read_token_info(child);
             // JSX text shouldn't affect indenting
             if child.kind() != SyntaxKind::JsxText {
-                debug_assert!(
+                crate::go_assert!(
                     token_info.token.loc.end() == child.loc().end(),
                     "Token end is child end"
                 );
@@ -584,9 +584,9 @@ impl<'t> FormatSpanWorker<'t> {
         parent_start_line: i32,
         parent_dynamic_indentation: Option<&Rc<DynamicIndenter>>,
     ) {
-        debug_assert!(nodes.is_some());
-        debug_assert!(!position_is_synthesized(nodes.pos()));
-        debug_assert!(!position_is_synthesized(nodes.end()));
+        crate::go_assert!(nodes.is_some());
+        crate::go_assert!(!position_is_synthesized(nodes.pos()));
+        crate::go_assert!(!position_is_synthesized(nodes.end()));
 
         let list_start_token = get_open_token_for_list(parent, nodes);
 
@@ -1028,7 +1028,7 @@ impl<'t> FormatSpanWorker<'t> {
                             }
                         }
                         _ => {
-                            debug_assert!(line_action == LineAction::NONE);
+                            crate::go_assert!(line_action == LineAction::NONE);
                         }
                     }
                 }
@@ -1299,7 +1299,7 @@ impl<'t> FormatSpanWorker<'t> {
                         &source_file_text(self.source_file),
                         (whitespace_start - 1) as usize,
                     );
-                    debug_assert!(!is_white_space_single_line(rune_to_char(r)));
+                    crate::go_assert!(!is_white_space_single_line(rune_to_char(r)));
                 }
                 self.record_delete(whitespace_start, line_end_position + 1 - whitespace_start);
             }

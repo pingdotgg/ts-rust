@@ -151,8 +151,6 @@ pub struct TokenCacheKey {
 // Go: ast/ast.go:2831 (*SourceFile).GetOrCreateToken
 /// Gets a token from the file's token cache, or creates it if it does not already exist.
 /// This function should NOT be used for creating synthetic tokens that are not in the file in the first place.
-// PORT: Go `%v` of `Kind` prints the Go kind name ("KindIdentifier"); this
-// prints the Rust `Debug` name ("Identifier"). Panic text only.
 pub fn source_file_get_or_create_token(
     file: Node,
     kind: SyntaxKind,
@@ -167,13 +165,13 @@ pub fn source_file_get_or_create_token(
         let key = TokenCacheKey { parent, loc };
         if let Some(&token) = caches.tokens.get(&key) {
             if token.kind() != kind {
-                panic!("Token cache mismatch: {:?} != {:?}", token.kind(), kind);
+                panic!("Token cache mismatch: Kind{:?} != Kind{:?}", token.kind(), kind);
             }
             return token;
         }
         if parent.flags().intersects(NodeFlags::REPARSED) {
             panic!(
-                "Cannot create token from reparsed node of kind {:?}",
+                "Cannot create token from reparsed node of kind Kind{:?}",
                 parent.kind()
             );
         }
