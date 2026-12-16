@@ -1308,6 +1308,7 @@ impl Checker {
             rb.error_node = error_node;
             rb.relation_count = (16_000_000 - relation_size) / 8;
             rb.flags_before = self.reliability_flags;
+            rb.work_before = self.job_order.work;
         }
         let result = self.is_related_to_ex(
             &r,

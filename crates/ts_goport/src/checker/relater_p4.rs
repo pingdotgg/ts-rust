@@ -734,6 +734,9 @@ impl Checker {
                 return Ternary::MAYBE;
             }
         }
+        if self.has_frames() && self.count_work(1) {
+            return Ternary::FALSE;
+        }
         #[cfg(debug_assertions)]
         if intersection_state == IntersectionState::NONE {
             self.note_call(Related(kind, id), Call::Related(source, target, kind));
@@ -806,7 +809,6 @@ impl Checker {
                 save_failure,
             )
         };
-        r.borrow_mut().work += 1;
         let save_reliability_flags = self.reliability_flags;
         self.reliability_flags = RelationComparisonResult::NONE;
         // Go `defer tr.Push(...)()` in the else branch: the event ends when

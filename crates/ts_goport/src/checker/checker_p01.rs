@@ -603,6 +603,9 @@ pub struct Fixed {
     /// The answers for the default of `import()`, by the type of the module
     /// (`Checker::ask_import_default`). For all workers.
     pub(crate) import_defaults: Arc<PairMap>,
+    /// PERF: the comparisons with a doubt, for all workers
+    /// (`Checker::is_guess_useful`).
+    pub(crate) doubts: Arc<PairMap>,
     /// The global types and symbols that are looked up later.
     pub(crate) lazy_globals: LazyGlobals,
 }
@@ -749,6 +752,11 @@ impl Fixed {
             shared_rules: SharedRules::of_mode(is_fast),
             start_type_count: 0,
             import_defaults: Arc::new(if store {
+                PairMap::shared()
+            } else {
+                PairMap::private()
+            }),
+            doubts: Arc::new(if store {
                 PairMap::shared()
             } else {
                 PairMap::private()

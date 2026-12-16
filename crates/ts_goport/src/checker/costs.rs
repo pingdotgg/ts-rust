@@ -104,9 +104,10 @@ impl Checker {
             self.note(TICK);
             self.test_count();
         }
-        if self.is_canceled() {
-            // The program is checked again, so nobody needs the rest of this
-            // statement. It can have millions of steps before it.
+        if self.count_work(PERIOD / 16) || self.is_canceled() {
+            // Nobody needs the rest of a guess without an answer, or of this
+            // statement when the program is checked again. It can have millions
+            // of steps before it.
             self.instantiation_count = INSTANTIATION_LIMIT;
         }
     }

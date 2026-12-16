@@ -1434,6 +1434,8 @@ pub struct Relater {
     /// Not in Go, for `Checker::settle_doubt`: the flags of the checker before
     /// this comparison.
     pub flags_before: RelationComparisonResult,
+    /// The same for `JobOrder::work`.
+    pub work_before: u32,
     /// Not in Go: only the files that were checked before decide what this
     /// comparison finds (`Checker::settle_doubt`).
     pub doubt: Option<Box<Doubt>>,
@@ -1443,7 +1445,6 @@ pub struct Relater {
     /// Not in Go: this comparison makes an error, and it has used a failure of
     /// another file (`Checker::known_failure`).
     pub knows_failure: bool,
-    pub work: u32,
     /// Not in Go: Go could have taken types as nested too deep, if it did not
     /// know a failure of another file (`Checker::known_failure`).
     pub knows_deep_failure: bool,
@@ -1596,13 +1597,12 @@ impl Checker {
             texts,
             // The next user sets them first.
             flags_before: _,
+            work_before: _,
             doubt,
             questions: _,
             knows_failure,
-            work,
             knows_deep_failure,
         } = &mut *rb;
-        *work = 0;
         *error_node = Node::NIL;
         *error_chain = None;
         related_info.clear();

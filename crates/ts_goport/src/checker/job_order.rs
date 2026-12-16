@@ -56,6 +56,11 @@ pub struct JobOrder {
     pub trial_fails: bool,
     /// How many had no answer.
     pub vain_trials: u32,
+    /// How much work the job has done (`Checker::count_work`).
+    pub work: u32,
+    /// `Checker::guess` runs until the job has done so much work. 0: it has no
+    /// answer.
+    pub guess: Cell<Option<u32>>,
     /// Where the order of the types of other jobs decides, this check takes them
     /// as nested (`Checker::order_is_open`).
     pub in_other_order: bool,

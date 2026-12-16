@@ -683,6 +683,7 @@ impl Checker {
             rb.error_node = Node::NIL;
             rb.relation_count = (16_000_000 - relation_size) / 8;
             rb.flags_before = self.reliability_flags;
+            rb.work_before = self.job_order.work;
         }
         self.trace_unions_or_intersections_too_large(&r, normalized_source, normalized_target);
         let result = self.recursive_type_related_to(
@@ -693,9 +694,8 @@ impl Checker {
             IntersectionState::NONE,
             RecursionFlags::BOTH,
         );
-        let has_doubt = |rb: &Relater| {
-            rb.doubt.is_some() || result == Ternary::FALSE && rb.knows_deep_failure
-        };
+        let has_doubt =
+            |rb: &Relater| rb.doubt.is_some() || result == Ternary::FALSE && rb.knows_deep_failure;
         if has_doubt(&r.borrow()) {
             self.settle_doubt(&r, source, target, None, result);
         }
