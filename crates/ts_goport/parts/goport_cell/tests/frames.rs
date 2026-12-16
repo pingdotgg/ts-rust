@@ -591,7 +591,8 @@ impl Thread<'_> {
                         }
                         won
                     }
-                    Ended::Lost => false,
+                    // Nothing here depends on the order of the statements.
+                    Ended::Lost | Ended::AllLost => false,
                 }
             };
             // A time means nothing after the statement.

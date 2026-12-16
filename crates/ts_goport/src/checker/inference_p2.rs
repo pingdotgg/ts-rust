@@ -881,6 +881,7 @@ impl Checker {
     ) -> InferenceContextId {
         let n = InferenceContextId::of(self.heap.alloc_bytes(InferenceContextId::bytes(count)));
         n.inferences().set_count(count as u32);
+        n.inferences().set_context(n);
         n.set_signature(signature);
         n.set_flags(flags);
         n.set_compare_types(compare_types);
@@ -908,6 +909,7 @@ impl Checker {
         node: Node,
         t: TypeId,
     ) {
+        self.changes_older(n.time());
         let site = IntraExpressionInferenceSite::alloc(&self.heap);
         site.set_node(node);
         site.set_t(t);
@@ -930,6 +932,10 @@ impl Checker {
     // object or array literal, we need to perform intra-expression inferences early.
     // Go: checker/inference.go:1313 inferFromIntraExpressionSites
     pub fn infer_from_intra_expression_sites(&mut self, n: InferenceContextId) {
+        if n.intra_expression_inference_sites().is_empty() {
+            return;
+        }
+        self.changes_older(n.time());
         for site in n.intra_expression_inference_sites() {
             let node = site.node();
             let contextual_type = if is_method_declaration(node) {
@@ -987,6 +993,7 @@ impl Checker {
         if self.is_closed(n) {
             self.set_unfinished(inference.inferred_type(), t);
         } else {
+            self.changes_older(n.time());
             inference.inferred_type().init(t);
         }
     }
@@ -1180,6 +1187,7 @@ impl Checker {
             if context.return_mapper().is_some() {
                 mapper = self.new_merged_type_mapper(context.return_mapper(), mapper);
             }
+            self.changes_older(context.time());
             context.set_outer_return_mapper(mapper);
         }
         context.outer_return_mapper()
@@ -1528,15 +1536,6 @@ pub(super) fn clone_inference_info(heap: &Bump, to: InferenceInfo, from: Inferen
     to.set_implied_arity(from.implied_arity());
 }
 
-// Go: checker/inference.go:1655 clearCachedInferences
-pub fn clear_cached_inferences(inferences: Inferences) {
-    for inference in inferences.iter() {
-        if !inference.is_fixed() {
-            inference.inferred_type().init(TypeId::NIL);
-        }
-    }
-}
-
 // Go: checker/inference.go:1663 hasInferenceCandidates
 pub fn has_inference_candidates(info: InferenceInfo) -> bool {
     !info.candidates().is_empty() || !info.contra_candidates().is_empty()
@@ -1567,11 +1566,39 @@ pub fn has_overlapping_inferences(a: Inferences, b: Inferences) -> bool {
 }
 
 impl Checker {
+    // Go: checker/inference.go:1655 clearCachedInferences
+    /// Each change of a candidate, a priority or a fixed inference is here.
+    #[inline]
+    pub fn clear_cached_inferences(&mut self, inferences: Inferences) {
+        self.changes_inferences(inferences);
+        for inference in inferences.iter() {
+            if !inference.is_fixed() {
+                inference.inferred_type().init(TypeId::NIL);
+            }
+        }
+    }
+
+    /// See `changes_older`: another computation can have made `inferences`.
+    #[inline]
+    fn changes_inferences(&mut self, inferences: Inferences) {
+        if self.has_frames() {
+            self.changes_context(inferences.context());
+        }
+    }
+
+    #[inline(never)]
+    fn changes_context(&mut self, context: InferenceContextId) {
+        if context.is_some() {
+            self.changes_older(context.time());
+        }
+    }
+
     // Go: checker/inference.go:1691 mergeInferences
     // PORT: Go stores the same `*InferenceInfo` in both lists. The infos are
     // parts of their list, so this one gets a clone. The one caller of Go
     // drops the source list after the merge.
-    pub fn merge_inferences(&self, target: Inferences, source: Inferences) {
+    pub fn merge_inferences(&mut self, target: Inferences, source: Inferences) {
+        self.changes_inferences(target);
         for (target, source) in target.iter().zip(source.iter()) {
             if !has_inference_candidates(target) && has_inference_candidates(source) {
                 clone_inference_info(&self.inference_heap, target, source);

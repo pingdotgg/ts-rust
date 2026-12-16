@@ -23,7 +23,7 @@
 //!   later (`Checker::reach_limit`). Then all workers end at their next
 //!   statement (`Checker::is_stopped`);
 //! - the errors of a cycle depend on the order: a checker of Go can enter it in
-//!   another file first, or at another place (`is_same_backwards`,
+//!   another file first, or at another place (`check_backwards`,
 //!   `owners_agree`);
 //! - Go checks a file after another one that uses a private member of it, with
 //!   the same checker (`owners_agree`);
@@ -209,8 +209,7 @@ struct Checked {
 pub(super) fn check_backwards(checker: &mut Checker, file: Node, check: Check) -> Vec<Diagnostic> {
     let mut other = Box::new(checker.worker());
     other.is_stopped.clone_from(&checker.is_stopped);
-    other.begin_file_again(file, &checker.job);
-    other.job.backwards = true;
+    other.begin_file_backwards(file, &checker.job);
     let (diagnostics, _) = with_lookups(|| check(&mut other, file));
     checker.job.outputs().others.push(other);
     diagnostics
@@ -625,9 +624,9 @@ impl Pass {
         {
             depends_on_order = true;
             redo("the errors of a cycle depend on the order");
-        } else if has_sign && !self.check_alone(me, checker, i, check) {
+        } else if has_sign && let Err(why) = self.check_alone(me, checker, i, check) {
             depends_on_order = true;
-            redo("a limit or the first file decides in too many files");
+            redo(why);
         }
         let found_globals = checker.get_global_diagnostics();
         // Before the file counts as checked (`State::open`).
@@ -702,15 +701,22 @@ impl Pass {
     }
 
     /// In a store: checks file `i` as Go does when a checker has no other file.
-    /// `wait` compares the errors. False when too many files have asked.
-    fn check_alone(&self, me: usize, checker: &mut Checker, i: usize, check: Check) -> bool {
+    /// `wait` compares the errors in the file. The error is the reason for a
+    /// check of the whole program.
+    fn check_alone(
+        &self,
+        me: usize,
+        checker: &mut Checker,
+        i: usize,
+        check: Check,
+    ) -> Result<(), &'static str> {
         let signs = {
             let mut state = self.lock();
             state.signs += 1;
             state.signs
         };
         if signs > self.most_signs || self.is_stopped() {
-            return false;
+            return Err("a limit or the first file decides in too many files");
         }
         let mut alone = Box::new(Checker::as_go(me));
         alone.is_stopped.clone_from(&checker.is_stopped);
@@ -719,11 +725,21 @@ impl Pass {
         goport_cell::writers::begin();
         let errors = alone.job.diagnostics.all().iter();
         self.add_errors_for_others(i, errors.map(|error| (error, false)));
+        let mut mine = checker.start_global_diagnostics();
+        mine.extend(checker.get_global_diagnostics());
+        let globals = alone.get_global_diagnostics();
+        let is_in =
+            |all: &[Diagnostic], a: &Diagnostic| all.iter().any(|b| equal_diagnostics(a, b));
+        if !mine.iter().all(|error| is_in(&globals, error))
+            || !globals.iter().all(|error| is_in(&mine, error))
+        {
+            return Err("a limit or the first file decides about an error without a file");
+        }
         self.lock().alone.push((i, found));
         if self.works_after_check() {
             checker.job.outputs().others.push(alone);
         }
-        true
+        Ok(())
     }
 
     /// In a store: true when no file needs what the job of another file knows,

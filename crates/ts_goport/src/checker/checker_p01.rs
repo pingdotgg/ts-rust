@@ -309,6 +309,8 @@ pub struct FlowLoopInfo {
     pub time: Time,
     pub key: FlowLoopKey,
     pub types: Vec<TypeId>,
+    /// PORT: not in Go. A walk has read `types`.
+    pub is_read: std::cell::Cell<bool>,
 }
 
 // Go: checker/checker.go:364 intrinsicTypeKinds
@@ -899,6 +901,8 @@ pub struct Checker {
     pub augment_filters: AugmentFilters,
     pub contextual_binding_patterns: Vec<(Node, Time)>,
     pub type_resolutions: Vec<TypeResolution>,
+    /// Notes what `push_type_resolution` is asked for (`flow_order.rs`).
+    pub(super) resolution_log: Option<Vec<TypeResolution>>,
     /// Shared rule `depth`: the lowest entry of `type_resolutions` that a
     /// cycle of base constraints came back to.
     pub(crate) constraint_cycle: usize,
@@ -1146,6 +1150,7 @@ impl Checker {
             augment_filters,
             contextual_binding_patterns: Vec::new(),
             type_resolutions: Vec::new(),
+            resolution_log: None,
             constraint_cycle: usize::MAX,
             resolution_start: 0,
             variance_stack: Vec::new(),
