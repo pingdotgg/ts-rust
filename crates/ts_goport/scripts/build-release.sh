@@ -14,9 +14,9 @@
 #      Linux: rustc does not do the LTO, lld does. pgo-link.sh is the linker: it counts and trains once more after the
 #      inliner (cs.profdata), makes the unwind tables smaller, and links. macOS and Windows: rustc does the LTO.
 #
-# Two Linux builds of one commit give the same bytes, on any machine and at any path, if they have the same cc (it compiles
-# memfast.c and calls the linker). On macOS and Windows the profile differs a little each time; RELEASE_PROFILES gives the
-# same bytes there.
+# Two builds of one commit with the same profiles (RELEASE_PROFILES) and, on Linux, the same cc (it compiles memfast.c and
+# calls the linker) give the same bytes, on any machine and at any path. A new training can give a few functions other counts,
+# because the tsc and std read /proc: then the size and the speed are equal, the bytes are not.
 #
 # env: RELEASE_TRAIN     dir of the training projects (default /tmp/tsc-train). pgo-train.sh setup fills it: git and npm.
 #      RELEASE_PROFILES  an <out-dir> of the same commit and target: take its profiles, no training
@@ -64,7 +64,7 @@ flags+=" --remap-path-prefix=$sysroot/lib/rustlib/src/rust=/rust --remap-path-pr
 gen="-Cprofile-generate=unused -Zno-profiler-runtime$(link "$(echo "$std"/libprofiler_builtins-*.rlib)")$(llvm vp-counters-per-site=8)"
 # The optimized build: what is cold (never in 99.9% of the counts), and how much the LTO inliner may grow a hot function.
 opt=(profile-summary-cutoff-cold=999000 inline-savings-multiplier=4 inline-savings-profitable-multiplier=2 inline-size-allowance=50
-  enable-ext-tsp-block-placement tail-dup-placement-threshold=4 tail-dup-placement-aggressive-threshold=8 disable-select-optimize=false)
+  enable-ext-tsp-block-placement tail-dup-placement-aggressive-threshold=8 disable-select-optimize=false)
 use="-Cprofile-use=$out/ir.profdata$(llvm forceattrs-csv-path="$out/tiers.csv" pgo-warn-missing-function)"
 last=()
 case $target in
@@ -84,7 +84,7 @@ case $target in
     # Smaller code at no speed cost: one copy of functions that are equal but for constants, a jump table only from 16 cases.
     # apply-ext-tsp-for-size would take 0.25 MB more off, for 0.7% more cycles: only if the tsc gets too big.
     opt+=(enable-merge-functions enable-global-merge-func min-jump-table-entries=16)
-    RELEASE_LTO=$(printf '%s\n' -Wl,-u,rust_eh_personality -Wl,--lto-O3 -Wl,--lto-CGO3 "${opt[@]/#/-Wl,-mllvm,-}")
+    RELEASE_LTO=$(printf '%s\n' "${opt[@]/#/-Wl,-mllvm,-}")
     # No SLP vectorizer: with these counters it takes more than 8 minutes, and it runs after LLVM has added them.
     RELEASE_COUNT=$(printf '%s\n' -Wl,--lto-cs-profile-generate,--lto-cs-profile-file=unused -Wl,-mllvm,-vectorize-slp=false,-mllvm,-vp-counters-per-site=8 \
       -Wl,-u,__llvm_profile_runtime "$std"/libprofiler_builtins-*.rlib "$work/pgo-train-rt-cs.o" $wrap)

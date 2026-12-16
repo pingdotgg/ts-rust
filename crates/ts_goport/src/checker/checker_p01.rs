@@ -23,6 +23,7 @@ use goport_cell::map::HMap;
 use goport_cell::once::LazyLock;
 use goport_cell::shared::PairMap;
 use goport_cell::store_only::StoreOnly;
+use std::cell::Cell;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -807,15 +808,15 @@ pub struct Checker {
     /// Fast mode (`program/fast_check.rs`), not in Go. True when a limit
     /// decided a result since the check of the current file started, or would
     /// in a checker that knew less (`Checker::reach_limit`).
-    pub limit_decides: bool,
+    pub limit_decides: Cell<bool>,
     /// As `limit_decides`: the first file that asked for a value decided a
     /// result (`Checker::first_decides`).
     pub first_file_decides: bool,
     /// As `limit_decides`: a value needed itself, so its type depends on
     /// where the cycle started (`Checker::cycle_decides`).
     pub cycle_decides: bool,
-    /// As `cycle_decides`: the tables that
-    /// `get_resolved_members_or_exports_of_symbol` makes now.
+    /// The tables that `get_resolved_members_or_exports_of_symbol` makes now,
+    /// for `cycle_decides` and `merge_can_follow`.
     pub open_tables: Vec<(SymbolId, MembersOrExportsResolutionKind)>,
     /// Not in Go. True when nobody needs the result of the running check of
     /// all files any more (`fast_check::Pass`).
@@ -1078,6 +1079,10 @@ impl Checker {
             errors,
             foreign_nodes,
         } = start;
+        // The start has these nodes when it is over.
+        if foreign_nodes.is_some() {
+            goport_cell::writers::begin();
+        }
         let [
             subtype_relation,
             strict_subtype_relation,
@@ -1100,7 +1105,7 @@ impl Checker {
             found_base_types: Vec::new(),
             open_iifes: Vec::new(),
             total_instantiation_count: 0,
-            limit_decides: false,
+            limit_decides: Cell::new(false),
             first_file_decides: false,
             cycle_decides: false,
             open_tables: Vec::new(),
@@ -1229,6 +1234,7 @@ impl Checker {
 
     /// `store`: more checkers can go on after its start (`Checker::start`).
     pub(crate) fn first(checker_index: usize, store: bool) -> Checker {
+        goport_cell::writers::end();
         bind_all();
         let program = prog();
         let files: Vec<Node> = program.source_files().map(|f| f.root).collect();

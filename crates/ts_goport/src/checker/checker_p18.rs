@@ -1407,12 +1407,16 @@ impl Checker {
         {
             return self.finish(frame, links.resolved_type(), t);
         }
-        self.end_known(frame, links.resolved_type());
-        if self.has_frames() {
-            // Another thread was faster.
-            let known = self.get_final(links.resolved_type());
-            if known.is_some() && !self.is_parameter_of_context_sensitive_signature(symbol) {
-                return known;
+        let winner = self.end_known(frame, links.resolved_type());
+        if self.has_frames() && !self.is_parameter_of_context_sensitive_signature(symbol) {
+            if winner.is_some() {
+                return winner;
+            }
+            if self.get(links.resolved_type()) != t {
+                // The value needs itself, and a call hides that from the
+                // resolution stack. Go gives `t` to who asks first, and the
+                // value of the computation inside of this one to all others.
+                self.reach_limit();
             }
         }
         t

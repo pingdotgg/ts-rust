@@ -15,12 +15,14 @@ use crate::checker::flat_map::{FlatKey, FlatMap};
 use crate::checker::frames::UnionProperty;
 use crate::checker::relater_p1::{CacheKeyMap, PlainRelationKey, fold_mul};
 use crate::prelude::*;
+use goport_cell::cost::CostId;
 use goport_cell::fact::Fact;
 use goport_cell::heap::NIL;
 use goport_cell::list::Word;
 use goport_cell::map::HMap;
 use goport_cell::shared::{HandleSet, pair};
 use goport_cell::store_only::StoreOnly;
+use goport_cell::writers::allow;
 use std::hash::Hash;
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
@@ -141,7 +143,18 @@ impl<K: Key, V: Word> Shared<K, V> {
 
     #[must_use]
     pub fn get(&self, key: K) -> Option<V> {
-        let value = find(&self.entries, key.words());
+        self.get_with_cost(key, |_| {})
+    }
+
+    /// `get`. When the value has a cost, `read` gets it.
+    #[inline]
+    #[must_use]
+    pub fn get_with_cost(&self, key: K, read: impl FnOnce(CostId)) -> Option<V> {
+        let mut value = find(&self.entries, key.words());
+        if let Some(id) = CostId::of(value) {
+            read(id);
+            value = id.get().value;
+        }
         (value != NIL).then(|| V::from_bits(value))
     }
 
@@ -164,10 +177,11 @@ fn hash(key: [u64; 2]) -> u32 {
     fold_mul(key[0], key[1]) as u32
 }
 
+/// The word of the value: it can be a cost.
 #[inline(never)]
 fn find(entries: &HandleSet<Entry>, key: [u64; 2]) -> u32 {
     let entry = entries.find(hash(key), |entry| entry.has(key));
-    entry.value().published()
+    entry.value().published_word()
 }
 
 #[inline(never)]
@@ -211,16 +225,20 @@ impl Instantiations {
         }
     }
 
-    /// `Table::get`.
+    /// `Table::get_with_cost`.
     #[inline(always)]
     #[must_use]
-    pub fn get(&self, key: CacheHashKey) -> Option<(TypeId, u8)> {
+    pub fn get(&self, key: CacheHashKey, read: impl FnOnce(CostId)) -> Option<(TypeId, u8)> {
         if let Some(&known) = self.own.get(&key) {
             return Some(known);
         }
         let shared = self.shared.get()?;
         let entry = find_entry(&shared.entries, key.words());
-        let value = entry.value().published();
+        let mut value = entry.value().published_word();
+        if let Some(id) = CostId::of(value) {
+            read(id);
+            value = id.get().value;
+        }
         (value != NIL).then(|| (TypeId::from_bits(value), entry.depth() as u8))
     }
 
@@ -231,7 +249,7 @@ impl Instantiations {
         let entry = entry(&shared.entries, heap, key.words(), NIL);
         if depth > 0 {
             // Before the value, so who finds that finds this.
-            entry.set_depth(u32::from(depth));
+            allow(|| entry.set_depth(u32::from(depth)));
         }
         Some(entry.value())
     }
@@ -373,6 +391,16 @@ impl<M: Map> Table<M> {
             return Some(value);
         }
         self.shared.get()?.get(key)
+    }
+
+    /// `get`. When the value has a cost, `read` gets it.
+    #[inline(always)]
+    #[must_use]
+    pub fn get_with_cost(&self, key: M::Key, read: impl FnOnce(CostId)) -> Option<M::Value> {
+        if let Some(value) = self.own.find(key) {
+            return Some(value);
+        }
+        self.shared.get()?.get_with_cost(key, read)
     }
 
     /// Gives `key` the value. Returns the value that it then has: in the

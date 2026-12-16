@@ -147,9 +147,16 @@ impl Checker {
                 .any(|&a| self.could_contain_type_variables(a));
             let object_flags = result.object_flags();
             if !object_flags.intersects(ObjectFlags::COULD_CONTAIN_TYPE_VARIABLES_COMPUTED) {
-                let extra = if object_flags.intersects(
-                    ObjectFlags::MAPPED | ObjectFlags::ANONYMOUS | ObjectFlags::REFERENCE,
-                ) {
+                // Other threads can have a reference with no node, too: an array
+                // that a mapped type became. `could_contain` says nothing sure
+                // about it, so its first reader computes the flag.
+                let is_shared = self.has_frames()
+                    && object_flags.intersects(ObjectFlags::REFERENCE)
+                    && result.node().is_nil();
+                let extra = if !is_shared
+                    && object_flags.intersects(
+                        ObjectFlags::MAPPED | ObjectFlags::ANONYMOUS | ObjectFlags::REFERENCE,
+                    ) {
                     ObjectFlags::COULD_CONTAIN_TYPE_VARIABLES_COMPUTED
                         | if could_contain {
                             ObjectFlags::COULD_CONTAIN_TYPE_VARIABLES
@@ -550,10 +557,7 @@ impl Checker {
         if t.as_mapped_type().declaration().name_type().is_nil() {
             if self.is_array_type(s)
                 || s_flags.intersects(TypeFlags::ANY)
-                    && self.find_resolution_cycle_start_index(
-                        TypeSystemEntity::Type(type_variable),
-                        TypeSystemPropertyName::RESOLVED_BASE_CONSTRAINT,
-                    ) < 0
+                    && !self.is_resolving_base_constraint(type_variable)
                     && self.has_array_or_type_type_constraint(type_variable)
             {
                 let prepended = self.prepend_type_mapping(type_variable, s, m);
@@ -573,6 +577,19 @@ impl Checker {
         }
         let prepended = self.prepend_type_mapping(type_variable, s, m);
         self.instantiate_anonymous_type(t, prepended, TypeAliasId::NIL)
+    }
+
+    /// The test of Go `instantiateConstituent` that avoids a circular
+    /// constraint. A `true` is right only for who asks.
+    fn is_resolving_base_constraint(&mut self, type_variable: TypeId) -> bool {
+        let resolves = self.find_resolution_cycle_start_index(
+            TypeSystemEntity::Type(type_variable),
+            TypeSystemPropertyName::RESOLVED_BASE_CONSTRAINT,
+        ) >= 0;
+        if resolves {
+            self.never_final();
+        }
+        resolves
     }
 
     // Go: checker/checker.go:23106 hasArrayOrTypeTypeConstraint
@@ -1397,14 +1414,16 @@ impl Checker {
     pub fn get_symbol_from_type_reference(&mut self, node: Node) -> SymbolId {
         let mut linked = self.linked_symbol(node);
         if linked.is_nil() {
+            // A name does not depend on what its reader has read before.
+            let frame = self.begin_fact(NodeSymbol(node));
             // The `const` in a `const` assertion resolves to nothing; resolveName knows not to
             // report an error for it, so no special-casing is needed here.
-            let resolved = self.resolve_type_reference_name(
+            linked = self.resolve_type_reference_name(
                 node,
                 SymbolFlags::TYPE,
                 false, /*ignoreErrors*/
             );
-            linked = self.link_symbol(node, resolved);
+            linked = self.finish(frame, NodeSymbol(node), linked);
         }
         linked
     }
