@@ -1542,6 +1542,7 @@ impl ClassFieldsTransformer<'_> {
                         assign_receiver,
                         expression,
                         SyntaxKind::EqualsToken,
+                        false,
                     );
                     ec.set_original(expression, node);
                     set_node_loc(expression, node.loc());
@@ -1689,17 +1690,20 @@ impl ClassFieldsTransformer<'_> {
     pub(super) fn visit_call_expression(&mut self, node: Node) -> Node {
         let ec = self.emit_context;
         let f = ec.factory();
-        if is_property_access_expression(node.expression())
-            && is_private_identifier(node.expression().name())
-            && self
-                .access_private_identifier(node.expression().name())
-                .is_some()
+        let expression = skip_outer_expressions(node.expression(), OuterExpressionKinds::OEK_ALL);
+        if is_property_access_expression(expression)
+            && is_private_identifier(expression.name())
+            && self.access_private_identifier(expression.name()).is_some()
         {
             // obj.#x()
 
             // Transform call expressions of private names to properly bind the `this` parameter.
-            let (this_arg, target) = self.create_call_binding(node.expression());
-            let visited_target = self.visit_node(target);
+            let (this_arg, target) = self.create_call_binding(expression);
+            let visited_target = f.restore_outer_expressions(
+                node.expression(),
+                self.visit_node(target),
+                OuterExpressionKinds::OEK_ALL,
+            );
             let visited_this_arg = self.visit_node(this_arg);
             let visited_args = self.visit_nodes(node.argument_list());
             let mut all_args = Nodes::new();
@@ -1757,13 +1761,18 @@ impl ClassFieldsTransformer<'_> {
     pub(super) fn visit_tagged_template_expression(&mut self, node: Node) -> Node {
         let ec = self.emit_context;
         let f = ec.factory();
-        if is_property_access_expression(node.tag())
-            && is_private_identifier(node.tag().name())
-            && self.access_private_identifier(node.tag().name()).is_some()
+        let tag = skip_outer_expressions(node.tag(), OuterExpressionKinds::OEK_ALL);
+        if is_property_access_expression(tag)
+            && is_private_identifier(tag.name())
+            && self.access_private_identifier(tag.name()).is_some()
         {
             // Bind the `this` correctly for tagged template literals when the tag is a private identifier property access.
-            let (this_arg, target) = self.create_call_binding(node.tag());
-            let visited_target = self.visit_node(target);
+            let (this_arg, target) = self.create_call_binding(tag);
+            let visited_target = f.restore_outer_expressions(
+                node.tag(),
+                self.visit_node(target),
+                OuterExpressionKinds::OEK_ALL,
+            );
             let visited_this_arg = self.visit_node(this_arg);
             let bind_expr = f.new_call(
                 f.new_property_access(visited_target, "bind"),
@@ -1962,6 +1971,7 @@ impl ClassFieldsTransformer<'_> {
                         left.expression(),
                         node.right(),
                         node.operator_token().kind(),
+                        false,
                     );
                     ec.set_original(result, node);
                     set_node_loc(result, node.loc());

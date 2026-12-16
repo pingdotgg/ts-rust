@@ -36,7 +36,11 @@ impl LogicalAssignmentTransformer<'_> {
             _ => return self.visit_each_child(node),
         };
 
-        let mut left = skip_parentheses(self.visit_node(node.left()));
+        let mut left = skip_outer_expressions(
+            self.visit_node(node.left()),
+            OuterExpressionKinds::OEK_PARENTHESES
+                | OuterExpressionKinds::OEK_PARTIALLY_EMITTED_EXPRESSIONS,
+        );
         let mut assignment_target = left;
         let right = skip_parentheses(self.visit_node(node.right()));
 

@@ -526,12 +526,13 @@ impl CommonJSModuleTransformer<'_> {
     /// Visits a top-level nested `catch` clause as it may contain `var` declarations that are hoisted and may still be
     /// exported with `export {}`.
     pub(super) fn visit_top_level_nested_catch_clause(&mut self, node: Node) -> Node {
+        let variable_declaration = self.visit_node(node.variable_declaration());
         let block = self
             .with(Self::visit_top_level_nested)
             .visit_node(node.block());
         self.emit_context
             .factory()
-            .update_catch_clause(node, node.variable_declaration(), block)
+            .update_catch_clause(node, variable_declaration, block)
     }
 
     // Go: transformers/moduletransforms/commonjsmodule.go:1332 CommonJSModuleTransformer.visitTopLevelNestedBlock
@@ -1091,7 +1092,8 @@ impl CommonJSModuleTransformer<'_> {
                     ec.assign_comment_and_source_map_ranges(expression, node);
                 }
 
-                expression = f.new_comma_expression(expression, f.clone_node(operand));
+                let value = self.visit_node(f.clone_node(operand));
+                expression = f.new_comma_expression(expression, value);
                 ec.assign_comment_and_source_map_ranges(expression, node);
 
                 for export_name in exported_names {
@@ -1125,6 +1127,11 @@ impl CommonJSModuleTransformer<'_> {
             .compiler_options
             .rewrite_relative_import_extensions
             .is_true()
+            && (!self
+                .compiler_options
+                .disable_dynamic_import_extension_rewriting
+                .is_true()
+                || node.arguments().first().is_some_and(is_string_literal_like))
             && ((is_import_call(node) && !node.arguments().is_empty())
                 || (is_in_js_file(node)
                     && is_require_call(node, false /*requireStringLiteralLikeArgument*/)))
@@ -1202,7 +1209,7 @@ impl CommonJSModuleTransformer<'_> {
         {
             external_module_name
         } else if first_argument.is_some() && rewrite_or_shim {
-            if is_string_literal(first_argument) {
+            if is_string_literal_like(first_argument) {
                 rewrite_module_specifier(
                     ec,
                     first_argument,

@@ -64,6 +64,11 @@ impl ESModuleTransformer<'_> {
             .compiler_options
             .rewrite_relative_import_extensions
             .is_true()
+            && (!self
+                .compiler_options
+                .disable_dynamic_import_extension_rewriting
+                .is_true()
+                || node.arguments().first().is_some_and(is_string_literal_like))
             && ((is_import_call(node) && !node.arguments().is_empty())
                 || (is_in_js_file(node)
                     && is_require_call(node, false /*requireStringLiteralLikeArgument*/)))

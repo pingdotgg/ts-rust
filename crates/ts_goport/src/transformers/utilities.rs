@@ -49,7 +49,6 @@ pub fn is_identifier_reference(name: Node, parent: Node) -> bool {
         | SyntaxKind::AwaitExpression
         | SyntaxKind::TypeAssertionExpression
         | SyntaxKind::ExpressionWithTypeArguments
-        | SyntaxKind::JsxSelfClosingElement
         | SyntaxKind::JsxSpreadAttribute
         | SyntaxKind::JsxExpression
         | SyntaxKind::PartiallyEmittedExpression => {
@@ -103,7 +102,11 @@ pub fn is_identifier_reference(name: Node, parent: Node) -> bool {
         }
         SyntaxKind::TaggedTemplateExpression => parent.tag() == name,
         SyntaxKind::ImportAttribute => parent.value() == name,
-        SyntaxKind::JsxOpeningElement | SyntaxKind::JsxClosingElement => parent.tag_name() == name,
+        SyntaxKind::JsxOpeningElement
+        | SyntaxKind::JsxClosingElement
+        | SyntaxKind::JsxSelfClosingElement => {
+            parent.tag_name() == name && !is_intrinsic_jsx_name(name.text())
+        }
         _ => false,
     }
 }
@@ -144,7 +147,10 @@ fn convert_binding_element_to_object_assignment_element(
 ) -> Node {
     let f = emit_context.factory();
     if element.dot_dot_dot_token().is_some() {
-        let spread = f.new_spread_assignment(element.name());
+        let spread = f.new_spread_assignment(convert_binding_name_to_assignment_element_target(
+            emit_context,
+            element.name(),
+        ));
         emit_context.set_original(spread, element);
         emit_context.assign_comment_and_source_map_ranges(spread, element);
         return spread;

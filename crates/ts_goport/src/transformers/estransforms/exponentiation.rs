@@ -39,21 +39,33 @@ impl ExponentiationTransformer<'_> {
 
     // Go: transformers/estransforms/exponentiation.go:34 exponentiationTransformer.visitExponentiationAssignmentExpression
     fn visit_exponentiation_assignment_expression(&mut self, node: Node) -> Node {
-        let left = self.visit_node(node.left());
+        let left = skip_outer_expressions(
+            self.visit_node(node.left()),
+            OuterExpressionKinds::OEK_PARENTHESES
+                | OuterExpressionKinds::OEK_PARTIALLY_EMITTED_EXPRESSIONS,
+        );
         let right = self.visit_node(node.right());
         let ec = self.emit_context;
         let f = ec.factory();
         let target;
         let value;
+        let mut expression_temp = Node::NIL;
+        let mut obj_expr = Node::NIL;
+        if is_access_expression(left) {
+            expression_temp = left.expression();
+            obj_expr = expression_temp;
+            if expression_temp.kind() != SyntaxKind::SuperKeyword {
+                expression_temp = f.new_temp_variable();
+                ec.add_variable_declaration(expression_temp);
+                obj_expr = f.new_assignment_expression(expression_temp, left.expression());
+                set_node_loc(obj_expr, left.expression().loc());
+            }
+        }
         if is_element_access_expression(left) {
             // Transforms `a[x] **= b` into `(_a = a)[_x = x] = Math.pow(_a[_x], b)`
-            let expression_temp = f.new_temp_variable();
-            ec.add_variable_declaration(expression_temp);
             let argument_expression_temp = f.new_temp_variable();
             ec.add_variable_declaration(argument_expression_temp);
 
-            let obj_expr = f.new_assignment_expression(expression_temp, left.expression());
-            set_node_loc(obj_expr, left.expression().loc());
             let access_expr =
                 f.new_assignment_expression(argument_expression_temp, left.argument_expression());
             set_node_loc(access_expr, left.argument_expression().loc());
@@ -70,16 +82,8 @@ impl ExponentiationTransformer<'_> {
             set_node_loc(value, left.loc());
         } else if is_property_access_expression(left) {
             // Transforms `a.x **= b` into `(_a = a).x = Math.pow(_a.x, b)`
-            let expression_temp = f.new_temp_variable();
-            ec.add_variable_declaration(expression_temp);
-            let assignment = f.new_assignment_expression(expression_temp, left.expression());
-            set_node_loc(assignment, left.expression().loc());
-            target = f.new_property_access_expression(
-                assignment,
-                Node::NIL,
-                left.name(),
-                NodeFlags::NONE,
-            );
+            target =
+                f.new_property_access_expression(obj_expr, Node::NIL, left.name(), NodeFlags::NONE);
             set_node_loc(target, left.loc());
 
             value = f.new_property_access_expression(

@@ -33,7 +33,7 @@ pub(crate) fn rewrite_module_specifier(
     use_case_sensitive_file_names: bool,
 ) -> Node {
     if node.is_nil()
-        || !is_string_literal(node)
+        || !is_string_literal_like(node)
         || !compiler_options
             .rewrite_relative_import_extensions
             .is_true()
@@ -62,9 +62,12 @@ pub(crate) fn rewrite_module_specifier(
         )
     });
     if updated_text != node.text() {
-        let updated = emit_context
-            .factory()
-            .new_string_literal(updated_text, node.token_flags());
+        let f = emit_context.factory();
+        let updated = if is_string_literal(node) {
+            f.new_string_literal(updated_text, node.token_flags())
+        } else {
+            f.new_no_substitution_template_literal(updated_text, node.template_flags())
+        };
         emit_context.set_original(updated, node);
         emit_context.assign_comment_and_source_map_ranges(updated, node);
         return updated;

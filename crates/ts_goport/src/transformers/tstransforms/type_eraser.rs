@@ -182,16 +182,22 @@ impl TypeEraserTransformer<'_> {
             | SyntaxKind::JsxOpeningElement => self.visit_without_types(node),
 
             SyntaxKind::PropertyDeclaration => {
-                // declare/abstract props with decorators must be preserved until the decorator transform can process them and remove them
-                let preserved = self.compiler_options.experimental_decorators.is_true()
-                    && has_decorators(node);
-                if !preserved
-                    && has_syntactic_modifier(node, ModifierFlags::AMBIENT | ModifierFlags::ABSTRACT)
+                if !has_syntactic_modifier(node, ModifierFlags::AMBIENT | ModifierFlags::ABSTRACT) {
+                    return self.visit_without_types(node);
+                }
+                if !self.compiler_options.experimental_decorators.is_true() || !has_decorators(node)
                 {
                     // TypeScript `declare` fields are elided
                     return Node::NIL;
                 }
-                self.visit_without_types(node)
+                // declare/abstract props with decorators must be preserved until the decorator transform can process them and remove them
+                let updated = self.visit_without_types(node);
+                if updated != node && !has_syntactic_modifier(node, ModifierFlags::AMBIENT) {
+                    // `abstract` is elided by VisitModifiers; mark the rebuilt node ambient so the decorator transform
+                    // erases the field and treats its computed name like a `declare` property's.
+                    add_node_flags(updated, NodeFlags::AMBIENT);
+                }
+                updated
             }
 
             SyntaxKind::Constructor => {
@@ -442,10 +448,15 @@ impl TypeEraserTransformer<'_> {
             SyntaxKind::ExportAssignment => self.visit_without_types(node),
 
             SyntaxKind::EnumDeclaration => {
-                if is_enum_const(node) {
+                if !is_enum_const(node) {
+                    return self.visit_each_child(node);
+                }
+                if !self.compiler_options.should_preserve_const_enums() {
                     return node;
                 }
-                self.visit_each_child(node)
+                // Preserve the const modifier for the runtime syntax transform.
+                let members = self.visit_nodes(node.member_list());
+                f.update_enum_declaration(node, node.modifiers(), node.name(), members)
             }
 
             _ => self.visit_each_child(node),
