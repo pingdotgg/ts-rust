@@ -2144,6 +2144,15 @@ impl Checker {
         }
     }
 
+    /// A cycle that began at `time` is closed. No computation since then is
+    /// final, also not one around a statement.
+    #[cold]
+    pub(crate) fn close_cycle(&mut self, time: Time) {
+        if self.has_frames() {
+            self.frames.values.close_cycle(time);
+        }
+    }
+
     /// The running statement is lost, and it runs again: a comparison has found
     /// another answer than the one of another thread. So one of the two has
     /// read values that do not fit together.
