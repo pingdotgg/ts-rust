@@ -32,6 +32,8 @@ pub(crate) struct OpenVariances {
     pub(super) results: FxHashMap<RelationKey, RelationComparisonResult>,
     /// A comparison of a test has reached a limit, so the test has no result.
     pub(super) has_failed: bool,
+    /// The last test has read unfinished state from before it.
+    pub(super) reads_older: bool,
     /// The ends of the order gave no proof: each comparison has to say itself if
     /// the order matters (`Checker::settle_doubt`).
     settles_each: bool,
@@ -1531,6 +1533,8 @@ impl Checker {
         let frame = self.begin();
         self.depends_on(self.now());
         let result = test(self);
+        let reads_older = self.has_frames() && self.low() < self.frames.values.start();
+        self.open_variances.reads_older = reads_older;
         self.forget(frame);
         (self.instantiation_count, self.total_instantiation_count) = counts;
         self.variance_group.truncate(group_len);
@@ -1639,10 +1643,11 @@ impl Checker {
     /// `interface Chain<T> { value: T; lift?: Chain<(x: T) => void> }`.
     fn marker_matters(&mut self, symbol: SymbolId) -> bool {
         let links = self.find_variance_links(symbol);
-        let Some(variances) = links.variances().ready() else {
+        let variances = links.variances().published();
+        if variances.is_nil() {
             // This checker has not asked for them.
             return false;
-        };
+        }
         if let Some(known) = links.marker().ready() {
             return known == 2;
         }

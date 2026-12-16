@@ -89,9 +89,9 @@ pub trait Slot: Copy {
 
     // For a slot that other threads see.
     /// True when `look` has found nothing because another thread commits a
-    /// group with this slot now. Who has seen another value of that group must
-    /// see this one, too. Or the value has a cost. Never when `look` does what
-    /// `wait` does.
+    /// group with this slot now, or did it a moment ago. Who has seen another
+    /// value of that group must see this one, too. Or the value has a cost.
+    /// Never when `look` does what `wait` does.
     #[inline(always)]
     fn is_held(self, _: &Checker) -> bool {
         false
@@ -494,7 +494,8 @@ impl Slot for Members {
     type Value = ResolvedMembers;
     #[inline(always)]
     fn look(self, _: &Checker, _: impl FnOnce(CostId)) -> Option<ResolvedMembers> {
-        Some(self.0.known_members())
+        // None, and not a nil value: then `Checker::look` asks `is_held`.
+        Some(self.0.known_members()).filter(|members| members.is_some())
     }
     #[inline(always)]
     fn store(self, _: &mut Checker, value: ResolvedMembers) {
