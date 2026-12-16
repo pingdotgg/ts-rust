@@ -68,7 +68,8 @@ Everything below this was written by my LLMs, not me.
 ts-rust is a direct port of Microsoft's native TypeScript compiler, which is written in Go
 ([microsoft/TypeScript](https://github.com/microsoft/TypeScript), formerly
 [typescript-go](https://github.com/microsoft/typescript-go)). It keeps Go's algorithms and
-behavior and has the same command line (`tsc`), language server and API.
+behavior and has the same command line (`tsc`), language server and API. Only the form of the data
+in memory is different from Go's: see [Development](#development).
 
 ## Install
 
@@ -80,8 +81,7 @@ npx tsc-rs -p tsconfig.json
 `tsc-rs` takes the same options as `tsc`. The npm package is `tsc-rs` so that it does not clash
 with the `typescript` package. To use tsc-rs as the `typescript` package (its `tsc` bin, its JS API
 and the TypeScript 7 VS Code extension), install
-[@tsc-rs/typescript](npm/typescript-readme.md) under that name (from the first release after
-0.7.0):
+[@tsc-rs/typescript](npm/typescript-readme.md) under that name:
 
 ```json
 { "devDependencies": { "typescript": "npm:@tsc-rs/typescript@<version>" } }
@@ -90,10 +90,12 @@ and the TypeScript 7 VS Code extension), install
 Each [release](https://github.com/pingdotgg/ts-rust/releases) also has a standalone archive per
 platform: the `tsc` binary with the lib files next to it.
 
-Platforms: Linux x64 and arm64 (static, any distribution), macOS arm64, and (from the first
-release after 0.2.0) macOS x64, Windows x64 and Windows arm64.
+Platforms: Linux x64 and arm64 (static, any distribution), macOS arm64 and x64, Windows x64 and
+arm64.
 
-To use it in VS Code, see [@tsc-rs/typescript](npm/typescript-readme.md#vs-code).
+To use it in VS Code, see [@tsc-rs/typescript](npm/typescript-readme.md#vs-code). There is also a
+WebAssembly module for Node, Deno, Bun and browsers. It is not on npm: see
+[npm/wasm](npm/wasm/README.md).
 
 ## Effect diagnostics
 
@@ -132,218 +134,274 @@ goes away when the port moves to a newer pin. tsc-rs 0.4.0 to 0.8.0 used the 202
 (`typescript@7.1.0-dev.20261008.1`), and 0.3.0 and earlier the 2026-09-29 pin
 (`typescript@7.1.0-dev.20260929.1`).
 
-- **Same results.** TanStack Query core and Hono check with diagnostics identical to Go's. All
-  186,890 tests pass (ported Go tests and our own). The language server and API answers match Go
-  on the oracle test sets. See [Conformance](#conformance).
-- **Faster.** On 60 open-source projects, type checking takes about half of Go's time (geometric
-  mean). The npm packages from 0.2.0 on are built in CI with PGO but without BOLT (0.1.0 has
-  neither), so they are slower than that measured build.
-- **Real projects.** On 120 open-source repos, the command-line output differs from Go's only in
-  the problems below and where Go's own output changes from run to run.
+This page describes the source in this repository. The last release on npm, 0.8.0, is older: it has
+the old core, it is slower and larger, and its `--fast` works in another way. The tables below show
+it as a tool of its own.
+
+- **Same results.** In the default mode, `tsc-rs` gives the same bytes as `tsc` 7.1.0-beta: the
+  text, the exit code, the emitted files, and also the counts of `--extendedDiagnostics`. It runs 4
+  checkers, as Go does. The language server and the API give Go's answers on our test sets. See
+  [Conformance](#conformance), and [Known problems](#known-problems) for what is left.
+- **Faster.** On 11 projects and 16 vCPUs, the default mode is 5.3 times as fast as `tsc` 7,
+  and `--fast` is 13.4 times as fast (geometric mean). See
+  [the benchmark](#benchmark-real-world-apps).
+- **Less memory.** The peak memory of the default mode is 21% to 46% of the peak of `tsc` 7
+  on these projects.
+- **Smaller.** `tsc` for Linux x64 has 11.7 MB. The one of TypeScript 7.1.0-beta has 24.5 MB.
+  See [Size](#size).
 
 Three switches make some projects faster. They are off by default.
 
-- **`--fast`** (or `GOPORT_FAST=1`) turns on more checkers. It runs one
-  checker per core, up to 16 and fewer for a small program, but never fewer than Go's 4
-  (`--checkers N` still sets the count, and `tsc -b` keeps 4). The cores are the ones that the
-  process can use (CPU affinity and cgroup limits). The checkers share out the files while they
-  check, so no checker waits while there is work. What a checker reports about a file can depend
-  on the files that it checked before, also in Go (zod, below). When `--fast` sees a sign of that,
-  it checks the program again as the default mode does. So its output is the same on every run and
-  on every machine, and equal to the output without `--fast`. A run that checks again takes longer
-  than one without `--fast`.
-  `--fast` is an option of the compiler command line only (as in Go, `-b` must come
-  first). `GOPORT_FAST=1` also turns on fast mode in the language server (`--lsp`) and the API
-  server (`--api`). There and with `-b`, each checker keeps the files of Go's split, so the
-  output equals `tsgo --checkers N` for the chosen N. On 16 vCPU Blacksmith
-  runners (tsc-rs 0.6.0, the benchmark below), VS Code checks in 2.64 s instead of 4.81 s,
-  Sentry in 2.97 s instead of 5.30 s and T3 Code `apps/server` in 2.78 s instead of 3.60 s.
-  Across the six apps below, `--fast` is 2.90x the speed of `tsc` 7 against 2.10x for the
-  default mode (geometric mean). The gain is small or zero on small projects. CPU time went up
-  as much as 2.2x and peak memory as much as 1.9x in our 16-CPU measurements. On all 16
-  benchmark cases below, the diagnostics were the same as without `--fast`.
-- **`--checkers 8`** (Go's option; the default is 4) runs 8 checkers. On an 8-core host, VS Code
-  checks in 30% less time and mui in 23% less, but T3 Code server gains nothing. CPU time goes
-  up 13% to 51% and peak memory 7% to 34%. The output is the same as Go's with `--checkers 8`.
-  Go's own output can change from 4 to 8 checkers (on zod, a TS5115 moves).
-- **`GOPORT_FAST_NEVER_ORDER=1`** checks some intersection types in a faster order (mongodb's
-  test project: 8.9 s to 1.6 s). The `--extendedDiagnostics` counts are then lower than Go's.
-  Diagnostics and emit stay the same as Go's, except near the TS2589 limit (5,000,000 type
-  instantiations): there, a TS2589 that Go reports can go away. `--fast` does not turn it on.
+- **`--fast`** (or `GOPORT_FAST=1`) checks with more threads, and all of them use one store of types.
+  The default mode has 4 checkers, and each one makes its own copy of the types that it needs, as in
+  `tsc` 7. With `--fast`, a type, a signature or a relation that one worker has made is there for all
+  workers. There is one worker for each CPU that the process can use (CPU affinity and cgroup limits),
+  at most 16, and fewer for a small program. `--checkers N` and `--singleThreaded` still set the
+  number. See [How `--fast` works](#how---fast-works).
+
+  The promise: `--fast` prints the errors of the default mode in each program where Go gives one
+  answer, and it prints the same text on each run. In some programs Go gives another answer with
+  another `--checkers` value or another order of the files (zod is one). There, `--fast` prints one of
+  Go's answers. The counts of `--extendedDiagnostics` are not the ones of the default mode, and they
+  change from run to run. We test this promise. We have not proved it: see
+  [Known problems](#known-problems).
+
+  `--fast` also works with emit, `--incremental`, `--composite`, the Effect rules and `tsc -b` (there
+  `-b` must come first, as in Go). It is an option of the command line only: the language server, the
+  API and the WebAssembly module do not have it. With `--generateTrace` it changes nothing.
+
+  On the machine with 16 vCPUs, VS Code checks in 0.716 s in place of 1.98 s, Sentry in
+  0.636 s in place of 1.89 s, and T3 Code `apps/server` in 0.355 s in place of
+  1.51 s. The CPU time is 0.93 to 1.34 times the one of the default mode, and the peak
+  memory is 0.75 to 0.98 times. The gain is small on small projects.
+- **`--checkers N`** (Go's option; the default is 4) sets the number of checkers of the default mode.
+  The output is the same as Go's with the same `N`. Each checker makes its own types, so more checkers
+  need more CPU time and more memory. Go's own output can change with `N` (on zod, a TS5115 moves from
+  4 to 8 checkers). `--fast` is faster in most cases.
+- **`GOPORT_FAST_NEVER_ORDER=1`** checks some intersection types in a faster order. With the core of
+  an older version, the test project of mongodb went from 8.9 s to 1.6 s. The counts of
+  `--extendedDiagnostics` are then lower than Go's. Diagnostics and emit stay the same as Go's, except
+  near the TS2589 limit (5,000,000 type instantiations): there, a TS2589 that Go reports can go away.
+  `--fast` does not turn it on.
+
+## Size
+
+The size of the file `tsc` (`tsc.exe`) in the npm package of each platform, in bytes. Linux x64 is a build of commit `9422afea8`. The others are of the older commit `db37aaff9`, without the store of types and with the old Windows target.
+
+| Platform | `tsc` 7.1.0-beta | `tsc-rs` | Share |
+| --- | ---: | ---: | ---: |
+| Linux x64 | 24,522,912 | 11,689,696 | 47.7% |
+| Linux arm64 | 23,199,904 | 10,051,336 | 43.3% |
+| macOS arm64 | 24,244,594 | 10,337,976 | 42.6% |
+| macOS x64 | 25,448,544 | 11,557,952 | 45.4% |
+| Windows x64 | 24,913,760 | 14,704,128 | 59.0% |
+| Windows arm64 | 23,276,384 | 13,360,640 | 57.4% |
+
+- The lib files (`lib.*.d.ts`) are not in these numbers. They are separate files in both packages.
+- Go's `tsc` has the messages of 13 languages inside. `tsc-rs` reads them from files next to it
+  (`loc`, 1,139,148 bytes). With these files, the share on Linux x64 is 52.3%.
+- Packed with `gzip -9`, `tsc` for Linux x64 has 6,070,530 bytes, and Go's has 9,469,569 (64.1%).
+- The WebAssembly module has 2,069,409 bytes, 946,192 with gzip and 821,238 with brotli.
+  TypeScript 7.1.0-beta has no such module. Our own module before the new core had
+  5,100,700 bytes (1,786,106 with brotli).
+
+How it became smaller: one heap with one set of table code in place of many generic copies, 4-byte
+handles, cold code built for size, a standard library that is built with the compiler, and no
+second copy of the parsed lib files in the binary.
 
 ## Conformance
 
-Results of the last accepted revision, R222 (2026-10-22), against Go at the pin `3e9236361fa9`
-(`typescript@7.1.0-beta`). Every revision runs these checks on our own machines
-(Blacksmith testboxes and a LAN host), not in GitHub CI. We accept it only with no lost result.
+Results of the last runs before the final one, from several commits of 2026-12-15 (`19fe2d90c` for the test cases, `b43acb150` for the test suite), against Go at the pin `3e9236361fa9` (`typescript@7.1.0-beta`). These
+checks run on our own machines, not in GitHub CI. "Same" is: the same text, the same exit code and the
+same bytes in each written file.
 
-| Check | Compared with Go | Result |
+| Check | What it compares with Go | Result |
 | --- | --- | --- |
-| Compiler test corpus | 13,728 configurations of 12,932 `compiler` and `conformance` cases | Diagnostics 13,728 of 13,728 and emit 13,654 of 13,654 match byte for byte |
-| Test suite | Go's tests and baselines (ported), and our own tests | 186,890 pass, 0 fail |
-| np-suite | API client tests of `packages/typescript` | 966 of 966 pass |
-| Language server | 257,903 requests in 6 batteries | 243,771 match, 0 differ |
-| API | 112,740 requests in 13 batteries | 112,681 match, 4 differ |
-| Gate | `tsc-rs` and `tsgo` on corpus samples, real projects, build mode and editor sessions | 3,951 of 3,952 match, 1 allowed |
-| Query core and Hono | Full check (2 runs) and emit | Same as Go (Hono has 2 TS7031 errors in both) |
+| Test cases and command line | 102,532 runs of `tsc`: 15,524 configurations of all test cases of TypeScript in 6 modes, the build and watch scenarios of Go, 13 languages, 18 real projects | 102,515 same, 17 known differences, 0 others |
+| The same runs with `--fast` | 16 workers, and again with 2 workers. Only the counts can differ | 7 new differences with 16 workers in an older commit. Not run again since their repair |
+| Real projects | 79 open-source repositories, 1,372 configurations, 19,505 comparisons: check, strict, emit, `.d.ts`, incremental, `tsc -b`, and `--fast` in several runs | 19,073 same, 57 one of Go's answers, 337 known, 7 others, all with `--fast` |
+| Test suite | Go's tests and baselines (ported), and our own tests | 187,013 pass, 0 fail |
+| API client tests | The tests of `packages/typescript` | 966 of 966 pass |
+| Language server | 231,011 requests on Query core, Hono, zod and Effect, and in the editor tests of TypeScript | 229,639 same, 1,216 not judged (Go has more than one answer), 156 known differences |
+| API | 179,593 requests on the same projects | 179,253 same, 336 not judged (Go has more than one answer), 4 known differences |
+| Types, builds, editor | The type and symbol of each node of 5 projects, `tsc -b` in 52 steps on 5 repositories, 12 editor sessions | 255 of 255 items same, with `--fast` 250 of 250 |
+| WebAssembly | The package tests, and the test cases of TypeScript with emit against the native `tsc-rs` | 19 of 19 package tests pass. All test cases give the same bytes, but 7 print another path for the lib files |
 
-- The corpus is all of Go's `testdata/tests/cases/compiler` and `conformance`, except what Go
-  skips too (44 files, 1,720 configurations, 8 emit checks). Types, symbols and source maps match.
-- The test suite skips 3,637 names: the 1,728 above, 1,906 Go baseline files that no ported test
-  compares (1,763 are fourslash, see the language server row) and 3 others.
-- Requests in neither column: Go's own answer changed on a second run (365 LSP, 55 API), or the
-  request had no item to resolve (13,767 LSP).
-- The 4 API differences are in the list of file-system callbacks that `tsc-rs` makes, not in the
-  answers. The allowed gate item is a resolution trace whose order changes between threaded Go runs.
+- The known differences are not errors in the check. All 17 are in the build info (`.tsbuildinfo`) of real projects: see [Known problems](#known-problems).
+- Real projects: in 57 comparisons Go itself gives more than one answer, and ours is one of them.
+  337 comparisons have a known difference. Almost all of them are the build info after an edit. The rest are a
+  count of `--extendedDiagnostics` or lines of a trace.
+- Language server: 130 of the known differences are the Effect rules and refactors, which Go does not have. The
+  other 26 are texts of errors in requests that make Go itself panic. API: `tsc-rs` asks the file system of the
+  client for a few files more than Go.
+- What this does not show: `--fast` can depend on the timing of the threads. A test finds a wrong order
+  only when it happens. So we run the same program many times, also with random pauses.
 
 ## Benchmark: T3 Code
 
 Full type check of [T3 Code](https://github.com/pingdotgg/t3code) at
 [`cd41c4ad`](https://github.com/pingdotgg/t3code/tree/cd41c4ada0c70cc2eec95ecd7266f3dab010c58c),
 with and without Effect diagnostics. Each time is the **sum of the medians** for `apps/server`,
-`apps/web`, `apps/mobile`, `packages/client-runtime` and `packages/shared`, not the elapsed time
-of the parallel benchmark workflow. Lower is faster.
+`apps/web`, `apps/mobile`, `packages/client-runtime` and `packages/shared`. Lower is faster. Bar
+length is in proportion to time.
 
 **With Effect diagnostics**
 
-Bar length is in proportion to time.
+| Checker | Time | Relative time | Speed vs tsc 7 |
+| --- | ---: | --- | ---: |
+| `tsc-rs --fast` | 1.28s | █ | 26.59× |
+| `tsc-rs` | 4.28s | █ | 7.95× |
+| `tsc-rs` 0.8.0 `--fast` | 6.89s | █ | 4.93× |
+| `tsc-rs` 0.8.0 | 10.03s | █ | 3.39× |
+| `tsc` 7 (Effect) | 33.98s | ████ | baseline |
+| `bun check` + `effect-tsgo` | 55.37s | ██████ | 0.61× |
+| `tsc` 6 (Effect plugin) | 224.76s | ████████████████████████ | 0.15× |
+
+`tsc-rs --fast` is 26.6 times as fast as `tsc` 7 with the Effect patch, and the default mode 7.9 times. `bun check` has no Effect diagnostics, so `effect-tsgo diagnostics` runs after it. Its time is in the row.
+
+**Without Effect diagnostics**
 
 | Checker | Time | Relative time | Speed vs tsc 7 |
 | --- | ---: | --- | ---: |
-| `tsc-rs --fast` | 9.77s | █ | 4.35× |
-| `tsc-rs` | 14.30s | ██ | 2.98× |
-| `tsc` 7 | 42.55s | █████ | baseline |
-| `bun check` | 59.24s | ███████ | 0.72× |
-| `tsc` 6 | 191.00s | ████████████████████████ | 0.22× |
+| `tsc-rs --fast` | 0.98s | █ | 20.43× |
+| `tsrs --fast` | 2.20s | ███ | 9.12× |
+| `bun check` | 2.25s | ███ | 8.95× |
+| `tsc-rs` | 3.26s | ████ | 6.17× |
+| `tsrs` | 4.09s | █████ | 4.92× |
+| `tsc-rs` 0.8.0 `--fast` | 5.78s | ███████ | 3.48× |
+| `tsc-rs` 0.8.0 | 7.58s | █████████ | 2.65× |
+| `tsc` 7 | 20.12s | ████████████████████████ | baseline |
 
-With Effect, `tsc-rs --fast` is fastest: 4.35× the Effect-patched `tsc` 7 and 6.1× Bun
-followed by the separate Effect pass. On the smallest projects (`apps/mobile`,
-`packages/shared`) `--fast` gains little or nothing.
+What the tools report in these projects:
 
-<details>
-<summary><strong>Without Effect diagnostics</strong></summary>
+| Checker | Effect diagnostics | Other lines with a TypeScript code |
+| --- | ---: | ---: |
+| `tsc` 7 (Effect) | 4,823 | 26 |
+| `tsc-rs` 0.8.0 | 4,823 | 27 |
+| `tsc-rs` 0.8.0 `--fast` | 4,823 | 27 |
+| `tsc-rs` | 4,823 | 27 |
+| `tsc-rs --fast` | 4,823 | 27 |
+| `bun check` + `effect-tsgo` | 4,823 | 1 |
+| `tsc` 6 (Effect plugin) | 291 | 14 |
 
-Bar length is in proportion to time.
+Method: 2026-12-16, 16 vCPUs (AMD EPYC), 32 GB, each tool in turn, median of 5 runs (3 for `tsc` 6), `--noEmit --incremental false --composite false` and default thread counts. `@effect/tsgo` 0.51.1 gives the patched `tsc` 7 (TypeScript 7.0.2, not our pin). `tsc` 6 is 6.0.3 with `@effect/language-service` 0.87.4, on Node 26.13.1 with 16 GB of heap. Bun is 1.5.0-canary.1+c5362f7e8. The table without Effect is from the benchmark below, and its configs have no Effect plugin.
 
-| Checker | Time | Relative time | Speed vs tsc 7 |
-| --- | ---: | --- | ---: |
-| `bun check` | 6.24s | ██ | 3.12× |
-| `tsc-rs --fast` | 6.91s | ██ | 2.81× |
-| `tsc-rs` | 7.95s | ██ | 2.45× |
-| `tsc` 7 | 19.45s | █████ | baseline |
-| `tsc` 6 | 87.87s | ████████████████████████ | 0.22× |
-
-`tsc-rs` is 0.6.0. Bun is fastest without Effect.
-
-</details>
-
-Diagnostics matter when comparing these times:
-
-- Without Effect, `tsc-rs` and `tsc-rs --fast` match the pinned `tsc` 7 diagnostics exactly.
-  Both Rust modes and `tsc` 6 report the same TS2322 in the server fixture. Bun reports no
-  TypeScript errors.
-- With Effect, `tsc-rs`, `tsc-rs --fast` and the native Effect compiler agree on
-  **4,823 Effect diagnostics**, including 4,602 unstable-API warnings. The separate Effect
-  pass after Bun reports the same rules and messages, with different path and severity
-  formatting.
-- The native Effect compilers also report 26 TS2790 diagnostics. `tsc-rs` additionally
-  reports the TS2322 above, which the pinned `tsc` 7 also reports; the Effect compiler's older
-  TypeScript version does not. The JavaScript Effect plugin uses a different rule set and
-  reports 305 diagnostics in total. These tools do not all perform identical checks.
-
-Measured on 2026-10-13 UTC, on Blacksmith `blacksmith-16vcpu-ubuntu-2404` runners
-(16 AMD EPYC vCPUs, about 62 GiB RAM). Each project/mode has its own runner; all five checkers
-for that case run on that same runner. Every cell has 5 runs after 1 warmup, with
-`--noEmit --incremental false --composite false` and default thread counts. TypeScript 6
-runs on Node 24.19.0 with a 16 GiB heap.
-
-Without Effect, the configs have no Effect plugin and `tsc` 7 is 7.1.0-dev.20261008.1 (the
-pin of 0.6.0). With Effect, `@effect/tsgo` 0.51.1 supplies its TypeScript 7.0.2 executable; the
-JavaScript comparison uses TypeScript 6.0.3 and `@effect/language-service` 0.87.4. Bun is
-1.4.4-canary.1+c69a636b9. `tsc-rs` is 0.6.0: a release PGO build without BOLT of the tag
-source ([`a8c5b7063`](https://github.com/pingdotgg/ts-rust/commit/a8c5b7063eed1ba2929ee78a7dd3508ebd43a6f8)), the same build
-process as the npm packages. `tsc-rs --fast` is the same binary with `--fast`.
-
-[Results, samples, hashes and per-case metadata](docs/benchmarks/2026-10-13-blacksmith.json)
-come from [this Blacksmith run](https://github.com/pingdotgg/ts-rust/actions/runs/38461793814),
-which also measured the app benchmark below.
-The [workflow](.github/workflows/bench-apps.yml) caches the verified compiler and prepared
-inputs before running the comparisons in parallel. The T3 Code runner is
-[scripts/bench-apps/t3code.sh](scripts/bench-apps/t3code.sh).
+The table at the top of this page is older. It is of tsc-rs 0.6.0, measured on 2026-10-13 on
+Blacksmith runners with 16 vCPUs:
+[results, samples, hashes and metadata](docs/benchmarks/2026-10-13-blacksmith.json) of
+[this run](https://github.com/pingdotgg/ts-rust/actions/runs/38461793814). Do not compare its times
+with the ones here: the machine is another one. The
+[benchmark workflow](.github/workflows/bench-apps.yml) and [scripts/bench-apps](scripts/bench-apps)
+repeat it.
 
 ## Benchmark: real-world apps
 
-Full type check of six open-source apps on Blacksmith `blacksmith-16vcpu-ubuntu-2404`
-runners (16 AMD EPYC vCPUs, about 62 GiB RAM). Each app has its own runner; all five checkers
-for an app ran on that runner. Lower times are faster.
+Full type check (`--noEmit`, not incremental) of six open-source apps and the five projects of T3
+Code. Median of 7 runs, in seconds. Lower is faster. The fastest tool of each row is bold.
 
-| App | `tsc` 6 | `tsc` 7 | `tsc-rs` 0.6.0 | `tsc-rs` 0.6.0 `--fast` | `bun check` |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| [VS Code](https://github.com/microsoft/vscode/tree/3f07e1aba32acacb8b08ae91bfdc954b580ad1fd) | 91.75s | 9.57s | 4.81s | 2.64s | 2.32s |
-| [Sentry (frontend)](https://github.com/getsentry/sentry/tree/8294650589dbd26f230c73f4ab26b62a68aede8f) | 80.27s | 13.49s | 5.30s | 2.97s | 6.93s |
-| [Playwright](https://github.com/microsoft/playwright/tree/d469960fdfc461e2d5795a3fa48a58a52a91ecaf) | 6.33s | 0.82s | 0.41s | 0.33s | 0.27s |
-| [Excalidraw](https://github.com/excalidraw/excalidraw/tree/53973c3a423fbd75a4ce68107786b4fcb90e4968) | 6.85s | 1.42s | 0.62s | 0.48s | 0.24s |
-| [TypeORM](https://github.com/typeorm/typeorm/tree/c64a1f052fc39f6688b6b73b83d065d7147ba8bb) | 5.60s | 0.70s | 0.39s | 0.27s | 0.15s |
-| [tRPC (server package)](https://github.com/trpc/trpc/tree/d756e591a5e37ef20b8d75ecd4d736c195497289) | 1.55s | 0.17s | 0.09s | 0.09s | 0.10s |
-| **Geometric mean vs `tsc` 6** | **1.0×** | **7.3×** | **15.3×** | **21.2×** | **24.0×** |
+**16 vCPUs (AMD EPYC), 32 GB, a cloud machine** (`tsc-rs` is commit `9422afea8`)
 
-`tsc-rs` 0.6.0 is **2.10× faster than `tsc` 7** across these apps (geometric mean).
-The corresponding figures are 2.90× for `tsc-rs --fast` and 3.29× for Bun. Bun is fastest
-on four apps; `tsc-rs --fast` is fastest on Sentry and `tsc-rs` on tRPC, where `--fast`
-gains nothing (0.088 s against 0.085 s).
+| Project | `tsc` 7 | `tsc-rs` 0.8.0 | `tsc-rs` 0.8.0 `--fast` | `tsc-rs` | `tsc-rs --fast` | `tsrs` | `tsrs --fast` | `bun check` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| [VS Code](https://github.com/microsoft/vscode/tree/3f07e1aba32acacb8b08ae91bfdc954b580ad1fd) | 9.04 | 5.10 | 2.37 | 1.98 | **0.716** | 2.68 | 0.890 | 1.29 |
+| [Sentry (frontend)](https://github.com/getsentry/sentry/tree/8294650589dbd26f230c73f4ab26b62a68aede8f) | 10.03 | 5.68 | 3.24 | 1.89 | **0.636** | 2.82 | 0.999 | 2.90 |
+| [Playwright](https://github.com/microsoft/playwright/tree/d469960fdfc461e2d5795a3fa48a58a52a91ecaf) | 0.901 | 0.424 | 0.240 | 0.196 | **0.074** | 0.250 | 0.120 | 0.184 |
+| [TypeORM](https://github.com/typeorm/typeorm/tree/c64a1f052fc39f6688b6b73b83d065d7147ba8bb) | 0.680 | 0.410 | 0.231 | 0.159 | **0.081** | 0.228 | 0.128 | 0.131 |
+| [Excalidraw](https://github.com/excalidraw/excalidraw/tree/53973c3a423fbd75a4ce68107786b4fcb90e4968) | 1.61 | 0.745 | 0.470 | 0.225 | **0.078** | 0.304 | 0.149 | 0.214 |
+| [tRPC (server package)](https://github.com/trpc/trpc/tree/d756e591a5e37ef20b8d75ecd4d736c195497289) | 0.209 | 0.094 | 0.097 | 0.050 | **0.046** | 0.062 | 0.054 | 0.095 |
+| [T3 Code `apps/server`](https://github.com/pingdotgg/t3code/tree/cd41c4ada0c70cc2eec95ecd7266f3dab010c58c/apps/server) | 11.00 | 3.57 | 2.49 | 1.51 | **0.355** | 1.97 | 0.700 | 0.911 |
+| [T3 Code `apps/web`](https://github.com/pingdotgg/t3code/tree/cd41c4ada0c70cc2eec95ecd7266f3dab010c58c/apps/web) | 3.88 | 1.83 | 1.39 | 0.774 | **0.274** | 0.958 | 0.632 | 0.625 |
+| [T3 Code `apps/mobile`](https://github.com/pingdotgg/t3code/tree/cd41c4ada0c70cc2eec95ecd7266f3dab010c58c/apps/mobile) | 2.70 | 1.17 | 0.995 | 0.534 | **0.166** | 0.633 | 0.474 | 0.334 |
+| [T3 Code `client-runtime`](https://github.com/pingdotgg/t3code/tree/cd41c4ada0c70cc2eec95ecd7266f3dab010c58c/packages/client-runtime) | 1.72 | 0.688 | 0.598 | 0.315 | **0.132** | 0.365 | 0.287 | 0.246 |
+| [T3 Code `shared`](https://github.com/pingdotgg/t3code/tree/cd41c4ada0c70cc2eec95ecd7266f3dab010c58c/packages/shared) | 0.822 | 0.326 | 0.305 | 0.126 | **0.058** | 0.164 | 0.111 | 0.132 |
+| **Speed, `tsc` 7 = 1** (geometric mean) | **1.0×** | **2.2×** | **3.1×** | **5.3×** | **13.4×** | **4.1×** | **7.5×** | **5.8×** |
 
-Diagnostics differ between compilers. `tsc-rs`, `tsc-rs --fast` and the pinned `tsc` 7
-produce identical full diagnostics: 10 on VS Code, 2 on Sentry, and none on the other four
-apps. `tsc` 6 reports 9 on VS Code and none on the others. Bun reports none on any app.
-The time comparisons do not imply identical checking behavior for Bun or `tsc` 6.
+`tsc-rs --fast` is the fastest tool on all 11 projects. On average (geometric mean) it needs 0.56 of the time of `tsrs --fast`, 0.44 of the time of `bun check`, and 0.07 of the time of `tsc` 7. The default mode of `tsc-rs` needs 0.77 of the time of the default mode of `tsrs`.
 
-Measured on 2026-10-13: median of 5 runs after 1 warmup, `--noEmit --incremental false`,
-default thread counts, and direct native binaries. `tsc` 6 runs on Node 24.19.0 with a 16 GiB
-heap. Versions: TypeScript 6.0.3 and 7.1.0-dev.20261008.1 (the pin of 0.6.0), `tsc-rs` 0.6.0,
-and Bun 1.4.4-canary.1+c69a636b9. The `tsc-rs` build is release PGO without BOLT, static
-musl, built from the tag source with the same training process as the release workflow.
+<details>
+<summary><strong>6 cores, 12 threads (AMD EPYC 4245P), a machine with no other work</strong></summary>
 
-[Results, samples, hashes and input revisions](docs/benchmarks/2026-10-13-blacksmith.json)
-come from [this Blacksmith run](https://github.com/pingdotgg/ts-rust/actions/runs/38461793814),
-the same run as the T3 Code benchmark above. Every job passed.
+`tsc-rs` is commit `9422afea8`.
 
-The pinned app inputs use the same preparation as the earlier benchmark:
+| Project | `tsc` 7 | `tsc-rs` 0.8.0 | `tsc-rs` 0.8.0 `--fast` | `tsc-rs` | `tsc-rs --fast` | `tsrs` | `tsrs --fast` | `bun check` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| [VS Code](https://github.com/microsoft/vscode/tree/3f07e1aba32acacb8b08ae91bfdc954b580ad1fd) | 6.10 | 3.67 | 2.54 | 1.53 | **0.823** | 2.05 | 1.18 | 1.45 |
+| [Sentry (frontend)](https://github.com/getsentry/sentry/tree/8294650589dbd26f230c73f4ab26b62a68aede8f) | 7.09 | 4.11 | 2.92 | 1.29 | **0.596** | 2.04 | 1.14 | 2.81 |
+| [Playwright](https://github.com/microsoft/playwright/tree/d469960fdfc461e2d5795a3fa48a58a52a91ecaf) | 0.628 | 0.347 | 0.262 | 0.148 | **0.091** | 0.188 | 0.130 | 0.163 |
+| [TypeORM](https://github.com/typeorm/typeorm/tree/c64a1f052fc39f6688b6b73b83d065d7147ba8bb) | 0.466 | 0.279 | 0.208 | 0.109 | **0.068** | 0.167 | 0.114 | 0.118 |
+| [Excalidraw](https://github.com/excalidraw/excalidraw/tree/53973c3a423fbd75a4ce68107786b4fcb90e4968) | 1.08 | 0.566 | 0.585 | 0.172 | **0.082** | 0.228 | 0.145 | 0.198 |
+| [tRPC (server package)](https://github.com/trpc/trpc/tree/d756e591a5e37ef20b8d75ecd4d736c195497289) | 0.141 | 0.072 | 0.074 | 0.037 | **0.035** | 0.044 | 0.039 | 0.069 |
+| [T3 Code `apps/server`](https://github.com/pingdotgg/t3code/tree/cd41c4ada0c70cc2eec95ecd7266f3dab010c58c/apps/server) | 7.92 | 2.46 | 2.23 | 1.04 | **0.390** | 1.48 | 0.788 | 0.807 |
+| [T3 Code `apps/web`](https://github.com/pingdotgg/t3code/tree/cd41c4ada0c70cc2eec95ecd7266f3dab010c58c/apps/web) | 2.69 | 1.39 | 1.40 | 0.564 | **0.280** | 0.741 | 0.732 | 0.496 |
+| [T3 Code `apps/mobile`](https://github.com/pingdotgg/t3code/tree/cd41c4ada0c70cc2eec95ecd7266f3dab010c58c/apps/mobile) | 1.84 | 0.877 | 1.05 | 0.386 | **0.183** | 0.496 | 0.568 | 0.294 |
+| [T3 Code `client-runtime`](https://github.com/pingdotgg/t3code/tree/cd41c4ada0c70cc2eec95ecd7266f3dab010c58c/packages/client-runtime) | 1.16 | 0.521 | 0.645 | 0.231 | **0.107** | 0.292 | 0.325 | 0.217 |
+| [T3 Code `shared`](https://github.com/pingdotgg/t3code/tree/cd41c4ada0c70cc2eec95ecd7266f3dab010c58c/packages/shared) | 0.557 | 0.245 | 0.256 | 0.095 | **0.051** | 0.126 | 0.089 | 0.106 |
+| **Speed, `tsc` 7 = 1** (geometric mean) | **1.0×** | **2.0×** | **2.2×** | **5.0×** | **9.4×** | **3.7×** | **5.0×** | **4.5×** |
 
-- Excalidraw: remove `baseUrl`, which native TypeScript no longer supports.
-- TypeORM: use `nodenext` module resolution.
-- VS Code: install the Electron typings normally supplied by its postinstall.
-- Playwright: generate the injected sources normally supplied by its build.
+`tsc-rs --fast` is the fastest tool on all 11 projects. On average (geometric mean) it needs 0.53 of the time of `tsrs --fast`, 0.48 of the time of `bun check`, and 0.11 of the time of `tsc` 7. The default mode of `tsc-rs` needs 0.74 of the time of the default mode of `tsrs`. The columns of `tsc` 7 and `tsc-rs` 0.8.0 are from a run on another machine of the same type, some hours before. The times of `tsrs` and Bun in the two runs differ by less than 3%.
 
-The scripts are in [scripts/bench-apps](scripts/bench-apps). The
-[benchmark workflow](.github/workflows/bench-apps.yml) caches the verified compiler and each
-prepared project, then runs each comparison on a separate runner of the same size. Each
-comparison keeps all compilers on one runner and saves their full output and exit codes.
+</details>
 
-### Why `bun check` is faster
+The tools do not do the same work:
 
-The lead of `bun check` is all in the check step. Its checkers share one type store on all cores.
-`tsc` 7 runs 4 checkers, and each one makes its own copies of the types it needs: on T3 Code
-`apps/server`, 57% of the types. `tsc-rs` keeps the `tsc` 7 model, because its goal is output that
-is identical to `tsc` 7. More checkers or one shared store would change that output, so `tsc-rs`
-does not copy them. `--checkers 8` uses more cores with output identical to `tsc` 7 at
-`--checkers 8` (see [Status](#status)).
+- `tsc-rs` 0.8.0, `tsc-rs` 0.8.0 `--fast`, `tsc-rs` and `tsc-rs --fast` report the errors of `tsc` 7 in each project: 10 in VS Code, 2 in Sentry (frontend) and 1 in T3 Code `apps/server`, and none in the others. `tsrs`, `tsrs --fast` and `bun check` report other errors: 0 in VS Code, where `tsc` 7 has 10 and 1 in Sentry (frontend), where `tsc` 7 has 2.
+- `tsrs` 7.1.0-rc.5 and Bun follow a later TypeScript (7.1.1) than the pin of `tsc-rs`. A part of
+  the differences in errors and in work comes from this.
+- `tsc-rs` 0.8.0 is the last release on npm, with the old core and the pin of 2026-10-08.
 
-Per thread, `tsc-rs` is not slower. On T3 Code it was 1.5× to 7× faster per thread than
-`bun check`, and on 28 other open-source repos the two did about the same check work per thread.
-`tsc-rs` also loads and parses files as fast as `bun check` or faster.
+[docs/benchmarks/results.md](docs/benchmarks/results.md) has the CPU time and the peak memory of each
+tool, the versions, the commits of the projects, the changes that we made to their configs, and the
+commands.
 
-The output is not the same. `bun check` gave output identical to `tsc` 7 on 37 of 60 open-source
-repos, and `tsc-rs` on all 60. `bun check` also reports errors that `tsc` 7 does not, for example
-TS2749 on T3 Code `apps/server`. These numbers are from our studies of 2026-10-07 and 2026-10-08,
-with `tsc-rs` 0.1.0 and R179 on Linux.
+### How `--fast` works
+
+`tsc` 7 starts 4 checkers and gives each one its files before the check starts. Each checker makes its
+own copy of the types that it needs. So more checkers repeat more work, and on the projects above most
+types are made more than one time.
+
+`--fast` has one store of types for all threads, as `bun check` has. (`tsrs --fast` shares a small part:
+the types of some declarations.) A worker takes the next file when it is ready. It computes a type one
+time and publishes it, and each other worker reads it without a lock. When two workers compute the same
+value at the same time, one result stays and the other one is dropped.
+
+The difficult part is the order. Go has answers that depend on what was checked before: which of two
+types is newer, whether a type is known already, where a circle of types starts, whether a limit such as
+TS2589 is reached. In `tsc` 7 each checker has its files before the check starts, so its order is always
+the same. With one store and many threads the order changes from run to run. So `--fast` has these rules:
+
+1. The order of the threads never decides. Where Go asks which of two types is newer, a worker uses that
+   order only when it made both types itself, for the file that it checks.
+2. When something of another file decides, two answers are possible. `--fast` looks if both end in the
+   same result. Then that is the result.
+3. If not, the file has a sign: its answer can depend on other files. Then the file is checked again, in
+   another order or by a new checker that shares nothing and does what Go does.
+4. A type that needs itself (a circle) can have another error where the check enters the circle. So a
+   file with a circle is checked again from its last statement to its first. When that finds other
+   errors, all files with a circle are checked again in the order of the program.
+5. A value that is right only for one file (because of a circle, a limit or the order) stays with the
+   worker that made it. The others do not get it.
+6. When a limit decides an error, or when too many files have a sign, the whole program is checked again
+   as in the default mode. Such a run takes longer than a run without `--fast`.
+
+With these rules the answer must not depend on which worker checks which file. The default mode does none
+of this: it keeps the 4 checkers and the order of Go.
 
 ## Known problems
 
-- In some monorepos, the source files of a workspace package are reachable both through
-  `node_modules` and through a direct import. There, `tsc-rs` can write output for more of those
-  files than `tsc` does, and report TS6059 (file is not under `rootDir`) for them. `tsc` decides
-  this by timing, so its own result changes between runs. `tsc-rs` gives the same result in every
-  run (the result of TypeScript 6).
+- `--fast` with one store of types is new. We compare it with Go on the projects and test cases above, in
+  many runs. We also compare it on programs from random generators, with many types that refer to each
+  other in circles over several files. The last run (2026-12-15, commit `899f59a43`) had 33,213 such programs, and 5 of them had a wrong error. The default mode does not use the store. If `--fast`
+  prints other errors than a run without it, please report it.
+- With `--fast`, an error can be missing that Go prints only because the same checker checked another file
+  before. We know one such test (a type that another file has marked as in use). When Go checks that file
+  alone, it prints no error either.
+- `--fast` takes longer than the default mode when it must check the whole program again. On 2026-12-15
+  this was so in 11 of 161 configurations of 12 repositories. 6 of the 11 are in zod, which has errors at
+  a limit.
+- After an edit, the build info (`.tsbuildinfo`) of a project with `noEmit` is not the same as Go's. Go stores
+  a hash of the `.d.ts` text of a file. In a project of more than 32 files, `tsc-rs` stores the hash of the
+  file itself, because it takes longer to make the `.d.ts` text than to check. Go also notes there a few
+  `package.json` files that only this step looks for. The errors of the next run are the same.
 - In `tsc -b`, when one project imports the output of another project without a project reference,
   the two projects can build at the same time. Then `tsc` reads each output file before or after the
   other project writes it. This is timing, so the result of `tsc` changes between runs, file by
@@ -351,16 +409,24 @@ with `tsc-rs` 0.1.0 and R179 on Linux.
   that project ends. So it can read old or missing output where `tsc` reads new output, or the
   reverse. Often the only difference is the file hashes in the reading project's `.tsbuildinfo`.
   Sometimes it is an error, such as TS2305, TS2307 or TS2322. Add the reference to fix it.
+- In some monorepos, the source files of a workspace package are reachable both through
+  `node_modules` and through a direct import. There, `tsc-rs` can write output for more of those
+  files than `tsc` does, and report TS6059 (file is not under `rootDir`) for them. `tsc` decides
+  this by timing, so its own result changes between runs. `tsc-rs` gives the same result in every
+  run (the result of TypeScript 6).
 - Some errors print a private name with a number (`#4@#secret`). `tsc -b` and `tsc -w` check more than
   one program in a process, and there the number depends on the order of the checks, as in `tsc`. So
-  it can change between runs.
-- In the editor, memory grows slowly during long edit sessions: 3.1 to 4.6 MiB per 1,000 edits in
-  our 10,000-edit sessions, where `tsc` grows 2.6 to 2.8. It starts within 10% of `tsc`'s, and from
-  about edit 20 it stays below `tsc`'s. After 10,000 edits (two sessions each) it was 232 and 249
-  MiB against `tsc`'s 291 and 305 MiB on Query core, and 314 and 324 MiB against 417 and 422 MiB on
-  Hono.
+  it can change between runs. With `--fast` it can change in each run.
+- On Linux (5.9 or newer), a small helper process gives the memory back to the system after `tsc` has
+  ended, so that you do not wait for this. It ends by itself after a few milliseconds. It does not start in
+  a container whose first process does not collect such processes: there, the exit takes 5 ms (150 MB) to
+  100 ms (3 GB) longer.
 - `tsc-rs --version` prints the TypeScript version that it ports (7.1.0-beta), not the npm
   version. The compiler matches `typesVersions` against it.
+
+In the editor, the memory no longer grows with each edit. In sessions of 200 edits on Query core and Hono,
+the language server added 19 and 22 MiB, and Go's added 95 and 153 MiB. In sessions of 1,000
+edits on 2026-12-15 it grew by 0.03 MiB or less for each edit. We have not run longer sessions with this core.
 
 ## Development
 
@@ -369,7 +435,18 @@ with `tsc-rs` 0.1.0 and R179 on Linux.
 files stay in `crates/ts_goport/src`. The fourth, `goport_cell`, is the kernel: the heap of the
 nodes, symbols and types, the allocator, the shared containers, and all code with `unsafe`. The
 fifth, `goport_packed`, packs the lib files, the messages and some tables for the wasm module. The
-compiler uses the lib files in `crates/ts_goport/libs`.
+compiler uses the lib files in `crates/ts_goport/libs`, and parses and binds them on each run.
+
+How the core works, in short:
+
+- AST nodes, symbols, types, signatures, mappers and names are objects in one heap. A handle to an
+  object has 4 bytes, and a read of a field is one instruction. `crates/ts_goport/parts/goport_cell/src/heap.rs`
+  has the heap, and `alloc.rs` beside it the allocator.
+- `unsafe` is forbidden in `ts_goport` and in each parts crate but `goport_cell`. Two crates around the
+  compiler have some too: `crates/ts_wasm` (the edge of the wasm module) and the changed `hashbrown`.
+- `crates/vendor` has a changed copy of `hashbrown` and `rustc-hash`: hundreds of types of maps share one
+  copy of the table code ([crates/vendor/README.md](crates/vendor/README.md)).
+
 `tools/ts_ast_codegen` generates `crates/ts_goport/src/ast/ast_generated.rs` and
 `crates/ts_goport/src/astdata/syntax_kind.rs`, and
 `tools/ts_diagnostics_codegen` generates `crates/ts_goport/src/diagnostics/catalog.rs` and
@@ -393,10 +470,23 @@ run with
   [saved state](docs/typechecker-state/current.json)
 - How the project started: [docs/history.md](docs/history.md)
 
+### The release build
+
+`crates/ts_goport/scripts/build-release.sh` builds the `tsc` that we ship. Its header has the steps.
+
+- It builds the compiler two times. The first build counts what runs while it checks 8 projects. The
+  second build uses these counts: hot functions are built for speed, all others for size.
+- The standard library is built from source in the same step. The build for wasm uses a changed standard
+  library ([scripts/wasm](scripts/wasm)).
+- On Linux, two builds of one commit with the same C compiler give the same bytes, also on another
+  machine (not on an emulated CPU). On macOS and Windows this is true only with the same saved profiles.
+- On Linux it needs `sudo` with no password for the training. macOS and Windows do not need it.
+
 ### Develop on Windows
 
 CI builds and tests `x86_64-pc-windows-msvc` (the Windows job of
-[ci.yml](.github/workflows/ci.yml)).
+[ci.yml](.github/workflows/ci.yml)). The shipped tsc.exe is a `gnullvm` build
+(`crates/ts_goport/scripts/build-release.sh` tells why).
 
 - Install Rust with the MSVC toolchain (rustup's default on Windows) and the Visual Studio Build
   Tools (C++ workload).
