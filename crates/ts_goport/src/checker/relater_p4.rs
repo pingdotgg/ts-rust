@@ -649,7 +649,10 @@ impl Checker {
             let mut relation = self.relation_of(kind).borrow_mut();
             relation.compare_template(source, target);
         }
-        let entry = self.related(kind, id);
+        let mut entry = self.related(kind, id);
+        if entry == RelationComparisonResult::NONE && self.has_frames() {
+            entry = self.related_in_run(&mut r.borrow_mut(), id);
+        }
         if entry != RelationComparisonResult::NONE {
             if report_errors
                 && entry.intersects(RelationComparisonResult::FAILED)
@@ -737,7 +740,7 @@ impl Checker {
                 // We stop relating if we reach 100 levels of nesting. This is a backstop to catch infinite recursion
                 // that wasn't caught by isDeeplyNestedType. It will also stop relating types that truly are over 100
                 // levels deep, but those are exceedingly rare.
-                self.reach_limit();
+                self.reach_silent_limit();
                 self.end(frame);
                 return Ternary::MAYBE;
             }
@@ -756,8 +759,8 @@ impl Checker {
                 {
                     rb.expanding_flags |= ExpandingFlags::SOURCE;
                 } else {
-                    rb.expanding_flags |=
-                        self.unsure_source(rb.expanding_flags, &rb.source_stack, 3);
+                    let unsure = self.unsure_source(rb.expanding_flags, &rb.source_stack, 3);
+                    rb.expanding_flags |= unsure.answer(&rb.doubt);
                 }
             }
             if recursion_flags.intersects(RecursionFlags::TARGET) {
@@ -772,8 +775,8 @@ impl Checker {
                 {
                     rb.expanding_flags |= ExpandingFlags::TARGET;
                 } else {
-                    rb.expanding_flags |=
-                        self.unsure_target(rb.expanding_flags, &rb.target_stack, 3);
+                    let unsure = self.unsure_target(rb.expanding_flags, &rb.target_stack, 3);
+                    rb.expanding_flags |= unsure.answer(&rb.doubt);
                 }
             }
             (maybe_start, save_expanding_flags, rb.expanding_flags)
@@ -827,6 +830,14 @@ impl Checker {
                 rb.target_ids.truncate(rb.target_stack.len());
             }
             rb.expanding_flags = save_expanding_flags;
+            // Go does not look into types that are nested too deep.
+            if expanding_flags.is_unsure()
+                && !save_expanding_flags.is_unsure()
+                && (result != Ternary::TRUE
+                    || propagating_variance_flags != RelationComparisonResult::NONE)
+            {
+                self.open_doubt(rb);
+            }
             rb.source_stack.is_empty() && rb.target_stack.is_empty()
         };
         if result != Ternary::FALSE {
@@ -843,46 +854,28 @@ impl Checker {
             // we leave them on the stack such that when we hit depth zero
             // above, we can report all of them as successful.
         } else {
-            // With other first creators Go says `Maybe` here and does not compare.
-            if expanding_flags.is_unsure() && !save_expanding_flags.is_unsure() {
-                self.first_decides();
-            }
             // A false result goes straight into global cache (when something is false under
             // assumptions it will also be false without assumptions)
             let failed = RelationComparisonResult::FAILED | propagating_variance_flags;
+            let mut rb = r.borrow_mut();
             if !(report_errors && self.has_frames()) {
-                self.keep_related(kind, id, failed);
-            } else if entry == RelationComparisonResult::NONE {
+                self.keep_relation(&mut rb.doubt, kind, id, failed);
+            } else if entry == RelationComparisonResult::NONE && rb.doubt.is_none() {
                 // A comparison that reports errors can look at more and get
                 // more flags. In a store they must not depend on who was the
                 // first, so only this job knows the failure.
                 self.set_for_job(Related(kind, id), failed);
             }
-            r.borrow_mut().relation_count -= 1;
+            rb.relation_count -= 1;
+            drop(rb);
             self.reset_maybe_stack(r, maybe_start, propagating_variance_flags, false);
         }
         self.end(frame);
         result
     }
 
-    /// Go `relation.set(key, result)`. When another thread has found the other
-    /// answer, the caller has read values that do not fit to it, so the
-    /// statement runs again.
-    #[inline]
-    fn keep_related(
-        &mut self,
-        kind: RelationKind,
-        key: RelationKey,
-        result: RelationComparisonResult,
-    ) {
-        let known = self.set(Related(kind, key), result);
-        let answer = |it: RelationComparisonResult| it & RelationComparisonResult::SUCCEEDED;
-        if self.has_frames() && answer(known) != answer(result) {
-            self.lose();
-        }
-    }
-
     // Go: checker/relater.go:3202 resetMaybeStack
+    #[inline(always)]
     pub fn reset_maybe_stack(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -897,7 +890,7 @@ impl Checker {
         if mark_all_as_succeeded {
             for &(key, _) in &rb.maybe_keys[maybe_start..] {
                 let succeeded = RelationComparisonResult::SUCCEEDED | propagating_variance_flags;
-                self.keep_related(rb.kind, key, succeeded);
+                self.keep_relation(&mut rb.doubt, rb.kind, key, succeeded);
                 rb.relation_count -= 1;
             }
         } else if rb.maybe_keys.len() > maybe_start + 1 {

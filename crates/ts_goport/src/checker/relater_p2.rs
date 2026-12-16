@@ -992,7 +992,7 @@ impl Checker {
         // of the program computed. They are the same in each checker: Go
         // restarts a circular computation from its smallest symbol for that
         // (see below). The checkers of a store have one slot.
-        let shared = crate::fast_mode::enabled()
+        let shared = self.is_fast()
             && !self.has_frames()
             && self.tracer.is_none()
             && !symbol.declarations().is_empty();
@@ -1255,13 +1255,21 @@ impl Checker {
             // its variances, so now it would read old and new ones.
             self.never_final();
             self.lose();
-        } else if first != symbol {
+            return;
+        }
+        let same_as_first = self.find_variance_links(symbol).same_as_first();
+        let is_right = first == symbol || same_as_first.ready().is_some();
+        if !is_right {
             self.never_final();
-            if !self.has_checked(Once::Variances, first) {
-                self.first_decides();
-            }
-        } else if !self.has_checked(Once::Variances, first) {
+        }
+        // The first type of the group that this file asks for decides.
+        if self.has_checked(Once::Variances, first) {
+            return;
+        }
+        if is_right {
             let _ = self.first_check(Once::Variances, first);
+        } else {
+            self.first_decides();
         }
     }
 
@@ -1331,8 +1339,9 @@ impl Checker {
                 .all(|i| self.try_variances(VarianceTest::None, |c| is_right(c, i, all_open)))
         });
         let mut right_after = vec![is_proved; group.len()];
-        // Few groups need this. A large one takes too long.
-        if !is_proved && group.len() <= 16 {
+        // Few groups need this. A large one takes too long: 20 ms for 17 types
+        // of a table library, 200 ms for 27 of a server.
+        if !is_proved && group.len() <= 20 {
             for (it, is_right) in group.iter().zip(&mut right_after) {
                 *is_right = self.try_variances(VarianceTest::First, |c| is_same(c, it));
             }
@@ -1355,8 +1364,12 @@ impl Checker {
         let is_right = right_after.iter().all(|&is_right| is_right);
         for ((it, &variances), right_after) in group.iter().zip(&found).zip(right_after) {
             let _ = self.set(slot(self, it), variances);
-            if !is_right && (!right_after || it.symbol == first) {
-                let _ = self.set(self.find_variance_links(it.symbol).first(), first);
+            if !is_right {
+                let links = self.find_variance_links(it.symbol);
+                let _ = self.set(links.first(), first);
+                if right_after {
+                    let _ = self.set(links.same_as_first(), 1);
+                }
             }
         }
         frame

@@ -159,7 +159,7 @@ impl Checker {
             if self.is_unfinished(slot) {
                 // The type of an index signature asks for the members that
                 // shall have it. Who starts with the type gets another answer.
-                self.reach_limit();
+                self.first_decides();
             }
             return known;
         }
