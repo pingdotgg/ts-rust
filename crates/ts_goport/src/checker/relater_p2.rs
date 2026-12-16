@@ -71,6 +71,14 @@ fn is_required_property(property: SymbolId) -> bool {
         && !property.check_flags().intersects(CheckFlags::PARTIAL)
 }
 
+/// A generic type in the table of `with_shared_variances`: its first
+/// declaration and how many it has. A local declaration of an exported type
+/// makes a second symbol, with all declarations of the first one.
+fn shared_name(symbol: SymbolId) -> (Node, usize) {
+    let declarations = symbol.declarations();
+    (declarations[0], declarations.len())
+}
+
 impl Checker {
     // Go: checker/relater.go:909 findBestTypeForInvokable
     pub fn find_best_type_for_invokable(
@@ -1094,9 +1102,8 @@ impl Checker {
 
     /// Fast mode: the variances of `symbol` that a checker has shared.
     fn shared_variances(&self, symbol: SymbolId) -> Option<List<VarianceFlags>> {
-        let declaration = symbol.declarations()[0];
         crate::program::with_shared_variances(|all| {
-            let variances = all.get(&declaration)?;
+            let variances = all.get(&shared_name(symbol))?;
             Some(self.list_non_nil(variances))
         })
     }
@@ -1111,12 +1118,16 @@ impl Checker {
         for symbol in std::mem::take(&mut self.variance_group) {
             let variances = self.variance_links(symbol).variances();
             if !variances.is_empty() {
-                found.push((symbol.declarations()[0], variances.to_vec()));
+                found.push((shared_name(symbol), variances.to_vec()));
             }
         }
+        // After a sign the types can be those of this file only.
+        if self.limit_decides || self.first_file_decides.get() || self.cycle_decides {
+            return;
+        }
         crate::program::with_shared_variances(|all| {
-            for (declaration, variances) in found {
-                all.entry(declaration).or_insert(variances);
+            for (name, variances) in found {
+                all.entry(name).or_insert(variances);
             }
         });
     }

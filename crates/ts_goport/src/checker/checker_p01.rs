@@ -1266,6 +1266,17 @@ pub struct Checker {
     /// The declarations of private members that another file uses, and that
     /// file (`use_in_other_file`).
     pub uses: Vec<(Node, Node)>,
+    /// The type references of other files whose type arguments this checker
+    /// did not check (`check_type_reference_or_import`), with the value that
+    /// `total_instantiation_count` had when `instantiation_count` was 0.
+    pub left_out: Vec<(Node, u32)>,
+    /// Those of this file whose check needed `MANY_INSTANTIATIONS`.
+    pub costly_nodes: Vec<Node>,
+    /// The instantiations of all statements that needed `MANY_INSTANTIATIONS`
+    /// or more. The second number has only those of the files before this one.
+    pub costly_statements: (u32, u32),
+    /// The enums whose values are computed now (`compute_enum_member_values`).
+    pub open_enums: Vec<Node>,
     /// The check of this file made a type that keeps an order of this file.
     /// The next file needs a new checker (`fast_check.rs`).
     pub leaves_order: std::cell::Cell<bool>,
@@ -1707,6 +1718,10 @@ impl Checker {
             doubt_level: std::cell::Cell::new(0),
             deciding_imports: std::cell::RefCell::default(),
             uses: Vec::new(),
+            left_out: Vec::new(),
+            costly_nodes: Vec::new(),
+            costly_statements: (0, 0),
+            open_enums: Vec::new(),
             leaves_order: std::cell::Cell::new(false),
             relations_of_file: Vec::new(),
             counted_number: 0,

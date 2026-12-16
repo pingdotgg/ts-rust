@@ -2,6 +2,7 @@
 //! type node checks, function declaration checks, overload agreement checks,
 //! block and if statement checks, and known-truthy condition checks.
 
+use crate::checker::shared_rules::MANY_INSTANTIATIONS;
 use crate::diagnostics::Message;
 use crate::prelude::*;
 
@@ -58,11 +59,20 @@ impl Checker {
                     // errors, and each checker that needs the type of a
                     // function in it checks the signature. On Excalidraw the
                     // constraints of one signature were 70% of the work of 16
-                    // checkers. They wait for the check of their file.
-                    if self.is_foreign_file_node(node) {
+                    // checkers. They wait for the check of their file. A second
+                    // check does what Go does.
+                    if self.is_foreign_file_node(node) && !self.checks_again {
+                        if self.shared_rules.limits {
+                            let before = self.total_instantiation_count - self.instantiation_count;
+                            self.left_out.push((node, before));
+                        }
                         self.check_node_deferred(node);
                     } else {
+                        let before = self.total_instantiation_count;
                         self.check_type_argument_constraints(node, &type_parameters);
+                        if self.total_instantiation_count - before >= MANY_INSTANTIATIONS {
+                            self.costly_nodes.push(node);
+                        }
                     }
                 }
             }

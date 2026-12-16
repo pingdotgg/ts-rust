@@ -330,6 +330,13 @@ struct State {
     /// The checkers in use, between two runs of the pass.
     in_use: Vec<InUse>,
     doubts: Vec<OpenDoubt>,
+    /// How many checkers each thread has had before the one that it has now.
+    renewals: Vec<usize>,
+    /// Each checked file with its checker (`renewals` and the thread) and what
+    /// the checker left out in this file (`Checker::left_out`).
+    left_out: Vec<((usize, usize), usize, Vec<Node>)>,
+    /// `Checker::costly_nodes` of all files.
+    costly_nodes: Vec<Node>,
     /// `Job::imports` of each file that has a result from a second check.
     imports: FxHashMap<usize, Vec<usize>>,
     /// The pass ends without a result.
@@ -390,6 +397,9 @@ impl Pass {
                 lines: vec![Vec::new(); split.queues.len()],
                 in_use: split.queues.iter().map(|_| InUse::default()).collect(),
                 doubts: Vec::new(),
+                renewals: vec![0; split.queues.len()],
+                left_out: Vec::new(),
+                costly_nodes: Vec::new(),
                 imports: FxHashMap::default(),
                 stopped: false,
                 panic: None,
@@ -503,6 +513,7 @@ impl Pass {
                     renew_checker(me, &used.checked);
                     used = InUse::default();
                     let mut state = self.lock();
+                    state.renewals[me] += 1;
                     state.other_errors[me].clear();
                     let doubts = state.doubts.iter_mut();
                     for doubt in doubts.filter(|doubt| doubt.checker == me) {
@@ -565,8 +576,12 @@ impl Pass {
         checker.first_file_decides.set(false);
         checker.cycle_decides = false;
         checker.doubts.borrow_mut().clear();
+        checker.left_out.clear();
+        checker.costly_statements.1 = checker.costly_statements.0;
+        checker.instantiation_count = 0;
         checker.stops_at_sign = !checker.checks_again;
         let diagnostics = check(checker, file);
+        checker.start_instantiation_count();
         checker.stops_at_sign = false;
         let limit = checker.limit_decides;
         let first = checker.first_file_decides.get();
@@ -601,7 +616,10 @@ impl Pass {
             || first
             || checker.checks_again
             || checker.cycle_decides
-            || checker.leaves_order.get();
+            || checker.hides_a_limit()
+            || checker.leaves_order.get()
+            // The next file that needs the same type would not get the error.
+            || diagnostics.iter().any(|error| error.file.is_nil());
         let mut errors = Vec::new();
         for error in &checker.diagnostics.all()[seen..] {
             // A global diagnostic has no file.
@@ -652,6 +670,11 @@ impl Pass {
         let mut state = self.lock();
         state.has_errors |= !checked.diagnostics.is_empty();
         state.used.extend(used);
+        state.costly_nodes.append(&mut checker.costly_nodes);
+        let left_out = std::mem::take(&mut checker.left_out);
+        let left_out = left_out.into_iter().map(|(node, _)| node).collect();
+        let id = (state.renewals[me], me);
+        state.left_out.push((id, i, left_out));
         state.doubts.extend(doubts);
         let doubts = state.doubts.iter_mut();
         for doubt in doubts.filter(|doubt| doubt.in_use && doubt.checker == me) {
@@ -701,9 +724,36 @@ impl Pass {
         doubts.any(|doubt| doubt.in_use && doubt.checker == me)
     }
 
+    /// The files for which a checker left out a part that costs so much that it
+    /// can bring a statement to a limit. Takes the lists of `state`.
+    fn files_with_costs_left_out(state: &mut State) -> Vec<usize> {
+        let costly = std::mem::take(&mut state.costly_nodes);
+        if costly.is_empty() {
+            return Vec::new();
+        }
+        // The later files of the checker do not ask for the part again.
+        let mut checkers = Vec::new();
+        let mut files = Vec::new();
+        for (checker, file, nodes) in std::mem::take(&mut state.left_out) {
+            if nodes.iter().any(|node| costly.contains(node)) {
+                checkers.push(checker);
+            }
+            if checkers.contains(&checker) {
+                files.push(file);
+            }
+        }
+        files
+    }
+
     /// Compares each type that was not sure with the one that the checker of
-    /// its file has. The jobs for the files whose check took another type.
-    fn settle(&self, doubts: &[OpenDoubt], lines: &FxHashMap<usize, Vec<usize>>) -> Vec<Job> {
+    /// its file has. The jobs for the files whose check took another type, and
+    /// for `files`.
+    fn settle(
+        &self,
+        doubts: &[OpenDoubt],
+        files: Vec<usize>,
+        lines: &FxHashMap<usize, Vec<usize>>,
+    ) -> Vec<Job> {
         let types: Vec<_> = doubts
             .iter()
             .map(|&OpenDoubt { doubt, file, .. }| {
@@ -712,6 +762,10 @@ impl Pass {
             })
             .collect();
         let mut imports: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for file in files {
+            let line = lines.get(&file).cloned().unwrap_or_default();
+            imports.insert(file, line);
+        }
         for (doubt, own) in doubts.iter().zip(types) {
             if own.wait() == doubt.found {
                 continue;
@@ -761,12 +815,13 @@ impl Pass {
                 return None;
             }
             let mut doubts = std::mem::take(&mut state.doubts);
-            if doubts.is_empty() {
+            let files = Self::files_with_costs_left_out(&mut state);
+            if doubts.is_empty() && files.is_empty() {
                 break state;
             }
             let lines = state.imports.clone();
             drop(state);
-            let jobs = self.settle(&doubts, &lines);
+            let jobs = self.settle(&doubts, files, &lines);
             let is_again = |file: usize| jobs.iter().any(|job| job.file == file);
             // The other types are settled. The new check of a file can find
             // another type for its declarations.

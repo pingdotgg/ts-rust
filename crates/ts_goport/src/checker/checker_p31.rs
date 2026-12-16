@@ -1281,6 +1281,7 @@ impl Checker {
                                 self.get_export_symbol_of_value_symbol_if_exported(target);
                             !self.is_const_enum_or_const_enum_only_module(export_symbol)
                         })
+                    && !self.is_alias_of_other_file(symbol, location)
                 {
                     self.mark_alias_symbol_as_referenced(symbol);
                 }

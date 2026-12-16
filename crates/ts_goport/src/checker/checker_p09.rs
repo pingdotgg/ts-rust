@@ -49,7 +49,7 @@ impl Checker {
         let trace = trace.unwrap_or_default();
         let save_current_node = self.current_node;
         self.current_node = node;
-        self.instantiation_count = 0;
+        self.start_instantiation_count();
         self.infer_memo.checked_expressions += 1;
         EnteredExpression {
             _trace: trace,

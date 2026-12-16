@@ -435,6 +435,24 @@ export function chain<T extends Link>(deep: Deep<T>, step: T[\"next\"][\"next\"]
 export const c: typeof chain = (deep, step) => { deep.value; step.value; };
 ",
     ),
+    // The import goes first, so it does not know the type of `first`. A checker
+    // that knows it keeps the alias `Key<T[], string>`.
+    (
+        "kept.ts",
+        "import type { Settings } from './kept_user';
+export type Key<Row, K> = K | { raw: K };
+export interface Loader<T> { first: Key<T[], string>; settings?: Settings }
+",
+    ),
+    (
+        "kept_user.ts",
+        "import type { Key, Loader } from './kept';
+declare const users: Loader<string>;
+declare function load<Row, K>(key: Key<Row, K>): Row;
+export const names: string[] = load(users.first);
+export interface Settings { retries: number }
+",
+    ),
     (
         "restrictive.ts",
         "type W<U> = U extends string | number ? 1 : 2;
@@ -770,4 +788,47 @@ export const seen = () => new Service()['cache'];\n";
         }
         fs::remove_dir_all(&dir).unwrap();
     }
+}
+
+/// Go counts the instantiations of a statement. In `--fast` the checker of
+/// `lib.ts` checks the type arguments there, and they count here too.
+#[test]
+fn a_limit_counts_the_work_of_another_checker() {
+    let many: Vec<String> = (0..1250).map(|n| n.to_string()).collect();
+    let lib = format!(
+        "import type {{ Other }} from './user';
+export declare const first: Other;
+export const second = (x: any): Need<Many, 1> => null!;
+export declare const third: any;
+type Need<S, T extends Heavy<S, Many>> = {{ t: T }};
+type Row<A, B> = B extends A ? 1 : 0;
+export type Heavy<A, B> = A extends unknown ? Row<A, B> : never;
+export type Many = {};
+",
+        many.join(" | ")
+    );
+    let user = "import * as lib from './lib';
+const all: All = lib;
+interface All {
+  first: any;
+  second: (x: any) => unknown;
+  third: lib.Heavy<lib.Many, lib.Many | string>;
+}
+export { all };
+export interface Other { x: string }
+";
+    let dir = scratch(
+        "costly",
+        &[("lib.ts".into(), lib), ("user.ts".into(), user.into())],
+    );
+    let args = "--strict --noEmit --target es2022 --module preserve lib.ts";
+    let args: Vec<_> = args.split(' ').collect();
+    let go = "user.ts(2,7): error TS2589: Type instantiation is excessively deep and possibly infinite.\n";
+    assert_eq!(stdout(&tsgo(&dir, &args, &[])), go, "no --fast");
+    let fast = [&["--fast"], &args[..]].concat();
+    for split in ["", "random:1", "random:2"] {
+        let vars = [("GOPORT_FAST_SPLIT", split)];
+        assert_eq!(stdout(&tsgo(&dir, &fast, &vars)), go, "{split}");
+    }
+    fs::remove_dir_all(&dir).unwrap();
 }

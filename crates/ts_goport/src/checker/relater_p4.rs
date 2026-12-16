@@ -2084,6 +2084,16 @@ impl Checker {
                 && !self.is_marker_type(source)
                 && !self.is_marker_type(target)
             {
+                // Rule `known`: an identity has one result for both directions
+                // (`get_relation_key`), but only `source` is asked here. So the
+                // file that compares first decides it.
+                if self.shared_rules.known
+                    && relation_is(r, RelationKind::Identity)
+                    && (self.is_empty_array_literal_type(source)
+                        || self.is_empty_array_literal_type(target))
+                {
+                    self.reliability_flags |= RelationComparisonResult::READS_ORDER;
+                }
                 // When strictNullChecks is disabled, the element type of the empty array literal is undefinedWideningType,
                 // and an empty array literal wouldn't be assignable to a `never[]` without this check.
                 if self.is_empty_array_literal_type(source) {

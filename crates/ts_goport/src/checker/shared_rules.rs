@@ -95,7 +95,8 @@ rules! {
     /// (`Checker::import_with`). A part of `nesting` and `depth`.
     imports,
     /// A private member is unused when no file before its own uses it
-    /// (`Checker::use_in_other_file`).
+    /// (`Checker::use_in_other_file`). A global alias has no use in another
+    /// file (`Checker::is_alias_of_other_file`).
     uses,
 }
 
@@ -304,7 +305,44 @@ fn has_more_elements(t: TypeId, old: TypeId) -> bool {
     new.len() > old.len() && (new.starts_with(&old) || new.ends_with(&old))
 }
 
+/// From this count on, fast mode looks if all instantiations of a statement
+/// are more than the limit of Go, 5 million (checker.go:22608).
+pub const MANY_INSTANTIATIONS: u32 = 500_000;
+
 impl Checker {
+    /// Go sets `instantiationCount` to 0 before each statement and expression.
+    #[inline(always)]
+    pub fn start_instantiation_count(&mut self) {
+        if self.instantiation_count >= MANY_INSTANTIATIONS {
+            self.end_costly_statement();
+        }
+        self.instantiation_count = 0;
+    }
+
+    /// The end of a statement or expression with many instantiations. The
+    /// checks that this checker left out in it count in Go too. So do the types
+    /// of other files that it needed: a new checker would make them here.
+    #[cold]
+    #[inline(never)]
+    fn end_costly_statement(&mut self) {
+        let start = self.total_instantiation_count - self.instantiation_count;
+        while let Some((node, _)) = self.left_out.pop_if(|(_, before)| *before == start) {
+            let parameters = self.get_type_parameters_for_type_reference_or_import(node);
+            self.check_type_argument_constraints(node, &parameters);
+        }
+        let (all, others) = self.costly_statements;
+        self.costly_statements.0 = all.saturating_add(self.instantiation_count);
+        if self.instantiation_count + others >= 5_000_000 {
+            self.give_sign();
+        }
+    }
+
+    /// Can a statement of the next file get to a limit in a new checker, but
+    /// not in this one, which knows the types of its costly statements?
+    pub fn hides_a_limit(&self) -> bool {
+        self.costly_statements.0 > 5_000_000 - MANY_INSTANTIATIONS
+    }
+
     /// The start of an evaluation whose result is kept in `instantiations`.
     /// `end_instantiation` needs what it gives.
     #[inline]
@@ -500,6 +538,13 @@ impl Checker {
             if is_set {
                 numbers.sort_unstable();
             }
+            let alias = t.alias();
+            if alias.is_some() {
+                alias.symbol().name().hash(&mut hasher);
+                for argument in alias.type_arguments().to_vec() {
+                    numbers.push(self.fingerprint(argument, known));
+                }
+            }
             numbers.hash(&mut hasher);
         }
         let number = hasher.finish();
@@ -539,6 +584,32 @@ impl Checker {
             if constraint.is_some() && constraint != self.no_constraint_type {
                 self.first_decides();
             }
+        }
+    }
+
+    /// Is `location` in another file than the alias `symbol`? The emit asks
+    /// for the uses of a global `import x = N`. The checker of its file does not
+    /// see this one.
+    pub fn is_alias_of_other_file(&mut self, symbol: SymbolId, location: Node) -> bool {
+        self.shared_rules.uses
+            && get_source_file_of_node(self.get_declaration_of_alias_symbol(symbol))
+                != get_source_file_of_node(location)
+    }
+
+    /// A symbol keeps its type `t`, because `t` is known and has no type
+    /// variable (checker.go:21205). Another file made `t`. When the alias of
+    /// `t` has a type variable that `m` changes (`A<T>` of `type A<T> = 1`),
+    /// a checker that does not know `t` makes a type with another alias.
+    #[cold]
+    #[inline(never)]
+    pub fn keep_alias_of_other_file(&mut self, t: TypeId, m: MapperId) {
+        let arguments = t.alias().type_arguments().to_vec();
+        let changes = arguments.into_iter().any(|argument| {
+            self.could_contain_type_variables(argument)
+                && self.instantiate_type(argument, m) != argument
+        });
+        if changes {
+            self.give_sign();
         }
     }
 

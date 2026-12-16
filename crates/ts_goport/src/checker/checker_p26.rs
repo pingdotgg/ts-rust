@@ -1132,6 +1132,7 @@ impl Checker {
             .intersects(NodeCheckFlags::ENUM_VALUES_COMPUTED))
         {
             node_links.set_flags(node_links.flags() | NodeCheckFlags::ENUM_VALUES_COMPUTED);
+            self.open_enums.push(node);
             // The values can be seen one by one.
             self.infer_memo.open();
             let mut auto_value: Option<Number> = Some(Number::new(0.0));
@@ -1152,6 +1153,10 @@ impl Checker {
                 previous = member;
             }
             self.infer_memo.close();
+            self.open_enums.pop();
+        } else if self.open_enums.contains(&node) {
+            // A value of the enum needs the enum, which has not all values.
+            self.cycle_decides();
         }
     }
 
