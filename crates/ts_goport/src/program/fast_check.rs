@@ -358,6 +358,12 @@ impl Pass {
         } else {
             FileQueue::new(all.clone(), weights, &imports, split.workers)
         };
+        if std::env::var("GOPORT_SIGN_LOG").is_ok() {
+            let nodes = |file: &Node| source_file_info(*file).node_count;
+            let own: i64 = all.iter().map(|&i| nodes(&files[i]) as i64).sum();
+            let every: i64 = order.iter().map(|it| nodes(it) as i64).sum();
+            eprintln!("SIGN size {} files, {own} nodes, {} files with others, {every} nodes", all.len(), order.len());
+        }
         let mut results = vec![Some(Checked::default()); files.len()];
         for &i in &all {
             results[i] = None;
@@ -365,7 +371,7 @@ impl Pass {
         Pass {
             declarations: (options().no_emit.is_true() || options().no_emit_on_error.is_true())
                 && options().get_emit_declarations(),
-            most_signs: 16 + all.len() / 32,
+            most_signs: std::env::var("GOPORT_MOST_SIGNS").map_or(16 + all.len() / 32, |it| it.parse().unwrap()),
             most_private: 30_000 + 100 * all.len(),
             stopped: OfThreads::new(AtomicBool::new(false)),
             emit: None,
@@ -729,12 +735,13 @@ impl Pass {
         let found = found.filter(|_| !has_ended());
         if std::env::var("GOPORT_SIGN_LOG").is_ok() {
             eprintln!(
-                "SIGN alone {} {:.1} ms, {} instantiations, {} types, after {} files, {}",
+                "SIGN alone {} {:.1} ms, {} instantiations, {} types, after {} files, doubt {}, {}",
                 self.name(i),
                 begin.elapsed().as_secs_f64() * 1e3,
                 alone.total_instantiation_count,
                 alone.type_count,
                 line.len(),
+                most_types != 0,
                 match &found {
                     None => "ENDED",
                     Some(found) if is_equal(&found.checked.diagnostics, answer) => "same",
