@@ -55,6 +55,8 @@ pub(super) struct Costs {
     paid: u32,
     /// `total_instantiation_count` at the last `TICK`.
     ticked: u32,
+    /// `Checker::cost_reads`.
+    reads: u64,
 }
 
 impl Costs {
@@ -142,10 +144,29 @@ impl Checker {
         self.pay(id, !is_own);
     }
 
+    /// Moves when a value with a cost is read. Each file must pay for it. So a
+    /// memo that lives longer than the check of a file gives work with such a
+    /// read only to the same file.
+    #[inline]
+    pub(super) fn cost_reads(&self) -> u64 {
+        if self.has_frames() {
+            self.frames.costs.borrow().reads
+        } else {
+            0
+        }
+    }
+
+    /// A memo gives work that has read a value with a cost.
+    #[cold]
+    pub(super) fn repeat_cost_read(&self) {
+        self.frames.costs.borrow_mut().reads += 1;
+    }
+
     /// After `note`. `counts` is false when this file has done the same work
     /// itself.
     fn pay(&self, id: CostId, counts: bool) {
         let mut costs = self.frames.costs.borrow_mut();
+        costs.reads += 1;
         let mut steps = 0;
         let mut parts = Vec::new();
         let mut next = Some(id);
