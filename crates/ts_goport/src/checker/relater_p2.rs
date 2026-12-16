@@ -1172,6 +1172,14 @@ impl Checker {
     // Go: checker/relater.go:1466 getTypeParameterModifiers
     pub fn get_type_parameter_modifiers(&mut self, tp: TypeId) -> ModifierFlags {
         let mut flags = ModifierFlags::default();
+        // PERF: the binder looked at the declarations.
+        if tp
+            .symbol()
+            .check_flags()
+            .intersects(CheckFlags::NO_MODIFIERS)
+        {
+            return flags;
+        }
         for d in tp.symbol().declarations() {
             flags |= d.modifier_flags();
         }

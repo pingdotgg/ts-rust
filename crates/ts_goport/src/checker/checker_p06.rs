@@ -686,7 +686,13 @@ impl Checker {
                     args![flag_name],
                 );
             }
-            if symbol.declarations().len() > 1 {
+            // PERF: a namespace can have a declaration in each file, so the
+            // flags of the symbol say first if there is a class or function.
+            if symbol.declarations().len() > 1
+                && symbol
+                    .flags()
+                    .intersects(SymbolFlags::CLASS | SymbolFlags::FUNCTION)
+            {
                 let first_non_ambient_class_or_func =
                     self.get_first_non_ambient_class_or_function_declaration(symbol);
                 if first_non_ambient_class_or_func.is_some() {

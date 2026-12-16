@@ -348,6 +348,12 @@ impl Checker {
                 set_value_declaration(&self.heap, target, source.value_declaration());
             }
             self.add_declarations(target, source.declarations());
+            // What the binder knows of the declarations of both.
+            target.set_check_flags(
+                target
+                    .check_flags()
+                    .without(CheckFlags::PLAIN_DECLARATIONS.without(source.check_flags())),
+            );
             if source.members().is_some() {
                 let table = get_members(&self.heap, target);
                 self.merge_symbol_table(table, source.members(), unidirectional, SymbolId::NIL);
@@ -627,7 +633,11 @@ pub fn get_excluded_symbol_flags(flags: SymbolFlags) -> SymbolFlags {
 impl Checker {
     // Go: checker/checker.go:14613 cloneSymbol
     pub fn clone_symbol(&mut self, symbol: SymbolId) -> SymbolId {
-        let result = self.new_symbol(symbol.flags(), symbol.name());
+        let result = self.new_symbol_ex(
+            symbol.flags(),
+            symbol.name(),
+            symbol.check_flags() & CheckFlags::PLAIN_DECLARATIONS,
+        );
         // Force reallocation if anything is ever appended to declarations
         // PORT: `result` is not in `own_declarations`, so `merge_symbol`
         // gives it a new list, as the Go capacity-limited slice does.

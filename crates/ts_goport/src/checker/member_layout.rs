@@ -632,8 +632,11 @@ impl Checker {
     /// to its data, and only their flags are their own.
     pub(super) fn share_data_with_instances(&self, target: SymbolId) {
         let made = &self.member_layouts.made_at_once;
+        let plain = target.check_flags() & CheckFlags::PLAIN_DECLARATIONS;
         for member in made.get(&target).into_iter().flatten() {
             member.share_data(target);
+            let flags = member.check_flags();
+            member.set_check_flags(flags.without(CheckFlags::PLAIN_DECLARATIONS) | plain);
         }
     }
 
