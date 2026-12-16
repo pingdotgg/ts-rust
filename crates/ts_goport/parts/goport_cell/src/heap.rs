@@ -111,7 +111,8 @@ pub const fn units(bytes: usize) -> u32 {
     all_units(bytes) as u32
 }
 
-/// `units` of a size that can be too large for a handle.
+/// `units` of a size that can be too large for a handle. The last 7 numbers of
+/// `usize` give 0.
 #[inline(always)]
 const fn all_units(bytes: usize) -> usize {
     bytes.next_multiple_of(ALIGN) >> UNIT_SHIFT
