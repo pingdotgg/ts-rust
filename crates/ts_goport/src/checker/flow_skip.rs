@@ -20,10 +20,10 @@
 //! has no key name resolution (flow.go:1753) and no union-making `&&`/`||`
 //! (flow.go:539-551).
 //!
-//! When the first node that mentions R is an assignment, the walk starts
-//! there (`Skip::node`). When it gives the declared type, each label on the
-//! path before it returns that type at once. When it gives another type, Go's
-//! walk runs from u and takes the type of the assignment from the first walk.
+//! When the first node that mentions R is an assignment, the caller asks for
+//! its type first. When this is the declared type, each label on the path
+//! before it returns that type at once. When it is another type, Go's walk
+//! runs from u and does not ask for the type of the assignment again.
 //!
 //! Index (per checker, per static file): the forest of "next" pointers of
 //! pi, an Euler tour of it, and per mention key the sorted entry and exit
@@ -1268,6 +1268,23 @@ impl FileIndex {
     }
 }
 
+/// True when `get_type_at_flow_assignment` visits no other node for `flow`.
+fn flow_skip_ends_at(reference: Node, flow: FlowNodeId) -> bool {
+    if !flow.flags().intersects(FlowFlags::ASSIGNMENT) {
+        return false;
+    }
+    let node = flow.node();
+    if is_variable_declaration(node) {
+        // `for (const x in reference)`, and `const f = () => {}` for `f.a`.
+        !is_for_in_statement(node.parent().parent())
+            && (is_identifier(reference)
+                || node.initializer().is_nil()
+                || !is_function_expression_or_arrow_function(node.initializer()))
+    } else {
+        get_assignment_target_kind(node) != AssignmentKind::COMPOUND
+    }
+}
+
 /// Union-find with path halving.
 fn find(next: &mut [u32], mut x: u32) -> u32 {
     while next[x as usize] != x {
@@ -1287,16 +1304,6 @@ struct RefKeys {
     chains: SmallVec<[u64; 4]>,
 }
 
-/// What the index knows about a walk.
-#[derive(Clone, Copy)]
-pub(crate) struct Skip {
-    /// The assignment that Go visits first of all nodes that mention the
-    /// reference, or nil when the walk ends without one.
-    pub node: FlowNodeId,
-    /// The calls that Go has open there.
-    pub nest: u32,
-}
-
 enum Settle {
     Joined,
     Extras(Extras),
@@ -1313,16 +1320,17 @@ impl Checker {
         self.linked_symbol(node).is_some()
     }
 
-    /// True when `flow` declares another variable with the name of
+    /// True when `flow` declares or assigns another variable with the name of
     /// `reference`.
     fn flow_skip_declares_other(&mut self, reference: Node, flow: FlowNodeId) -> bool {
         if !is_identifier(reference) || !flow.flags().intersects(FlowFlags::ASSIGNMENT) {
             return false;
         }
         let node = flow.node();
-        let is_declaration = is_binding_element(node)
-            || is_variable_declaration(node) && !is_for_in_statement(node.parent().parent());
-        is_declaration && !self.is_matching_reference(reference, node)
+        let is_known = is_binding_element(node)
+            || is_variable_declaration(node) && !is_for_in_statement(node.parent().parent())
+            || is_identifier(node) && self.flow_skip_resolved(node);
+        is_known && !self.is_matching_reference(reference, node)
     }
 
     /// Kind and keys of `reference`, or `None` when the kind is not one
@@ -1513,7 +1521,8 @@ impl Checker {
     }
 
     /// The flow skip test: `Some` when Go's walk of `reference` from `flow`
-    /// visits only inert nodes up to the node of the result, and returns
+    /// visits only inert nodes before it ends or comes to an assignment of the
+    /// reference. Gives that assignment or nil. The walk returns
     /// `declared_type` when it gets that type there. The caller has checked P1
     /// (no explicit flow node) and P3 (declared == initial, not auto).
     #[inline]
@@ -1523,7 +1532,7 @@ impl Checker {
         declared_type: TypeId,
         flow_container: Node,
         flow: FlowNodeId,
-    ) -> Option<Skip> {
+    ) -> Option<FlowNodeId> {
         #[cfg(test)]
         if self.flow_skip.verify.is_on {
             return self.flow_skip_verify(reference, declared_type, flow_container, flow);
@@ -1532,8 +1541,10 @@ impl Checker {
             return None;
         }
         self.flow_skip_test_worker(reference, declared_type, flow_container, flow)
+            .map(|(node, _)| node)
     }
 
+    /// Also gives the nesting count of the path.
     #[inline(never)]
     fn flow_skip_test_worker(
         &mut self,
@@ -1541,7 +1552,7 @@ impl Checker {
         declared_type: TypeId,
         flow_container: Node,
         flow: FlowNodeId,
-    ) -> Option<Skip> {
+    ) -> Option<(FlowNodeId, u32)> {
         let file = flow.file()?;
         if self.flow_skip.plain_file == Some(file) || self.inline_level != 0 {
             return None;
@@ -1567,7 +1578,7 @@ impl Checker {
         declared_type: TypeId,
         flow_container: Node,
         flow: FlowNodeId,
-    ) -> Option<Skip> {
+    ) -> Option<(FlowNodeId, u32)> {
         let u = index.numbers.get(flow)? as usize;
         if index.tin[u] == NONE {
             return None;
@@ -1612,7 +1623,7 @@ impl Checker {
             total_nest += index.nest[seg];
             if let Some(m) = mention {
                 node = index.flows[m];
-                if m == seg || !node.flags().intersects(FlowFlags::ASSIGNMENT) {
+                if m == seg || !flow_skip_ends_at(reference, node) {
                     return None;
                 }
                 total_nest -= index.nest[m];
@@ -1713,10 +1724,7 @@ impl Checker {
                 s = find(&mut index.class_state(class).next, parent);
             }
         }
-        Some(Skip {
-            node,
-            nest: total_nest,
-        })
+        Some((node, total_nest))
     }
 
     fn flow_skip_min_steps(&self) -> u32 {
@@ -1947,7 +1955,7 @@ struct Verify {
 struct Recording {
     visited: Vec<FlowNodeId>,
     max_depth: i32,
-    /// `Skip::node`, and the state when the walk came there.
+    /// The assignment of the skip, and the state when the walk came there.
     end: FlowNodeId,
     at_end: Option<Snapshot>,
 }
@@ -2065,7 +2073,7 @@ impl Checker {
         declared_type: TypeId,
         flow_container: Node,
         flow: FlowNodeId,
-    ) -> Option<Skip> {
+    ) -> Option<FlowNodeId> {
         if let Some(file) = flow.file()
             && !self.flow_skip.files.contains_key(&file)
             && static_flow_count(file).is_some()
@@ -2075,7 +2083,7 @@ impl Checker {
         let skip = self.flow_skip_test_worker(reference, declared_type, flow_container, flow);
         let trace = &mut self.flow_skip.verify.trace;
         trace.push((reference, skip.is_some()));
-        let Skip { node, nest } = skip?;
+        let (node, nest) = skip?;
         let path = self.flow_skip_path(reference, flow_container, flow, node);
         let before = self.flow_skip_snapshot();
         // A walk that is not inert can start other walks, which a nested
@@ -2143,7 +2151,7 @@ impl Checker {
                 reference.kind()
             );
         }
-        skip
+        Some(node)
     }
 }
 

@@ -63,8 +63,8 @@ pub struct FlowState {
     pub steps: i32,
     pub shared_flow_start: i32,
     pub reduce_labels: Vec<FlowReduceLabelData>,
-    /// PORT: not in Go. The type at a node that this walk visited before it
-    /// started (`flow_skip::Skip`), for its next visit.
+    /// PORT: not in Go. The type at an assignment that was asked for before
+    /// the walk (`flow_skip.rs`), for its first visit.
     known: (FlowNodeId, FlowType),
 }
 
@@ -145,7 +145,7 @@ impl Checker {
             None
         };
         let evolved_type = match skip {
-            Some(skip) if skip.node.is_nil() => declared_type,
+            Some(assignment) if assignment.is_nil() => declared_type,
             _ => self.flow_walk(
                 reference,
                 declared_type,
@@ -185,6 +185,7 @@ impl Checker {
     /// The walk of `get_flow_type_of_reference_ex` (flow.go:87-99 without
     /// the count): a flow state, `getTypeAtFlowNode`, and the release of
     /// the state and of the shared flow entries of the walk.
+    /// `assignment` is the answer of `flow_skip_test`.
     pub(crate) fn flow_walk(
         &mut self,
         reference: Node,
@@ -192,7 +193,7 @@ impl Checker {
         initial_type: TypeId,
         flow_container: Node,
         flow_node: FlowNodeId,
-        skip: Option<crate::checker::flow_skip::Skip>,
+        assignment: Option<FlowNodeId>,
     ) -> TypeId {
         let mut f = FlowState {
             reference,
@@ -207,12 +208,12 @@ impl Checker {
             ..FlowState::default()
         };
         let mut evolved_type = TypeId::NIL;
-        if let Some(skip) = skip {
-            f.depth = skip.nest as i32;
-            let t = self.get_type_at_flow_node(&mut f, skip.node);
-            evolved_type = t.t;
-            f.depth = 0;
-            f.known = (skip.node, t);
+        if let Some(assignment) = assignment {
+            let t = self.get_type_at_flow_assignment(&mut f, assignment);
+            if t.t.is_some() {
+                evolved_type = t.t;
+                f.known = (assignment, t);
+            }
         }
         // Go's walk returns the declared type at each label on its way.
         if evolved_type != declared_type {
