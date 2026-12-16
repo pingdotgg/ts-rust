@@ -22,15 +22,18 @@
 //! - The first file that asks for a value decides what all files get: it is
 //!   part of a cycle (`Checker::cycle_decides`), or the order of the types of
 //!   that file is in it (`Checker::leaves_order`). Then the checker checks no
-//!   other file. After the signs above too.
+//!   other file. After the signs above too. When the check of a file with a
+//!   cycle has an error, all these files are checked again at the end, each one
+//!   after those that its checker checks before in Go (`Pass::cycle_jobs`).
 //! - A checker reported an error in a file that it has not checked, so it does
 //!   not report it again (`OtherError`).
 //!
 //! A private member of a class that only another file uses has no use in Go,
 //! which checks the class first (`Checker::use_in_other_file`).
 //!
-//! Near a limit Go mostly has more than one answer. When the files with such a
-//! sign are not few (`Pass::most_limits`), the pass gives no result, and the
+//! Near a limit Go mostly has more than one answer. And each file that needs a
+//! checker of its own takes much time. When one of the two are not few
+//! (`Pass::most_limits`, `Pass::most_alone`), the pass gives no result, and the
 //! caller checks the program with Go's split (`PendingCheckerGroup::wait`).
 //!
 //! An error can be in another file than the one that is checked. In Go it shows
@@ -187,6 +190,8 @@ pub(super) struct Pass {
     declarations: bool,
     /// The pass stops when a limit decides in more files than this.
     most_limits: usize,
+    /// The pass stops when more files than this need a checker of their own.
+    most_alone: usize,
     state: Mutex<State>,
     /// Signals that every file has its result, `State::stopped`, or a new job.
     changed: Condvar,
@@ -308,6 +313,14 @@ struct State {
     open: usize,
     /// How many files have the sign of a limit, also with a new checker.
     limits: usize,
+    /// How many files have their result from a second check or have a cycle.
+    alone: usize,
+    /// The files with a cycle.
+    cycles: Vec<usize>,
+    /// The check of one of `cycles` has reported an error.
+    has_cycle_errors: bool,
+    /// The jobs are those of `Pass::cycle_jobs`.
+    checks_as_go: bool,
     has_errors: bool,
     /// The global diagnostics that the checkers found.
     globals: Vec<Diagnostic>,
@@ -375,6 +388,7 @@ impl Pass {
         Pass {
             declarations: options().no_emit.is_true() && options().get_emit_declarations(),
             most_limits: open / 128,
+            most_alone: open / 64 + 8,
             state: Mutex::new(State {
                 kept: kept
                     .map(|(queue, &kept)| checked(&queue[..kept]).len())
@@ -387,6 +401,10 @@ impl Pass {
                 results,
                 open,
                 limits: 0,
+                alone: 0,
+                cycles: Vec::new(),
+                has_cycle_errors: false,
+                checks_as_go: false,
                 has_errors: false,
                 globals: Vec::new(),
                 other_errors: split.queues.iter().map(|_| Vec::new()).collect(),
@@ -533,7 +551,7 @@ impl Pass {
                 used.ends = next != Next::Go;
                 if next != Next::Again {
                     used.checked.push(self.files[i]);
-                    if self.declarations && !self.is_in_doubt(me) {
+                    if self.declarations && self.is_final(me, i) {
                         mine.push(self.files[i]);
                     }
                 }
@@ -620,6 +638,8 @@ impl Pass {
             || checker.leaves_order.get()
             // The next file that needs the same type would not get the error.
             || diagnostics.iter().any(|error| error.file.is_nil());
+        let has_cycle = checker.cycle_decides;
+        let is_alone = has_cycle || checker.checks_again;
         let mut errors = Vec::new();
         for error in &checker.diagnostics.all()[seen..] {
             // A global diagnostic has no file.
@@ -668,6 +688,11 @@ impl Pass {
             }
         }
         let mut state = self.lock();
+        if has_cycle && !state.checks_as_go {
+            state.cycles.push(i);
+            state.has_cycle_errors |=
+                checker.diagnostics.all().len() > seen || found_globals.len() > globals;
+        }
         state.has_errors |= !checked.diagnostics.is_empty();
         state.used.extend(used);
         state.costly_nodes.append(&mut checker.costly_nodes);
@@ -694,7 +719,8 @@ impl Pass {
             if result.is_none() && !state.first.contains(&other.file) {
                 state.first.push(other.file);
             }
-            if other.file > i {
+            let shows = !state.checks_as_go || same_checker_in_go(file, self.files[other.file]);
+            if other.file > i && shows {
                 state.later_errors.push(other.clone());
                 state.has_errors = true;
             }
@@ -708,8 +734,11 @@ impl Pass {
         }
         state.results[i] = Some(checked);
         state.open -= 1;
-        state.limits += usize::from(limit);
-        if state.limits > self.most_limits {
+        if !state.checks_as_go {
+            state.limits += usize::from(limit);
+            state.alone += usize::from(is_alone);
+        }
+        if state.limits > self.most_limits || state.alone > self.most_alone {
             self.stop(&mut state);
         } else if state.open == 0 {
             self.changed.notify_all();
@@ -717,11 +746,11 @@ impl Pass {
         if ends { Next::End } else { Next::Go }
     }
 
-    /// Has checker `me` a type that is not sure?
-    fn is_in_doubt(&self, me: usize) -> bool {
+    /// Is the result of file `i` from checker `me` the last one?
+    fn is_final(&self, me: usize, i: usize) -> bool {
         let state = self.lock();
         let mut doubts = state.doubts.iter();
-        doubts.any(|doubt| doubt.in_use && doubt.checker == me)
+        !state.cycles.contains(&i) && !doubts.any(|doubt| doubt.in_use && doubt.checker == me)
     }
 
     /// The files for which a checker left out a part that costs so much that it
@@ -789,6 +818,31 @@ impl Pass {
         jobs.collect()
     }
 
+    /// When the check of a file with a cycle has an error: the jobs that check
+    /// the files with a cycle again. Another file does not change a value of a
+    /// cycle, so each checker of Go is one line of these files.
+    fn cycle_jobs(&self, state: &mut State) -> Vec<Job> {
+        let mut files = std::mem::take(&mut state.cycles);
+        if !std::mem::take(&mut state.has_cycle_errors) {
+            return Vec::new();
+        }
+        files.sort_unstable();
+        files.dedup();
+        state.checks_as_go = true;
+        let jobs = files.iter().map(|&file| {
+            let mut imports = files.clone();
+            imports.retain(|&before| {
+                before < file && same_checker_in_go(self.files[before], self.files[file])
+            });
+            Job {
+                file,
+                renews: true,
+                imports: Some(imports),
+            }
+        });
+        jobs.collect()
+    }
+
     fn stop(&self, state: &mut State) {
         state.stopped = true;
         state.has_errors = true;
@@ -816,12 +870,19 @@ impl Pass {
             }
             let mut doubts = std::mem::take(&mut state.doubts);
             let files = Self::files_with_costs_left_out(&mut state);
-            if doubts.is_empty() && files.is_empty() {
+            let mut jobs = Vec::new();
+            if !doubts.is_empty() || !files.is_empty() {
+                let lines = state.imports.clone();
+                drop(state);
+                jobs = self.settle(&doubts, files, &lines);
+                state = self.lock();
+            }
+            if jobs.is_empty() {
+                jobs = self.cycle_jobs(&mut state);
+            }
+            if jobs.is_empty() {
                 break state;
             }
-            let lines = state.imports.clone();
-            drop(state);
-            let jobs = self.settle(&doubts, files, &lines);
             let is_again = |file: usize| jobs.iter().any(|job| job.file == file);
             // The other types are settled. The new check of a file can find
             // another type for its declarations.
@@ -829,11 +890,7 @@ impl Pass {
                 doubt.files.retain(|&file| !is_again(file));
                 is_again(doubt.file) && !doubt.files.is_empty()
             });
-            let mut state = self.lock();
             state.doubts = doubts;
-            if jobs.is_empty() {
-                break state;
-            }
             state.later_errors.retain(|other| !is_again(other.by));
             for job in &jobs {
                 state.results[job.file] = None;

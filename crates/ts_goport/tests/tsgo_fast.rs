@@ -534,7 +534,7 @@ fn elements_add_the_counts_of_go() {
 /// as it does with every number of checkers. A checker of `--fast` can meet
 /// the interface first. Then it makes the key while the interface has no
 /// member yet, finds no error, and nothing reports the circle. That is a sign
-/// (`Checker::cycle_decides`), and no other file uses what it made.
+/// (`Checker::cycle_decides`).
 #[test]
 fn silent_circle_loses_no_error() {
     let mut files: Vec<(String, String)> = (0..40)
@@ -591,6 +591,33 @@ export function get() {{ return options; }}
         let split = format!("random:{seed}");
         let vars = [("GOPORT_FAST_SPLIT", split.as_str())];
         check(&["--fast"], &vars, &format!("--fast, {split}"));
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// `w` has an error only when a check comes to the circle through `w`, as that
+/// of `d.ts` does. Go gives `d.ts` and `b.ts` to two checkers, so this error
+/// does not show.
+#[test]
+fn an_error_of_a_circle_shows_as_in_go() {
+    let files = [
+        ("a.ts", "import { y } from './b';\nexport var x = y;\n"),
+        (
+            "b.ts",
+            "import { x } from './a';\nimport './d';\nexport var y = [x, 1 as any ? w : 1];\nexport var w = { a: x };\n",
+        ),
+        ("d.ts", "import { w } from './b';\nexport const n = w;\n"),
+    ];
+    let files = files.map(|(name, text)| (name.into(), text.into()));
+    let dir = scratch("circle_error", &files);
+    let args = ["--noEmit", "--strict", "a.ts", "--fast"];
+    let expected = stdout(&tsgo(&dir, &args[..3], &[]));
+    assert_eq!(expected.matches(": error TS").count(), 3, "{expected}");
+    assert!(!expected.contains("b.ts(4,"), "{expected}");
+    for split in ["", "alone", "random:1", "random:2"] {
+        let vars = [("GOPORT_FAST_SPLIT", split)];
+        let vars = if split.is_empty() { &[] } else { &vars[..] };
+        assert_eq!(stdout(&tsgo(&dir, &args, vars)), expected, "{split}");
     }
     fs::remove_dir_all(&dir).unwrap();
 }
