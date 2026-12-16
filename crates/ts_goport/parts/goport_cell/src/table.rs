@@ -547,7 +547,7 @@ mod tests {
                 full.set(&heap, name(n), n + 1);
                 assert!(full.values().eq(1..=n + 1) && full.get(name(n)) == n + 1);
                 for map in [map, full] {
-                    let removed = |i: &u32| i % 97 == 0 || *i == n;
+                    let removed = |i: &u32| i.is_multiple_of(97) || *i == n;
                     for i in (0..=n).filter(removed) {
                         map.remove(name(i));
                         assert!(!map.contains(name(i)));
