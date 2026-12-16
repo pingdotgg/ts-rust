@@ -1309,9 +1309,14 @@ thread_local! {
 /// tasks is large, and returns it. A large load can get more parse and bind
 /// threads (`ThreadBudget`). Call it when the load starts.
 pub(crate) fn note_program_load(root_tasks: usize) -> bool {
-    let large = root_tasks >= LARGE_LOAD_ROOT_TASKS;
+    let large = is_large_load(root_tasks);
     LARGE_LOAD.set(large);
     large
+}
+
+/// Whether a program load with `root_tasks` root tasks is large.
+pub(crate) fn is_large_load(root_tasks: usize) -> bool {
+    root_tasks >= LARGE_LOAD_ROOT_TASKS
 }
 
 /// The cores that this process may run on: Go `GOMAXPROCS`
@@ -3808,6 +3813,12 @@ pub fn get_declaration_diagnostics(source_file: Node) -> Vec<Diagnostic> {
     } else {
         source_files()
     };
+    // PERF: in fast mode the check has found them (`fast_check`). No job for
+    // each file: it took 9 ms for the 3,300 files of TypeORM.
+    let known = files.iter().map(|&file| known_declaration_diagnostics(file));
+    if let Some(known) = known.collect::<Option<Vec<_>>>() {
+        return sort_and_deduplicate_diagnostics(known.concat());
+    }
     // Go `collectDiagnosticsFromFiles` (program.go:702 at N') queues one job
     // per file. With --singleThreaded its `core.singleThreadedWorkGroup` runs
     // them last-queued-first (core/workgroup.go:67, pop :78), so the files
@@ -3869,17 +3880,22 @@ pub fn find_declaration_diagnostics(files: impl Iterator<Item = Node>) {
     }
 }
 
+/// `get_declaration_diagnostics_for_file` without a checker, when the file has
+/// none, or when they are in the cache.
+fn known_declaration_diagnostics(source_file: Node) -> Option<Vec<Diagnostic>> {
+    if source_file_info(source_file).is_declaration_file {
+        return Some(Vec::new());
+    }
+    let (cached, lookups) =
+        with_declaration_diagnostic_cache(|cache| cache.get(&source_file).cloned())?;
+    use_lookups(&lookups);
+    Some(cached)
+}
+
 // Go: compiler/program.go:1655 getDeclarationDiagnosticsForFile
 fn get_declaration_diagnostics_for_file(source_file: Node) -> Vec<Diagnostic> {
-    if source_file_info(source_file).is_declaration_file {
-        return Vec::new();
-    }
-
-    if let Some((cached, lookups)) =
-        with_declaration_diagnostic_cache(|cache| cache.get(&source_file).cloned())
-    {
-        use_lookups(&lookups);
-        return cached;
+    if let Some(known) = known_declaration_diagnostics(source_file) {
+        return known;
     }
 
     let host = new_emit_host(source_file);
