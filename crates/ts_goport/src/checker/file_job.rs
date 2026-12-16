@@ -1021,6 +1021,12 @@ impl Checker {
     /// only for the types of the parts, and it leaves out a parameter with an
     /// initializer in a function without a body (checker.go:6038 to 6072).
     fn only_readers_ask(&mut self, declaration: Node) -> bool {
+        if is_call_expression(declaration) {
+            return true;
+        }
+        if is_binary_expression(declaration) {
+            return false;
+        }
         if is_parameter_property_declaration(declaration, declaration.parent())
             && (self.get_symbol_of_declaration(declaration)).value_declaration() != declaration
         {

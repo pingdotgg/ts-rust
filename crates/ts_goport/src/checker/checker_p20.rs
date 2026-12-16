@@ -690,7 +690,9 @@ impl Checker {
             filtered == self.never_type
         } {
             let any_type = self.any_type;
-            self.report_implicit_any(value_declaration, any_type, WideningKind::NORMAL);
+            self.report_declaration(value_declaration, |c| {
+                c.report_implicit_any(value_declaration, any_type, WideningKind::NORMAL);
+            });
             return self.any_type;
         }
         t
