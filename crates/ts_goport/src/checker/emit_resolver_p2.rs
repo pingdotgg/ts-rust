@@ -19,6 +19,7 @@ use crate::prelude::*;
 
 use crate::binder::reference_resolver::ReferenceResolver;
 use crate::checker::emit_resolver_p1::{EmitResolver, is_common_js_module_exports};
+use crate::checker::file_job::Question;
 use crate::printer::{
     SymbolAccessibility, SymbolAccessibilityResult, TypeReferenceSerializationKind,
 };
@@ -425,6 +426,7 @@ impl EmitResolver {
         }
 
         self.with_checker(|c| {
+            c.note_question(Question::ReturnType(original));
             let request_node_builder = self.node_builder(c);
             c.node_builder_serialize_return_type_for_signature(
                 &request_node_builder,
@@ -482,6 +484,7 @@ impl EmitResolver {
         }
 
         self.with_checker(|c| {
+            c.note_question(Question::Declaration(declaration));
             let request_node_builder = self.node_builder(c);
             // // Get type of the symbol if this is the valid symbol otherwise get type at location
             let symbol = c.get_symbol_of_declaration(declaration);
@@ -603,6 +606,7 @@ impl EmitResolver {
         }
 
         self.with_checker(|c| {
+            c.note_question(Question::Expression(expression));
             let request_node_builder = self.node_builder(c);
             c.node_builder_serialize_type_for_expression(
                 &request_node_builder,

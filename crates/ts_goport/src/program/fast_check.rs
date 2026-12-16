@@ -220,6 +220,15 @@ pub(super) fn check_backwards(checker: &mut Checker, file: Node, check: Check) -
     with_lookups(|| check(other, file)).0
 }
 
+/// As `check_backwards`, for a file without a check: only the types that the
+/// outputs of `checker` need.
+pub(super) fn ask_backwards(checker: &mut Checker, file: Node) {
+    let mut other = Box::new(checker.worker());
+    other.is_stopped.clone_from(&checker.is_stopped);
+    with_lookups(|| other.ask_backwards(file, &mut checker.job));
+    checker.job.outputs().others.0.push(other);
+}
+
 /// Checks `file` in the job of `checker` with another order of the types of other
 /// jobs (`Checker::order_is_open`).
 fn check_in_other_order(checker: &mut Checker, file: Node, check: Check) -> Vec<Diagnostic> {

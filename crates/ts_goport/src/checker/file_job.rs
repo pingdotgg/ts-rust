@@ -127,6 +127,8 @@ pub(crate) struct Outputs {
     /// Go. They do not run. When there is one, the outputs of the file can
     /// depend on what is checked before (`file_jobs::answer_in_job`).
     pub others: Others,
+    /// The types that the outputs of a file without a check have asked for.
+    questions: Vec<Question>,
     /// A print has lost the values of the check (`Ended::AllLost`).
     pub(super) is_check_lost: bool,
     pub(super) visible: Visible,
@@ -147,6 +149,14 @@ impl Drop for Others {
             .filter(|other| other.has_frames())
             .for_each(keep_heap);
     }
+}
+
+/// A type that an output needs.
+#[derive(Clone, Copy)]
+pub(super) enum Question {
+    Declaration(Node),
+    ReturnType(Node),
+    Expression(Node),
 }
 
 /// What an emit knows about the declarations. An export of another file can
@@ -596,6 +606,41 @@ impl Checker {
         self.begin_file_again(file, first);
         self.job.backwards = true;
         self.job.special = Some(Reach::Job);
+    }
+
+    /// An output asks for a type. A job without a check keeps the question for
+    /// `ask_backwards`.
+    pub(super) fn note_question(&mut self, question: Question) {
+        if self.has_frames() && !self.has_checked_file() {
+            self.job.outputs().questions.push(question);
+        }
+    }
+
+    /// As `begin_file`, for the outputs of the file of `first`, which is not
+    /// checked. It finds the types that `first` has asked for, from the last to
+    /// the first.
+    // Not the check of the file: Go does not run it then, and it could have no
+    // end.
+    pub(crate) fn ask_backwards(&mut self, file: Node, first: &mut FileJob) {
+        self.begin_file_backwards(file, first);
+        let questions = std::mem::take(&mut first.outputs().questions);
+        for question in questions.into_iter().rev() {
+            self.run_statement(|c| match question {
+                Question::Declaration(declaration) => {
+                    let symbol = c.get_symbol_of_declaration(declaration);
+                    if symbol.is_some() {
+                        c.get_type_of_symbol(symbol);
+                    }
+                }
+                Question::ReturnType(declaration) => {
+                    let signature = c.get_signature_from_declaration(declaration);
+                    c.get_return_type_of_signature(signature);
+                }
+                Question::Expression(expression) => {
+                    c.get_regular_type_of_expression(expression);
+                }
+            });
+        }
     }
 
     /// As `begin_file`, for a check of the file of `first` in which the types of
