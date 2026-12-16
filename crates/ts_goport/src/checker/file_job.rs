@@ -543,13 +543,11 @@ impl Checker {
         }
         self.open_variances = OpenVariances::default();
         self.frames.drop_private_values();
-        // These memos can have types of the private values.
+        // PERF: `infer_memo`, `union_calls` and `applicable_index_infos` stay.
+        // They keep only what comes from final values.
         self.flow_type_cache.clear();
-        self.union_calls = Default::default();
-        self.infer_memo = Default::default();
         self.resolved_specifiers.clear();
         self.aliases_in_exports.clear();
-        self.applicable_index_infos.clear();
         self.popped_contextual_info = Default::default();
         // It keeps the texts of types. Who prints a type asks for the types of
         // its parts, and what comes after that can depend on it. It also has
