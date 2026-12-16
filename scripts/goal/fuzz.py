@@ -2805,14 +2805,19 @@ STAT = re.compile(r"^([A-Z][A-Za-z/ -]*?):\s+([\d.]+)(K|s)?$", re.M)
 STATS = ("Files", "Lines", "Identifiers", "Symbols", "Types", "Instantiations")
 TYPE_NAME = re.compile(rb'"symbolName":"[^"]*"|"display":"(?:[^"\\\\]|\\\\.)*"')
 PRIVATE = re.compile(rb"(?<=#)\d+(?=@#)|(?<=\"pattern@)\d+")  # the id of the class in the inner name of a private member: another number in ours (known)
-GENERATED = re.compile(rb"_\((?:generated|auto)@\d+\)")
+GENERATED = re.compile(rb"\((?:generated|auto)@\d+\)")
 
 CRASH = re.compile(r"panicked at|panic:|fatal error:|internal error|stack overflow|SIG[A-Z]+|goroutine \d+")
 
 
-def mask_generated(text):
-    """The js without the numbers of generated names, and without the inline map (its columns move with the length of a number)."""
-    return re.sub(rb"(?<=sourceMappingURL=data:)\S+", b"", GENERATED.sub(b"_(n)", text)) if GENERATED.search(text) else text
+def mask_generated(text, single):
+    """The js without the numbers of names that the name generator does not know, and without the inline map (its columns move
+    with the length of a number). `generated` has the number of a node, from a counter of all threads: ours has other numbers
+    (a known difference). `auto` has the number of the name: with one thread it is equal."""
+    if not GENERATED.search(text):
+        return text
+    text = GENERATED.sub(lambda m: m[0] if single and b"auto" in m[0] else b"(n)", text)
+    return re.sub(rb"(?<=sourceMappingURL=data:)\S+", b"", text)
 
 
 class Lab:
@@ -3020,7 +3025,7 @@ def compare_crash(go, our):
     out = []
     if go.out != our.out:
         out.append((key + " (stdout)", "", f"go: {go.out[:600]!r}\n  ours: {our.out[:600]!r}"))
-    files = [n for n in sorted({*go.files, *our.files}) if mask_generated(go.files.get(n, b"-")) != mask_generated(our.files.get(n, b"-"))
+    files = [n for n in sorted({*go.files, *our.files}) if mask_generated(go.files.get(n, b"-"), True) != mask_generated(our.files.get(n, b"-"), True)
              and not n.endswith(".map") and "/trace/" not in n]
     if files:
         out.append((key + " (files)", files[0], "\n  ".join(f"{n}: go {len(go.files.get(n, b''))} bytes, ours {len(our.files.get(n, b''))} bytes" for n in files[:8])))
@@ -3065,10 +3070,10 @@ def compare(go, our):
         out.append(("stderr", "", f"go: {go.err[:300]!r}\n  ours: {our.err[:300]!r}"))
     for name in sorted({*go.files, *our.files}):
         x, y = go.files.get(name), our.files.get(name)
-        # Go writes the number of a generated name in the private names of a class without a name. It comes from a counter of
-        # all threads, and ours has other numbers (a known difference). The map of such a file has other columns.
+        # Go writes the number of a generated name in the private names of a class without a name. The map of such a file has
+        # other columns.
         if GENERATED.search(x or b""):
-            x, y = (z and mask_generated(z) for z in (x, y))
+            x, y = (z and mask_generated(z, go.single) for z in (x, y))
         elif name.endswith(".map") and GENERATED.search(go.files.get(name[:-4], b"")):
             continue
         kind = name.rsplit(".", 1)[-1]
@@ -3807,7 +3812,8 @@ class Fuzz:
                 break
             if n == 3 and our.state == "ok":
                 cause = "".join(lab.causes(program, mode, seed, go, {short(k) for k, _, _ in found}))
-            if n >= 3 and (cause and not cause.endswith("+") or our.state != "ok"):
+            # Two files of one program can crash, and the time decides which crash Go reports.
+            if n >= 3 and (cause and not cause.endswith("+") or our.state != "ok" and (n >= 20 or go.state != "crash")):
                 break
         if left := [f for f in found if short(f[0]) not in moving and not (moving and f[0].startswith(("count", "trace")))]:
             found = left
