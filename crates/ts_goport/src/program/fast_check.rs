@@ -998,6 +998,7 @@ impl Pass {
     /// what the jobs of these have made after their check.
     fn check_lines(&self, lines: Vec<(Vec<Node>, Vec<Node>)>, check: Check) -> Option<Vec<AsGo>> {
         let workers = checker_count();
+        let count: usize = lines.iter().map(|(_, wanted)| wanted.len()).sum();
         let jobs = lines.into_iter().enumerate().map(|(at, (line, wanted))| {
             let me = at % workers;
             let budget = OfThreads::clone(&self.budget);
@@ -1040,8 +1041,9 @@ impl Pass {
                 results.unwrap_or_default()
             })
         });
-        let results = wait_jobs(jobs.collect()).into_iter().flatten().collect();
-        (!self.budget.is_over()).then_some(results)
+        let results: Vec<_> = wait_jobs(jobs.collect()).into_iter().flatten().collect();
+        // A check that has left has no result for the rest of its line.
+        (results.len() == count && !self.budget.is_over()).then_some(results)
     }
 
     /// Tests the facts of the checkers after the last file, or when the pass
