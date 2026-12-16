@@ -42,8 +42,6 @@ pub mod prelude;
 #[path = "gostring.rs"]
 pub mod scanner_util;
 pub mod switch;
-#[cfg(target_family = "wasm")]
-mod unlzma;
 
 /// The util part of `crate::frontend`. `ts_goport`'s `frontend/mod.rs`
 /// re-exports each module.

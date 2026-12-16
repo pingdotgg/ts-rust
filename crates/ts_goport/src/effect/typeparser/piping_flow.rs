@@ -211,6 +211,8 @@ impl TypeParser<'_> {
             } else if !is_method {
                 return None;
             }
+            // Go keeps this type. The question can report an error.
+            tp.get_type_at_location(subject);
             let signature = tp.checker.get_resolved_signature_exported(node);
             let types = type_arguments_of_signature(tp.checker, signature);
             let heap = &tp.checker.heap;

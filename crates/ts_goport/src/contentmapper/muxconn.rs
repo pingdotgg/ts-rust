@@ -276,9 +276,9 @@ impl MuxConn {
         })
     }
 
-    /// The payload of a panic of the read loop, once. The loading thread's
-    /// `ProcessConn::call` resumes it; a parse worker leaves the file to
-    /// the loader (`ConcurrentTransform::transform`).
+    /// The payload of a panic of the read loop, once. The loading thread
+    /// resumes it (`Connection::raise_read_panic`); a parse worker leaves the
+    /// file to the loader (`ConcurrentTransform::transform`).
     pub fn take_read_panic(&self) -> Option<Box<dyn Any + Send>> {
         lock(&self.read_panic).take()
     }

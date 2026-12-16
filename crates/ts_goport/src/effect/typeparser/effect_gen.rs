@@ -145,6 +145,18 @@ impl TypeParser<'_> {
                 out_types = out_types.push(&c.heap, out_type);
             }
             found.set_out_types(out_types);
+            if first == arguments.len() {
+                // Go `FunctionReturnType`. No rule reads it, but
+                // `apiStabilityLeak` reads what the checker has resolved.
+                let t = tp.get_type_at_location(node);
+                let c = &mut *tp.checker;
+                if t.is_some()
+                    && let Some(&signature) =
+                        c.get_signatures_of_type(t, SignatureKind::CALL).first()
+                {
+                    c.get_return_type_of_signature_exported(signature);
+                }
+            }
             Some(found)
         })
     }

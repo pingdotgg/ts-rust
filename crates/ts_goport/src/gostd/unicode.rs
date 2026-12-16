@@ -2,7 +2,7 @@
 //! Unicode 17.0.0 tables of `unicode_tables.rs`. The Rust `char` methods use
 //! the tables of the Rust version, which can be newer or older.
 //!
-//! PORT: no normal run reads the tables, so the binary has them packed. Only
+//! PORT: few runs read the tables, so the binary has them packed. Only
 //! `parts/goport_util/build.rs` compiles `unicode_tables.rs` (62 KB of ranges).
 //! It packs the category of each code point and its script, not a table for
 //! each category and script: `category` and `script` give the code points of a
@@ -40,21 +40,23 @@ struct Partition {
 impl Partition {
     fn read(reader: &mut Reader) -> Self {
         let names = (0..reader.int()).map(|_| reader.text()).collect();
+        let sets: Vec<u8> = (0..reader.int()).map(|_| reader.int() as u8).collect();
         let mut start = 0;
-        let runs = (0..reader.int())
-            .map(|_| {
-                let run = (start, reader.int() as u8);
-                start += reader.int();
-                run
-            })
-            .collect();
+        let run = |set| {
+            let run = (start, set);
+            start += reader.int();
+            run
+        };
+        let runs = sets.into_iter().map(run).collect();
         Self { names, runs }
     }
 
-    /// The name of the set that has `r`.
-    fn name_of(&self, r: u32) -> &'static str {
-        let next = self.runs.partition_point(|&(start, _)| start <= r);
-        self.names[usize::from(self.runs[next - 1].1)]
+    /// The index of the set that has `r`.
+    fn set_of(&self, r: char) -> usize {
+        let next = self
+            .runs
+            .partition_point(|&(start, _)| start <= u32::from(r));
+        self.runs[next - 1].1.into()
     }
 
     /// The code points of the sets that `includes` takes, or `None` when it
@@ -76,9 +78,69 @@ impl Partition {
     }
 }
 
-struct Tables {
+/// A property that the code points of some categories have.
+struct PropertyTable {
+    /// Bit n is set for category n.
+    categories: u32,
+    /// Where the property is not the one of the category.
+    exceptions: Ranges,
+}
+
+struct CategoryTables {
     /// The 30 categories with a two-letter name.
     categories: Partition,
+    /// In the order of `Property`.
+    properties: Vec<PropertyTable>,
+}
+
+static CATEGORIES: LazyLock<CategoryTables> = LazyLock::new(|| {
+    let packed = include_bytes!(concat!(env!("OUT_DIR"), "/unicode.bin"));
+    let mut reader = Reader(unpack_bytes(packed).leak());
+    CategoryTables {
+        categories: Partition::read(&mut reader),
+        properties: (0..reader.int())
+            .map(|_| PropertyTable {
+                categories: reader.int(),
+                exceptions: reader.ranges(),
+            })
+            .collect(),
+    }
+});
+
+/// The properties in Go's stringutil tables, which are of Unicode 15.1.0.
+#[derive(Clone, Copy)]
+pub enum Property {
+    /// Go `unicodeESNextIdentifierStart`.
+    IdentifierStart,
+    /// Go `unicodeESNextIdentifierPart`.
+    IdentifierPart,
+    /// Go `unicodeCasedRanges`.
+    Cased,
+    /// Go `unicodeCaseIgnorableRanges`.
+    CaseIgnorable,
+}
+
+/// Go `unicode.Is(table, r)` for the table of `property`.
+#[must_use]
+pub fn has_property(property: Property, r: char) -> bool {
+    let CategoryTables {
+        categories,
+        properties,
+    } = &*CATEGORIES;
+    let table = &properties[property as usize];
+    let of_category = table.categories >> categories.set_of(r) & 1 != 0;
+    of_category != contains(&table.exceptions, r)
+}
+
+/// Whether `r` is in one of the sorted `ranges`.
+#[must_use]
+pub fn contains(ranges: &[(u32, u32)], r: char) -> bool {
+    let next = ranges.partition_point(|&(first, _)| first <= u32::from(r));
+    next > 0 && u32::from(r) <= ranges[next - 1].1
+}
+
+/// What only `\p{...}` in a Go regular expression reads.
+struct ScriptTables {
     /// The scripts, and "" for the code points that have none.
     scripts: Partition,
     /// Go `FoldCategory` and `FoldScript`. No name is in both.
@@ -87,12 +149,11 @@ struct Tables {
     category_aliases: Vec<(&'static str, &'static str)>,
 }
 
-static TABLES: LazyLock<Tables> = LazyLock::new(|| {
-    let packed = include_bytes!(concat!(env!("OUT_DIR"), "/unicode.bin"));
+static SCRIPTS: LazyLock<ScriptTables> = LazyLock::new(|| {
+    let packed = include_bytes!(concat!(env!("OUT_DIR"), "/scripts.bin"));
     let mut reader = Reader(unpack_bytes(packed).leak());
     let reader = &mut reader;
-    Tables {
-        categories: Partition::read(reader),
+    ScriptTables {
         scripts: Partition::read(reader),
         folds: (0..reader.int())
             .map(|_| (reader.text(), reader.ranges()))
@@ -106,13 +167,14 @@ static TABLES: LazyLock<Tables> = LazyLock::new(|| {
 /// The two-letter general category of `r`, such as "Lu".
 #[must_use]
 pub fn general_category(r: char) -> &'static str {
-    TABLES.categories.name_of(u32::from(r))
+    let categories = &CATEGORIES.categories;
+    categories.names[categories.set_of(r)]
 }
 
 /// Go `Categories[name]`.
 #[must_use]
 pub fn category(name: &str) -> Option<Ranges> {
-    TABLES.categories.ranges(|category| match name {
+    CATEGORIES.categories.ranges(|category| match name {
         "" => false,
         // Go: the cased letters.
         "LC" => matches!(category, "Lu" | "Ll" | "Lt"),
@@ -126,12 +188,12 @@ pub fn script(name: &str) -> Option<Ranges> {
     if name.is_empty() {
         return None;
     }
-    TABLES.scripts.ranges(|script| script == name)
+    SCRIPTS.scripts.ranges(|script| script == name)
 }
 
 /// The keys of Go `Scripts`.
 pub fn script_names() -> impl Iterator<Item = &'static str> {
-    TABLES
+    SCRIPTS
         .scripts
         .names
         .iter()
@@ -142,14 +204,14 @@ pub fn script_names() -> impl Iterator<Item = &'static str> {
 /// Go `FoldCategory[name]` for a category and `FoldScript[name]` for a script.
 #[must_use]
 pub fn fold(name: &str) -> Option<&'static Ranges> {
-    let fold = TABLES.folds.iter().find(|(key, _)| *key == name);
+    let fold = SCRIPTS.folds.iter().find(|(key, _)| *key == name);
     fold.map(|(_, ranges)| ranges)
 }
 
 /// Go `CategoryAliases`: (alias, category).
 #[must_use]
 pub fn category_aliases() -> &'static [(&'static str, &'static str)] {
-    &TABLES.category_aliases
+    &SCRIPTS.category_aliases
 }
 
 // Go: unicode/letter.go:184 IsUpper

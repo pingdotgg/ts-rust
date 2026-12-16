@@ -62,6 +62,12 @@ impl<K: Clone + Eq + Hash, V: Clone> ParseCache<K, V> {
         }
     }
 
+    /// True when a key has a stored value.
+    // PORT: not in Go.
+    pub fn has_stored(&self) -> bool {
+        self.entries.borrow().values().any(Option::is_some)
+    }
+
     // Go: build/parseCache.go:34 (*parseCache).store
     pub fn store(&self, key: K, value: Option<V>) {
         self.entries.borrow_mut().insert(key, value);

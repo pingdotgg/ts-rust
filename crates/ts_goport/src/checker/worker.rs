@@ -128,7 +128,7 @@ impl Checker {
         worker.signature_count = self.signature_count;
         worker.total_instantiation_count = self.total_instantiation_count;
         // Its heap holds the objects of the start.
-        std::mem::forget(self);
+        keep_heap(self);
         worker
     }
 
@@ -157,6 +157,15 @@ impl Checker {
         }
     }
 
+    /// The errors of the start that are in no file.
+    pub(crate) fn start_global_diagnostics(&self) -> Vec<Diagnostic> {
+        let errors = self.start_errors.iter();
+        errors
+            .filter(|error| error.file.is_nil())
+            .cloned()
+            .collect()
+    }
+
     /// The start is over, and this checker is a worker from now on.
     pub(crate) fn end_start(&mut self) {
         // The filters are for all workers, so they must be there now.
@@ -171,6 +180,27 @@ impl Checker {
         self.job = FileJob::with_errors(self.start_errors.iter().cloned());
         self.heap.give_to_all();
     }
+}
+
+thread_local! {
+    /// The checkers that this thread does not use any more. All workers can use
+    /// the objects of their heaps.
+    static ENDED: RefCell<Vec<Box<Checker>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Ends the work of `checker`. Its heap lives until `free_ended_checkers`.
+pub(crate) fn keep_heap(checker: Box<Checker>) {
+    ENDED.with(|ended| ended.borrow_mut().push(checker));
+}
+
+/// Frees the checkers of `keep_heap`, when all workers of the store have ended.
+pub(crate) fn free_ended_checkers() {
+    drop(ENDED.take());
+}
+
+/// The process ends: nobody needs their memory.
+pub(crate) fn forget_ended_checkers() {
+    std::mem::forget(ENDED.take());
 }
 
 #[cfg(test)]
