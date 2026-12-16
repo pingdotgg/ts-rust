@@ -650,8 +650,9 @@ impl Checker {
             relation.compare_template(source, target);
         }
         let mut entry = self.related(kind, id);
-        if self.unsettled.is_some() {
-            entry = self.related_in_doubt(r, id, entry);
+        if entry == RelationComparisonResult::NONE && self.has_frames() && self.unsettled.is_some()
+        {
+            entry = self.related_in_doubt(r, id);
         }
         if entry != RelationComparisonResult::NONE {
             if report_errors
@@ -827,8 +828,7 @@ impl Checker {
                 && (result != Ternary::TRUE
                     || propagating_variance_flags != RelationComparisonResult::NONE)
             {
-                rb.doubt.get_or_insert_default();
-                self.unsettled.get_or_insert_default();
+                self.open_doubt(rb);
             }
             rb.source_stack.is_empty() && rb.target_stack.is_empty()
         };

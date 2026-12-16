@@ -1403,6 +1403,9 @@ pub struct Relater {
     pub relation_count: i32,
     /// Not in Go: the texts of `Checker::relation_text` in this run.
     pub texts: FxHashMap<(u32, u32), (u64, [String; 2])>,
+    /// Not in Go, for `Checker::settle_doubt`: the flags of the checker before
+    /// this comparison.
+    pub flags_before: RelationComparisonResult,
     /// Not in Go: only the first creator of a type decides what this
     /// comparison finds (`Checker::settle_doubt`).
     pub doubt: Option<Box<Doubt>>,
@@ -1552,6 +1555,8 @@ impl Checker {
             overflow,
             relation_count,
             texts,
+            // The next user sets them first.
+            flags_before: _,
             doubt,
         } = &mut *rb;
         *error_node = Node::NIL;

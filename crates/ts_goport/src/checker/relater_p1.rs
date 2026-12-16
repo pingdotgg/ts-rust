@@ -772,9 +772,7 @@ impl Checker {
             let (id, _) =
                 self.get_relation_key(source, target, IntersectionState::NONE, is_identity, false);
             let related = self.related(kind, id);
-            if related != RelationComparisonResult::NONE
-                && (self.unsettled.as_ref()).is_none_or(|open| !open.contains_key(&(kind, id)))
-            {
+            if related != RelationComparisonResult::NONE {
                 if self.has_frames() {
                     // Go computes the relation of two marker types here, so
                     // its variances get the flags. Another thread that needs
@@ -1248,8 +1246,8 @@ impl Checker {
             rb.kind = kind;
             rb.error_node = error_node;
             rb.relation_count = (16_000_000 - relation_size) / 8;
+            rb.flags_before = self.reliability_flags;
         }
-        let flags = self.reliability_flags;
         let result = self.is_related_to_ex(
             &r,
             source,
@@ -1259,19 +1257,19 @@ impl Checker {
             head_message,
             IntersectionState::NONE,
         );
-        let (overflow, has_error_chain, in_doubt) = {
-            let rb = r.borrow();
-            (rb.overflow, rb.error_chain.is_some(), rb.doubt.is_some())
-        };
-        if in_doubt {
-            let r = &r;
-            self.settle_doubt(r, flags, result, move |c| {
+        let mut rb = r.borrow();
+        if rb.doubt.is_some() {
+            drop(rb);
+            self.settle_doubt(&r, result, |c| {
                 let report = error_node.is_some();
                 let both = RecursionFlags::BOTH;
                 let state = IntersectionState::NONE;
-                c.is_related_to_ex(r, source, target, both, report, head_message, state)
+                c.is_related_to_ex(&r, source, target, both, report, head_message, state)
             });
+            rb = r.borrow();
         }
+        let (overflow, has_error_chain) = (rb.overflow, rb.error_chain.is_some());
+        drop(rb);
         if overflow {
             // Record this relation as having failed such that we don't attempt the overflowing operation again.
             let is_identity = Rc::ptr_eq(relation, &self.identity_relation);

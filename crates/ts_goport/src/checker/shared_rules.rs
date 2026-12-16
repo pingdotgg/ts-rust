@@ -341,11 +341,14 @@ impl Checker {
     }
 
     /// `reach_limit` where Go reports no error. A new checker that checks this
-    /// file alone says if it shows (`fast_check::Pass::ask_go`).
+    /// file alone says if it shows (`fast_check::Pass::ask_go`). What the
+    /// running computations find is only for this file: each other file that
+    /// asks needs its own sign.
     #[cold]
     #[inline(never)]
     pub fn reach_silent_limit(&mut self) {
         self.limit_decides |= self.shared_rules.limits;
+        self.never_final();
     }
 
     /// The program is checked again as Go does, because of `cause`. So all
@@ -362,12 +365,13 @@ impl Checker {
     }
 
     /// The first file that asked for a value, or made an object, decides a
-    /// result here. In Go that is a file of the same checker. A new checker
-    /// that checks this file alone says if it shows.
+    /// result here. In Go that is a file of the same checker. As
+    /// `reach_silent_limit`.
     #[cold]
     #[inline(never)]
     pub fn first_decides(&mut self) {
         self.first_file_decides |= self.shared_rules.creators;
+        self.never_final();
     }
 
     /// A value needs itself. It gets another type or an error where the cycle
@@ -399,7 +403,6 @@ impl Checker {
     pub fn settle_doubt(
         &mut self,
         r: &Rc<RefCell<Relater>>,
-        flags_before: RelationComparisonResult,
         answer: Ternary,
         compare: impl FnOnce(&mut Checker) -> Ternary,
     ) {
@@ -411,9 +414,10 @@ impl Checker {
             };
             (doubt.results, error)
         };
-        let flags = std::mem::replace(&mut self.reliability_flags, flags_before);
+        let flags = self.reliability_flags;
         let (first, error) = {
             let rb = &mut *r.borrow_mut();
+            self.reliability_flags = rb.flags_before;
             let size = self.relation_of(rb.kind).borrow().size();
             rb.relation_count = (16_000_000 - size) / 8;
             let nested = Doubt {
@@ -448,15 +452,28 @@ impl Checker {
         self.unsettled = Some(unsettled);
     }
 
-    /// The result for `key` in this run of the relater `r`. `known` is the one
-    /// that `Checker::related` has.
+    /// Only the first creator of a type decides the comparison that the relater
+    /// `r` has just made. In a store the outermost one then runs twice. Without
+    /// a store a new checker checks the file again.
+    #[cold]
+    #[inline(never)]
+    pub fn open_doubt(&mut self, r: &mut Relater) {
+        if self.has_frames() {
+            r.doubt.get_or_insert_default();
+            self.unsettled.get_or_insert_default();
+        } else {
+            self.first_decides();
+        }
+    }
+
+    /// The result for `key` in this run of the relater `r`, when
+    /// `Checker::related` has none.
     #[cold]
     #[inline(never)]
     pub fn related_in_doubt(
         &mut self,
         r: &Rc<RefCell<Relater>>,
         key: RelationKey,
-        known: RelationComparisonResult,
     ) -> RelationComparisonResult {
         let rb = &mut *r.borrow_mut();
         let own = rb.doubt.as_ref().and_then(|doubt| doubt.results.get(&key));
@@ -466,17 +483,12 @@ impl Checker {
         let unsettled = self.unsettled.as_ref();
         let Some(&[fewest, most]) = unsettled.and_then(|results| results.get(&(rb.kind, key)))
         else {
-            return known;
+            return RelationComparisonResult::NONE;
         };
-        let result = if rb.doubt.get_or_insert_default().is_nested {
+        if rb.doubt.get_or_insert_default().is_nested {
             most
         } else {
             fewest
-        };
-        if result == RelationComparisonResult::NONE {
-            known
-        } else {
-            result
         }
     }
 
@@ -588,11 +600,12 @@ impl Checker {
         key: RelationKey,
         result: RelationComparisonResult,
     ) {
-        if let Some(doubt) = doubt {
-            doubt.keep(key, result);
-        } else {
-            let _ = self.set(Related(kind, key), result);
+        if self.has_frames()
+            && let Some(doubt) = doubt
+        {
+            return doubt.keep(key, result);
         }
+        let _ = self.set(Related(kind, key), result);
     }
 
     /// An error at Go's `c.currentNode`: what is checked now, not what is
