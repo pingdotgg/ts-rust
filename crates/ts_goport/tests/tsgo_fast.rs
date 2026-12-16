@@ -455,7 +455,8 @@ export function get() {{ return options; }}
 }
 
 /// The text of a program without `--fast`. With it the text is the same in the
-/// other order of the files and in random orders, with 1 and 4 threads.
+/// order of the program, in the other order and in random orders of the files,
+/// with 1 and 4 threads.
 fn text_in_each_order(name: &str, files: &[(&str, &str)], root: &str) -> String {
     let files: Vec<(String, String)> = files
         .iter()
@@ -476,13 +477,13 @@ fn text_in_each_order(name: &str, files: &[(&str, &str)], root: &str) -> String 
     ];
     let text = stdout(&tsgo(&dir, &args[..args.len() - 1], &[]));
     assert_eq!(stdout(&tsgo(&dir, &args, &[])), text, "{name}");
-    for order in ["rev", "1", "2", "3", "4"] {
+    for order in ["", "rev", "1", "2", "3", "4"] {
         for threads in ["1", "4"] {
-            let vars = [
-                ("GOPORT_STORE_ORDER", order),
-                ("GOPORT_STORE_THREADS", threads),
-            ];
-            let label = format!("{name}: order {order}, {threads} threads");
+            let mut vars = vec![("GOPORT_STORE_THREADS", threads)];
+            if !order.is_empty() {
+                vars.push(("GOPORT_STORE_ORDER", order));
+            }
+            let label = format!("{name}: order {order:?}, {threads} threads");
             assert_eq!(stdout(&tsgo(&dir, &args, &vars)), text, "{label}");
         }
     }
@@ -509,8 +510,8 @@ fn an_error_of_a_circle_shows_as_in_go() {
 }
 
 /// The check of the type in `f0` closes a circle, and nothing in the value of
-/// `f0` tells it. When `m1.ts` is the first file, `S` and the type of `f0` must
-/// not be known to the others: they lose the errors of the circle then.
+/// `f0` tells it. `m1.ts` is the first file. `S` and the type of `f0` must not be
+/// known to the others then: they lose the errors of the circle.
 #[test]
 fn a_circle_in_the_check_of_a_type_loses_no_error() {
     let files = [
@@ -531,7 +532,7 @@ fn a_circle_in_the_check_of_a_type_loses_no_error() {
             "import * as m2 from './m2';\nexport function f0(a: null) { return null! as { y?: m2.t2 }; }\n",
         ),
     ];
-    let text = text_in_each_order("circle_in_check", &files, "m0.ts");
+    let text = text_in_each_order("circle_in_check", &files, "m3.ts");
     for error in ["m0.ts(3,13): error TS2456", "m0.ts(4,26): error TS7022"] {
         assert!(text.contains(error), "{text}");
     }
