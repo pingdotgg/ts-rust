@@ -534,15 +534,19 @@ impl Checker {
         if let Some(&t) = self.string_literal_types.get(&value) {
             return t;
         }
-        let t = if value.len() > LONG_TEXT {
-            self.get_long_string_literal_type(value.as_str())
-        } else {
+        // A long text can have a type without a name.
+        let key = (value.len() > LONG_TEXT).then(|| text_key(&value));
+        let known = key.and_then(|key| self.long_string_literal_types.get(&key));
+        let t = known.copied().unwrap_or_else(|| {
             self.new_literal_type(
                 TypeFlags::STRING_LITERAL,
                 Some(LiteralValue::String(value)),
                 TypeId::NIL,
             )
-        };
+        });
+        if let Some(key) = key {
+            self.long_string_literal_types.insert(key, t);
+        }
         self.string_literal_types.insert(value, t);
         t
     }
