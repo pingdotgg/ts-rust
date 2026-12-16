@@ -363,6 +363,10 @@ pub fn source_file_info(file: Node) -> FileRef<SourceFileInfo> {
 /// Runs `read` on `source_file(file)`. For a small read it is faster.
 #[inline]
 pub fn with_source_file<R>(file: Node, read: impl FnOnce(&SourceFile) -> R) -> R {
+    // SIZE: the paths below give each caller three copies of its `read`.
+    if cfg!(target_family = "wasm") {
+        return read(&source_file(file));
+    }
     if is_synthetic_node(file) {
         return read(&factory_file(file));
     }
