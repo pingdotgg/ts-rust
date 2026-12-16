@@ -97,7 +97,7 @@ pub struct FileJob {
     met_loops: FxIndexSet<FlowLoopKey>,
     /// The check of the file must begin again (`Ended::AllLost`).
     pub(super) is_lost: bool,
-    /// In Go this job can lose an error that another job finds: in a print
+    /// The check of the file can lose an error that others find: in a print
     /// inside of a print, or of a callback that a callback has added.
     pub hides_errors: bool,
     /// `Checker::report_first` has reported an error.
@@ -832,7 +832,6 @@ impl Checker {
         self.job.callback = None;
         // The errors that these callbacks added are lost, as in Go.
         if !self.job.deferred_diagnostic_callbacks.is_empty() {
-            self.cycle_decides();
             self.job.hides_errors = true;
             self.job.deferred_diagnostic_callbacks = Vec::new();
         }
