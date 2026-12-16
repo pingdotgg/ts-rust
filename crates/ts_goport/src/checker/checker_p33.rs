@@ -1172,10 +1172,18 @@ impl Checker {
                 return rest_type;
             }
         }
-        if name_type.is_nil() {
+        // PERF: most types have no index signature. Without a store the literal
+        // type is made first in any case: the later types get their ids after it.
+        if name_type.is_nil() && !self.has_frames() {
             name_type = self.get_string_literal_type(name);
         }
         let infos = self.get_index_infos_of_structured_type(t);
+        if infos.is_empty() {
+            return TypeId::NIL;
+        }
+        if name_type.is_nil() {
+            name_type = self.get_string_literal_type(name);
+        }
         let index_info = self.find_applicable_index_info(infos, name_type);
         if index_info.is_nil() {
             return TypeId::NIL;
