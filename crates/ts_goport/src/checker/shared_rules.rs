@@ -267,7 +267,6 @@ impl ExpandingFlags {
 impl InferencePriority {
     /// Not in Go. A bit beside the priority: in another order of the files
     /// this is `CIRCULARITY` (`ExpandingFlags::is_unsure`).
-    // `InferenceVisitedMap` has 16 bits for a priority.
     pub const UNSURE: InferencePriority = InferencePriority(1 << 12);
 
     /// Not in Go. As `UNSURE`, but the order of this job says that it is no
@@ -720,6 +719,12 @@ impl Checker {
         (self.job_order.guess.replace(outer) != Some(0)).then_some(result)
     }
 
+    /// `guess` runs.
+    #[inline]
+    pub(super) fn is_guess(&self) -> bool {
+        self.job_order.guess.get().is_some()
+    }
+
     /// PERF: this file has a sign, so it needs no more answers.
     fn is_checked_again(&self) -> bool {
         self.first_file_decides.get() || self.limit_decides.get()
@@ -742,7 +747,7 @@ impl Checker {
     /// Something in a guess needs a sign: then the guess has no answer, and the
     /// file needs no sign.
     pub(super) fn fails_guess(&self) -> bool {
-        let is_guess = self.job_order.guess.get().is_some();
+        let is_guess = self.is_guess();
         if is_guess {
             self.job_order.guess.set(Some(0));
             self.never_final();

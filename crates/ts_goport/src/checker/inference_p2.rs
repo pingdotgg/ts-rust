@@ -1366,6 +1366,7 @@ impl Checker {
             let t = self.get_non_distributed_type_parameter(t);
             for inference in n.inferences.iter() {
                 if t == inference.type_parameter() {
+                    self.infer_memo.found.update(|found| found.wrapping_add(1));
                     return inference;
                 }
             }
