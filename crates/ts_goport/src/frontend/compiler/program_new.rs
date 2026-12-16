@@ -619,6 +619,11 @@ impl NewProgram {
         } else {
             new_file = new_host.get_source_file(&self.parse_options_of(&old_file));
         }
+        if new_host.binds_files() {
+            for file in new_file.iter().chain(&new_supplemental_files) {
+                crate::program::bind_file_outside_program(file.root);
+            }
+        }
 
         // If this file is part of a package redirect group (same package installed in multiple
         // node_modules locations), we need to rebuild the program because the redirect targets
