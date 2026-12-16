@@ -481,12 +481,7 @@ pub fn merge_compiler_options<'a>(
         Some(CompilerOptionsValue::Map(options)) => Some(options),
         _ => None,
     };
-    // Do the merge, handling explicit nulls during the normal merge
-    merge_option_fields(target_options, source_options, &|name| {
-        raw_options
-            .and_then(|options| options.get(name))
-            .is_some_and(CompilerOptionsValue::is_nil)
-    });
+    merge_option_fields(target_options, source_options, raw_options);
 
     target_options
 }
