@@ -44,13 +44,13 @@ impl<K: std::hash::Hash + Eq, V: Clone> MultiMap<K, V> {
 #[derive(Debug, Default)]
 pub(crate) struct ExternalModuleInfo {
     /// ImportDeclaration | ImportEqualsDeclaration | ExportDeclaration. imports and reexports of other external modules
-    pub external_imports: Vec<Node>,
+    pub external_imports: Nodes,
     /// Maps local names to their associated export specifiers (excludes reexports)
     pub export_specifiers: MultiMap<String, Node>,
     /// Maps local declarations to their associated export aliases
     pub exported_bindings: MultiMap<Node, Node>,
     /// all exported names in the module, both local and re-exported, excluding the names of locally exported function declarations
-    pub exported_names: Vec<Node>,
+    pub exported_names: Nodes,
     /// all of the top-level exported function declarations
     pub exported_functions: IndexSet<Node>,
     /// an export=/module.exports= declaration if one was present
@@ -245,12 +245,16 @@ impl ExternalModuleInfoCollector<'_> {
         &mut self,
         node: Node, /*ImportDeclaration | ImportEqualsDeclaration | ExportDeclaration*/
     ) {
-        self.output.external_imports.push(node);
+        self.output
+            .external_imports
+            .push(self.emit_context.factory(), node);
     }
 
     // Go: transformers/moduletransforms/externalmoduleinfo.go:183 externalModuleInfoCollector.addExportedName
     fn add_exported_name(&mut self, name: Node) {
-        self.output.exported_names.push(name);
+        self.output
+            .exported_names
+            .push(self.emit_context.factory(), name);
     }
 
     // Go: transformers/moduletransforms/externalmoduleinfo.go:187 externalModuleInfoCollector.addExportedNamesForExportDeclaration
@@ -412,28 +416,23 @@ pub(crate) fn create_external_helpers_import_declaration_if_needed(
                 // Alias the imports if the names are used somewhere in the file.
                 // NOTE: We don't need to care about global import collisions as this is a module.
 
-                let import_specifiers: Vec<Node> = helper_names
-                    .iter()
-                    .map(|name| {
-                        if emit_context.is_file_level_unique_name(
-                            source_file,
-                            name,
-                            None, /*hasGlobalName*/
-                        ) {
-                            f.new_import_specifier(
-                                false,     /*isTypeOnly*/
-                                Node::NIL, /*propertyName*/
-                                f.new_identifier(*name),
-                            )
-                        } else {
-                            f.new_import_specifier(
-                                false, /*isTypeOnly*/
-                                f.new_identifier(*name),
-                                f.new_unscoped_helper_name(name),
-                            )
-                        }
-                    })
-                    .collect();
+                let mut import_specifiers = Nodes::new();
+                for name in helper_names {
+                    let imported = f.new_identifier(name);
+                    let (property_name, name) = if emit_context.is_file_level_unique_name(
+                        source_file,
+                        name,
+                        None, /*hasGlobalName*/
+                    ) {
+                        (Node::NIL, imported)
+                    } else {
+                        (imported, f.new_unscoped_helper_name(name))
+                    };
+                    import_specifiers.push(
+                        f,
+                        f.new_import_specifier(false /*isTypeOnly*/, property_name, name),
+                    );
+                }
                 let named_bindings = f.new_named_imports(f.new_node_list(&import_specifiers));
                 let parse_node = emit_context.most_original(source_file);
                 emit_context.add_emit_flags(parse_node, EmitFlags::EXTERNAL_HELPERS);

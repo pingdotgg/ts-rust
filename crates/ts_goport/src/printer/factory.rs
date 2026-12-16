@@ -35,40 +35,13 @@ impl std::ops::Deref for NodeFactory {
 
 impl NodeFactory {
     // Go: printer/factory.go:19 NewNodeFactory
+    /// The factory of `context`. `memory` is for the nodes
+    /// (`new_emit_context_with_memory`).
     // PORT: an associated fn, so the name does not clash with Go
     // `ast.NewNodeFactory`.
-    #[must_use]
-    pub fn new(context: &Rc<EmitContext>) -> Self {
-        Self::with_memory(&Rc::downgrade(context), None)
-    }
-
-    /// `new` with the memory of the nodes (`new_emit_context_with_memory`).
-    // PORT: the hooks hold a `Weak` to the context, as this factory does; Go
-    // closes over the pointer.
-    pub(super) fn with_memory(context: &Weak<EmitContext>, memory: Option<NodeMemory>) -> Self {
-        let on_update = context.clone();
-        let on_clone = context.clone();
-        let hooks = NodeFactoryHooks {
-            // Go: printer/emitcontext.go:50 onCreate
-            on_create: Some(Rc::new(|node: Node| {
-                add_node_flags(node, NodeFlags::SYNTHESIZED);
-            })),
-            on_update: Some(Rc::new(move |updated: Node, original: Node| {
-                if let Some(c) = on_update.upgrade() {
-                    c.on_update(updated, original);
-                }
-            })),
-            on_clone: Some(Rc::new(move |updated: Node, original: Node| {
-                if let Some(c) = on_clone.upgrade() {
-                    c.on_clone(updated, original);
-                }
-            })),
-        };
+    pub(super) fn new(context: &Weak<EmitContext>, memory: Option<NodeMemory>) -> Self {
         Self {
-            ast: match memory {
-                Some(memory) => crate::ast::NodeFactory::with_memory(hooks, memory),
-                None => crate::ast::NodeFactory::new_with_hooks(hooks),
-            },
+            ast: crate::ast::NodeFactory::for_context(context.clone(), memory),
             context: context.clone(),
         }
     }
@@ -88,52 +61,68 @@ impl NodeFactory {
     }
 
     // Go: printer/factory.go:30 newGeneratedIdentifier
-    fn new_generated_identifier(
+    // Go: printer/factory.go:108 newGeneratedPrivateIdentifier
+    /// A name whose text the printer makes. `private_name`: a private
+    /// identifier.
+    fn new_generated_name(
         &self,
+        private_name: bool,
         kind: GeneratedIdentifierFlags,
         text: &str,
         node: Node,
         options: AutoGenerateOptions,
     ) -> Node {
+        let ec = self.emit_context();
         let id = next_auto_generate_id();
-
-        let mut text = text.to_string();
-        if text.is_empty() {
-            if node.is_nil() {
-                text = format!("(auto@{})", id.0);
+        let text = if text.is_empty() {
+            let base = if node.is_nil() {
+                format!("(auto@{})", id.0)
             } else if is_member_name(node) {
-                text = node.text().to_string();
+                node.text().to_string()
             } else {
-                text = format!(
-                    "(generated@{})",
-                    get_node_id(
-                        self.emit_context()
-                            .get_node_for_generated_name_worker(node, id)
-                    )
-                );
-            }
-            text = format_generated_name(
-                false, /*privateName*/
-                &options.prefix,
-                &text,
-                &options.suffix,
-            );
-        }
-
-        let name = self.new_identifier(text);
+                let node = ec.get_node_for_generated_name_worker(node, id);
+                format!("(generated@{})", get_node_id(node))
+            };
+            format_generated_name(private_name, &options.prefix, &base, &options.suffix)
+        } else if private_name && !text.starts_with('#') {
+            panic!("First character of private identifier must be #: {text}");
+        } else {
+            text.to_string()
+        };
+        let name = if private_name {
+            self.new_private_identifier(text)
+        } else {
+            self.new_identifier(text)
+        };
         let auto_generate = AutoGenerateInfo {
             id,
             flags: kind | options.flags.without(GeneratedIdentifierFlags::KIND_MASK),
-            prefix: options.prefix.clone(),
+            prefix: options.prefix,
             suffix: options.suffix,
             node,
         };
         // PORT: Go allocates the nil map here; the Rust map always exists.
-        self.emit_context()
-            .auto_generate
-            .borrow_mut()
-            .insert(name, auto_generate);
+        ec.auto_generate.borrow_mut().insert(name, auto_generate);
         name
+    }
+
+    /// `new_generated_name` with the text of `node`.
+    fn new_generated_node_name(
+        &self,
+        private_name: bool,
+        node: Node,
+        mut options: AutoGenerateOptions,
+    ) -> Node {
+        if !options.prefix.is_empty() || !options.suffix.is_empty() {
+            options.flags |= GeneratedIdentifierFlags::OPTIMISTIC;
+        }
+        self.new_generated_name(
+            private_name,
+            GeneratedIdentifierFlags::NODE,
+            "",
+            node,
+            options,
+        )
     }
 
     // Go: printer/factory.go:63 NewTempVariable
@@ -149,7 +138,8 @@ impl NodeFactory {
     /// `AddVariableDeclaration` or `AddLexicalDeclaration` to ensure it is properly tracked, if you are not otherwise handling
     /// it yourself.
     pub fn new_temp_variable_ex(&self, options: AutoGenerateOptions) -> Node {
-        self.new_generated_identifier(
+        self.new_generated_name(
+            false,
             GeneratedIdentifierFlags::AUTO,
             "",
             Node::NIL, /*node*/
@@ -166,7 +156,8 @@ impl NodeFactory {
     // Go: printer/factory.go:80 NewLoopVariableEx
     /// Allocates a new loop variable name.
     pub fn new_loop_variable_ex(&self, options: AutoGenerateOptions) -> Node {
-        self.new_generated_identifier(
+        self.new_generated_name(
+            false,
             GeneratedIdentifierFlags::LOOP,
             "",
             Node::NIL, /*node*/
@@ -183,7 +174,8 @@ impl NodeFactory {
     // Go: printer/factory.go:90 NewUniqueNameEx
     /// Allocates a new unique name based on the provided text.
     pub fn new_unique_name_ex(&self, text: &str, options: AutoGenerateOptions) -> Node {
-        self.new_generated_identifier(
+        self.new_generated_name(
+            false,
             GeneratedIdentifierFlags::UNIQUE,
             text,
             Node::NIL, /*node*/
@@ -199,67 +191,8 @@ impl NodeFactory {
 
     // Go: printer/factory.go:100 NewGeneratedNameForNodeEx
     /// Allocates a new unique name based on the provided node.
-    pub fn new_generated_name_for_node_ex(
-        &self,
-        node: Node,
-        mut options: AutoGenerateOptions,
-    ) -> Node {
-        if !options.prefix.is_empty() || !options.suffix.is_empty() {
-            options.flags |= GeneratedIdentifierFlags::OPTIMISTIC;
-        }
-
-        self.new_generated_identifier(GeneratedIdentifierFlags::NODE, "", node, options)
-    }
-
-    // Go: printer/factory.go:108 newGeneratedPrivateIdentifier
-    fn new_generated_private_identifier(
-        &self,
-        kind: GeneratedIdentifierFlags,
-        text: &str,
-        node: Node,
-        options: AutoGenerateOptions,
-    ) -> Node {
-        let id = next_auto_generate_id();
-
-        let mut text = text.to_string();
-        if text.is_empty() {
-            if node.is_nil() {
-                text = format!("(auto@{})", id.0);
-            } else if is_member_name(node) {
-                text = node.text().to_string();
-            } else {
-                text = format!(
-                    "(generated@{})",
-                    get_node_id(
-                        self.emit_context()
-                            .get_node_for_generated_name_worker(node, id)
-                    )
-                );
-            }
-            text = format_generated_name(
-                true, /*privateName*/
-                &options.prefix,
-                &text,
-                &options.suffix,
-            );
-        } else if !text.starts_with('#') {
-            panic!("First character of private identifier must be #: {text}");
-        }
-
-        let name = self.new_private_identifier(text);
-        let auto_generate = AutoGenerateInfo {
-            id,
-            flags: kind | options.flags.without(GeneratedIdentifierFlags::KIND_MASK),
-            prefix: options.prefix.clone(),
-            suffix: options.suffix,
-            node,
-        };
-        // PORT: Go allocates the nil map here; the Rust map always exists.
-        self.emit_context()
-            .auto_generate
-            .borrow_mut()
-            .insert(name, auto_generate);
-        name
+    pub fn new_generated_name_for_node_ex(&self, node: Node, options: AutoGenerateOptions) -> Node {
+        self.new_generated_node_name(false, node, options)
     }
 
     // Go: printer/factory.go:141 NewUniquePrivateName
@@ -271,7 +204,8 @@ impl NodeFactory {
     // Go: printer/factory.go:146 NewUniquePrivateNameEx
     /// Allocates a new unique private name based on the provided text.
     pub fn new_unique_private_name_ex(&self, text: &str, options: AutoGenerateOptions) -> Node {
-        self.new_generated_private_identifier(
+        self.new_generated_name(
+            true,
             GeneratedIdentifierFlags::UNIQUE,
             text,
             Node::NIL, /*node*/
@@ -290,13 +224,9 @@ impl NodeFactory {
     pub fn new_generated_private_name_for_node_ex(
         &self,
         node: Node,
-        mut options: AutoGenerateOptions,
+        options: AutoGenerateOptions,
     ) -> Node {
-        if !options.prefix.is_empty() || !options.suffix.is_empty() {
-            options.flags |= GeneratedIdentifierFlags::OPTIMISTIC;
-        }
-
-        self.new_generated_private_identifier(GeneratedIdentifierFlags::NODE, "", node, options)
+        self.new_generated_node_name(true, node, options)
     }
 
     // Go: printer/factory.go:166 NewStringLiteralFromNode
@@ -339,61 +269,49 @@ impl NodeFactory {
     }
 
     // Go: printer/factory.go:198 NewTrueExpression
-    pub fn new_true_expression(&self) -> Node {
-        self.new_keyword_expression(SyntaxKind::TrueKeyword)
-    }
-
     // Go: printer/factory.go:202 NewFalseExpression
-    pub fn new_false_expression(&self) -> Node {
-        self.new_keyword_expression(SyntaxKind::FalseKeyword)
+    /// `true` or `false`.
+    pub fn new_boolean_expression(&self, value: bool) -> Node {
+        self.new_keyword_expression(if value {
+            SyntaxKind::TrueKeyword
+        } else {
+            SyntaxKind::FalseKeyword
+        })
     }
 
     //
     // Common Operators
     //
 
-    // Go: printer/factory.go:210 NewCommaExpression
-    pub fn new_comma_expression(&self, left: Node, right: Node) -> Node {
+    /// A binary expression without modifiers and type.
+    pub fn new_operation(&self, left: Node, operator: SyntaxKind, right: Node) -> Node {
         self.new_binary_expression(
             ModifierList::NIL, /*modifiers*/
             left,
             Node::NIL, /*typeNode*/
-            self.new_token(SyntaxKind::CommaToken),
+            self.new_token(operator),
             right,
         )
+    }
+
+    // Go: printer/factory.go:210 NewCommaExpression
+    pub fn new_comma_expression(&self, left: Node, right: Node) -> Node {
+        self.new_operation(left, SyntaxKind::CommaToken, right)
     }
 
     // Go: printer/factory.go:214 NewAssignmentExpression
     pub fn new_assignment_expression(&self, left: Node, right: Node) -> Node {
-        self.new_binary_expression(
-            ModifierList::NIL, /*modifiers*/
-            left,
-            Node::NIL, /*typeNode*/
-            self.new_token(SyntaxKind::EqualsToken),
-            right,
-        )
+        self.new_operation(left, SyntaxKind::EqualsToken, right)
     }
 
     // Go: printer/factory.go:218 NewLogicalORExpression
     pub fn new_logical_or_expression(&self, left: Node, right: Node) -> Node {
-        self.new_binary_expression(
-            ModifierList::NIL, /*modifiers*/
-            left,
-            Node::NIL, /*typeNode*/
-            self.new_token(SyntaxKind::BarBarToken),
-            right,
-        )
+        self.new_operation(left, SyntaxKind::BarBarToken, right)
     }
 
     // Go: printer/factory.go:222 NewLogicalANDExpression
     pub fn new_logical_and_expression(&self, left: Node, right: Node) -> Node {
-        self.new_binary_expression(
-            ModifierList::NIL, /*modifiers*/
-            left,
-            Node::NIL, /*typeNode*/
-            self.new_token(SyntaxKind::AmpersandAmpersandToken),
-            right,
-        )
+        self.new_operation(left, SyntaxKind::AmpersandAmpersandToken, right)
     }
 
     // func (f *NodeFactory) NewLogicalANDExpression(left *ast.Expression, right *ast.Expression) *ast.Expression
@@ -403,24 +321,12 @@ impl NodeFactory {
 
     // Go: printer/factory.go:230 NewStrictEqualityExpression
     pub fn new_strict_equality_expression(&self, left: Node, right: Node) -> Node {
-        self.new_binary_expression(
-            ModifierList::NIL, /*modifiers*/
-            left,
-            Node::NIL, /*typeNode*/
-            self.new_token(SyntaxKind::EqualsEqualsEqualsToken),
-            right,
-        )
+        self.new_operation(left, SyntaxKind::EqualsEqualsEqualsToken, right)
     }
 
     // Go: printer/factory.go:234 NewStrictInequalityExpression
     pub fn new_strict_inequality_expression(&self, left: Node, right: Node) -> Node {
-        self.new_binary_expression(
-            ModifierList::NIL, /*modifiers*/
-            left,
-            Node::NIL, /*typeNode*/
-            self.new_token(SyntaxKind::ExclamationEqualsEqualsToken),
-            right,
-        )
+        self.new_operation(left, SyntaxKind::ExclamationEqualsEqualsToken, right)
     }
 
     //
@@ -434,43 +340,39 @@ impl NodeFactory {
 }
 
 // Go: printer/factory.go:246 flattenCommaElement
-fn flatten_comma_element(node: Node, expressions: &mut Vec<Node>) {
+fn flatten_comma_element(f: &NodeFactory, node: Node, expressions: &mut Nodes) {
     if is_binary_expression(node)
         && node_is_synthesized(node)
         && node.operator_token().kind() == SyntaxKind::CommaToken
     {
-        flatten_comma_element(node.left(), expressions);
-        flatten_comma_element(node.right(), expressions);
+        flatten_comma_element(f, node.left(), expressions);
+        flatten_comma_element(f, node.right(), expressions);
     } else {
-        expressions.push(node);
+        expressions.push(f, node);
     }
-}
-
-// Go: printer/factory.go:256 flattenCommaElements
-fn flatten_comma_elements(expressions: &[Node]) -> Vec<Node> {
-    let mut result: Vec<Node> = Vec::new();
-    for &expression in expressions {
-        flatten_comma_element(expression, &mut result);
-    }
-    result
 }
 
 impl NodeFactory {
+    // Go: printer/factory.go:256 flattenCommaElements
     // Go: printer/factory.go:265 InlineExpressions
     /// Converts a slice of expressions into a single comma-delimited expression. Returns nil if expressions is nil or empty.
     pub fn inline_expressions(&self, expressions: &[Node]) -> Node {
-        if expressions.is_empty() {
-            return Node::NIL;
+        if let [expression] = expressions {
+            return *expression;
         }
-        if expressions.len() == 1 {
-            return expressions[0];
+        let mut flat = Nodes::new();
+        for &expression in expressions {
+            flatten_comma_element(self, expression, &mut flat);
         }
-        let expressions = flatten_comma_elements(expressions);
-        let mut expression = expressions[0];
-        for &next in &expressions[1..] {
-            expression = self.new_comma_expression(expression, next);
+        let mut inlined = Node::NIL;
+        for next in flat {
+            inlined = if inlined.is_nil() {
+                next
+            } else {
+                self.new_comma_expression(inlined, next)
+            };
         }
-        expression
+        inlined
     }
 
     //
@@ -568,27 +470,20 @@ impl NodeFactory {
         method_name: Node,
         arguments_list: &[Node],
     ) -> Node {
+        let callee =
+            self.new_property_access_expression(object, Node::NIL, method_name, NodeFlags::NONE);
         // Preserve the optionality of `object`.
-        if is_call_expression(object) && object.flags().intersects(NodeFlags::OPTIONAL_CHAIN) {
-            return self.new_call_expression(
-                self.new_property_access_expression(
-                    object,
-                    Node::NIL,
-                    method_name,
-                    NodeFlags::NONE,
-                ),
-                Node::NIL,
-                NodeList::NIL,
-                self.new_node_list(arguments_list),
-                NodeFlags::OPTIONAL_CHAIN,
-            );
-        }
+        let flags = if is_call_expression(object) {
+            object.flags() & NodeFlags::OPTIONAL_CHAIN
+        } else {
+            NodeFlags::NONE
+        };
         self.new_call_expression(
-            self.new_property_access_expression(object, Node::NIL, method_name, NodeFlags::NONE),
+            callee,
             Node::NIL,
             NodeList::NIL,
             self.new_node_list(arguments_list),
-            NodeFlags::NONE,
+            flags,
         )
     }
 
@@ -616,16 +511,19 @@ impl NodeFactory {
         if this_arg.is_nil() {
             panic!("Attempted to construct function call call without this argument expression");
         }
-        let mut args = vec![this_arg];
-        args.extend_from_slice(arguments_list);
+        let mut args = Nodes::of(self, &[this_arg]);
+        args.extend(self, arguments_list);
         self.new_method_call(target, self.new_identifier("call"), &args)
     }
 
     // Go: printer/factory.go:388 NewArraySliceCall
     pub fn new_array_slice_call(&self, array: Node, start: i32) -> Node {
-        let mut args: Vec<Node> = Vec::new();
+        let mut args = Nodes::new();
         if start != 0 {
-            args.push(self.new_numeric_literal(start.to_string(), TokenFlags::NONE));
+            args.push(
+                self,
+                self.new_numeric_literal(start.to_string(), TokenFlags::NONE),
+            );
         }
         self.new_method_call(array, self.new_identifier("slice"), &args)
     }
@@ -715,19 +613,15 @@ impl NodeFactory {
 
     // Go: printer/factory.go:449 EnsureUseStrict
     /// Ensures `"use strict"` is the first statement of a slice of statements.
-    pub fn ensure_use_strict(&self, statements: &[Node]) -> Vec<Node> {
-        for &statement in statements {
-            if is_prologue_directive(statement) && statement.expression().text() == "use strict" {
-                return statements.to_vec();
-            } else {
-                break;
-            }
+    pub fn ensure_use_strict(&self, statements: &[Node]) -> Nodes {
+        let mut result = Nodes::new();
+        if !statements.first().is_some_and(|&statement| {
+            is_prologue_directive(statement) && statement.expression().text() == "use strict"
+        }) {
+            let use_strict = self.new_string_literal("use strict", TokenFlags::NONE);
+            result.push(self, self.new_expression_statement(use_strict));
         }
-        let use_strict_prologue =
-            self.new_expression_statement(self.new_string_literal("use strict", TokenFlags::NONE));
-        let mut result = Vec::with_capacity(statements.len() + 1);
-        result.push(use_strict_prologue);
-        result.extend_from_slice(statements);
+        result.extend(self, statements);
         result
     }
 
@@ -940,6 +834,79 @@ impl NodeFactory {
         node
     }
 
+    /// Go `context.RequestEmitHelper(helper)` and a call of the helper. Nil
+    /// arguments at the end are left out.
+    fn new_helper_call(&self, helper: EmitHelperRef, mut arguments: &[Node]) -> Node {
+        self.emit_context().request_emit_helper(helper);
+        while let [rest @ .., Node::NIL] = arguments {
+            arguments = rest;
+        }
+        self.new_call(self.new_unscoped_helper_name(helper.import_name), arguments)
+    }
+
+    /// Go `NewCallExpression(callee, nil, nil, NewNodeList(arguments), NodeFlagsNone)`.
+    pub fn new_call(&self, callee: Node, arguments: &[Node]) -> Node {
+        self.new_call_expression(
+            callee,
+            Node::NIL,     /*questionDotToken*/
+            NodeList::NIL, /*typeArguments*/
+            self.new_node_list(arguments),
+            NodeFlags::NONE,
+        )
+    }
+
+    /// Go `NewPropertyAccessExpression(expression, nil, NewIdentifier(name), NodeFlagsNone)`.
+    pub fn new_property_access(&self, expression: Node, name: &str) -> Node {
+        self.new_property_access_expression(
+            expression,
+            Node::NIL, /*questionDotToken*/
+            self.new_identifier(name),
+            NodeFlags::NONE,
+        )
+    }
+
+    /// Go `NewVariableDeclaration(name, nil, nil, initializer)`.
+    pub fn new_plain_variable(&self, name: Node, initializer: Node) -> Node {
+        self.new_variable_declaration(
+            name,
+            Node::NIL, /*exclamationToken*/
+            Node::NIL, /*typeNode*/
+            initializer,
+        )
+    }
+
+    /// Go `NewVariableStatement(nil, NewVariableDeclarationList(NewNodeList(declarations), flags))`.
+    pub fn new_plain_variable_statement(&self, declarations: &[Node], flags: NodeFlags) -> Node {
+        self.new_variable_statement(
+            ModifierList::NIL,
+            self.new_variable_declaration_list(self.new_node_list(declarations), flags),
+        )
+    }
+
+    /// Go `NewBlock(NewNodeList(statements), multiLine)`.
+    pub fn new_block_of(&self, statements: &[Node], multi_line: bool) -> Node {
+        self.new_block(self.new_node_list(statements), multi_line)
+    }
+
+    /// Go `NewArrayLiteralExpression(NewNodeList(elements), multiLine)`.
+    pub fn new_array_of(&self, elements: &[Node], multi_line: bool) -> Node {
+        self.new_array_literal_expression(self.new_node_list(elements), multi_line)
+    }
+
+    /// Go `NewObjectLiteralExpression(NewNodeList(properties), multiLine)`.
+    pub fn new_object_of(&self, properties: &[Node], multi_line: bool) -> Node {
+        self.new_object_literal_expression(self.new_node_list(properties), multi_line)
+    }
+
+    /// `this`, or `void 0` in a function without a lexical `this`.
+    fn new_this_or_void_zero(&self, has_lexical_this: bool) -> Node {
+        if has_lexical_this {
+            self.new_keyword_expression(SyntaxKind::ThisKeyword)
+        } else {
+            self.new_void_zero_expression()
+        }
+    }
+
     // TypeScript Helpers
 
     // Go: printer/factory.go:602 NewDecorateHelper
@@ -950,42 +917,26 @@ impl NodeFactory {
         member_name: Node,
         descriptor: Node,
     ) -> Node {
-        self.emit_context().request_emit_helper(&DECORATE_HELPER);
-
-        let mut arguments_array: Vec<Node> = Vec::new();
-        arguments_array.push(
-            self.new_array_literal_expression(self.new_node_list(decorator_expressions), true),
-        );
-        arguments_array.push(target);
-        if member_name.is_some() {
-            arguments_array.push(member_name);
-            if descriptor.is_some() {
-                arguments_array.push(descriptor);
-            }
-        }
-
-        self.new_call_expression(
-            self.new_unscoped_helper_name("__decorate"),
-            Node::NIL,     /*questionDotToken*/
-            NodeList::NIL, /*typeArguments*/
-            self.new_node_list(&arguments_array),
-            NodeFlags::NONE,
+        let decorators = self.new_array_of(decorator_expressions, true);
+        let descriptor = if member_name.is_some() {
+            descriptor
+        } else {
+            Node::NIL
+        };
+        self.new_helper_call(
+            &DECORATE_HELPER,
+            &[decorators, target, member_name, descriptor],
         )
     }
 
     // Go: printer/factory.go:624 NewMetadataHelper
     pub fn new_metadata_helper(&self, metadata_key: &str, metadata_value: Node) -> Node {
-        self.emit_context().request_emit_helper(&METADATA_HELPER);
-
-        self.new_call_expression(
-            self.new_unscoped_helper_name("__metadata"),
-            Node::NIL,     /*questionDotToken*/
-            NodeList::NIL, /*typeArguments*/
-            self.new_node_list(&[
+        self.new_helper_call(
+            &METADATA_HELPER,
+            &[
                 self.new_string_literal(metadata_key, TokenFlags::NONE),
                 metadata_value,
-            ]),
-            NodeFlags::NONE,
+            ],
         )
     }
 
@@ -996,17 +947,8 @@ impl NodeFactory {
         parameter_offset: i32,
         location: TextRange,
     ) -> Node {
-        self.emit_context().request_emit_helper(&PARAM_HELPER);
-        let helper = self.new_call_expression(
-            self.new_unscoped_helper_name("__param"),
-            Node::NIL,     /*questionDotToken*/
-            NodeList::NIL, /*typeArguments*/
-            self.new_node_list(&[
-                self.new_numeric_literal(parameter_offset.to_string(), TokenFlags::NONE),
-                expression,
-            ]),
-            NodeFlags::NONE,
-        );
+        let offset = self.new_numeric_literal(parameter_offset.to_string(), TokenFlags::NONE);
+        let helper = self.new_helper_call(&PARAM_HELPER, &[offset, expression]);
         set_node_loc(helper, location);
         helper
     }
@@ -1020,36 +962,15 @@ impl NodeFactory {
         value: Node,
         async_: bool,
     ) -> Node {
-        self.emit_context()
-            .request_emit_helper(&ADD_DISPOSABLE_RESOURCE_HELPER);
-        self.new_call_expression(
-            self.new_unscoped_helper_name("__addDisposableResource"),
-            Node::NIL,     /*questionDotToken*/
-            NodeList::NIL, /*typeArguments*/
-            self.new_node_list(&[
-                env_binding,
-                value,
-                self.new_keyword_expression(if async_ {
-                    SyntaxKind::TrueKeyword
-                } else {
-                    SyntaxKind::FalseKeyword
-                }),
-            ]),
-            NodeFlags::NONE,
+        self.new_helper_call(
+            &ADD_DISPOSABLE_RESOURCE_HELPER,
+            &[env_binding, value, self.new_boolean_expression(async_)],
         )
     }
 
     // Go: printer/factory.go:665 NewDisposeResourcesHelper
     pub fn new_dispose_resources_helper(&self, env_binding: Node) -> Node {
-        self.emit_context()
-            .request_emit_helper(&DISPOSE_RESOURCES_HELPER);
-        self.new_call_expression(
-            self.new_unscoped_helper_name("__disposeResources"),
-            Node::NIL,     /*questionDotToken*/
-            NodeList::NIL, /*typeArguments*/
-            self.new_node_list(&[env_binding]),
-            NodeFlags::NONE,
-        )
+        self.new_helper_call(&DISPOSE_RESOURCES_HELPER, &[env_binding])
     }
 }
 
@@ -1076,28 +997,10 @@ impl NodeFactory {
         kind: PrivateIdentifierKind,
         fn_: Node,
     ) -> Node {
-        self.emit_context()
-            .request_emit_helper(&CLASS_PRIVATE_FIELD_GET_HELPER);
-        let args: Vec<Node> = if fn_.is_nil() {
-            vec![
-                receiver,
-                state,
-                self.new_string_literal(kind.0, TokenFlags::NONE),
-            ]
-        } else {
-            vec![
-                receiver,
-                state,
-                self.new_string_literal(kind.0, TokenFlags::NONE),
-                fn_,
-            ]
-        };
-        self.new_call_expression(
-            self.new_unscoped_helper_name("__classPrivateFieldGet"),
-            Node::NIL,     /*questionDotToken*/
-            NodeList::NIL, /*typeArguments*/
-            self.new_node_list(&args),
-            NodeFlags::NONE,
+        let kind = self.new_string_literal(kind.0, TokenFlags::NONE);
+        self.new_helper_call(
+            &CLASS_PRIVATE_FIELD_GET_HELPER,
+            &[receiver, state, kind, fn_],
         )
     }
 
@@ -1110,44 +1013,16 @@ impl NodeFactory {
         kind: PrivateIdentifierKind,
         fn_: Node,
     ) -> Node {
-        self.emit_context()
-            .request_emit_helper(&CLASS_PRIVATE_FIELD_SET_HELPER);
-        let args: Vec<Node> = if fn_.is_nil() {
-            vec![
-                receiver,
-                state,
-                value,
-                self.new_string_literal(kind.0, TokenFlags::NONE),
-            ]
-        } else {
-            vec![
-                receiver,
-                state,
-                value,
-                self.new_string_literal(kind.0, TokenFlags::NONE),
-                fn_,
-            ]
-        };
-        self.new_call_expression(
-            self.new_unscoped_helper_name("__classPrivateFieldSet"),
-            Node::NIL,     /*questionDotToken*/
-            NodeList::NIL, /*typeArguments*/
-            self.new_node_list(&args),
-            NodeFlags::NONE,
+        let kind = self.new_string_literal(kind.0, TokenFlags::NONE);
+        self.new_helper_call(
+            &CLASS_PRIVATE_FIELD_SET_HELPER,
+            &[receiver, state, value, kind, fn_],
         )
     }
 
     // Go: printer/factory.go:721 NewClassPrivateFieldInHelper
     pub fn new_class_private_field_in_helper(&self, state: Node, receiver: Node) -> Node {
-        self.emit_context()
-            .request_emit_helper(&CLASS_PRIVATE_FIELD_IN_HELPER);
-        self.new_call_expression(
-            self.new_unscoped_helper_name("__classPrivateFieldIn"),
-            Node::NIL,     /*questionDotToken*/
-            NodeList::NIL, /*typeArguments*/
-            self.new_node_list(&[state, receiver]),
-            NodeFlags::NONE,
-        )
+        self.new_helper_call(&CLASS_PRIVATE_FIELD_IN_HELPER, &[state, receiver])
     }
 
     // Go: printer/factory.go:733 NewObjectDefinePropertyCall
@@ -1158,35 +1033,13 @@ impl NodeFactory {
         name: Node,
         descriptor: Node,
     ) -> Node {
-        self.new_call_expression(
-            self.new_property_access_expression(
-                self.new_identifier("Object"),
-                Node::NIL,
-                self.new_identifier("defineProperty"),
-                NodeFlags::NONE,
-            ),
-            Node::NIL,     /*questionDotToken*/
-            NodeList::NIL, /*typeArguments*/
-            self.new_node_list(&[target, name, descriptor]),
-            NodeFlags::NONE,
-        )
+        self.new_global_method_call("Object", "defineProperty", &[target, name, descriptor])
     }
 
     // Go: printer/factory.go:749 NewReflectGetCall
     /// Creates `Reflect.get(target, propertyKey, receiver)`.
     pub fn new_reflect_get_call(&self, target: Node, property_key: Node, receiver: Node) -> Node {
-        self.new_call_expression(
-            self.new_property_access_expression(
-                self.new_identifier("Reflect"),
-                Node::NIL,
-                self.new_identifier("get"),
-                NodeFlags::NONE,
-            ),
-            Node::NIL,     /*questionDotToken*/
-            NodeList::NIL, /*typeArguments*/
-            self.new_node_list(&[target, property_key, receiver]),
-            NodeFlags::NONE,
-        )
+        self.new_global_method_call("Reflect", "get", &[target, property_key, receiver])
     }
 
     // Go: printer/factory.go:765 NewReflectSetCall
@@ -1198,18 +1051,7 @@ impl NodeFactory {
         value: Node,
         receiver: Node,
     ) -> Node {
-        self.new_call_expression(
-            self.new_property_access_expression(
-                self.new_identifier("Reflect"),
-                Node::NIL,
-                self.new_identifier("set"),
-                NodeFlags::NONE,
-            ),
-            Node::NIL,     /*questionDotToken*/
-            NodeList::NIL, /*typeArguments*/
-            self.new_node_list(&[target, property_key, value, receiver]),
-            NodeFlags::NONE,
-        )
+        self.new_global_method_call("Reflect", "set", &[target, property_key, value, receiver])
     }
 
     // Go: printer/factory.go:781 NewFunctionBindCall
@@ -1220,31 +1062,17 @@ impl NodeFactory {
         this_arg: Node,
         arguments_list: &[Node],
     ) -> Node {
-        let mut args: Vec<Node> = Vec::with_capacity(1 + arguments_list.len());
-        args.push(this_arg);
-        args.extend_from_slice(arguments_list);
+        let mut args = Nodes::new();
+        args.push(self, this_arg);
+        args.extend(self, arguments_list);
         self.new_method_call(target, self.new_identifier("bind"), &args)
     }
 
     // Go: printer/factory.go:789 NewImmediatelyInvokedArrowFunction
     /// Creates `(() => { ...statements })()` — an immediately invoked arrow function.
     pub fn new_immediately_invoked_arrow_function(&self, statements: &[Node]) -> Node {
-        let arrow = self.new_arrow_function(
-            ModifierList::NIL,                                  /*modifiers*/
-            NodeList::NIL,                                      /*typeParameters*/
-            self.new_node_list(&[]),                            /*parameters*/
-            Node::NIL,                                          /*returnType*/
-            Node::NIL,                                          /*fullSignature*/
-            self.new_token(SyntaxKind::EqualsGreaterThanToken), /*equalsGreaterThanToken*/
-            self.new_block(self.new_node_list(statements), true),
-        );
-        self.new_call_expression(
-            self.new_parenthesized_expression(arrow),
-            Node::NIL,     /*questionDotToken*/
-            NodeList::NIL, /*typeArguments*/
-            self.new_node_list(&[]),
-            NodeFlags::NONE,
-        )
+        let arrow = self.new_plain_arrow_function(&[], self.new_block_of(statements, true));
+        self.new_call(self.new_parenthesized_expression(arrow), &[])
     }
 
     // Go: printer/factory.go:809 NewExportDefault
@@ -1276,18 +1104,7 @@ impl NodeFactory {
         attributes_segments: &[Node],
         _script_target: ScriptTarget,
     ) -> Node {
-        self.new_call_expression(
-            self.new_property_access_expression(
-                self.new_identifier("Object"),
-                Node::NIL,
-                self.new_identifier("assign"),
-                NodeFlags::NONE,
-            ),
-            Node::NIL,
-            NodeList::NIL,
-            self.new_node_list(attributes_segments),
-            NodeFlags::NONE,
-        )
+        self.new_global_method_call("Object", "assign", attributes_segments)
     }
 
     // ES2018 Destructuring Helpers
@@ -1301,52 +1118,44 @@ impl NodeFactory {
         computed_temp_variables: Option<&[Node]>,
         location: TextRange,
     ) -> Node {
-        self.emit_context().request_emit_helper(&REST_HELPER);
-        let mut property_names: Vec<Node> = Vec::new();
+        let mut property_names = Nodes::new();
         let mut computed_temp_variable_offset = 0usize;
-        for (i, &element) in elements.iter().enumerate() {
-            if i == elements.len() - 1 {
-                break;
-            }
+        let but_last = elements.split_last().map_or(&[][..], |(_, rest)| rest);
+        for &element in but_last {
             let property_name = try_get_property_name_of_binding_or_assignment_element(element);
-            if property_name.is_some() {
-                if is_computed_property_name(property_name) {
-                    go_assert!(
-                        computed_temp_variables.is_some(),
-                        "Encountered computed property name but 'computedTempVariables' argument was not provided."
-                    );
-                    let temp =
-                        computed_temp_variables.unwrap_or(&[])[computed_temp_variable_offset];
-                    computed_temp_variable_offset += 1;
-                    // typeof _tmp === "symbol" ? _tmp : _tmp + ""
-                    property_names.push(self.new_conditional_expression(
-                        self.new_type_check(temp, "symbol"),
-                        self.new_token(SyntaxKind::QuestionToken),
-                        temp,
-                        self.new_token(SyntaxKind::ColonToken),
-                        self.new_binary_expression(
-                            ModifierList::NIL,
-                            temp,
-                            Node::NIL,
-                            self.new_token(SyntaxKind::PlusToken),
-                            self.new_string_literal("", TokenFlags::NONE),
-                        ),
-                    ));
-                } else {
-                    property_names.push(self.new_string_literal_from_node(property_name));
-                }
+            if property_name.is_nil() {
+                continue;
             }
+            if !is_computed_property_name(property_name) {
+                property_names.push(self, self.new_string_literal_from_node(property_name));
+                continue;
+            }
+            go_assert!(
+                computed_temp_variables.is_some(),
+                "Encountered computed property name but 'computedTempVariables' argument was not provided."
+            );
+            let temp = computed_temp_variables.unwrap_or(&[])[computed_temp_variable_offset];
+            computed_temp_variable_offset += 1;
+            // typeof _tmp === "symbol" ? _tmp : _tmp + ""
+            let to_text = self.new_operation(
+                temp,
+                SyntaxKind::PlusToken,
+                self.new_string_literal("", TokenFlags::NONE),
+            );
+            property_names.push(
+                self,
+                self.new_conditional_expression(
+                    self.new_type_check(temp, "symbol"),
+                    self.new_token(SyntaxKind::QuestionToken),
+                    temp,
+                    self.new_token(SyntaxKind::ColonToken),
+                    to_text,
+                ),
+            );
         }
-        let prop_names =
-            self.new_array_literal_expression(self.new_node_list(&property_names), false);
+        let prop_names = self.new_array_of(&property_names, false);
         set_node_loc(prop_names, location);
-        self.new_call_expression(
-            self.new_unscoped_helper_name("__rest"),
-            Node::NIL,
-            NodeList::NIL,
-            self.new_node_list(&[value, prop_names]),
-            NodeFlags::NONE,
-        )
+        self.new_helper_call(&REST_HELPER, &[value, prop_names])
     }
 
     // ES2018 Helpers
@@ -1354,22 +1163,13 @@ impl NodeFactory {
     // Go: printer/factory.go:872 NewAwaitHelper
     /// Allocates a new Call expression to the `__await` helper.
     pub fn new_await_helper(&self, expression: Node) -> Node {
-        self.emit_context().request_emit_helper(&AWAIT_HELPER);
-        self.new_call_expression(
-            self.new_unscoped_helper_name("__await"),
-            Node::NIL,     /*questionDotToken*/
-            NodeList::NIL, /*typeArguments*/
-            self.new_node_list(&[expression]),
-            NodeFlags::NONE,
-        )
+        self.new_helper_call(&AWAIT_HELPER, &[expression])
     }
 
     // Go: printer/factory.go:884 NewAsyncGeneratorHelper
     /// Allocates a new Call expression to the `__asyncGenerator` helper.
     pub fn new_async_generator_helper(&self, generator_func: Node, has_lexical_this: bool) -> Node {
         self.emit_context().request_emit_helper(&AWAIT_HELPER);
-        self.emit_context()
-            .request_emit_helper(&ASYNC_GENERATOR_HELPER);
 
         // Mark this node as originally an async function body
         self.emit_context().add_emit_flags(
@@ -1377,18 +1177,13 @@ impl NodeFactory {
             EmitFlags::ASYNC_FUNCTION_BODY | EmitFlags::REUSE_TEMP_VARIABLE_SCOPE,
         );
 
-        let this_arg = if has_lexical_this {
-            self.new_keyword_expression(SyntaxKind::ThisKeyword)
-        } else {
-            self.new_void_zero_expression()
-        };
-
-        self.new_call_expression(
-            self.new_unscoped_helper_name("__asyncGenerator"),
-            Node::NIL,     /*questionDotToken*/
-            NodeList::NIL, /*typeArguments*/
-            self.new_node_list(&[this_arg, self.new_identifier("arguments"), generator_func]),
-            NodeFlags::NONE,
+        self.new_helper_call(
+            &ASYNC_GENERATOR_HELPER,
+            &[
+                self.new_this_or_void_zero(has_lexical_this),
+                self.new_identifier("arguments"),
+                generator_func,
+            ],
         )
     }
 
@@ -1396,29 +1191,13 @@ impl NodeFactory {
     /// Allocates a new Call expression to the `__asyncDelegator` helper.
     pub fn new_async_delegator_helper(&self, expression: Node) -> Node {
         self.emit_context().request_emit_helper(&AWAIT_HELPER);
-        self.emit_context()
-            .request_emit_helper(&ASYNC_DELEGATOR_HELPER);
-        self.new_call_expression(
-            self.new_unscoped_helper_name("__asyncDelegator"),
-            Node::NIL,     /*questionDotToken*/
-            NodeList::NIL, /*typeArguments*/
-            self.new_node_list(&[expression]),
-            NodeFlags::NONE,
-        )
+        self.new_helper_call(&ASYNC_DELEGATOR_HELPER, &[expression])
     }
 
     // Go: printer/factory.go:928 NewAsyncValuesHelper
     /// Allocates a new Call expression to the `__asyncValues` helper.
     pub fn new_async_values_helper(&self, expression: Node) -> Node {
-        self.emit_context()
-            .request_emit_helper(&ASYNC_VALUES_HELPER);
-        self.new_call_expression(
-            self.new_unscoped_helper_name("__asyncValues"),
-            Node::NIL,     /*questionDotToken*/
-            NodeList::NIL, /*typeArguments*/
-            self.new_node_list(&[expression]),
-            NodeFlags::NONE,
-        )
+        self.new_helper_call(&ASYNC_VALUES_HELPER, &[expression])
     }
 
     // !!! ES2017 Helpers
@@ -1432,8 +1211,6 @@ impl NodeFactory {
         parameters: NodeList,
         body: Node,
     ) -> Node {
-        self.emit_context().request_emit_helper(&AWAITER_HELPER);
-
         let params = if parameters.is_nil() {
             self.new_node_list(&[])
         } else {
@@ -1457,60 +1234,87 @@ impl NodeFactory {
             EmitFlags::ASYNC_FUNCTION_BODY | EmitFlags::REUSE_TEMP_VARIABLE_SCOPE,
         );
 
-        let this_arg = if has_lexical_this {
-            self.new_keyword_expression(SyntaxKind::ThisKeyword)
-        } else {
-            self.new_void_zero_expression()
-        };
-
         let args_arg = if arguments_expression.is_some() {
             arguments_expression
         } else {
             self.new_void_zero_expression()
         };
 
-        self.new_call_expression(
-            self.new_unscoped_helper_name("__awaiter"),
-            Node::NIL,     /*questionDotToken*/
-            NodeList::NIL, /*typeArguments*/
-            self.new_node_list(&[
-                this_arg,
+        self.new_helper_call(
+            &AWAITER_HELPER,
+            &[
+                self.new_this_or_void_zero(has_lexical_this),
                 args_arg,
                 self.new_void_zero_expression(),
                 generator_func,
-            ]),
-            NodeFlags::NONE,
+            ],
         )
     }
 
     // ES Decorator Helpers
 
+    /// Go `NewPropertyAssignment(nil, NewIdentifier(name), nil, nil, value)`.
+    pub fn new_named_property(&self, name: &str, value: Node) -> Node {
+        self.new_property_assignment(
+            ModifierList::NIL,
+            self.new_identifier(name),
+            Node::NIL,
+            Node::NIL,
+            value,
+        )
+    }
+
+    /// Go `NewParameterDeclaration(nil, nil, name, nil, nil, nil)`.
+    pub fn new_plain_parameter(&self, name: Node) -> Node {
+        self.new_parameter_declaration(
+            ModifierList::NIL,
+            Node::NIL, /*dotDotDotToken*/
+            name,
+            Node::NIL, /*questionToken*/
+            Node::NIL, /*typeNode*/
+            Node::NIL, /*initializer*/
+        )
+    }
+
+    /// `(...parameters) => body`, without modifiers and types.
+    pub fn new_plain_arrow_function(&self, parameters: &[Node], body: Node) -> Node {
+        self.new_arrow_function(
+            ModifierList::NIL,              /*modifiers*/
+            NodeList::NIL,                  /*typeParameters*/
+            self.new_node_list(parameters), /*parameters*/
+            Node::NIL,                      /*returnType*/
+            Node::NIL,                      /*fullSignature*/
+            self.new_token(SyntaxKind::EqualsGreaterThanToken),
+            body,
+        )
+    }
+
+    /// The object literal of a decorator context.
+    fn new_context_object(&self, properties: &[(&str, Node)]) -> Node {
+        let mut nodes = Nodes::new();
+        for &(name, value) in properties {
+            nodes.push(self, self.new_named_property(name, value));
+        }
+        self.new_object_of(&nodes, false)
+    }
+
     // Go: printer/factory.go:1001 NewESDecorateClassContextObject
     pub fn new_es_decorate_class_context_object(&self, name_expr: Node, metadata: Node) -> Node {
-        let props = [
-            self.new_property_assignment(
-                ModifierList::NIL,
-                self.new_identifier("kind"),
-                Node::NIL,
-                Node::NIL,
-                self.new_string_literal("class", TokenFlags::NONE),
-            ),
-            self.new_property_assignment(
-                ModifierList::NIL,
-                self.new_identifier("name"),
-                Node::NIL,
-                Node::NIL,
-                name_expr,
-            ),
-            self.new_property_assignment(
-                ModifierList::NIL,
-                self.new_identifier("metadata"),
-                Node::NIL,
-                Node::NIL,
-                metadata,
-            ),
-        ];
-        self.new_object_literal_expression(self.new_node_list(&props), false)
+        self.new_context_object(&[
+            ("kind", self.new_string_literal("class", TokenFlags::NONE)),
+            ("name", name_expr),
+            ("metadata", metadata),
+        ])
+    }
+
+    /// `obj.name`, or `obj[name]` for a computed name.
+    fn new_es_decorate_class_element_access(&self, name_computed: bool, name_expr: Node) -> Node {
+        let obj = self.new_identifier("obj");
+        if name_computed {
+            self.new_element_access_expression(obj, Node::NIL, name_expr, NodeFlags::NONE)
+        } else {
+            self.new_property_access_expression(obj, Node::NIL, name_expr, NodeFlags::NONE)
+        }
     }
 
     // Go: printer/factory.go:1010 NewESDecorateClassElementAccessGetMethod
@@ -1519,48 +1323,9 @@ impl NodeFactory {
         name_computed: bool,
         name_expr: Node,
     ) -> Node {
-        let accessor = if name_computed {
-            self.new_element_access_expression(
-                self.new_identifier("obj"),
-                Node::NIL,
-                name_expr,
-                NodeFlags::NONE,
-            )
-        } else {
-            self.new_property_access_expression(
-                self.new_identifier("obj"),
-                Node::NIL,
-                name_expr,
-                NodeFlags::NONE,
-            )
-        };
-
-        let obj_param = self.new_parameter_declaration(
-            ModifierList::NIL,
-            Node::NIL,
-            self.new_identifier("obj"),
-            Node::NIL,
-            Node::NIL,
-            Node::NIL,
-        );
-
-        let arrow = self.new_arrow_function(
-            ModifierList::NIL,
-            NodeList::NIL,
-            self.new_node_list(&[obj_param]),
-            Node::NIL,
-            Node::NIL,
-            self.new_token(SyntaxKind::EqualsGreaterThanToken),
-            accessor,
-        );
-
-        self.new_property_assignment(
-            ModifierList::NIL,
-            self.new_identifier("get"),
-            Node::NIL,
-            Node::NIL,
-            arrow,
-        )
+        let accessor = self.new_es_decorate_class_element_access(name_computed, name_expr);
+        let obj_param = self.new_plain_parameter(self.new_identifier("obj"));
+        self.new_named_property("get", self.new_plain_arrow_function(&[obj_param], accessor))
     }
 
     // Go: printer/factory.go:1034 NewESDecorateClassElementAccessSetMethod
@@ -1569,60 +1334,12 @@ impl NodeFactory {
         name_computed: bool,
         name_expr: Node,
     ) -> Node {
-        let accessor = if name_computed {
-            self.new_element_access_expression(
-                self.new_identifier("obj"),
-                Node::NIL,
-                name_expr,
-                NodeFlags::NONE,
-            )
-        } else {
-            self.new_property_access_expression(
-                self.new_identifier("obj"),
-                Node::NIL,
-                name_expr,
-                NodeFlags::NONE,
-            )
-        };
-
+        let accessor = self.new_es_decorate_class_element_access(name_computed, name_expr);
         let assignment = self.new_assignment_expression(accessor, self.new_identifier("value"));
         let stmt = self.new_expression_statement(assignment);
-        let body = self.new_block(self.new_node_list(&[stmt]), false);
-
-        let obj_param = self.new_parameter_declaration(
-            ModifierList::NIL,
-            Node::NIL,
-            self.new_identifier("obj"),
-            Node::NIL,
-            Node::NIL,
-            Node::NIL,
-        );
-        let value_param = self.new_parameter_declaration(
-            ModifierList::NIL,
-            Node::NIL,
-            self.new_identifier("value"),
-            Node::NIL,
-            Node::NIL,
-            Node::NIL,
-        );
-
-        let arrow = self.new_arrow_function(
-            ModifierList::NIL,
-            NodeList::NIL,
-            self.new_node_list(&[obj_param, value_param]),
-            Node::NIL,
-            Node::NIL,
-            self.new_token(SyntaxKind::EqualsGreaterThanToken),
-            body,
-        );
-
-        self.new_property_assignment(
-            ModifierList::NIL,
-            self.new_identifier("set"),
-            Node::NIL,
-            Node::NIL,
-            arrow,
-        )
+        let body = self.new_block_of(&[stmt], false);
+        let parameters = ["obj", "value"].map(|p| self.new_plain_parameter(self.new_identifier(p)));
+        self.new_named_property("set", self.new_plain_arrow_function(&parameters, body))
     }
 
     // Go: printer/factory.go:1063 NewESDecorateClassElementAccessHasMethod
@@ -1637,40 +1354,13 @@ impl NodeFactory {
         } else {
             name_expr
         };
-
-        let obj_param = self.new_parameter_declaration(
-            ModifierList::NIL,
-            Node::NIL,
-            self.new_identifier("obj"),
-            Node::NIL,
-            Node::NIL,
-            Node::NIL,
-        );
-        let in_expr = self.new_binary_expression(
-            ModifierList::NIL,
+        let obj_param = self.new_plain_parameter(self.new_identifier("obj"));
+        let in_expr = self.new_operation(
             property_name,
-            Node::NIL,
-            self.new_token(SyntaxKind::InKeyword),
+            SyntaxKind::InKeyword,
             self.new_identifier("obj"),
         );
-
-        let arrow = self.new_arrow_function(
-            ModifierList::NIL,
-            NodeList::NIL,
-            self.new_node_list(&[obj_param]),
-            Node::NIL,
-            Node::NIL,
-            self.new_token(SyntaxKind::EqualsGreaterThanToken),
-            in_expr,
-        );
-
-        self.new_property_assignment(
-            ModifierList::NIL,
-            self.new_identifier("has"),
-            Node::NIL,
-            Node::NIL,
-            arrow,
-        )
+        self.new_named_property("has", self.new_plain_arrow_function(&[obj_param], in_expr))
     }
 
     // Go: printer/factory.go:1099 NewESDecorateClassElementAccessObject
@@ -1691,15 +1381,18 @@ impl NodeFactory {
         has_get: bool,
         has_set: bool,
     ) -> Node {
-        let mut access_props: Vec<Node> = Vec::new();
+        let mut access_props = Nodes::new();
 
         // "has" method: obj => name in obj
-        access_props
-            .push(self.new_es_decorate_class_element_access_has_method(name_computed, name_expr));
+        access_props.push(
+            self,
+            self.new_es_decorate_class_element_access_has_method(name_computed, name_expr),
+        );
 
         // "get" method: obj => obj.name or obj => obj[name]
         if has_get {
             access_props.push(
+                self,
                 self.new_es_decorate_class_element_access_get_method(name_computed, name_expr),
             );
         }
@@ -1707,11 +1400,12 @@ impl NodeFactory {
         // "set" method: (obj, value) => { obj.name = value; } or (obj, value) => { obj[name] = value; }
         if has_set {
             access_props.push(
+                self,
                 self.new_es_decorate_class_element_access_set_method(name_computed, name_expr),
             );
         }
 
-        self.new_object_literal_expression(self.new_node_list(&access_props), false)
+        self.new_object_of(&access_props, false)
     }
 
     // Go: printer/factory.go:1123 NewESDecorateClassElementContextObject
@@ -1745,63 +1439,14 @@ impl NodeFactory {
             has_set,
         );
 
-        let static_expr = if is_static {
-            self.new_true_expression()
-        } else {
-            self.new_false_expression()
-        };
-
-        let private_expr = if is_private {
-            self.new_true_expression()
-        } else {
-            self.new_false_expression()
-        };
-
-        let props = [
-            self.new_property_assignment(
-                ModifierList::NIL,
-                self.new_identifier("kind"),
-                Node::NIL,
-                Node::NIL,
-                self.new_string_literal(kind, TokenFlags::NONE),
-            ),
-            self.new_property_assignment(
-                ModifierList::NIL,
-                self.new_identifier("name"),
-                Node::NIL,
-                Node::NIL,
-                name_value,
-            ),
-            self.new_property_assignment(
-                ModifierList::NIL,
-                self.new_identifier("static"),
-                Node::NIL,
-                Node::NIL,
-                static_expr,
-            ),
-            self.new_property_assignment(
-                ModifierList::NIL,
-                self.new_identifier("private"),
-                Node::NIL,
-                Node::NIL,
-                private_expr,
-            ),
-            self.new_property_assignment(
-                ModifierList::NIL,
-                self.new_identifier("access"),
-                Node::NIL,
-                Node::NIL,
-                access_obj,
-            ),
-            self.new_property_assignment(
-                ModifierList::NIL,
-                self.new_identifier("metadata"),
-                Node::NIL,
-                Node::NIL,
-                metadata,
-            ),
-        ];
-        self.new_object_literal_expression(self.new_node_list(&props), false)
+        self.new_context_object(&[
+            ("kind", self.new_string_literal(kind, TokenFlags::NONE)),
+            ("name", name_value),
+            ("static", self.new_boolean_expression(is_static)),
+            ("private", self.new_boolean_expression(is_private)),
+            ("access", access_obj),
+            ("metadata", metadata),
+        ])
     }
 
     // Go: printer/factory.go:1169 NewESDecorateHelper
@@ -1814,20 +1459,16 @@ impl NodeFactory {
         initializers: Node,
         extra_initializers: Node,
     ) -> Node {
-        self.emit_context().request_emit_helper(&ES_DECORATE_HELPER);
-        self.new_call_expression(
-            self.new_unscoped_helper_name("__esDecorate"),
-            Node::NIL,     /*questionDotToken*/
-            NodeList::NIL, /*typeArguments*/
-            self.new_node_list(&[
+        self.new_helper_call(
+            &ES_DECORATE_HELPER,
+            &[
                 ctor,
                 descriptor_in,
                 decorators,
                 context_in,
                 initializers,
                 extra_initializers,
-            ]),
-            NodeFlags::NONE,
+            ],
         )
     }
 
@@ -1838,65 +1479,29 @@ impl NodeFactory {
         initializers: Node,
         value: Node,
     ) -> Node {
-        self.emit_context()
-            .request_emit_helper(&RUN_INITIALIZERS_HELPER);
-        let arguments: Vec<Node> = if value.is_some() {
-            vec![this_arg, initializers, value]
-        } else {
-            vec![this_arg, initializers]
-        };
-        self.new_call_expression(
-            self.new_unscoped_helper_name("__runInitializers"),
-            Node::NIL,     /*questionDotToken*/
-            NodeList::NIL, /*typeArguments*/
-            self.new_node_list(&arguments),
-            NodeFlags::NONE,
-        )
+        self.new_helper_call(&RUN_INITIALIZERS_HELPER, &[this_arg, initializers, value])
     }
 
     // ES2015 Helpers
 
     // Go: printer/factory.go:1199 NewTemplateObjectHelper
     pub fn new_template_object_helper(&self, cooked_array: Node, raw_array: Node) -> Node {
-        self.emit_context()
-            .request_emit_helper(&MAKE_TEMPLATE_OBJECT_HELPER);
-        self.new_call_expression(
-            self.new_unscoped_helper_name("__makeTemplateObject"),
-            Node::NIL,     /*questionDotToken*/
-            NodeList::NIL, /*typeArguments*/
-            self.new_node_list(&[cooked_array, raw_array]),
-            NodeFlags::NONE,
-        )
+        self.new_helper_call(&MAKE_TEMPLATE_OBJECT_HELPER, &[cooked_array, raw_array])
     }
 
     // Go: printer/factory.go:1210 NewPropKeyHelper
     pub fn new_prop_key_helper(&self, expr: Node) -> Node {
-        self.emit_context().request_emit_helper(&PROP_KEY_HELPER);
-        self.new_call_expression(
-            self.new_unscoped_helper_name("__propKey"),
-            Node::NIL,     /*questionDotToken*/
-            NodeList::NIL, /*typeArguments*/
-            self.new_node_list(&[expr]),
-            NodeFlags::NONE,
-        )
+        self.new_helper_call(&PROP_KEY_HELPER, &[expr])
     }
 
     // Go: printer/factory.go:1221 NewSetFunctionNameHelper
     pub fn new_set_function_name_helper(&self, fn_: Node, name: Node, prefix: &str) -> Node {
-        self.emit_context()
-            .request_emit_helper(&SET_FUNCTION_NAME_HELPER);
-        let arguments: Vec<Node> = if !prefix.is_empty() {
-            vec![fn_, name, self.new_string_literal(prefix, TokenFlags::NONE)]
+        let prefix = if prefix.is_empty() {
+            Node::NIL
         } else {
-            vec![fn_, name]
+            self.new_string_literal(prefix, TokenFlags::NONE)
         };
-        self.new_call_expression(
-            self.new_unscoped_helper_name("__setFunctionName"),
-            Node::NIL,     /*questionDotToken*/
-            NodeList::NIL, /*typeArguments*/
-            self.new_node_list(&arguments),
-            NodeFlags::NONE,
-        )
+        self.new_helper_call(&SET_FUNCTION_NAME_HELPER, &[fn_, name, prefix])
     }
 
     // ES Module Helpers
@@ -1904,28 +1509,13 @@ impl NodeFactory {
     // Go: printer/factory.go:1241 NewImportDefaultHelper
     /// Allocates a new Call expression to the `__importDefault` helper.
     pub fn new_import_default_helper(&self, expression: Node) -> Node {
-        self.emit_context()
-            .request_emit_helper(&IMPORT_DEFAULT_HELPER);
-        self.new_call_expression(
-            self.new_unscoped_helper_name("__importDefault"),
-            Node::NIL,     /*questionDotToken*/
-            NodeList::NIL, /*typeArguments*/
-            self.new_node_list(&[expression]),
-            NodeFlags::NONE,
-        )
+        self.new_helper_call(&IMPORT_DEFAULT_HELPER, &[expression])
     }
 
     // Go: printer/factory.go:1253 NewImportStarHelper
     /// Allocates a new Call expression to the `__importStar` helper.
     pub fn new_import_star_helper(&self, expression: Node) -> Node {
-        self.emit_context().request_emit_helper(&IMPORT_STAR_HELPER);
-        self.new_call_expression(
-            self.new_unscoped_helper_name("__importStar"),
-            Node::NIL,     /*questionDotToken*/
-            NodeList::NIL, /*typeArguments*/
-            self.new_node_list(&[expression]),
-            NodeFlags::NONE,
-        )
+        self.new_helper_call(&IMPORT_STAR_HELPER, &[expression])
     }
 
     // Go: printer/factory.go:1265 NewExportStarHelper
@@ -1935,46 +1525,27 @@ impl NodeFactory {
         module_expression: Node,
         exports_expression: Node,
     ) -> Node {
-        self.emit_context().request_emit_helper(&EXPORT_STAR_HELPER);
-        self.new_call_expression(
-            self.new_unscoped_helper_name("__exportStar"),
-            Node::NIL,     /*questionDotToken*/
-            NodeList::NIL, /*typeArguments*/
-            self.new_node_list(&[module_expression, exports_expression]),
-            NodeFlags::NONE,
+        self.new_helper_call(
+            &EXPORT_STAR_HELPER,
+            &[module_expression, exports_expression],
         )
     }
 
     // Go: printer/factory.go:1276 NewAssignmentTargetWrapper
     pub fn new_assignment_target_wrapper(&self, param_name: Node, expression: Node) -> Node {
+        let body = self.new_block_of(&[self.new_expression_statement(expression)], false);
         let set_accessor = self.new_set_accessor_declaration(
             ModifierList::NIL, /*modifiers*/
             self.new_identifier("value"),
             NodeList::NIL, /*typeParameters*/
-            self.new_node_list(&[self.new_parameter_declaration(
-                ModifierList::NIL,
-                Node::NIL,
-                param_name,
-                Node::NIL,
-                Node::NIL,
-                Node::NIL,
-            )]),
+            self.new_node_list(&[self.new_plain_parameter(param_name)]),
             Node::NIL, /*returnType*/
             Node::NIL, /*fullSignature*/
-            self.new_block(
-                self.new_node_list(&[self.new_expression_statement(expression)]),
-                false,
-            ),
+            body,
         );
-        let obj_literal =
-            self.new_object_literal_expression(self.new_node_list(&[set_accessor]), false);
+        let obj_literal = self.new_object_of(&[set_accessor], false);
         // Explicit parens required because of v8 regression (https://bugs.chromium.org/p/v8/issues/detail?id=9560)
-        self.new_property_access_expression(
-            self.new_parenthesized_expression(obj_literal),
-            Node::NIL, /*questionDotToken*/
-            self.new_identifier("value"),
-            NodeFlags::NONE,
-        )
+        self.new_property_access(self.new_parenthesized_expression(obj_literal), "value")
     }
 
     // Go: printer/factory.go:1301 NewRewriteRelativeImportExtensionsHelper (ts#64581)
@@ -1990,52 +1561,42 @@ impl NodeFactory {
         extra_extensions: &[crate::frontend::tspath::ExtensionRewrite],
         use_case_sensitive_file_names: bool,
     ) -> Node {
+        let helper = &REWRITE_RELATIVE_IMPORT_EXTENSIONS_HELPER;
         if extra_extensions.is_empty() {
-            self.emit_context()
-                .request_emit_helper(&REWRITE_RELATIVE_IMPORT_EXTENSIONS_HELPER);
-            let arguments: Vec<Node> = if preserve_jsx {
-                vec![first_argument, self.new_token(SyntaxKind::TrueKeyword)]
+            let preserve_jsx = if preserve_jsx {
+                self.new_token(SyntaxKind::TrueKeyword)
             } else {
-                vec![first_argument]
+                Node::NIL
             };
-            return self.new_call_expression(
-                self.new_unscoped_helper_name("__rewriteRelativeImportExtension"),
-                Node::NIL,     /*questionDotToken*/
-                NodeList::NIL, /*typeArguments*/
-                self.new_node_list(&arguments),
-                NodeFlags::NONE,
-            );
+            return self.new_helper_call(helper, &[first_argument, preserve_jsx]);
         }
-        self.emit_context()
-            .request_emit_helper(&REWRITE_RELATIVE_IMPORT_EXTENSIONS_HELPER);
-        let mut arguments = vec![first_argument];
-        arguments.push(self.new_token(if preserve_jsx {
+        let preserve_jsx = self.new_token(if preserve_jsx {
             SyntaxKind::TrueKeyword
         } else {
             SyntaxKind::FalseKeyword
-        }));
-        let properties: Vec<Node> = extra_extensions
-            .iter()
-            .map(|extension| {
+        });
+        let mut properties = Nodes::new();
+        for extension in extra_extensions {
+            properties.push(
+                self,
                 self.new_property_assignment(
                     ModifierList::NIL,
                     self.new_string_literal(extension.source.as_str(), TokenFlags::NONE),
                     Node::NIL,
                     Node::NIL,
                     self.new_string_literal(extension.target.as_str(), TokenFlags::NONE),
-                )
-            })
-            .collect();
-        arguments.push(self.new_object_literal_expression(self.new_node_list(&properties), false));
-        if !use_case_sensitive_file_names {
-            arguments.push(self.new_token(SyntaxKind::TrueKeyword));
+                ),
+            );
         }
-        self.new_call_expression(
-            self.new_unscoped_helper_name("__rewriteRelativeImportExtension"),
-            Node::NIL,     /*questionDotToken*/
-            NodeList::NIL, /*typeArguments*/
-            self.new_node_list(&arguments),
-            NodeFlags::NONE,
+        let extensions = self.new_object_literal_expression(self.new_node_list(&properties), false);
+        let ignore_case = if use_case_sensitive_file_names {
+            Node::NIL
+        } else {
+            self.new_token(SyntaxKind::TrueKeyword)
+        };
+        self.new_helper_call(
+            helper,
+            &[first_argument, preserve_jsx, extensions, ignore_case],
         )
     }
 }
@@ -2051,7 +1612,7 @@ mod tests {
     #[test]
     fn unexpected_outer_expression_panic_names_the_go_kind() {
         let context = super::super::emit_context::new_emit_context();
-        let f = NodeFactory::new(&context);
+        let f = &context.factory;
         let (outer, inner) = (f.new_identifier("x"), f.new_identifier("y"));
         let payload =
             std::panic::catch_unwind(AssertUnwindSafe(|| f.update_outer_expression(outer, inner)))
