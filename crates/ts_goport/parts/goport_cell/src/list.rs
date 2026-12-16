@@ -1011,6 +1011,12 @@ mod tests {
             big.iter().map(|p| u64::from(p.bits())).sum::<u64>(),
             99_999 * 50_000
         );
+        // A list that grows has room, also when `new` made it.
+        let some: Grow<u32> = List::new(&heap, &[1, 2, 3, 4, 5]);
+        let next: List<u32> = List::new(&heap, &[0, 8]);
+        let grown = (6..=20).fold(some, |list, i| list.push(&heap, i));
+        assert!(grown.iter().copied().eq(1..=20));
+        assert_eq!((some.len(), &next[..]), (7, &[0, 8][..]));
         let slots = Slots::new(&heap, 2);
         slots.set(1, a);
         assert_eq!((slots.get(0), slots.get(1)), (Pair::NIL, a));

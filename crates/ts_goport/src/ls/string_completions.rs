@@ -1803,9 +1803,8 @@ impl LanguageService {
 
         fragment = tspath::ensure_trailing_directory_separator(&fragment);
 
-        // ts#64159: `scriptDirectory.ResolveDirectory(fragment)` (Go N'
-        // string_completions.go:1278): normalized, with no trailing separator.
-        let base_directory = tspath::get_normalized_absolute_path(&fragment, script_directory);
+        // ts#64159: normalized, with no trailing separator.
+        let base_directory = tspath::resolve_directory(script_directory, &fragment);
         if !module_specifier_is_relative {
             // Check for a version redirect.
             let package_json_directory =

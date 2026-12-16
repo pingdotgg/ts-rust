@@ -617,13 +617,19 @@ fn free_chunk(page: u32, n: u32) {
 /// Gives the memory of all pages in `FREE` back to the system
 /// (`alloc::trim`).
 #[cfg(target_pointer_width = "64")]
-pub(crate) fn trim() {
+pub(crate) fn trim(busy: &dyn Fn() -> bool) -> bool {
     if let Ok(free) = FREE.lock() {
         for &(page, n) in free.iter() {
-            region::release(page_address(page), n as usize * PAGE, false);
+            for part in crate::alloc::parts(page_address(page), n as usize * PAGE) {
+                if busy() {
+                    return false;
+                }
+                region::release(part.start, part.len(), false);
+            }
         }
         KEPT.store(0, Ordering::Relaxed);
     }
+    true
 }
 
 /// The region grows by this many pages (32 MiB). Windows counts them as
