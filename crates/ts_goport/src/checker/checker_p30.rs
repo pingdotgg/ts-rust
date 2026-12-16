@@ -1287,12 +1287,10 @@ impl Checker {
             let constraint = self.get_constraint_from_conditional_type(t);
             self.conditional_constraint_depth -= 1;
             let base = self.get_next_base_constraint(constraint, chain);
-            if self.is_restrictive_in_job(t) {
-                // A checker of other files can have this one.
-                let other = self.get_distributive_constraint(t);
-                if other.is_some() && self.try_base_constraint(other) != base {
-                    self.never_final();
-                }
+            // A checker of other files can have this one.
+            let other = self.constraint_in_other_order(t);
+            if other.is_some() && self.try_base_constraint(other) != base {
+                self.never_final();
             }
             return base;
         } else if flags.intersects(TypeFlags::SUBSTITUTION) {

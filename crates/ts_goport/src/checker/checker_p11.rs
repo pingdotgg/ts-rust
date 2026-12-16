@@ -1547,9 +1547,14 @@ impl Checker {
                 );
             }
         }
+        let slot = signature.resolved_return_type();
+        // In a store another job can have found the type. Go has none here, and
+        // a circle can start in the body.
+        let is_nil =
+            |c: &Self| c.get(slot).is_nil() || c.has_frames() && c.get_final(slot).is_some();
         if contextual_signature.is_some()
             && self.get_return_type_from_annotation(node).is_nil()
-            && self.get(signature.resolved_return_type()).is_nil()
+            && is_nil(self)
         {
             // resolvedReturnType is cached indefinitely, so the return type here has to be computed without CheckModeSkipContextSensitive;
             // otherwise anyFunctionType could leak as part of the computed (and cached) return type.
@@ -1557,8 +1562,8 @@ impl Checker {
                 node,
                 check_mode.without(CheckMode::SKIP_CONTEXT_SENSITIVE),
             );
-            if self.get(signature.resolved_return_type()).is_nil() {
-                let _ = self.set(signature.resolved_return_type(), return_type);
+            if self.get(slot).is_nil() {
+                let _ = self.set(slot, return_type);
             }
         }
         if !self.has_frames() || self.first_check(Once::Signature, node) {
