@@ -62,6 +62,9 @@ pub struct JobOrder {
     /// The imports in whose values the order decides
     /// (`Checker::order_is_open`).
     pub open_imports: RefCell<FxHashSet<Node>>,
+    /// The circles of types whose variances this job has read, and for which
+    /// type it asked first (`Checker::sees_variances_after`).
+    pub circles: Vec<(SymbolId, SymbolId)>,
     /// The check ends when it has made so many types, and this is not 0
     /// (`Checker::is_too_long`).
     pub most_types: u32,
@@ -227,6 +230,13 @@ impl Checker {
             && self.compare_nodes(file, own) < 0
             && !skip_type_checking(file, false)
             && goes_before(file, own)
+    }
+
+    /// Is `symbol` of a file that Go checks?
+    pub fn is_of_checked_file(symbol: SymbolId) -> bool {
+        let declarations = symbol.declarations();
+        let file = declarations.first().map(|&it| get_source_file_of_node(it));
+        file.is_some_and(|file| !skip_type_checking(file, false))
     }
 
     /// The import that can have made `t` first, or nil. When one checker of Go
