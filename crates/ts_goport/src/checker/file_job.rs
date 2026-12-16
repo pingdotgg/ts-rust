@@ -33,6 +33,7 @@ use crate::checker::frames::{Found, Report};
 use crate::checker::store_stats::Stats;
 use crate::checker::worker::keep_heap;
 use crate::effect::RelationError;
+use crate::effect::flow_types::FlowTypes;
 use crate::prelude::*;
 use goport_cell::index_map::Entry;
 use goport_cell::list::Word;
@@ -79,6 +80,7 @@ pub struct FileJob {
     /// the relation errors of each source file, for Effect rules. Kept only
     /// when the program has Effect diagnostics options.
     pub relation_errors: FxHashMap<Node, Vec<RelationError>>,
+    pub flow_types: FlowTypes,
     /// How many of the nodes in `ForeignNodes` this job has.
     taken: usize,
     /// How to take back each change of a running computation, in a store.
@@ -391,7 +393,7 @@ impl FileJob {
     /// the one of its start. A memo that `undo` does not know keeps nothing of
     /// a call that has moved it.
     #[inline(always)]
-    pub(super) fn changes(&self) -> u32 {
+    pub(crate) fn changes(&self) -> u32 {
         self.log.len() as u32
     }
 
@@ -466,6 +468,8 @@ impl Checker {
         let errors = self.start_errors.iter();
         let errors = errors.filter(|error| error.file == file).cloned();
         self.job = FileJob::with_errors(errors);
+        let has_rules = self.has_frames() && self.compiler_options.effect.is_some();
+        self.job.flow_types = FlowTypes::new(has_rules, FxHashMap::default);
     }
 
     /// As `begin_file`, for a file that has been checked and has these errors.

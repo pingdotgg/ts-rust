@@ -84,7 +84,7 @@ impl Checker {
 
     /// A memo has the result of `n` instantiations that Go does here.
     #[inline]
-    pub(super) fn add_instantiations(&mut self, n: u32) {
+    pub(crate) fn add_instantiations(&mut self, n: u32) {
         let first = self.instantiation_count;
         self.instantiation_count += n;
         self.total_instantiation_count += n;

@@ -25,6 +25,7 @@ pub mod configraw;
 pub mod diag;
 pub mod directives;
 pub mod etscore;
+pub mod flow_types;
 pub mod graph;
 pub mod keybuilder;
 pub mod layergraph;
