@@ -188,6 +188,8 @@ struct Checked {
     /// In a store: the errors of the job in the file, before a comment turns
     /// one off.
     own: Vec<Diagnostic>,
+    /// `FileJob::hides_errors`.
+    hides_errors: bool,
 }
 
 /// One check of files by all checkers of a program.
@@ -519,7 +521,11 @@ impl Pass {
         } else {
             Vec::new()
         };
-        let checked = Checked { diagnostics, own };
+        let checked = Checked {
+            diagnostics,
+            own,
+            hides_errors: checker.job.hides_errors,
+        };
         // The errors do not tell each cycle.
         let has_cycle = std::mem::take(&mut checker.cycle_decides);
         let mut depends_on_order =
@@ -641,7 +647,8 @@ impl Pass {
 
     /// In a store: true when no file needs what the job of another file knows,
     /// but for the errors that `add_later_errors` adds. The errors of a cycle can
-    /// have another place in Go. `goes_before`: the one of `wait`.
+    /// have another place in Go, and Go can lose an error of a public fact.
+    /// `goes_before`: the one of `wait`.
     fn owners_agree(&self, state: &State, goes_before: impl Fn(usize, usize) -> bool) -> bool {
         let name = |i: usize| source_file_file_name(self.files[i]);
         for &(job, file, code, pos) in &state.cycles {
@@ -649,6 +656,23 @@ impl Pass {
                 Stats::add_redo(|| {
                     format!("{}: only {} met TS{code} at {pos}", name(file), name(job))
                 });
+                return false;
+            }
+        }
+        for LaterError {
+            job,
+            file,
+            is_public,
+            error,
+        } in &state.later_errors
+        {
+            let checked = state.results[*file].as_ref();
+            let can_lose = checked.is_some_and(|checked| {
+                checked.hides_errors && !checked.own.iter().any(|own| equal_diagnostics(own, error))
+            });
+            if *is_public && can_lose {
+                let (file, job, code) = (name(*file), name(*job), error.code);
+                Stats::add_redo(|| format!("{file}: hides errors, and {job} met TS{code}"));
                 return false;
             }
         }

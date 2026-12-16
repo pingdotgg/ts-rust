@@ -81,6 +81,9 @@ pub struct FileJob {
     /// Each list of statements is checked from its end
     /// (`Pass::is_same_backwards`).
     pub backwards: bool,
+    /// In Go this job can lose an error that another job finds: in a print
+    /// inside of a print, or of a callback that a callback has added.
+    pub hides_errors: bool,
 }
 
 /// Go `sourceFileLinks`.
@@ -632,6 +635,7 @@ impl Checker {
         // The errors that these callbacks added are lost, as in Go.
         if !self.job.deferred_diagnostic_callbacks.is_empty() {
             self.cycle_decides();
+            self.job.hides_errors = true;
             self.job.deferred_diagnostic_callbacks = Vec::new();
         }
     }

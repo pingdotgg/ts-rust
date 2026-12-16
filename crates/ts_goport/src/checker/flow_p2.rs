@@ -1590,8 +1590,7 @@ impl Checker {
             SyntaxKind::PropertyAccessExpression | SyntaxKind::ElementAccessExpression => {
                 // The resolvedSymbol property is initialized by checkPropertyAccess or checkElementAccess before we get here.
                 if self.is_constant_reference(node.expression()) {
-                    // The one of the check that asks (`link_property`).
-                    let symbol = self.get_own(NodeSymbol(node));
+                    let symbol = self.linked_property(node);
                     if symbol.is_some() {
                         return self.is_readonly_symbol(symbol);
                     }
