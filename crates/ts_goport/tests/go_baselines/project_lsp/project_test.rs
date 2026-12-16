@@ -72,6 +72,25 @@ child_test! {
 }
 
 child_test! {
+    // The binder finds that a file is a CommonJS module. A new version that is
+    // not bound looks like another kind of file, and each edit built the whole
+    // program again.
+    fn program_update_kind_cloned_on_commonjs_file_change() {
+        const INDEX: &str = "file:///src/index.js";
+        let (session, _) = projecttestutil::setup(files(&[
+            ("/src/tsconfig.json", r#"{"compilerOptions": {"allowJs": true}}"#),
+            ("/src/index.js", "module.exports = 1;"),
+        ]));
+        open_kind(&session, INDEX, "module.exports = 1;", lsproto::LanguageKind::JAVA_SCRIPT);
+        // A check binds the first version.
+        assert_eq!(sem_diag_count(&program(&session, INDEX), "/src/index.js"), 0);
+        edit(&session, INDEX, 2, (0, 19), (0, 19), "\n");
+        let _ = language_service(&session, INDEX);
+        assert_eq!(configured_update_kind(&session, "/src/tsconfig.json"), ProgramUpdateKind::CLONED);
+    }
+}
+
+child_test! {
     // Go: project_test.go:83 TestProjectProgramUpdateKind/compiler options update inferred project (ts#63950)
     fn program_update_kind_compiler_options_update_inferred_project() {
         const FILE_NAME: &str = "/src/index.ts";

@@ -221,6 +221,27 @@ child_test! {
 }
 
 child_test! {
+    // Edits in two files, then a completion in the first: it needs the new
+    // exports of the second.
+    fn bucket_rebuilds_when_one_change_has_two_files() {
+        let fixture = autoimporttestutil::setup_lifecycle_session(LIFECYCLE_PROJECT_ROOT, 2);
+        let session = fixture.session();
+        let project = fixture.single_project();
+        let (main_file, secondary_file) = (project.file(0), project.file(1));
+        for file in [&main_file, &secondary_file] {
+            open_uri(session, &file.uri(), file.content(), lsproto::LanguageKind::TYPE_SCRIPT);
+        }
+        with_auto_imports(session, &main_file.uri());
+
+        for file in [&main_file, &secondary_file] {
+            whole_change(session, &file.uri(), 2, "export const added = 1;");
+        }
+        with_auto_imports(session, &main_file.uri());
+        assert!(!single_bucket(&auto_import_stats(session).project_buckets).state.dirty());
+    }
+}
+
+child_test! {
     // Go: registry_test.go:103 TestRegistryLifecycle/bucket updates on same-file change when new files added to the program
     fn bucket_updates_on_same_file_change_when_new_files_added_to_the_program() {
         let project_root = "/home/src/explicit-files-project";
