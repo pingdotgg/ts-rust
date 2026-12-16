@@ -808,7 +808,7 @@ fn transform_file(
             outputs.push(Transformed::Js(source_file));
         }
         if emitter.emits_declarations() {
-            let (source_file, diags) = emitter.run_declaration_transformers(&host, emit_resolver);
+            let (source_file, diags) = emitter.run_declaration_transformers(&host, &emit_resolver);
             outputs.push(Transformed::Declarations(source_file, diags));
         }
     }));

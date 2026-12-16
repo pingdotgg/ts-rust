@@ -250,7 +250,7 @@ impl Mapper {
     pub fn marshal_declared_options(
         &self,
         options: Option<&CompilerOptions>,
-    ) -> Result<IndexMap<String, JsonValue>, GoError> {
+    ) -> Result<IndexMap<String, JsonValue>, JsonError> {
         let mut out: IndexMap<String, JsonValue> =
             IndexMap::with_capacity(self.manifest.compiler_options.len());
         let Some(options) = options else {
@@ -284,10 +284,10 @@ impl Mapper {
 // `json.Marshal(field.Interface())` writes.
 fn compiler_option_fields(
     options: &CompilerOptions,
-) -> Result<IndexMap<String, JsonValue>, GoError> {
-    let text = json_marshal(options, &[]).map_err(errors::from_value)?;
+) -> Result<IndexMap<String, JsonValue>, JsonError> {
+    let text = json_marshal(options, &[])?;
     let mut fields = IndexMap::new();
-    json_unmarshal(text.as_bytes(), &mut fields, &[]).map_err(errors::from_value)?;
+    json_unmarshal(text.as_bytes(), &mut fields, &[])?;
     Ok(fields)
 }
 

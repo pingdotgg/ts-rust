@@ -351,28 +351,23 @@ impl ToBuildInfo<'_> {
     // Go: incremental/snapshottobuildinfo.go:323 setCompilerOptions
     // PORT: ts#64457 makes Go call the generated
     // `tsoptions.ForEachCompilerOptionAffectingBuildInfo`
-    // (options_generated.go:465), which skips unset values. The port keeps
-    // `for_each_compiler_option_value` with the `affects_build_info` filter
-    // and `is_zero_compiler_option_value`: the same 67 options in the same
-    // order (checked at fed0bf24149f).
+    // (options_generated.go:465), which skips unset values. The port tests
+    // the declaration of each field: the same 67 options in the same order
+    // (checked at fed0bf24149f).
     fn set_compiler_options(&mut self) {
-        let options = self.snapshot.options;
-        let field_values = compiler_options_field_values(options);
-        let mut values = IndexMap::default();
-        for_each_compiler_option_value(
-            options,
-            &|option| option.affects_build_info,
-            &mut |option, value, i| {
-                if !is_zero_compiler_option_value(field_values[i].0, &value, options) {
-                    // Make it relative to buildInfo directory if file path
-                    let value = self.to_relative_to_build_info_compiler_option_value(option, value);
-                    values.insert(option.name.to_string(), value);
-                }
-                false
-            },
-        );
-        if !values.is_empty() {
-            self.build_info.options = Some(values);
+        for field in option_fields(self.snapshot.options) {
+            let Some(option) = COMMAND_LINE_COMPILER_OPTIONS_MAP
+                .get(field.name())
+                .filter(|option| option.affects_build_info && !field.is_zero())
+            else {
+                continue;
+            };
+            // Make it relative to buildInfo directory if file path
+            let value = self.to_relative_to_build_info_compiler_option_value(option, field.value());
+            self.build_info
+                .options
+                .get_or_insert_with(IndexMap::default)
+                .insert(option.name.to_string(), value);
         }
     }
 
@@ -501,48 +496,5 @@ impl ToBuildInfo<'_> {
         let missing_package_jsons = relative(&self.snapshot.missing_package_jsons);
         self.build_info.package_jsons = package_jsons;
         self.build_info.missing_package_jsons = missing_package_jsons;
-    }
-}
-
-/// Go `reflect.Value.IsZero` for one `core.CompilerOptions` field, as
-/// `setCompilerOptions` uses it.
-// PORT: `compiler_options_field_values` lists `Lib` and `TypeRoots` (Go
-// `[]string`, Rust `Option<Vec<String>>`) as lists, so those two read the
-// field: `None` is the Go nil slice. Other Go slice fields are Rust `Vec`s,
-// which cannot tell a nil slice from an empty one; empty counts as zero.
-#[must_use]
-pub fn is_zero_compiler_option_value(
-    field_name: &str,
-    value: &CompilerOptionsValue,
-    options: &CompilerOptions,
-) -> bool {
-    use CompilerOptionsValue as V;
-    match field_name {
-        "Lib" => return options.lib.is_none(),
-        "TypeRoots" => return options.type_roots.is_none(),
-        _ => {}
-    }
-    match value {
-        V::Nil | V::EmptyStruct => true,
-        V::Bool(b) => !*b,
-        V::Int(i) => *i == 0,
-        V::Number(n) => n.to_bits() == 0,
-        V::String(s) => s.is_empty(),
-        V::Message(_) => false,
-        V::Tristate(t) => *t == Tristate::Unknown,
-        V::ScriptTarget(v) => *v == Default::default(),
-        V::ModuleKind(v) => *v == Default::default(),
-        V::ModuleResolutionKind(v) => *v == Default::default(),
-        V::ModuleDetectionKind(v) => *v == Default::default(),
-        V::JsxEmit(v) => *v == Default::default(),
-        V::NewLineKind(v) => *v == Default::default(),
-        V::List(v) => v.is_empty(),
-        V::NilList => true,
-        V::Map(v) => v.is_empty(),
-        // A Go map from a JSON decode is never nil.
-        V::GoMap(_) => false,
-        V::StringList(v) => v.is_empty(),
-        V::Paths(v) => v.is_none(),
-        V::IntPtr(v) => v.is_none(),
     }
 }

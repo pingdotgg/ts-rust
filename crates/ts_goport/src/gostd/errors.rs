@@ -121,8 +121,9 @@ impl GoError {
         }
     }
 
-    /// The value that `from_value` made the error with.
-    fn value(&self) -> Option<&dyn Any> {
+    /// The value that `from_value` made the error with. Go `err.(T)` for a
+    /// value type is a `downcast_ref` of it.
+    pub fn value(&self) -> Option<&dyn Any> {
         match &*self.0 {
             ErrorRepr::Value(e) => Some(e.value.as_any()),
             _ => None,

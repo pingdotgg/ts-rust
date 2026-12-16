@@ -1,16 +1,13 @@
 //! Port of `transformers/tstransforms/typeeraser.go`.
 
-use super::TxVisit;
 use super::runtime_syntax::get_innermost_module_declaration_from_dotted_module;
 use crate::prelude::*;
 use crate::transformers::modifier_visitor::extract_modifiers;
-use crate::transformers::transformer::{
-    TransformOptions, Transformer, TransformerBox, TransformerVisit,
-};
+use crate::transformers::transformer::{TransformOptions, TransformerBox, impl_transformer};
 
 // Go: transformers/tstransforms/typeeraser.go:11 TypeEraserTransformer
-pub struct TypeEraserTransformer {
-    emit_context: Rc<EmitContext>,
+pub struct TypeEraserTransformer<'a> {
+    emit_context: &'a EmitContext,
     compiler_options: &'static CompilerOptions,
     parent_node: Node,
     current_node: Node,
@@ -19,9 +16,9 @@ pub struct TypeEraserTransformer {
 // Go: transformers/tstransforms/typeeraser.go:18 NewTypeEraserTransformer
 // PORT: Go never returns nil here. The result is an `Option` so the
 // constructor has the `TransformerFactory` shape.
-pub fn new_type_eraser_transformer(opt: &TransformOptions) -> Option<TransformerBox> {
+pub fn new_type_eraser_transformer<'a>(opt: &TransformOptions<'a>) -> Option<TransformerBox<'a>> {
     let compiler_options = opt.compiler_options;
-    let emit_context = opt.context.clone();
+    let emit_context = opt.context;
     let tx = TypeEraserTransformer {
         emit_context,
         compiler_options,
@@ -31,21 +28,9 @@ pub fn new_type_eraser_transformer(opt: &TransformOptions) -> Option<Transformer
     Some(Box::new(tx))
 }
 
-impl Transformer for TypeEraserTransformer {
-    fn emit_context(&self) -> &Rc<EmitContext> {
-        &self.emit_context
-    }
+impl_transformer!(TypeEraserTransformer);
 
-    fn transform_source_file(&mut self, file: Node) -> Node {
-        self.visit_source_file_root(file)
-    }
-}
-
-impl TransformerVisit for TypeEraserTransformer {
-    fn emit_context_rc(&self) -> Rc<EmitContext> {
-        self.emit_context.clone()
-    }
-
+impl TypeEraserTransformer<'_> {
     // Go: transformers/tstransforms/typeeraser.go:43 TypeEraserTransformer.visit
     fn visit(&mut self, node: Node) -> Node {
         if !node
@@ -66,7 +51,7 @@ impl TransformerVisit for TypeEraserTransformer {
     }
 }
 
-impl TypeEraserTransformer {
+impl TypeEraserTransformer<'_> {
     // Go: transformers/tstransforms/typeeraser.go:26 TypeEraserTransformer.pushNode
     /// Pushes a new child node onto the ancestor tracking stack, returning the grandparent node to be restored later via `popNode`.
     fn push_node(&mut self, node: Node) -> Node {
@@ -88,9 +73,15 @@ impl TypeEraserTransformer {
         self.emit_context.new_not_emitted_statement(node)
     }
 
+    /// Visits each child and removes the types: Go
+    /// `f.UpdateX(node, v.VisitNode(node.Y()), nil /*typeArguments*/, ..)`.
+    fn visit_without_types(&mut self, node: Node) -> Node {
+        self.visit_fields(node, None, None, false)
+    }
+
     /// The body of Go `visit` after `pushNode` (Go pops with `defer`).
     fn visit_worker(&mut self, node: Node) -> Node {
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let f = ec.factory();
         match node.kind() {
             // TypeScript accessibility and readonly modifiers are elided
@@ -174,47 +165,28 @@ impl TypeEraserTransformer {
                 self.visit_each_child(node)
             }
 
-            SyntaxKind::ExpressionWithTypeArguments => {
-                let expression = self.visit_node(node.expression());
-                f.update_expression_with_type_arguments(node, expression, NodeList::NIL)
-            }
+            SyntaxKind::ExpressionWithTypeArguments
+            | SyntaxKind::ClassDeclaration
+            | SyntaxKind::ClassExpression
+            | SyntaxKind::FunctionExpression
+            | SyntaxKind::ArrowFunction
+            | SyntaxKind::CallExpression
+            | SyntaxKind::NewExpression
+            | SyntaxKind::TaggedTemplateExpression
+            | SyntaxKind::JsxSelfClosingElement
+            | SyntaxKind::JsxOpeningElement => self.visit_without_types(node),
 
             SyntaxKind::PropertyDeclaration => {
-                if self.compiler_options.experimental_decorators.is_true()
-                    && has_syntactic_modifier(
-                        node,
-                        ModifierFlags::AMBIENT | ModifierFlags::ABSTRACT,
-                    )
-                    && has_decorators(node)
+                // declare/abstract props with decorators must be preserved until the decorator transform can process them and remove them
+                let preserved = self.compiler_options.experimental_decorators.is_true()
+                    && has_decorators(node);
+                if !preserved
+                    && has_syntactic_modifier(node, ModifierFlags::AMBIENT | ModifierFlags::ABSTRACT)
                 {
-                    // declare/abstract props with decorators must be preserved until the decorator transform can process them and remove them
-                    let modifiers = self.visit_modifiers(node.modifiers());
-                    let name = self.visit_node(node.name());
-                    let initializer = self.visit_node(node.initializer());
-                    return f.update_property_declaration(
-                        node,
-                        modifiers,
-                        name,
-                        Node::NIL,
-                        Node::NIL,
-                        initializer,
-                    );
-                }
-                if has_syntactic_modifier(node, ModifierFlags::AMBIENT | ModifierFlags::ABSTRACT) {
                     // TypeScript `declare` fields are elided
                     return Node::NIL;
                 }
-                let modifiers = self.visit_modifiers(node.modifiers());
-                let name = self.visit_node(node.name());
-                let initializer = self.visit_node(node.initializer());
-                f.update_property_declaration(
-                    node,
-                    modifiers,
-                    name,
-                    Node::NIL,
-                    Node::NIL,
-                    initializer,
-                )
+                self.visit_without_types(node)
             }
 
             SyntaxKind::Constructor => {
@@ -222,17 +194,7 @@ impl TypeEraserTransformer {
                     // TypeScript overloads are elided
                     return Node::NIL;
                 }
-                let parameters = self.visit_nodes(node.parameter_list());
-                let body = self.visit_node(node.body());
-                f.update_constructor_declaration(
-                    node,
-                    ModifierList::NIL,
-                    NodeList::NIL,
-                    parameters,
-                    Node::NIL,
-                    Node::NIL,
-                    body,
-                )
+                self.visit_fields(node, Some(ModifierList::NIL), None, false)
             }
 
             SyntaxKind::MethodDeclaration => {
@@ -240,25 +202,10 @@ impl TypeEraserTransformer {
                     // TypeScript overloads are elided
                     return Node::NIL;
                 }
-                let modifiers = self.visit_modifiers(node.modifiers());
-                let name = self.visit_node(node.name());
-                let parameters = self.visit_nodes(node.parameter_list());
-                let body = self.visit_node(node.body());
-                f.update_method_declaration(
-                    node,
-                    modifiers,
-                    node.asterisk_token(),
-                    name,
-                    Node::NIL,
-                    NodeList::NIL,
-                    parameters,
-                    Node::NIL,
-                    Node::NIL,
-                    body,
-                )
+                self.visit_without_types(node)
             }
 
-            SyntaxKind::GetAccessor => {
+            SyntaxKind::GetAccessor | SyntaxKind::SetAccessor => {
                 if node_is_missing(node.body())
                     && has_syntactic_modifier(node, ModifierFlags::ABSTRACT)
                 {
@@ -267,47 +214,12 @@ impl TypeEraserTransformer {
                 }
                 let mut body = self.visit_node(node.body());
                 if body.is_nil() {
-                    body = f.new_block(f.new_node_list(&[]), false);
+                    body = f.new_block_of(&[], false);
                 }
                 let modifiers = self.visit_modifiers(node.modifiers());
                 let name = self.visit_node(node.name());
                 let parameters = self.visit_nodes(node.parameter_list());
-                f.update_get_accessor_declaration(
-                    node,
-                    modifiers,
-                    name,
-                    NodeList::NIL,
-                    parameters,
-                    Node::NIL,
-                    Node::NIL,
-                    body,
-                )
-            }
-
-            SyntaxKind::SetAccessor => {
-                if node_is_missing(node.body())
-                    && has_syntactic_modifier(node, ModifierFlags::ABSTRACT)
-                {
-                    // Abstract accessors are elided
-                    return Node::NIL;
-                }
-                let mut body = self.visit_node(node.body());
-                if body.is_nil() {
-                    body = f.new_block(f.new_node_list(&[]), false);
-                }
-                let modifiers = self.visit_modifiers(node.modifiers());
-                let name = self.visit_node(node.name());
-                let parameters = self.visit_nodes(node.parameter_list());
-                f.update_set_accessor_declaration(
-                    node,
-                    modifiers,
-                    name,
-                    NodeList::NIL,
-                    parameters,
-                    Node::NIL,
-                    Node::NIL,
-                    body,
-                )
+                f.update_function_like(node, modifiers, Node::NIL, name, parameters, body)
             }
 
             SyntaxKind::VariableDeclaration => {
@@ -330,90 +242,12 @@ impl TypeEraserTransformer {
                 f.update_heritage_clause(node, node.token(), types)
             }
 
-            SyntaxKind::ClassDeclaration => {
-                let modifiers = self.visit_modifiers(node.modifiers());
-                let name = self.visit_node(node.name());
-                let heritage_clauses = self.visit_nodes(node.heritage_clauses());
-                let members = self.visit_nodes(node.member_list());
-                f.update_class_declaration(
-                    node,
-                    modifiers,
-                    name,
-                    NodeList::NIL,
-                    heritage_clauses,
-                    members,
-                )
-            }
-
-            SyntaxKind::ClassExpression => {
-                let modifiers = self.visit_modifiers(node.modifiers());
-                let name = self.visit_node(node.name());
-                let heritage_clauses = self.visit_nodes(node.heritage_clauses());
-                let members = self.visit_nodes(node.member_list());
-                f.update_class_expression(
-                    node,
-                    modifiers,
-                    name,
-                    NodeList::NIL,
-                    heritage_clauses,
-                    members,
-                )
-            }
-
             SyntaxKind::FunctionDeclaration => {
                 if node_is_missing(node.body()) {
                     // TypeScript overloads are elided
                     return self.elide(node);
                 }
-                let modifiers = self.visit_modifiers(node.modifiers());
-                let name = self.visit_node(node.name());
-                let parameters = self.visit_nodes(node.parameter_list());
-                let body = self.visit_node(node.body());
-                f.update_function_declaration(
-                    node,
-                    modifiers,
-                    node.asterisk_token(),
-                    name,
-                    NodeList::NIL,
-                    parameters,
-                    Node::NIL,
-                    Node::NIL,
-                    body,
-                )
-            }
-
-            SyntaxKind::FunctionExpression => {
-                let modifiers = self.visit_modifiers(node.modifiers());
-                let name = self.visit_node(node.name());
-                let parameters = self.visit_nodes(node.parameter_list());
-                let body = self.visit_node(node.body());
-                f.update_function_expression(
-                    node,
-                    modifiers,
-                    node.asterisk_token(),
-                    name,
-                    NodeList::NIL,
-                    parameters,
-                    Node::NIL,
-                    Node::NIL,
-                    body,
-                )
-            }
-
-            SyntaxKind::ArrowFunction => {
-                let modifiers = self.visit_modifiers(node.modifiers());
-                let parameters = self.visit_nodes(node.parameter_list());
-                let body = self.visit_node(node.body());
-                f.update_arrow_function(
-                    node,
-                    modifiers,
-                    NodeList::NIL,
-                    parameters,
-                    Node::NIL,
-                    Node::NIL,
-                    node.equals_greater_than_token(),
-                    body,
-                )
+                self.visit_without_types(node)
             }
 
             SyntaxKind::Parameter => {
@@ -425,21 +259,16 @@ impl TypeEraserTransformer {
                 let mut modifiers = ModifierList::NIL;
                 if is_parameter_property_declaration(node, self.parent_node) {
                     modifiers = extract_modifiers(
-                        &ec,
+                        ec,
                         node.modifiers(),
                         ModifierFlags::PARAMETER_PROPERTY_MODIFIER,
                     );
                 }
                 // preserve decorators for the decorator transforms
                 if has_decorators(node) {
-                    let (visited, _) = self.visit_slice(&node.decorators());
-                    if modifiers.is_nil() {
-                        modifiers = f.new_modifier_list(&visited);
-                    } else {
-                        let mut nodes = modifiers.nodes().to_vec();
-                        nodes.extend(visited);
-                        modifiers = f.new_modifier_list(&nodes);
-                    }
+                    let mut nodes = Nodes::of(f, &modifiers.nodes());
+                    nodes.extend(f, &self.visit_slice(&node.decorators()));
+                    modifiers = f.new_modifier_list(&nodes);
                 }
                 let name = self.visit_node(node.name());
                 let initializer = self.visit_node(node.initializer());
@@ -451,38 +280,6 @@ impl TypeEraserTransformer {
                     Node::NIL,
                     Node::NIL,
                     initializer,
-                )
-            }
-
-            SyntaxKind::CallExpression => {
-                let expression = self.visit_node(node.expression());
-                let arguments = self.visit_nodes(node.argument_list());
-                f.update_call_expression(
-                    node,
-                    expression,
-                    node.question_dot_token(),
-                    NodeList::NIL,
-                    arguments,
-                    node.flags(),
-                )
-            }
-
-            SyntaxKind::NewExpression => {
-                let expression = self.visit_node(node.expression());
-                let arguments = self.visit_nodes(node.argument_list());
-                f.update_new_expression(node, expression, NodeList::NIL, arguments)
-            }
-
-            SyntaxKind::TaggedTemplateExpression => {
-                let tag = self.visit_node(node.tag());
-                let template = self.visit_node(node.template());
-                f.update_tagged_template_expression(
-                    node,
-                    tag,
-                    node.question_dot_token(),
-                    NodeList::NIL,
-                    template,
-                    node.flags(),
                 )
             }
 
@@ -512,18 +309,6 @@ impl TypeEraserTransformer {
                     }
                 }
                 self.visit_each_child(node)
-            }
-
-            SyntaxKind::JsxSelfClosingElement => {
-                let tag_name = self.visit_node(node.tag_name());
-                let attributes = self.visit_node(node.attributes());
-                f.update_jsx_self_closing_element(node, tag_name, NodeList::NIL, attributes)
-            }
-
-            SyntaxKind::JsxOpeningElement => {
-                let tag_name = self.visit_node(node.tag_name());
-                let attributes = self.visit_node(node.attributes());
-                f.update_jsx_opening_element(node, tag_name, NodeList::NIL, attributes)
             }
 
             SyntaxKind::ImportEqualsDeclaration => {

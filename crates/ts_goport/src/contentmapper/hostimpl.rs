@@ -309,16 +309,14 @@ impl Custom<Json> for MappedDiagnosticDirective {
         let mut tuple: Vec<JsonValue> = Vec::new();
         json_unmarshal_decode(dec, &mut tuple)?;
         if tuple.len() != 5 && tuple.len() != 6 {
-            return Err(JsonError {
-                message: format!(
-                    "diagnostic directive tuple must contain 5 or 6 elements, got {}",
-                    tuple.len()
-                ),
-            });
+            return Err(JsonError::new(format!(
+                "diagnostic directive tuple must contain 5 or 6 elements, got {}",
+                tuple.len()
+            )));
         }
         *self = MappedDiagnosticDirective::default();
-        let element_error = |i: usize, err: JsonError| JsonError {
-            message: format!("invalid diagnostic directive tuple element {i}: {err}"),
+        let element_error = |i: usize, err: JsonError| {
+            err.wrapped(format!("invalid diagnostic directive tuple element {i}"))
         };
         json_unmarshal(&tuple[0].0, &mut self.original_start, &[])
             .map_err(|e| element_error(0, e))?;

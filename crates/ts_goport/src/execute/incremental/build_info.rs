@@ -34,9 +34,7 @@ use super::hash::FileInfo;
 /// The error of a value that has no valid form (see the module doc).
 #[cold]
 fn invalid() -> JsonError {
-    JsonError {
-        message: "invalid build info".to_string(),
-    }
+    JsonError::new("invalid build info")
 }
 
 /// Reads an array and gives its length: `read` reads each element, and gets
@@ -103,9 +101,9 @@ impl Custom<Json> for CompilerOptionsValue {
                 // PORT: v2 also names the JSON pointer and picks "cannot" or
                 // "unable to" at random; this text has neither (see json.rs).
                 CompilerOptionsValue::Message(_) => {
-                    return Err(JsonError {
-                        message: "json: cannot marshal from Go diagnostics.Message: Go struct has no exported fields".to_string(),
-                    });
+                    return Err(JsonError::new(
+                        "json: cannot marshal from Go diagnostics.Message: Go struct has no exported fields",
+                    ));
                 }
                 CompilerOptionsValue::Tristate(v) => Ref::new(v),
                 CompilerOptionsValue::ScriptTarget(v) => Ref::new(v),

@@ -2,9 +2,9 @@
 
 use crate::prelude::*;
 
-use super::packagejson::InfoCacheEntry;
 use super::symlinks::KnownSymlinks;
 use super::tspath;
+use crate::frontend::packagejson::InfoCacheEntry;
 use std::sync::Arc;
 
 // Go: modulespecifiers/types.go:13 SourceFileForSpecifierGeneration
