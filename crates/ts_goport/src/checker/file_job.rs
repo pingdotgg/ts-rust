@@ -121,6 +121,8 @@ pub struct FileJob {
     /// The files that get an error from a callback of this job with a text that
     /// only this job knows. The text in Go is the one of their own check.
     pub(crate) open_texts: Vec<Node>,
+    /// For `Checker::ask_module_exports`.
+    pub(super) asked_exports: Vec<SymbolId>,
     /// `Checker::report_first` has reported an error.
     has_first_place: bool,
     /// `Checker::end_check` was called.
@@ -196,8 +198,7 @@ struct FileLinks {
 impl FileLinks {
     fn get(&mut self, file: Node) -> &mut SourceFileLinks {
         if self.last.0 != file || self.links.is_empty() {
-            debug_assert!(is_parse_tree_node(file), "a file of an emit has an end");
-            let place = *self.places.entry(file).or_insert(self.links.len());
+            let place = *self.places.entry(lasting(file)).or_insert(self.links.len());
             if place == self.links.len() {
                 self.links.push(SourceFileLinks::default());
             }
@@ -449,6 +450,16 @@ impl FileJob {
         self.outputs.get()?.marked_aliases.as_ref()
     }
 
+    /// True for the first question of this job for the type of `symbol`, the
+    /// `module` or the `exports` of a JS file.
+    pub(super) fn asks_for_exports(&mut self, symbol: SymbolId) -> bool {
+        let is_first = !self.asked_exports.contains(&symbol);
+        if is_first {
+            self.asked_exports.push(symbol);
+        }
+        is_first
+    }
+
     pub fn with_errors(errors: impl IntoIterator<Item = Diagnostic>) -> Self {
         let mut job = Self::default();
         job.add_public_errors(errors);
@@ -635,10 +646,77 @@ impl Checker {
         self.job = FileJob::with_errors(errors);
         if self.has_frames() {
             self.job.outputs().file = file;
+            self.drop_ended_resolutions();
+            #[cfg(debug_assertions)]
+            self.check_rest();
         }
         self.begin_order(file);
         let has_rules = self.has_frames() && self.compiler_options.effect.is_some();
         self.job.flow_types = FlowTypes::new(has_rules, FxHashMap::default);
+    }
+
+    /// A job starts with nothing of the last one on the stacks: the values there
+    /// are gone with their job.
+    #[cfg(debug_assertions)]
+    fn check_rest(&self) {
+        for (name, left) in [
+            ("open_iifes", self.open_iifes.len()),
+            ("open_tables", self.open_tables.len()),
+            ("open_members", self.open_members.len()),
+            ("instantiation_stack", self.instantiation_stack.len()),
+            ("in_check_identifier", self.in_check_identifier.len()),
+            (
+                "contextual_binding_patterns",
+                self.contextual_binding_patterns.len(),
+            ),
+            ("type_resolutions", self.type_resolutions.len()),
+            ("variance_stack", self.variance_stack.len()),
+            ("variance_group", self.variance_group.len()),
+            ("call_resolution_stack", self.call_resolution_stack.len()),
+            ("flow_loop_stack", self.flow_loop_stack.len()),
+            ("contextual_infos", self.contextual_infos.len()),
+            (
+                "inference_context_infos",
+                self.inference_context_infos.len(),
+            ),
+            ("awaited_type_stack", self.awaited_type_stack.len()),
+            (
+                "reverse_mapped_source_stack",
+                self.reverse_mapped_source_stack.len(),
+            ),
+            (
+                "reverse_mapped_target_stack",
+                self.reverse_mapped_target_stack.len(),
+            ),
+            ("active_mappers", self.active_mappers.len()),
+            ("shared_flows", self.shared_flows.len()),
+            ("antecedent_types", self.antecedent_types.len()),
+            (
+                "conditional_constraint_depth",
+                self.conditional_constraint_depth as usize,
+            ),
+            ("generic_mapped_depth", self.generic_mapped_depth as usize),
+            ("constant_depth", self.constant_depth as usize),
+            ("inline_level", self.inline_level as usize),
+            ("serialization_level", self.serialization_level as usize),
+            ("members_in_progress", self.members_in_progress as usize),
+            ("resolution_start", self.resolution_start as usize),
+            (
+                "is_inference_partially_blocked",
+                usize::from(self.is_inference_partially_blocked),
+            ),
+            (
+                "within_unreachable_code",
+                usize::from(self.within_unreachable_code),
+            ),
+            ("was_canceled", usize::from(self.was_canceled)),
+            (
+                "flow_analysis_disabled",
+                usize::from(self.flow_analysis_disabled),
+            ),
+        ] {
+            assert!(left == 0, "a job has left {name}: {left}");
+        }
     }
 
     /// As `begin_file`, for a file that has been checked and has these errors.
@@ -665,6 +743,9 @@ impl Checker {
     /// An output asks for a type. A job without a check keeps the question for
     /// `ask_backwards`.
     pub(super) fn note_question(&mut self, question: Question) {
+        let (Question::Declaration(node) | Question::ReturnType(node) | Question::Expression(node)) =
+            question;
+        let _ = lasting(node);
         if self.has_frames() && !self.has_checked_file() {
             self.job.outputs().questions.push(question);
         }
@@ -768,6 +849,7 @@ impl Checker {
         Stats::add(|stats| &stats.lost_files, 1);
         let mut old = std::mem::take(&mut self.job);
         self.end_file();
+        self.was_canceled = false;
         self.begin_file_again(file, &old);
         self.job.backwards = old.backwards;
         self.job.special = old.special;
@@ -784,7 +866,6 @@ impl Checker {
         let mine = self.source_file_links(file);
         mine.deferred_nodes = deferred_nodes;
         mine.identifier_check_nodes = identifier_check_nodes;
-        self.was_canceled = false;
         self.forget_signs();
     }
 
@@ -1141,7 +1222,7 @@ impl Checker {
         if !crate::program::skip_type_checking(file, false) {
             self.only_for_job();
         }
-        let errors = self.job.relation_errors.entry(file);
+        let errors = self.job.relation_errors.entry(lasting(file));
         errors.or_default().push(error);
         self.log_change(Undo::RelationError(file));
     }

@@ -3,6 +3,7 @@
 //! and index info lookup, structured member resolution, base types, and
 //! signature instantiation.
 
+use crate::checker::checker_p01::ResolutionMark;
 use crate::checker::member_layout::{LayoutBase, LazyMembers, NamedMembers};
 use crate::prelude::*;
 use goport_cell::small::SmallVec;
@@ -102,7 +103,7 @@ impl Checker {
         if self.last_get_combined_node_flags_node == node {
             return self.last_get_combined_node_flags_result;
         }
-        self.last_get_combined_node_flags_node = node;
+        self.last_get_combined_node_flags_node = lasting(node);
         self.last_get_combined_node_flags_result = get_combined_node_flags(node);
         self.last_get_combined_node_flags_result
     }
@@ -191,7 +192,7 @@ impl Checker {
         if self.last_get_combined_modifier_flags_node == node {
             return self.last_get_combined_modifier_flags_result;
         }
-        self.last_get_combined_modifier_flags_node = node;
+        self.last_get_combined_modifier_flags_node = lasting(node);
         self.last_get_combined_modifier_flags_result = get_combined_modifier_flags(node);
         self.last_get_combined_modifier_flags_result
     }
@@ -349,13 +350,46 @@ impl Checker {
     /// For the start of a file. Go pushes an entry for the type of a
     /// `module.exports` and never pops it (checker.go:17003 to 17013). An entry
     /// whose value is known only ends the search for a circle, so nothing
-    /// changes without it.
+    /// changes without it. In a store, the value can be gone with its job. The
+    /// next question for it would find a circle in this entry.
     // PERF: the memos that ask for no running resolution work again.
     pub(crate) fn drop_ended_resolutions(&mut self) {
         let left = std::mem::take(&mut self.type_resolutions);
-        if !(left.iter()).all(|resolution| self.type_resolution_has_property(resolution)) {
+        if !self.has_frames()
+            && !(left.iter()).all(|resolution| self.type_resolution_has_property(resolution))
+        {
             self.type_resolutions = left;
         }
+    }
+
+    /// This job asks for the type of `symbol`, the `module` or the `exports` of a
+    /// JS file. The first time Go leaves an entry on the stack
+    /// (`drop_ended_resolutions`), and that hides the circle of
+    /// `module.exports.b = module.exports.a`. So the entry has to be there also
+    /// when another job has found the type.
+    #[cold]
+    pub(super) fn ask_module_exports(&mut self, symbol: SymbolId) {
+        if self.job.asks_for_exports(symbol) && self.known_type_of_symbol(symbol).is_some() {
+            self.type_resolutions.push(TypeResolution {
+                time: self.now(),
+                target: TypeSystemEntity::Symbol(symbol),
+                property_name: TypeSystemPropertyName::TYPE,
+                result: true,
+            });
+        }
+    }
+
+    pub(super) fn resolution_mark(&self) -> ResolutionMark {
+        ResolutionMark {
+            entries: self.type_resolutions.len(),
+            exports: self.job.asked_exports.len(),
+        }
+    }
+
+    /// What was asked since `resolution_mark` is lost.
+    pub(super) fn drop_lost_resolutions(&mut self, mark: ResolutionMark) {
+        self.type_resolutions.truncate(mark.entries);
+        self.job.asked_exports.truncate(mark.exports);
     }
 
     // Go: checker/checker.go:19219 findResolutionCycleStartIndex

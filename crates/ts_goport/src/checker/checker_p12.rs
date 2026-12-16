@@ -1467,6 +1467,9 @@ impl Checker {
             && parent.parent().is_some()
             && self.is_destructuring_assignment_target(parent.parent());
         let is_module_exports = symbol.flags().intersects(SymbolFlags::MODULE_EXPORTS);
+        if is_module_exports && self.has_frames() {
+            self.ask_module_exports(symbol);
+        }
         let type_is_automatic = t == self.auto_type || t == self.auto_array_type;
         let is_automatic_type_in_non_null = type_is_automatic && is_non_null_expression(parent);
         // When the control flow originates in a function expression, arrow function, method, or accessor, and
