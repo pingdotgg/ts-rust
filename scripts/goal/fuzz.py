@@ -3001,8 +3001,8 @@ def compare_crash(go, our):
     text = crash_text(go).partition(" [recovered")[0]
     key = f"go crash {text} {go_site(go.err)}".rstrip()
     a, b = crash_lines(go), crash_lines(our)
-    if "stack overflow" in a and ("stack overflow" in our.err or our.state == "memory"):  # ours ends with the text and the signal of Rust
-        return []  # (gostd/stack.rs), or its stack needs more than the memory of this box
+    if "stack overflow" in a and our.code != 70:  # the limit of Go's stack, 1 GB. Ours can end with an answer (its frames are
+        return []  # smaller), with the text and the signal of Rust (gostd/stack.rs), or at the memory limit of this tool
     if "Debug failure. False expression" in a and our.state != "crash":  # the port goes on where only a debug.Assert of Go stops
         return []  # (decision sweepN3-go-assert-2026-10-01)
     if "[signal" not in b:  # the port has not the address of each nil dereference
