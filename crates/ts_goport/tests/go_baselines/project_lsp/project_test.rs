@@ -88,7 +88,7 @@ child_test! {
 
         session.did_change_compiler_options_for_inferred_projects(
             &bg(),
-            Some(Rc::new(CompilerOptions {
+            Some(std::sync::Arc::new(CompilerOptions {
                 no_lib: Tristate::True,
                 strict: Tristate::True,
                 ..Default::default()
@@ -132,7 +132,7 @@ child_test! {
         let u = format!("file://{FILE_NAME}");
         open(&session, &u, "export const x = 1;");
         let paths_keys = |keys: &[&str]| -> Vec<String> {
-            let options = Rc::new(CompilerOptions {
+            let options = std::sync::Arc::new(CompilerOptions {
                 no_lib: Tristate::True,
                 paths: Some(
                     keys.iter()

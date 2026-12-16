@@ -179,19 +179,24 @@ fn parse_field(field: Mut<'_, Json>, value: &V) {
     }
 }
 
-/// Go `mergeCompilerOptions`: sets the fields for which `is_null` is true to
-/// their zero value, and copies each other field of `source` that is not zero.
+/// Go `mergeCompilerOptions`: copies each field of `source` that is not zero,
+/// and sets the fields that are `null` in `raw` to their zero value.
 pub fn merge_option_fields(
     target: &mut CompilerOptions,
     source: &CompilerOptions,
-    is_null: &dyn Fn(&str) -> bool,
+    raw: Option<&IndexMap<String, V>>,
 ) {
     shape::copy_fields(target, source, |field, value| {
-        field.flags & SKIP == 0 && !is_null(field.name()) && !is_zero(&value.view())
+        field.flags & SKIP == 0 && !is_zero(&value.view())
     });
     let mut fields = fields_mut(target);
-    for (i, field) in fields.fields().iter().enumerate() {
-        if field.flags & SKIP == 0 && is_null(field.name()) {
+    for (name, value) in raw.into_iter().flatten() {
+        if value.is_nil()
+            && let Some(i) = fields
+                .fields()
+                .iter()
+                .position(|field| field.name() == name && field.flags & SKIP == 0)
+        {
             fields.field(i).reset();
         }
     }

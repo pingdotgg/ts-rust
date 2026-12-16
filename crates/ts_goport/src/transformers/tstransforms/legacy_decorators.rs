@@ -1148,6 +1148,9 @@ fn is_decorated_class_element(member: Node, is_static_element: bool, parent: Nod
         && node_or_child_is_decorated(true, member, parent, Node::NIL)
 }
 
+// Go: transformers/tstransforms/legacydecorators.go:849 getDecoratedClassElements
+/// Gets either the static or instance members of a class that are decorated, or have
+/// parameters that are decorated.
 fn get_decorated_class_elements(f: &NodeFactory, node: Node, is_static: bool) -> Nodes {
     Nodes::filter(f, &node.members(), &mut |member| {
         is_decorated_class_element(member, is_static, node)

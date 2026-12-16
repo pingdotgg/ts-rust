@@ -325,7 +325,7 @@ mod tests {
     /// references and no outDir. It writes nothing.
     fn solution() -> Area {
         let config = new_parsed_command_line(
-            Rc::new(CompilerOptions::default()),
+            Arc::new(CompilerOptions::default()),
             Vec::new(),
             Some(Vec::new()),
             ComparePathsOptions::default(),
