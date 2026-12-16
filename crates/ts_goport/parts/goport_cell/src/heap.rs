@@ -53,11 +53,12 @@
 //! - A place is in the object: `raw`, `Scalar::load` and `store`,
 //!   `lazy::load` and `store`, `Ids::give`. Of `Slots::get` and
 //!   `NameMap::entry_at` debug builds check it.
-//! - A map gets the `Bump` that made it: `NameMap::set`, `add` and `fill`,
-//!   `IndexTable::set`. Its blocks end with the `Bump` that gives them.
-//! - `NameMap::column` is read before the map gets a new name: another map can
-//!   have the memory after that.
-//! - A `NameMap` or a `Grow` that other threads read does not grow.
+//! - A map gets the `Bump` that made it: `NameMap::set`, `add`, `fill` and
+//!   `clear`, `IndexTable::set`. Its blocks end with the `Bump` that gives
+//!   them.
+//! - `NameMap::column` is read before the map gets a new name or a `clear`:
+//!   another map can have the memory after that.
+//! - A `NameMap` or a `Grow` that other threads read does not change.
 //! - The objects of `Ids::free` are gone: else two objects have one id.
 //!
 //! Handle 0 is Go `nil`. It reads as zeros: all flags 0, all handles nil.
@@ -83,10 +84,16 @@ const UNIT_SHIFT: u32 = 3;
 #[cfg(not(target_pointer_width = "64"))]
 const UNIT_SHIFT: u32 = 0;
 /// The smallest chunk that a `Bump` takes from the region.
-const PAGE: usize = 4096;
+// A small file takes two chunks: one for its nodes and one for its symbols.
+// With 4 KiB on wasm, 24,000 files of one line take twice the memory.
+const PAGE: usize = if cfg!(target_pointer_width = "64") {
+    4096
+} else {
+    1024
+};
 pub(crate) const PAGE_UNITS: u32 = units(PAGE);
-/// The largest chunk that a `Bump` takes when it does not need more.
-const MAX_CHUNK_PAGES: u32 = 32;
+/// The largest chunk that a `Bump` takes when it does not need more: 128 KiB.
+const MAX_CHUNK_PAGES: u32 = (128 << 10) / PAGE as u32;
 /// The pages that a thread takes from the region in one step: 2 MiB, the
 /// part of the memory that one page table (or one huge page) maps.
 // PERF: threads that touch new pages of one page table wait for its lock.
@@ -432,7 +439,7 @@ fn owner_slot(page: u32) -> (u32, usize) {
 }
 /// 32-bit targets: tables of 1024 pages, made on first use.
 #[cfg(not(target_pointer_width = "64"))]
-static OWNERS: [AtomicU32; 1024] = [const { AtomicU32::new(NIL) }; 1024];
+static OWNERS: [AtomicU32; (4 << 20) / PAGE] = [const { AtomicU32::new(NIL) }; (4 << 20) / PAGE];
 
 #[cfg(not(target_pointer_width = "64"))]
 #[inline(always)]
@@ -475,7 +482,7 @@ fn set_owner(first_page: u32, pages: u32, owner: u32) {
     for page in first_page..first_page + pages {
         #[cfg(not(target_pointer_width = "64"))]
         if OWNERS[(page >> 10) as usize].load(Ordering::Relaxed) == NIL {
-            OWNERS[(page >> 10) as usize].store(take_pages(1), Ordering::Relaxed);
+            OWNERS[(page >> 10) as usize].store(take_pages(4096 / PAGE as u32), Ordering::Relaxed);
         }
         let (at, offset) = owner_slot(page);
         // The table is older than the store, but only the thread that has the
@@ -1212,6 +1219,22 @@ impl Bump {
         h
     }
 
+    /// Clears the object `h` of `bytes` bytes (`FREED` in a debug build):
+    /// nothing uses it. The caller can give its memory to `reuse`.
+    pub fn free_bytes(&self, h: u32, bytes: usize) {
+        wipe(h, h + all_units(bytes) as u32);
+    }
+
+    /// The memory that `free_bytes` cleared for an object of `bytes` bytes, as
+    /// a new object: all zero.
+    #[must_use]
+    pub fn reuse(&self, h: u32, bytes: usize) -> u32 {
+        if cfg!(debug_assertions) {
+            write_all(h, h + all_units(bytes) as u32, 0);
+        }
+        h
+    }
+
     #[cold]
     #[inline(never)]
     fn grow(&self, units: usize) -> u32 {
@@ -1605,6 +1628,21 @@ mod tests {
         assert_eq!(heap.bytes(), bytes);
         for (i, &h) in kept.iter().enumerate() {
             assert_eq!(raw::load64(h, 0), i as u64 + 1);
+        }
+    }
+
+    #[test]
+    fn a_freed_object_is_zero_when_it_is_used_again() {
+        let heap = Bump::new();
+        let all = fill(&heap, 3);
+        heap.free_bytes(all[1], 16);
+        let freed = if cfg!(debug_assertions) { FREED } else { 0 };
+        assert_eq!(raw::load64(all[1], 8), freed);
+        let again = heap.reuse(all[1], 16);
+        assert_eq!((raw::load64(again, 0), raw::load64(again, 8)), (0, 0));
+        // The objects beside it stay.
+        for i in [0, 2] {
+            assert_eq!(raw::load64(all[i], 0), i as u64 + 1);
         }
     }
 

@@ -429,6 +429,11 @@ impl SymbolTable {
         self.0.column()
     }
 
+    /// Go `clear(table)`: the end of a temporary table (`NameMap::clear`).
+    pub fn clear(self, heap: &Bump) {
+        self.0.clear(heap);
+    }
+
     /// The number of entries, with deleted ones. PERF: `len` counts them.
     #[inline(always)]
     #[must_use]

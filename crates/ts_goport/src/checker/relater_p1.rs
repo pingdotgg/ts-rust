@@ -2472,7 +2472,7 @@ impl Checker {
                     f(m.target());
                 }
             }
-            MapperData::Array => {
+            MapperData::Array | MapperData::Defaults => {
                 for t in m.targets() {
                     if t.is_some() {
                         f(t);
@@ -2694,7 +2694,7 @@ impl Checker {
                 seen = t;
             }
         }
-        crate::core::go_panic("stack overflow".to_string())
+        crate::core::go_stack_overflow()
     }
 
     // Go: checker/relater.go:840 getRecursionIdentityFromTarget

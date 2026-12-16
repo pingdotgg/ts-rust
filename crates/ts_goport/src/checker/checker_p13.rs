@@ -142,6 +142,12 @@ impl Checker {
             widened_type = self.get_widened_type(left_type);
         }
         let apparent_type = self.get_apparent_type(widened_type);
+        // Go stops in `isConstEnumObjectType` below when this is a global type that is not made yet
+        // (`TypeId::go_read`). PERF: the first test is for the slow path only.
+        if apparent_type != widened_type && apparent_type.is_nil() && !is_private_identifier(right)
+        {
+            crate::core::go_nil_dereference_at(0x4);
+        }
         let is_any_like =
             self.is_type_any(apparent_type) || apparent_type == self.silent_never_type;
         let mut prop = SymbolId::NIL;
@@ -564,11 +570,10 @@ impl Checker {
     /// the parameter `containingClassSymbol` too. Go puts the id of the
     /// symbol in the key (`ast.GetSymbolId`), so it gives the symbol its id
     /// here.
-    // PORT: the key holds the key of the class node, or the handle of any
-    // other symbol (`get_symbol_name_for_private_identifier_of_symbol`);
-    // the id is only given, as Go gives it. A class with private members
-    // has its id from the bind already (`program::bind_all`, PORTING.md,
-    // Threads).
+    // PORT: the key holds the key of the class node, and the id of any other
+    // symbol (`get_symbol_name_for_private_identifier_of_symbol`). A class
+    // with private members has its id from the bind already
+    // (`program::bind_all`, PORTING.md, Threads).
     pub fn private_identifier_symbol_name(
         &self,
         containing_class_symbol: SymbolId,

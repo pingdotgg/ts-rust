@@ -37,9 +37,10 @@ macro_rules! unported {
 }
 
 /// `panic!` in the crates of the port: Go `panic(text)`, for a state that Go
-/// does not expect either. The payload is that of `std::panic!`. When it ends
-/// `tsgo`, the run ends as Go's: `panic: <text>` and `EXIT_GO_PANIC`. A check
-/// that Go does not have is `std::panic!` or `assert!`: `EXIT_UNPORTED`.
+/// does not expect either. In `tsgo` it is a `go_panic` (`TEXT_IS_GO_PANIC`),
+/// so the run ends as Go's: `panic: <text>` and `EXIT_GO_PANIC`. Elsewhere the
+/// payload is that of `std::panic!`. A check that Go does not have is
+/// `std::panic!` or `assert!`: `EXIT_UNPORTED`.
 // SIZE: the wasm module has no text of a panic.
 #[macro_export]
 macro_rules! panic {
@@ -51,42 +52,23 @@ macro_rules! panic {
     }};
 }
 
-thread_local! {
-    /// The place of the last `panic!` of the port on this thread.
-    static GO_TEXT_SITE: std::cell::Cell<Option<&'static std::panic::Location<'static>>> =
-        const { std::cell::Cell::new(None) };
-}
-
-/// `print_go_text` printed the last panic.
-static ENDS_AS_GO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Set by `tsgo` (`install_panic_hook`): a `panic!` of the port is a
+/// `go_panic`. The tests read its text (`#[should_panic(expected)]`).
+pub static TEXT_IS_GO_PANIC: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 /// The `panic!` of the port.
 #[cold]
 #[inline(never)]
 #[track_caller]
 pub fn go_text_panic(text: std::fmt::Arguments<'_>) -> ! {
-    GO_TEXT_SITE.set(Some(std::panic::Location::caller()));
+    if TEXT_IS_GO_PANIC.load(std::sync::atomic::Ordering::Relaxed) {
+        go_panic(text.to_string());
+    }
     match text.as_str() {
         Some(text) => std::panic::panic_any(text),
         None => std::panic::panic_any(text.to_string()),
     }
-}
-
-/// For the panic hook of `tsgo`: prints the panic at `site` as
-/// `print_go_panic` does, when it is a `panic!` of the port.
-// PORT: without ` [recovered, repanicked]`, as the panic only starts here.
-pub fn print_go_text(site: &std::panic::Location<'_>, text: &str) -> bool {
-    let location = GO_TEXT_SITE.get().filter(|at| *at == site);
-    ENDS_AS_GO.store(location.is_some(), std::sync::atomic::Ordering::Relaxed);
-    location.is_some_and(|location| {
-        print_go_panic(&GoPanic {
-            message: text.to_string(),
-            repanicked: false,
-            recovered_before: Vec::new(),
-            fault_address: None,
-            location,
-        })
-    })
 }
 
 /// The panic payload of `go_panic`.
@@ -535,6 +517,24 @@ pub fn go_nil_dereference_at(address: u64) -> ! {
 /// The Go `runtime.Error` text of a nil pointer dereference.
 const NIL_DEREFERENCE: &str = "runtime error: invalid memory address or nil pointer dereference";
 
+/// Ends a walk that calls itself without an end in Go: the stack overflows.
+#[cold]
+#[inline(never)]
+#[track_caller]
+pub fn go_stack_overflow() -> ! {
+    go_panic(STACK_OVERFLOW.to_string())
+}
+
+const STACK_OVERFLOW: &str = "stack overflow";
+
+/// True for a panic that ends the process of Go before its other goroutines
+/// end. It is false after `go_stack_overflow`: Go needs seconds to fill a
+/// stack.
+pub fn ends_other_goroutines(payload: &(dyn std::any::Any + Send)) -> bool {
+    let panic = payload.downcast_ref::<GoPanic>();
+    panic.is_some_and(|panic| panic.message != STACK_OVERFLOW)
+}
+
 /// The Go runtime exit code after a panic that nothing recovers.
 pub const EXIT_GO_PANIC: i32 = 2;
 
@@ -590,11 +590,10 @@ fn go_site_line(location: &std::panic::Location<'_>) -> String {
 /// ` [recovered, repanicked]` for a value raised again after a recover.
 /// With a `fault_address`, the signal line of Go `dopanic_m` follows
 /// (`go_signal_line`). The port site takes the place of the goroutine
-/// trace. For any other payload: true when the panic hook printed it so
-/// (`print_go_text`).
+/// trace. False for any other payload.
 pub fn print_go_panic(payload: &(dyn std::any::Any + Send)) -> bool {
     let Some(panic) = payload.downcast_ref::<GoPanic>() else {
-        return ENDS_AS_GO.load(std::sync::atomic::Ordering::Relaxed);
+        return false;
     };
     let signal = panic.fault_address.map(go_signal_line).unwrap_or_default();
     let text = format!(

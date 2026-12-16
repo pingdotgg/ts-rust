@@ -272,7 +272,6 @@ impl ExpandingFlags {
 impl InferencePriority {
     /// Not in Go. A bit beside the priority: in another order of the files
     /// this is `CIRCULARITY` (`ExpandingFlags::is_unsure`).
-    // `InferenceVisitedMap` has 16 bits for a priority.
     pub const UNSURE: InferencePriority = InferencePriority(1 << 12);
 
     /// Not in Go. As `UNSURE`, but the order of this job says that it is no
@@ -350,11 +349,16 @@ impl Run {
 }
 
 /// The most work of a run with other answers (`Checker::guess`): so many times
-/// the work of the first run, or so much. All files need the variances of an
-/// alias, so they are worth more.
+/// the work of the first run, but only so much more, or so much in all. All
+/// files need the variances of an alias, so they are worth more.
+///
+/// PERF: 1,000 units take 4 ms. In 455 configs of real projects all but 18 of 20,346
+/// answers came with less. With 20,000 for a variance the runs without an answer
+/// took up to half a second (jest).
 const MOST_TIMES: u32 = 4;
 const WORK_OF_ONE: u32 = 2_000;
-const WORK_OF_VARIANCE: u32 = 20_000;
+const MORE_FOR_ONE: u32 = 25_000;
+const WORK_OF_VARIANCE: u32 = 5_500;
 /// The same for an inference.
 pub const WORK_OF_INFERENCE: u32 = 500;
 
@@ -728,6 +732,12 @@ impl Checker {
         (self.job_order.guess.replace(outer) != Some(0)).then_some(result)
     }
 
+    /// `guess` runs.
+    #[inline]
+    pub(super) fn is_guess(&self) -> bool {
+        self.job_order.guess.get().is_some()
+    }
+
     /// PERF: this file has a sign, so it needs no more answers.
     fn is_checked_again(&self) -> bool {
         self.first_file_decides.get() || self.limit_decides.get()
@@ -750,7 +760,7 @@ impl Checker {
     /// Something in a guess needs a sign: then the guess has no answer, and the
     /// file needs no sign.
     pub(super) fn fails_guess(&self) -> bool {
-        let is_guess = self.job_order.guess.get().is_some();
+        let is_guess = self.is_guess();
         if is_guess {
             self.job_order.guess.set(Some(0));
             self.never_final();
@@ -815,11 +825,12 @@ impl Checker {
         let shows = r.borrow().error_node.is_some() || !self.variance_stack.is_empty();
         let fails = answer == Ternary::FALSE;
         let is_useful = self.is_guess_useful(source, target, is_own);
-        let least = match self.variance_stack.is_empty() {
-            true => WORK_OF_ONE,
-            false => WORK_OF_VARIANCE,
+        let (least, more) = match self.variance_stack.is_empty() {
+            true => (WORK_OF_ONE, MORE_FOR_ONE),
+            false => (WORK_OF_VARIANCE, WORK_OF_VARIANCE),
         };
-        let most = work.saturating_mul(MOST_TIMES).max(least);
+        let most = work.saturating_mul(MOST_TIMES);
+        let most = most.min(work.saturating_add(more)).max(least);
         let mut run = |relates_more| {
             if !is_useful {
                 return None;

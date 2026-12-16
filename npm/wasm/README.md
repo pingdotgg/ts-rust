@@ -73,12 +73,12 @@ To try the example, run `python3 -m http.server -d npm/wasm` and open
 - The script also builds the standard library, with the changes in `scripts/wasm/std.patch`. They
   make the module 3% smaller (2% with gzip and with brotli).
 - The memory of a run grows to at most 4 GB, and it does not shrink before the run ends. A check
-  takes 126 MB for the server package of tRPC, 326 MB for Excalidraw and 2.4 GB for VS Code. With
-  emit of JavaScript, declarations and source maps, it is 126 MB, 350 MB and 2.6 GB.
+  takes about 125 MB for the server package of tRPC, 325 MB for Excalidraw and 2.4 GB for VS Code.
+  With emit of JavaScript, declarations and source maps, it is 120 MB, 350 MB and 2.6 GB.
 - The libs (0.09 MB) and the diagnostic message texts (0.03 MB) are in the module as packs of
-  words (`crates/ts_goport/src/packed/text.rs`). The libs have blanks in place of the comments that
-  fill whole lines, so each position stays the same. A code frame of `--pretty` that covers such
-  lines of a lib shows the blanks.
+  words (`crates/ts_goport/parts/goport_packed/src/text.rs`). The libs have blanks in place of the
+  comments that fill whole lines, so each position stays the same. A code frame of `--pretty` that
+  covers such lines of a lib shows the blanks.
 - The host (`core.js`) gives the file system through two imports (`ts_host.fs`, `fs_take`), and a
   small WASI shim gives clocks, random bytes, stdout and stderr. There is no WASI file system and
   no `node:wasi`.
@@ -98,7 +98,7 @@ To try the example, run `python3 -m http.server -d npm/wasm` and open
   `stackSizeMb: 1`, the stack ends at about (the lowest result of Node 22, 24 and 26):
   - 600 calls of a method chain, as in `a.f().f().f()`
   - 600 functions inside each other
-  - 750 levels of arrays with emit on
+  - 700 levels of arrays with emit on
   - 760 levels of parentheses, as in `((a + b) + c) + d`
   - 950 levels of blocks or `else if`, with emit on
   - 1,150 terms of any chain with emit on

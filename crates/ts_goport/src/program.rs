@@ -34,6 +34,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::{
     collections::VecDeque,
     sync::{Condvar, MutexGuard},
+    time::Duration,
 };
 
 mod fast_check;
@@ -2717,6 +2718,10 @@ thread_local! {
     /// Set on a worker thread when `CheckerPool::stop` freed its checker and
     /// synthetic nodes.
     static WORKER_RELEASED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Set on a worker thread after a job with a panic that ends the process
+    /// of Go (`ends_other_goroutines`).
+    #[cfg(not(target_family = "wasm"))]
+    static WORKER_GO_PANIC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// The thread-local state that a checker worker starts from: the current
@@ -3221,8 +3226,10 @@ pub fn release_checker(index: usize) {
 /// program has an emit pool, one more value drops when the emits that
 /// started before have ended (`EmitPoolSender::token`). So when every value
 /// has dropped, the check and emit jobs sent before are done; a value also
-/// drops when its job can no longer run (the thread ended). Returns how many
-/// values it made: 0 when the program has no checker pool on this thread.
+/// drops when its job can no longer run (the thread ended). All values drop
+/// after a panic that ends the process of Go: another checker can run on until
+/// its stack is full (see `wait_jobs`). Returns how many values it made: 0 when
+/// the program has no checker pool on this thread.
 /// `tsc -b` learns this way that the check and emit that a task started are
 /// done (build/orchestrator.rs `build_all_tasks`).
 #[cfg(not(target_family = "wasm"))]
@@ -3233,23 +3240,55 @@ pub fn send_checker_barrier<T: Send + 'static>(signal: impl Fn() -> T) -> usize 
         let Some(pool) = pools.get_mut(&id) else {
             return 0;
         };
+        let count = pool.workers.len() + usize::from(pool.emit.is_some());
+        let values = Arc::new(Mutex::new((0..count).map(|_| signal()).collect()));
+        let value = || BarrierValue(Arc::clone(&values));
         for worker in &pool.workers {
-            let value = signal();
+            let value = value();
             worker
-                .send(Box::new(move || drop(value)))
+                .send(Box::new(move || {
+                    if WORKER_GO_PANIC.with(std::cell::Cell::get) {
+                        value.drop_all();
+                    }
+                }))
                 .expect("checker thread stopped");
         }
-        let Some(emit) = &mut pool.emit else {
-            return pool.workers.len();
-        };
-        let token = std::mem::take(&mut emit.sender.token);
-        token
-            .0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(Box::new(signal()));
-        pool.workers.len() + 1
+        if let Some(emit) = &mut pool.emit {
+            let token = std::mem::take(&mut emit.sender.token);
+            token
+                .0
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(Box::new(value()));
+        }
+        count
     })
+}
+
+/// A holder of one of the values of a barrier (`send_checker_barrier`), which
+/// drops with it.
+#[cfg(not(target_family = "wasm"))]
+struct BarrierValue<T>(Arc<Mutex<Vec<T>>>);
+
+#[cfg(not(target_family = "wasm"))]
+impl<T> BarrierValue<T> {
+    fn values(&self) -> std::sync::MutexGuard<'_, Vec<T>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Drops the values of the other holders too.
+    fn drop_all(&self) {
+        let values = std::mem::take(&mut *self.values());
+        drop(values);
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl<T> Drop for BarrierValue<T> {
+    fn drop(&mut self) {
+        let value = self.values().pop();
+        drop(value);
+    }
 }
 
 /// wasm: every job already ran when it was sent (`send_thread_job`), so
@@ -3303,7 +3342,12 @@ fn send_to_pool<R: Send + 'static>(
 ) -> JobReceiver<R> {
     let (sender, receiver) = goport_cell::channel::channel();
     let job: Job = Box::new(move || {
-        let _ = sender.send(std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)));
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+        if let Err(payload) = &result {
+            let ends_all = crate::core::ends_other_goroutines(&**payload);
+            WORKER_GO_PANIC.with(|slot| slot.set(slot.get() || ends_all));
+        }
+        let _ = sender.send(result);
     });
     pool.workers[index]
         .send(job)
@@ -3367,15 +3411,66 @@ fn wait_job<R: 'static>(receiver: JobReceiver<R>) -> R {
     job_result(receiver).unwrap_or_else(|payload| resume_work_group_panic(payload))
 }
 
-/// Waits for every job, then returns the results in order. The first
-/// panic, in job order, continues on this thread after all jobs end. The
-/// jobs are the tasks of one Go work group.
+/// Waits for every job, then returns the results in order. The jobs are the
+/// tasks of one Go work group. In Go a panic in one ends the process at once,
+/// so it continues on this thread before the other jobs end: one of them can
+/// run out of stack, or for hours. Another panic (`ends_other_goroutines`)
+/// waits for all jobs, and then the first in job order continues.
+#[cfg(not(target_family = "wasm"))]
 fn wait_jobs<R: 'static>(receivers: Vec<JobReceiver<R>>) -> Vec<R> {
-    let results: Vec<JobResult<R>> = receivers.into_iter().map(job_result).collect();
+    use goport_cell::channel::RecvTimeoutError;
+    let mut results: Vec<Option<R>> = receivers.iter().map(|_| None).collect();
+    wait_in_turns(
+        receivers.len(),
+        &mut |job, time| match receivers[job].recv_timeout(time) {
+            Ok(result) => Some(result.map(|result| results[job] = Some(result))),
+            Err(RecvTimeoutError::Timeout) => None,
+            Err(RecvTimeoutError::Disconnected) => std::panic!("checker thread stopped"),
+        },
+    );
     results
         .into_iter()
-        .map(|result| result.unwrap_or_else(|payload| resume_work_group_panic(payload)))
+        .map(|result| result.expect("each job ended"))
         .collect()
+}
+
+/// How a job ended, or None when it still runs.
+#[cfg(not(target_family = "wasm"))]
+type JobEnd = Option<std::thread::Result<()>>;
+
+/// The part of `wait_jobs` for all types of results. `receive` waits for the end
+/// of one job, but not longer than a time.
+#[cfg(not(target_family = "wasm"))]
+fn wait_in_turns(jobs: usize, receive: &mut dyn FnMut(usize, Duration) -> JobEnd) {
+    let mut receive = |job, time| match receive(job, time) {
+        Some(Err(payload)) if crate::core::ends_other_goroutines(&*payload) => {
+            resume_work_group_panic(payload)
+        }
+        end => end,
+    };
+    let mut ends: Vec<JobEnd> = (0..jobs).map(|_| None).collect();
+    for job in 0..jobs {
+        while ends[job].is_none() {
+            ends[job] = receive(job, Duration::from_millis(50));
+            if ends[job].is_none() {
+                // This job takes long. Has a later one a panic?
+                for later in job + 1..jobs {
+                    if ends[later].is_none() {
+                        ends[later] = receive(later, Duration::ZERO);
+                    }
+                }
+            }
+        }
+    }
+    if let Some(payload) = ends.into_iter().flatten().find_map(Result::err) {
+        resume_work_group_panic(payload)
+    }
+}
+
+/// wasm: every job ended when it was sent.
+#[cfg(target_family = "wasm")]
+fn wait_jobs<R>(receivers: Vec<JobReceiver<R>>) -> Vec<R> {
+    receivers.into_iter().map(|receiver| receiver.0).collect()
 }
 
 /// Continues the panic of a task of Go `core.NewWorkGroup(p.SingleThreaded())`
@@ -4110,14 +4205,11 @@ pub fn get_declaration_diagnostics(source_file: Node) -> Vec<Diagnostic> {
     };
     // PERF: in fast mode the check has found most of them (`fast_check`). A job
     // for each file took 9 ms for the 3,300 files of TypeORM.
-    let known: Vec<_> = files
-        .iter()
-        .map(|&file| known_declaration_diagnostics(file))
-        .collect();
-    let files = files.into_iter().zip(&known);
-    let files: Vec<_> = files
-        .filter_map(|(file, known)| known.is_none().then_some(file))
-        .collect();
+    let known = |&file: &Node| known_declaration_diagnostics(file);
+    let mut results: Vec<Option<Vec<Diagnostic>>> = files.iter().map(known).collect();
+    let unknown = files.iter().zip(&results);
+    let unknown = unknown.filter_map(|(&file, known)| known.is_none().then_some(file));
+    find_declaration_diagnostics(unknown);
     // Go `collectDiagnosticsFromFiles` (program.go:702 at N') queues one job
     // per file. With --singleThreaded its `core.singleThreadedWorkGroup` runs
     // them last-queued-first (core/workgroup.go:67, pop :78), so the files
@@ -4125,50 +4217,46 @@ pub fn get_declaration_diagnostics(source_file: Node) -> Vec<Diagnostic> {
     // order decides which file's declaration emit first resolves a shared
     // type, and so the checker's Symbols count. The results stay in file
     // order.
-    find_declaration_diagnostics(files.iter().copied());
-    let last_queued_first = single_threaded();
-    let mut queued = files;
-    if last_queued_first {
+    let mut queued: Vec<usize> = (0..files.len()).collect();
+    last_to_front(&mut queued);
+    if single_threaded() {
         queued.reverse();
     }
-    let mut results: Vec<Vec<Diagnostic>> = if worker_index().is_some() {
-        queued
-            .into_iter()
-            .map(get_declaration_diagnostics_for_file)
-            .collect()
+    queued.retain(|&index| results[index].is_none());
+    let jobs = queued.iter().map(|&index| files[index]);
+    let found = if worker_index().is_some() {
+        jobs.map(get_declaration_diagnostics_for_file).collect()
     } else {
-        let receivers = queued
-            .into_iter()
-            .map(|file| {
-                send_thread_job(checker_index_for_file(file), move || {
-                    get_declaration_diagnostics_for_file(file)
-                })
+        let send = |file| {
+            send_thread_job(checker_index_for_file(file), move || {
+                get_declaration_diagnostics_for_file(file)
             })
-            .collect();
-        wait_jobs(receivers)
+        };
+        wait_jobs(jobs.map(send).collect())
     };
-    if last_queued_first {
-        results.reverse();
+    for (index, found) in queued.into_iter().zip(found) {
+        results[index] = Some(found);
     }
-    let mut results = results.into_iter();
-    let all = known
-        .into_iter()
-        .filter_map(|known| known.or_else(|| results.next()));
-    sort_and_deduplicate_diagnostics(all.flatten().collect())
+    sort_and_deduplicate_diagnostics(results.into_iter().flatten().flatten().collect())
 }
 
-/// `get_declaration_diagnostics` for one file without the wait: the job runs
-/// on the file's checker thread while the caller sends more (see
-/// `CheckerJob`). `CheckerJob::wait` gives the diagnostics before
-/// `sort_and_deduplicate_diagnostics`.
-pub fn send_declaration_diagnostics_job(source_file: Node) -> CheckerJob<Vec<Diagnostic>> {
-    if worker_index().is_some() {
-        return CheckerJob::Inline(get_declaration_diagnostics_for_file(source_file));
+/// Puts jobs, one for each file, in the order in which goroutines mostly run
+/// them. A work group of Go (`core.NewWorkGroup`) starts one for each job, and
+/// each takes the checker of its file for itself. The one that Go starts last
+/// runs first, because its thread goes on with it when the group waits, and
+/// then the others in order. The order decides which file first resolves a
+/// shared type or alias, and so the count of symbols. With `--singleThreaded`
+/// there are no goroutines: nothing changes here.
+pub(crate) fn last_to_front<T>(jobs: &mut [T]) {
+    if !single_threaded() {
+        jobs.rotate_right(jobs.len().min(1));
     }
-    CheckerJob::Sent(send_thread_job(
-        checker_index_for_file(source_file),
-        move || get_declaration_diagnostics_for_file(source_file),
-    ))
+}
+
+/// `get_declaration_diagnostics` of each file alone, in the order of `files`,
+/// before `sort_and_deduplicate_diagnostics`.
+pub fn get_declaration_diagnostics_per_file(files: &[Node]) -> Vec<Vec<Diagnostic>> {
+    run_on_checker_threads_for_files(files, get_declaration_diagnostics_for_file)
 }
 
 /// PORT: not in Go. In a program with a store, each of `files` gets a job that
@@ -4599,7 +4687,7 @@ fn apply_content_mapper_diagnostic_directives(
     }
     let mut used = vec![false; directives.len()];
     let mut mark_used = |diag: &Diagnostic| -> bool {
-        if diag.file != source_file || !diag.source().is_empty() {
+        if diag.file != source_file || !diag.source().is_empty() || is_hidden_error(diag) {
             return false;
         }
         for (i, directive) in directives.iter().enumerate() {
@@ -4627,6 +4715,14 @@ fn apply_content_mapper_diagnostic_directives(
     filtered
 }
 
+/// The shared store reports the circles also without `noImplicitAny`
+/// (`Checker::reports_circles`). Such an error does not use a directive.
+fn is_hidden_error(diagnostic: &Diagnostic) -> bool {
+    let options = &prog().options;
+    crate::checker::file_job::IMPLICIT_ANY_CODES.contains(&diagnostic.code)
+        && !options.get_strict_option_value(options.no_implicit_any)
+}
+
 // Go: compiler/program.go:1616 getDiagnosticsWithPrecedingDirectives
 // PORT: Go returns a map by line; its iteration order is random and the
 // caller sorts the result later. A `SortedMap` gives a fixed order.
@@ -4652,7 +4748,7 @@ fn get_diagnostics_with_preceding_directives(
     let mut filtered = Vec::with_capacity(diags.len());
     for diagnostic in diags {
         let mut ignore_diagnostic = false;
-        if diagnostic.file != source_file {
+        if diagnostic.file != source_file || is_hidden_error(&diagnostic) {
             filtered.push(diagnostic);
             continue;
         }
@@ -5198,51 +5294,30 @@ pub fn send_on_checker_threads_for_files<R: Send + 'static>(
     f: impl Fn(Node) -> R + Send + Sync + 'static,
 ) -> PendingCheckerJobs<R> {
     if worker_index().is_some() {
-        return PendingCheckerJobs(
-            files
-                .iter()
-                .map(|&file| CheckerJob::Inline(f(file)))
-                .collect(),
-        );
+        return PendingCheckerJobs::Inline(files.iter().map(|&file| f(file)).collect());
     }
     let f = Arc::new(f);
-    PendingCheckerJobs(
-        files
-            .iter()
-            .map(|&file| {
-                let f = Arc::clone(&f);
-                CheckerJob::Sent(send_thread_job(checker_index_for_file(file), move || {
-                    f(file)
-                }))
-            })
-            .collect(),
-    )
+    let send = |&file: &Node| {
+        let f = Arc::clone(&f);
+        send_thread_job(checker_index_for_file(file), move || f(file))
+    };
+    PendingCheckerJobs::Sent(files.iter().map(send).collect())
 }
 
-/// The jobs of `send_on_checker_threads_for_files`, one per file.
-pub struct PendingCheckerJobs<R>(Vec<CheckerJob<R>>);
+/// The jobs of `send_on_checker_threads_for_files`, one per file, or their
+/// results when they ran on the thread of the caller.
+pub enum PendingCheckerJobs<R> {
+    Sent(Vec<JobReceiver<R>>),
+    Inline(Vec<R>),
+}
 
 impl<R: 'static> PendingCheckerJobs<R> {
-    /// Waits for every job, then returns the results in file order. The
-    /// first panic, in file order, continues on this thread after all jobs
-    /// end (as `wait_jobs`).
+    /// Waits for the jobs and returns the results in file order (`wait_jobs`).
     pub fn wait(self) -> Vec<R> {
-        self.wait_all()
-            .into_iter()
-            .map(|result| result.unwrap_or_else(|payload| std::panic::resume_unwind(payload)))
-            .collect()
-    }
-
-    /// `wait` that returns each job's result or the payload of its panic,
-    /// in file order, and continues no panic.
-    pub fn wait_all(self) -> Vec<std::thread::Result<R>> {
-        self.0
-            .into_iter()
-            .map(|job| match job {
-                CheckerJob::Sent(receiver) => job_result(receiver),
-                CheckerJob::Inline(value) => Ok(value),
-            })
-            .collect()
+        match self {
+            PendingCheckerJobs::Sent(receivers) => wait_jobs(receivers),
+            PendingCheckerJobs::Inline(results) => results,
+        }
     }
 }
 

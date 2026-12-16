@@ -433,7 +433,7 @@ impl Checker {
                     let mut index_info = IndexInfoId::NIL;
                     if name_literal_type.is_some() || !is_late_bound_name(name.text()) {
                         if name_literal_type.is_nil() {
-                            name_literal_type = self.get_string_literal_type(name);
+                            name_literal_type = self.get_literal_type_of_name(name);
                         }
                         index_info = self.get_applicable_index_info(t, name_literal_type);
                     }
@@ -789,6 +789,19 @@ impl Checker {
             return t;
         }
         self.get_apparent_type_worker(t)
+    }
+
+    /// `get_apparent_type` where Go reads the answer at `offset` next (`TypeId::go_read`): only the
+    /// slow path gives a global type, which can be nil.
+    #[inline]
+    #[track_caller]
+    pub fn get_apparent_type_read(&mut self, t: TypeId, offset: u64) -> TypeId {
+        if t.flags().intersects(TypeFlags::OBJECT)
+            && !t.object_flags().intersects(ObjectFlags::MAPPED)
+        {
+            return t;
+        }
+        self.get_apparent_type_worker(t).go_read(offset)
     }
 
     #[inline(never)]
@@ -1515,14 +1528,20 @@ impl Checker {
         }
         let num_type_arguments = type_arguments.len();
         if is_java_script_implicit_any || num_type_arguments < num_type_parameters {
-            let mut result = vec![TypeId::NIL; num_type_parameters];
+            // Invalid forward references in default types map to the error type.
+            let mut result = vec![self.error_type; num_type_parameters];
             // PORT: Go `copy` copies min(len(dst), len(src)) elements.
             let copied = num_type_arguments.min(num_type_parameters);
             result[..copied].copy_from_slice(&type_arguments[..copied]);
-            // Map invalid forward references in default types to the error type
-            for i in num_type_arguments..num_type_parameters {
-                result[i] = self.error_type;
-            }
+            // PORT: Go makes a mapper for each default. All of them share two
+            // lists and see each new argument, so one is enough. In a store
+            // another thread can read it already, so there each default has its
+            // own mapper, with a copy of the arguments so far.
+            let mut shared = (!self.has_frames()).then(|| {
+                let targets: Grow<TypeId> = Grow::new(&self.heap, &result[..copied]);
+                let mapper = self.new_defaults_type_mapper(type_parameters, targets);
+                (mapper, targets)
+            });
             let base_default_type =
                 self.get_default_type_argument_type(is_java_script_implicit_any);
             for i in num_type_arguments..num_type_parameters {
@@ -1536,14 +1555,18 @@ impl Checker {
                     default_type = self.any_type;
                 }
 
-                if default_type.is_some() {
-                    // PORT: Go's mapper shares the `result` backing array, so a
-                    // mapper kept by a lazily resolved instantiation sees later
-                    // writes. `new_type_mapper` copies the targets here.
-                    let m = self.new_type_mapper(type_parameters, &result);
-                    result[i] = self.instantiate_type(default_type, m);
+                result[i] = if default_type.is_some() {
+                    let mapper = match shared {
+                        Some((mapper, _)) => mapper,
+                        None => self.new_type_mapper(type_parameters, &result),
+                    };
+                    self.instantiate_type(default_type, mapper)
                 } else {
-                    result[i] = base_default_type;
+                    base_default_type
+                };
+                if let Some((mapper, targets)) = &mut shared {
+                    *targets = targets.push(&self.heap, result[i]);
+                    mapper.set_default_targets(*targets);
                 }
             }
             return result;
@@ -1642,6 +1665,31 @@ impl Checker {
         if members.is_empty() {
             return List::NIL;
         }
+        let scratch = self.find_named_members(members, container);
+        let result = self.list(&scratch.symbols);
+        self.named_members_scratch = scratch;
+        result
+    }
+
+    /// `get_named_members` for a list that no type keeps.
+    pub fn get_named_members_vec(
+        &mut self,
+        members: SymbolTable,
+        container: SymbolId,
+    ) -> Vec<SymbolId> {
+        let scratch = self.find_named_members(members, container);
+        let result = scratch.symbols.clone();
+        self.named_members_scratch = scratch;
+        result
+    }
+
+    /// The buffers of `get_named_members` with the result in `symbols`. The
+    /// caller puts them back into the checker.
+    fn find_named_members(
+        &mut self,
+        members: SymbolTable,
+        container: SymbolId,
+    ) -> NamedMembersScratch {
         // The buffers are reused across calls. They are taken out of the
         // checker so `symbol_is_value` can take it; a nested call (through
         // alias resolution) finds them empty and uses its own.
@@ -1670,9 +1718,7 @@ impl Checker {
             symbols.clear();
             symbols.extend(keys.iter().map(|key| key.symbol));
         }
-        let result = self.list(&scratch.symbols);
-        self.named_members_scratch = scratch;
-        result
+        scratch
     }
 
     /// The order of Go `getNamedMembers` for `scratch.symbols`, which are

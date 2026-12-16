@@ -125,6 +125,12 @@ pub struct FileJob {
     pub(super) texts: Vec<usize>,
     /// The files for which the facts of this job have found something.
     found_for: FxHashSet<Node>,
+    /// A circle goes through a function in the body of another function of this
+    /// file. Go defers its check when it checks the outer one. That is earlier
+    /// when a statement asks for the return type of the outer one first, and this
+    /// job does not see it when another job has made that type. So the circle can
+    /// start at another place, and `backwards` does not show it.
+    pub(crate) has_inner_cycle: bool,
     /// A callback of a public fact has read what only this job knows. In Go who
     /// needs the fact makes that text itself. So it also finds there what only a
     /// reader finds (`report_to_reader`).
@@ -567,6 +573,11 @@ impl FileJob {
         }
     }
 
+    /// A deferred callback runs. What it adds is dropped, as in Go.
+    pub(super) fn is_in_callback(&self) -> bool {
+        self.callback.is_some()
+    }
+
     /// Moves when the running computation finds something for the list of a file.
     pub(super) fn found(&self) -> (u32, u32) {
         (self.finds, self.only_for_job.get())
@@ -678,7 +689,7 @@ impl FileJob {
 /// The place of a deferred node in the list of Go: the start of the statement,
 /// the variable, the parameter or the class member that it is in. None in code
 /// that is deferred itself: such a node comes when Go checks that code.
-fn deferred_place(node: Node) -> Option<i32> {
+pub(super) fn deferred_place(node: Node) -> Option<i32> {
     let mut place = None;
     let mut at = node;
     loop {
@@ -999,8 +1010,7 @@ impl Checker {
         // its parts, and what comes after that can depend on it. It also has
         // the module specifiers of the texts, and each job must look them up
         // itself (`modulespecifiers::host::Lookups`).
-        self.type_to_string_nodebuilder = None;
-        self.forget_texts();
+        self.forget_node_builder();
     }
 
     /// The running computation needs something that each job must find itself.
@@ -1755,23 +1765,15 @@ impl Checker {
             && found.nodes.insert(node)
             && found.has_ended
         {
-            self.come_late(node);
-        }
-        true
-    }
-
-    /// The job of the file of `node` has ended, and it did not check `node`.
-    // It has the same facts, so the running computation has another answer than
-    // that job: in a cycle, a call can be right for one and wrong for the other
-    // (`m0.f0(m3.c2)` in area8/programs/late-call). No fact that brings such a
-    // node may be public: then its file must have checked it.
-    #[cold]
-    fn come_late(&self, node: Node) {
-        // The job checks each type node where it is. Others leave the ones of
-        // another file to its job (`check_source_element`).
-        if !is_type_node(node) {
+            // The node comes late: the job of its file has ended, and it did
+            // not check the node. It has the same facts, so the running
+            // computation has another answer than that job: in a cycle, a call
+            // can be right for one and wrong for the other (`m0.f0(m3.c2)` in
+            // area8/programs/late-call). No fact that brings such a node may be
+            // public: then its file must have checked it.
             self.only_for_job();
         }
+        true
     }
 
     /// Leaves the use of the private `member` at `node` to the job of its class.
@@ -1846,7 +1848,7 @@ impl Checker {
     /// all of its nodes, and it gives them away.
     // A thread adds a node before it publishes the fact that needs the check.
     // So the job, which has all facts of its statements now, finds each node
-    // that it did not add itself. Another node comes late (`come_late`).
+    // that it did not add itself. Another node comes late (`leave_to_job`).
     pub(crate) fn take_foreign_nodes(&mut self, file: Node) -> bool {
         let Some(foreign) = self.foreign_nodes.get().cloned() else {
             return false;

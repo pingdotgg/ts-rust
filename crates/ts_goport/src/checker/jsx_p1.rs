@@ -1292,7 +1292,7 @@ impl Checker {
         let mut attributes_table = SymbolTable::new(&self.heap);
         let mut attributes_symbol = SymbolId::NIL;
         let mut attribute_parent = opening_like_element;
-        let mut spread = self.empty_jsx_object_type;
+        let mut spread = Spread::from(self.empty_jsx_object_type);
         let mut has_spread_any_type = false;
         let mut type_to_intersect = TypeId::NIL;
         let mut explicitly_specify_children_attribute = false;
@@ -1376,7 +1376,7 @@ impl Checker {
                             attributes_symbol,
                             attributes_table,
                         );
-                        spread = self.get_spread_type(
+                        spread = self.add_spread(
                             spread,
                             attrs_type,
                             attributes_symbol,
@@ -1394,7 +1394,7 @@ impl Checker {
                         has_spread_any_type = true;
                     }
                     if self.is_valid_spread_type(expr_type) {
-                        spread = self.get_spread_type(
+                        spread = self.add_spread(
                             spread,
                             expr_type,
                             attributes_symbol,
@@ -1431,7 +1431,7 @@ impl Checker {
                         attributes_symbol,
                         attributes_table,
                     );
-                    spread = self.get_spread_type(
+                    spread = self.add_spread(
                         spread,
                         attrs_type,
                         attributes_symbol,
@@ -1529,7 +1529,7 @@ impl Checker {
                     self.new_anonymous_type(attributes_symbol, child_prop_map, &[], &[], &[]);
                 let propagating =
                     self.get_propagating_flags_of_types(&child_types, TypeFlags::NONE);
-                spread = self.get_spread_type(
+                spread = self.add_spread(
                     spread,
                     children_type,
                     attributes_symbol,
@@ -1541,6 +1541,7 @@ impl Checker {
         if has_spread_any_type {
             return self.any_type;
         }
+        let spread = self.finish_spread(spread);
         if type_to_intersect.is_some() {
             if spread != self.empty_jsx_object_type {
                 return self.get_intersection_type(&[type_to_intersect, spread]);

@@ -586,13 +586,13 @@ fn a_circle_of_two_files_has_the_outputs_of_go() {
 ///
 /// Where the answer of Go depends on the number of checkers, it is 16 for a
 /// second check of some files (`place_in_line`), and 4 for one of all files.
-fn text_in_each_order(name: &str, files: &[(&str, &str)], root: &str, checkers: &str) -> String {
+fn text_in_each_order(name: &str, files: &[(&str, &str)], args: &[&str], checkers: &str) -> String {
     let files: Vec<(String, String)> = files
         .iter()
         .map(|&(name, text)| (name.into(), text.into()))
         .collect();
     let dir = scratch(name, &files);
-    let args = [
+    let options = [
         "--noEmit",
         "--strict",
         "--target",
@@ -601,8 +601,8 @@ fn text_in_each_order(name: &str, files: &[(&str, &str)], root: &str, checkers: 
         "esnext",
         "--moduleResolution",
         "bundler",
-        root,
     ];
+    let args = [&options[..], args].concat();
     let text = stdout(&tsgo(
         &dir,
         &[&args[..], &["--checkers", checkers]].concat(),
@@ -637,9 +637,31 @@ fn an_error_of_a_circle_shows_as_in_go() {
         ),
         ("d.ts", "import { w } from './b';\nexport const n = w;\n"),
     ];
-    let text = text_in_each_order("circle_error", &files, "a.ts", "16");
+    let text = text_in_each_order("circle_error", &files, &["a.ts"], "16");
     assert_eq!(text.matches(": error TS").count(), 3, "{text}");
     assert!(!text.contains("b.ts(4,"), "{text}");
+}
+
+/// Without `noImplicitAny` the circle in `f` is no error, so nothing uses the
+/// directive. The shared store finds it, and takes it out at the end.
+#[test]
+fn an_error_that_is_taken_out_uses_no_directive() {
+    let files = [
+        (
+            "a.ts",
+            "// @ts-expect-error\nexport function f(n: number) { return n > 0 ? f(n - 1) : 0; }\n",
+        ),
+        (
+            "b.ts",
+            "import { f } from './a';\nexport const x: string = f(1);\n",
+        ),
+    ];
+    let args = ["b.ts", "--noImplicitAny", "false"];
+    let text = text_in_each_order("hidden_error", &files, &args, "16");
+    assert_eq!(
+        text,
+        "a.ts(1,1): error TS2578: Unused '@ts-expect-error' directive.\n"
+    );
 }
 
 /// The check of the type in `f0` closes a circle, and nothing in the value of
@@ -665,7 +687,7 @@ fn a_circle_in_the_check_of_a_type_loses_no_error() {
             "import * as m2 from './m2';\nexport function f0(a: null) { return null! as { y?: m2.t2 }; }\n",
         ),
     ];
-    let text = text_in_each_order("circle_in_check", &files, "m3.ts", "16");
+    let text = text_in_each_order("circle_in_check", &files, &["m3.ts"], "16");
     for error in ["m0.ts(3,13): error TS2456", "m0.ts(4,26): error TS7022"] {
         assert!(text.contains(error), "{text}");
     }
@@ -762,7 +784,7 @@ export declare const api: Api<string, typeof coreName | typeof reactName>;
 ",
         ),
     ];
-    let text = text_in_each_order("late_member", &files, "use.ts", "4");
+    let text = text_in_each_order("late_member", &files, &["use.ts"], "4");
     assert_eq!(text.matches(": error TS2344").count(), 3, "{text}");
 }
 
