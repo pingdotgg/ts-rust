@@ -44,8 +44,10 @@ pub struct JobOrder {
     /// their distributive constraint before: Go keeps that one.
     restrictive: Notes<bool>,
     /// Rule `known`: the conditional types whose distributive constraint this
-    /// job has asked for. The ones without a constraint are not here.
-    distributive: Notes<()>,
+    /// job has asked for. The ones without a constraint are not here. True when
+    /// nobody had asked for the type as a restrictive form then: so this job is
+    /// the first, and no value of another one hides that Go asks for the form.
+    distributive: Notes<bool>,
     /// Rule `known`: the types whose alias can be another one, if this job has
     /// asked for the type of a member before (`Checker::type_with_alias`).
     aliases: Notes<()>,
@@ -728,14 +730,22 @@ impl Checker {
             && self.job_order.restrictive.get(t).is_none()
             && self.job_order.distributive.get(t).is_none()
         {
+            let form = self.get(CachedType(CachedTypeKey {
+                kind: CachedTypeKind::RESTRICTIVE_INSTANTIATION,
+                type_id: t,
+            }));
             let now = self.now();
-            self.job_order.distributive.insert(t, (), now);
+            self.job_order.distributive.insert(t, form != t, now);
         }
     }
 
     /// What others compared with the constraint of `form` is known here. That is
-    /// a sign when it is another answer without the constraint.
+    /// a sign when it is another answer without the constraint, and this job can
+    /// have none.
     fn test_restrictive_form(&mut self, form: TypeId) {
+        if self.job_order.distributive.get(form) == Some(true) {
+            return;
+        }
         let conditional = form.as_conditional_type();
         let constraint = self.get(conditional.resolved_constraint_of_distributive());
         if constraint.is_nil() || constraint == self.no_constraint_type {
