@@ -454,6 +454,10 @@ impl compiler::CompilerHost for CompilerHost {
         self.first_load
     }
 
+    fn binds_files(&self) -> bool {
+        true
+    }
+
     // PORT: not in Go (see `compiler::CompilerHost::cached_source_files`).
     // The parse cache files whose key `get_source_file` can make in this
     // project's load. The loader then takes them from the cache, so the

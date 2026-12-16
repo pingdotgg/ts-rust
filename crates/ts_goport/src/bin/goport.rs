@@ -273,7 +273,7 @@ impl ProgramLike for GuardedProgram {
         // emits no file and returns the result of the build info write, or
         // an empty one: the emit is not skipped.
         // PORT: the build info is not written, so this adds no diagnostics
-        // (see `perform_incremental_compilation` in
+        // (see `perform_compilation` in
         // `execute::execute_tsc`).
         if options().is_incremental() {
             return EmitResult::default();

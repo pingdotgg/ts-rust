@@ -23,6 +23,10 @@ impl Checker {
     // `enter_check_expression` and `exit_check_expression`, which the binary
     // frames (`check_binary_like_expression`) also run for an operand.
     pub fn check_expression_ex(&mut self, node: Node, check_mode: CheckMode) -> TypeId {
+        // PERF: the type of a variable can need the check of many files.
+        if self.job_order.has_ended {
+            return self.error_type;
+        }
         let saved = self.enter_check_expression(node);
         let uninstantiated_type = self.check_expression_worker(node, check_mode);
         self.exit_check_expression(node, uninstantiated_type, check_mode, saved)
@@ -43,8 +47,7 @@ impl Checker {
         let trace = trace.unwrap_or_default();
         let save_current_node = self.current_node;
         self.current_node = node;
-        self.instantiation_count = 0;
-        self.infer_memo.checked_expressions += 1;
+        self.begin_count();
         EnteredExpression {
             _trace: trace,
             save_current_node,
@@ -1522,6 +1525,11 @@ impl Checker {
             // In such a case we ignore the local result and reuse the correct one that was cached.
             let links_resolved = self.get(slot);
             if links_resolved.is_some() && links_resolved != self.resolving_signature {
+                // An argument has asked for a value that needs this call, and no
+                // resolution tells it. Where that circle starts decides.
+                if links_resolved != result && self.get_final(slot).is_nil() {
+                    self.never_final();
+                }
                 result = links_resolved;
             }
             // If signature resolution originated in control flow type analysis (for example to compute the

@@ -28,8 +28,12 @@
 //! statement to the first (`check_backwards`). When it finds other errors, or
 //! one of a cycle in a file that has not found it itself, the order decides.
 //! Then all files with a cycle are checked again (`Pass::check_again`): each
-//! checker of Go is one line of these files, in the order of the program.
-//! Another file does not enter a cycle, so it changes nothing there.
+//! checker of Go is one line of these files, in the order of the program. A
+//! cycle can also be the same in each order, or have no sign, as a question about
+//! members that are in work. A later file of the line finds what it has left. So
+//! each file is in the line that keeps a value for its own job only
+//! (`Checker::private_values`). The values of all others are the same in each
+//! order.
 //!
 //! # No result
 //!
@@ -140,6 +144,8 @@ struct Checked {
     globals: Vec<Diagnostic>,
     /// `FileJob::hides_errors`.
     hides_errors: bool,
+    /// `FileJob::has_lost_hidden`.
+    has_lost_hidden: bool,
     /// The checker was no worker of the store. So it has each error of the
     /// file that Go has, also those of facts that others have.
     is_as_go: bool,
@@ -148,7 +154,7 @@ struct Checked {
 /// A doubt about the order of types is not worth more
 /// (`Checker::order_is_open`): alone, a file that uses Effect takes a second.
 /// The number is the same in each run.
-const MOST_INSTANTIATIONS: u32 = 50_000;
+const MOST_TYPES: u32 = 8_000;
 
 /// Why `check_alone` has no answer.
 const ENDS_EARLY: &str = "the check has ended";
@@ -175,6 +181,7 @@ impl AsGo {
                 own: found.get_diagnostics_for_file(file),
                 globals: found.get_global_diagnostics(),
                 hides_errors: false,
+                has_lost_hidden: false,
                 is_as_go: true,
             },
         }
@@ -187,8 +194,6 @@ type InLine = (Node, Vec<Node>);
 /// A checker of Go checks the files of `line`. A thread of a checker calls it.
 fn check_line(me: usize, line: Vec<InLine>, check: Check) -> Vec<AsGo> {
     let mut checker = Checker::as_go(me);
-    // The start of `checker` has ended this for the thread.
-    goport_cell::writers::begin();
     let mut checked = FxHashSet::default();
     let (results, _) = with_lookups(|| {
         let results = line.into_iter().map(|(file, imports)| {
@@ -202,6 +207,8 @@ fn check_line(me: usize, line: Vec<InLine>, check: Check) -> Vec<AsGo> {
         });
         results.collect()
     });
+    // The start of `checker`, which shares nothing, has ended this for the thread.
+    goport_cell::writers::begin();
     results
 }
 
@@ -289,7 +296,7 @@ struct State {
     has_errors: bool,
     /// The errors without a file, after the check.
     globals: Vec<Diagnostic>,
-    /// The files with a cycle.
+    /// The files with a cycle, or with a value for their own job only.
     cycles: Vec<usize>,
     /// The errors of cycles: the file of the job that found it, the file with
     /// the error, the code and the position.
@@ -441,15 +448,13 @@ impl Pass {
                 }
                 checker.begin_file(file);
                 self.check_file(me, checker, i, check);
+                checker.end_check();
             });
             self.check_declarations(file);
             self.emit_file(file);
             with_checker_at(me, |checker| {
                 if checker.has_sign() {
                     checker.stop_workers("a sign in a declaration or an output");
-                }
-                if self.works_after_check() {
-                    checker.keep_errors();
                 }
                 checker.end_file();
                 for other in &mut more.0 {
@@ -538,6 +543,7 @@ impl Pass {
             own: checker.job.diagnostics.get_diagnostics_for_file(file),
             globals: checker.get_global_diagnostics(),
             hides_errors: checker.job.hides_errors,
+            has_lost_hidden: checker.job.has_lost_hidden,
             is_as_go: false,
         };
         // Also the errors of the start in this file.
@@ -573,9 +579,9 @@ impl Pass {
         }
         let mut cause = None;
         if has_sign {
-            let most_instantiations = if has_doubt { MOST_INSTANTIATIONS } else { 0 };
+            let most_types = if has_doubt { MOST_TYPES } else { 0 };
             let answer = &checked.diagnostics;
-            match self.check_alone(me, checker, i, answer, most_instantiations, check) {
+            match self.check_alone(me, checker, i, answer, most_types, check) {
                 // Both answers are of some order. This one is the same in each run.
                 Err(ENDS_EARLY) if has_doubt && !self.is_stopped() => {}
                 Ok(found) if has_limit => {
@@ -603,7 +609,7 @@ impl Pass {
         });
         let mut state = self.lock();
         state.has_errors |= !checked.diagnostics.is_empty();
-        if has_cycle {
+        if has_cycle || private > 0 {
             state.cycles.push(i);
         }
         state.order_shows |= order_shows;
@@ -673,7 +679,7 @@ impl Pass {
         checker: &mut Checker,
         i: usize,
         answer: &[Diagnostic],
-        most_instantiations: u32,
+        most_types: u32,
         check: Check,
     ) -> Result<Checked, &'static str> {
         let signs = {
@@ -689,21 +695,22 @@ impl Pass {
         let mut answer = answer.to_vec();
         for round in 1.. {
             let mut alone = Box::new(Checker::of_one_file(me, file));
-            let is_stopped = if most_instantiations == 0 {
+            let is_stopped = if most_types == 0 {
                 OfThreads::clone(&self.stopped)
             } else {
                 OfThreads::new(AtomicBool::new(false))
             };
             alone.is_stopped = Some(OfThreads::clone(&is_stopped));
-            alone.job_order.most_instantiations = most_instantiations;
-            // The start of `alone` has ended this for the thread.
-            goport_cell::writers::begin();
+            alone.job_order.most_types = most_types;
             let (found, _) = with_lookups(|| {
                 for &import in &imports {
                     check(&mut alone, self.files[import]);
                 }
                 AsGo::new(&mut alone, file, check)
             });
+            // The start of `alone`, which shares nothing, has ended this for the
+            // thread.
+            goport_cell::writers::begin();
             if self.is_stopped() || is_stopped.load(Ordering::Relaxed) {
                 // The check can have ended early.
                 return Err(ENDS_EARLY);
@@ -736,12 +743,24 @@ impl Pass {
         goes_before(self.files[a], self.files[b])
     }
 
-    /// True when the errors of the cycles depend on the order of the files.
-    fn order_shows(&self, state: &State) -> bool {
-        let is_missing = |&&(_, file, code, pos): &&(usize, usize, i32, i32)| {
-            !state.cycle_errors.contains(&(file, file, code, pos))
-        };
-        state.order_shows || state.cycle_errors.iter().any(|error| is_missing(&error))
+    /// The files whose errors depend on the order of the files, because of a
+    /// cycle: all that have one, and the ones with an error that they do not see
+    /// or that another file with a cycle sees. A cycle through two files can
+    /// start in each of them, and all jobs can agree on a start that is not the
+    /// one of Go.
+    fn files_with_cycles(state: &mut State) -> Vec<usize> {
+        let errors = &state.cycle_errors;
+        let own = errors.iter().filter(|(job, file, ..)| job == file);
+        let in_cycle: FxHashSet<usize> = own.map(|&(job, ..)| job).collect();
+        let shared = errors.iter().filter_map(|&(job, file, code, pos)| {
+            let is_shared = job != file && in_cycle.contains(&job);
+            (is_shared || !errors.contains(&(file, file, code, pos))).then_some(file)
+        });
+        let mut files: Vec<usize> = shared.collect();
+        if state.order_shows || !files.is_empty() {
+            files.append(&mut state.cycles);
+        }
+        files
     }
 
     /// The result of each file of `files` from the checkers of Go. Each of them
@@ -846,12 +865,18 @@ impl Pass {
         let mut results: Vec<_> = results.map(|r| r.take().unwrap_or_default()).collect();
         let mut errors = std::mem::take(&mut state.later_errors);
         let foreign = state.foreign.take();
+        let others = foreign.iter().flat_map(|foreign| foreign.errors());
+        errors.extend(others.filter_map(|error| {
+            let file = self.place_of(&error)?;
+            Some(LaterError {
+                job: file,
+                file,
+                is_public: true,
+                error,
+            })
+        }));
         let limits = std::mem::take(&mut state.limits);
-        let mut again = if self.order_shows(&state) {
-            std::mem::take(&mut state.cycles)
-        } else {
-            Vec::new()
-        };
+        let mut again = Self::files_with_cycles(&mut state);
         // In Go the check of the file can lose the error, too.
         let hidden = |e: &&LaterError| {
             let result = &results[e.file];
@@ -859,6 +884,7 @@ impl Pass {
             e.is_public && result.hides_errors && !own.any(|own| is_same(own, &e.error))
         };
         again.extend(errors.iter().filter(hidden).map(|error| error.file));
+        again.extend((0..results.len()).filter(|&i| results[i].has_lost_hidden));
         for (file, imports) in std::mem::take(&mut state.open_orders) {
             if !(imports.iter()).all(|import| state.known_order.contains(import)) {
                 again.push(file);
@@ -898,16 +924,6 @@ impl Pass {
             error.is_public &= !results[error.file].is_as_go;
         }
         errors.retain(|error| error.is_public || self.goes_before(error.job, error.file));
-        let others = foreign.iter().flat_map(|foreign| foreign.errors());
-        errors.extend(others.filter_map(|error| {
-            let file = self.place_of(&error)?;
-            Some(LaterError {
-                job: file,
-                file,
-                is_public: true,
-                error,
-            })
-        }));
         let mut used = Vec::new();
         for (user, member) in foreign.iter().flat_map(|foreign| foreign.hidden_uses()) {
             let error = unused_member_error(member);
@@ -918,19 +934,41 @@ impl Pass {
             }
         }
         self.change_errors(&mut results, errors, &used, check);
-        let globals = results.iter_mut();
-        let globals = globals
-            .flat_map(|r| std::mem::take(&mut r.globals))
-            .collect();
-        let results: Vec<_> = results.into_iter().map(|r| r.diagnostics).collect();
-        let is_same = |(i, found): &&(usize, Vec<Diagnostic>)| is_equal(found, &results[*i]);
+        let is_same =
+            |(i, found): &&(usize, Vec<Diagnostic>)| is_equal(found, &results[*i].diagnostics);
         if let Some(&(i, _)) = limits.iter().find(|found| !is_same(found)) {
             Stats::add_redo(|| format!("{}: a limit decides", self.name(i)));
             return None;
         }
         lookups.iter().for_each(use_lookups);
-        self.lock().globals = globals;
-        Some(results)
+        self.keep_first_globals(&mut results);
+        let globals = results.iter_mut();
+        let globals = globals.flat_map(|r| std::mem::take(&mut r.globals));
+        self.lock().globals = globals.collect();
+        Some(results.into_iter().map(|r| r.diagnostics).collect())
+    }
+
+    /// An error without a file belongs to the first file of a checker of Go whose
+    /// check finds it. The build info names this file.
+    fn keep_first_globals(&self, results: &mut [Checked]) {
+        let place = |&i: &usize| place_in_go(self.files[i]);
+        let mut files: Vec<usize> = (0..results.len()).collect();
+        files.retain(|&i| !results[i].globals.is_empty());
+        files.sort_unstable_by_key(place);
+        for files in files.chunk_by(|a, b| place(a).0 == place(b).0) {
+            let mut found = DiagnosticsCollection::default();
+            for &i in files {
+                let Checked {
+                    diagnostics,
+                    globals,
+                    ..
+                } = &mut results[i];
+                diagnostics.retain(|d| !d.file.is_nil() || found.position(d).is_none());
+                for error in globals {
+                    found.add(error.clone());
+                }
+            }
+        }
     }
 
     /// Adds `errors` to the results of their files, without the ones that the
@@ -951,17 +989,15 @@ impl Pass {
             files.entry(error.file).or_default().push(error);
         }
         for (i, mut errors) in files {
-            let mut all = DiagnosticsCollection::default();
-            let own = std::mem::take(&mut results[i].own);
-            let count = own.len() as i32;
-            for error in own {
+            let mut own = std::mem::take(&mut results[i].own);
+            let count = own.len();
+            own.retain(|error| {
                 let is_used =
-                    |(file, other): &(usize, Diagnostic)| *file == i && is_same(other, &error);
-                if !used.iter().any(is_used) {
-                    all.add(error);
-                }
-            }
-            let mut is_changed = all.count < count;
+                    |(file, other): &(usize, Diagnostic)| *file == i && is_same(other, error);
+                !used.iter().any(is_used)
+            });
+            let mut is_changed = own.len() < count;
+            let mut all = DiagnosticsCollection::with(own);
             let own = all.count;
             stable_sort_by(&mut errors, |a, b| {
                 (!a.is_public, a.job).cmp(&(!b.is_public, b.job))

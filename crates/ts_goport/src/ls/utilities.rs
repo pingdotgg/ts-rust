@@ -119,7 +119,7 @@ pub fn get_local_symbol_for_export_specifier(
 
 // Go: ls/utilities.go:82 isExportSpecifierAlias
 pub fn is_export_specifier_alias(reference_location: Node, export_specifier: Node) -> bool {
-    debug_assert!(
+    crate::go_assert!(
         export_specifier.property_name() == reference_location
             || export_specifier.name() == reference_location,
         "referenceLocation is not export specifier name or property name"

@@ -405,7 +405,7 @@ impl Thread<'_> {
     }
 
     fn begin(&mut self) {
-        self.frames.begin(self.errors.len() as u32);
+        self.frames.begin(self.errors.len() as u32, 0);
     }
 
     fn lose_memos(&mut self) {
@@ -583,7 +583,8 @@ impl Thread<'_> {
                 let mixed = (self.frames).first_mixed(|place| self.world.settled(place).bits());
                 self.count.mixed += u32::from(mixed != usize::MAX);
                 match self.frames.end_statement(statement, mixed) {
-                    Ended::Final => true,
+                    // The statement around a lost one runs again, with this one.
+                    Ended::Final | Ended::LostAround => true,
                     Ended::Group(group) => {
                         let won = self.publish(&group.values);
                         if !won {
@@ -792,11 +793,11 @@ fn a_value_does_not_go_out_inside_of_a_computation_of_the_same_place() {
             };
             let mut frames = Frames::<usize>::new(true);
             start.wait();
-            frames.begin_place(1, 0);
-            frames.begin(0);
+            frames.begin_place(1, 0, 0);
+            frames.begin(0, 0);
             frames.put_unfinished(2, 1, make(1), false);
             if slots[0].word_fact().ready().is_none_or(Thing::is_nil) {
-                frames.begin_place(1, 0);
+                frames.begin_place(1, 0, 0);
                 assert_ne!(frames.get(2), 0);
                 let inner = make(100);
                 frames.put(1, 0, inner);

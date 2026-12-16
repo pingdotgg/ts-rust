@@ -3,6 +3,16 @@
 use crate::effect::typeparser::*;
 use crate::prelude::*;
 
+/// What an alias stands for, or the symbol itself. It can be an alias again: a
+/// name that a file exports two times.
+pub fn aliased_symbol(c: &mut Checker, symbol: SymbolId) -> SymbolId {
+    if symbol.flags().intersects(SymbolFlags::ALIAS) {
+        c.get_aliased_symbol(symbol)
+    } else {
+        symbol
+    }
+}
+
 impl TypeParser<'_> {
     /// A copy of `text` in the heap of the checker, so plain data can hold it.
     #[must_use]
@@ -53,31 +63,18 @@ impl TypeParser<'_> {
         self.checker.get_symbol_at_location_exported(node)
     }
 
+    /// The symbol at the end of the aliases. Names that are exported two times
+    /// can be aliases in a circle, where Go does not end. The port stops after
+    /// many steps, at one of these names.
     pub fn resolve_aliased_symbol(&mut self, mut sym: SymbolId) -> SymbolId {
-        let c = &mut *self.checker;
-        while sym.is_some() && sym.flags().intersects(SymbolFlags::ALIAS) {
-            let target = c.get_aliased_symbol(sym);
-            // A name that is exported two times. Go does not end here.
+        for _ in 0..100 {
+            let target = aliased_symbol(self.checker, sym);
             if target == sym {
                 break;
             }
             sym = target;
         }
         sym
-    }
-
-    /// The type of `node`, or a member of it, has a `_tag`.
-    pub fn has_tag(&mut self, node: Node) -> bool {
-        let owner = self.get_type_at_location(node);
-        if owner.is_nil() {
-            return false;
-        }
-        let mut owners = vec![owner];
-        owners.extend(self.unroll_union_members(owner));
-        let checker = &mut self.checker;
-        owners
-            .into_iter()
-            .any(|t| t.is_some() && checker.get_property_of_type_exported(t, "_tag").is_some())
     }
 
     /// ResolveToGlobalSymbol follows aliases and up to two simple variable indirections

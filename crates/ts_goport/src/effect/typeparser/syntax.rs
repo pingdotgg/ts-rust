@@ -44,6 +44,18 @@ pub fn unwrap_expression(mut node: Node) -> Node {
     node
 }
 
+/// The call that `node` is, maybe in parentheses. Nil for another node.
+/// `new f(x)` has `arguments()` and an `expression()` too, but it is no call.
+#[must_use]
+pub fn call_in(node: Node) -> Node {
+    let node = skip_parentheses(node);
+    if node.kind() == SyntaxKind::CallExpression {
+        node
+    } else {
+        Node::NIL
+    }
+}
+
 /// Reads a node of a list that can be too short.
 pub trait NodeAt {
     /// Nil when there is no such node.
@@ -102,9 +114,8 @@ impl TypeParser<'_> {
     /// The call `Effect.member(x)` with one argument and no type arguments,
     /// maybe in parentheses. Nil for another node.
     pub fn effect_call(&mut self, node: Node, member: &ExportMember) -> Node {
-        let call = skip_parentheses(node);
-        let found = call.kind() == SyntaxKind::CallExpression
-            && call.arguments().len() == 1
+        let call = call_in(node);
+        let found = call.arguments().len() == 1
             && call.type_arguments().is_empty()
             && self.is_effect_api(call.expression(), member);
         if found { call } else { Node::NIL }
@@ -138,19 +149,6 @@ impl TypeParser<'_> {
         t.is_some() && !self.checker.get_signatures_of_type(t, kind).is_empty()
     }
 
-    /// What the call signatures of `t` return.
-    pub fn return_types(&mut self, t: TypeId) -> Vec<TypeId> {
-        if t.is_nil() {
-            return Vec::new();
-        }
-        let checker = &mut self.checker;
-        let signatures = checker.get_signatures_of_type(t, SignatureKind::CALL);
-        let returned = signatures
-            .iter()
-            .map(|&signature| checker.get_return_type_of_signature_exported(signature));
-        returned.collect()
-    }
-
     /// What the first call signature of `t` returns.
     pub fn first_return_type(&mut self, t: TypeId) -> TypeId {
         if t.is_nil() {
@@ -163,21 +161,27 @@ impl TypeParser<'_> {
         self.checker.get_return_type_of_signature(first)
     }
 
-    /// `test` holds for what a call signature of a member of `t` returns.
+    /// `test` holds for what a call signature of `t` returns.
     pub fn returns(
         &mut self,
         t: TypeId,
         test: &mut dyn FnMut(&mut TypeParser<'_>, TypeId) -> bool,
     ) -> bool {
-        self.unroll_union_members(t).into_iter().any(|member| {
-            let signatures = self
-                .checker
-                .get_signatures_of_type(member, SignatureKind::CALL);
-            signatures.iter().any(|&signature| {
-                let returned = self.checker.get_return_type_of_signature(signature);
-                test(self, returned)
-            })
+        let signatures = self.checker.get_signatures_of_type(t, SignatureKind::CALL);
+        signatures.iter().any(|&signature| {
+            let returned = self.checker.get_return_type_of_signature(signature);
+            test(self, returned)
         })
+    }
+
+    /// `returns` for a member of `t`.
+    pub fn member_returns(
+        &mut self,
+        t: TypeId,
+        test: &mut dyn FnMut(&mut TypeParser<'_>, TypeId) -> bool,
+    ) -> bool {
+        let members = self.unroll_union_members(t);
+        members.into_iter().any(|member| self.returns(member, test))
     }
 
     /// What the call gives. Nil for another node.
@@ -197,12 +201,18 @@ impl TypeParser<'_> {
             return TypeId::NIL;
         }
         let t = self.get_type_at_location(function);
-        let kind = SignatureKind::CALL;
-        // One signature can be of the value that a getter gives, so nothing asks
-        // for its return type here.
-        if t.is_some() && self.checker.get_signatures_of_type(t, kind).len() > 1 {
-            let returned = self.return_types(t);
-            return self.checker.get_union_type(&returned);
+        if t.is_some() {
+            let checker = &mut self.checker;
+            let signatures = checker.get_signatures_of_type(t, SignatureKind::CALL);
+            // One signature can be of the value that a getter gives, so nothing
+            // asks for its return type here.
+            if signatures.len() > 1 {
+                let returned = signatures
+                    .iter()
+                    .map(|&signature| checker.get_return_type_of_signature(signature));
+                let returned: Vec<TypeId> = returned.collect();
+                return checker.get_union_type(&returned);
+            }
         }
         let signature = self.checker.get_signature_from_declaration(function);
         if signature.is_nil() {

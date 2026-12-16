@@ -107,8 +107,13 @@ pub struct FileJob {
     /// The check of the file can lose an error that others find: in a print
     /// inside of a print, or of a callback that a callback has added.
     pub hides_errors: bool,
+    /// A computation that has lost an error in this way is lost itself. When it
+    /// runs again, it can report the error: Go keeps the value of the first run.
+    pub(crate) has_lost_hidden: bool,
     /// `Checker::report_first` has reported an error.
     has_first_place: bool,
+    /// `Checker::end_check` was called.
+    has_ended: bool,
     outputs: StoreOnly<Outputs>,
 }
 
@@ -230,6 +235,11 @@ enum Undo {
     Helpers(Node, ExternalEmitHelpers, ExternalEmitHelpers),
     /// A new relation error in the file.
     RelationError(Node),
+    /// An error that Go loses (`Checker::keeps_errors`).
+    Hidden,
+    /// The signature of a function has got more from the context. It had these
+    /// type parameters and this `this` before (`FileJob::late_signatures`).
+    Signature(SignatureId, List<TypeId>, SymbolId),
 }
 
 /// A check that runs once for each symbol or node.
@@ -433,6 +443,19 @@ impl FileJob {
         self.log.len() as u32
     }
 
+    /// The signatures that have got more from a context since `changes` was
+    /// `mark`, with the type parameters and the `this` that they had before.
+    pub(super) fn late_signatures(&self, mark: u32) -> Vec<(SignatureId, List<TypeId>, SymbolId)> {
+        let changes = self.log.iter().skip(mark as usize);
+        let late = changes.filter_map(|change| match *change {
+            Undo::Signature(signature, type_parameters, this) => {
+                Some((signature, type_parameters, this))
+            }
+            _ => None,
+        });
+        late.collect()
+    }
+
     /// No computation runs, so nothing is taken back any more.
     pub(super) fn keep_changes(&mut self) {
         self.log.clear();
@@ -475,6 +498,9 @@ impl FileJob {
                 Undo::RelationError(file) => {
                     self.relation_errors.entry(file).or_default().pop();
                 }
+                Undo::Hidden => self.has_lost_hidden = true,
+                // `Checker::undo_changes` has done it.
+                Undo::Signature(..) => {}
             }
         }
         let public = (kept..errors).filter(|&at| self.reach.get(at) == Some(&Reach::All));
@@ -625,6 +651,8 @@ impl Checker {
         self.begin_file_again(file, &old);
         self.job.backwards = old.backwards;
         self.job.special = old.special;
+        self.job.has_ended = old.has_ended;
+        self.job.has_lost_hidden = old.has_lost_hidden || old.hides_errors;
         // As for a lost statement (`FileJob::undo`, `FileJob::log`).
         let callbacks = old.deferred_diagnostic_callbacks.into_iter();
         let callbacks = callbacks.filter(|callback| callback.reach == Reach::All);
@@ -638,6 +666,14 @@ impl Checker {
         mine.identifier_check_nodes = identifier_check_nodes;
         self.was_canceled = false;
         self.forget_signs();
+    }
+
+    /// The check of the file is over, and the job makes its outputs now. Go does
+    /// that after the check of all files, so nobody sees an error of it. A fact
+    /// with one is only for this job: a check that needs the fact, too, must find
+    /// the error.
+    pub(crate) fn end_check(&mut self) {
+        self.job.has_ended = true;
     }
 
     /// The job has worked for a file before or after the check of the file. So
@@ -710,6 +746,16 @@ impl Checker {
     /// needs the fact must find them.
     pub(crate) fn report_to_reader<T>(&mut self, compute: impl FnOnce(&mut Self) -> T) -> T {
         self.with_special_errors(Reach::Later, compute)
+    }
+
+    /// True when only this job finds that `symbol`, of another file, is used
+    /// (`report_to_reader`). The check of that file does not count the use.
+    pub(crate) fn is_use_of_reader(&self, symbol: SymbolId) -> bool {
+        self.job.special == Some(Reach::Later)
+            && symbol
+                .declarations()
+                .first()
+                .is_some_and(|&it| get_source_file_of_node(it) != self.checking_file)
     }
 
     /// Runs `check` for a parameter or a part of its pattern. Without a body the
@@ -822,7 +868,7 @@ impl Checker {
         let is_foreign = file.is_some() && file != self.checking_file;
         // Each checker of Go that needs a missing global type has the error. A
         // job that is lost must not have it, when nobody else needs the type.
-        let special = if file.is_nil() || CYCLE_CODES.contains(&code) {
+        let special = if job.has_ended || file.is_nil() || CYCLE_CODES.contains(&code) {
             Some(Reach::Job)
         } else if self.serialization_level > 0 {
             // The text of an error can need the fact, and the check of its own
@@ -911,6 +957,13 @@ impl Checker {
         self.log_change(Undo::RelationError(file));
     }
 
+    /// The caller drops an error, as Go does. Each job must have the chance to
+    /// report it.
+    pub(super) fn hide_error(&mut self) {
+        self.only_for_job();
+        self.log_change(Undo::Hidden);
+    }
+
     fn log_more_text(&mut self, at: usize) {
         let related = self.job.diagnostics.all()[at].related_information();
         self.log_change(Undo::MoreText(at, related.len()));
@@ -921,6 +974,16 @@ impl Checker {
         if self.has_frames() {
             self.job.log.push(undo);
         }
+    }
+
+    /// `signature` gets type parameters or a `this` from the context of its
+    /// function. It can be older than the running computation.
+    pub(super) fn change_signature(&mut self, signature: SignatureId) {
+        self.log_change(Undo::Signature(
+            signature,
+            signature.type_parameters(),
+            signature.this_parameter(),
+        ));
     }
 
     // Go: checker/checker.go:14243 addDeferredDiagnostic
@@ -941,7 +1004,7 @@ impl Checker {
         self.log_change(Undo::Callback);
         // Go drops a callback that another one adds. So who needs the same fact
         // in a statement must add it again.
-        if in_statement || self.job.callback.is_some() || self.finds_alone() {
+        if in_statement || self.job.callback.is_some() || self.job.has_ended || self.finds_alone() {
             self.only_for_job();
         } else if self.foreign_nodes.is_some() {
             self.wait_to_share(Found::Callback(at));
