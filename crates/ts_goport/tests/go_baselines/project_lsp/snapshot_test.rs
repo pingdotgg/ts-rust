@@ -38,7 +38,7 @@ child_test! {
         ]));
 
         let ctx = bg();
-        let options = Rc::new(CompilerOptions {
+        let options = std::sync::Arc::new(CompilerOptions {
             no_lib: Tristate::True,
             ..Default::default()
         });

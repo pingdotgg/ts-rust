@@ -126,7 +126,7 @@ fn new_deletion_test_program(
         .map(|name| format!("{project}/{name}"))
         .collect();
     let config = Rc::new(new_parsed_command_line(
-        Rc::new(options.clone()),
+        Arc::new(options.clone()),
         paths,
         None,
         ComparePathsOptions {

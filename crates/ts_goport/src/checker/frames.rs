@@ -43,6 +43,8 @@
 //!   is the facts in an object at offset 44.
 //! - `GOPORT_STORE_PAUSE=<seed>`, in a build with the feature `stress`: the
 //!   threads stop at random places (`goport_cell::stress`).
+//! - `GOPORT_STORE_LOSE=<count>`, in the same build: one of `count` statements
+//!   is lost for no reason. It runs again and must find the same errors.
 
 use crate::checker::checker_p01::{
     AssignmentReducedKey, CachedSignatureKey, CachedTypeKey, DiscriminatedContextualTypeKey,
@@ -296,7 +298,7 @@ slot_kinds! {
     Discriminant
     // Of a node.
     NodeType NodeSignature NodeSymbol ContextChecked InitializerIsUndefined EnumValues
-    AssignmentsMarked
+    AssignmentsMarked PropertyReported
     // Of the job of a file.
     Report
 }
@@ -831,6 +833,8 @@ bit_slots! {
     /// The assignments in a function or a file are in the links of their
     /// symbols.
     AssignmentsMarked(Node) = NodeCheckFlags ASSIGNMENTS_MARKED;
+    /// The name of a missing property has its error (`Checker::report_once`).
+    PropertyReported(Node) = NodeCheckFlags TYPE_CHECKED;
 }
 
 /// Facts of nodes with a table of their own.
@@ -1190,10 +1194,8 @@ impl Frames {
     pub(super) fn drop_private_values(&mut self) {
         let left = self.values.take_all();
         self.costs.get_mut().forget();
-        Stats::add(
-            |stats| &stats.left,
-            left.map_or(0, |left| left.values.len()),
-        );
+        let left = left.iter().flat_map(|left| &left.values);
+        Stats::add_left(left.map(|it| it.place.kind_name()));
         if self.has_own_kinds {
             self.values.drop_own();
         }
@@ -1711,6 +1713,10 @@ impl Checker {
     /// No other computation runs.
     #[cfg(debug_assertions)]
     pub(super) fn alone<T>(&mut self, compute: impl FnOnce(&mut Self) -> T) -> T {
+        // As each expression does. Else all of them reach the limit together,
+        // also with the costs that they pay (`Checker::expression`).
+        self.instantiation_count = 0;
+        self.infer_memo.checked_expressions += 1;
         let statement = self.frames.values.begin_statement(false);
         let result = compute(self);
         let _ = self.end_statement(statement);
@@ -1886,6 +1892,9 @@ impl Checker {
     }
 
     fn run_shared_statement(&mut self, run: &dyn Fn(&mut Self)) {
+        if self.frames.values.is_lost() {
+            return;
+        }
         if self.frames.values.is_idle() {
             self.job.keep_changes();
         }
@@ -1900,6 +1909,10 @@ impl Checker {
             }
             let statement = self.frames.values.begin_statement(is_last);
             run(self);
+            #[cfg(feature = "stress")]
+            if round == 0 && goport_cell::stress::loses_statement() {
+                self.frames.values.lose();
+            }
             if self.end_quiet_statement(&statement)
                 || !self.end_statement(statement)
                 // Nobody asks for its errors any more.
@@ -2127,6 +2140,15 @@ impl Checker {
         }
     }
 
+    /// A cycle that began at `time` is closed. No computation since then is
+    /// final, also not one around a statement.
+    #[cold]
+    pub(crate) fn close_cycle(&mut self, time: Time) {
+        if self.has_frames() {
+            self.frames.values.close_cycle(time);
+        }
+    }
+
     /// The running statement is lost, and it runs again: a comparison has found
     /// another answer than the one of another thread. So one of the two has
     /// read values that do not fit together.
@@ -2252,7 +2274,16 @@ impl Checker {
     fn get_shared<S: Slot>(&self, slot: S) -> S::Value {
         let value = self.look(slot, |id| self.read_cost(slot, id));
         if value.to_bits() == 0 {
-            let word = self.frames.values.get(slot.code());
+            let code = slot.code();
+            let word = self.frames.values.get(code);
+            // A mark of a computation that asks for the newest type resolution.
+            // When the resolution is first, it asks for that computation, meets
+            // itself, and that is an error. So each job has to find out itself.
+            if let Some(resolution) = self.type_resolutions.last()
+                && self.frames.values.has_mark_before(code, resolution.time)
+            {
+                self.never_final();
+            }
             return S::Value::from_bits(self.read_word(word));
         }
         value

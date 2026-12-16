@@ -29,10 +29,11 @@
 //! all jobs: an error of a cycle or of a limit, one that only who asks finds,
 //! or one that belongs to the first place in a file (`Checker::only_for_job`).
 
-use crate::checker::frames::{Found, Report};
+use crate::checker::frames::{Found, PropertyReported, Report};
 use crate::checker::store_stats::Stats;
 use crate::checker::worker::keep_heap;
 use crate::effect::RelationError;
+use crate::effect::flow_types::FlowTypes;
 use crate::prelude::*;
 use goport_cell::index_map::Entry;
 use goport_cell::list::Word;
@@ -79,6 +80,7 @@ pub struct FileJob {
     /// the relation errors of each source file, for Effect rules. Kept only
     /// when the program has Effect diagnostics options.
     pub relation_errors: FxHashMap<Node, Vec<RelationError>>,
+    pub flow_types: FlowTypes,
     /// How many of the nodes in `ForeignNodes` this job has.
     taken: usize,
     /// How to take back each change of a running computation, in a store.
@@ -357,13 +359,19 @@ impl FileJob {
     }
 
     /// The errors that other jobs need, and true for each that its file has in
-    /// any case (`Reach::All`). The others are for a file that comes later.
+    /// any case (`Reach::All`). The others are for a file that comes later. Go
+    /// checks no file twice or backwards, so what only a statement of the other
+    /// checkers has found does not count.
     pub(crate) fn shared_errors(&self) -> impl Iterator<Item = (&Diagnostic, bool)> {
+        let own = self.errors_from(Reach::Later);
         let others = self.outputs.get().into_iter();
-        let others = others.flat_map(|outputs| outputs.others.iter().map(|other| &other.job));
-        (std::iter::once(self).chain(others))
-            .flat_map(|job| job.diagnostics.all().iter().zip(&job.reach))
-            .filter(|&(_, &reach)| reach != Reach::Job)
+        let others = others.flat_map(|outputs| &outputs.others);
+        own.chain(others.flat_map(|other| other.job.errors_from(Reach::All)))
+    }
+
+    fn errors_from(&self, from: Reach) -> impl Iterator<Item = (&Diagnostic, bool)> {
+        (self.diagnostics.all().iter().zip(&self.reach))
+            .filter(move |&(_, &reach)| reach >= from)
             .map(|(error, &reach)| (error, reach == Reach::All))
     }
 
@@ -384,7 +392,7 @@ impl FileJob {
     /// the one of its start. A memo that `undo` does not know keeps nothing of
     /// a call that has moved it.
     #[inline(always)]
-    pub(super) fn changes(&self) -> u32 {
+    pub(crate) fn changes(&self) -> u32 {
         self.log.len() as u32
     }
 
@@ -460,6 +468,8 @@ impl Checker {
         let errors = errors.filter(|error| error.file == file).cloned();
         self.job = FileJob::with_errors(errors);
         self.begin_order(file);
+        let has_rules = self.has_frames() && self.compiler_options.effect.is_some();
+        self.job.flow_types = FlowTypes::new(has_rules, FxHashMap::default);
     }
 
     /// As `begin_file`, for a file that has been checked and has these errors.
@@ -481,6 +491,16 @@ impl Checker {
         self.begin_file_again(file, first);
         self.job.backwards = true;
         self.job.special = Some(Reach::Job);
+    }
+
+    /// As `begin_file`, for a check of the file of `first` with the other answer
+    /// where only the order of other jobs decides
+    /// (`fast_check::check_in_other_order`).
+    pub(crate) fn begin_file_in_other_order(&mut self, file: Node, first: &Checker) {
+        self.begin_file_again(file, &first.job);
+        self.job.special = Some(Reach::Job);
+        self.type_ids.join_job(&first.type_ids);
+        self.job_order.in_other_order = true;
     }
 
     /// As `begin_file`, for the second check of the file of `first`. The facts
@@ -546,13 +566,11 @@ impl Checker {
         }
         self.open_variances = OpenVariances::default();
         self.frames.drop_private_values();
-        // These memos can have types of the private values.
+        // PERF: `infer_memo`, `union_calls` and `applicable_index_infos` stay.
+        // They keep only what comes from final values.
         self.flow_type_cache.clear();
-        self.union_calls = Default::default();
-        self.infer_memo = Default::default();
         self.resolved_specifiers.clear();
         self.aliases_in_exports.clear();
-        self.applicable_index_infos.clear();
         self.popped_contextual_info = Default::default();
         // It keeps the texts of types. Who prints a type asks for the types of
         // its parts, and what comes after that can depend on it. It also has
@@ -716,6 +734,21 @@ impl Checker {
         if is_foreign && self.job.reach[at] != Reach::All {
             self.job.errors += 1;
             self.log_change(Undo::ErrorCount);
+        }
+    }
+
+    /// Adds an error that Go has one time for each name: the first one. The mark
+    /// of the name goes out with the error. So who takes the fact from another
+    /// job, and checks the name again with another type, is silent.
+    pub(crate) fn report_once(&mut self, name: Node, report: impl FnOnce(&mut Self)) {
+        let mark = PropertyReported(name);
+        if self.has_frames() && self.get(mark) != NodeCheckFlags::NONE {
+            return;
+        }
+        let reports = self.job.reports;
+        report(self);
+        if self.has_frames() && self.job.reports != reports {
+            let _ = self.set(mark, NodeCheckFlags::TYPE_CHECKED);
         }
     }
 

@@ -422,13 +422,14 @@ impl Checker {
     pub(crate) fn forget_signs(&mut self) {
         self.limit_decides.set(false);
         self.first_file_decides.set(false);
+        self.has_open_order.set(false);
         self.cycle_decides = false;
         self.unsettled = None;
     }
 
     /// Does something else than the checked file decide a result?
     pub(crate) fn has_sign(&self) -> bool {
-        self.limit_decides.get() || self.first_file_decides.get()
+        self.limit_decides.get() || self.first_file_decides.get() || self.has_open_order.get()
     }
 
     /// A limit decides a result here. A checker that knows more or less than
@@ -482,6 +483,21 @@ impl Checker {
             self.first_file_decides.set(true);
             Stats::add_sign_place(|| self.checked_file_index(), Location::caller());
         }
+        self.never_final();
+    }
+
+    /// The order of the types of other jobs decides a result here, and it is the
+    /// one for `Nesting::Unsure`. When the check of the file ends in the same way
+    /// with the other answer, that is no sign (`fast_check::check_in_other_order`).
+    #[cold]
+    #[inline(never)]
+    #[track_caller]
+    pub fn order_is_open(&self) {
+        if !self.has_frames() {
+            self.first_decides();
+        }
+        self.has_open_order.set(true);
+        Stats::add_sign_place(|| self.checked_file_index(), Location::caller());
         self.never_final();
     }
 

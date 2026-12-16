@@ -805,6 +805,9 @@ pub struct Checker {
     /// As `limit_decides`: the first file that asked for a value decided a
     /// result (`Checker::first_decides`).
     pub first_file_decides: Cell<bool>,
+    /// The order of the types of other jobs has decided a result, and the other
+    /// answer is known, too (`Checker::order_is_open`).
+    pub has_open_order: Cell<bool>,
     /// What the rules for the order know about the running job.
     pub job_order: JobOrder,
     /// Fast mode, not in Go: the comparisons that end in two ways, in the
@@ -838,6 +841,8 @@ pub struct Checker {
     /// most 100, Go's limit, and always 100 without that rule.
     pub deepest_instantiation: usize,
     pub conditional_constraint_depth: u32,
+    /// Not in Go: the calls of `is_generic_key_type_nested` that run now.
+    pub(crate) generic_mapped_depth: u32,
     /// Not in Go: how many constants `evaluate_entity` evaluates now, each one
     /// for the one before.
     pub constant_depth: u32,
@@ -1105,6 +1110,7 @@ impl Checker {
             total_instantiation_count: 0,
             limit_decides: Cell::new(false),
             first_file_decides: Cell::new(false),
+            has_open_order: Cell::new(false),
             job_order: JobOrder::default(),
             unsettled: None,
             cycle_decides: false,
@@ -1116,6 +1122,7 @@ impl Checker {
             instantiation_stack: Vec::new(),
             deepest_instantiation: 100,
             conditional_constraint_depth: 0,
+            generic_mapped_depth: 0,
             constant_depth: 0,
             const_type_variable_memo: Default::default(),
             inline_level: 0,

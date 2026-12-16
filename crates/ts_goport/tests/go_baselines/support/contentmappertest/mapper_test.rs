@@ -118,7 +118,7 @@ fn test_out_of_process() {
     let host = contentmapper::new_host(&ctx, Rc::new(ExecSpawner), locale::DEFAULT);
     let mapper = test_mapper();
     let request = transform_request();
-    let compiler_options = Rc::new(CompilerOptions {
+    let compiler_options = std::sync::Arc::new(CompilerOptions {
         target: ScriptTarget::ES2020,
         ..CompilerOptions::default()
     });

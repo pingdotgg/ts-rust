@@ -54,6 +54,10 @@ impl FlatKey for InferenceKey {
 /// the pair as one word and `(generation << 1) | answer`; a slot of an
 /// earlier inference on this pooled state has another generation, so
 /// nothing is cleared between inferences.
+///
+/// In a store a hit needs no `depends_on`: no computation that begins inside
+/// of an inference has its state. So the one that finds an answer has put it
+/// there, and depends on all that the answer has read.
 pub struct DefinitelyUnrelatedCache {
     slots: Box<[(u64, u64); Self::SLOTS]>,
     /// The `lazy::changes` of the answers.
@@ -1017,7 +1021,7 @@ impl Checker {
     /// Go would not infer here (`ExpandingFlags::is_unsure`).
     fn inference_changed(&mut self, n: &InferenceState) {
         if n.expanding_flags.is_unsure() {
-            self.first_decides();
+            self.order_is_open();
         } else if n.expanding_flags.is_only_here() {
             self.never_final();
         }
@@ -1460,7 +1464,7 @@ impl Checker {
                 }
                 if !unmatched.is_empty() {
                     match lowest_priority {
-                        InferencePriority::UNSURE => self.first_decides(),
+                        InferencePriority::UNSURE => self.order_is_open(),
                         InferencePriority::ONLY_HERE => self.never_final(),
                         _ => {}
                     }

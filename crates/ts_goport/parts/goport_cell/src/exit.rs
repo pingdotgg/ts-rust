@@ -70,26 +70,23 @@ pub fn can_unmap_after_exit() -> bool {
 
 /// Whether process 1 reaps a process that outlives its parent. In a container
 /// it is often an application that does not, and then each such process is a
-/// zombie until the container ends. An init catches SIGCHLD, or blocks it to
-/// wait for it, and has one thread. A `tail` does not catch it. A server on
-/// Node, Go or .NET does, but it waits only for its own children, and it has
-/// more threads. True when that is not known.
+/// zombie until the container ends. So this knows the programs that do.
 #[must_use]
 pub fn orphans_are_reaped() -> bool {
-    let Ok(status) = std::fs::read_to_string("/proc/1/status") else {
-        return true;
-    };
-    let (mut one_thread, mut has_sigchld) = (false, false);
-    for (name, value) in status.lines().filter_map(|line| line.split_once(':')) {
-        match name {
-            "Threads" => one_thread = value.trim() == "1",
-            // The signals that it blocks, ignores and catches.
-            "SigBlk" | "SigIgn" | "SigCgt" => {
-                let signals = u64::from_str_radix(value.trim(), 16).unwrap_or(0);
-                has_sigchld |= signals >> (libc::SIGCHLD - 1) & 1 != 0;
-            }
-            _ => {}
-        }
-    }
-    one_thread && has_sigchld
+    const REAPERS: [&str; 9] = [
+        "systemd",
+        "docker-init",
+        "tini",
+        "dumb-init",
+        "catatonit",
+        "pause",
+        "bash",
+        "sh",
+        "busybox",
+    ];
+    // WSL adds the name of the distribution to `init`.
+    std::fs::read_to_string("/proc/1/comm").is_ok_and(|name| {
+        let name = name.trim_end();
+        name.starts_with("init") || REAPERS.contains(&name)
+    })
 }

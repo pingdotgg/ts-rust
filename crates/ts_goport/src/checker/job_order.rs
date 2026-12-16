@@ -47,6 +47,9 @@ pub struct JobOrder {
     pub constraints: Notes<ConstraintOfJob>,
     /// One of `constraints` has `needs_order`.
     pub has_own_constraints: bool,
+    /// This check takes the other answer for `Nesting::Unsure`
+    /// (`Checker::order_is_open`).
+    pub in_other_order: bool,
 }
 
 /// What a check of only the file of this job has as base constraint of a type.
@@ -433,6 +436,7 @@ impl Checker {
             Nesting::YesHere => side | side.only_here(),
             Nesting::NoHere => side.only_here(),
             Nesting::Cut => side | ExpandingFlags::CUT,
+            Nesting::Unsure if self.job_order.in_other_order => side | side.only_here(),
             Nesting::Unsure => side.unsure(),
             // Go keeps only what the first creator of a type reference was
             // (`FROM_TYPE_NODE`, relater.go:849 and 856).
@@ -441,7 +445,11 @@ impl Checker {
                     && !flags.intersects(side.unsure())
                     && self.is_nested_with_other_creators(t, stack, max_depth) =>
             {
-                side.unsure()
+                if self.job_order.in_other_order {
+                    side | side.only_here()
+                } else {
+                    side.unsure()
+                }
             }
             Nesting::No => ExpandingFlags::NONE,
         }
@@ -463,7 +471,11 @@ impl Checker {
                 self.never_final();
                 nesting == Nesting::YesHere
             }
-            Nesting::Unsure | Nesting::Cut => {
+            Nesting::Unsure => {
+                self.order_is_open();
+                self.job_order.in_other_order
+            }
+            Nesting::Cut => {
                 self.first_decides();
                 true
             }

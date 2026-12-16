@@ -166,11 +166,14 @@ pub(crate) fn is_one_thread() -> bool {
     store_threads() == Some(1)
 }
 
-/// Tests of the store: `GOPORT_STORE_PAUSE=<seed>`.
+/// Tests of the store: `GOPORT_STORE_PAUSE=<seed>`, `GOPORT_STORE_LOSE=<count>`.
 #[cfg(feature = "stress")]
 pub(crate) fn set_store_pauses() {
     if let Ok(seed) = std::env::var("GOPORT_STORE_PAUSE") {
         goport_cell::stress::set_pauses(seed.parse().expect("a number"));
+    }
+    if let Ok(count) = std::env::var("GOPORT_STORE_LOSE") {
+        goport_cell::stress::set_losses(count.parse().expect("a number"));
     }
 }
 

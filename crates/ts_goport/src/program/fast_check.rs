@@ -200,6 +200,18 @@ pub(super) fn check_backwards(checker: &mut Checker, file: Node, check: Check) -
     diagnostics
 }
 
+/// Checks `file` with the other answer to each question for which the order of
+/// the types of other jobs decides (`Checker::order_is_open`), in the job of
+/// `checker`.
+fn check_in_other_order(checker: &mut Checker, file: Node, check: Check) -> Vec<Diagnostic> {
+    let mut other = Box::new(checker.worker());
+    other.is_stopped.clone_from(&checker.is_stopped);
+    other.begin_file_in_other_order(file, checker);
+    let (diagnostics, _) = with_lookups(|| check(&mut other, file));
+    checker.job.outputs().others.push(other);
+    diagnostics
+}
+
 /// One check of files by all checkers of a program.
 pub(super) struct Pass {
     files: Arc<Vec<Node>>,
@@ -387,7 +399,11 @@ impl Pass {
             let file = self.files[i];
             with_checker_at(me, |checker| {
                 #[cfg(debug_assertions)]
-                checker.ask_random(file, &self.files);
+                if let Some(mut job) = checker.ask_random(file, &self.files) {
+                    self.add_errors_for_others(usize::MAX, job.public_errors());
+                    let globals = job.diagnostics.get_global_diagnostics();
+                    self.lock().globals.extend(globals);
+                }
                 checker.begin_file(file);
                 self.check_file(me, checker, i, check);
             });
@@ -454,7 +470,8 @@ impl Pass {
         let (diagnostics, lookups) = with_lookups(|| check(checker, file));
         checker.end_restrictive_forms();
         let has_limit = checker.limit_decides.take();
-        let has_sign = checker.first_file_decides.take() || has_limit;
+        let mut has_sign = checker.first_file_decides.take() || has_limit;
+        let has_doubt = checker.has_open_order.take();
         if self.is_stopped() {
             // The check of the file can have ended early.
             return;
@@ -475,11 +492,24 @@ impl Pass {
         // The errors do not tell each cycle.
         let has_cycle = std::mem::take(&mut checker.cycle_decides)
             || cycle_errors.iter().any(|&(_, place, ..)| place == i);
-        let order_shows = has_cycle
-            && !is_equal(
-                &check_backwards(checker, file, check),
-                &checked.diagnostics,
-            );
+        // Go keeps what a value inside of a cycle had when the cycle closed. No
+        // error tells it when this job or another one makes the value again,
+        // without the cycle.
+        let is_silent = has_cycle && cycle_errors.is_empty();
+        let order_shows = is_silent
+            || has_cycle
+                && !is_equal(
+                    &check_backwards(checker, file, check),
+                    &checked.diagnostics,
+                );
+        if has_doubt && !has_sign {
+            // The outputs are of the types of one order.
+            has_sign = self.works_after_check()
+                || !is_equal(
+                    &check_in_other_order(checker, file, check),
+                    &checked.diagnostics,
+                );
+        }
         // Before the file counts as checked (`State::open`).
         if has_sign {
             self.add_errors_for_others(i, checker.job.public_errors());

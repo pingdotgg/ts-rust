@@ -924,6 +924,11 @@ impl Checker {
                             false,
                             Node::NIL,
                         );
+                        if self.has_frames() && self.low() == 0 {
+                            // A circle of imports: who asks first decides
+                            // which names are found, and finds its errors.
+                            self.reach_limit();
+                        }
                         if base_symbol.is_nil()
                             || !base_symbol.flags().intersects(SymbolFlags::INTERFACE)
                         {
@@ -937,7 +942,9 @@ impl Checker {
                         {
                             // A circle of interfaces (TS2310): the one that is
                             // asked for first decides which get a `this` type.
-                            self.first_decides();
+                            // The declared type is public at once, so the
+                            // other files do not see that it is a question.
+                            self.reach_limit();
                         }
                         if declared.as_interface_type().this_type().is_some() {
                             return false;

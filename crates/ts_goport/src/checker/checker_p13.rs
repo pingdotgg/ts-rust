@@ -304,7 +304,7 @@ impl Checker {
                 if !right.text().is_empty()
                     && !self.check_and_report_error_for_extending_interface(node)
                 {
-                    self.add_deferred_diagnostic(Rc::new(move |c: &mut Checker| {
+                    let report = Rc::new(move |c: &mut Checker| {
                         // must be deferred because reporting this error can cause us to materialize the containing type completely (to print it), leading to erroneous circularity errors
                         let containing_type = if c.is_this_type_parameter(left_type) {
                             apparent_type
@@ -312,7 +312,8 @@ impl Checker {
                             left_type
                         };
                         c.report_nonexistent_property(right, containing_type, is_unchecked_js);
-                    }));
+                    });
+                    self.report_once(right, |c| c.add_deferred_diagnostic(report));
                 }
                 return self.error_type;
             }

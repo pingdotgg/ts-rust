@@ -253,6 +253,12 @@ fn p1_add_length(b: &Rc<RefCell<NodeBuilderImpl>>, n: usize) {
 
 // Go: checker/nodebuilderimpl.go:326 getAccessStack
 fn get_access_stack(ref_: Node) -> Vec<Node> {
+    if !is_type_reference_node(ref_) {
+        // Go's cast stops: the name of a type in a generic method of an
+        // exported generic class. The name is nil here, and this loop would
+        // not end.
+        crate::core::go_panic("Invalid node cast to TypeReferenceNode".to_string());
+    }
     let mut state = ref_.type_name();
     let mut ids: Vec<Node> = Vec::new();
     while !is_identifier(state) {

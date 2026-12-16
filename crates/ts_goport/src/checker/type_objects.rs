@@ -537,33 +537,29 @@ const MAX_TYPE_BYTES: usize = 104;
 const LITERAL_NUMBER: usize = TypeKind::Literal.bytes();
 
 impl TypeKind {
-    const ALL: [(Self, usize, &'static str); 21] = [
-        (Self::Nil, 24, "nil"),
-        (Self::Intrinsic, 32, "IntrinsicType"),
+    const ALL: [(Self, usize); 21] = [
+        (Self::Nil, 24),
+        (Self::Intrinsic, 32),
         // A number literal has 8 bytes more (`alloc_number_literal`).
-        (Self::Literal, 40, "LiteralType"),
-        (Self::UniqueESSymbol, 32, "UniqueESSymbolType"),
-        (Self::TypeParameter, 48, "TypeParameter"),
-        (Self::Index, 40, "IndexType"),
-        (Self::IndexedAccess, 40, "IndexedAccessType"),
-        (Self::TemplateLiteral, 56, "TemplateLiteralType"),
-        (Self::StringMapping, 32, "StringMappingType"),
-        (Self::Substitution, 40, "SubstitutionType"),
-        (Self::Conditional, 72, "ConditionalType"),
-        (Self::Union, 88, "UnionType"),
-        (Self::Intersection, 88, "IntersectionType"),
-        (Self::Object, 64, "ObjectType"),
-        (
-            Self::InstantiationExpression,
-            64,
-            "InstantiationExpressionType",
-        ),
-        (Self::Mapped, 88, "MappedType"),
-        (Self::ReverseMapped, 80, "ReverseMappedType"),
-        (Self::EvolvingArray, 72, "EvolvingArrayType"),
-        (Self::TypeReference, 64, "TypeReference"),
-        (Self::Interface, 88, "InterfaceType"),
-        (Self::Tuple, MAX_TYPE_BYTES, "TupleType"),
+        (Self::Literal, 40),
+        (Self::UniqueESSymbol, 32),
+        (Self::TypeParameter, 48),
+        (Self::Index, 40),
+        (Self::IndexedAccess, 40),
+        (Self::TemplateLiteral, 56),
+        (Self::StringMapping, 32),
+        (Self::Substitution, 40),
+        (Self::Conditional, 72),
+        (Self::Union, 88),
+        (Self::Intersection, 88),
+        (Self::Object, 64),
+        (Self::InstantiationExpression, 64),
+        (Self::Mapped, 88),
+        (Self::ReverseMapped, 80),
+        (Self::EvolvingArray, 72),
+        (Self::TypeReference, 64),
+        (Self::Interface, 88),
+        (Self::Tuple, MAX_TYPE_BYTES),
     ];
 
     /// The size of a type of this kind.
@@ -571,12 +567,6 @@ impl TypeKind {
     #[must_use]
     pub const fn bytes(self) -> usize {
         Self::ALL[self as usize].1
-    }
-
-    /// The name of the Go struct (`*checker.<name>`).
-    #[must_use]
-    pub fn go_struct_name(self) -> &'static str {
-        Self::ALL[self as usize].2
     }
 
     /// The kind embeds Go `ConstrainedType`.

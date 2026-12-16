@@ -1,10 +1,12 @@
 // Linked into the two instrumented tsc of build-release.sh, never into the shipped one (static musl Linux only). It takes
-// away what differs between two equal runs: random numbers, the clock, and the moment at which a timed wait ends.
+// away what differs between two equal runs: random numbers, the clock, the moment at which a timed wait ends, and what the
+// kernel says about the machine and the process.
 // The linker option --wrap puts the __wrap_ functions in place of musl's (__real_).
 #include <errno.h>
 #include <linux/futex.h>
 #include <stdarg.h>
 #include <stdatomic.h>
+#include <string.h>
 #include <sched.h>
 #include <sys/syscall.h>
 #include <time.h>
@@ -12,6 +14,7 @@
 
 #define SECOND 1000000000LL
 
+int __real_open(const char *path, int flags, ...);
 long __real_syscall(long n, ...);
 ssize_t __real_read(int fd, void *buf, size_t len);
 int __real_clock_gettime(clockid_t id, struct timespec *t);
@@ -28,6 +31,17 @@ long getrandom(void *buf, unsigned long len, unsigned flags) {
 int __wrap_fanotify_init(unsigned flags, unsigned event_flags) {
   (void)flags, (void)event_flags;
   errno = ENOSYS;
+  return -1;
+}
+
+// No file of /proc and /sys is there. They name the process id, the control group, the CPUs, the memory and the ignored signals.
+int __wrap_open(const char *path, int flags, ...) {
+  va_list args;
+  va_start(args, flags);
+  int mode = va_arg(args, int);
+  va_end(args);
+  if (strncmp(path, "/proc/", 6) && strncmp(path, "/sys/", 5)) return __real_open(path, flags, mode);
+  errno = ENOENT;
   return -1;
 }
 
