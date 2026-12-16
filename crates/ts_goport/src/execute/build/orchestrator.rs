@@ -991,13 +991,24 @@ impl Orchestrator {
             // that compiles makes its program now. A built task frees its
             // builder (Go `close(task.built)`). The taken tasks start in
             // the order they were taken.
+            let can_start = |task: &BuildTask| {
+                let is_done =
+                    |upstream: &UpstreamTask| upstream.task.borrow().state == TaskState::Done;
+                task.state == TaskState::Waiting && (clean || task.up_stream.iter().all(is_done))
+            };
+            // PORT: not in Go. The programs that compile together share the
+            // threads of the emit.
+            if THREADS {
+                let compiles =
+                    |task: &BuildTask| task.state == TaskState::Compiling || can_start(task);
+                let taken = &tasks[take_built..next_take];
+                let together = taken.iter().filter(|task| compiles(&task.borrow()));
+                crate::program::share_emit_threads(together.count());
+            }
             let mut progressed = false;
             for index in take_built..next_take {
                 let mut task = tasks[index].borrow_mut();
-                let is_done =
-                    |upstream: &UpstreamTask| upstream.task.borrow().state == TaskState::Done;
-                if task.state != TaskState::Waiting || !clean && !task.up_stream.iter().all(is_done)
-                {
+                if !can_start(&task) {
                     continue;
                 }
                 task.result = Some(self.new_task_result());
