@@ -296,7 +296,7 @@ slot_kinds! {
     Discriminant
     // Of a node.
     NodeType NodeSignature NodeSymbol ContextChecked InitializerIsUndefined EnumValues
-    AssignmentsMarked
+    AssignmentsMarked PropertyReported
     // Of the job of a file.
     Report
 }
@@ -831,6 +831,8 @@ bit_slots! {
     /// The assignments in a function or a file are in the links of their
     /// symbols.
     AssignmentsMarked(Node) = NodeCheckFlags ASSIGNMENTS_MARKED;
+    /// The name of a missing property has its error (`Checker::report_once`).
+    PropertyReported(Node) = NodeCheckFlags TYPE_CHECKED;
 }
 
 /// Facts of nodes with a table of their own.
