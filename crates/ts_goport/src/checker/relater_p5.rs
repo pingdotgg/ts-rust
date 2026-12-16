@@ -1837,13 +1837,12 @@ impl Checker {
             if error_node.is_some() {
                 let sf = get_source_file_of_node(error_node);
                 if sf.is_some() {
-                    self.effect_relation_errors.entry(sf).or_default().push(
-                        crate::effect::RelationError {
-                            source,
-                            target,
-                            error_node,
-                        },
-                    );
+                    let error = crate::effect::RelationError {
+                        source,
+                        target,
+                        error_node,
+                    };
+                    self.add_relation_error(sf, error);
                 }
             }
         }

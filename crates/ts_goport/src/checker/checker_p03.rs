@@ -219,7 +219,7 @@ impl Checker {
                 )
             });
             // Effect-TS/tsgo patch 002: clear any stale relation errors before type checking.
-            self.effect_relation_errors.remove(&source_file);
+            self.job.relation_errors.remove(&source_file);
             // Grammar checking
             self.check_grammar_source_file(source_file);
             self.job.renamed_binding_elements_in_types = Vec::new();
