@@ -223,25 +223,27 @@ one() {
 }
 
 # profile <tsc> <out.profdata> [<out tiers.csv>]
-# On Linux two trainings of one tsc give nearly the same profile. The set runs from a copy in memory (/dev/shm), so no
-# thread waits for a disk, and file times and the order in a directory are the same. All threads get one CPU and
-# the FIFO scheduler: a thread runs until it waits, and none loses counts to another (the counters are not atomic).
-# GOMAXPROCS keeps the 16 threads of a usual machine. Addresses, environment and working directory are fixed (the shell gives the
-# last one to the tsc, and a longer text there moves the stack), and pgo-train-rt.c fixes the clock.
+# On Linux two trainings of one tsc give the same profile, also on two machines. The set runs from a copy in memory
+# (/dev/shm), so no thread waits for a disk, and file times and the order in a directory are the same. All threads get one CPU
+# and the FIFO scheduler: a thread runs until it waits, and none loses counts to another (the counters are not atomic).
+# GOMAXPROCS keeps the 16 threads of a usual machine. Addresses, process ids, limits, signals, environment and working
+# directory are fixed (the shell gives the last one to the tsc, and a longer text there moves the stack), and pgo-train-rt.c
+# fixes the clock and hides the machine.
 # What is left: in 1 of 40 runs, another process (one that reads /proc) holds a lock of the kernel, and the threads take
 # another order. So the set runs until pgo-merge.py has two equal profiles of each run.
-# chrt needs root, so this needs sudo with no password.
+# chrt and unshare need root, so this needs sudo with no password.
 profile() {
-  local tsc=$1 set shm=/dev/shm/tsc-train fifo=(prlimit --rtprio=50 chrt -f 50)
+  local tsc=$1 set shm=/dev/shm/tsc-train
+  local fixed=(unshare --fork --pid --mount-proc prlimit --rtprio=50 --nofile=1024:65536 chrt -f 50)
   shift
   rm -rf "$1" "$dir/profiles"
   mkdir -p "$dir/profiles"
   merge() { python "$repo/crates/ts_goport/scripts/pgo-merge.py" "$LLVM_PROFDATA" "$dir/profiles" "$@"; }
   if [[ $(uname -s) == Linux ]]; then
     sudo -n true || { echo "error: the training needs sudo with no password on Linux" >&2; exit 1; }
-    if ! sudo -n "${fifo[@]}" true; then
-      echo "warning: no FIFO scheduler here, so the set runs one time. The next build of this source gives other bytes." >&2
-      fifo=()
+    if ! sudo -n "${fixed[@]}" true; then
+      echo "warning: no FIFO scheduler or process ids of its own here, so the set runs one time. The next build of this source gives other bytes." >&2
+      fixed=()
     fi
     rm -rf "$shm"
     mkdir "$shm"
@@ -250,12 +252,12 @@ profile() {
     for set in 1 2 3 4 5 6 7 8; do
       mkdir "$shm/profiles"
       # shellcheck disable=SC2024 # the log is not root's
-      sudo -n ${fifo[@]+"${fifo[@]}"} taskset -c 1 setarch -R sudo -n -u "$(id -un)" env -i -C "$shm" HOME="$shm/home" \
-        PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 GOMAXPROCS=16 GOPORT_THP_GUARD=force GOPORT_LAUNCH=0 \
+      sudo -n ${fixed[@]+"${fixed[@]}"} taskset -c 1 setarch -R sudo -n -u "$(id -un)" env -i --default-signal -C "$shm" HOME="$shm/home" \
+        PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 TZ=UTC GOMAXPROCS=16 GOPORT_THP_GUARD=force GOPORT_LAUNCH=0 \
         PGO_PROFILE_DIR="$shm/profiles" "$repo/scripts/goport/pgo-train.sh" run "$shm" "$(realpath "$tsc")" > "$shm/log" || { cat "$shm/log"; exit 1; }
       mv "$shm/profiles" "$dir/profiles/$set"
       ((set > 1)) || cat "$shm/log"
-      ((set == 1 && ${#fifo[@]})) || ! merge "$@" || break
+      ((set == 1 && ${#fixed[@]})) || ! merge "$@" || break
     done
     rm -rf "$shm"
   else

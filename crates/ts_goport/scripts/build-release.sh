@@ -14,9 +14,8 @@
 #      Linux: rustc does not do the LTO, lld does. pgo-link.sh is the linker: it counts and trains once more after the
 #      inliner (cs.profdata), makes the unwind tables smaller, and links. macOS and Windows: rustc does the LTO.
 #
-# Two builds of one commit with the same profiles (RELEASE_PROFILES) and, on Linux, the same cc (it compiles memfast.c and
-# calls the linker) give the same bytes, on any machine and at any path. A new training can give a few functions other counts,
-# because the tsc and std read /proc: then the size and the speed are equal, the bytes are not.
+# On Linux, two builds of one commit with the same cc (it compiles memfast.c and calls the linker) give the same bytes: on any
+# machine, at any path, for any user. On macOS and Windows only with the same profiles (RELEASE_PROFILES).
 #
 # env: RELEASE_TRAIN     dir of the training projects (default /tmp/tsc-train). pgo-train.sh setup fills it: git and npm.
 #      RELEASE_PROFILES  an <out-dir> of the same commit and target: take its profiles, no training
@@ -73,9 +72,9 @@ case $target in
     flags+=" -Ctarget-feature=+crt-static -Crelocation-model=static"
     flags+="$(link -fuse-ld=lld "-B$llvm/gcc-ld" -Wl,--icf=all -Wl,-z,keep-text-section-prefix)"
     [[ $target != x86_64-* ]] || flags+=" $("$here/memfast.sh" "$work/memfast.o")"
-    wrap=-Wl,--wrap=syscall,--wrap=read,--wrap=clock_gettime,--wrap=clock_nanosleep,--wrap=fanotify_init
-    "$CC" -O1 -c "$here/pgo-train-rt.c" -o "$work/pgo-train-rt.o"
-    "$CC" -O1 -DCONTEXT_SENSITIVE -c "$here/pgo-train-rt.c" -o "$work/pgo-train-rt-cs.o"
+    wrap=-Wl,--wrap=syscall,--wrap=open,--wrap=read,--wrap=clock_gettime,--wrap=clock_nanosleep,--wrap=fanotify_init
+    "$CC" -O1 -U_FORTIFY_SOURCE -c "$here/pgo-train-rt.c" -o "$work/pgo-train-rt.o"
+    "$CC" -O1 -U_FORTIFY_SOURCE -DCONTEXT_SENSITIVE -c "$here/pgo-train-rt.c" -o "$work/pgo-train-rt-cs.o"
     gen+=" -Clinker=$CC$(link "$work/pgo-train-rt.o" $wrap)"
     # A function that cannot unwind needs no unwind table. (Windows needs one for each function, macOS makes its own form.)
     use+="$(llvm force-remove-attribute=uwtable "${opt[@]:0:4}")"
