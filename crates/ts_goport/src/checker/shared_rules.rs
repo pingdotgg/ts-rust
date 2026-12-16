@@ -487,6 +487,14 @@ impl Checker {
         // A lost check begins again, and what it finds now does not count. It
         // even puts its count to the limit, to end soon (`note_instantiations`).
         if self.shared_rules.limits && !self.job.is_lost {
+            if std::env::var("GOPORT_SOFT").is_ok() {
+                if self.is_stopped.is_some() {
+                    self.first_file_decides.set(true);
+                    Stats::add_sign_place(|| self.checked_file_index(), Location::caller());
+                    self.never_final();
+                }
+                return;
+            }
             self.limit_decides.set(true);
             self.stop_workers(format_args!("a limit, {}", Location::caller()));
         }

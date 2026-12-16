@@ -378,7 +378,7 @@ impl Pass {
             declarations: (options().no_emit.is_true() || options().no_emit_on_error.is_true())
                 && options().get_emit_declarations(),
             most_signs: std::env::var("GOPORT_MOST_SIGNS").map_or(16 + all.len() / 32, |it| it.parse().unwrap()),
-            most_private: 30_000 + 100 * all.len(),
+            most_private: std::env::var("GOPORT_MOST_PRIVATE").map_or(30_000 + 100 * all.len(), |it| it.parse().unwrap()),
             stopped: OfThreads::new(AtomicBool::new(false)),
             emit: None,
             state: Mutex::new(State {
