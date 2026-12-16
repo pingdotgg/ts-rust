@@ -1386,11 +1386,13 @@ mod tests {
         let operator = f.new_token(SyntaxKind::OpenBraceToken);
         let binary = f.new_binary_expression(ModifierList::NIL, left, Node::NIL, operator, right);
         let mut printer = new_printer(PrinterOptions::default(), PrintHandlers::default(), None);
+        let payload = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            printer.get_binary_expression_precedence(binary)
+        }))
+        .expect_err("no panic");
         assert_eq!(
-            crate::core::go_panic_text(|| {
-                printer.get_binary_expression_precedence(binary);
-            }),
-            "unhandled precedence: -1"
+            payload.downcast_ref::<String>().map(String::as_str),
+            Some("unhandled precedence: -1")
         );
     }
 }
