@@ -16,8 +16,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 // entry and not 44, and an insert takes the same time.
 const LARGE: usize = if cfg!(miri) { 1 << 10 } else { 64 << 10 };
 
-/// Before a small array: the next one in its list, and its bytes. So the
-/// slots are still at a multiple of 16 bytes.
+/// Before a small array: the next one in its list, its bytes, and its place in
+/// `SPARE`. So the slots are still at a multiple of 16 bytes.
 const HEAD: u32 = units(16);
 
 /// The arrays of a table.
@@ -29,7 +29,10 @@ pub(crate) struct Arrays {
     large: Vec<Bump>,
 }
 
-/// The small arrays that no table has. A thread uses its own place in `SPARE`.
+/// The small arrays that no table has. A thread uses its own place in `SPARE`,
+/// and an array goes back to the place that it came from. When it went to the
+/// place of the thread that drops the table, the threads that make the tables
+/// never got it again.
 struct Spare {
     /// A size in bytes, and the list of the arrays of that size.
     lists: Vec<(u32, u32)>,
@@ -49,14 +52,19 @@ static SPARE: [Mutex<Spare>; PLACES] = [const {
 /// wasm has one thread.
 const PLACES: usize = if cfg!(target_family = "wasm") { 1 } else { 32 };
 
-fn spare() -> MutexGuard<'static, Spare> {
+/// The place of this thread.
+fn place() -> u32 {
     static THREADS: AtomicUsize = AtomicUsize::new(0);
     thread_local! {
         static THREAD: usize = THREADS.fetch_add(1, Relaxed);
     }
     // A thread that ends has no number.
     let thread = THREAD.try_with(|thread| *thread).unwrap_or(0);
-    let spare = &SPARE[thread % SPARE.len()];
+    (thread % PLACES) as u32
+}
+
+fn spare(place: u32) -> MutexGuard<'static, Spare> {
+    let spare = &SPARE[place as usize];
     spare.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -98,12 +106,14 @@ impl Arrays {
         }
         #[allow(clippy::cast_possible_truncation)]
         let size = bytes as u32;
-        let mut spare = spare();
+        let place = place();
+        let mut spare = spare(place);
         let list = spare.list(size);
         let mut array = *list;
         if array == NIL {
             array = aligned(&spare.heap, bytes + 16) + HEAD;
             raw::store32(array - HEAD, 4, size);
+            raw::store32(array - HEAD, 8, place);
         } else {
             *list = raw::load32(array - HEAD, 0);
             drop(spare);
@@ -130,9 +140,16 @@ impl Drop for Arrays {
         }
         // Another thread can have made these arrays.
         let _all = crate::writers::Shared::new();
-        let mut spare = spare();
+        let mut last = raw::load32(self.small - HEAD, 8);
+        let mut spare = spare(last);
         while self.small != NIL {
             let array = self.small;
+            let place = raw::load32(array - HEAD, 8);
+            if place != last {
+                drop(spare);
+                spare = self::spare(place);
+                last = place;
+            }
             self.small = raw::load32(array - HEAD, 0);
             let list = spare.list(raw::load32(array - HEAD, 4));
             raw::store32(array - HEAD, 0, *list);
