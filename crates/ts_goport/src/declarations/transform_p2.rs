@@ -5,7 +5,7 @@
 //! `ensureType`, `ensureModifiers`, `preserveJsDoc`, ...) are called with their
 //! Go snake names.
 
-use super::diagnostics::SymbolAccessibilityDiagnostic;
+use super::diagnostics::{DiagnosticContext, SymbolAccessibilityDiagnostic};
 use super::tracker::SymbolTrackerImpl;
 use super::transform::DeclarationTransformer;
 use super::transform_p3::is_common_js_alias_export;
@@ -22,16 +22,14 @@ fn optimistic() -> AutoGenerateOptions {
     AutoGenerateOptions::of(GeneratedIdentifierFlags::OPTIMISTIC)
 }
 
-/// Go `func(_ printer.SymbolAccessibilityResult) *SymbolAccessibilityDiagnostic`
-/// that reports `Default_export_of_the_module_has_or_is_using_private_name_0`
-/// on `input`. Go writes this closure inline three times.
-fn default_export_diagnostic(input: Node) -> super::diagnostics::GetSymbolAccessibilityDiagnostic {
-    Rc::new(move |_: &SymbolAccessibilityResult| {
-        Some(SymbolAccessibilityDiagnostic {
-            diagnostic_message: diag::Default_export_of_the_module_has_or_is_using_private_name_0,
-            error_node: input,
-            type_name: Node::NIL,
-        })
+/// Go `customDiagnosticContext(func(_) { .. })` with
+/// `Default_export_of_the_module_has_or_is_using_private_name_0` on `input`.
+/// Go writes it inline three times.
+fn default_export_diagnostic(input: Node) -> DiagnosticContext {
+    DiagnosticContext::Custom(SymbolAccessibilityDiagnostic {
+        diagnostic_message: diag::Default_export_of_the_module_has_or_is_using_private_name_0,
+        error_node: input,
+        type_name: Node::NIL,
     })
 }
 
@@ -159,7 +157,15 @@ impl DeclarationTransformer<'_> {
             .is_some()
             && is_variable_declaration_initialized_to_require(input)
         {
-            return self.transform_cjs_require_variable_declaration(input);
+            if can_transform_cjs_require_to_import(input) {
+                return self.transform_cjs_require_variable_declaration(input);
+            }
+            // Declare dynamic, nested and rest bindings with their types; the remaining bindings are imported by transformVariableStatement.
+            let f = self.emit_context.factory();
+            let elements = Nodes::filter(f, &input.name().elements(), &mut |elem| {
+                !is_cjs_require_importable_binding(elem)
+            });
+            return self.recreate_binding_elements(&elements);
         }
         if is_binding_pattern(input.name()) && has_any_binding_initializers(input.name()) {
             return self.recreate_binding_pattern(input.name());
@@ -196,15 +202,40 @@ impl DeclarationTransformer<'_> {
 
             // `const {x, y: z} = require("something")` -> `import {x, y as z} from "something"`
             let b = input.name();
+            let imports_all_bindings = can_transform_cjs_require_to_import(input);
             let mut import_specifiers = Nodes::new();
             for elem in b.elements().iter() {
                 if !is_identifier(elem.name()) {
                     continue; // nested destructuring, bail
                 }
-                import_specifiers.push(
-                    f,
-                    f.new_import_specifier(false, elem.property_name(), elem.name()),
-                );
+                if !imports_all_bindings && !is_cjs_require_importable_binding(elem) {
+                    continue; // declared as a variable by transformVariableDeclaration
+                }
+                let mut property_name = elem.property_name();
+                if property_name.is_some()
+                    && !is_identifier(property_name)
+                    && !is_string_literal(property_name)
+                {
+                    // numeric and literal computed keys aren't valid import names, so normalize them to an identifier or string
+                    let mut text =
+                        get_property_name_for_property_name_node(property_name).to_string();
+                    if is_computed_property_name(property_name)
+                        && is_signed_numeric_literal(property_name.expression())
+                    {
+                        // the property key is the string form of the number, so `[-0]` names property "0"
+                        text = crate::jsnum::from_string(&text).to_string();
+                    }
+                    property_name = if is_identifier_text(&text, LanguageVariant::STANDARD) {
+                        f.new_identifier(text)
+                    } else {
+                        f.new_string_literal(text, TokenFlags::NONE)
+                    };
+                }
+                import_specifiers
+                    .push(f, f.new_import_specifier(false, property_name, elem.name()));
+            }
+            if !imports_all_bindings && import_specifiers.is_empty() {
+                return Node::NIL;
             }
             f.new_import_declaration(
                 ModifierList::NIL,
@@ -221,9 +252,14 @@ impl DeclarationTransformer<'_> {
 
     // Go: transformers/declarations/transform.go:902 DeclarationTransformer.recreateBindingPattern
     pub(super) fn recreate_binding_pattern(&mut self, input: Node) -> Node {
+        self.recreate_binding_elements(&input.elements())
+    }
+
+    // Go: transformers/declarations/transform.go:962 DeclarationTransformer.recreateBindingElements
+    fn recreate_binding_elements(&mut self, elements: &[Node]) -> Node {
         let f = self.emit_context.factory();
         let mut results = Nodes::new();
-        for elem in input.elements().iter() {
+        for &elem in elements {
             let result = self.recreate_binding_element(elem);
             if result.is_nil() {
                 continue;
@@ -670,8 +706,7 @@ impl DeclarationTransformer<'_> {
             return export_assignment;
         }
 
-        self.state.borrow_mut().get_symbol_accessibility_diagnostic =
-            Some(default_export_diagnostic(input));
+        self.state.borrow_mut().diagnostic_context = default_export_diagnostic(input);
         self.tracker.push_error_fallback_node(assignment);
 
         // Check if the expression is a class expression - emit as a class declaration + export assignment
@@ -1004,8 +1039,7 @@ impl DeclarationTransformer<'_> {
             if name.text() == "default" {
                 // const _default: Type; export default _default;
                 let new_id = f.new_unique_name_ex("_default", optimistic());
-                self.state.borrow_mut().get_symbol_accessibility_diagnostic =
-                    Some(default_export_diagnostic(input));
+                self.state.borrow_mut().diagnostic_context = default_export_diagnostic(input);
                 self.tracker.push_error_fallback_node(input);
                 let type_ = self.ensure_type(input, false);
                 let var_decl = f.new_variable_declaration(new_id, Node::NIL, type_, Node::NIL);
@@ -1054,8 +1088,7 @@ impl DeclarationTransformer<'_> {
         }
         // const _exported: Type; export {_exported as "name"};
         let new_id = f.new_unique_name_ex("_exported", optimistic());
-        self.state.borrow_mut().get_symbol_accessibility_diagnostic =
-            Some(default_export_diagnostic(input));
+        self.state.borrow_mut().diagnostic_context = default_export_diagnostic(input);
         self.tracker.push_error_fallback_node(input);
         let type_ = self.ensure_type(input, false);
         let var_decl = f.new_variable_declaration(new_id, Node::NIL, type_, Node::NIL);
@@ -1082,6 +1115,25 @@ impl DeclarationTransformer<'_> {
         self.remove_all_comments(assignment);
         f.new_syntax_list(&[statement, assignment])
     }
+}
+
+// Go: transformers/declarations/transform.go:887 canTransformCjsRequireToImport
+/// Every binding of `const { .. } = require("m")` can be an import specifier.
+pub(super) fn can_transform_cjs_require_to_import(decl: Node) -> bool {
+    let name = decl.name();
+    !is_object_binding_pattern(name)
+        || name
+            .elements()
+            .iter()
+            .all(is_cjs_require_importable_binding)
+}
+
+// Go: transformers/declarations/transform.go:900 isCjsRequireImportableBinding
+fn is_cjs_require_importable_binding(elem: Node) -> bool {
+    let property_name = elem.property_name();
+    is_identifier(elem.name())
+        && elem.dot_dot_dot_token().is_nil()
+        && (property_name.is_nil() || !is_dynamic_name(property_name))
 }
 
 // Go: transformers/declarations/transform.go:854 hasAnyBindingInitializers
