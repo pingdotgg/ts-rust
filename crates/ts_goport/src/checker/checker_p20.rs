@@ -568,14 +568,7 @@ impl Checker {
         }
         if report_errors && !self.declaration_belongs_to_private_ambient_member(element) {
             let any_type = self.any_type;
-            let report = |c: &mut Self| {
-                c.report_implicit_any(element, any_type, WideningKind::NORMAL);
-            };
-            if is_part_of_parameter_declaration(element) {
-                self.check_part_of_parameter(element, report);
-            } else {
-                report(self);
-            }
+            self.report_implicit_any(element, any_type, WideningKind::NORMAL);
         }
         // When we're including the pattern in the type (an indication we're obtaining a contextual type), we
         // use a non-inferrable any type. Inference will never directly infer this type, but it is possible
@@ -1542,7 +1535,10 @@ impl Checker {
             let mut export_symbol = self.kept_alias_target(symbol);
             if export_symbol.is_nil() {
                 let alias_declaration = self.get_declaration_of_alias_symbol(symbol);
-                export_symbol = self.get_target_of_alias_declaration(alias_declaration);
+                export_symbol = self.get_target_of_alias_declaration(
+                    alias_declaration,
+                    false, /*dontRecursivelyResolve*/
+                );
             }
             // It only makes sense to get the type of a value symbol. If the result of resolving
             // the alias is not a value, then it has no type. To get the type associated with a

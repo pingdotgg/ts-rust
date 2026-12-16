@@ -1204,8 +1204,12 @@ impl Checker {
         resolved
     }
 
-    // Go: checker/checker.go:14922 getTargetOfNamespaceImport
-    pub fn get_target_of_namespace_import(&mut self, node: Node) -> SymbolId {
+    // Go: checker/checker.go:14963 getTargetOfNamespaceImport
+    pub fn get_target_of_namespace_import(
+        &mut self,
+        node: Node,
+        dont_recursively_resolve: bool,
+    ) -> SymbolId {
         let module_specifier = self.get_module_specifier_for_import_or_export(node);
         let import_attributes_type =
             self.get_type_from_import_attributes(get_import_attributes(node.parent().parent()));
@@ -1215,13 +1219,22 @@ impl Checker {
             false, /*ignoreErrors*/
             import_attributes_type,
         );
-        let resolved = self.resolve_es_module_symbol(immediate, node, module_specifier);
+        let resolved = self.resolve_es_module_symbol(
+            immediate,
+            node,
+            module_specifier,
+            dont_recursively_resolve,
+        );
         self.mark_symbol_of_alias_declaration_if_type_only(node, Node::NIL);
         resolved
     }
 
-    // Go: checker/checker.go:14930 getTargetOfNamespaceExport
-    pub fn get_target_of_namespace_export(&mut self, node: Node) -> SymbolId {
+    // Go: checker/checker.go:14971 getTargetOfNamespaceExport
+    pub fn get_target_of_namespace_export(
+        &mut self,
+        node: Node,
+        dont_recursively_resolve: bool,
+    ) -> SymbolId {
         let module_specifier = self.get_module_specifier_for_import_or_export(node);
         if module_specifier.is_some() {
             let import_attributes_type =
@@ -1232,7 +1245,12 @@ impl Checker {
                 false, /*ignoreErrors*/
                 import_attributes_type,
             );
-            let resolved = self.resolve_es_module_symbol(immediate, node, module_specifier);
+            let resolved = self.resolve_es_module_symbol(
+                immediate,
+                node,
+                module_specifier,
+                dont_recursively_resolve,
+            );
             self.mark_symbol_of_alias_declaration_if_type_only(node, Node::NIL);
             return resolved;
         }
@@ -1308,8 +1326,12 @@ impl Checker {
         // PERF: the export lookups below take the name's `Name`
         // (`text_name`), so they compare name ids.
         let name_key = name.text_name();
-        let target_symbol =
-            self.resolve_es_module_symbol(module_symbol, specifier, module_specifier);
+        let target_symbol = self.resolve_es_module_symbol(
+            module_symbol,
+            specifier,
+            module_specifier,
+            false, /*dontRecursivelyResolve*/
+        );
         if target_symbol.is_some() {
             // Note: The empty string is a valid module export name:
             //

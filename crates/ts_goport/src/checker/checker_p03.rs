@@ -115,7 +115,7 @@ impl Checker {
         Node::NIL
     }
 
-    // Go: checker/checker.go:2222 getImmediateAliasedSymbol
+    // Go: checker/checker.go:2228 getImmediateAliasedSymbol
     pub fn get_immediate_aliased_symbol(&mut self, symbol: SymbolId) -> SymbolId {
         debug_assert!(
             symbol.flags().intersects(SymbolFlags::ALIAS),
@@ -124,13 +124,21 @@ impl Checker {
         let links = self.alias_symbol_links(symbol);
         let mut target = self.get(links.immediate_target());
         if target.is_nil() {
-            target = self.kept_alias_target(symbol);
+            let node = self.get_declaration_of_alias_symbol(symbol);
+            if node.is_nil() {
+                panic!("Unexpected nil in getImmediateAliasedSymbol");
+            }
+            // PORT: `resolveAlias` keeps its target, but it resolves the target
+            // of `* as ns` further than this function.
+            if !matches!(
+                node.kind(),
+                SyntaxKind::NamespaceImport | SyntaxKind::NamespaceExport
+            ) {
+                target = self.kept_alias_target(symbol);
+            }
             if target.is_nil() {
-                let node = self.get_declaration_of_alias_symbol(symbol);
-                if node.is_nil() {
-                    panic!("Unexpected nil in getImmediateAliasedSymbol");
-                }
-                target = self.get_target_of_alias_declaration(node);
+                target = self
+                    .get_target_of_alias_declaration(node, true /*dontRecursivelyResolve*/);
             }
             target = self.set(links.immediate_target(), target);
         }
@@ -941,7 +949,7 @@ impl Checker {
                         self.marker_sub_type_for_check
                     };
                     let target = self.create_marker_type(symbol, type_parameter, target_marker);
-                    // PORT: Go saves `typeParameter` (not the previous value) and restores it; kept as is.
+                    let save_variance_type_parameter = self.variance_type_parameter;
                     self.variance_type_parameter = type_parameter;
                     self.check_type_assignable_to(
                         source,
@@ -950,7 +958,7 @@ impl Checker {
                         Some(diag::Type_0_is_not_assignable_to_type_1_as_implied_by_variance_annotation),
                     );
                     self.open_variances.keep_markers(markers);
-                    self.variance_type_parameter = type_parameter;
+                    self.variance_type_parameter = save_variance_type_parameter;
                 }
             }
         }
@@ -1143,6 +1151,13 @@ impl Checker {
                     self.error(
                         node,
                         diag::Call_signature_which_lacks_return_type_annotation_implicitly_has_an_any_return_type,
+                        args![],
+                    );
+                }
+                SyntaxKind::IndexSignature => {
+                    self.error(
+                        node,
+                        diag::Index_signature_which_lacks_type_annotation_implicitly_has_an_any_type,
                         args![],
                     );
                 }

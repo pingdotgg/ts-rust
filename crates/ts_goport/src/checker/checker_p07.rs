@@ -145,6 +145,10 @@ impl Checker {
                 // variable renaming in function type notation is confusing,
                 // so we forbid it even if noUnusedLocals is not enabled
                 self.add_renamed_element(node);
+                // Still resolve the type like the end of this function does for every other declaration,
+                // so implicit any errors are reported by checking instead of by whatever asks for the type later
+                let symbol = self.get_symbol_of_declaration(node);
+                self.get_type_of_symbol(symbol);
                 return;
             }
             if is_object_binding_pattern(node.parent())
@@ -988,7 +992,7 @@ impl Checker {
             no_cache = true;
         }
         let frame = self.begin_fact(slot);
-        let result = self.get_iteration_types_of_iterable_worker(t, use_, error_node, no_cache);
+        let result = self.get_iteration_types_of_iterable_worker(t, use_, error_node);
         if no_cache {
             self.end(frame);
             return result;
@@ -1004,18 +1008,13 @@ impl Checker {
         t: TypeId,
         use_: IterationUse,
         error_node: Node,
-        no_cache: bool,
     ) -> IterationTypes {
         if t.flags().intersects(TypeFlags::UNION) {
             let types = t.types();
             let mut all_iteration_types: Vec<IterationTypes> = Vec::with_capacity(types.len());
             for constituent in types {
-                let iteration_types = self.get_iteration_types_of_iterable_worker(
-                    constituent,
-                    use_,
-                    Node::NIL,
-                    no_cache,
-                );
+                let iteration_types =
+                    self.get_iteration_types_of_iterable_worker(constituent, use_, Node::NIL);
                 if !iteration_types.has_types() {
                     if error_node.is_some() {
                         self.add_deferred_diagnostic(Rc::new(move |c: &mut Checker| {

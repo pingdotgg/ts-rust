@@ -977,7 +977,10 @@ impl Checker {
                         }
                         return;
                     }
-                    if node_is_present(subsequent_node.body()) {
+                    // Abstract methods can't have an implementation in the same class, so the next method can't be a misnamed one.
+                    if node_is_present(subsequent_node.body())
+                        && !has_syntactic_modifier(node, ModifierFlags::ABSTRACT)
+                    {
                         c.error(
                             error_node,
                             diag::Function_implementation_name_must_be_0,
