@@ -136,43 +136,10 @@ const MORE_LEVELS: usize = 6;
 /// How many types a walk through the parts of a type looks at.
 const BUDGET: u32 = 200;
 
-/// The generic type of `t` and the arguments that `t` has for it.
-fn instantiation_of(t: TypeId) -> Option<(u32, Vec<TypeId>)> {
-    let alias = t.alias();
-    if alias.is_some() && !alias.type_arguments().is_empty() {
-        return Some((alias.symbol().bits(), alias.type_arguments().to_vec()));
-    }
-    let mut arguments = Vec::new();
-    if t.object_flags().intersects(ObjectFlags::REFERENCE) {
-        // The arguments of a deferred reference are lazy.
-        return t.as_type_reference().node().is_nil().then(|| {
-            arguments.extend(t.as_type_reference().resolved_type_arguments().plain());
-            (t.target().bits(), arguments)
-        });
-    }
-    let generic = if t.flags().intersects(TypeFlags::CONDITIONAL) {
-        t.as_conditional_type().root().bits()
-    } else if t.flags().intersects(TypeFlags::OBJECT) && t.target().is_some() {
-        t.target().bits()
-    } else {
-        return None;
-    };
-    t.mapper().append_targets(&mut arguments);
-    Some((generic, arguments))
-}
-
 /// Is `t` the type of a conditional type node? Its instantiations are made
 /// from it, so it is older than all of them.
 fn is_declared_conditional(t: TypeId) -> bool {
     t.flags().intersects(TypeFlags::CONDITIONAL) && t.mapper().is_nil()
-}
-
-/// Has the tuple `t` all elements of the tuple `old`, and more?
-fn has_more_elements(t: TypeId, old: TypeId) -> bool {
-    let (Some((_, new)), Some((_, old))) = (instantiation_of(t), instantiation_of(old)) else {
-        return false;
-    };
-    new.len() > old.len() && (new.starts_with(&old) || new.ends_with(&old))
 }
 
 impl Checker {
@@ -366,25 +333,43 @@ impl Checker {
         found
     }
 
-    /// Are `t` and `last` instantiations of one generic type, `t` with
-    /// arguments that are made from those of `last`? That is a recursion that
-    /// does not end: `F<T>` that has an `F<G<T>>`, or an `F<[...T, K]>`.
-    fn grows_from(&self, t: TypeId, last: TypeId) -> bool {
-        let (Some((generic, new)), Some((last_generic, old))) =
-            (instantiation_of(t), instantiation_of(last))
-        else {
-            return false;
-        };
-        generic == last_generic
-            && new.len() == old.len()
-            && new != old
-            && new.iter().zip(&old).all(|(&new, &old)| {
-                new == old
-                    || self.is_made_from(new, old, &mut BUDGET.clone())
-                    || self.is_tuple_type(new)
-                        && self.is_tuple_type(old)
-                        && has_more_elements(new, old)
-            })
+    /// Do the last of the types in `same` get larger and larger? That is a
+    /// recursion that does not end: `F<T>` that has an `F<G<T>>`, or an
+    /// `F<[...T, K]>`. Some generic types can take turns in it.
+    fn is_growing(&self, same: &[TypeId]) -> bool {
+        let mut known = FxHashMap::default();
+        let first = same.len() - MORE_LEVELS;
+        let sizes: Vec<u32> = same[first - 3..]
+            .iter()
+            .map(|&t| self.size_of_type(t, 0, &mut known))
+            .collect();
+        (1..=3).any(|turns| (3..sizes.len()).all(|i| sizes[i] > sizes[i - turns]))
+    }
+
+    /// How many levels of parts `t` has (`for_each_part`), and elements of the
+    /// tuples in them. `known`: the types that have been counted.
+    fn size_of_type(
+        &self,
+        t: TypeId,
+        above: u32,
+        known: &mut FxHashMap<TypeId, u32>,
+    ) -> u32 {
+        if let Some(&size) = known.get(&t) {
+            return size;
+        }
+        if self.is_of_start(t) || above > 200 || known.len() > 10_000 {
+            return 0;
+        }
+        let (mut size, mut parts) = (0, 0);
+        self.for_each_part(t, &mut |part| {
+            parts += 1;
+            size = size.max(1 + self.size_of_type(part, above + 1, known));
+        });
+        if self.is_tuple_type(t) {
+            size += parts;
+        }
+        known.insert(t, size);
+        size
     }
 
     // ── Go `isDeeplyNestedType` ───────────────────────────────────────
@@ -549,10 +534,7 @@ impl Checker {
             Nesting::Yes
         } else if highest < max_depth + MORE_LEVELS {
             Nesting::Unsure
-        } else if (same.len() - MORE_LEVELS..same.len()).all(|i| {
-            // Two generic types can take turns: `F<T>[K]` and the `F<T>` in it.
-            (i.saturating_sub(3)..i).any(|j| self.grows_from(same[i], same[j]))
-        }) {
+        } else if same.len() >= MORE_LEVELS + 3 && self.is_growing(same) {
             // Each order cuts this at some level, and nothing until here
             // depends on the level.
             Nesting::Yes
@@ -591,7 +573,7 @@ impl Checker {
         if form.needs_constraint()
             || known.is_some() && {
                 let default = self.get_default_constraint_of_conditional_type(form);
-                self.base_constraint_of_others(default) != known
+                self.try_base_constraint(default) != known
             }
         {
             self.first_decides();

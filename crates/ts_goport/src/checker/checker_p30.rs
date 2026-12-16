@@ -952,7 +952,8 @@ impl Checker {
     /// known?
     #[inline]
     fn is_constraint_noted(&self, t: TypeId) -> bool {
-        self.shared_rules.depth && t.base_constraint_depth() > 0
+        self.shared_rules.depth
+            && (t.base_constraint_depth() > 0 || self.job_order.has_own_constraints)
     }
 
     /// Go `getResolvedBaseConstraint` with a stack.
@@ -1100,29 +1101,20 @@ impl Checker {
         if self.shared_rules.alone {
             return;
         }
-        if self.base_constraint_of_others(t) != constraint {
+        if self.get(t.resolved_base_constraint()) != constraint {
             self.never_final();
         }
     }
 
-    /// The base constraint of `t` as if this job had asked for nothing else.
+    /// The base constraint of `t`, which Go does not ask for here: a cycle
+    /// through the open type resolutions is none.
     #[cold]
     #[inline(never)]
-    pub fn base_constraint_of_others(&mut self, t: TypeId) -> TypeId {
-        if !has_base_constraint(t) {
-            return t;
-        }
-        let mut constraint = self.get(t.resolved_base_constraint());
-        if constraint.is_nil() {
-            let constraints = std::mem::take(&mut self.job_order.constraints);
-            let has_own = std::mem::take(&mut self.job_order.has_own_constraints);
-            let results: Vec<bool> = self.type_resolutions.iter().map(|r| r.result).collect();
-            constraint = self.base_constraint_in_chain(t, &mut ConstraintChain::default());
-            for (resolution, result) in self.type_resolutions.iter_mut().zip(results) {
-                resolution.result = result;
-            }
-            self.job_order.constraints = constraints;
-            self.job_order.has_own_constraints = has_own;
+    pub fn try_base_constraint(&mut self, t: TypeId) -> TypeId {
+        let results: Vec<bool> = self.type_resolutions.iter().map(|r| r.result).collect();
+        let constraint = self.get_resolved_base_constraint(t);
+        for (resolution, result) in self.type_resolutions.iter_mut().zip(results) {
+            resolution.result = result;
         }
         constraint
     }
@@ -1253,7 +1245,7 @@ impl Checker {
             if self.is_restrictive_in_job(t) {
                 // A checker of other files can have this one.
                 let other = self.get_distributive_constraint(t);
-                if other.is_some() && self.base_constraint_of_others(other) != base {
+                if other.is_some() && self.try_base_constraint(other) != base {
                     self.never_final();
                 }
             }
