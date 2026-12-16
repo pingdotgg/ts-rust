@@ -75,7 +75,8 @@ use super::file_jobs::FileJobs;
 use super::file_queue::FileQueue;
 use super::*;
 use crate::checker::file_job::{CYCLE_CODES, ForeignNodes, Others};
-use crate::checker::job_order::{Budget, Firsts};
+use crate::checker::frames::JobEnds;
+use crate::checker::job_order::{Budget, First, Firsts};
 use crate::checker::store_stats::Stats;
 use crate::emitter::program_emit::PrintedFile;
 use crate::frontend::compiler::ImportGraph;
@@ -431,29 +432,33 @@ impl Pass {
 
     /// The work of checker `me`, on its thread: checks files while there are any.
     pub(super) fn run(&self, me: usize, check: Check) {
-        if cfg!(debug_assertions) {
-            let run = std::panic::AssertUnwindSafe(|| self.run_jobs(me, check));
-            if let Err(panic) = std::panic::catch_unwind(run) {
-                let mut state = self.lock();
-                // The first one is the reason. The others have waited for it.
-                state.panic.get_or_insert(panic);
-                self.stop(&mut state);
-                goport_cell::shared::give_up();
-            }
-            return;
-        }
         // The second check of the program prints the panic when it has it too.
         // For who looks for faults: a debug build, `GOPORT_STORE_STATS=1`, or
         // `GOPORT_TRACE=1`.
-        if let Err(panic) = crate::core::go_recover(|| self.run_jobs(me, check)) {
-            drop(panic);
+        let jobs = || self.run_jobs(me, check);
+        let ended = if cfg!(debug_assertions) {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(jobs))
+        } else {
+            crate::core::go_recover(jobs)
+        };
+        let Err(panic) = ended else {
+            return;
+        };
+        let mut state = self.lock();
+        // A job that leaves is not in the middle of a step.
+        if !panic.is::<JobEnds>() {
+            if cfg!(debug_assertions) {
+                // The first one is the reason. The others have waited for it.
+                state.panic.get_or_insert(panic);
+            }
             goport_cell::shared::give_up();
             Stats::add_redo(|| format!("checker {me} has a panic"));
-            self.stop(&mut self.lock());
         }
+        self.stop(&mut state);
     }
 
     fn run_jobs(&self, me: usize, check: Check) {
+        crate::gostd::stack::begin_depth();
         let more = 1..crate::fast_mode::store_workers();
         let mut more = with_checker_at(me, |checker| {
             checker.is_stopped = Some(OfThreads::clone(&self.stopped));
@@ -733,16 +738,23 @@ impl Pass {
         alone.job_order.most_types = most_types;
         let has_ended =
             || self.is_stopped() || is_stopped.load(Ordering::Relaxed) || self.budget.is_over();
-        let (found, _) = with_lookups(|| {
-            for &file in &line {
-                check(&mut alone, file);
-                // Then the checker can check nothing more.
-                if has_ended() {
-                    return None;
+        let run = std::panic::AssertUnwindSafe(|| {
+            with_lookups(|| {
+                for &file in &line {
+                    check(&mut alone, file);
+                    // Then the checker can check nothing more.
+                    if has_ended() {
+                        return None;
+                    }
                 }
-            }
-            Some(AsGo::new(&mut alone, file, check))
+                Some(AsGo::new(&mut alone, file, check))
+            })
         });
+        let found = match std::panic::catch_unwind(run) {
+            Ok((found, _)) => found,
+            Err(panic) if panic.is::<JobEnds>() => None,
+            Err(panic) => std::panic::resume_unwind(panic),
+        };
         // The start of `alone`, which shares nothing, has ended this for the
         // thread.
         goport_cell::writers::begin();
@@ -804,9 +816,10 @@ impl Pass {
     }
 
     /// The files for which another file of their line has asked a question first,
-    /// and got another answer (`Checker::note_first`).
-    fn ask_who_is_first(&self, firsts: &[(usize, Firsts)]) -> BTreeSet<usize> {
-        let mut questions: FxHashMap<u64, Vec<(usize, u64)>> = FxHashMap::default();
+    /// and got another answer (`Checker::note_first`). None when a file that has
+    /// not asked can have a wrong one.
+    fn ask_who_is_first(&self, firsts: &[(usize, Firsts)]) -> Option<BTreeSet<usize>> {
+        let mut questions: FxHashMap<u64, Vec<(usize, First)>> = FxHashMap::default();
         for (file, firsts) in firsts {
             for (&question, &answer) in firsts {
                 questions.entry(question).or_default().push((*file, answer));
@@ -814,17 +827,20 @@ impl Pass {
         }
         let mut late = BTreeSet::new();
         for mut asked in questions.into_values() {
-            if asked.iter().all(|it| it.1 == asked[0].1) {
+            if asked.iter().all(|it| it.1.answer == asked[0].1.answer) {
                 continue;
             }
+            if asked.iter().any(|it| it.1.is_public) {
+                return None;
+            }
             asked.sort_unstable_by_key(|it| place_in_line(self.files[it.0]));
-            let line = |it: &(usize, u64)| place_in_line(self.files[it.0]).0;
+            let line = |it: &(usize, First)| place_in_line(self.files[it.0]).0;
             for asked in asked.chunk_by(|a, b| line(a) == line(b)) {
-                let others = asked.iter().filter(|it| it.1 != asked[0].1);
+                let others = asked.iter().filter(|it| it.1.answer != asked[0].1.answer);
                 late.extend(others.map(|it| it.0));
             }
         }
-        late
+        Some(late)
     }
 
     /// The results of `files` after the files before them in their lines.
@@ -959,7 +975,10 @@ impl Pass {
                 error,
             })
         }));
-        let late = self.ask_who_is_first(&state.firsts);
+        let Some(late) = self.ask_who_is_first(&state.firsts) else {
+            Stats::add_redo(|| "the first of two files answers a question for both".to_owned());
+            return None;
+        };
         let limits = std::mem::take(&mut state.limits);
         // In Go another file comes first and finds an error in this one. When
         // the values of this one depend on the order, its own errors can be

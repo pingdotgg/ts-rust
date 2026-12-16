@@ -1279,6 +1279,14 @@ impl GoSharedState {
             .map(|resolved| &**resolved)
     }
 
+    /// `resolved_modules` with the module kind of each import. Not in Go.
+    pub(super) fn resolved_modules_by_mode(
+        &self,
+    ) -> impl Iterator<Item = (ResolutionMode, &ResolvedModule)> + '_ {
+        let caches = self.resolved_modules.values().flatten();
+        caches.map(|(key, resolved)| (key.mode, &**resolved))
+    }
+
     // Go: compiler/program.go:2241 GetJSXRuntimeImportSpecifier
     pub(super) fn get_jsx_runtime_import_specifier(&self, path: &Path) -> (String, Node) {
         self.jsx_runtime_import_specifiers

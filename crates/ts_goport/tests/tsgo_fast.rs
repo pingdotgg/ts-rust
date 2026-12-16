@@ -1,9 +1,9 @@
 //! Fast mode (`fast_mode.rs`, not in Go) from the command line. Without
-//! `--fast` and `GOPORT_FAST=1`, tsgo keeps Go's 4 checkers. `--fast` and
-//! `GOPORT_FAST=1` change the count, and `--fast` gives the same output on
-//! every run. Each test runs `tsgo` in a new scratch dir with no fast-mode
-//! variable set, except the ones that the test sets. A passing test deletes
-//! its dir.
+//! `--fast` and `GOPORT_FAST=1`, tsgo keeps Go's 4 checkers. With one of them
+//! the checkers share their types. The errors are the same on every run, the
+//! counts of `--extendedDiagnostics` are not. Each test runs `tsgo` in a new
+//! scratch dir with no fast-mode variable set, except the ones that the test
+//! sets. A passing test deletes its dir.
 
 use std::fmt::Write as _;
 use std::fs;
@@ -14,7 +14,6 @@ use std::process::{Command, Output};
 const FAST_VARS: &[&str] = &[
     "GOPORT_FAST",
     "GOPORT_FAST_NEVER_ORDER",
-    "GOPORT_STORE",
     "GOPORT_STORE_ORDER",
     "GOPORT_STORE_THREADS",
 ];
@@ -31,16 +30,9 @@ fn scratch(name: &str, files: &[(String, String)]) -> PathBuf {
 }
 
 /// Runs tsgo with `args` in `dir`, with only the fast-mode variables in
-/// `vars`. With `--fast` the checkers share one store.
+/// `vars`.
 fn tsgo(dir: &Path, args: &[&str], vars: &[(&str, &str)]) -> Output {
-    let store = [("GOPORT_STORE", "1")];
-    let is_fast = args.contains(&"--fast");
-    let vars: Vec<_> = store
-        .into_iter()
-        .filter(|_| is_fast)
-        .chain(vars.iter().copied())
-        .collect();
-    run_bin(env!("CARGO_BIN_EXE_tsgo"), dir, args, &vars)
+    run_bin(env!("CARGO_BIN_EXE_tsgo"), dir, args, vars)
 }
 
 /// Runs the bin `exe` as `tsgo` does.
@@ -111,9 +103,8 @@ fn project_201() -> Vec<(String, String)> {
     files
 }
 
-/// The default path: Go's 4 checkers on 201 source files. `--fast` and
-/// `GOPORT_FAST=1` start more checkers on a machine with more cores, at most
-/// one per 32 source files (7), but never fewer than 4.
+/// The default path: Go's 4 checkers on 201 source files. Also `--fast` has
+/// them with `--generateTrace`: a trace tells what each checker of Go does.
 #[test]
 fn fast_mode_is_off_by_default() {
     let dir = scratch("off", &project_201());
@@ -126,38 +117,31 @@ fn fast_mode_is_off_by_default() {
     };
     assert_eq!(run("default", &[], &[]), 4);
 
-    // At most 7 (201 files / 32), fewer with few cores: the unit test of
-    // `fast_mode` has the numbers. A worker without a file writes no types.
-    let fast = run("flag", &["--fast"], &[]);
-    assert!((4..=7).contains(&fast), "{fast} checkers");
-    let env = [("GOPORT_FAST", "1"), ("GOPORT_STORE", "1")];
-    assert_eq!(run("env", &[], &env), fast);
+    assert_eq!(run("flag", &["--fast"], &[]), 4);
+    assert_eq!(run("env", &[], &[("GOPORT_FAST", "1")]), 4);
     assert_eq!(run("flag-4", &["--fast", "--checkers", "4"], &[]), 4);
     fs::remove_dir_all(&dir).unwrap();
 }
 
-/// `tsc -b` keeps Go's 4 checkers in fast mode (it can check several
-/// projects at once), in the tsc bin and in `goport_build`. A build writes
-/// no trace, so the test reads `Symbols`: each checker makes its own
-/// symbols, so the count shows in it. Outside a build, fast mode starts up to
-/// 7 checkers on this project.
+/// `tsc -b` has Go's 4 checkers, in the tsc bin and in `goport_build`. A build
+/// writes no trace, so the test reads `Symbols`: each checker makes its own
+/// symbols, so the count shows in it. With `--fast` the checkers share them:
+/// there are fewer.
 #[test]
 fn build_keeps_four_checkers() {
     let dir = scratch("build", &project_201());
-    let build = |exe: &str, flag: &[&str], vars: &[(&str, &str)]| {
+    let build = |exe: &str, flag: &[&str]| {
         let mut args = vec!["-b", "--force", "--extendedDiagnostics"];
         args.extend_from_slice(flag);
-        symbols(&run_bin(exe, &dir, &args, vars))
+        symbols(&run_bin(exe, &dir, &args, &[]))
     };
     let tsc = env!("CARGO_BIN_EXE_tsgo");
     let goport_build = env!("CARGO_BIN_EXE_goport_build");
-    let four = build(tsc, &[], &[]);
-    assert_ne!(build(tsc, &["--checkers", "7"], &[]), four);
+    let four = build(tsc, &["--checkers", "4"]);
+    assert_ne!(build(tsc, &["--checkers", "7"]), four);
     for exe in [tsc, goport_build] {
-        assert_eq!(build(exe, &[], &[]), four, "{exe}");
-        assert_eq!(build(exe, &["--fast"], &[]), four, "{exe} --fast");
-        let env = [("GOPORT_FAST", "1")];
-        assert_eq!(build(exe, &[], &env), four, "{exe} GOPORT_FAST=1");
+        assert_eq!(build(exe, &[]), four, "{exe}");
+        assert!(build(exe, &["--fast"]) < four, "{exe} --fast");
     }
     fs::remove_dir_all(&dir).unwrap();
 }

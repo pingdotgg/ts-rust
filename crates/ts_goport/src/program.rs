@@ -638,6 +638,8 @@ pub(crate) struct VersionTables {
     places_in_go: OnceLock<Vec<(usize, usize)>>,
     /// As `places_in_go`, for Go with more checkers (`line_before`).
     places_in_lines: OnceLock<Vec<(usize, usize)>>,
+    /// `has_rare_import`.
+    rare_imports: OnceLock<FxHashSet<Node>>,
     /// Go `Program.declarationDiagnosticCache`.
     declaration_diagnostic_cache: Mutex<DeclarationDiagnostics>,
     /// In a program with a store: see `file_jobs::plan_emit`.
@@ -688,6 +690,7 @@ impl VersionTables {
             go_split: Default::default(),
             places_in_go: OnceLock::new(),
             places_in_lines: OnceLock::new(),
+            rare_imports: OnceLock::new(),
             planned_emit: Mutex::default(),
             host_fs_cache: Default::default(),
             package_json_cache: Arc::default(),
@@ -2930,6 +2933,31 @@ pub(crate) fn line_before(file: Node) -> Vec<Node> {
         .into_iter()
         .filter(|&other| place_in_line(other).0 == line && !skip_type_checking(other, false))
         .collect()
+}
+
+/// Fast mode: true when a file imports `module` in the module kind (ESM or
+/// CommonJS) that fewer imports of the program have.
+pub fn has_rare_import(module: Node) -> bool {
+    with_tables(|tables| {
+        let rare = tables.rare_imports.get_or_init(|| {
+            let go = tables.go();
+            let (mut esm, mut common_js) = (Vec::new(), Vec::new());
+            for (mode, module) in go.resolved_modules_by_mode() {
+                match mode {
+                    ModuleKind::ES_NEXT => esm.push(module),
+                    ModuleKind::COMMON_JS => common_js.push(module),
+                    _ => {}
+                }
+            }
+            let is_esm = esm.len() < common_js.len();
+            let rare = if is_esm { esm } else { common_js };
+            let file = |module: &ResolvedModule| {
+                go.get_source_file_with_redirect(&module.resolved_file_name, &module.resolved_path)
+            };
+            rare.into_iter().map(file).collect()
+        });
+        rare.contains(&module)
+    })
 }
 
 /// Fast mode: true when one checker of Go checks both files, and `file` before

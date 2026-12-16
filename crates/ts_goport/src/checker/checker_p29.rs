@@ -760,7 +760,15 @@ impl Checker {
             lazy::touch();
             self.managed_memo.note_other();
             if self.shared_rules.known && self.can_be_empty(t) {
-                self.never_final();
+                // Only an error makes a type literal with members empty. The
+                // check of its file resolves it, so an import comes first.
+                let is_literal =
+                    symbol.is_some() && symbol.flags().intersects(SymbolFlags::TYPE_LITERAL);
+                if is_literal && self.import_with(t).is_some() {
+                    self.first_decides();
+                } else {
+                    self.never_final();
+                }
             }
         }
         empty
@@ -769,10 +777,8 @@ impl Checker {
     /// In a store: are the members of `t` in work, and has it none so far? Go
     /// calls such a type empty, but who asks after the end gets its members.
     fn is_empty_so_far(&self, t: TypeId) -> bool {
-        let mut open = self.open_members.iter();
-        let is_empty = open
-            .rfind(|members| members.0 == t)
-            .is_some_and(|&(_, so_far)| self.is_empty_resolved_type(t, so_far));
+        let so_far = self.members_so_far(t);
+        let is_empty = so_far.is_some_and(|so_far| self.is_empty_resolved_type(t, so_far));
         if is_empty {
             self.never_final();
         }

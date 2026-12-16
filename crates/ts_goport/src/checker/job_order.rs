@@ -108,7 +108,14 @@ pub struct JobOrder {
 
 /// The questions that a job was the first to ask, and what it got as the first
 /// (`Checker::note_first`). Both are hashes.
-pub type Firsts = FxHashMap<u64, u64>;
+pub type Firsts = FxHashMap<u64, First>;
+
+#[derive(Clone, Copy)]
+pub struct First {
+    pub answer: u64,
+    /// The answer can be in a public value. Who reads that one does not ask.
+    pub is_public: bool,
+}
 
 /// What the checks that follow a sign cost together (`Checker::all_work`).
 pub struct Budget {
@@ -297,7 +304,7 @@ impl Checker {
     /// The import that can have made `t` first, or nil. When one checker of Go
     /// has both files, it checks the import before the importer, so `t` has
     /// the order of the import.
-    fn import_with(&self, t: TypeId) -> Node {
+    pub fn import_with(&self, t: TypeId) -> Node {
         let import = self.last_import_of(t);
         if import.is_some() && goes_before(import, self.job_order.file) {
             import
@@ -461,19 +468,34 @@ impl Checker {
     /// files of its checker. This job asks as the first of its order, and gets
     /// `answer`. When the jobs get two answers, the files that asked are checked
     /// again in the order of Go (`fast_check::Pass::ask_who_is_first`).
+    pub fn note_first(&self, question: impl Hash, answer: impl Hash) {
+        self.note_first_of(question, answer, false);
+    }
+
+    /// `note_first`, also for an answer that can be in a public value. When there
+    /// are two answers then, nobody knows all files that need them, and the
+    /// program is checked as Go does. True when this job had another one before.
     #[cold]
     #[inline(never)]
-    pub fn note_first(&self, question: impl Hash, answer: impl Hash) {
+    pub fn note_first_of(
+        &self,
+        question: impl Hash,
+        answer: impl Hash,
+        is_public: bool,
+    ) -> bool {
         // A guess leaves nothing.
         if !self.has_frames() || self.job_order.guess.get().is_some() {
-            return;
+            return false;
         }
         let [question, answer] = [
             FxBuildHasher.hash_one(question),
             FxBuildHasher.hash_one(answer),
         ];
         let mut firsts = self.job_order.firsts.borrow_mut();
-        firsts.entry(question).or_insert(answer);
+        let new = First { answer, is_public };
+        let first = firsts.entry(question).or_insert(new);
+        first.is_public |= is_public;
+        first.answer != answer
     }
 
     // ── The order of two types ────────────────────────────────────────

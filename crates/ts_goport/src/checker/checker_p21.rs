@@ -1166,6 +1166,14 @@ impl Checker {
         self.resolve_structured_type_members_slow(t)
     }
 
+    /// In a store: the members that `t` has now, when they are in work.
+    pub(crate) fn members_so_far(&self, t: TypeId) -> Option<ResolvedMembers> {
+        // PERF: ten thousands of types can be in work, each inside of another.
+        self.frames.values.running_since(Members(t).code())?;
+        let members = self.open_members.iter().rfind(|members| members.0 == t);
+        members.map(|members| members.1)
+    }
+
     /// The member resolution dispatch of `resolve_structured_type_members`.
     #[inline(never)]
     fn resolve_structured_type_members_slow(&mut self, t: TypeId) -> ResolvedMembers {
@@ -1182,7 +1190,7 @@ impl Checker {
             return ResolvedMembers::of(t.bits());
         }
         let open = self.open_members.len();
-        if let Some(&(_, so_far)) = self.open_members.iter().rfind(|members| members.0 == t) {
+        if let Some(so_far) = self.members_so_far(t) {
             // Who asks after the end gets more members.
             self.never_final();
             return so_far;

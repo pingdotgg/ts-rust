@@ -1553,6 +1553,18 @@ impl Checker {
         if file.is_some() {
             usage_mode = self.get_emit_syntax_for_module_specifier_expression(usage);
         }
+        self.can_have_synthetic_default_in(usage_mode, file, module_symbol, dont_resolve_alias)
+    }
+
+    /// The rest of `can_have_synthetic_default`, for a usage of the kind
+    /// `usage_mode`.
+    pub fn can_have_synthetic_default_in(
+        &mut self,
+        usage_mode: ResolutionMode,
+        file: Node,
+        module_symbol: SymbolId,
+        dont_resolve_alias: bool,
+    ) -> bool {
         if file.is_some() && usage_mode != ModuleKind::NONE {
             let target_mode = get_implied_node_format_for_emit(file);
             if usage_mode == ModuleKind::ES_NEXT

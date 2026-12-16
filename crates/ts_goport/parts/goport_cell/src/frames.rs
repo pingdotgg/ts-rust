@@ -161,6 +161,8 @@ struct Running {
     mark: u32,
     /// The count that `begin` got.
     count: u32,
+    /// The number, from 1, of the next older one with its `place_mark`, or 0.
+    previous: u32,
     /// The code of its place, or 0 (`begin_place`).
     code: u64,
 }
@@ -223,9 +225,11 @@ pub struct Frames<P> {
     /// See `changes_older`: when a change was, and when its state was made.
     /// Both numbers grow. An older change of younger state says nothing more.
     changes: Vec<(Time, Time)>,
-    /// How many running computations have a code with this `place_mark`.
-    // PERF: almost always there is none, and nothing looks at `running`.
-    marks: [u16; MARKS],
+    /// The number, from 1, of the newest running computation with a code of
+    /// each `place_mark`, or 0.
+    // PERF: almost always there is none. The table grows with the stack, so also
+    // with 100,000 computations nothing looks at many of them.
+    marks: Vec<u32>,
     /// The private values, oldest first.
     privates: Vec<Private<P>>,
     /// The newest private value of each chain: its number from 1, or 0.
@@ -237,16 +241,27 @@ pub struct Frames<P> {
     /// The notes of the running computations with the time of each, oldest
     /// first.
     notes: RefCell<Vec<(Time, u32)>>,
+    /// Where the marks of `mark_notes` are in `notes` (`last_mark`).
+    marked: RefCell<Vec<usize>>,
     /// Final values that no other thread gets, by code (`keep_own`). When
     /// there are any, all of `filled` is true.
     own: Option<PairMap>,
 }
 
-const MARKS: usize = 1024;
-
+/// The place of this code in a table of `marks` entries, a power of two.
 #[inline(always)]
-fn place_mark(code: u64) -> usize {
-    (code.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 54) as usize % MARKS
+fn place_mark(code: u64, marks: usize) -> usize {
+    chain_hash(code) & marks.wrapping_sub(1)
+}
+
+/// The place of the newest `mark` in `notes`, which is the last one of `marked`
+/// then.
+// PERF: many computations have no mark, and all notes of the ones in them.
+fn last_mark(notes: &[(Time, u32)], marked: &mut Vec<usize>, mark: u32) -> Option<usize> {
+    // The notes of a place can be gone, and there can be new ones.
+    let is_mark = |at: usize| notes.get(at).is_some_and(|&(_, note)| note == mark);
+    while marked.pop_if(|&mut at| !is_mark(at)).is_some() {}
+    marked.last().copied()
 }
 
 #[inline(always)]
@@ -272,11 +287,12 @@ impl<P: Copy + PartialEq> Frames<P> {
             running: Vec::new(),
             losses: 0,
             changes: Vec::new(),
-            marks: [0; MARKS],
+            marks: Vec::new(),
             privates: Vec::new(),
             heads: vec![0; CHAINS],
             filled: vec![false; CHAINS],
             notes: RefCell::default(),
+            marked: RefCell::default(),
             own: None,
         }
     }
@@ -319,24 +335,24 @@ impl<P: Copy + PartialEq> Frames<P> {
     /// the part before it stay when `keeps` says so. Else they go away, and so
     /// does their mark.
     pub fn mark_notes(&self, mark: u32, time: Time, keeps: impl FnOnce(&[(Time, u32)]) -> bool) {
-        let mut notes = self.notes.borrow_mut();
-        let last = notes.iter().rposition(|&(_, note)| note == mark);
+        let (mut notes, mut marked) = (self.notes.borrow_mut(), self.marked.borrow_mut());
+        let last = last_mark(&notes, &mut marked, mark);
         if !keeps(&notes[last.map_or(0, |at| at + 1)..]) {
             notes.truncate(last.unwrap_or(0));
+            marked.pop();
         }
+        marked.push(notes.len());
         notes.push((time, mark));
     }
 
     /// The marks of the running computation go away (`mark_notes`).
     pub fn drop_marks(&self, mark: u32) {
-        let (start, mut notes) = (self.start(), self.notes.borrow_mut());
-        // PERF: the computations around this one can have many notes.
-        let mut at = notes.len();
-        while at > 0 && notes[at - 1].0 >= start {
-            at -= 1;
-            if notes[at].1 == mark {
-                notes.remove(at);
-            }
+        let (mut notes, mut marked) = (self.notes.borrow_mut(), self.marked.borrow_mut());
+        while let Some(at) = last_mark(&notes, &mut marked, mark)
+            && notes[at].0 >= self.start()
+        {
+            notes.remove(at);
+            marked.pop();
         }
     }
 
@@ -474,11 +490,11 @@ impl<P: Copy + PartialEq> Frames<P> {
         if self.running.len() == self.running.capacity() {
             return self.begin_with_room(0, mark, count);
         }
-        self.begin_with(0, mark, count);
+        self.begin_with(0, 0, mark, count);
     }
 
     #[inline(always)]
-    fn begin_with(&mut self, code: u64, mark: u32, count: u32) {
+    fn begin_with(&mut self, code: u64, previous: u32, mark: u32, count: u32) {
         self.time += 1;
         assert!(self.time < NOTED, "too many computations");
         self.running.push(Running {
@@ -487,6 +503,7 @@ impl<P: Copy + PartialEq> Frames<P> {
             older: self.privates.len() as u32,
             mark,
             count,
+            previous,
             code,
         });
         stress::pause_at(stress::Place::Begin);
@@ -513,6 +530,16 @@ impl<P: Copy + PartialEq> Frames<P> {
     #[inline(never)]
     fn begin_with_room(&mut self, code: u64, mark: u32, count: u32) {
         self.running.reserve(64);
+        let marks = self.running.capacity().next_power_of_two().max(1024);
+        if marks > self.marks.len() {
+            self.marks = vec![0; marks];
+            for (number, running) in (1..).zip(&mut self.running) {
+                if running.code != 0 {
+                    let newest = &mut self.marks[place_mark(running.code, marks)];
+                    running.previous = std::mem::replace(newest, number);
+                }
+            }
+        }
         if code == 0 {
             self.begin(mark, count);
         } else {
@@ -533,12 +560,12 @@ impl<P: Copy + PartialEq> Frames<P> {
         if self.running.len() == self.running.capacity() {
             return self.begin_with_room(code, mark, count);
         }
-        let running = &mut self.marks[place_mark(code)];
-        *running += 1;
-        let may_run = *running > 1;
-        self.begin_with(code, mark, count);
-        if may_run {
-            self.join_same_place(code);
+        let number = self.running.len() as u32 + 1;
+        let at = place_mark(code, self.marks.len());
+        let previous = std::mem::replace(&mut self.marks[at], number);
+        self.begin_with(code, previous, mark, count);
+        if previous != 0 {
+            self.join_same_place(code, previous);
         }
     }
 
@@ -547,24 +574,28 @@ impl<P: Copy + PartialEq> Frames<P> {
     #[inline]
     #[must_use]
     pub fn in_itself_since(&self) -> Option<Time> {
-        let (running, around) = self.running.split_last()?;
-        if running.code == 0 || self.marks[place_mark(running.code)] < 2 {
-            return None;
-        }
-        let outer = around.iter().rfind(|outer| outer.code == running.code);
-        outer.map(|outer| outer.start)
+        let running = self.running.last()?;
+        let mut outer = self.of_place(running.code, running.previous);
+        outer.next()
+    }
+
+    /// The starts of the running computations of the place with this code,
+    /// newest first. `number`: the newest one with its `place_mark`.
+    fn of_place(&self, code: u64, number: u32) -> impl Iterator<Item = Time> + '_ {
+        let at = |number: u32| Some(&self.running[number.checked_sub(1)? as usize]);
+        let chain = std::iter::successors(at(number), move |running| at(running.previous));
+        chain.filter(move |it| it.code == code).map(|it| it.start)
     }
 
     /// The computation that has begun now is a part of an outer one of the
     /// same place, when there is one.
     #[cold]
     #[inline(never)]
-    fn join_same_place(&mut self, code: u64) {
-        let outer = &self.running[..self.running.len() - 1];
-        if let Some(outer) = outer.iter().find(|outer| outer.code == code) {
+    fn join_same_place(&self, code: u64, previous: u32) {
+        if let Some(oldest) = self.of_place(code, previous).last() {
             // The memos must know it: later the slot has a value.
             lazy::touch();
-            self.depends_on(outer.start);
+            self.depends_on(oldest);
         }
     }
 
@@ -574,11 +605,8 @@ impl<P: Copy + PartialEq> Frames<P> {
     #[inline]
     #[must_use]
     pub fn running_since(&self, code: u64) -> Option<Time> {
-        if self.marks[place_mark(code)] == 0 {
-            return None;
-        }
-        let newest = self.running.iter().rfind(|running| running.code == code);
-        newest.map(|running| running.start)
+        let newest = self.marks.get(place_mark(code, self.marks.len()))?;
+        self.of_place(code, *newest).next()
     }
 
     /// Takes the running computation from the stack.
@@ -586,7 +614,8 @@ impl<P: Copy + PartialEq> Frames<P> {
     fn pop(&mut self) -> Running {
         let running = self.running.pop().expect("a computation runs");
         if running.code != 0 {
-            self.marks[place_mark(running.code)] -= 1;
+            let at = place_mark(running.code, self.marks.len());
+            self.marks[at] = running.previous;
         }
         running
     }
@@ -853,12 +882,19 @@ impl<P: Copy + PartialEq> Frames<P> {
     fn take(&mut self, running: &Running, low: Time) -> Option<Group<P>> {
         let Running { start, mark, .. } = *running;
         let older = running.older as usize;
-        let mut values = Vec::with_capacity(self.privates.len() - older);
-        while self.privates.len() > older {
+        // PERF: thousands of values can wait for one computation, and thousands
+        // of others end inside of it. So what is at the front stays in place.
+        let waits = |made: &&Private<P>| {
+            made.value != 0 && !made.unfinished && made.low < start && made.low <= low
+        };
+        let mut first = older + self.privates[older..].iter().take_while(waits).count();
+        let mut values = Vec::with_capacity(self.privates.len() - first);
+        while self.privates.len() > first {
             let private = self.pop_private();
             // This value hides an older one of a computation that has ended.
             if let Some(at) = self.find(private.code).filter(|&at| at >= older) {
                 self.privates[at].value = 0;
+                first = first.min(at);
             }
             if private.value != 0 && !private.unfinished {
                 values.push(private);
@@ -1037,6 +1073,7 @@ impl<P: Copy + PartialEq> Frames<P> {
             older: 0,
             mark: 0,
             count: 0,
+            previous: 0,
             code: 0,
         };
         self.take(&all, FINAL)

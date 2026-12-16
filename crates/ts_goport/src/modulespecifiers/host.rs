@@ -61,9 +61,17 @@ pub(crate) fn with_lookups<R>(work: impl FnOnce() -> R) -> (R, Lookups) {
     if !HAS_STORE {
         return (work(), None);
     }
-    let outer = LOOKUPS.replace(Some(FxIndexSet::default()));
+    /// The lookups around the work. They come back also when it ends with a
+    /// panic.
+    struct Outer(Option<FxIndexSet<tspath::Path>>);
+    impl Drop for Outer {
+        fn drop(&mut self) {
+            LOOKUPS.set(self.0.take());
+        }
+    }
+    let _outer = Outer(LOOKUPS.replace(Some(FxIndexSet::default())));
     let result = work();
-    let lookups = LOOKUPS.replace(outer).filter(|lookups| !lookups.is_empty());
+    let lookups = LOOKUPS.take().filter(|lookups| !lookups.is_empty());
     (result, lookups.map(OfThreads::new))
 }
 
