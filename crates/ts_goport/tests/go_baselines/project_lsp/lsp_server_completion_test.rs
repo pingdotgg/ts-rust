@@ -345,13 +345,13 @@ child_test! {
 child_test! {
     // PORT: no Go counterpart (followups24, R171 reviewer). A member
     // completion of a name that is not an identifier inserts `[name]`, and
-    // Go quotes the name unless it starts with a decimal digit
-    // (ls/completions.go:3711 quotePropertyName, `unicode.IsDigit` at
-    // go1.27.1, Unicode 17.0.0). U+10D40 and U+1CCF0 are Nd from Unicode
-    // 16.0; the port's old Unicode 15.0.0 table quoted them. U+0660 is Nd in
-    // both. Each item is Go N's (tsgo-oracle-673a5f17d713, followups24
-    // lspcases.py nd-member).
-    fn member_completion_of_a_name_that_starts_with_a_unicode_17_digit_is_not_quoted() {
+    // Go quotes the name unless it is the text of a number
+    // (ls/completions.go:3740 quotePropertyName, ts#65608). Before ts#65608
+    // Go did not quote a name that starts with a decimal digit of Unicode
+    // 17.0.0, as the first 3 names here: `o[\u{660}z]` is an error. Each item
+    // is Go's at pin 37bcb0e907ba (tsgo-oracle-37bcb0e907ba, the same
+    // request).
+    fn member_completion_of_a_name_that_starts_with_a_unicode_17_digit_is_quoted() {
         let client = init_completion_client(
             "/home/projects",
             &[
@@ -363,7 +363,7 @@ child_test! {
         open(
             &client,
             &a_uri,
-            "const o = { \"\u{10D40}x\": 1, \"\u{1CCF0}y\": 2, \"\u{660}z\": 3, \"w v\": 4 };\no.",
+            "const o = { \"\u{10D40}x\": 1, \"\u{1CCF0}y\": 2, \"\u{660}z\": 3, \"w v\": 4, \"0\": 5, \"1.50\": 6 };\no.",
         );
         let (msg, resp) = client.send_request(
             &lsproto::TEXT_DOCUMENT_COMPLETION_INFO,
@@ -398,10 +398,12 @@ child_test! {
         assert_eq!(
             items,
             [
+                "0 | [0] | .0 | [0]@1:1-1:2",
+                "1.50 | [\"1.50\"] | .1.50 | [\"1.50\"]@1:1-1:2",
                 "w v | [\"w v\"] | .w v | [\"w v\"]@1:1-1:2",
-                "\u{660}z | [\u{660}z] | .\u{660}z | [\u{660}z]@1:1-1:2",
-                "\u{10D40}x | [\u{10D40}x] | .\u{10D40}x | [\u{10D40}x]@1:1-1:2",
-                "\u{1CCF0}y | [\u{1CCF0}y] | .\u{1CCF0}y | [\u{1CCF0}y]@1:1-1:2",
+                "\u{660}z | [\"\u{660}z\"] | .\u{660}z | [\"\u{660}z\"]@1:1-1:2",
+                "\u{10D40}x | [\"\u{10D40}x\"] | .\u{10D40}x | [\"\u{10D40}x\"]@1:1-1:2",
+                "\u{1CCF0}y | [\"\u{1CCF0}y\"] | .\u{1CCF0}y | [\"\u{1CCF0}y\"]@1:1-1:2",
             ]
         );
     }
