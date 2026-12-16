@@ -99,7 +99,7 @@ To try the example, run `python3 -m http.server -d npm/wasm` and open
   - 760 levels of arrays with emit on
   - 770 levels of parentheses, as in `((a + b) + c) + d`
   - 940 levels of blocks or `else if`, with emit on
-  - 980 levels of type arguments, as in `A<A<A<number>>>`
+  - 930 levels of type arguments, as in `A<A<A<number>>>`
   - 1,100 terms of any chain with emit on
   - 1,200 terms of a destructuring chain, as in `[a] = [b] = [c]`
   - 1,400 terms of a chain in unreachable code, or after `false &&`
