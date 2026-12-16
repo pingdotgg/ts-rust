@@ -1046,7 +1046,7 @@ pub fn get_js_doc_param_annotation(
     if is_js {
         let mut t = "*".to_string();
         if is_object {
-            debug_assert!(
+            crate::go_assert!(
                 dot_dot_dot_token.is_nil(),
                 "Cannot annotate a rest parameter with type 'object'."
             );
@@ -1406,11 +1406,11 @@ impl LanguageService {
             for t in switch_type.types() {
                 // Enums
                 if t.is_enum_literal() {
-                    debug_assert!(
+                    crate::go_assert!(
                         t.symbol().is_some(),
                         "An enum member type should have a symbol"
                     );
-                    debug_assert!(
+                    crate::go_assert!(
                         t.symbol().parent().is_some(),
                         "An enum member type should have a parent symbol (the enum symbol)"
                     );

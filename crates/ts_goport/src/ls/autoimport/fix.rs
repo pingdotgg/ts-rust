@@ -468,7 +468,7 @@ pub fn add_to_existing_import(
             }
 
             if let Some(default_import) = default_import {
-                debug_assert!(
+                crate::go_assert!(
                     import_clause.name().is_nil(),
                     "Cannot add a default import to an import clause that already has one"
                 );
@@ -590,7 +590,7 @@ pub fn add_to_existing_import(
 
 // Go: ls/autoimport/fix.go:329 getTypeKeywordOfTypeOnlyImport
 fn get_type_keyword_of_type_only_import(import_clause: Node, source_file: Node) -> Node {
-    debug_assert!(
+    crate::go_assert!(
         import_clause.is_type_only(),
         "import clause must be type-only"
     );
@@ -599,7 +599,7 @@ fn get_type_keyword_of_type_only_import(import_clause: Node, source_file: Node) 
     //        ^^^^
     let type_keyword =
         astnav::find_child_of_kind(import_clause, SyntaxKind::TypeKeyword, source_file);
-    debug_assert!(
+    crate::go_assert!(
         type_keyword.is_some(),
         "type-only import clause should have a type keyword"
     );
@@ -839,7 +839,7 @@ pub fn get_new_requires(
         statements.push(declaration);
     }
 
-    debug_assert!(!statements.is_empty());
+    crate::go_assert!(!statements.is_empty());
     statements
 }
 

@@ -38,6 +38,7 @@ use crate::gostd::context;
 use crate::prelude::*;
 use goport_cell::index_map::Entry;
 use goport_cell::list::Word;
+use goport_cell::once::OnceLock;
 use goport_cell::store_only::StoreOnly;
 use std::cell::Cell;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -108,6 +109,8 @@ pub struct FileJob {
     pub hides_errors: bool,
     /// `Checker::report_first` has reported an error.
     has_first_place: bool,
+    /// `Checker::end_check` was called.
+    has_ended: bool,
     outputs: StoreOnly<Outputs>,
 }
 
@@ -269,8 +272,10 @@ pub(crate) enum Once {
 }
 
 /// The nodes that a thread found in the files of other jobs, by the index of
-/// the file. The job of the file checks them.
-pub(crate) struct ForeignNodes(Vec<Option<Mutex<NodesOfFile>>>);
+/// the file. The job of the file checks them. `None`: the file is not checked.
+// PERF: most files have none, so their memory comes with the first one. To
+// write it for all files took 1 ms for VS Code, before the first check.
+pub(crate) struct ForeignNodes(Vec<Option<OnceLock<Box<Mutex<NodesOfFile>>>>>);
 
 #[derive(Default)]
 struct NodesOfFile {
@@ -287,30 +292,31 @@ struct NodesOfFile {
 }
 
 impl ForeignNodes {
-    /// With the nodes that the start found. A file that is not checked has
-    /// no list.
-    pub fn new(program: &'static GoProgram, start: &FileJob) -> Self {
-        let mut nodes = Vec::new();
-        for file in program.source_files().map(|file| file.root) {
-            if crate::program::skip_type_checking(file, false) {
-                continue;
-            }
+    /// With the nodes that the start found.
+    pub fn new(start: &FileJob) -> Self {
+        let files = crate::program::checked_files();
+        let mut nodes = Self(Vec::new());
+        for &file in &files {
             let index = file.file_index();
-            if nodes.len() <= index {
-                nodes.resize_with(index + 1, || None);
+            if nodes.0.len() <= index {
+                nodes.0.resize_with(index + 1, || None);
             }
-            let found = start.files.find(file);
-            let found = found.map(|links| links.deferred_nodes.clone());
-            nodes[index] = Some(Mutex::new(NodesOfFile {
-                nodes: found.unwrap_or_default(),
-                ..NodesOfFile::default()
-            }));
+            nodes.0[index] = Some(OnceLock::new());
         }
-        Self(nodes)
+        for file in files {
+            if let Some(links) = start.files.find(file)
+                && !links.deferred_nodes.is_empty()
+                && let Some(mut found) = nodes.of(file)
+            {
+                found.nodes = links.deferred_nodes.clone();
+            }
+        }
+        nodes
     }
 
     fn of(&self, file: Node) -> Option<std::sync::MutexGuard<'_, NodesOfFile>> {
         let nodes = self.0.get(file.file_index())?.as_ref()?;
+        let nodes = nodes.get_or_init(Box::default);
         Some(nodes.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
@@ -329,7 +335,7 @@ impl ForeignNodes {
     /// check of their file. The check of the file of the error does not find
     /// them again.
     pub fn errors(&self) -> Vec<Diagnostic> {
-        let files = self.0.iter().flatten();
+        let files = self.0.iter().flatten().filter_map(OnceLock::get);
         files
             .flat_map(|found| {
                 let found = found.lock().unwrap_or_else(PoisonError::into_inner);
@@ -342,7 +348,7 @@ impl ForeignNodes {
     /// and the member.
     pub fn hidden_uses(&self) -> Vec<(usize, Node)> {
         let mut hidden = Vec::new();
-        for found in self.0.iter().flatten() {
+        for found in self.0.iter().flatten().filter_map(OnceLock::get) {
             let found = found.lock().unwrap_or_else(PoisonError::into_inner);
             let uses = found.uses.iter();
             let uses = uses.filter(|(member, _)| found.unused.contains(member));
@@ -670,6 +676,14 @@ impl Checker {
         self.forget_signs();
     }
 
+    /// The check of the file is over, and the job makes its outputs now. Go does
+    /// that after the check of all files, so nobody sees an error of it. A fact
+    /// with one is only for this job: a check that needs the fact, too, must find
+    /// the error.
+    pub(crate) fn end_check(&mut self) {
+        self.job.has_ended = true;
+    }
+
     /// The job has worked for a file before or after the check of the file. So
     /// this keeps the errors of the facts that are public now, for the check of
     /// their files (`ForeignNodes::errors`).
@@ -740,6 +754,16 @@ impl Checker {
     /// needs the fact must find them.
     pub(crate) fn report_to_reader<T>(&mut self, compute: impl FnOnce(&mut Self) -> T) -> T {
         self.with_special_errors(Reach::Later, compute)
+    }
+
+    /// True when only this job finds that `symbol`, of another file, is used
+    /// (`report_to_reader`). The check of that file does not count the use.
+    pub(crate) fn is_use_of_reader(&self, symbol: SymbolId) -> bool {
+        self.job.special == Some(Reach::Later)
+            && symbol
+                .declarations()
+                .first()
+                .is_some_and(|&it| get_source_file_of_node(it) != self.checking_file)
     }
 
     /// Runs `check` for a parameter or a part of its pattern. Without a body the
@@ -852,7 +876,7 @@ impl Checker {
         let is_foreign = file.is_some() && file != self.checking_file;
         // Each checker of Go that needs a missing global type has the error. A
         // job that is lost must not have it, when nobody else needs the type.
-        let special = if file.is_nil() || CYCLE_CODES.contains(&code) {
+        let special = if job.has_ended || file.is_nil() || CYCLE_CODES.contains(&code) {
             Some(Reach::Job)
         } else if self.serialization_level > 0 {
             // The text of an error can need the fact, and the check of its own
@@ -981,7 +1005,7 @@ impl Checker {
         self.log_change(Undo::Callback);
         // Go drops a callback that another one adds. So who needs the same fact
         // in a statement must add it again.
-        if in_statement || self.job.callback.is_some() || self.finds_alone() {
+        if in_statement || self.job.callback.is_some() || self.job.has_ended || self.finds_alone() {
             self.only_for_job();
         } else if self.foreign_nodes.is_some() {
             self.wait_to_share(Found::Callback(at));

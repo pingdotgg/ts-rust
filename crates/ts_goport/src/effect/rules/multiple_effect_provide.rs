@@ -49,6 +49,9 @@ fn provides_layer(tp: &mut TypeParser<'_>, step: Step) -> bool {
             && option.name().text() == "local"
             && option.initializer().kind() == SyntaxKind::TrueKeyword
     });
+    if is_v4 && is_local {
+        return false;
+    }
     let layer = tp.get_type_at_location(step.args().at(0));
-    !(is_v4 && is_local) && tp.layer_type(layer).is_some()
+    tp.layer_type(layer).is_some()
 }

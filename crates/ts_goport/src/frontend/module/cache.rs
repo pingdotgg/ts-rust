@@ -534,7 +534,7 @@ impl std::fmt::Debug for AheadAnswer<'_> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PackageScope {
     /// Go `GetDirectory()` of the scope.
-    pub package_directory: String,
+    pub package_directory: Arc<str>,
     /// The `type` field, when it is there and valid.
     pub type_: Option<String>,
 }
@@ -550,7 +550,7 @@ impl PackageScope {
             .expect("an existing package.json scope has contents");
         let (value, ok) = contents.fields.header_fields.type_.get_value();
         Some(PackageScope {
-            package_directory: entry.package_directory.clone(),
+            package_directory: Arc::from(entry.package_directory.as_str()),
             type_: ok.then_some(value),
         })
     }

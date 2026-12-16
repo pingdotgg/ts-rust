@@ -3,6 +3,7 @@
 //! simple and enum relations, error elaboration, weak type and known
 //! property checks, recursion identities, and best matching type selection.
 
+use crate::checker::relater_p2::{OrderTest, SMALL};
 use crate::checker::tables::Table;
 use crate::diagnostics::Message;
 use crate::prelude::*;
@@ -1300,6 +1301,8 @@ impl Checker {
     ) -> bool {
         let mut error_node = error_node;
         let r = self.get_relater();
+        let order = self.open_variances.order.take();
+        let instantiations = self.total_instantiation_count;
         {
             let kind = self.relation_kind(relation);
             let relation_size = relation.borrow().size();
@@ -1308,6 +1311,9 @@ impl Checker {
             rb.error_node = error_node;
             rb.relation_count = (16_000_000 - relation_size) / 8;
             rb.flags_before = self.reliability_flags;
+            if let Some(order) = order {
+                self.begin_order_test(&mut rb, order);
+            }
         }
         let result = self.is_related_to_ex(
             &r,
@@ -1328,7 +1334,15 @@ impl Checker {
         };
         let (mut overflow, mut has_error_chain, has_doubt) = ends(&r);
         if has_doubt {
-            self.settle_doubt(&r, source, target, head_message, result);
+            let is_small = self
+                .total_instantiation_count
+                .saturating_sub(instantiations)
+                < SMALL;
+            if let Some(order) = order.filter(|&it| !(it == OrderTest::OfJob && is_small)) {
+                self.end_order_test(&mut r.borrow_mut(), order);
+            } else {
+                self.settle_doubt(&r, source, target, head_message, result);
+            }
             (overflow, has_error_chain, _) = ends(&r);
         }
         if overflow {
@@ -2169,6 +2183,30 @@ impl Checker {
             return t.types().into_iter().all(|t| self.is_weak_type(t));
         }
         false
+    }
+
+    /// `is_weak_type` of the target of a comparison. Go does this first, and not
+    /// when it knows the result of the comparison (`is_type_related_to`). So a
+    /// circle that starts here is lost for who knows the result, and then the
+    /// result is only for this job.
+    #[inline]
+    pub fn is_weak_target(&mut self, r: &RefCell<Relater>, target: TypeId) -> bool {
+        if !self.has_frames()
+            || !target.flags().intersects(TypeFlags::OBJECT)
+            || target.known_members().is_some()
+        {
+            return self.is_weak_type(target);
+        }
+        self.is_weak_unknown_target(r, target)
+    }
+
+    #[inline(never)]
+    fn is_weak_unknown_target(&mut self, r: &RefCell<Relater>, target: TypeId) -> bool {
+        let frame = self.begin();
+        let is_weak = self.is_weak_type(target);
+        r.borrow_mut().low_of_target = Some(self.low()).filter(|&low| low != FINAL);
+        self.end(frame);
+        is_weak
     }
 
     /// `is_weak_resolved_object_type`, and keep the answer in the members

@@ -127,15 +127,17 @@ impl RuleContext<'_, '_> {
                     nodes.push(node);
                     Walk::Descend
                 });
+                // The parents of the finds. Each one is in the one before it, so
+                // the last one is the next one that this order comes to.
                 let mut holders: Vec<Node> = Vec::new();
                 for node in nodes.into_iter().rev() {
-                    let found = if holders.contains(&node) {
-                        holders.retain(|&holder| holder != node);
+                    let found = if holders.last() == Some(&node) {
+                        holders.pop();
                         !ends(node)
                     } else {
                         check(self, node)
                     };
-                    if found {
+                    if found && holders.last() != Some(&node.parent()) {
                         holders.push(node.parent());
                     }
                 }

@@ -63,6 +63,7 @@ use super::*;
 use crate::checker::file_job::{CYCLE_CODES, ForeignNodes, Others};
 use crate::checker::store_stats::Stats;
 use crate::emitter::program_emit::PrintedFile;
+use crate::frontend::compiler::ImportGraph;
 use crate::gostd::slices::stable_sort_by;
 
 /// Checks one file with a checker.
@@ -74,7 +75,7 @@ pub(super) struct Split {
     /// The work of each program file.
     pub(super) weights: Vec<u64>,
     /// The program files that each file imports.
-    pub(super) imports: Vec<Vec<usize>>,
+    pub(super) imports: Arc<ImportGraph>,
     pub(super) workers: usize,
     pub(super) threads: Threads,
 }
@@ -233,7 +234,7 @@ fn check_in_other_order(checker: &mut Checker, file: Node, check: Check) -> Vec<
 
 /// One check of files by all checkers of a program.
 pub(super) struct Pass {
-    files: Arc<Vec<Node>>,
+    pub(super) files: Arc<Vec<Node>>,
     /// The position in `files` of each file that is checked, by file index.
     position: Vec<Option<usize>>,
     /// The declaration diagnostics follow (`noEmit` or `noEmitOnError` with
@@ -328,8 +329,12 @@ impl Pass {
         let tables = held_tables(prog());
         let order = &tables.source_files;
         let mut position = vec![None; tables.file_id_limit()];
+        let mut is_checked = vec![false; tables.file_id_limit()];
+        for file in checked_files() {
+            is_checked[file.file_index()] = true;
+        }
         for (i, &file) in files.iter().enumerate() {
-            if !skip_type_checking(file, false) {
+            if is_checked[file.file_index()] {
                 position[file.file_index()] = Some(i);
             }
         }
@@ -341,8 +346,9 @@ impl Pass {
                 all.push(i);
                 weights[i] = split.weights[at];
                 // A later file is part of a cycle.
-                let before = split.imports[at].iter().filter(|&&import| import < at);
-                let places = before.map(|&import| position[order[import].file_index()]);
+                let before = split.imports.of(at).iter().map(|&import| import as usize);
+                let before = before.filter(|&import| import < at);
+                let places = before.map(|import| position[order[import].file_index()]);
                 imports[i] = places.flatten().collect();
             }
         }
@@ -437,15 +443,13 @@ impl Pass {
                 }
                 checker.begin_file(file);
                 self.check_file(me, checker, i, check);
+                checker.end_check();
             });
             self.check_declarations(file);
             self.emit_file(file);
             with_checker_at(me, |checker| {
                 if checker.has_sign() {
                     checker.stop_workers("a sign in a declaration or an output");
-                }
-                if self.works_after_check() {
-                    checker.keep_errors();
                 }
                 checker.end_file();
                 for other in &mut more.0 {
@@ -734,12 +738,20 @@ impl Pass {
         goes_before(self.files[a], self.files[b])
     }
 
-    /// True when the errors of the cycles depend on the order of the files.
-    fn order_shows(&self, state: &State) -> bool {
-        let is_missing = |&&(_, file, code, pos): &&(usize, usize, i32, i32)| {
-            !state.cycle_errors.contains(&(file, file, code, pos))
-        };
-        state.order_shows || state.cycle_errors.iter().any(|error| is_missing(&error))
+    /// The files whose errors depend on the order of the files, because of a
+    /// cycle: all that have one, and the ones that do not see an error of it.
+    fn files_with_cycles(state: &mut State) -> Vec<usize> {
+        let errors = &state.cycle_errors;
+        let missing = errors.iter().filter_map(|&(_, file, code, pos)| {
+            (!errors.contains(&(file, file, code, pos))).then_some(file)
+        });
+        let missing: Vec<usize> = missing.collect();
+        if !state.order_shows && missing.is_empty() {
+            return missing;
+        }
+        let mut files = std::mem::take(&mut state.cycles);
+        files.extend(missing);
+        files
     }
 
     /// The result of each file of `files` from the checkers of Go. Each of them
@@ -855,11 +867,7 @@ impl Pass {
             })
         }));
         let limits = std::mem::take(&mut state.limits);
-        let mut again = if self.order_shows(&state) {
-            std::mem::take(&mut state.cycles)
-        } else {
-            Vec::new()
-        };
+        let mut again = Self::files_with_cycles(&mut state);
         // In Go the check of the file can lose the error, too.
         let hidden = |e: &&LaterError| {
             let result = &results[e.file];
@@ -916,19 +924,41 @@ impl Pass {
             }
         }
         self.change_errors(&mut results, errors, &used, check);
-        let globals = results.iter_mut();
-        let globals = globals
-            .flat_map(|r| std::mem::take(&mut r.globals))
-            .collect();
-        let results: Vec<_> = results.into_iter().map(|r| r.diagnostics).collect();
-        let is_same = |(i, found): &&(usize, Vec<Diagnostic>)| is_equal(found, &results[*i]);
+        let is_same =
+            |(i, found): &&(usize, Vec<Diagnostic>)| is_equal(found, &results[*i].diagnostics);
         if let Some(&(i, _)) = limits.iter().find(|found| !is_same(found)) {
             Stats::add_redo(|| format!("{}: a limit decides", self.name(i)));
             return None;
         }
         lookups.iter().for_each(use_lookups);
-        self.lock().globals = globals;
-        Some(results)
+        self.keep_first_globals(&mut results);
+        let globals = results.iter_mut();
+        let globals = globals.flat_map(|r| std::mem::take(&mut r.globals));
+        self.lock().globals = globals.collect();
+        Some(results.into_iter().map(|r| r.diagnostics).collect())
+    }
+
+    /// An error without a file belongs to the first file of a checker of Go whose
+    /// check finds it. The build info names this file.
+    fn keep_first_globals(&self, results: &mut [Checked]) {
+        let place = |&i: &usize| place_in_go(self.files[i]);
+        let mut files: Vec<usize> = (0..results.len()).collect();
+        files.retain(|&i| !results[i].globals.is_empty());
+        files.sort_unstable_by_key(place);
+        for files in files.chunk_by(|a, b| place(a).0 == place(b).0) {
+            let mut found = DiagnosticsCollection::default();
+            for &i in files {
+                let Checked {
+                    diagnostics,
+                    globals,
+                    ..
+                } = &mut results[i];
+                diagnostics.retain(|d| !d.file.is_nil() || found.position(d).is_none());
+                for error in globals {
+                    found.add(error.clone());
+                }
+            }
+        }
     }
 
     /// Adds `errors` to the results of their files, without the ones that the
