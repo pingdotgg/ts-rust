@@ -1242,6 +1242,10 @@ pub fn is_const_type_reference(node: Node) -> bool {
 
 // Go: ast/utilities.go:2606 IsGlobalSourceFile
 pub fn is_global_source_file(node: Node) -> bool {
+    if node.is_nil() {
+        // Go loads `node.Kind`.
+        crate::core::go_nil_dereference_at(0x0);
+    }
     node.kind() == SyntaxKind::SourceFile && !is_external_or_common_js_module(node)
 }
 
