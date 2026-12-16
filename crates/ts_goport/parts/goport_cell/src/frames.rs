@@ -111,10 +111,6 @@ const NOTED: Time = FINAL - 1;
 
 /// `first_mixed` has found no value.
 const NONE: usize = usize::MAX;
-/// After a statement is lost, nothing in the rest of the one around it is
-/// final. The caller still knows that the inner one has run, and does not run it
-/// again before the outer one. So what comes now can miss a part of it.
-const LOST: Time = 1;
 
 /// The mark of a statement. Its user keeps the real one, because the statement
 /// can run again.
@@ -213,8 +209,7 @@ pub struct Frames<P> {
     /// The start of the oldest loop that runs and was read (`read_loop`), or
     /// `FINAL`.
     read_loop: Cell<Time>,
-    /// `low` of a computation that has read nothing: `FINAL`, 0 with `keep`, or
-    /// `LOST`.
+    /// `low` of a computation that has read nothing.
     first_low: Time,
     /// See `reads`.
     reads: Cell<u64>,
@@ -849,9 +844,6 @@ impl<P: Copy + PartialEq> Frames<P> {
         // What was lost inside of it does not matter any more.
         if self.lost >= start {
             self.lost = FINAL;
-            if self.first_low == LOST {
-                self.first_low = FINAL;
-            }
         }
         if self.has_changed_older(start) {
             self.lose();
@@ -1022,7 +1014,6 @@ impl<P: Copy + PartialEq> Frames<P> {
                 self.mixed = self.mixed.min(mixed);
             }
             self.lose();
-            self.first_low = self.first_low.min(LOST);
             return Ended::LostAround;
         }
         if mixed < older {
