@@ -100,6 +100,7 @@ case $target in
       # Windows 10. The toolchain of that host has libunwind and the import libraries (mingw-w64).
       rustup -q toolchain install "$RUSTUP_TOOLCHAIN-$target" --profile minimal --force-non-host > /dev/null
       flags+=" -Clinker=$llvm/rust-lld$tool -Clinker-flavor=ld.lld -Clink-self-contained=yes -Ctarget-feature=+crt-static"
+      flags+=" -Clink-arg=--no-insert-timestamp" # without it no two builds have the same bytes
       flags+=" -Lnative=${sysroot%/*}/$RUSTUP_TOOLCHAIN-$target/lib/rustlib/$target/lib/self-contained"
     fi
     # LLVM 22 copies a 32 bit register on Apple CPUs as a 64 bit one that it marks as undefined. Then the outliner takes the
