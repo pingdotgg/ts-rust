@@ -1567,7 +1567,7 @@ impl Checker {
             );
             if shared {
                 // So the cache has only types with a default, for each asker.
-                self.ask_import_default(t, has_synthetic_default, module_specifier);
+                self.ask_import_default(t, has_synthetic_default);
                 if !has_synthetic_default {
                     return t;
                 }

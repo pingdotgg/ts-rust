@@ -216,18 +216,6 @@ fn is_same_error(a: &ErrorState, b: &ErrorState) -> bool {
             .all(|(a, b)| equal_diagnostics(a, b))
 }
 
-/// True when the word `default` is in the text of `file`, so that its code
-/// can read the `default` of a module.
-fn names_default(file: Node) -> bool {
-    let info = source_file_info(file);
-    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
-    let text = info.text();
-    !info.is_declaration_file
-        && text.match_indices("default").any(|(i, name)| {
-            !text[..i].ends_with(word) && !text[i + name.len()..].starts_with(word)
-        })
-}
-
 /// The recursion identity of a type reference that something else than a type
 /// node made (relater.go:849 and 856): what it refers to. `None` when each
 /// creator gives the same one: a deferred reference has its node (843).
@@ -526,19 +514,14 @@ impl Checker {
         }
     }
 
-    /// The file of `specifier` asks for the type of `import()`. `t` is the
-    /// type of the module. Whether it gets a synthetic default depends on the
-    /// module kind of the file, but in Go all files get what the first one
-    /// gets (checker.go:16057). That can show where a file names `default`.
-    pub fn ask_import_default(&mut self, t: TypeId, has_default: bool, specifier: Node) {
-        let file = get_source_file_of_node(specifier);
-        if self.names_default.0 != file {
-            self.names_default = (file, names_default(file));
-        }
-        // A file that gets a synthetic default, one that does not, and one
-        // that names `default`. They can be files of other workers.
-        let asks = if has_default { 1 } else { 2 } | u32::from(self.names_default.1) << 2;
-        if self.import_defaults.or(pair(t, 0), asks) == 7 {
+    /// Somebody asks for the type of `import()` of a module with the type `t`.
+    /// Whether it gets a synthetic default depends on the module and on the
+    /// module kind of the file that asks, but in Go each type `t` has the one
+    /// answer that the first asker gets (checker.go:16057). Two modules have
+    /// one type when one is `export = other`.
+    pub fn ask_import_default(&mut self, t: TypeId, has_default: bool) {
+        let answer = if has_default { 1 } else { 2 };
+        if self.import_defaults.or(pair(t, 0), answer) == 3 {
             self.first_decides();
         }
     }
