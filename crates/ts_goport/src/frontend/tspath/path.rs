@@ -1108,7 +1108,7 @@ pub fn get_canonical_file_name(file_name: &str, use_case_sensitive_file_names: b
 }
 
 /// `get_canonical_file_name` that borrows `file_name` when it is the result.
-pub fn canonical_file_name(file_name: &str, use_case_sensitive_file_names: bool) -> Cow<'_, str> {
+fn canonical_file_name(file_name: &str, use_case_sensitive_file_names: bool) -> Cow<'_, str> {
     if use_case_sensitive_file_names {
         return Cow::Borrowed(file_name);
     }

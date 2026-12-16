@@ -40,7 +40,18 @@ impl JsonError {
             message: message.into(),
         }
     }
+
+    /// An error without its text (`ERROR_TEXTS`).
+    pub(super) fn untold() -> JsonError {
+        JsonError::new("invalid JSON")
+    }
 }
+
+/// Whether an error tells what is wrong and where. The language server and
+/// the API show that. The wasm module has neither: who reads JSON there
+/// (`package.json`, build info) only asks whether there is an error. So the
+/// code that finds the place and the words is not in the module.
+pub(super) const ERROR_TEXTS: bool = cfg!(not(target_family = "wasm"));
 
 impl std::fmt::Display for JsonError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -396,12 +407,12 @@ impl<'a> JsonDecoder<'a> {
         let c = self.buf[p];
         match c {
             b'n' | b't' | b'f' => {
-                let (lit, tok): (&[u8], RawToken<'a>) = match c {
-                    b'n' => (b"null", RawToken::Null),
-                    b't' => (b"true", RawToken::True),
-                    _ => (b"false", RawToken::False),
+                let (lit, tok) = match c {
+                    b'n' => ("null", RawToken::Null),
+                    b't' => ("true", RawToken::True),
+                    _ => ("false", RawToken::False),
                 };
-                if !self.buf[p..].starts_with(lit) {
+                if !self.buf[p..].starts_with(lit.as_bytes()) {
                     let (pos, err) = consume_literal_error(self.buf, p, lit);
                     return Err(self.syntactic_error(err, pos, 1, &[]));
                 }
@@ -417,8 +428,7 @@ impl<'a> JsonDecoder<'a> {
                         None => false,
                     };
                     if dup {
-                        let name = pointer_token_of_name(&self.buf[p..end]);
-                        return Err(self.syntactic_error(SyntaxErr::DuplicateName, p, 1, &[name]));
+                        return Err(self.duplicate_name_at(p, end));
                     }
                     self.stack.last_mut().expect("object frame").name = p;
                 }
@@ -482,7 +492,7 @@ impl<'a> JsonDecoder<'a> {
                 Ok(RawToken::EndArray)
             }
             _ => Err(self.syntactic_error(
-                invalid_character(self.buf, p, "at start of value"),
+                SyntaxErr::InvalidCharacter(p, "at start of value"),
                 p,
                 1,
                 &[],
@@ -541,7 +551,7 @@ impl<'a> JsonDecoder<'a> {
         let p = self.skip_ws(self.pos);
         if p < self.buf.len() {
             return Err(self.syntactic_error(
-                invalid_character(self.buf, p, "after top-level value"),
+                SyntaxErr::InvalidCharacter(p, "after top-level value"),
                 p,
                 0,
                 &[],
@@ -593,7 +603,7 @@ impl<'a> JsonDecoder<'a> {
             }
             return Err((
                 p,
-                invalid_character(b, p, "at start of string (expecting '\"')"),
+                SyntaxErr::InvalidCharacter(p, "at start of string (expecting '\"')"),
             ));
         }
         let mut out = String::new();
@@ -623,10 +633,10 @@ impl<'a> JsonDecoder<'a> {
                                 if has_escaped_utf16_prefix(&b[i..], false) {
                                     return Err((escape, SyntaxErr::UnexpectedEof));
                                 }
-                                return Err((i, invalid_escape(&b[i..])));
+                                return Err((i, SyntaxErr::InvalidEscape(i, b.len())));
                             }
                             let Some(v1) = parse_hex4(&b[i + 2..i + 6]) else {
-                                return Err((i, invalid_escape(&b[i..i + 6])));
+                                return Err((i, SyntaxErr::InvalidEscape(i, i + 6)));
                             };
                             i += 6;
                             if (0xD800..0xE000).contains(&v1) {
@@ -658,8 +668,11 @@ impl<'a> JsonDecoder<'a> {
                                     }
                                     None if !validate => out.push('\u{FFFD}'),
                                     None => {
-                                        let what = &b[escape..(escape + 12).min(b.len())];
-                                        return Err((escape, invalid_escape(what)));
+                                        let end = (escape + 12).min(b.len());
+                                        return Err((
+                                            escape,
+                                            SyntaxErr::InvalidEscape(escape, end),
+                                        ));
                                     }
                                 }
                             } else {
@@ -667,14 +680,17 @@ impl<'a> JsonDecoder<'a> {
                             }
                             continue;
                         }
-                        _ => return Err((i, invalid_escape(&b[i..i + 2]))),
+                        _ => return Err((i, SyntaxErr::InvalidEscape(i, i + 2))),
                     }
                     i += 2;
                 }
                 0x00..=0x1F => {
                     return Err((
                         i,
-                        invalid_character(b, i, "in string (expecting non-control character)"),
+                        SyntaxErr::InvalidCharacter(
+                            i,
+                            "in string (expecting non-control character)",
+                        ),
                     ));
                 }
                 0x20..=0x7F => {
@@ -718,16 +734,20 @@ impl<'a> JsonDecoder<'a> {
 // Go jsontext syntactic errors
 // ---------------------------------------------------------------------------
 
-/// The `Err` of a Go `jsontext.SyntacticError` that the decoder makes.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// The `Err` of a Go `jsontext.SyntacticError` that the decoder makes. The
+/// numbers are offsets in the input: only `text` makes the words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SyntaxErr {
-    /// Go `jsonwire.InvalidTextError`: its `Label`, `What` (the raw input
-    /// text) and `Where`.
-    InvalidText {
-        label: &'static str,
-        what: Vec<u8>,
-        at: String,
-    },
+    // Go: jsonwire/wire.go:129 NewInvalidCharacterError
+    /// The first rune from here on (one byte when it is not valid UTF-8),
+    /// and Go's `Where`.
+    InvalidCharacter(usize, &'static str),
+    /// `InvalidCharacter` in this literal, where it has the byte with this
+    /// index.
+    InvalidLiteral(usize, &'static str, usize),
+    // Go: jsonwire/wire.go:134 NewInvalidEscapeSequenceError
+    /// The text between these two.
+    InvalidEscape(usize, usize),
     /// Go `io.ErrUnexpectedEOF`.
     UnexpectedEof,
     /// Go `jsonwire.ErrInvalidUTF8`.
@@ -749,44 +769,36 @@ enum SyntaxErr {
 type ConsumeError = (usize, SyntaxErr, Vec<String>);
 
 impl SyntaxErr {
-    // Go `err.Error()`.
-    fn text(&self) -> String {
-        match self {
-            SyntaxErr::InvalidText { label, what, at } => invalid_text_error(label, what, at),
-            SyntaxErr::UnexpectedEof => "unexpected EOF".to_string(),
-            SyntaxErr::InvalidUtf8 => "invalid UTF-8".to_string(),
-            SyntaxErr::DuplicateName => "duplicate object member name".to_string(),
-            SyntaxErr::NonStringName => "object member name must be a string".to_string(),
-            SyntaxErr::MissingValue => "missing value after object name".to_string(),
-            SyntaxErr::MismatchDelim => {
-                "mismatching structural token for object or array".to_string()
+    // Go `err.Error()`, for an error in the input `buf`.
+    fn text(self, buf: &[u8]) -> String {
+        let character = |pos: usize, at: &str| {
+            let rest = &buf[pos.min(buf.len())..];
+            invalid_text_error("character", &rest[..go_decode_rune_len(rest)], at)
+        };
+        let text = match self {
+            SyntaxErr::InvalidCharacter(pos, at) => return character(pos, at),
+            SyntaxErr::InvalidLiteral(pos, lit, index) => {
+                let expected = char::from(lit.as_bytes()[index]);
+                let expected = crate::gostd::strconv::quote_rune(expected);
+                return character(pos, &format!("in literal {lit} (expecting {expected})"));
             }
-            SyntaxErr::MaxDepth => "exceeded max depth".to_string(),
-        }
-    }
-}
-
-// Go: jsonwire/wire.go:129 NewInvalidCharacterError: the first rune of
-// `buf[pos..]` (one byte when it is not valid UTF-8).
-fn invalid_character(buf: &[u8], pos: usize, at: impl Into<String>) -> SyntaxErr {
-    let rest = &buf[pos.min(buf.len())..];
-    SyntaxErr::InvalidText {
-        label: "character",
-        what: rest[..go_decode_rune_len(rest)].to_vec(),
-        at: at.into(),
-    }
-}
-
-// Go: jsonwire/wire.go:134 NewInvalidEscapeSequenceError
-fn invalid_escape(what: &[u8]) -> SyntaxErr {
-    SyntaxErr::InvalidText {
-        label: if what.len() > 6 {
-            "surrogate pair"
-        } else {
-            "escape sequence"
-        },
-        what: what.to_vec(),
-        at: "in string".to_string(),
+            SyntaxErr::InvalidEscape(start, end) => {
+                let label = if end - start > 6 {
+                    "surrogate pair"
+                } else {
+                    "escape sequence"
+                };
+                return invalid_text_error(label, &buf[start..end], "in string");
+            }
+            SyntaxErr::UnexpectedEof => "unexpected EOF",
+            SyntaxErr::InvalidUtf8 => "invalid UTF-8",
+            SyntaxErr::DuplicateName => "duplicate object member name",
+            SyntaxErr::NonStringName => "object member name must be a string",
+            SyntaxErr::MissingValue => "missing value after object name",
+            SyntaxErr::MismatchDelim => "mismatching structural token for object or array",
+            SyntaxErr::MaxDepth => "exceeded max depth",
+        };
+        text.to_string()
     }
 }
 
@@ -888,19 +900,11 @@ fn parse_hex4(b: &[u8]) -> Option<u32> {
 
 // Go `ConsumeLiteral` of the literal `lit` at `p`, which is not all there:
 // the offset and error of `consumeLiteral`.
-fn consume_literal_error(b: &[u8], p: usize, lit: &[u8]) -> (usize, SyntaxErr) {
-    let rest = &b[p..];
-    for i in 0..rest.len().min(lit.len()) {
-        if rest[i] != lit[i] {
-            let at = format!(
-                "in literal {} (expecting {})",
-                std::str::from_utf8(lit).expect("ASCII literal"),
-                crate::gostd::strconv::quote_rune(char::from(lit[i]))
-            );
-            return (p + i, invalid_character(b, p + i, at));
-        }
+fn consume_literal_error(b: &[u8], p: usize, lit: &'static str) -> (usize, SyntaxErr) {
+    match b[p..].iter().zip(lit.as_bytes()).position(|(a, b)| a != b) {
+        Some(i) => (p + i, SyntaxErr::InvalidLiteral(p + i, lit, i)),
+        None => (b.len(), SyntaxErr::UnexpectedEof),
     }
-    (b.len(), SyntaxErr::UnexpectedEof)
 }
 
 // Go `jsonwire.ConsumeNumberResumable` through `consumeNumber`: the end
@@ -917,7 +921,10 @@ fn consume_number_raw(b: &[u8], p: usize) -> Result<usize, (usize, SyntaxErr)> {
         match b.get(i) {
             None => Err((p, SyntaxErr::UnexpectedEof)),
             Some(c) if c.is_ascii_digit() => Ok(digits(b, i + 1)),
-            Some(_) => Err((i, invalid_character(b, i, "in number (expecting digit)"))),
+            Some(_) => Err((
+                i,
+                SyntaxErr::InvalidCharacter(i, "in number (expecting digit)"),
+            )),
         }
     }
     let mut i = p;
@@ -991,12 +998,17 @@ fn pointer_token_of_name(quoted: &[u8]) -> String {
 
 // Go: jsontext/errors.go:120 (*SyntacticError).Error
 // PORT: the pointer is Go's bytes (`unquote_pointer_name`), so `%q` is
-// `quote_bytes`.
-fn syntactic_error_text(err: &SyntaxErr, mut pointer: String, mut offset: usize) -> String {
+// `quote_bytes`. `buf` is the input.
+fn syntactic_error_text(
+    buf: &[u8],
+    err: SyntaxErr,
+    mut pointer: String,
+    mut offset: usize,
+) -> String {
     use crate::gostd::strconv::quote_bytes;
     let mut b = String::from("jsontext: ");
-    b.push_str(&err.text());
-    if *err == SyntaxErr::DuplicateName {
+    b.push_str(&err.text(buf));
+    if err == SyntaxErr::DuplicateName {
         // Go `Pointer.LastToken` and `Pointer.Parent`.
         let slash = pointer.rfind('/').unwrap_or(0);
         let last = pointer[slash..]
@@ -1070,6 +1082,9 @@ impl JsonDecoder<'_> {
     #[cold]
     #[inline(never)]
     fn syntactic_error(&self, err: SyntaxErr, pos: usize, at: i32, suffix: &[String]) -> JsonError {
+        if !ERROR_TEXTS {
+            return JsonError::untold();
+        }
         let mut pointer = self.stack_pointer(at);
         for token in suffix {
             pointer.push('/');
@@ -1087,9 +1102,20 @@ impl JsonDecoder<'_> {
                 // The problem is with the parent object or array.
                 pointer.truncate(pointer.rfind('/').unwrap_or(0));
             }
-            err = invalid_character(self.buf, pos, place);
+            err = SyntaxErr::InvalidCharacter(pos, place);
         }
-        JsonError::new(syntactic_error_text(&err, pointer, pos))
+        JsonError::new(syntactic_error_text(self.buf, err, pointer, pos))
+    }
+
+    /// The error of the object name at `start..end`, which the object has
+    /// already.
+    #[cold]
+    fn duplicate_name_at(&self, start: usize, end: usize) -> JsonError {
+        if !ERROR_TEXTS {
+            return JsonError::untold();
+        }
+        let name = pointer_token_of_name(&self.buf[start..end]);
+        self.syntactic_error(SyntaxErr::DuplicateName, start, 1, &[name])
     }
 
     /// Go `errNonSingularValue` of an `UnmarshalJSONFrom` method that did not
@@ -1101,6 +1127,9 @@ impl JsonDecoder<'_> {
     /// PORT: not generic, so the binary holds one copy of this cold path.
     #[cold]
     fn non_singular_value_error(&self, go_type: &str, read_nothing: bool) -> JsonError {
+        if !ERROR_TEXTS {
+            return JsonError::untold();
+        }
         let at = if read_nothing { 1 } else { 0 };
         crate::frontend::json_ext::SemanticError {
             wrapped: true,
@@ -1122,8 +1151,12 @@ impl JsonDecoder<'_> {
     #[cold]
     #[must_use]
     pub fn duplicate_name_error(&self) -> JsonError {
+        if !ERROR_TEXTS {
+            return JsonError::untold();
+        }
         JsonError::new(syntactic_error_text(
-            &SyntaxErr::DuplicateName,
+            self.buf,
+            SyntaxErr::DuplicateName,
             self.stack_pointer(-1),
             0,
         ))
@@ -1135,9 +1168,10 @@ impl JsonDecoder<'_> {
     // `io.ErrUnexpectedEOF` at the end of the input, with no pointer.
     #[cold]
     fn eof_before_token(&self, p: usize) -> JsonError {
-        if self.stack.is_empty() {
+        if ERROR_TEXTS && self.stack.is_empty() {
             return JsonError::new(syntactic_error_text(
-                &SyntaxErr::UnexpectedEof,
+                self.buf,
+                SyntaxErr::UnexpectedEof,
                 String::new(),
                 self.buf.len(),
             ));
@@ -1172,7 +1206,7 @@ impl JsonDecoder<'_> {
             _ => "at start of value",
         };
         let pos = self.skip_ws(self.pos);
-        self.syntactic_error(invalid_character(self.buf, pos, place), pos, 0, &[])
+        self.syntactic_error(SyntaxErr::InvalidCharacter(pos, place), pos, 0, &[])
     }
 
     // The Go error of a `ReadValue` of the value at `start`, which failed
@@ -1203,6 +1237,9 @@ impl JsonDecoder<'_> {
                 f.name = before.2;
             }
             None => self.top_len = before.1,
+        }
+        if !ERROR_TEXTS {
+            return err;
         }
         match self.buf[start] {
             b'{' | b'[' | b'}' | b']' => match self.go_consume_value(start, depth + 1) {
@@ -1255,12 +1292,12 @@ impl JsonDecoder<'_> {
                     let c = b[p];
                     match normalize_kind(c) {
                         b'n' | b't' | b'f' => {
-                            let lit: &[u8] = match c {
-                                b'n' => b"null",
-                                b't' => b"true",
-                                _ => b"false",
+                            let lit = match c {
+                                b'n' => "null",
+                                b't' => "true",
+                                _ => "false",
                             };
-                            if !b[p..].starts_with(lit) {
+                            if !b[p..].starts_with(lit.as_bytes()) {
                                 let (pos, err) = consume_literal_error(b, p, lit);
                                 return Err(fail(&open, pos, err, true));
                             }
@@ -1309,7 +1346,7 @@ impl JsonDecoder<'_> {
                             {
                                 SyntaxErr::MismatchDelim
                             } else {
-                                invalid_character(b, p, "at start of value")
+                                SyntaxErr::InvalidCharacter(p, "at start of value")
                             };
                             return Err(fail(&open, p, err, true));
                         }
@@ -1337,7 +1374,8 @@ impl JsonDecoder<'_> {
                         return Err(fail(&open, p, SyntaxErr::UnexpectedEof, true));
                     }
                     if b[p] != b':' {
-                        let err = invalid_character(b, p, "after object name (expecting ':')");
+                        let err =
+                            SyntaxErr::InvalidCharacter(p, "after object name (expecting ':')");
                         return Err(fail(&open, p, err, true));
                     }
                     p = self.skip_ws(p + 1);
@@ -1380,7 +1418,7 @@ impl JsonDecoder<'_> {
                             } else {
                                 "after array element (expecting ',' or ']')"
                             };
-                            let err = invalid_character(b, p, place);
+                            let err = SyntaxErr::InvalidCharacter(p, place);
                             return Err(fail(&open, p, err, false));
                         }
                     }

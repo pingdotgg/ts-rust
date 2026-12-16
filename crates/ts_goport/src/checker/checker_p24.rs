@@ -2,6 +2,7 @@
 //! intersection properties, apparent and reduced types, type arguments and
 //! defaults, named members, and the core of type instantiation.
 
+use super::checker_p32::as_strs;
 use crate::checker::utilities_p1::{NO_SORT_ORDER, SymbolSortKey};
 use crate::prelude::*;
 use goport_cell::once::OnceLock;
@@ -2103,7 +2104,7 @@ impl Checker {
         } else if flags.intersects(TypeFlags::TEMPLATE_LITERAL) {
             let d = t.as_template_literal_type();
             let new_types = self.instantiate_types(&d.types(), m);
-            return self.get_template_literal_type(&d.texts(), &new_types);
+            return self.get_template_literal_type(&as_strs(&d.texts()), &new_types);
         } else if flags.intersects(TypeFlags::STRING_MAPPING) {
             let instantiated = self.instantiate_type(t.as_string_mapping_type().target(), m);
             return self.get_string_mapping_type(t.symbol(), instantiated);

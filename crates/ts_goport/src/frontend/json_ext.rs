@@ -131,12 +131,18 @@ fn skip_ws(data: &[u8], mut p: usize) -> usize {
 /// uint32").
 #[must_use]
 pub fn unmarshal_kind_error(k: u8, go_type: &str) -> JsonError {
+    if !ERROR_TEXTS {
+        return JsonError::untold();
+    }
     SemanticError::after(k, "", go_type, "").into_json_error()
 }
 
 // Go `newUnmarshalErrorAfterWithValue(dec, t, err)`: Go keeps the value of a
 // string or a number, and the text shows it when it is shorter than 100 bytes.
 pub(crate) fn unmarshal_value_error(val: &[u8], go_type: &str, detail: &str) -> JsonError {
+    if !ERROR_TEXTS {
+        return JsonError::untold();
+    }
     let k = val.first().map_or(0, |&c| normalize_kind(c));
     let val = if k == b'"' || k == b'0' {
         String::from_utf8_lossy(val).into_owned()
@@ -239,15 +245,22 @@ impl SemanticError {
     /// `SemanticError::of`.
     #[must_use]
     pub fn into_json_error(self) -> JsonError {
+        if !ERROR_TEXTS {
+            return JsonError::untold();
+        }
         let message = self.to_string();
         LAST_ERROR.with(|last| *last.borrow_mut() = Some(self));
         JsonError { message }
     }
 
     /// The `SemanticError` that made `err`, if `err` is the last one made on
-    /// this thread. Other errors (syntax errors, `json.rs` texts) give `None`.
+    /// this thread. Other errors (syntax errors, `json.rs` texts) give `None`,
+    /// and so does each error where errors have no text (`ERROR_TEXTS`).
     #[must_use]
     pub fn of(err: &JsonError) -> Option<SemanticError> {
+        if !ERROR_TEXTS {
+            return None;
+        }
         LAST_ERROR.with(|last| {
             last.borrow()
                 .as_ref()

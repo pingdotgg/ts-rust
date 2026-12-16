@@ -7,7 +7,8 @@
 //! `UnmarshalerFrom`.
 
 use crate::frontend::json::{
-    JsonDecoder, JsonError, JsonToken, append_json_quote, json_unmarshal_dyn, unquote_name,
+    ERROR_TEXTS, JsonDecoder, JsonError, JsonToken, append_json_quote, json_unmarshal_dyn,
+    unquote_name,
 };
 use crate::frontend::json_ext::{
     self, LspAny, SemanticError, unmarshal_kind_error, wrap_method_error,
@@ -72,6 +73,7 @@ pub enum Rules {
     /// `Plain`, but null is an error.
     /// PORT: for a Go `[]*T` whose elements are values here.
     NotNull(&'static str),
+    // The last three are for the generated lsproto types only (`LSP_RULES`).
     /// The generated `UnmarshalJSONFrom` of an lsproto structure.
     Message,
     /// A generated lsproto union: each field is an `Option`, and one is set.
@@ -79,6 +81,11 @@ pub enum Rules {
     /// A generated lsproto literal type: this JSON text.
     Literal(&'static str),
 }
+
+/// Whether a type with the rules of the lsproto types is read or written. The
+/// wasm module has no language server, so it has no such type. The compiler
+/// cannot see that, because the rules are data.
+const LSP_RULES: bool = cfg!(not(target_family = "wasm"));
 
 /// The generated codec of a union (`lsp_generated.go`).
 pub struct Union {
@@ -125,6 +132,10 @@ impl Case {
 #[must_use]
 pub fn go_type(shape: &Shape) -> String {
     let mut out = String::new();
+    if !ERROR_TEXTS {
+        // Only the text of an error has it.
+        return out;
+    }
     let mut next = Some(shape);
     while let Some(shape) = next {
         match shape.rules() {
@@ -189,12 +200,12 @@ fn write_view(v: &View<'_, Json>, shape: &Shape, enc: &mut String) -> Result<(),
 
 fn write_struct(v: &StructRef<'_, Json>, shape: &Shape, enc: &mut String) -> Result<(), JsonError> {
     match v.rules() {
-        Rules::Literal(text) => {
+        Rules::Literal(text) if LSP_RULES => {
             enc.push_str(text);
             return Ok(());
         }
-        Rules::Union(union) => return write_union(v, union, shape, enc),
-        Rules::Plain(_) | Rules::NotNull(_) | Rules::Message => {}
+        Rules::Union(union) if LSP_RULES => return write_union(v, union, shape, enc),
+        _ => {}
     }
     enc.push('{');
     write_members(v, enc.len(), enc)?;
@@ -365,16 +376,16 @@ pub(super) fn read_method(v: Mut<'_, Json>, dec: &mut JsonDecoder<'_>) -> Result
             Ok(())
         }
         ViewMut::Struct(mut v) => match v.rules() {
-            Rules::Message => read_message(&mut v, dec),
-            Rules::Plain(_) | Rules::NotNull(_) => read_plain(&mut v, shape, dec),
-            Rules::Union(union) => read_union(&mut v, union, shape.name(), dec),
-            Rules::Literal(text) => {
+            Rules::Message if LSP_RULES => read_message(&mut v, dec),
+            Rules::Union(union) if LSP_RULES => read_union(&mut v, union, shape.name(), dec),
+            Rules::Literal(text) if LSP_RULES => {
                 let value = dec.read_value()?;
                 if value == text.as_bytes() {
                     return Ok(());
                 }
                 Err(err_literal_mismatch(shape.name(), text, value))
             }
+            _ => read_plain(&mut v, shape, dec),
         },
         ViewMut::Custom(v) => dec.one_value(shape.name(), |dec| v.read(dec)),
     }

@@ -88,7 +88,6 @@ pub(crate) fn mark_synthetic_recursive(node: Node) {
             }
             v.visit_modifiers(nodes)
         })),
-        ..Default::default()
     };
     let mut v = new_node_visitor(
         |node: Node, v: &mut _| v.visit_each_child(node),
