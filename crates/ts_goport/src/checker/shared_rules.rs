@@ -147,6 +147,11 @@ impl SharedRules {
         RulesOfMode(SharedRules::named(names.as_deref().unwrap_or(mode)))
     }
 
+    /// The rules of `Checker::again`.
+    pub fn again() -> RulesOfMode {
+        RulesOfMode(SharedRules::AGAIN)
+    }
+
     /// The rules of `Checker::of_one_file`.
     pub fn alone() -> RulesOfMode {
         RulesOfMode(SharedRules::ALONE)
@@ -489,8 +494,9 @@ impl Checker {
         if self.has_frames() && is_time_to_count(self.instantiation_count) {
             self.note_instantiations();
         }
+        self.end_long_check();
         let depth = self.instantiation_stack.len();
-        if depth == 100 || self.instantiation_count >= INSTANTIATION_LIMIT || self.is_too_long() {
+        if depth == 100 || self.instantiation_count >= INSTANTIATION_LIMIT {
             return false;
         }
         if depth >= self.deepest_instantiation {
@@ -606,6 +612,7 @@ impl Checker {
         }
         if self.shared_rules.limits {
             self.limit_decides.set(true);
+            self.tell_sign();
             Stats::add_sign_place(|| self.checked_file_index(), Location::caller());
         }
         self.never_final();
@@ -636,6 +643,7 @@ impl Checker {
         }
         if self.shared_rules.creators {
             self.first_file_decides.set(true);
+            self.tell_sign();
             Stats::add_sign_place(|| self.checked_file_index(), Location::caller());
         }
         self.never_final();

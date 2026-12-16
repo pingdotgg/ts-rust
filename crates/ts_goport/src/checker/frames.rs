@@ -1299,12 +1299,13 @@ impl Checker {
         self.watch_job();
     }
 
-    /// Each 4096th computation of a worker asks if its job goes on. Most jobs
-    /// end soon after a sign has stopped the workers. But an answer that only
-    /// says "it is over" can lead a job into a circle that has no end.
+    /// Each 64th computation of a worker asks if its job goes on. Most jobs end
+    /// soon after a sign has stopped the workers. But one of them can compare
+    /// types with thousands of members. And an answer that only says "it is
+    /// over" can lead a job into a circle that has no end.
     #[inline(always)]
     fn watch_job(&self) {
-        if self.frames.values.start().is_multiple_of(4096) {
+        if self.frames.values.start().is_multiple_of(64) {
             self.end_deep_job();
             let is_stopped = |stopped: &OfThreads<AtomicBool>| stopped.load(Ordering::Relaxed);
             if self.is_stopped.as_ref().is_some_and(is_stopped) {
@@ -2074,6 +2075,7 @@ impl Checker {
                     self.depends_on(low);
                 }
                 Stats::add_rounds(round);
+                self.tell_private_values();
                 return;
             }
             self.undo_job(mark);

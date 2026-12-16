@@ -153,6 +153,7 @@ struct Signs {
     open_imports: FxHashSet<Node>,
     own_order_decides: bool,
     firsts: super::job_order::Firsts,
+    early_signs: Option<crate::switch::OfThreads<super::job_order::EarlySigns>>,
 }
 
 impl Checker {
@@ -323,6 +324,7 @@ impl Checker {
             open_imports: self.job_order.open_imports.take(),
             own_order_decides: self.job_order.own_order_decides.take(),
             firsts: self.job_order.firsts.take(),
+            early_signs: self.early_signs.take(),
         };
         self.forget_signs();
         signs
@@ -338,5 +340,6 @@ impl Checker {
         self.job_order.open_imports.replace(signs.open_imports);
         (self.job_order.own_order_decides).set(signs.own_order_decides);
         self.job_order.firsts.replace(signs.firsts);
+        self.early_signs = signs.early_signs;
     }
 }
