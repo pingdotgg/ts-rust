@@ -1443,6 +1443,9 @@ pub struct Relater {
     /// Not in Go: this comparison makes an error, and it has used a failure of
     /// another file (`Checker::known_failure`).
     pub knows_failure: bool,
+    /// Not in Go: Go could have taken types as nested too deep, if it did not
+    /// know a failure of another file (`Checker::known_failure`).
+    pub knows_deep_failure: bool,
 }
 
 // PORT: perf. Up to this many maybe keys, membership is a linear scan of
@@ -1595,6 +1598,7 @@ impl Checker {
             doubt,
             questions: _,
             knows_failure,
+            knows_deep_failure,
         } = &mut *rb;
         *error_node = Node::NIL;
         *error_chain = None;
@@ -1618,6 +1622,7 @@ impl Checker {
         }
         debug_assert!(doubt.is_none());
         *knows_failure = false;
+        *knows_deep_failure = false;
     }
 }
 

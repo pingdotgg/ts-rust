@@ -1322,8 +1322,11 @@ impl Checker {
         let ends = |r: &RefCell<Relater>| {
             let rb = r.borrow();
             let has_error_chain = rb.error_chain.is_some();
-            // Only the text of an error needs `knows_failure`.
-            let has_doubt = rb.doubt.is_some() || has_error_chain && rb.knows_failure;
+            // Only the text of an error needs `knows_failure`. With the other
+            // answer to `knows_deep_failure` more types are related.
+            let has_doubt = rb.doubt.is_some()
+                || has_error_chain && rb.knows_failure
+                || result == Ternary::FALSE && rb.knows_deep_failure;
             (rb.overflow, has_error_chain, has_doubt)
         };
         let (mut overflow, mut has_error_chain, has_doubt) = ends(&r);
