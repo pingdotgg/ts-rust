@@ -35,7 +35,7 @@ Or copy a linux-x64 binary to the box. Each build is good: static or not, with o
                  lib.d.ts, all its files are used as they are. Else the lib files of the snapshot go next to it.
   --out DIR      results (default ~/diff/out/<first 12 digits of the binary's sha256>[-quick]). The same command
                  continues a stopped run. --fresh starts again.
-  --quick        a fixed subset of all areas: 20,087 of the 102,532 runs. It missed 3 of 15 deliberate bugs that the full
+  --quick        a fixed subset of all areas: 20,532 of the 104,431 runs. It missed 3 of 15 deliberate bugs that the full
                  form caught, so make the full run before a commit that changes the checker, the emitter or the threads
   --area A,B     only these areas (see below); --only REGEX: only run IDs that match
   --known FILE   the known differences of main (default ~/diff/known.json)
@@ -75,7 +75,7 @@ Our --fast uses up to 16 checkers, by the core count. Its known differences are 
 
 Masked before the comparison: the clock time of build mode, the output that "is up to date" names (the oldest one, by
 a clock of a few ms), the times and memory of --diagnostics, the times and the sampled events in a --generateTrace file,
-and the number of an internal symbol name.
+the number of an internal symbol name, and the thread id in the crash message of our binary.
 """
 import argparse
 import collections
@@ -865,13 +865,14 @@ TRACE_RE = re.compile(rb'"(ts|dur)":[\d.e+-]+')
 SAMPLED_RE = re.compile(rb'^.*"ph":"(?:X"|M".*"name":"thread_name").*\n', re.M)  # only events over a time limit are written
 CACHED_RE = re.compile(rb"^(?:Found 'package\.json' at '(.*)'\.|File '(.*)' exists according to earlier cached lookups\.)$")
 STAT_RE = re.compile(rb"^([A-Z][A-Za-z/ -]*?):?\s+([\d.]+)(K|s)?$", re.M)
+CRASH_RE = re.compile(rb"^(thread '[^'\n]*') \(\d+\) ", re.M)  # a panic or a stack overflow of our binary
 
 
 def normalize(out, args):
-    """Masks the clock time of build mode and the times and memory of --diagnostics."""
+    """Masks the clock time of build mode, the times and memory of --diagnostics and the thread id of a crash."""
     if args and args[0].lower() in ("-b", "--b", "-build", "--build", "-w", "--w", "--watch") or b" in watch mode..." in out:
         out = FRESH_RE.sub(rb"\1<output>", TIME_RE.sub(b"HH:MM:SS AM", out))
-    out = symbols(out)
+    out = CRASH_RE.sub(rb"\1 ", symbols(out))
     if any(a.lower() in ("--diagnostics", "--extendeddiagnostics") for a in args):
         def mask(m):
             if m[3] or b"Memory" in m[1]:

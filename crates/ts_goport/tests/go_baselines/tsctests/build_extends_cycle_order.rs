@@ -9,8 +9,9 @@
 //! project gets. With `--singleThreaded`, Go's work group is a stack
 //! (core/workgroup.go:78), so the configs parse depth first, each reference
 //! list last first, and command-line projects last first too. The expected
-//! outputs are Go's at pin 3e9236361fa9 with `--singleThreaded` (20 of 20
-//! runs for each case).
+//! outputs are Go's with `--singleThreaded` (20 of 20 runs for each case at
+//! 3e9236361fa9; the npm build of `typescript@7.2.0-dev.20261208.1` has the
+//! same order, and the cycle in the text of TS18000, ts#65091).
 //!
 //! Go's default mode parses on a parallel work group and has no fixed
 //! order. Each of its runs that ends gives the output of some serial order,
@@ -127,7 +128,14 @@ impl Files {
     }
 }
 
-const TS18000: &str = "error TS18000: Circularity detected while resolving configuration: {0}\n";
+/// The error for a cycle: "bab" is b, which extends a, which extends b.
+fn circular(cycle: &str) -> String {
+    let files: Vec<String> = cycle.chars().map(|name| format!("{name}.json")).collect();
+    format!(
+        "error TS18000: Circularity detected while resolving configuration: {}\n",
+        files.join(" -> ")
+    )
+}
 
 fn unused(project: &str) -> String {
     format!(
@@ -146,7 +154,9 @@ fn unused_y(project: &str) -> String {
 /// The cases (name, files, Go's `tsc -b --pretty false --singleThreaded`
 /// output). Each exits 2.
 fn cases() -> Vec<(&'static str, Files, String)> {
-    let (s, u, a, y) = (TS18000, unused, implicit_any, unused_y);
+    let (u, a, y) = (unused, implicit_any, unused_y);
+    let cycles = ["bab", "aba", "cabc"].map(circular);
+    let [bab, aba, cabc] = cycles.each_ref().map(String::as_str);
     vec![
         // bunprobe1 min/cfgcycle1-b: the port reported TS6133 in p0.
         (
@@ -156,7 +166,7 @@ fn cases() -> Vec<(&'static str, Files, String)> {
                 .refs("", &["p0", "p1"])
                 .leaf("p0", Some("a"))
                 .leaf("p1", Some("b")),
-            [s, &a("p0"), s, &u("p1"), &a("p1")].concat(),
+            [bab, &a("p0"), bab, &u("p1"), &a("p1")].concat(),
         ),
         (
             "cfgcycle1-b-rev",
@@ -165,7 +175,7 @@ fn cases() -> Vec<(&'static str, Files, String)> {
                 .refs("", &["p1", "p0"])
                 .leaf("p0", Some("a"))
                 .leaf("p1", Some("b")),
-            [s, &u("p1"), &a("p1"), s, &u("p0"), &a("p0")].concat(),
+            [aba, &u("p1"), &a("p1"), aba, &u("p0"), &a("p0")].concat(),
         ),
         (
             "cfgcycle-b",
@@ -174,7 +184,7 @@ fn cases() -> Vec<(&'static str, Files, String)> {
                 .refs("", &["p0", "p1"])
                 .leaf("p0", Some("a"))
                 .leaf("p1", Some("b")),
-            [s, &u("p0"), &a("p0"), s, &u("p1")].concat(),
+            [bab, &u("p0"), &a("p0"), bab, &u("p1")].concat(),
         ),
         (
             "cfgcycle-b-rev",
@@ -183,7 +193,7 @@ fn cases() -> Vec<(&'static str, Files, String)> {
                 .refs("", &["p1", "p0"])
                 .leaf("p0", Some("a"))
                 .leaf("p1", Some("b")),
-            [s, s, &u("p0")].concat(),
+            [aba, aba, &u("p0")].concat(),
         ),
         // Depth first: p3, a reference of p2, parses before p1.
         (
@@ -195,7 +205,7 @@ fn cases() -> Vec<(&'static str, Files, String)> {
                 .leaf("p1", Some("b"))
                 .refs("p2", &["p3"])
                 .leaf("p3", Some("a")),
-            [&a("p0"), s, &u("p1"), &a("p1"), s, &u("p3"), &a("p3")].concat(),
+            [&a("p0"), aba, &u("p1"), &a("p1"), aba, &u("p3"), &a("p3")].concat(),
         ),
         (
             "three3",
@@ -205,7 +215,7 @@ fn cases() -> Vec<(&'static str, Files, String)> {
                 .leaf("p0", Some("a"))
                 .leaf("p1", Some("b"))
                 .leaf("p2", Some("c")),
-            [s, &u("p0"), s, s, &u("p2")].concat(),
+            [cabc, &u("p0"), cabc, cabc, &u("p2")].concat(),
         ),
         (
             "nested2",
@@ -218,7 +228,7 @@ fn cases() -> Vec<(&'static str, Files, String)> {
                 .leaf("q1", Some("b"))
                 .leaf("q2", Some("c"))
                 .leaf("q3", None),
-            [s, &u("q0"), s, s, &u("q2"), &a("q3")].concat(),
+            [cabc, &u("q0"), cabc, cabc, &u("q2"), &a("q3")].concat(),
         ),
         // r0, a reference of a reference of p1, parses before p0.
         (
@@ -231,7 +241,7 @@ fn cases() -> Vec<(&'static str, Files, String)> {
                 .leaf("p2", None)
                 .refs("q0", &["r0"])
                 .leaf("r0", Some("b")),
-            [s, &u("p0"), &a("p0"), s, &u("r0"), &a("p2")].concat(),
+            [bab, &u("p0"), &a("p0"), bab, &u("r0"), &a("p2")].concat(),
         ),
         (
             "siblings3",
@@ -241,7 +251,7 @@ fn cases() -> Vec<(&'static str, Files, String)> {
                 .leaf("p0", Some("a"))
                 .leaf("p1", Some("b"))
                 .leaf("p2", None),
-            [s, &a("p0"), s, &u("p1"), &a("p1"), &a("p2")].concat(),
+            [bab, &a("p0"), bab, &u("p1"), &a("p1"), &a("p2")].concat(),
         ),
         // A 3-member cycle with an option in each member: c parses first.
         (
@@ -257,12 +267,12 @@ fn cases() -> Vec<(&'static str, Files, String)> {
                 .leaf_with("q0", Some("a"), LEAF3, TS3)
                 .leaf_with("q1", Some("b"), LEAF3, TS3),
             [
-                s,
+                cabc,
                 &u("q0"),
                 &y("q0"),
-                s,
+                cabc,
                 &y("q1"),
-                s,
+                cabc,
                 &u("p1"),
                 "p1/a.ts(2,17): error TS7030: Not all code paths return a value.\n",
                 &y("p1"),
@@ -282,7 +292,8 @@ fn build(dir: &Path, args: &[&str]) -> (Option<i32>, String) {
         .expect("run tsgo -b");
     (
         output.status.code(),
-        String::from_utf8_lossy(&output.stdout).into_owned(),
+        // TS18000 has the full paths of the configs.
+        String::from_utf8_lossy(&output.stdout).replace(&format!("{}/", dir.display()), ""),
     )
 }
 

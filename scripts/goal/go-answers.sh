@@ -4,7 +4,8 @@
 #
 # usage: scripts/goal/go-answers.sh <lane> [TEST_FILE...]
 #   <lane>      a box of box.sh with a pushed tree. The first call builds the tests (2 to 4 minutes)
-#   TEST_FILE   for example tsgo_stdio_end (default: each file that runs the binary, but effect_cases)
+#   TEST_FILE   for example tsgo_stdio_end (default: each file that runs the binary, but effect_cases). go_baselines: only
+#               its own tests that run the binary, and not the one that Go can block in (two parses that wait for each other)
 #
 # Each test runs with two versions of Go, the npm builds of the pins GO_OLD (default 3e9236361fa9) and GOPORT_PIN (default:
 # `target` of UPSTREAM.json). Only the tests that fail with one of them are printed:
@@ -33,6 +34,7 @@ if [[ ${1:-} == --on-box ]]; then # on the box, in the repo: --on-box OLD_KEY OL
   files=("$@")
   if ((${#files[@]} == 0)); then
     mapfile -t files < <(grep -l CARGO_BIN_EXE_tsgo crates/ts_goport/tests/*.rs | xargs -n1 basename -s .rs | grep -v '^effect_cases$')
+    files+=(go_baselines)
   fi
   targets=()
   for file in "${files[@]}"; do targets+=(--test "$file"); done
@@ -60,7 +62,13 @@ EOF
           ;;
       esac
       chmod +x "$release/tsgo"
-      (cd crates/ts_goport && timeout -k 2 300 "$bin" --test-threads 8 > "$out/$key.$file.log" 2>&1) || true
+      only=()
+      if [[ $file == go_baselines ]]; then
+        only=(--skip default_mode_parses)
+        while read -r path; do only+=("$(basename "$(dirname "$path")")::$(basename "$path" .rs)::"); done \
+          < <(grep -rl CARGO_BIN_EXE_tsgo crates/ts_goport/tests/go_baselines)
+      fi
+      (cd crates/ts_goport && timeout -k 2 300 "$bin" --test-threads 8 "${only[@]}" > "$out/$key.$file.log" 2>&1) || true
     done < "$out/bins"
   done
   python3 - "$out" "$old" "$new" << 'EOF'
@@ -69,16 +77,17 @@ from pathlib import Path
 out, old, new = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
 def results(file):
     text = file.read_text(errors="replace")
-    names = re.findall(r"^test (\S+)(?: - should panic)? \.\.\. ", text, re.M)
-    failed = set(re.findall(r"^    (\S+)$", text[text.rfind("\nfailures:\n"):], re.M)) if "\nfailures:\n" in text else set()
-    return {name: name not in failed for name in names}
+    if not re.search("^test result: ", text, re.M):
+        print(f"{file}: this run has no end, the tests that are not in it do not count")
+    results = {name: word != "FAILED" for name, word in re.findall(r"^test (\S+)(?: - should panic)? \.\.\. ?(\w*)", text, re.M)}
+    if "\nfailures:\n" in text:  # a line of a test can be mixed with its output, this list is not
+        results |= dict.fromkeys(re.findall(r"^    (\S+)$", text[text.rfind("\nfailures:\n"):], re.M), False)
+    return results
 total = 0
 for line in (out / "bins").read_text().split("\n")[:-1]:
     file = line.split(" ")[0]
     a, b = (results(out / f"{key}.{file}.log") for key in (old, new))
     total += len(b)
-    if not a or not b:
-        print(f"{file}: no results, see {out}/*.{file}.log")
     for name in sorted(a.keys() | b.keys()):
         kind = {(True, False): "old answer", (False, False): "ours only", (False, True): "new answer"}.get((a.get(name), b.get(name)))
         if kind:
