@@ -27,7 +27,7 @@ heap_struct! {
         pipe_arguments, set_pipe_arguments: List<Node> = 12;
         /// What each pipe argument returns.
         out_types, set_out_types: List<TypeId> = 16;
-        /// What the first pipe argument takes.
+        /// What the function returns.
         subject_type, set_subject_type: TypeId = 20;
         /// `fn`, `fnUntraced` or `fnUntracedEager`.
         method, set_method: Atom = 24;
@@ -126,38 +126,40 @@ impl TypeParser<'_> {
             found.set_method(Atom::new(method.name));
             let first = place + 1;
             found.set_pipe_arguments(List::new(&tp.checker.heap, &arguments[first..]));
+            found.set_subject_type(tp.effect_fn_return_type(node, first));
             let mut out_types = Grow::NIL;
             for i in first..arguments.len() {
-                let c = &mut *tp.checker;
-                let step = c.get_contextual_type_for_argument_at_index_exported(node, i as i32);
-                let mut out_type = TypeId::NIL;
-                if step.is_some()
-                    && let Some(&signature) =
-                        c.get_signatures_of_type(step, SignatureKind::CALL).first()
-                {
-                    if i == first
-                        && let Some(&parameter) = signature.parameters().first()
-                    {
-                        found.set_subject_type(c.get_type_of_symbol_exported(parameter));
-                    }
-                    out_type = c.get_return_type_of_signature_exported(signature);
-                }
-                out_types = out_types.push(&c.heap, out_type);
+                let step = tp
+                    .checker
+                    .get_contextual_type_for_argument_at_index_exported(node, i as i32);
+                let out_type = tp.first_return_type(step);
+                out_types = out_types.push(&tp.checker.heap, out_type);
             }
             found.set_out_types(out_types.list());
-            if first == arguments.len() {
-                // Go `FunctionReturnType`. No rule reads it, but
-                // `apiStabilityLeak` reads what the checker has resolved.
-                let t = tp.get_type_at_location(node);
-                let c = &mut *tp.checker;
-                if t.is_some()
-                    && let Some(&signature) =
-                        c.get_signatures_of_type(t, SignatureKind::CALL).first()
-                {
-                    c.get_return_type_of_signature_exported(signature);
-                }
-            }
             Some(found)
         })
+    }
+
+    /// What the function in `call` returns: with pipe arguments, what the
+    /// first one takes. It is the argument at `first`.
+    // Go: typeparser/effect_fn.go buildEffectFnFunctionReturnType
+    fn effect_fn_return_type(&mut self, call: Node, first: usize) -> TypeId {
+        let step = call.arguments().at(first);
+        if step.is_nil() {
+            let t = self.get_type_at_location(call);
+            return self.first_return_type(t);
+        }
+        let c = &mut *self.checker;
+        let signature = c.get_resolved_signature_exported(call);
+        let Some(&parameter) = signature.parameters().get(first) else {
+            return TypeId::NIL;
+        };
+        let t = c.get_type_of_symbol_at_location(parameter, step);
+        let signatures = c.get_signatures_of_type(t, SignatureKind::CALL);
+        let taken = signatures.first().map(|s| s.parameters());
+        match taken.unwrap_or_default().first() {
+            Some(&taken) => c.get_type_of_symbol_at_location(taken, step),
+            None => TypeId::NIL,
+        }
     }
 }
