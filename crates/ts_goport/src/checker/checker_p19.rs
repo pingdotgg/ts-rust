@@ -1300,14 +1300,11 @@ pub fn get_indexed_access_key(
 }
 
 // Go: checker/checker.go:18021 getTemplateTypeKey
-pub fn get_template_type_key<T: AsRef<str>>(
-    texts: impl IntoIterator<Item = T>,
-    types: &[TypeId],
-) -> CacheHashKey {
+pub fn get_template_type_key(texts: &[&str], types: &[TypeId]) -> CacheHashKey {
     let mut b = KeyBuilder::default();
     b.write_types(types);
     for s in texts {
-        b.write_string(s.as_ref());
+        b.write_string(s);
     }
     b.hash()
 }
@@ -1578,8 +1575,8 @@ mod key_hash_tests {
             get_type_list_key(&[a, b])
         );
         assert_ne!(
-            get_template_type_key(["a", "bc"], &[a]),
-            get_template_type_key(["ab", "c"], &[a])
+            get_template_type_key(&["a", "bc"], &[a]),
+            get_template_type_key(&["ab", "c"], &[a])
         );
     }
 }

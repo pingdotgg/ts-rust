@@ -6,7 +6,7 @@
 
 use crate::prelude::*;
 use goport_cell::list::{List, Word};
-use smallvec::SmallVec;
+use goport_cell::small::SmallVec;
 
 // TypeMapperKind
 
@@ -511,7 +511,7 @@ impl Checker {
                     self.infer_from_intra_expression_sites(n);
                     // PORT: Go clearCachedInferences(m.n.inferences), inlined
                     // over the context's inference list.
-                    for info in &mut self.inference_context_mut(n).inferences {
+                    for info in self.inference_context_mut(n).inferences.iter_mut() {
                         if !info.is_fixed {
                             info.inferred_type = TypeId::NIL;
                         }
