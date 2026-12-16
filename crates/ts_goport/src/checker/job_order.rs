@@ -67,10 +67,8 @@ pub struct JobOrder {
     /// The imports in whose values the order decides
     /// (`Checker::order_is_open`).
     pub open_imports: RefCell<FxHashSet<Node>>,
-    /// The check ends when it has made so many types, and this is not 0
-    /// (`Checker::is_too_long`).
-    pub most_types: u32,
-    /// It has. All that is found from then on is wrong, and nobody reads it.
+    /// The check has ended early (`Checker::is_too_long`). All that is found from
+    /// then on is wrong, and nobody reads it.
     pub has_ended: bool,
     /// Pays for this check (`Checker::is_over_budget`).
     pub budget: Option<OfThreads<Budget>>,
@@ -364,12 +362,10 @@ impl Checker {
         }
     }
 
-    /// Ends a check that has made `JobOrder::most_types`, or that nobody can pay.
-    /// The instantiations ask for it.
+    /// Ends a check that nobody can pay (`Checker::is_over_budget`). The
+    /// instantiations ask for it.
     pub fn is_too_long(&mut self) -> bool {
-        let most = self.job_order.most_types;
-        let is_long = most > 0 && self.type_count >= most;
-        if !is_long && !self.is_over_budget() {
+        if !self.is_over_budget() {
             return false;
         }
         if let Some(is_stopped) = &self.is_stopped {
