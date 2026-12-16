@@ -1075,6 +1075,10 @@ impl Checker {
             errors,
             foreign_nodes,
         } = start;
+        // The start has these nodes when it is over.
+        if foreign_nodes.is_some() {
+            goport_cell::writers::begin();
+        }
         let [
             subtype_relation,
             strict_subtype_relation,
@@ -1225,6 +1229,7 @@ impl Checker {
 
     /// `store`: more checkers can go on after its start (`Checker::start`).
     pub(crate) fn first(checker_index: usize, store: bool) -> Checker {
+        goport_cell::writers::end();
         bind_all();
         let program = prog();
         let files: Vec<Node> = program.source_files().map(|f| f.root).collect();

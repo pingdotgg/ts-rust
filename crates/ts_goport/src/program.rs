@@ -2792,6 +2792,7 @@ fn restart_checkers() {
     // The workers of a store use the objects of each other, so none can go
     // while one still checks a file.
     for_each_checker_parallel(|_, _| ());
+    goport_cell::writers::stop();
     crate::fast_mode::check_as_go();
     let id = prog().id;
     let pool = POOLS.with(|pools| pools.borrow_mut().remove(&id));

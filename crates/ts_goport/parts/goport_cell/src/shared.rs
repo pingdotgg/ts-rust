@@ -48,6 +48,7 @@ use crate::arrays::Arrays;
 use crate::heap::{NIL, after, raw, units};
 use crate::list::Word;
 use crate::stress::{Place, pause_at};
+use crate::writers;
 use std::marker::PhantomData;
 use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
 use std::sync::atomic::{AtomicI32, AtomicU64};
@@ -351,6 +352,7 @@ impl Shards {
     /// new homes are the old ones, or 2 or 4 for each old one, and the tail is
     /// not shorter. So also in `new` these entries end before the `END` slot.
     fn copy<const WIDE: bool>(&self, s: usize, old: u32, end: u32, new: Array) {
+        let _all = writers::Shared::new();
         let shared = self.shared;
         // Miri has arrays with 2 home slots: both count.
         let mut room = (new.homes() - new.homes() / 4).cast_signed();
@@ -388,6 +390,7 @@ impl Shards {
 
     /// An array of `n` empty slots and the end slot.
     fn allocate<const WIDE: bool>(&self, n: u32) -> u32 {
+        let _all = writers::Shared::new();
         let bytes = (n as usize + 1) * width::<WIDE>();
         let mut memory = self.memory.lock().unwrap_or_else(PoisonError::into_inner);
         let slots = memory.take(bytes);
@@ -520,6 +523,7 @@ impl<T: Word> HandleSet<T> {
         // Not 0: the end of the array, or another thread copies it.
         if entry == 0 && array.slots() != NIL && self.shards.shared {
             let new = u64::from(hash) << 32 | u64::from(candidate.to_bits());
+            writers::note(candidate.to_bits());
             if raw::swap64(at, 0, 0, new) == 0 {
                 self.shards.count::<false>(shard(m), array, at);
                 pause_at(Place::Insert);
@@ -555,6 +559,7 @@ impl Shards {
     #[inline(never)]
     fn insert(&self, hash: u32, same: &mut dyn FnMut(u32) -> bool, candidate: u32) -> u32 {
         assert!(candidate != NIL, "a set entry is nil");
+        writers::note(candidate);
         let m = mix(hash);
         let other = |entry: u64| entry as u32 != NIL && (entry >> 32) as u32 != hash;
         if let Some(at) = self.new_slot::<false>(m, other) {
