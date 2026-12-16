@@ -1773,13 +1773,12 @@ impl Checker {
     /// is printed in the print of another type. No memo keeps a check that
     /// reports: a later check can store the error that is lost now, and it
     /// adds the related information again.
-    pub(crate) fn keeps_errors(&self) -> bool {
+    pub(crate) fn keeps_errors(&mut self) -> bool {
         lazy::touch();
         self.managed_memo.note_other();
         let keeps = self.serialization_level < MAX_SERIALIZATION_LEVEL;
         if !keeps {
-            // Each job must have the chance to report it.
-            self.only_for_job();
+            self.hide_error();
         }
         keeps
     }
