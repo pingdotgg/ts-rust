@@ -1,4 +1,4 @@
-//! Two memos of inference walks (`infer_types`).
+//! The memos of inference walks (`infer_types`).
 //!
 //! Not in Go. Go walks the same pairs of types again and again: each use of
 //! `Schema.optional(..)` in the same contextual type infers from the same
@@ -6,7 +6,10 @@
 //! walks go through the members of the same few interfaces.
 //! - `InferMemo::walks` has the inferences after a whole walk. Its key is
 //!   the source, the target, the start priority and the inferences before
-//!   the walk.
+//!   the walk. A walk that found no type parameter of its inferences has a
+//!   shorter key (`set_blind_key`).
+//! - `InferMemo::last` has the calls of `invoke_once` in the last long walk
+//!   that is not in `walks`, for the next walk (`infer_visits.rs`).
 //! - `InferMemo::actions` has the calls of `invoke_once` that the action of
 //!   such a call made. Two actions can have the same `InferenceKey`: an alias
 //!   compares its type arguments, but when it is the constraint of the source,
@@ -43,7 +46,7 @@
 //! calls are all of its result. They run as in Go: `visited`, the stacks and
 //! the priorities are those of the current walk.
 
-use crate::checker::inference_p1::InferenceKey;
+use crate::checker::infer_visits::{InferenceAction, InferenceKey, LastWalk, SecondWalk};
 use crate::prelude::*;
 
 /// Walks with fewer steps (calls of `infer_from_types`) are not kept: the
@@ -51,20 +54,42 @@ use crate::prelude::*;
 const MIN_STEPS: u32 = 16;
 /// Calls with more inferences are not kept.
 const MAX_INFERENCES: usize = 8;
+/// Shorter walks are not kept for the next walk of the same types.
+const MIN_LAST_STEPS: u32 = 64;
+/// The length of `InferMemo::seen`, a power of two.
+const SEEN: usize = 1 << 14;
 
-/// The action of `invoke_once`.
-pub type InferenceAction = fn(&mut Checker, &mut InferenceState, TypeId, TypeId);
-/// A call of `invoke_once`. The state of the walk is that of the key.
-pub type InferenceCall = (InferenceKey, InferenceAction);
-
-/// An `InferenceCall` with the address of its action.
+/// A call of `invoke_once` without the priority `RETURN_TYPE`.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
-struct ActionKey(InferenceKey, usize);
+struct ActionKey(InferenceKey, InferenceAction);
 
 impl FlatKey for ActionKey {
     #[inline]
     fn flat_hash(&self) -> u64 {
         self.0.flat_hash() ^ self.1 as u64
+    }
+}
+
+/// What a walk did up to now. The difference of two is the work between them.
+#[derive(Clone, Copy, Default)]
+pub struct WalkCounts {
+    /// `Checker::infer_memo_mark`.
+    effects: u64,
+    /// The counts of `InferMemo` with these names.
+    asked: u32,
+    found: u32,
+    steps: u32,
+}
+
+impl WalkCounts {
+    #[inline]
+    fn minus(&self, other: &Self) -> Self {
+        Self {
+            effects: self.effects.wrapping_sub(other.effects),
+            asked: self.asked.wrapping_sub(other.asked),
+            found: self.found.wrapping_sub(other.found),
+            steps: self.steps.wrapping_sub(other.steps),
+        }
     }
 }
 
@@ -78,9 +103,16 @@ pub struct InferMemo {
     key: Vec<u32>,
     /// A call to the calls that its action made: a range of `calls`.
     actions: ClearMap<ActionKey, (u32, u32)>,
-    calls: Vec<InferenceCall>,
+    calls: Vec<ActionKey>,
     /// The runs of `calls` that are open.
     replays: u32,
+    /// The last long walk that is not in `walks`.
+    last: Option<Box<LastWalk>>,
+    /// An intersection to the intersection of its types, and `lazy::changes`.
+    intersections: FlatMap<TypeId, (TypeId, u32)>,
+    /// Parts of the hashes of the last actions that are not in `actions`: one
+    /// that has little work of its own is kept only when it runs again.
+    seen: Vec<u32>,
     /// The `lazy::changes` of `walks` and `actions`.
     changes: u64,
     /// Calls of `infer_from_types`.
@@ -93,6 +125,8 @@ pub struct InferMemo {
     /// computation does much other work (`open_record`).
     open_records: Vec<u32>,
     asked: std::cell::Cell<u32>,
+    /// The answers of `get_inference_info_for_type` that are not `None`.
+    pub found: std::cell::Cell<u32>,
 }
 
 impl InferMemo {
@@ -133,6 +167,14 @@ impl InferMemo {
             lazy::touch();
         }
         is_open
+    }
+
+    /// Notes a run of an action. True when it ran before, not long ago.
+    fn is_seen(&mut self, key: &ActionKey) -> bool {
+        self.seen.resize(SEEN, 0);
+        let hash = key.flat_hash();
+        let (i, tag) = (hash as usize % SEEN, (hash >> 32) as u32);
+        std::mem::replace(&mut self.seen[i], tag) == tag
     }
 
     /// Drops all when a value was replaced.
@@ -196,125 +238,317 @@ impl Checker {
         if !self.skip_direct_inference_nodes.is_empty() {
             return self.infer_from_types(s, source, target);
         }
-        if !target.long_inference() {
-            let steps = self.infer_memo.steps;
-            self.infer_from_types(s, source, target);
-            if self.infer_memo.steps.wrapping_sub(steps) >= MIN_STEPS {
-                target.set_long_inference(true);
-            }
-            return;
-        }
         let n = s.inferences;
-        if self.inference_context(n).inferences.len() > MAX_INFERENCES {
+        let is_kept = target.long_inference();
+        if is_kept && self.inference_context(n).inferences.len() > MAX_INFERENCES {
             return self.infer_from_types(s, source, target);
         }
-        self.infer_memo.forget_changed();
-        let mut key = std::mem::take(&mut self.infer_memo.key);
-        key.clear();
-        key.extend([
-            source.bits(),
-            target.bits(),
-            s.priority.bits() as u32,
-            u32::from(s.contravariant),
-        ]);
-        let inferences = key.len();
-        self.push_inferences(n, &mut key);
-        if let Some(after) = self.infer_memo.walks.get(&key[..]) {
-            if !after.is_empty() {
-                let infos = &mut self.inference_contexts[n.index()].inferences;
-                let mut words = after.iter().copied();
-                for info in infos.iter_mut() {
-                    let mut next = || words.next().unwrap();
-                    let (_, priority, _, bits) = (next(), next(), next(), next());
-                    info.priority = InferencePriority(priority as i32);
-                    info.top_level = bits & 1 != 0;
-                    info.clear_candidates();
-                    for contra in [false, true] {
-                        for _ in 0..next() {
-                            info.push_candidate(TypeId::of(next()), contra);
+        let mut key = Vec::new();
+        if is_kept {
+            self.infer_memo.forget_changed();
+            key = std::mem::take(&mut self.infer_memo.key);
+            self.set_blind_key(s, source, target, &mut key);
+            if self.infer_memo.walks.contains_key(&key[..]) {
+                self.infer_memo.key = key;
+                return;
+            }
+            key.clear();
+            key.extend([
+                source.bits(),
+                target.bits(),
+                s.priority.bits() as u32,
+                u32::from(s.contravariant),
+            ]);
+            self.push_inferences(n, &mut key);
+            if let Some(after) = self.infer_memo.walks.get(&key[..]) {
+                if !after.is_empty() {
+                    let infos = &mut self.inference_contexts[n.index()].inferences;
+                    let mut words = after.iter().copied();
+                    for info in infos.iter_mut() {
+                        let mut next = || words.next().unwrap();
+                        let (_, priority, _, bits) = (next(), next(), next(), next());
+                        info.priority = InferencePriority(priority as i32);
+                        info.top_level = bits & 1 != 0;
+                        info.clear_candidates();
+                        for contra in [false, true] {
+                            for _ in 0..next() {
+                                info.push_candidate(TypeId::of(next()), contra);
+                            }
                         }
                     }
+                    self.clear_cached_inferences(n);
                 }
-                self.clear_cached_inferences(n);
+                self.infer_memo.key = key;
+                return;
             }
-            self.infer_memo.key = key;
-            return;
+        }
+        if is_kept && self.infer_memo.last.is_some() {
+            self.start_second_walk(s, source, target);
         }
         let mark = self.infer_memo_mark();
-        let steps = self.infer_memo.steps;
+        let (steps, found) = (self.infer_memo.steps, self.infer_memo.found.get());
         let flags = std::mem::take(&mut self.reliability_flags);
         self.infer_from_types(s, source, target);
-        if self.infer_memo.steps.wrapping_sub(steps) >= MIN_STEPS
-            && mark == self.infer_memo_mark()
-            && self.reliability_flags == RelationComparisonResult::NONE
-        {
-            let mut after = Vec::new();
-            self.push_inferences(n, &mut after);
-            if after[..] == key[inferences..] {
-                after.clear();
+        let second = s.second.take();
+        let steps = self.infer_memo.steps.wrapping_sub(steps);
+        if steps >= MIN_STEPS || second.is_some() {
+            target.set_long_inference(true);
+            let is_blind = self.infer_memo.found.get() == found;
+            let is_clean = mark == self.infer_memo_mark()
+                && self.reliability_flags == RelationComparisonResult::NONE;
+            if is_clean && (is_blind || is_kept) {
+                self.infer_memo.forget_changed();
+                let mut after = Vec::new();
+                if is_blind {
+                    self.set_blind_key(s, source, target, &mut key);
+                } else {
+                    self.push_inferences(n, &mut after);
+                    if after[..] == key[4..] {
+                        after.clear();
+                    }
+                }
+                self.infer_memo.walks.insert(key[..].into(), after.into());
             }
-            self.infer_memo.walks.insert(key[..].into(), after.into());
+            if !(is_clean && is_blind) {
+                self.keep_last_walk(s, source, target, second, steps);
+            }
         }
         self.reliability_flags |= flags;
-        self.infer_memo.key = key;
-    }
-
-    /// `infer_memo_mark` with the reads of the inference state.
-    #[inline]
-    fn action_mark(&self) -> u64 {
-        self.infer_memo_mark() + u64::from(self.infer_memo.asked.get())
-    }
-
-    /// Notes a call of `invoke_once` for the open action.
-    #[inline]
-    pub fn log_call(&mut self, n: &mut InferenceState, call: InferenceCall) {
-        if n.open_action.is_some() {
-            if n.open_action == Some(self.action_mark()) {
-                n.calls.push(call);
-            } else {
-                n.open_action = None;
-            }
+        if is_kept {
+            self.infer_memo.key = key;
         }
+    }
+
+    /// Go `getIntersectionType(t.Types())`: `t` without its alias, when no
+    /// type goes away. Go asks it for each inference to `t` in which no types
+    /// match.
+    pub fn get_intersection_of_its_types(&mut self, t: TypeId) -> TypeId {
+        let changes = lazy::changes() as u32;
+        if let Some(&(result, at)) = self.infer_memo.intersections.get(&t)
+            && at == changes
+        {
+            return result;
+        }
+        let mark = self.infer_memo_mark();
+        let flags = std::mem::take(&mut self.reliability_flags);
+        let result = self.get_intersection_type(&t.types());
+        if mark == self.infer_memo_mark()
+            && self.reliability_flags == RelationComparisonResult::NONE
+        {
+            self.infer_memo.intersections.insert(t, (result, changes));
+        }
+        self.reliability_flags |= flags;
+        result
+    }
+
+    /// Lets a walk use the last walk when both are the same.
+    fn start_second_walk(&mut self, s: &mut InferenceState, source: TypeId, target: TypeId) {
+        let mut last = self.infer_memo.last.take().unwrap();
+        let mut key = std::mem::take(&mut last.first_key);
+        self.set_blind_key(s, source, target, &mut key);
+        let is_same = last.key == key && last.changes == lazy::changes();
+        last.first_key = key;
+        if is_same && last.contravariant == s.contravariant {
+            s.second = Some(SecondWalk::new(last, s.priority));
+        } else {
+            self.infer_memo.last = Some(last);
+        }
+    }
+
+    /// Keeps the calls of a walk for the next one.
+    fn keep_last_walk(
+        &mut self,
+        s: &mut InferenceState,
+        source: TypeId,
+        target: TypeId,
+        second: Option<SecondWalk>,
+        steps: u32,
+    ) {
+        let changes = lazy::changes();
+        if let Some(second) = second {
+            if second.is_whole() && second.first.changes == changes {
+                self.infer_memo.last = Some(second.first);
+            }
+        } else if steps >= MIN_LAST_STEPS {
+            let mut last = self.infer_memo.last.take().unwrap_or_default();
+            self.set_blind_key(s, source, target, &mut last.key);
+            last.set(&mut s.visited);
+            (last.changes, last.priority) = (changes, s.priority);
+            last.contravariant = s.contravariant;
+            self.infer_memo.last = Some(last);
+        }
+    }
+
+    /// The key of a walk that found no type parameter of its inferences
+    /// (`InferMemo::found`). It read nothing else of them and changed nothing.
+    /// It takes the same path when the inferences of the same type parameters
+    /// have candidates, and with the priority `RETURN_TYPE`, which no walk adds
+    /// or reads before it finds one: Go infers from each contextual return
+    /// type with and without it (inferTypeArguments, checker.go:9612).
+    fn set_blind_key(
+        &self,
+        s: &InferenceState,
+        source: TypeId,
+        target: TypeId,
+        key: &mut Vec<u32>,
+    ) {
+        let priority = s.priority.bits() & !InferencePriority::RETURN_TYPE.bits();
+        key.clear();
+        key.extend([source.bits(), target.bits(), !(priority as u32)]);
+        let infos = &self.inference_context(s.inferences).inferences;
+        key.extend(infos.iter().map(|info| info.type_parameter.bits()));
+    }
+
+    #[inline]
+    fn walk_counts(&self) -> WalkCounts {
+        WalkCounts {
+            effects: self.infer_memo_mark(),
+            asked: self.infer_memo.asked.get(),
+            found: self.infer_memo.found.get(),
+            steps: self.infer_memo.steps,
+        }
+    }
+
+    // Ensure an inference action is performed only once for the given source and target types.
+    // This includes two things:
+    // Avoiding inferring between the same pair of source and target types,
+    // and avoiding circularly inferring between source and target types.
+    // For an example of the last, consider if we are inferring between source type
+    // `type Deep<T> = { next: Deep<Deep<T>> }` and target type `type Loop<U> = { next: Loop<U> }`.
+    // We would then infer between the types of the `next` property: `Deep<Deep<T>>` = `{ next: Deep<Deep<Deep<T>>> }` and `Loop<U>` = `{ next: Loop<U> }`.
+    // We will then infer again between the types of the `next` property:
+    // `Deep<Deep<Deep<T>>>` and `Loop<U>`, and so on, such that we would be forever inferring
+    // between instantiations of the same types `Deep` and `Loop`.
+    // In particular, we would be inferring from increasingly deep instantiations of `Deep` to `Loop`,
+    // such that we would go on inferring forever, even though we would never infer
+    // between the same pair of types.
+    // Go: checker/inference.go:346 invokeOnce
+    pub fn invoke_once(
+        &mut self,
+        n: &mut InferenceState,
+        source: TypeId,
+        target: TypeId,
+        action: InferenceAction,
+    ) {
+        let key = InferenceKey::new(source, target, n.priority, n.contravariant, n.bivariant);
+        if let Some(second) = &mut n.second
+            && let Some(p) = second.answer(key, action)
+        {
+            n.inference_priority = std::cmp::min(n.inference_priority, p);
+            return;
+        }
+        let visit = n.visited.len();
+        if let Some(p) = n.visited.open(key, action) {
+            n.inference_priority = std::cmp::min(n.inference_priority, p);
+            return;
+        }
+        let first = n.visited.open_len();
+        let start = self.walk_counts();
+        let caller = std::mem::take(&mut n.nested);
+        let save_inference_priority = n.inference_priority;
+        n.inference_priority = InferencePriority::MAX_VALUE;
+        // We stop inferring and report a circularity if we encounter duplicate recursion identities on both
+        // the source side and the target side.
+        let save_expanding_flags = n.expanding_flags;
+        // PORT: perf. Each stack entry keeps its recursion ids, so the
+        // deeply nested checks below compare ids instead of reading
+        // every entry's type again (see `inference_stack_ids`).
+        self.push_inference_stack(&mut n.source_stack, source);
+        self.push_inference_stack(&mut n.target_stack, target);
+        if self.is_deeply_nested_inference_top(&n.source_stack, 2) {
+            n.expanding_flags |= ExpandingFlags::SOURCE;
+        }
+        if self.is_deeply_nested_inference_top(&n.target_stack, 2) {
+            n.expanding_flags |= ExpandingFlags::TARGET;
+        }
+        let caller_calls = n.second.as_mut().map(SecondWalk::start_action);
+        let end = if n.expanding_flags != ExpandingFlags::BOTH {
+            self.infer_action(n, key, action, first, &start)
+        } else {
+            n.inference_priority = InferencePriority::CIRCULARITY;
+            self.walk_counts()
+        };
+        if let (Some(second), Some(calls)) = (&mut n.second, caller_calls) {
+            second.end_action(calls);
+        }
+        n.target_stack.pop();
+        n.source_stack.pop();
+        n.expanding_flags = save_expanding_flags;
+        // The calls in a second walk are not all calls.
+        let is_same = n.second.is_some()
+            || start.effects == end.effects
+                && start.found == end.found
+                && self.reliability_flags == RelationComparisonResult::NONE;
+        n.visited.close(visit, first, n.inference_priority, is_same);
+        n.inference_priority = std::cmp::min(n.inference_priority, save_inference_priority);
+        n.nested = end.minus(&start.minus(&caller));
     }
 
     /// Runs the action of `invoke_once`, or makes the calls that it made the
-    /// last time.
-    pub fn infer_action(&mut self, n: &mut InferenceState, call: InferenceCall) {
-        let (key, action) = call;
-        let caller = n.open_action.take();
-        self.infer_memo.forget_changed();
-        let action_key = ActionKey(key, action as usize);
-        if let Some((start, end)) = self.infer_memo.actions.get(&action_key) {
-            self.infer_memo.replays += 1;
-            // What the kept action read does not change before the last call:
-            // only a computation that was open then can replace it, and that
-            // one goes on after these calls.
-            for i in start..end {
-                let (call, action) = self.infer_memo.calls[i as usize];
-                (n.priority, n.contravariant, n.bivariant) =
-                    (call.priority, call.contravariant, call.bivariant);
-                self.invoke_once(n, call.source, call.target, action);
+    /// last time. `first` is the place of its first call in `visited`. Gives
+    /// the counts after it.
+    fn infer_action(
+        &mut self,
+        n: &mut InferenceState,
+        key: InferenceKey,
+        action: InferenceAction,
+        first: usize,
+        start: &WalkCounts,
+    ) -> WalkCounts {
+        let action_key = ActionKey(key.without_return_type(), action);
+        if key.target.kept_action() {
+            self.infer_memo.forget_changed();
+            if let Some((start, end)) = self.infer_memo.actions.get(&action_key) {
+                self.infer_memo.replays += 1;
+                let return_type = key.priority() & InferencePriority::RETURN_TYPE;
+                // What the kept action read does not change before the last call:
+                // only a computation that was open then can replace it, and that
+                // one goes on after these calls.
+                for i in start..end {
+                    let ActionKey(call, action) = self.infer_memo.calls[i as usize];
+                    n.priority = call.priority() | return_type;
+                    (n.contravariant, n.bivariant) = (call.contravariant(), call.bivariant());
+                    self.invoke_once(n, call.source, call.target, action);
+                }
+                self.infer_memo.replays -= 1;
+                n.priority = key.priority();
+                (n.contravariant, n.bivariant) = (key.contravariant(), key.bivariant());
+                return self.walk_counts();
             }
-            self.infer_memo.replays -= 1;
-            (n.priority, n.contravariant, n.bivariant) =
-                (key.priority, key.contravariant, key.bivariant);
-        } else {
-            let start = n.calls.len();
-            n.open_action = Some(self.action_mark());
-            action(self, n, key.source, key.target);
-            if n.open_action == Some(self.action_mark())
-                && self.reliability_flags == RelationComparisonResult::NONE
-            {
-                let memo = &mut self.infer_memo;
-                let first = memo.calls.len() as u32;
-                memo.calls.extend_from_slice(&n.calls[start..]);
-                let calls = (first, memo.calls.len() as u32);
-                memo.actions.insert(action_key, calls);
-            }
-            n.calls.truncate(start);
         }
-        // The work of the calls is not work of the caller.
-        n.open_action = caller.map(|_| self.action_mark());
+        let (source, target) = (key.source, key.target);
+        match action {
+            InferenceAction::AliasArguments => {
+                self.infer_from_alias_type_arguments(n, source, target);
+            }
+            InferenceAction::ReferenceArguments => {
+                self.infer_from_reference_type_arguments(n, source, target);
+            }
+            InferenceAction::ConditionalType => self.infer_to_conditional_type(n, source, target),
+            InferenceAction::MappedTypes => self.infer_from_generic_mapped_types(n, source, target),
+            InferenceAction::ObjectTypes => self.infer_from_object_types(n, source, target),
+        }
+        let end = self.walk_counts();
+        // The work of the calls is not work of this action.
+        let own = end.minus(start).minus(&n.nested);
+        if own.effects == 0
+            && own.asked == 0
+            && self.reliability_flags == RelationComparisonResult::NONE
+            && n.second.is_none()
+            && (own.steps as usize > n.visited.open_len() - first
+                || self.infer_memo.is_seen(&action_key))
+        {
+            self.infer_memo.forget_changed();
+            let memo = &mut self.infer_memo;
+            let start = memo.calls.len() as u32;
+            let calls = n.visited.open_calls(first);
+            memo.calls
+                .extend(calls.map(|(key, action)| ActionKey(key.without_return_type(), action)));
+            memo.actions
+                .insert(action_key, (start, memo.calls.len() as u32));
+            target.set_kept_action(true);
+        }
+        end
     }
 }
 

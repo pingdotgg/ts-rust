@@ -1,4 +1,5 @@
-use crate::checker::infer_memo::{InferenceAction, InferenceCall};
+use crate::checker::infer_memo::WalkCounts;
+use crate::checker::infer_visits::{InferenceAction, SecondWalk, Visits};
 use crate::checker::inference_p2::NormalizedSlot;
 use crate::prelude::*;
 use smallvec::SmallVec;
@@ -9,44 +10,6 @@ use smallvec::SmallVec;
 // the whole inference, and every inference function takes
 // `n: &mut InferenceState`, so the hot paths make no `RefCell` checks. A
 // nested inference takes another state from the pool, never this one.
-
-// Go: checker/inference.go:11 InferenceKey
-// ts#64553 (Go N' inference.go:11 InferenceKey): the key also holds the
-// priority and the variance of the inference state, so a cached inference
-// from type arguments is reused only in the same state.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct InferenceKey {
-    pub source: TypeId,
-    pub target: TypeId,
-    pub priority: InferencePriority,
-    pub contravariant: bool,
-    pub bivariant: bool,
-}
-
-impl InferenceKey {
-    /// PORT: perf. The two ids as one word.
-    #[inline]
-    fn ids_word(&self) -> u64 {
-        ((self.source.bits() as u64) << 32) | self.target.bits() as u64
-    }
-
-    /// PORT: perf. The priority bits and the two variance flags as one word.
-    #[inline]
-    fn state_word(&self) -> u64 {
-        ((self.priority.bits() as u32 as u64) << 2)
-            | ((self.contravariant as u64) << 1)
-            | self.bivariant as u64
-    }
-}
-
-// PORT: perf. Not `FxHasher`: on wasm32 only the low 15 bits of its hash are
-// good, so all keys of a larger table would go to one part of it.
-impl FlatKey for InferenceKey {
-    #[inline]
-    fn flat_hash(&self) -> u64 {
-        mix(mix(self.ids_word()) ^ self.state_word())
-    }
-}
 
 /// PORT: perf. Not in Go. `InferenceState::definitely_unrelated`: a
 /// direct-mapped cache of `types_definitely_unrelated` for the source and
@@ -94,10 +57,6 @@ impl Default for DefinitelyUnrelatedCache {
     }
 }
 
-/// `InferenceState::visited`, Go `map[InferenceKey]InferencePriority`. Go
-/// clears it once per inference.
-pub type InferenceVisitedMap = ClearMap<InferenceKey, InferencePriority>;
-
 /// PORT: perf. Not in Go. A `RecursionId` as one word, so the inference
 /// stacks store and compare ids with plain 8-byte moves. 0 is `None`. A node
 /// is its handle, in the low 32 bits. A symbol or type goes in the high 32
@@ -111,6 +70,22 @@ pub struct RecursionKey(u64);
 impl RecursionKey {
     pub const NONE: Self = Self(0);
     const TYPE_BIT: u32 = 1 << 31;
+
+    /// One bit of 64 for the id, all bits for `NONE`.
+    // The multiplication mixes both halves into the high bits: node keys differ
+    // in the low half and symbol and type keys in the high half.
+    #[inline]
+    fn bits(self) -> u64 {
+        if self == Self::NONE {
+            return !0;
+        }
+        let x = self.0 ^ self.0 >> 32;
+        1 << (x.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 58)
+    }
+
+    fn bits_of(ids: &[Self]) -> u64 {
+        ids.iter().fold(0, |bits, id| bits | id.bits())
+    }
 
     #[inline]
     #[must_use]
@@ -146,18 +121,6 @@ impl From<RecursionKey> for Option<RecursionId> {
     }
 }
 
-impl FlatKey for RecursionKey {
-    // The murmur3 finalizer: node keys differ in the low half and symbol and
-    // type keys in the high half, so both halves are mixed into the low bits.
-    #[inline]
-    fn flat_hash(&self) -> u64 {
-        let mut x = self.0;
-        x ^= x >> 33;
-        x = x.wrapping_mul(0xff51_afd7_ed55_8ccd);
-        x ^ (x >> 33)
-    }
-}
-
 /// `StackEntry::prev` of an entry with no earlier same-id entry.
 const NO_PREV: u32 = u32::MAX;
 
@@ -183,13 +146,13 @@ pub enum StackIds {
 /// `RecursionKey::NONE`, and `prev` and `steps` are the start and the length
 /// of its ids in `InferenceStack::set_ids`, or `NO_PREV` and `UNKNOWN_IDS`
 /// when its ids are unknown.
-// PERF: the three fields share one 16-byte element, so a push reads the id
-// and the steps of `prev` from one cache line.
 #[derive(Clone, Copy, Debug)]
 struct StackEntry {
     id: RecursionKey,
     prev: u32,
     steps: u32,
+    /// `InferenceStack::bits` before it.
+    below: u64,
 }
 
 /// PORT: perf. Not in Go. Go `sourceStack` or `targetStack` of
@@ -200,17 +163,16 @@ struct StackEntry {
 /// The Go scan counts the first entry with the probe's id, then each later
 /// entry with that id whose type id is not lower than the one before it.
 /// The count only grows. When the probe is the top entry, `1 + steps` of the
-/// top entry is that count, and each push finds the entry before it through
-/// `top`. `top[id]` is the index of the topmost entry with `id` whenever
-/// `id` is on the stack. An index left from a popped entry fails the
-/// `prev < idx && entries[prev].id == id` test, so keys of `top` are never
-/// removed.
+/// top entry is that count. Most ids are new on the stack, and `bits` shows
+/// that: only then a push does not look for the entry before it.
 #[derive(Default)]
 pub struct InferenceStack {
     /// The entry types, in their own list for the scan.
     pub types: Vec<TypeId>,
     entries: Vec<StackEntry>,
-    top: FlatMap<RecursionKey, u32>,
+    /// One bit of 64 for each id on the stack, all bits when the ids of an
+    /// entry are unknown.
+    bits: u64,
     /// Entries whose id is `RecursionKey::NONE` (several or unknown ids).
     none: u32,
     /// The ids of the entries with several ids, in entry order.
@@ -233,7 +195,9 @@ impl InferenceStack {
                     id: RecursionKey::NONE,
                     prev: first as u32,
                     steps: (self.set_ids.len() - first) as u32,
+                    below: self.bits,
                 });
+                self.bits |= RecursionKey::bits_of(&self.set_ids[first..]);
             }
             StackIds::Unknown => {
                 self.set_ids.truncate(first);
@@ -246,25 +210,23 @@ impl InferenceStack {
     /// `RecursionKey::NONE`.
     #[inline(always)]
     pub fn push(&mut self, t: TypeId, id: RecursionKey) {
-        let idx = self.types.len() as u32;
         let mut entry = StackEntry {
             id,
             prev: NO_PREV,
             steps: 0,
+            below: self.bits,
         };
+        let bits = id.bits();
         if id == RecursionKey::NONE {
             self.none += 1;
             entry.steps = UNKNOWN_IDS;
-        } else if let Some(prev) = self.top.insert(id, idx)
-            && prev < idx
+        } else if self.bits & bits != 0
+            && let Some(prev) = self.entries.iter().rposition(|e| e.id == id)
         {
-            let prev_entry = self.entries[prev as usize];
-            if prev_entry.id == id {
-                entry.prev = prev;
-                entry.steps =
-                    prev_entry.steps + u32::from(t.id() >= self.types[prev as usize].id());
-            }
+            entry.prev = prev as u32;
+            entry.steps = self.entries[prev].steps + u32::from(t.id() >= self.types[prev].id());
         }
+        self.bits |= bits;
         self.types.push(t);
         self.entries.push(entry);
     }
@@ -273,13 +235,12 @@ impl InferenceStack {
     pub fn pop(&mut self) {
         self.types.pop();
         let entry = self.entries.pop().unwrap();
+        self.bits = entry.below;
         if entry.id == RecursionKey::NONE {
             self.none -= 1;
             if entry.steps != UNKNOWN_IDS {
                 self.set_ids.truncate(entry.prev as usize);
             }
-        } else if entry.prev != NO_PREV {
-            self.top.insert(entry.id, entry.prev);
         }
     }
 
@@ -305,6 +266,17 @@ impl InferenceStack {
     #[must_use]
     pub fn top_deeply_nested(&self, max_depth: i32) -> Option<bool> {
         let top = self.entries.last()?;
+        // No entry below has an id of the top entry.
+        let bits = if top.id != RecursionKey::NONE {
+            top.id.bits()
+        } else if top.steps != UNKNOWN_IDS {
+            RecursionKey::bits_of(&self.set_ids[top.prev as usize..])
+        } else {
+            !0
+        };
+        if top.below & bits == 0 && max_depth >= 2 {
+            return Some(false);
+        }
         if top.id == RecursionKey::NONE || self.none != 0 {
             return None;
         }
@@ -313,17 +285,13 @@ impl InferenceStack {
         Some(self.types.len() as i64 >= max_depth && 1 + i64::from(steps) >= max_depth)
     }
 
-    /// Empties the stack and keeps the allocations. `top` keeps its stale
-    /// indexes (they fail the validity test), but a large `top` is dropped
-    /// so ids of earlier root inferences do not fill it.
+    /// Empties the stack and keeps the allocations.
     pub fn clear(&mut self) {
         self.types.clear();
         self.entries.clear();
         self.set_ids.clear();
         self.none = 0;
-        if self.top.len() > 1024 {
-            self.top = FlatMap::default();
-        }
+        self.bits = 0;
     }
 }
 
@@ -344,7 +312,8 @@ pub struct InferenceState {
     pub bivariant: bool,
     pub expanding_flags: ExpandingFlags,
     pub propagation_type: TypeId,
-    pub visited: InferenceVisitedMap,
+    /// Go `map[InferenceKey]InferencePriority`.
+    pub visited: Visits,
     // PORT: perf. Go `sourceStack` and `targetStack` with the recursion id
     // of each entry (see `InferenceStack`).
     pub source_stack: InferenceStack,
@@ -355,11 +324,12 @@ pub struct InferenceState {
     // this pooled state. An empty slot holds pair 0, which no real pair is.
     pub definitely_unrelated: Option<DefinitelyUnrelatedCache>,
     pub generation: u64,
-    // PORT: perf. Not in Go. The mark of the open action of `invoke_once`,
-    // while it has only made calls, and the calls of all open actions
-    // (`Checker::infer_action`). Both are empty after a walk.
-    pub open_action: Option<u64>,
-    pub calls: Vec<InferenceCall>,
+    // PORT: perf. Not in Go. The work in the calls that the open action of
+    // `invoke_once` made.
+    pub nested: WalkCounts,
+    // PORT: perf. Not in Go. The last walk, when it was from the same source
+    // to the same target.
+    pub second: Option<SecondWalk>,
     pub next: Option<Rc<RefCell<InferenceState>>>,
 }
 
@@ -398,12 +368,11 @@ impl Checker {
                 target_stack,
                 definitely_unrelated: _,
                 generation,
-                open_action: _,
-                calls: _,
+                nested: _,
+                second: _,
                 next,
             } = &mut *guard;
-            // Go `clear(n.visited)`. It writes no slot (see
-            // `InferenceVisitedMap`).
+            // Go `clear(n.visited)`.
             visited.clear();
             source_stack.clear();
             target_stack.clear();
@@ -472,7 +441,7 @@ impl Checker {
         if sa.is_some() && ta.is_some() && sa.symbol() == ta.symbol() {
             if !sa.type_arguments().is_empty() || !ta.type_arguments().is_empty() {
                 // ts#64553 (Go N' inference.go:84)
-                self.invoke_once(n, source, target, Checker::infer_from_alias_type_arguments);
+                self.invoke_once(n, source, target, InferenceAction::AliasArguments);
             }
             // And if there weren't any type arguments, there's no reason to run inference as the types must be the same.
             return;
@@ -500,15 +469,19 @@ impl Checker {
             // PORT: perf (identmatch1). Go calls inferFromMatchingTypes with isTypeOrBaseIdenticalTo and sort
             // false. `infer_from_identical_types` is that call.
             let target_types = target.types();
-            let (temp_sources, temp_targets) =
+            let unmatched =
                 self.infer_from_identical_types(n, source_types, &target_types, true /*base*/);
+            let (temp_sources, temp_targets) = match &unmatched {
+                Some((sources, targets)) => (&sources[..], &targets[..]),
+                None => (source_types, &target_types[..]),
+            };
             // Next, infer between closely matching source and target constituents and remove
             // the matching types. Types closely match when they are instantiations of the same
             // object type or instantiations of the same type alias.
             let (sources, targets) = self.infer_from_matching_types(
                 n,
-                &temp_sources,
-                &temp_targets,
+                temp_sources,
+                temp_targets,
                 &mut |c: &mut Checker, s: TypeId, t: TypeId| c.is_type_closely_matched_by(s, t),
                 true, /*sort*/
             );
@@ -550,17 +523,26 @@ impl Checker {
                 // PORT: perf (identmatch1). Go calls inferFromMatchingTypes with isTypeIdenticalTo and sort
                 // false. `infer_from_identical_types` is that call.
                 let target_types = target.types();
-                let (sources, targets) = self.infer_from_identical_types(
+                let unmatched = self.infer_from_identical_types(
                     n,
                     source_types,
                     &target_types,
                     false, /*base*/
                 );
-                if sources.is_empty() || targets.is_empty() {
-                    return;
+                if let Some((sources, targets)) = unmatched {
+                    if sources.is_empty() || targets.is_empty() {
+                        return;
+                    }
+                    source = self.get_intersection_type(&sources);
+                    target = self.get_intersection_type(&targets);
+                } else {
+                    source = if source.flags().intersects(TypeFlags::INTERSECTION) {
+                        self.get_intersection_of_its_types(source)
+                    } else {
+                        self.get_intersection_type(source_types)
+                    };
+                    target = self.get_intersection_of_its_types(target);
                 }
-                source = self.get_intersection_type(&sources);
-                target = self.get_intersection_type(&targets);
             }
         }
         if target
@@ -699,12 +681,7 @@ impl Checker {
         {
             // If source and target are references to the same generic type, infer from type arguments
             // ts#64553 (Go N' inference.go:230)
-            self.invoke_once(
-                n,
-                source,
-                target,
-                Checker::infer_from_reference_type_arguments,
-            );
+            self.invoke_once(n, source, target, InferenceAction::ReferenceArguments);
         } else if source_flags.intersects(TypeFlags::INDEX)
             && target_flags.intersects(TypeFlags::INDEX)
         {
@@ -741,7 +718,7 @@ impl Checker {
                 InferencePriority::SUBSTITUTE_SOURCE,
             );
         } else if target_flags.intersects(TypeFlags::CONDITIONAL) {
-            self.invoke_once(n, source, target, Checker::infer_to_conditional_type);
+            self.invoke_once(n, source, target, InferenceAction::ConditionalType);
         } else if target_flags.intersects(TypeFlags::UNION_OR_INTERSECTION) {
             self.infer_to_multiple_types(n, source, &target.types(), target_flags);
         } else if source_flags.intersects(TypeFlags::UNION) {
@@ -754,7 +731,7 @@ impl Checker {
         } else {
             source = self.get_reduced_type(source);
             if self.is_generic_mapped_type(source) && self.is_generic_mapped_type(target) {
-                self.invoke_once(n, source, target, Checker::infer_from_generic_mapped_types);
+                self.invoke_once(n, source, target, InferenceAction::MappedTypes);
             }
             let priority = n.priority;
             if !(priority.intersects(InferencePriority::NO_CONSTRAINTS)
@@ -780,7 +757,7 @@ impl Checker {
                 .flags()
                 .intersects(TypeFlags::OBJECT | TypeFlags::INTERSECTION)
             {
-                self.invoke_once(n, source, target, Checker::infer_from_object_types);
+                self.invoke_once(n, source, target, InferenceAction::ObjectTypes);
             }
         }
     }
@@ -927,86 +904,12 @@ impl Checker {
         }
     }
 
-    // Ensure an inference action is performed only once for the given source and target types.
-    // This includes two things:
-    // Avoiding inferring between the same pair of source and target types,
-    // and avoiding circularly inferring between source and target types.
-    // For an example of the last, consider if we are inferring between source type
-    // `type Deep<T> = { next: Deep<Deep<T>> }` and target type `type Loop<U> = { next: Loop<U> }`.
-    // We would then infer between the types of the `next` property: `Deep<Deep<T>>` = `{ next: Deep<Deep<Deep<T>>> }` and `Loop<U>` = `{ next: Loop<U> }`.
-    // We will then infer again between the types of the `next` property:
-    // `Deep<Deep<Deep<T>>>` and `Loop<U>`, and so on, such that we would be forever inferring
-    // between instantiations of the same types `Deep` and `Loop`.
-    // In particular, we would be inferring from increasingly deep instantiations of `Deep` to `Loop`,
-    // such that we would go on inferring forever, even though we would never infer
-    // between the same pair of types.
-    // Go: checker/inference.go:346 invokeOnce
-    pub fn invoke_once(
-        &mut self,
-        n: &mut InferenceState,
-        source: TypeId,
-        target: TypeId,
-        action: InferenceAction,
-    ) {
-        let key = InferenceKey {
-            source,
-            target,
-            priority: n.priority,
-            contravariant: n.contravariant,
-            bivariant: n.bivariant,
-        };
-        self.log_call(n, (key, action));
-        // PORT: the insert after a miss finds the probed slots in cache.
-        {
-            let s = &mut *n;
-            if let Some(p) = s.visited.get(&key) {
-                s.inference_priority = std::cmp::min(s.inference_priority, p);
-                return;
-            }
-            s.visited.insert(key, InferencePriority::CIRCULARITY);
-        }
-        let save_inference_priority;
-        let save_expanding_flags;
-        {
-            let s = &mut *n;
-            save_inference_priority = s.inference_priority;
-            s.inference_priority = InferencePriority::MAX_VALUE;
-            // We stop inferring and report a circularity if we encounter duplicate recursion identities on both
-            // the source side and the target side.
-            save_expanding_flags = s.expanding_flags;
-            // PORT: perf. Each stack entry keeps its recursion ids, so the
-            // deeply nested checks below compare ids instead of reading
-            // every entry's type again (see `inference_stack_ids`).
-            let first = s.source_stack.set_ids.len();
-            let ids = self.inference_stack_ids(source, &mut s.source_stack.set_ids);
-            s.source_stack.push_ids(source, ids, first);
-            let first = s.target_stack.set_ids.len();
-            let ids = self.inference_stack_ids(target, &mut s.target_stack.set_ids);
-            s.target_stack.push_ids(target, ids, first);
-        }
-        if self.is_deeply_nested_inference_top(&n.source_stack, 2) {
-            n.expanding_flags |= ExpandingFlags::SOURCE;
-        }
-        if self.is_deeply_nested_inference_top(&n.target_stack, 2) {
-            n.expanding_flags |= ExpandingFlags::TARGET;
-        }
-        let expanding_flags = n.expanding_flags;
-        if expanding_flags != ExpandingFlags::BOTH {
-            self.infer_action(n, (key, action));
-        } else {
-            n.inference_priority = InferencePriority::CIRCULARITY;
-        }
-        {
-            let s = &mut *n;
-            s.target_stack.pop();
-            s.source_stack.pop();
-            s.expanding_flags = save_expanding_flags;
-            let inference_priority = s.inference_priority;
-            // PORT: the key was inserted above, so this overwrites it in
-            // place.
-            s.visited.insert(key, inference_priority);
-            s.inference_priority = std::cmp::min(s.inference_priority, save_inference_priority);
-        }
+    /// Pushes `t` with its recursion ids.
+    #[inline]
+    pub fn push_inference_stack(&self, stack: &mut InferenceStack, t: TypeId) {
+        let first = stack.set_ids.len();
+        let ids = self.inference_stack_ids(t, &mut stack.set_ids);
+        stack.push_ids(t, ids, first);
     }
 
     // PORT: perf. Go `isDeeplyNestedType(t, stack, maxDepth)` where `t` is
@@ -1018,7 +921,11 @@ impl Checker {
     // the same types in Go order.
     // Go: checker/relater.go:766 isDeeplyNestedType
     #[inline]
-    fn is_deeply_nested_inference_top(&mut self, stack: &InferenceStack, max_depth: i32) -> bool {
+    pub fn is_deeply_nested_inference_top(
+        &mut self,
+        stack: &InferenceStack,
+        max_depth: i32,
+    ) -> bool {
         let fast = stack.top_deeply_nested(max_depth);
         if let Some(nested) = fast
             && !cfg!(debug_assertions)
@@ -1269,13 +1176,14 @@ impl Checker {
     // the first normalization of each member and the inferences stay Go's.
     // Second copy: this repeats the loop of Go's inferFromMatchingTypes, whose port is `infer_from_matching_types`
     // (above). A pin bump that changes inferFromMatchingTypes changes both (UPSTREAM.md, "Pin bump checks").
+    // `None`: no types match, so all are left.
     pub fn infer_from_identical_types(
         &mut self,
         n: &mut InferenceState,
         sources: &[TypeId],
         targets: &[TypeId],
         base: bool,
-    ) -> (SmallVec<[TypeId; 8]>, SmallVec<[TypeId; 8]>) {
+    ) -> Option<(SmallVec<[TypeId; 8]>, SmallVec<[TypeId; 8]>)> {
         let mut matched_sources: SmallVec<[TypeId; 8]> = SmallVec::new();
         let mut matched_targets: SmallVec<[TypeId; 8]> = SmallVec::new();
         // The normalized source members (writing false), by index. A slot is empty until a type is kept.
@@ -1302,10 +1210,13 @@ impl Checker {
                 }
             }
         }
-        (
+        if matched_targets.is_empty() {
+            return None;
+        }
+        Some((
             Self::unmatched_types(sources, &matched_sources),
             Self::unmatched_types(targets, &matched_targets),
-        )
+        ))
     }
 
     // Go: checker/inference.go:411-416 inferFromMatchingTypes: the tail. It copies the list once, without the
@@ -2428,78 +2339,6 @@ mod tests {
         }
     }
 
-    /// The visited map against a `HashMap` over many clears, with growth and a
-    /// generation wrap: a clear must hide every key of the earlier inference.
-    #[test]
-    fn inference_visited_map_matches_hash_map() {
-        let key = |n: u32| InferenceKey {
-            source: TypeId::of(n % 37),
-            target: TypeId::of(n % 11),
-            priority: InferencePriority((n % 3) as i32),
-            contravariant: n % 2 == 0,
-            bivariant: n % 5 == 0,
-        };
-        let mut map = InferenceVisitedMap::default();
-        let mut std_map = std::collections::HashMap::new();
-        let mut rng: u32 = 0x9e37_79b9;
-        for round in 0..300u32 {
-            if round == 200 {
-                map.generation = u32::MAX;
-            }
-            for _ in 0..(round % 50) {
-                rng ^= rng << 13;
-                rng ^= rng >> 17;
-                rng ^= rng << 5;
-                let k = key(rng % 4000);
-                let v = InferencePriority((rng >> 20) as i32);
-                assert_eq!(map.get(&k), std_map.get(&k).copied());
-                map.insert(k, v);
-                std_map.insert(k, v);
-                assert_eq!(map.len(), std_map.len());
-            }
-            for n in 0..4000 {
-                assert_eq!(map.get(&key(n)), std_map.get(&key(n)).copied());
-            }
-            map.clear();
-            std_map.clear();
-            assert_eq!(map.len(), 0);
-            assert_ne!(map.generation, 0);
-        }
-    }
-
-    /// The clear that wraps the generation to 0 must empty the old slots:
-    /// a slot of generation 1 would read as a key of the new generation 1.
-    /// The insert at the last generation can take the slot of one of the
-    /// three old keys, not of all of them.
-    #[test]
-    fn inference_visited_map_wrap_empties_old_slots() {
-        let key = |n: u32| InferenceKey {
-            source: TypeId::of(n),
-            target: TypeId::of(n),
-            priority: InferencePriority(0),
-            contravariant: false,
-            bivariant: false,
-        };
-        let mut map = InferenceVisitedMap::default();
-        for n in 1..=3 {
-            map.insert(key(n), InferencePriority(1));
-        }
-        map.clear();
-        map.generation = u32::MAX;
-        map.insert(key(4), InferencePriority(2));
-        map.clear();
-        assert_eq!(map.generation, 1);
-        for n in 1..=4 {
-            assert_eq!(map.get(&key(n)), None, "{n}");
-        }
-        map.insert(key(5), InferencePriority(3));
-        assert_eq!(map.len(), 1);
-        for n in 1..=4 {
-            assert_eq!(map.get(&key(n)), None, "{n}");
-        }
-        assert_eq!(map.get(&key(5)), Some(InferencePriority(3)));
-    }
-
     #[test]
     fn recursion_key_round_trip() {
         let ids = [
@@ -2586,10 +2425,9 @@ mod tests {
                     let has_none = stack.entries.iter().any(|e| e.id == RecursionKey::NONE);
                     for max_depth in 1..=4 {
                         let fast = stack.top_deeply_nested(max_depth);
-                        if has_none {
-                            assert_eq!(fast, None);
-                        } else {
-                            assert_eq!(fast, Some(scan(&stack, max_depth)));
+                        assert!(has_none || fast.is_some());
+                        if let Some(fast) = fast {
+                            assert_eq!(fast, scan(&stack, max_depth));
                             fast_answers += 1;
                         }
                     }

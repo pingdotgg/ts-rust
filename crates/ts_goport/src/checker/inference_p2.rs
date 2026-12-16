@@ -1411,6 +1411,8 @@ impl Checker {
                 .enumerate()
             {
                 if t == inference.type_parameter {
+                    let found = &self.infer_memo.found;
+                    found.set(found.get().wrapping_add(1));
                     return Some(i);
                 }
             }

@@ -1,0 +1,449 @@
+//! `InferenceState::visited`: the calls of `invoke_once` in one walk.
+//!
+//! Go keeps a map of the calls to their priorities. Here they are also in the
+//! order of the walk, with the calls that each action made. So the next walk
+//! can use the last one (`SecondWalk`): for each contextual return type Go
+//! walks the same two types two times (inferTypeArguments, checker.go:9612),
+//! and the walk from a union of 257 types to a conditional type for each of
+//! them has 300,000 calls.
+//!
+//! A call is `Visit::SAME` when it and all calls in it left the checker as it
+//! was, read only values that are final and found no type parameter of the
+//! inferences (`infer_memo.rs`). While the second walk makes the calls of the
+//! first one, it has the same stacks and the same `visited` at each of them,
+//! so such a call has the same answer, also when the stacks cut it. All other
+//! calls run again. When one of them makes another call than the first time,
+//! the rest of the walk runs as in Go: `visited` has the calls of the first
+//! walk up to there.
+
+use crate::prelude::*;
+
+/// Walks with at most this number of calls look through all of them.
+const FEW: usize = 8;
+
+// Go: checker/inference.go:11 InferenceKey
+// ts#64553 (Go N' inference.go:11 InferenceKey): the key also holds the
+// priority and the variance of the inference state, so a cached inference
+// from type arguments is reused only in the same state.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct InferenceKey {
+    pub source: TypeId,
+    pub target: TypeId,
+    /// Go `priority`, `contravariant` and `bivariant`.
+    state: u32,
+}
+
+impl InferenceKey {
+    #[inline]
+    #[must_use]
+    pub fn new(
+        source: TypeId,
+        target: TypeId,
+        priority: InferencePriority,
+        contravariant: bool,
+        bivariant: bool,
+    ) -> Self {
+        let variance = u32::from(contravariant) << 1 | u32::from(bivariant);
+        Self {
+            source,
+            target,
+            state: (priority.bits() as u32) << 2 | variance,
+        }
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn priority(self) -> InferencePriority {
+        InferencePriority((self.state >> 2) as i32)
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn without_return_type(self) -> Self {
+        let state = self.state & !((InferencePriority::RETURN_TYPE.bits() as u32) << 2);
+        Self { state, ..self }
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn contravariant(self) -> bool {
+        self.state & 2 != 0
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn bivariant(self) -> bool {
+        self.state & 1 != 0
+    }
+}
+
+// PORT: perf. Not `FxHasher`: on wasm32 only the low 15 bits of its hash are
+// good, so all keys of a larger table would go to one part of it.
+impl FlatKey for InferenceKey {
+    #[inline]
+    fn flat_hash(&self) -> u64 {
+        let ids = u64::from(self.source.bits()) << 32 | u64::from(self.target.bits());
+        mix(mix(ids) ^ u64::from(self.state))
+    }
+}
+
+/// The action of `invoke_once`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum InferenceAction {
+    #[default]
+    AliasArguments,
+    ReferenceArguments,
+    ConditionalType,
+    MappedTypes,
+    ObjectTypes,
+}
+
+#[derive(Clone, Copy)]
+struct Visit {
+    key: InferenceKey,
+    action: InferenceAction,
+    /// `CIRCULARITY` until the end of the call.
+    priority: InferencePriority,
+    /// `Visits::list.len()` at the end of the call.
+    end: u32,
+    /// Its calls: the place of their number in `Visits::calls`.
+    calls: u32,
+}
+
+impl Visit {
+    /// `calls` of a call that has the same answer in the next walk.
+    const SAME: u32 = u32::MAX;
+}
+
+#[derive(Clone, Copy, Default)]
+struct Slot {
+    visit: u32,
+    /// `Visits::generation`, and 20 bits of the hash.
+    tag: u32,
+}
+
+#[derive(Default)]
+pub struct Visits {
+    list: Vec<Visit>,
+    /// One bit of 64 for each of the first calls: most calls are new.
+    few: u64,
+    /// The places in `list` by the key, with linear probing. A slot of
+    /// another generation is empty. Not in use up to `FEW` calls, and a small
+    /// walk uses only the first slots, so it stays in the cache.
+    slots: Vec<Slot>,
+    /// The slots in use, less one.
+    mask: usize,
+    /// In the high 12 bits of `Slot::tag`, never 0.
+    generation: u32,
+    /// The calls of the open actions.
+    open: Vec<u32>,
+    /// The number of calls and the calls of each action that is not `SAME`.
+    calls: Vec<u32>,
+}
+
+impl Visits {
+    const GENERATION: u32 = 1 << 20;
+
+    pub fn clear(&mut self) {
+        self.list.clear();
+        self.few = 0;
+        self.open.clear();
+        self.calls.clear();
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.list.len()
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.list.is_empty()
+    }
+
+    #[inline]
+    fn tag(&self, hash: u64) -> u32 {
+        self.generation | (hash >> 44) as u32
+    }
+
+    /// The place of `key` in `list`, or else the empty slot for it.
+    #[inline]
+    fn find(&self, key: &InferenceKey, hash: u64) -> Result<usize, usize> {
+        if self.list.len() <= FEW {
+            if self.few >> (hash >> 58) & 1 == 0 {
+                return Err(0);
+            }
+            return self.list.iter().position(|v| v.key == *key).ok_or(0);
+        }
+        let (mask, tag) = (self.mask, self.tag(hash));
+        let mut i = hash as usize & mask;
+        loop {
+            let slot = self.slots[i];
+            if slot.tag == tag && self.list[slot.visit as usize].key == *key {
+                return Ok(slot.visit as usize);
+            }
+            if (slot.tag ^ tag) >= Self::GENERATION {
+                return Err(i);
+            }
+            i = (i + 1) & mask;
+        }
+    }
+
+    /// The priority of the call `key`, or `None` after it is opened.
+    #[inline]
+    pub fn open(
+        &mut self,
+        key: InferenceKey,
+        action: InferenceAction,
+    ) -> Option<InferencePriority> {
+        let hash = key.flat_hash();
+        let found = self.find(&key, hash);
+        let visit = found.unwrap_or(self.list.len());
+        self.open.push(visit as u32);
+        let slot = match found {
+            Ok(i) => return Some(self.list[i].priority),
+            Err(slot) => slot,
+        };
+        self.list.push(Visit {
+            key,
+            action,
+            priority: InferencePriority::CIRCULARITY,
+            end: 0,
+            calls: 0,
+        });
+        if self.list.len() <= FEW {
+            self.few |= 1 << (hash >> 58);
+        } else if self.list.len() == FEW + 1 || self.list.len() > self.mask / 2 {
+            self.fill_slots();
+        } else {
+            self.slots[slot] = Slot {
+                visit: visit as u32,
+                tag: self.tag(hash),
+            };
+        }
+        None
+    }
+
+    /// Puts all calls in the slots of a new generation.
+    #[cold]
+    fn fill_slots(&mut self) {
+        self.mask = (self.list.len() * 4).next_power_of_two() - 1;
+        if self.slots.len() <= self.mask {
+            self.slots.resize(self.mask + 1, Slot::default());
+        }
+        self.generation = self.generation.wrapping_add(Self::GENERATION);
+        if self.generation == 0 {
+            self.slots.fill(Slot::default());
+            self.generation = Self::GENERATION;
+        }
+        for (visit, v) in self.list.iter().enumerate() {
+            let hash = v.key.flat_hash();
+            let (mut i, tag) = (hash as usize & self.mask, self.tag(hash));
+            while (self.slots[i].tag ^ tag) < Self::GENERATION {
+                i = (i + 1) & self.mask;
+            }
+            self.slots[i] = Slot {
+                visit: visit as u32,
+                tag,
+            };
+        }
+    }
+
+    /// The calls of the open action, which began when `open` had this length.
+    pub fn open_calls(
+        &self,
+        first: usize,
+    ) -> impl Iterator<Item = (InferenceKey, InferenceAction)> + '_ {
+        self.open[first..].iter().map(|&i| {
+            let v = &self.list[i as usize];
+            (v.key, v.action)
+        })
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn open_len(&self) -> usize {
+        self.open.len()
+    }
+
+    /// The end of the call `visit`, whose action began when `open` had the
+    /// length `first`.
+    #[inline]
+    pub fn close(&mut self, visit: usize, first: usize, priority: InferencePriority, same: bool) {
+        let calls = if same {
+            Visit::SAME
+        } else {
+            self.keep_calls(first)
+        };
+        self.open.truncate(first);
+        let end = self.list.len() as u32;
+        let v = &mut self.list[visit];
+        (v.priority, v.end, v.calls) = (priority, end, calls);
+    }
+
+    fn keep_calls(&mut self, first: usize) -> u32 {
+        let place = self.calls.len() as u32;
+        self.calls.push((self.open.len() - first) as u32);
+        self.calls.extend_from_slice(&self.open[first..]);
+        place
+    }
+}
+
+/// A walk that is not in `InferMemo::walks`, for the next walk.
+#[derive(Default)]
+pub struct LastWalk {
+    /// `Checker::set_blind_key`.
+    pub key: Vec<u32>,
+    /// The buffer for the key of the next walk.
+    pub first_key: Vec<u32>,
+    /// `lazy::changes` at its end.
+    pub changes: u64,
+    /// The state at its start.
+    pub priority: InferencePriority,
+    pub contravariant: bool,
+    pub visits: Visits,
+    /// The calls outside of all actions, as `Visit::calls`.
+    calls: u32,
+}
+
+impl LastWalk {
+    /// Takes the calls of a walk. `visits` gets the buffers.
+    pub fn set(&mut self, visits: &mut Visits) {
+        std::mem::swap(&mut self.visits, visits);
+        self.calls = self.visits.keep_calls(0);
+        self.visits.open.clear();
+    }
+}
+
+/// `InferenceState::second`: a walk of the same types as `first`.
+pub struct SecondWalk {
+    pub first: Box<LastWalk>,
+    /// The bits of the start priority that are not those of `first`.
+    shift: u32,
+    /// The calls of the first walk that began before this place of the walk.
+    passed: u32,
+    /// The next calls of the open action: a range of `first.visits.calls`.
+    next: std::ops::Range<u32>,
+    /// All calls so far are those of the first walk.
+    is_same: bool,
+}
+
+impl SecondWalk {
+    /// Whether it made all calls of the first walk.
+    #[must_use]
+    pub fn is_whole(&self) -> bool {
+        self.is_same && self.next.is_empty()
+    }
+
+    #[must_use]
+    pub fn new(first: Box<LastWalk>, priority: InferencePriority) -> Self {
+        let shift = ((first.priority.bits() ^ priority.bits()) as u32) << 2;
+        let mut second = Self {
+            shift,
+            passed: 0,
+            next: 0..0,
+            is_same: true,
+            first,
+        };
+        second.next = second.calls_at(second.first.calls);
+        second
+    }
+
+    fn calls_at(&self, place: u32) -> std::ops::Range<u32> {
+        let first = place + 1;
+        first..first + self.first.visits.calls[place as usize]
+    }
+
+    /// The answer of the next call, or `None` when it must run.
+    #[inline]
+    pub fn answer(
+        &mut self,
+        mut key: InferenceKey,
+        action: InferenceAction,
+    ) -> Option<InferencePriority> {
+        key.state ^= self.shift;
+        let visits = &self.first.visits;
+        if self.is_same {
+            if !self.next.is_empty() {
+                let visit = visits.calls[self.next.start as usize];
+                let v = &visits.list[visit as usize];
+                if v.key == key && v.action == action {
+                    self.next.start += 1;
+                    if v.calls != Visit::SAME {
+                        return None;
+                    }
+                    self.passed = self.passed.max(v.end);
+                    return Some(v.priority);
+                }
+            }
+            self.is_same = false;
+        }
+        let visit = visits.find(&key, key.flat_hash()).ok()?;
+        let v = &visits.list[visit];
+        ((visit as u32) < self.passed && v.calls == Visit::SAME).then_some(v.priority)
+    }
+
+    /// The call that had no answer runs its action. The calls of the caller,
+    /// for `end_action`.
+    pub fn start_action(&mut self) -> std::ops::Range<u32> {
+        if !self.is_same {
+            return 0..0;
+        }
+        let visit = self.first.visits.calls[self.next.start as usize - 1];
+        self.passed = self.passed.max(visit + 1);
+        let calls = self.calls_at(self.first.visits.list[visit as usize].calls);
+        std::mem::replace(&mut self.next, calls)
+    }
+
+    pub fn end_action(&mut self, caller: std::ops::Range<u32>) {
+        self.is_same &= self.next.is_empty();
+        self.next = caller;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `Visits` against a `HashMap` over many walks, with growth and a
+    /// generation wrap: a clear must hide every call of the walk before.
+    #[test]
+    fn visits_match_a_hash_map() {
+        let key = |n: u32| {
+            let priority = InferencePriority((n % 3) as i32);
+            let (source, target) = (TypeId::of(n % 37), TypeId::of(n % 11));
+            InferenceKey::new(source, target, priority, n % 2 == 0, n % 5 == 0)
+        };
+        let mut visits = Visits::default();
+        let mut map = std::collections::HashMap::new();
+        let mut rng: u32 = 0x9e37_79b9;
+        for round in 0..300u32 {
+            if round % 100 == 99 {
+                visits.generation = 0u32.wrapping_sub(Visits::GENERATION);
+            }
+            for _ in 0..(round % 50) * 4 {
+                rng ^= rng << 13;
+                rng ^= rng >> 17;
+                rng ^= rng << 5;
+                let n = rng % 4000;
+                let k = (n % 37, n % 11, n % 3, n % 2, n % 5 == 0);
+                let priority = InferencePriority((rng >> 20) as i32);
+                let visit = visits.len();
+                assert_eq!(
+                    visits.open(key(n), InferenceAction::ObjectTypes),
+                    map.get(&k).copied()
+                );
+                if visits.len() > visit {
+                    visits.close(visit, visits.open_len(), priority, true);
+                    map.insert(k, priority);
+                }
+                assert_eq!(visits.len(), map.len());
+            }
+            visits.clear();
+            map.clear();
+        }
+    }
+}
