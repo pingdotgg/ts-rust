@@ -10,8 +10,8 @@
 //! shadow memory has all addresses of the allocator.
 //!
 //! Linux puts other mappings near the stack, far from both ranges. macOS and
-//! Windows use low addresses first, so there the object heap reserves its
-//! range at the start (`reserve`).
+//! Windows use low addresses first. There both ranges are at 1 TiB or more,
+//! and the object heap reserves its range at the start (`reserve`).
 
 #![allow(unsafe_code)]
 
@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 pub use os::can_map;
 #[cfg(windows)]
 pub use os::is_ending;
-pub use os::{map, purge, reserve};
+pub use os::{catch_nil_writes, map, map_zeros, purge, reserve};
 
 /// The start and the end of the range that `reserve` got.
 static RESERVED: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
@@ -41,6 +41,7 @@ fn set_reserved(at: usize, len: usize) {
 mod os {
     use super::{is_reserved, set_reserved};
     use std::ops::Range;
+    use std::sync::OnceLock;
 
     const READ_WRITE: libc::c_int = libc::PROT_READ | libc::PROT_WRITE;
 
@@ -127,6 +128,63 @@ mod os {
         }
     }
 
+    /// Maps `len` bytes at `at` that read as zeros and that nothing can
+    /// write. Returns false when something else is there.
+    pub fn map_zeros(at: usize, len: usize) -> bool {
+        if is_reserved(at, len) {
+            let p = std::ptr::with_exposed_provenance_mut(at);
+            // SAFETY: a part of the range of `reserve`. Nothing uses it yet.
+            return unsafe { libc::mprotect(p, len, libc::PROT_READ) == 0 };
+        }
+        map_at(at, len, libc::PROT_READ) == Some(true)
+    }
+
+    type Handler = extern "C" fn(libc::c_int, *mut libc::siginfo_t, *mut libc::c_void);
+    /// The handler of `SIGNAL` before `catch_nil_writes`.
+    static BEFORE: OnceLock<libc::sigaction> = OnceLock::new();
+    /// What a write to memory of `map_zeros` raises.
+    const SIGNAL: libc::c_int = if cfg!(target_vendor = "apple") {
+        libc::SIGBUS
+    } else {
+        libc::SIGSEGV
+    };
+
+    /// From now on, a write to the nil object ends the process with a text.
+    /// Call it in `main`: std must have its handler (for a stack overflow),
+    /// which gets all other faults.
+    pub fn catch_nil_writes() {
+        // SAFETY: all zeros is a valid `sigaction`, with the default action.
+        let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
+        let mut before = action;
+        action.sa_sigaction = on_fault as *const () as usize;
+        action.sa_flags = libc::SA_SIGINFO | libc::SA_ONSTACK;
+        // SAFETY: a plain system call. The handler has the right type.
+        unsafe { libc::sigaction(SIGNAL, &raw const action, &raw mut before) };
+        let _ = BEFORE.set(before);
+    }
+
+    /// The code of this crate made the fault, not the allocator and not the
+    /// system, so the handler can call any function.
+    extern "C" fn on_fault(
+        signal: libc::c_int,
+        info: *mut libc::siginfo_t,
+        context: *mut libc::c_void,
+    ) {
+        // SAFETY: the system gives a valid `info`.
+        crate::heap::check_nil_write(unsafe { (*info).si_addr() }.addr());
+        match BEFORE.get() {
+            // SAFETY: a handler with `SA_SIGINFO` has this type.
+            Some(before) if before.sa_flags & libc::SA_SIGINFO != 0 => unsafe {
+                std::mem::transmute::<usize, Handler>(before.sa_sigaction)(signal, info, context);
+            },
+            // The access runs again and ends the process.
+            // SAFETY: a plain system call.
+            _ => unsafe {
+                libc::signal(signal, libc::SIG_DFL);
+            },
+        }
+    }
+
     /// Gives the memory of a range back to the system, as far as it has whole
     /// pages. Returns the part that now reads as zeros.
     ///
@@ -192,12 +250,14 @@ mod os {
     const MEM_COMMIT: u32 = 0x1000;
     const MEM_RESERVE: u32 = 0x2000;
     const MEM_DECOMMIT: u32 = 0x4000;
+    const PAGE_READONLY: u32 = 2;
     const PAGE_READWRITE: u32 = 4;
 
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn VirtualAlloc(at: *mut u8, len: usize, kind: u32, protect: u32) -> *mut u8;
         fn VirtualFree(at: *mut u8, len: usize, kind: u32) -> i32;
+        fn AddVectoredExceptionHandler(first: u32, handler: Handler) -> *mut u8;
     }
 
     #[link(name = "ntdll", kind = "raw-dylib")]
@@ -211,12 +271,57 @@ mod os {
         unsafe { RtlDllShutdownInProgress() != 0 }
     }
 
-    fn alloc(at: usize, len: usize, kind: u32) -> bool {
+    fn alloc(at: usize, len: usize, kind: u32, access: u32) -> bool {
         let p = std::ptr::without_provenance_mut(at);
         // SAFETY: it gives new memory, or memory of a range that `reserve`
         // got, or null.
-        let p = unsafe { VirtualAlloc(p, len, kind, PAGE_READWRITE) };
+        let p = unsafe { VirtualAlloc(p, len, kind, access) };
         p.expose_provenance() == at
+    }
+
+    fn commit(at: usize, len: usize) -> u32 {
+        if is_reserved(at, len) {
+            MEM_COMMIT
+        } else {
+            MEM_COMMIT | MEM_RESERVE
+        }
+    }
+
+    /// Maps `len` bytes at `at` that read as zeros and that nothing can
+    /// write. Returns false when something else is there.
+    pub fn map_zeros(at: usize, len: usize) -> bool {
+        alloc(at, len, commit(at, len), PAGE_READONLY)
+    }
+
+    /// `EXCEPTION_RECORD`.
+    #[repr(C)]
+    struct Exception {
+        code: u32,
+        flags: u32,
+        cause: *const Exception,
+        instruction: *const u8,
+        count: u32,
+        /// Of an access violation: 0 for a read or 1 for a write, and the
+        /// address.
+        parameters: [usize; 15],
+    }
+    type Handler = unsafe extern "system" fn(*const *const Exception) -> i32;
+
+    /// From now on, a write to the nil object ends the process with a text.
+    pub fn catch_nil_writes() {
+        // SAFETY: the handler has the right type.
+        unsafe { AddVectoredExceptionHandler(0, on_fault) };
+    }
+
+    unsafe extern "system" fn on_fault(pointers: *const *const Exception) -> i32 {
+        const ACCESS_VIOLATION: u32 = 0xC000_0005;
+        const CONTINUE_SEARCH: i32 = 0;
+        // SAFETY: the system gives a valid record.
+        let exception = unsafe { &**pointers };
+        if exception.code == ACCESS_VIOLATION {
+            crate::heap::check_nil_write(exception.parameters[1]);
+        }
+        CONTINUE_SEARCH
     }
 
     /// Commits `len` bytes of zeros at `at`, or when something else is there,
@@ -224,13 +329,9 @@ mod os {
     /// address. `None` when there is no memory.
     pub fn map(mut at: usize, len: usize, step: usize, end: usize) -> Option<usize> {
         const ERROR_INVALID_ADDRESS: i32 = 487;
-        let kind = if is_reserved(at, len) {
-            MEM_COMMIT
-        } else {
-            MEM_COMMIT | MEM_RESERVE
-        };
+        let kind = commit(at, len);
         while at + len <= end {
-            if alloc(at, len, kind) {
+            if alloc(at, len, kind, PAGE_READWRITE) {
                 return Some(at);
             }
             if std::io::Error::last_os_error().raw_os_error() != Some(ERROR_INVALID_ADDRESS) {
@@ -244,7 +345,7 @@ mod os {
     /// Keeps `len` bytes at `at` for `map`, and `guard` bytes after them that
     /// nothing can use. When it fails, `map` still works.
     pub fn reserve(at: usize, len: usize, guard: usize) {
-        if alloc(at, len + guard, MEM_RESERVE) {
+        if alloc(at, len + guard, MEM_RESERVE, PAGE_READWRITE) {
             set_reserved(at, len);
         }
     }
@@ -272,7 +373,7 @@ mod os {
             if unsafe { VirtualFree(p, next - done, MEM_DECOMMIT) } == 0 {
                 break;
             }
-            if !alloc(done, next - done, MEM_COMMIT) {
+            if !alloc(done, next - done, MEM_COMMIT, PAGE_READWRITE) {
                 crate::heap::out_of_memory();
             }
             done = next;

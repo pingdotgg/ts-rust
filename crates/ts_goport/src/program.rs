@@ -2541,6 +2541,10 @@ thread_local! {
     /// holds the first value of each thread local and every thread copies it
     /// (9 KB for a `Checker`).
     static WORKER_CHECKER: RefCell<Option<Box<Checker>>> = const { RefCell::new(None) };
+    /// The panic of `Checker::new` on a worker thread. Each job that needs the
+    /// checker ends with it.
+    static NEW_CHECKER_PANIC: std::cell::OnceCell<go_frontend::PanicCopy> =
+        const { std::cell::OnceCell::new() };
     /// The pool index of the checker of a worker thread.
     static WORKER_INDEX: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
     /// Set on a worker thread when `CheckerPool::stop` freed its checker and
@@ -2715,8 +2719,14 @@ fn start_checkers(count: usize) -> CheckerPool {
                 .stack_size(crate::gostd::stack::max_stack_size())
                 .spawn(move || {
                     seed.install();
-                    let checker = Box::new(Checker::new(index));
-                    WORKER_CHECKER.with(|slot| *slot.borrow_mut() = Some(checker));
+                    let new = std::panic::AssertUnwindSafe(|| Box::new(Checker::new(index)));
+                    match std::panic::catch_unwind(new) {
+                        Ok(checker) => WORKER_CHECKER.set(Some(checker)),
+                        Err(payload) => {
+                            let panic = go_frontend::PanicCopy::of(&*payload);
+                            NEW_CHECKER_PANIC.with(|slot| drop(slot.set(panic)));
+                        }
+                    }
                     WORKER_INDEX.with(|slot| slot.set(Some(index)));
                     for job in receiver {
                         job();
@@ -2948,13 +2958,24 @@ fn wait_job<R: 'static>(receiver: JobReceiver<R>) -> R {
 }
 
 /// Waits for every job, then returns the results in order. The first
-/// panic, in job order, continues on this thread after all jobs end.
+/// panic, in job order, continues on this thread after all jobs end. The
+/// jobs are the tasks of one Go work group.
 fn wait_jobs<R: 'static>(receivers: Vec<JobReceiver<R>>) -> Vec<R> {
     let results: Vec<JobResult<R>> = receivers.into_iter().map(job_result).collect();
     results
         .into_iter()
-        .map(|result| result.unwrap_or_else(|payload| std::panic::resume_unwind(payload)))
+        .map(|result| result.unwrap_or_else(|payload| resume_work_group_panic(payload)))
         .collect()
+}
+
+/// Continues the panic of a task of Go `core.NewWorkGroup(p.SingleThreaded())`
+/// on the thread that waits for the group.
+#[cold]
+fn resume_work_group_panic(payload: Box<dyn std::any::Any + Send>) -> ! {
+    if single_threaded() {
+        std::panic::resume_unwind(payload)
+    }
+    crate::core::go_work_group_task(|| std::panic::resume_unwind(payload))
 }
 
 /// True once the checker pool of the current program exists.
@@ -3050,7 +3071,18 @@ pub fn with_checker_at<R>(index: usize, f: impl FnOnce(&mut Checker) -> R) -> R 
         worker == index,
         "checker {index} used on the thread of checker {worker}"
     );
-    WORKER_CHECKER.with(|slot| f(slot.borrow_mut().as_deref_mut().expect("worker checker")))
+    WORKER_CHECKER.with(|slot| match slot.borrow_mut().as_deref_mut() {
+        Some(checker) => f(checker),
+        None => resume_new_checker_panic(),
+    })
+}
+
+/// Continues the panic of this thread's `Checker::new` in a job. Go makes the
+/// checkers on a work group (compiler/checkerpool.go:370).
+#[cold]
+fn resume_new_checker_panic() -> ! {
+    let panic = NEW_CHECKER_PANIC.with(|slot| slot.get().map(go_frontend::PanicCopy::copy));
+    resume_work_group_panic(panic.expect("worker checker").into_payload())
 }
 
 // Go: compiler/checkerpool.go:451 forEachCheckerParallel
@@ -5080,7 +5112,7 @@ mod tests {
                 bind.private_name_classes
                     .iter()
                     .map(|class| {
-                        let id = crate::ast::get_symbol_id(class.symbol());
+                        let id = crate::ast::symbol_number(class.symbol());
                         let name = class.name();
                         let name = if name.is_nil() { "" } else { name.text() };
                         (name.to_string(), id)
