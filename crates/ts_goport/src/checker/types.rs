@@ -220,6 +220,8 @@ heap_struct! {
 
     // Go: checker/types.go:362 VarianceLinks
     pub struct VarianceLinks: (12) {
+        is_ordered, set_is_ordered: bool = 5; // Fast mode (not in Go): see `OrderedVariances`.
+        can_vary, set_can_vary: bool = 6; // The same.
         variances, set_variances: List<VarianceFlags> = 8, lazy;
     }
 

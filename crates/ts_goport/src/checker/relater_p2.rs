@@ -80,12 +80,129 @@ fn is_required_property(property: SymbolId) -> bool {
         && !property.check_flags().intersects(CheckFlags::PARTIAL)
 }
 
-/// A generic type in the table of `with_shared_variances`: its first
-/// declaration and how many it has. A local declaration of an exported type
-/// makes a second symbol, with all declarations of the first one.
-fn shared_name(symbol: SymbolId) -> (Node, usize) {
+/// A generic type in the tables of `VarianceTables`: its first declaration and
+/// how many it has. A local declaration of an exported type makes a second
+/// symbol, with all declarations of the first one.
+pub type SharedName = (Node, usize);
+
+type NamedVariances = Vec<(SharedName, Vec<VarianceFlags>)>;
+
+fn shared_name(symbol: SymbolId) -> SharedName {
     let declarations = symbol.declarations();
     (declarations[0], declarations.len())
+}
+
+/// Fast mode: the variances that the checkers of a program share. Not in Go.
+#[derive(Debug, Default)]
+pub struct VarianceTables {
+    /// Those that are the same in each order.
+    plain: FxHashMap<SharedName, Vec<VarianceFlags>>,
+    /// The others (`OrderedVariances`), by the type that a file asked for.
+    ordered: FxHashMap<SharedName, VariancesByState>,
+}
+
+impl VarianceTables {
+    /// The types that have other variances in another file.
+    pub fn varying(&self) -> FxHashSet<SharedName> {
+        let mut known = FxHashMap::default();
+        let mut varying = FxHashSet::default();
+        let results = self
+            .ordered
+            .values()
+            .flat_map(|types| types.results.values());
+        for (name, variances, _) in results.flatten() {
+            if *known.entry(*name).or_insert(variances) != variances {
+                varying.insert(*name);
+            }
+        }
+        varying
+    }
+}
+
+/// What a computation from one type gives.
+#[derive(Debug, Default)]
+struct VariancesByState {
+    /// The ordered types that it asks for.
+    asks: Vec<SharedName>,
+    /// The new variances, each with `VarianceLinks::can_vary`, by those of
+    /// `asks` that the file has before.
+    results: FxHashMap<NamedVariances, Vec<(SharedName, Vec<VarianceFlags>, bool)>>,
+}
+
+/// Fast mode: the variances that depend on what a checker has asked for before.
+/// Not in Go.
+///
+/// The variances of a type `X` come from comparisons of `X<sub>` with
+/// `X<super>` (`create_marker_type`). When `X` has a member of the type `Y<T>`,
+/// they compare `Y<sub>` with `Y<super>`: by the variances of `Y` when these are
+/// new, else member by member. The two can give another answer
+/// - when `Y` is unreliable: only the members say so to `X`,
+/// - when the computation of `Y` met itself. Go then takes its variances as not
+///   known yet, and starts again from the smallest type of the circle
+///   (relater.go:1346), but not when this type is in progress.
+///
+/// These types are ordered, and all that ask for one. With the rule `variances`
+/// a file does not see that its checker had asked for them before, and all
+/// comparisons that need them are only for that file. For most of them the
+/// variances are always the same (`variances_vary`). The type of a declaration of
+/// another file that needs one of the others is not sure (`note_doubt`).
+#[derive(Debug, Default)]
+pub struct OrderedVariances {
+    /// The types whose variances the outermost computation has found so far.
+    group: Vec<SymbolId>,
+    /// Each type with one that its computation asked for.
+    asks: FxHashSet<(SymbolId, SymbolId)>,
+    /// How many times the computation is started again now.
+    restarts: u32,
+    /// The marker types that it has made.
+    markers: Vec<(SymbolId, TypeId)>,
+    /// The comparisons that it has made.
+    pub results: Vec<(RelationKind, RelationKey)>,
+    /// The ordered types with variances of this file, and their marker types.
+    of_file: Vec<SymbolId>,
+    markers_of_file: Vec<TypeId>,
+    /// The ordered types that this file asked for, without those that such a
+    /// computation asked for.
+    starts: Vec<SymbolId>,
+    /// All ordered types that this file asked for.
+    used: FxHashSet<SymbolId>,
+}
+
+impl OrderedVariances {
+    /// The types of `group` that are ordered without the types that they ask
+    /// for. True for those on a circle with others.
+    fn ordered(&self, checker: &Checker) -> FxHashMap<SymbolId, bool> {
+        let mut asks: FxHashMap<SymbolId, Vec<SymbolId>> = FxHashMap::default();
+        for &(from, to) in &self.asks {
+            asks.entry(from).or_default().push(to);
+        }
+        let below = |&symbol: &SymbolId| {
+            let mut found = FxHashSet::default();
+            let mut open = vec![symbol];
+            while let Some(next) = open.pop() {
+                let next = asks.get(&next).into_iter().flatten();
+                open.extend(next.copied().filter(|&next| found.insert(next)));
+            }
+            (symbol, found)
+        };
+        let below: FxHashMap<SymbolId, FxHashSet<SymbolId>> = asks.keys().map(below).collect();
+        let is_below = |a, b| below.get(&a).is_some_and(|found| found.contains(&b));
+        let is_unreliable = |variances: &VarianceFlags| {
+            variances.intersects(VarianceFlags::UNRELIABLE)
+                && !variances.intersects(VarianceFlags::UNMEASURABLE)
+        };
+        let mut ordered = FxHashMap::default();
+        for &symbol in &self.group {
+            let has_others = below.keys().any(|&other| {
+                other != symbol && is_below(symbol, other) && is_below(other, symbol)
+            });
+            let variances = checker.variance_links(symbol).variances();
+            if is_below(symbol, symbol) || variances.iter().any(is_unreliable) {
+                ordered.insert(symbol, has_others);
+            }
+        }
+        ordered
+    }
 }
 
 impl Checker {
@@ -947,17 +1064,18 @@ impl Checker {
     ) -> List<VarianceFlags> {
         let links = self.variance_links(symbol);
         // PERF: in fast mode a checker takes the variances that another checker
-        // of the program computed. They are the same in each checker: Go
-        // restarts a circular computation from its smallest symbol for that
-        // (see below).
+        // of the program computed.
         let shared = crate::fast_mode::enabled()
             && self.tracer.is_none()
             && !symbol.declarations().is_empty();
-        if shared
-            && links.variances().is_nil()
-            && let Some(variances) = self.shared_variances(symbol)
-        {
-            links.set_variances(variances);
+        if shared {
+            if let Some(outer) = self.variance_stack.last() {
+                let ask = (outer.symbol, symbol);
+                self.ordered_variances.asks.insert(ask);
+            }
+            if links.variances().is_nil() {
+                self.take_variances(symbol);
+            }
         }
         if links.variances().is_nil() {
             // Go defers the end of the event to the function return and adds
@@ -988,11 +1106,11 @@ impl Checker {
                 }
                 if min_index > stack_index {
                     let save_variance_stack = std::mem::take(&mut self.variance_stack);
-                    let save_variance_group = std::mem::take(&mut self.variance_group);
                     let entry = &save_variance_stack[min_index];
+                    self.ordered_variances.restarts += 1;
                     self.get_variances_worker(entry.symbol, &entry.type_parameters);
+                    self.ordered_variances.restarts -= 1;
                     self.variance_stack = save_variance_stack;
-                    self.variance_group = save_variance_group;
                 }
                 // Store an empty slice to mark that we can't compute variances for this type. We treat type
                 // parameters as co-variant in this case.
@@ -1001,8 +1119,13 @@ impl Checker {
                 }
             } else {
                 let save_resolution_start = self.resolution_start;
+                let save_noted_results = self.noted_results;
                 if self.variance_stack.is_empty() {
                     self.resolution_start = self.type_resolutions.len() as i32;
+                    if self.shared_rules.variances {
+                        self.noted_results |=
+                            RelationComparisonResult::SUCCEEDED | RelationComparisonResult::FAILED;
+                    }
                 }
                 self.variance_stack.push(VarianceStackEntry {
                     symbol,
@@ -1077,15 +1200,13 @@ impl Checker {
                 }
                 // Store the results unless a restarted computation has already stored them.
                 if links.variances().is_empty() {
-                    // Another checker can have been faster. Its variances fit
-                    // to those that this computation took from it.
-                    let faster = shared.then(|| self.shared_variances(symbol)).flatten();
-                    let variances = faster.unwrap_or_else(|| self.list_non_nil(&variances));
+                    let variances = self.list_non_nil(&variances);
                     lazy::settle(|| links.set_variances(variances));
                 }
                 self.variance_stack.pop();
                 if self.variance_stack.is_empty() {
                     self.resolution_start = save_resolution_start;
+                    self.noted_results = save_noted_results;
                 }
             }
             if let Some(args) = trace.as_mut().and_then(crate::tracing::Pop::args_mut) {
@@ -1095,11 +1216,14 @@ impl Checker {
             }
             drop(trace);
             if shared {
-                self.variance_group.push(symbol);
-                if self.variance_stack.is_empty() {
-                    self.share_variances();
+                self.ordered_variances.group.push(symbol);
+                if self.variance_stack.is_empty() && self.ordered_variances.restarts == 0 {
+                    self.share_variances(symbol);
                 }
             }
+        }
+        if shared && links.is_ordered() {
+            self.use_ordered_variances(symbol);
         }
         let variances = links.variances();
         if variances.is_empty() {
@@ -1109,36 +1233,312 @@ impl Checker {
         variances
     }
 
-    /// Fast mode: the variances of `symbol` that a checker has shared.
-    fn shared_variances(&self, symbol: SymbolId) -> Option<List<VarianceFlags>> {
-        crate::program::with_shared_variances(|all| {
-            let variances = all.get(&shared_name(symbol))?;
-            Some(self.list_non_nil(variances))
-        })
+    /// Fast mode: has each file its own ordered variances? Not in the second
+    /// check of `fast_check.rs`, which is that of Go.
+    fn keeps_variances(&self) -> bool {
+        self.shared_rules.variances && !self.checks_again
     }
 
-    /// Fast mode: shares the variances of `variance_group`.
+    #[inline(never)]
+    fn use_ordered_variances(&mut self, symbol: SymbolId) {
+        self.ordered_variances.used.insert(symbol);
+        if self.keeps_variances() {
+            self.reliability_flags |= RelationComparisonResult::READS_ORDER;
+            if self.variance_links(symbol).can_vary() {
+                self.note_doubt();
+            }
+        }
+    }
+
+    /// Fast mode: asks for the variances of `types`, as other files of this
+    /// checker do in Go.
+    pub fn ask_for_variances(&mut self, types: &[SharedName]) {
+        for &name in types {
+            let symbol = self.symbol_named(name);
+            if shared_name(symbol) == name {
+                let type_parameters = self.type_parameters_of_generic(symbol);
+                self.get_variances_worker(symbol, &type_parameters);
+            }
+        }
+    }
+
+    /// Fast mode: the ordered types that this file asked for first, and all.
+    pub fn take_asked_variances(&mut self) -> (Vec<SharedName>, Vec<SharedName>) {
+        let starts = std::mem::take(&mut self.ordered_variances.starts);
+        let used = std::mem::take(&mut self.ordered_variances.used);
+        let named = |symbols: Vec<SymbolId>| symbols.into_iter().map(shared_name).collect();
+        (named(starts), named(used.into_iter().collect()))
+    }
+
+    fn type_parameters_of_generic(&mut self, symbol: SymbolId) -> Vec<TypeId> {
+        if symbol.flags().intersects(SymbolFlags::TYPE_ALIAS) {
+            self.get_declared_type_of_symbol(symbol);
+            return self
+                .find_type_alias_links(symbol)
+                .type_parameters()
+                .to_vec();
+        }
+        let t = self.get_declared_type_of_symbol(symbol);
+        t.as_interface_type().type_parameters().to_vec()
+    }
+
+    /// Fast mode: takes the variances of `symbol`, and those that their
+    /// computation finds, when another checker or file had them.
+    fn take_variances(&mut self, symbol: SymbolId) {
+        let name = shared_name(symbol);
+        let plain = |tables: &mut VarianceTables| tables.plain.get(&name).cloned();
+        if let Some(variances) = crate::program::with_variance_tables(plain) {
+            let variances = self.list_non_nil(&variances);
+            self.variance_links(symbol).set_variances(variances);
+            return;
+        }
+        let is_inner = !self.variance_stack.is_empty() || self.ordered_variances.restarts > 0;
+        if is_inner || !self.keeps_variances() {
+            return;
+        }
+        let asks = |tables: &mut VarianceTables| Some(tables.ordered.get(&name)?.asks.clone());
+        let Some(asks) = crate::program::with_variance_tables(asks) else {
+            return;
+        };
+        let before = self.variances_before(&asks);
+        let result =
+            |tables: &mut VarianceTables| tables.ordered.get(&name)?.results.get(&before).cloned();
+        let Some(result) = crate::program::with_variance_tables(result) else {
+            return;
+        };
+        let symbols: Vec<SymbolId> = result
+            .iter()
+            .map(|&(name, ..)| self.symbol_named(name))
+            .collect();
+        if symbols
+            .iter()
+            .zip(&result)
+            .any(|(&symbol, &(name, ..))| shared_name(symbol) != name)
+        {
+            return;
+        }
+        for (&symbol, (_, variances, _)) in symbols.iter().zip(&result) {
+            self.make_marker_types(symbol, variances);
+        }
+        for (&symbol, (_, variances, can_vary)) in symbols.iter().zip(&result) {
+            let links = self.variance_links(symbol);
+            links.set_variances(self.list_non_nil(variances));
+            links.set_is_ordered(true);
+            links.set_can_vary(*can_vary);
+        }
+        self.ordered_variances.of_file.extend(symbols);
+        self.ordered_variances.starts.push(symbol);
+        let markers = self.ordered_variances.markers.drain(..);
+        self.ordered_variances
+            .markers_of_file
+            .extend(markers.map(|(_, t)| t));
+    }
+
+    fn symbol_named(&mut self, (declaration, _): SharedName) -> SymbolId {
+        self.get_symbol_of_declaration(declaration)
+    }
+
+    /// Those of `names` that this file has asked for, with their variances.
+    fn variances_before(&mut self, names: &[SharedName]) -> NamedVariances {
+        let mut before = Vec::new();
+        for &name in names {
+            let symbol = self.symbol_named(name);
+            let variances = self.variance_links(symbol).variances();
+            if !variances.is_empty() {
+                before.push((name, variances.to_vec()));
+            }
+        }
+        before
+    }
+
+    /// The marker types that the computation of these `variances` makes.
+    fn make_marker_types(&mut self, symbol: SymbolId, variances: &[VarianceFlags]) {
+        let type_parameters = self.type_parameters_of_generic(symbol);
+        let markers = [
+            self.marker_super_type,
+            self.marker_sub_type,
+            self.marker_other_type,
+        ];
+        for (&tp, variance) in type_parameters.iter().zip(variances) {
+            let modifiers = self.get_type_parameter_modifiers(tp);
+            if modifiers.intersects(ModifierFlags::IN | ModifierFlags::OUT) {
+                continue;
+            }
+            let variance = *variance & VarianceFlags::VARIANCE_MASK;
+            let has_other =
+                variance == VarianceFlags::BIVARIANT || variance == VarianceFlags::INDEPENDENT;
+            for &marker in &markers[..if has_other { 3 } else { 2 }] {
+                self.create_marker_type(symbol, tp, marker);
+            }
+        }
+    }
+
+    /// Fast mode: shares the variances that the computation from `start` found.
     ///
     /// In one step: the variances of types that refer to each other are
     /// right only together. A checker that takes some of them and computes the
     /// others can get other values, because no circularity starts it again.
-    fn share_variances(&mut self) {
-        let mut found = Vec::new();
-        for symbol in std::mem::take(&mut self.variance_group) {
-            let variances = self.variance_links(symbol).variances();
-            if !variances.is_empty() {
-                found.push((shared_name(symbol), variances.to_vec()));
+    fn share_variances(&mut self, start: SymbolId) {
+        let mut ordered = self.ordered_variances.ordered(self);
+        let group = std::mem::take(&mut self.ordered_variances.group);
+        let asks = std::mem::take(&mut self.ordered_variances.asks);
+        let markers = std::mem::take(&mut self.ordered_variances.markers);
+        self.spread_ordered(&asks, &mut ordered);
+        let mut results = std::mem::take(&mut self.ordered_variances.results);
+        let mut plain = Vec::new();
+        let mut found = FxHashMap::default();
+        for symbol in group {
+            let links = self.variance_links(symbol);
+            let (name, variances) = (shared_name(symbol), links.variances().to_vec());
+            if let Some(&can_vary) = ordered.get(&symbol) {
+                links.set_is_ordered(true);
+                links.set_can_vary(can_vary);
+                found.insert(symbol, (name, variances, can_vary));
+            } else {
+                plain.push((name, variances));
             }
         }
         // After a sign the types can be those of this file only.
-        if self.limit_decides || self.first_file_decides.get() || self.cycle_decides {
+        let has_sign = self.limit_decides || self.first_file_decides.get() || self.cycle_decides;
+        if !has_sign {
+            crate::program::with_variance_tables(|tables| {
+                for (name, variances) in plain {
+                    tables.plain.entry(name).or_insert(variances);
+                }
+            });
+        }
+        if self.variance_links(start).is_ordered() {
+            self.ordered_variances.starts.push(start);
+        }
+        if found.is_empty() || !self.keeps_variances() {
             return;
         }
-        crate::program::with_shared_variances(|all| {
-            for (name, variances) in found {
-                all.entry(name).or_insert(variances);
+        self.relations_of_file.append(&mut results);
+        let markers = markers
+            .iter()
+            .filter(|(symbol, _)| found.contains_key(symbol));
+        self.ordered_variances
+            .markers_of_file
+            .extend(markers.map(|&(_, t)| t));
+        self.ordered_variances.of_file.extend(found.keys());
+        if has_sign {
+            return;
+        }
+        let asks = asks
+            .iter()
+            .flat_map(|&(from, to)| [from, to])
+            .chain([start]);
+        let asks: FxHashSet<SymbolId> = asks
+            .filter(|&symbol| self.variance_links(symbol).is_ordered())
+            .collect();
+        let asks: Vec<SharedName> = asks.into_iter().map(shared_name).collect();
+        let name = shared_name(start);
+        let asks = crate::program::with_variance_tables(|tables| {
+            let known = &mut tables.ordered.entry(name).or_default().asks;
+            for name in asks {
+                if !known.contains(&name) {
+                    known.push(name);
+                }
             }
+            known.clone()
         });
+        let found: Vec<_> = found.into_values().collect();
+        let mut before = self.variances_before(&asks);
+        before.retain(|(name, _)| !found.iter().any(|(new, ..)| new == name));
+        crate::program::with_variance_tables(|tables| {
+            let known = tables.ordered.entry(name).or_default();
+            known.results.entry(before).or_insert(found);
+        });
+    }
+
+    /// Adds the types that ask for an ordered one, and those that ask for one
+    /// whose variances can vary, to `ordered`.
+    fn spread_ordered(
+        &mut self,
+        asks: &FxHashSet<(SymbolId, SymbolId)>,
+        ordered: &mut FxHashMap<SymbolId, bool>,
+    ) {
+        let mut open: FxHashSet<SymbolId> = FxHashSet::default();
+        let mut seen = FxHashSet::default();
+        loop {
+            let mut is_done = true;
+            for &(from, to) in asks.iter().filter(|(from, to)| from != to) {
+                let links = self.variance_links(to);
+                let known = links.is_ordered().then(|| links.can_vary());
+                let Some(can_vary) = ordered.get(&to).copied().or(known) else {
+                    continue;
+                };
+                let varies = ordered.entry(from).or_default();
+                if can_vary && !*varies {
+                    *varies = true;
+                    is_done = false;
+                }
+                if seen.insert(from) {
+                    open.insert(from);
+                    is_done = false;
+                }
+            }
+            if !is_done {
+                continue;
+            }
+            open.retain(|symbol| !ordered[symbol]);
+            let Some(&symbol) = open.iter().next() else {
+                return;
+            };
+            open.remove(&symbol);
+            if self.keeps_variances() && self.variances_vary(symbol) {
+                ordered.insert(symbol, true);
+            }
+        }
+    }
+
+    /// Has `symbol` other variances when this checker has asked for no type
+    /// that it needs, or for all of them?
+    fn variances_vary(&mut self, symbol: SymbolId) -> bool {
+        let links = self.variance_links(symbol);
+        let found = links.variances();
+        let type_parameters = self.type_parameters_of_generic(symbol);
+        let markers = std::mem::take(&mut self.marker_types);
+        let count = self.instantiation_count;
+        self.ordered_variances.restarts += 1;
+        let first = self.variances_again(symbol, &type_parameters);
+        self.marker_types = markers;
+        let last = self.variances_again(symbol, &type_parameters);
+        self.ordered_variances.restarts -= 1;
+        self.instantiation_count = count;
+        links.set_variances(found);
+        first != found.to_vec() || last != found.to_vec()
+    }
+
+    fn variances_again(
+        &mut self,
+        symbol: SymbolId,
+        type_parameters: &[TypeId],
+    ) -> Vec<VarianceFlags> {
+        for (kind, key) in std::mem::take(&mut self.ordered_variances.results) {
+            let mut relation = self.relation_of(kind).borrow_mut();
+            relation.set(key, RelationComparisonResult::NONE);
+        }
+        self.variance_links(symbol).set_variances(List::NIL);
+        let variances = self.get_variances_worker(symbol, type_parameters).to_vec();
+        for other in std::mem::take(&mut self.ordered_variances.group) {
+            if other != symbol {
+                self.variance_links(other).set_variances(List::NIL);
+            }
+        }
+        self.ordered_variances.asks.clear();
+        self.ordered_variances.markers.clear();
+        variances
+    }
+
+    /// Fast mode: the next file has asked for no ordered type yet.
+    pub fn forget_ordered_variances(&mut self) {
+        for symbol in std::mem::take(&mut self.ordered_variances.of_file) {
+            self.variance_links(symbol).set_variances(List::NIL);
+        }
+        for t in std::mem::take(&mut self.ordered_variances.markers_of_file) {
+            self.marker_types.remove(t);
+        }
     }
 
     // PORT: Go returns -1 when the symbol is not on the stack; that is `None`.
@@ -1172,12 +1572,35 @@ impl Checker {
             result = self.create_type_reference(t, &type_arguments);
         }
         self.marker_types.insert(result);
+        if self.shared_rules.variances {
+            self.ordered_variances.markers.push((symbol, result));
+        }
         result
     }
 
     // Go: checker/relater.go:1462 isMarkerType
-    pub fn is_marker_type(&self, t: TypeId) -> bool {
-        self.marker_types.contains(t)
+    pub fn is_marker_type(&mut self, t: TypeId) -> bool {
+        let is_marker = self.marker_types.contains(t);
+        if is_marker && self.shared_rules.variances {
+            self.note_marker_type(t);
+        }
+        is_marker
+    }
+
+    /// Fast mode: a computation compares `t` member by member, because it is a
+    /// marker type.
+    #[cold]
+    #[inline(never)]
+    fn note_marker_type(&mut self, t: TypeId) {
+        if let Some(outer) = self.variance_stack.last() {
+            let alias = t.alias();
+            let alias = alias.is_some().then(|| alias.symbol()).unwrap_or_default();
+            let asks = [t.symbol(), alias].map(|symbol| (outer.symbol, symbol));
+            let asks = asks
+                .into_iter()
+                .filter(|(outer, symbol)| symbol.is_some() && outer != symbol);
+            self.ordered_variances.asks.extend(asks);
+        }
     }
 
     // Go: checker/relater.go:1466 getTypeParameterModifiers

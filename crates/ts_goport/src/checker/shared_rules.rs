@@ -99,6 +99,9 @@ rules! {
     /// failed (relater.go:3105 to 3131). Where a failed result of another file
     /// can decide that, it is a sign (`Checker::known_failure`).
     failures,
+    /// The variances of a type can depend on those that were asked for before
+    /// (`OrderedVariances`). Each file has those that it finds alone.
+    variances,
     /// A private member is unused when no file before its own uses it
     /// (`Checker::use_in_other_file`). A global alias has no use in another
     /// file (`Checker::is_alias_of_other_file`).
@@ -244,6 +247,8 @@ pub struct Doubt {
 /// Rule `failures`: the failed comparisons that this file made or used.
 #[derive(Debug, Default)]
 pub struct Failures {
+    /// This checker has checked other files, and the check is the first one.
+    is_on: bool,
     /// Made in this file. `known` has the older ones.
     made: Vec<(RelationKind, RelationKey)>,
     known: FxHashSet<(RelationKind, RelationKey)>,
@@ -256,7 +261,7 @@ pub struct Failures {
 
 impl Failures {
     fn note_use(&mut self, key: (RelationKind, RelationKey)) {
-        if !self.uses_other {
+        if self.is_on && !self.uses_other {
             self.used.push(key);
             if self.used.len() == 1 << 10 {
                 self.uses_other();
@@ -454,6 +459,7 @@ impl Checker {
         self.failures = Failures::default();
         self.noted_results = RelationComparisonResult::READS_ORDER;
         if self.shared_rules.failures && self.has_checked_file && !self.checks_again {
+            self.failures.is_on = true;
             self.noted_results |= RelationComparisonResult::FAILED;
         }
         if self.checks_again {
@@ -478,6 +484,7 @@ impl Checker {
             t.set_resolved_base_constraint(constraint);
             t.set_base_constraint_depth(depth);
         }
+        self.forget_ordered_variances();
         self.forget_relations_of_file();
     }
 
@@ -620,7 +627,10 @@ impl Checker {
             if result.intersects(RelationComparisonResult::READS_ORDER) {
                 self.relations_of_file.push((kind, key));
             }
-            if result.intersects(RelationComparisonResult::FAILED) {
+            if self.shared_rules.variances && !self.variance_stack.is_empty() {
+                self.ordered_variances.results.push((kind, key));
+            }
+            if self.failures.is_on && result.intersects(RelationComparisonResult::FAILED) {
                 self.failures.made.push((kind, key));
             }
         }
@@ -660,7 +670,7 @@ impl Checker {
             return result;
         }
         self.failures.uses_other();
-        if self.failures.is_of_this_file((rb.kind, key)) {
+        if !self.failures.is_on || self.failures.is_of_this_file((rb.kind, key)) {
             return result;
         }
         if rb.maybe_keys_contain(&key) {

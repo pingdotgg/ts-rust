@@ -875,10 +875,13 @@ impl Checker {
                 rb.relation_count -= 1;
             }
             drop(relation);
+            let keys = rb.maybe_keys[maybe_start..].iter();
+            let keys = keys.map(|&key| (rb.kind, key));
             if propagating_variance_flags.intersects(RelationComparisonResult::READS_ORDER) {
-                let keys = rb.maybe_keys[maybe_start..].iter();
-                self.relations_of_file
-                    .extend(keys.map(|&key| (rb.kind, key)));
+                self.relations_of_file.extend(keys.clone());
+            }
+            if self.shared_rules.variances && !self.variance_stack.is_empty() {
+                self.ordered_variances.results.extend(keys);
             }
         } else if rb.maybe_keys.len() > maybe_start + 1 {
             // The relation gets no result for the pairs above the first one.

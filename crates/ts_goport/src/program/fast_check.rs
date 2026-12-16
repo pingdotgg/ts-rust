@@ -23,9 +23,9 @@
 //!   part of a cycle (`Checker::cycle_decides`, also for
 //!   `Checker::shares_late_members`), or the order of the types of that file
 //!   is in it (`Checker::leaves_order`). Then the checker checks no other
-//!   file. After the signs above too. When the check of a file with a
-//!   cycle has an error, all these files are checked again at the end, each one
-//!   after those that its checker checks before in Go (`Pass::cycle_jobs`).
+//!   file. After the signs above too. When the program has an error, the files
+//!   with a cycle are checked again at the end, each one after those that its
+//!   checker checks before in Go (`Pass::cycle_jobs`).
 //! - A checker reported an error in a file that it has not checked, so it does
 //!   not report it again (`OtherError`).
 //!
@@ -49,6 +49,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::Condvar;
 
 use super::*;
+use crate::checker::SharedName;
 use crate::checker::shared_rules::Doubt;
 use crate::gostd::slices::stable_sort_by;
 
@@ -253,6 +254,9 @@ struct Job {
     /// The second check: the checker checks these files before, and nothing
     /// else. Go does so too, and they decide a result in this file.
     imports: Option<Vec<usize>>,
+    /// The checker asks for the variances of these types before
+    /// (`Pass::variance_jobs`).
+    variances: Vec<SharedName>,
 }
 
 impl Job {
@@ -301,6 +305,15 @@ enum Next {
     Again,
 }
 
+/// The types of a file whose variances can depend on what its checker has asked
+/// for before (`checker::OrderedVariances`).
+struct FileVariances {
+    /// Those that the file asked for, without those that they need.
+    starts: Vec<SharedName>,
+    used: Vec<SharedName>,
+    has_errors: bool,
+}
+
 /// Files are positions in `Pass::files`.
 struct State {
     /// The files that no checker has started, by checker.
@@ -318,10 +331,12 @@ struct State {
     alone: usize,
     /// The files with a cycle.
     cycles: Vec<usize>,
-    /// The check of one of `cycles` has reported an error.
-    has_cycle_errors: bool,
     /// The jobs are those of `Pass::cycle_jobs`.
     checks_as_go: bool,
+    /// The files with variances that depend on the order.
+    variances: BTreeMap<usize, FileVariances>,
+    /// `Pass::variance_jobs` has given its jobs.
+    has_go_variances: bool,
     has_errors: bool,
     /// The global diagnostics that the checkers found.
     globals: Vec<Diagnostic>,
@@ -404,8 +419,9 @@ impl Pass {
                 limits: 0,
                 alone: 0,
                 cycles: Vec::new(),
-                has_cycle_errors: false,
                 checks_as_go: false,
+                variances: BTreeMap::new(),
+                has_go_variances: false,
                 has_errors: false,
                 globals: Vec::new(),
                 other_errors: split.queues.iter().map(|_| Vec::new()).collect(),
@@ -512,6 +528,7 @@ impl Pass {
             file: i,
             renews: renew,
             imports: None,
+            variances: Vec::new(),
         })
     }
 
@@ -540,6 +557,8 @@ impl Pass {
                     }
                 }
                 let next = with_checker_at(me, |checker| {
+                    checker.checks_again = true;
+                    checker.ask_for_variances(&job.variances);
                     checker.checks_again = job.imports.is_some();
                     let done = used.line.len();
                     for &import in files[done..].iter().filter(|&&file| file != i) {
@@ -549,7 +568,7 @@ impl Pass {
                 });
                 used.is_used = true;
                 used.line = files;
-                used.ends = next != Next::Go;
+                used.ends = next != Next::Go || !job.variances.is_empty();
                 if next != Next::Again {
                     used.checked.push(self.files[i]);
                     if self.declarations && self.is_final(me, i) {
@@ -623,6 +642,7 @@ impl Pass {
                 file: i,
                 renews: true,
                 imports,
+                variances: Vec::new(),
             });
             // Each file with a sign ends its checker, so the files at the
             // front of the queue have no checker in common now.
@@ -688,11 +708,18 @@ impl Pass {
                 });
             }
         }
+        let (starts, used_types) = checker.take_asked_variances();
         let mut state = self.lock();
         if has_cycle && !state.checks_as_go {
             state.cycles.push(i);
-            state.has_cycle_errors |=
-                checker.diagnostics.all().len() > seen || found_globals.len() > globals;
+        }
+        if !used_types.is_empty() {
+            let variances = FileVariances {
+                starts,
+                used: used_types,
+                has_errors: !checked.diagnostics.is_empty(),
+            };
+            state.variances.insert(i, variances);
         }
         state.has_errors |= !checked.diagnostics.is_empty();
         state.used.extend(used);
@@ -814,17 +841,53 @@ impl Pass {
                 file,
                 renews: true,
                 imports: Some(imports),
+                variances: Vec::new(),
             }
         });
         jobs.collect()
     }
 
-    /// When the check of a file with a cycle has an error: the jobs that check
-    /// the files with a cycle again. Another file does not change a value of a
+    /// The jobs for the files with an error that use a type with other
+    /// variances in another file. Now they get those of Go: a checker first
+    /// asks for what the files before them in the checker of Go asked for.
+    fn variance_jobs(&self, state: &mut State) -> Vec<Job> {
+        let has_errors = state
+            .variances
+            .values()
+            .any(|variances| variances.has_errors);
+        if std::mem::replace(&mut state.has_go_variances, true) || !has_errors {
+            return Vec::new();
+        }
+        let varying = with_variance_tables(|tables| tables.varying());
+        let varies = |variances: &FileVariances| {
+            variances.has_errors && variances.used.iter().any(|name| varying.contains(name))
+        };
+        let files = state.variances.iter().filter(|(file, variances)| {
+            // A second check has the types of its imports.
+            varies(variances) && !state.imports.contains_key(*file)
+        });
+        let jobs = files.map(|(&file, _)| {
+            let before = state.variances.range(..file);
+            let before = before
+                .filter(|&(&before, _)| same_checker_in_go(self.files[before], self.files[file]));
+            let mut known = FxHashSet::default();
+            let starts = before.flat_map(|(_, variances)| variances.starts.iter().copied());
+            Job {
+                file,
+                renews: true,
+                imports: None,
+                variances: starts.filter(|&start| known.insert(start)).collect(),
+            }
+        });
+        jobs.collect()
+    }
+
+    /// When the program has an error: the jobs that check the files with a cycle
+    /// again. Another file does not change a value of a
     /// cycle, so each checker of Go is one line of these files.
     fn cycle_jobs(&self, state: &mut State) -> Vec<Job> {
         let mut files = std::mem::take(&mut state.cycles);
-        if !std::mem::take(&mut state.has_cycle_errors) {
+        if files.is_empty() || !state.has_errors {
             return Vec::new();
         }
         files.sort_unstable();
@@ -839,6 +902,7 @@ impl Pass {
                 file,
                 renews: true,
                 imports: Some(imports),
+                variances: Vec::new(),
             }
         });
         jobs.collect()
@@ -880,6 +944,12 @@ impl Pass {
             }
             if jobs.is_empty() {
                 jobs = self.cycle_jobs(&mut state);
+            }
+            if jobs.is_empty() {
+                jobs = self.variance_jobs(&mut state);
+                if jobs.len() > self.most_alone {
+                    return None;
+                }
             }
             if jobs.is_empty() {
                 break state;

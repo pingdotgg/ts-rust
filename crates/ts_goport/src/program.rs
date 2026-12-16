@@ -586,8 +586,9 @@ pub(crate) struct VersionTables {
     go_checkers: OnceLock<Vec<usize>>,
     /// Go `Program.declarationDiagnosticCache`.
     declaration_diagnostic_cache: Mutex<FxHashMap<Node, Vec<Diagnostic>>>,
-    /// Fast mode: see `with_shared_variances`. Not in Go.
-    shared_variances: Mutex<FxHashMap<(Node, usize), Vec<crate::flags::VarianceFlags>>>,
+    /// Fast mode: the variances of the generic types (`get_variances_worker`).
+    /// Not in Go.
+    variances: Mutex<crate::checker::VarianceTables>,
     /// The file system answers of Go `p.Host().FS()`, a `cachedvfs.FS`
     /// (compiler/host.go:52), that worker threads read
     /// (`go_frontend::file_exists`). Only its `file_exists` part is used.
@@ -626,7 +627,7 @@ impl VersionTables {
             file_associations: OnceLock::new(),
             go_checkers: OnceLock::new(),
             declaration_diagnostic_cache: Mutex::new(FxHashMap::default()),
-            shared_variances: Mutex::default(),
+            variances: Mutex::default(),
             host_fs_cache: Default::default(),
             package_json_cache: Arc::default(),
             go: None,
@@ -3690,15 +3691,13 @@ fn get_declaration_diagnostics_for_file(source_file: Node) -> Vec<Diagnostic> {
     })
 }
 
-/// Fast mode: the variances of the generic types of the current program that
-/// a checker computed (`get_variances_worker`), by the first declaration of
-/// the type and their count. Not in Go.
-pub(crate) fn with_shared_variances<R>(
-    f: impl FnOnce(&mut FxHashMap<(Node, usize), Vec<crate::flags::VarianceFlags>>) -> R,
+/// Runs `f` with the variances of the current program, locked. Not in Go.
+pub(crate) fn with_variance_tables<R>(
+    f: impl FnOnce(&mut crate::checker::VarianceTables) -> R,
 ) -> R {
     with_tables(|tables| {
         f(&mut tables
-            .shared_variances
+            .variances
             .lock()
             .unwrap_or_else(PoisonError::into_inner))
     })
