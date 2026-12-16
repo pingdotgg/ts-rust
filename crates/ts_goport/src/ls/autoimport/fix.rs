@@ -310,17 +310,10 @@ pub fn add_import_type(
     let Some(usage_position) = f.usage_position else {
         crate::core::go_panic("UsagePosition must be set for JSDoc type import fix".to_string());
     };
-    let quote_preference = lsutil::get_quote_preference(file, preferences);
-    let mut quote_char = QuoteChar::DOUBLE_QUOTE;
-    if quote_preference == lsutil::QuotePreference::SINGLE {
-        quote_char = QuoteChar::SINGLE_QUOTE;
-    }
-    // Go `fmt.Sprintf("import(%c%s%c).", ...)`: `%c` prints the quote rune.
+    let quote_char = lsutil::get_quote_preference(file, preferences).quote_char();
     let import_type_prefix = format!(
-        "import({}{}{}).",
-        quote_char.0,
-        escape_string(&f.module_specifier, quote_char),
-        quote_char.0
+        "import({}).",
+        lsutil::quote_string(&f.module_specifier, quote_char)
     );
     tracker.insert_text(file, usage_position, &import_type_prefix);
     crate::diagnostics_loc::message_localize(
@@ -979,20 +972,6 @@ fn make_import(
     )
 }
 
-/// Go `unicode.IsUpper`: general category Lu.
-// PORT: the Rust `Uppercase` property is Lu plus `Other_Uppercase`; the
-// `Other_Uppercase` ranges are removed so the result is Go's category test
-// (the same helper as in `util.rs`, which keeps it private).
-fn unicode_is_upper(c: char) -> bool {
-    if !c.is_uppercase() {
-        return false;
-    }
-    !matches!(
-        c as u32,
-        0x2160..=0x216F | 0x24B6..=0x24CF | 0x1F130..=0x1F149 | 0x1F150..=0x1F169 | 0x1F170..=0x1F189
-    )
-}
-
 impl View {
     // Go: ls/autoimport/fix.go:562 GetFixes
     // PORT: `ch` is the request checker (see the file header). Go
@@ -1068,17 +1047,17 @@ impl View {
             get_add_as_type_only(is_valid_type_only_use_site, export, self.program.options());
 
         let mut name = export.name();
-        // PORT: Go `rune(name[0])` is the first byte as a rune.
-        let starts_with_upper = unicode_is_upper(char::from(name.as_bytes()[0]));
-        if for_jsx && !starts_with_upper {
+        if for_jsx && is_intrinsic_jsx_name(&name) {
             if export.is_renameable() {
-                // PORT: Go `name[1:]` can split a UTF-8 sequence, which a Rust
-                // `String` cannot hold; invalid bytes become U+FFFD.
-                let mut bytes = crate::gostd::unicode::to_upper(char::from(name.as_bytes()[0]))
-                    .to_string()
-                    .into_bytes();
-                bytes.extend_from_slice(&name.as_bytes()[1..]);
-                name = String::from_utf8_lossy(&bytes).into_owned();
+                // PORT: an intrinsic name is not empty.
+                let mut rest = name.chars();
+                if let Some(first) = rest.next() {
+                    name = format!(
+                        "{}{}",
+                        crate::gostd::unicode::to_upper(first),
+                        rest.as_str()
+                    );
+                }
             } else {
                 return Vec::new();
             }
@@ -1716,37 +1695,29 @@ impl View {
         if comparison != 0 {
             return comparison;
         }
-        if a.module_specifier_kind == modulespecifiers::ResultKind::Ambient
-            && b.module_specifier_kind == modulespecifiers::ResultKind::Ambient
-        {
-            let comparison = self.compare_node_core_module_specifiers(
-                &a.module_specifier,
-                &b.module_specifier,
-                self.importing_file,
-                &self.program,
-            );
-            if comparison != 0 {
-                return comparison;
-            }
+        let comparison = self.compare_node_core_module_specifiers(
+            &a.module_specifier,
+            &b.module_specifier,
+            self.importing_file,
+            &self.program,
+        );
+        if comparison != 0 {
+            return comparison;
         }
-        if a.module_specifier_kind == modulespecifiers::ResultKind::Relative
-            && b.module_specifier_kind == modulespecifiers::ResultKind::Relative
-        {
-            let comparison = compare_booleans(
-                is_fix_possibly_re_exporting_importing_file(
-                    a,
-                    source_file_file_name(self.importing_file),
-                    self.program.use_case_sensitive_file_names(),
-                ),
-                is_fix_possibly_re_exporting_importing_file(
-                    b,
-                    source_file_file_name(self.importing_file),
-                    self.program.use_case_sensitive_file_names(),
-                ),
-            );
-            if comparison != 0 {
-                return comparison;
-            }
+        let comparison = compare_booleans(
+            is_fix_possibly_re_exporting_importing_file(
+                a,
+                source_file_file_name(self.importing_file),
+                self.program.use_case_sensitive_file_names(),
+            ),
+            is_fix_possibly_re_exporting_importing_file(
+                b,
+                source_file_file_name(self.importing_file),
+                self.program.use_case_sensitive_file_names(),
+            ),
+        );
+        if comparison != 0 {
+            return comparison;
         }
         let comparison = tspath::compare_number_of_directory_separators(
             &a.module_specifier,
@@ -1880,9 +1851,8 @@ fn promote_from_type_only(
                         // Create a synthetic specifier with isTypeOnly=false to compute sorted position
                         let mut property_name = Node::NIL;
                         if spec.property_name().is_some() {
-                            property_name = changes
-                                .node_factory()
-                                .new_identifier(spec.property_name().text());
+                            property_name =
+                                changes.node_factory().deep_clone_node(spec.property_name());
                         }
                         let name = changes.node_factory().new_identifier(spec.name().text());
                         let new_specifier = changes.node_factory().new_import_specifier(

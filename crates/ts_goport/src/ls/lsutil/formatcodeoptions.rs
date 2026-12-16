@@ -1,32 +1,30 @@
 use crate::ls::lsutil::prelude::*;
 
-use crate::flags_macros::go_enum;
 use crate::gostd::strings;
 
 // Port of Go `ls/lsutil/formatcodeoptions.go`.
 
 // Go: ls/lsutil/formatcodeoptions.go:9 IndentStyle
-go_enum!(IndentStyle, i32 {
-    NONE = 0;
-    BLOCK = 1;
-    SMART = 2;
-});
+// PORT: a Go string type, as `SemicolonPreference`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct IndentStyle(pub &'static str);
 
-// Go: ls/lsutil/formatcodeoptions.go:19 parseIndentStyle (at 673a5f17d713; ts#64554 generates it: ls/lsutil/userpreferences_generated.go:193 parsePreferenceIndentStyle)
-// PORT: Go `v any` is an `LspAny`. Go also accepts a Go `int`; an `LspAny`
-// number is always the Go `float64` case. Go `int(float64)` keeps 64 bits;
-// the Rust field is `i32` (PORTING `int` -> `i32`), so a value outside the
-// `i32` range differs from Go.
+impl IndentStyle {
+    pub const NONE: IndentStyle = IndentStyle("none");
+    pub const BLOCK: IndentStyle = IndentStyle("block");
+    pub const SMART: IndentStyle = IndentStyle("smart");
+}
+
+// Go: ls/lsutil/userpreferences_generated.go:193 parsePreferenceIndentStyle
+// PORT: Go `value any` is an `LspAny`.
 pub fn parse_indent_style(v: &LspAny) -> IndentStyle {
-    match v {
-        LspAny::String(s) => match strings::to_lower(s).as_str() {
+    if let LspAny::String(s) = v {
+        match strings::to_lower(s).as_str() {
             "none" => return IndentStyle::NONE,
             "block" => return IndentStyle::BLOCK,
             "smart" => return IndentStyle::SMART,
             _ => {}
-        },
-        LspAny::Number(s) => return IndentStyle(*s as i64 as i32),
-        _ => {}
+        }
     }
     IndentStyle::SMART
 }

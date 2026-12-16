@@ -1895,3 +1895,41 @@ fn discover_bucket_packages_tests_path_keys_like_go() {
         assert_eq!(got[0].is_local, is_local, "{cwd} {real}");
     }
 }
+
+child_test! {
+    // Go: registry_test.go:1280 TestUnsavedExportAfterAutoImportsComputed (ts#64960)
+    fn test_unsaved_export_after_auto_imports_computed() {
+        let root = "/home/src/proj";
+        let (session, _) = projecttestutil::setup(files(&[
+            (&format!("{root}/exporter.ts"), ""),
+            (
+                &format!("{root}/tsconfig.json"),
+                r#"{"compilerOptions":{"module":"esnext","moduleResolution":"bundler","strict":true,"noEmit":true},"include":["*.ts"]}"#,
+            ),
+        ]));
+        let importer = uri(&format!("file://{root}/importer.ts"));
+        let exporter = uri(&format!("file://{root}/exporter.ts"));
+        let ts = lsproto::LanguageKind::TYPE_SCRIPT;
+
+        open_uri(&session, &importer, "export {};", ts.clone());
+        with_auto_imports(&session, &importer);
+        session.did_close_file(&bg(), &importer);
+
+        open_uri(
+            &session,
+            &exporter,
+            "export function unsavedFn() {}",
+            ts.clone(),
+        );
+        ls(&session, &exporter);
+        open_uri(&session, &importer, "unsavedFn;", ts);
+        with_auto_imports(&session, &importer);
+        let stats = auto_import_stats(&session);
+        let bucket = single_bucket(&stats.project_buckets);
+        assert!(
+            bucket.export_count > 0,
+            "exporter.ts exports should be indexed: {bucket:?}"
+        );
+        session.close();
+    }
+}

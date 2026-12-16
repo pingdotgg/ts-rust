@@ -296,7 +296,7 @@ pub fn update_paths_property(
     found_exact_match
 }
 
-// Go: ls/file_rename.go:185 tryUpdateConfigString
+// Go: ls/file_rename.go:188 tryUpdateConfigString
 pub fn try_update_config_string(
     config_file: Node,
     config_dir: &str,
@@ -326,11 +326,11 @@ pub fn try_update_config_string(
     );
     let (lsp_range, fidelity) = converters.to_lsp_range(&config_file, text_range);
     crate::go_assert!(fidelity.is_exact(), "config files are not content-mapped");
-    change_tracker.replace_range_with_text(
-        config_file,
-        lsp_range,
+    let new_text = escape_json_string(
         &relative_path_from_directory(config_dir, &updated, use_case_sensitive_file_names),
+        lsutil::quote_char_of_literal(element),
     );
+    change_tracker.replace_range_with_text(config_file, lsp_range, &new_text);
     true
 }
 
@@ -412,7 +412,7 @@ impl LanguageService {
         )
     }
 
-    // Go: ls/file_rename.go:212 updateImportsForFileRename
+    // Go: ls/file_rename.go:216 updateImportsForFileRename
     pub fn update_imports_for_file_rename(
         &self,
         program: &compiler::NewProgram,
@@ -459,8 +459,11 @@ impl LanguageService {
                     &new_import_from_path,
                     &ref_.file_name,
                 );
-                if updated != ref_.file_name {
-                    change_tracker.replace_text_range_with_text(source_file, ref_.range, &updated);
+                if updated != ref_.file_name
+                    && let Some((text_range, new_text)) =
+                        get_reference_path_edit(source_file, ref_, &updated)
+                {
+                    change_tracker.replace_text_range_with_text(source_file, text_range, &new_text);
                 }
             }
 
@@ -480,7 +483,10 @@ impl LanguageService {
                     change_tracker.replace_text_range_with_text(
                         source_file,
                         create_string_text_range(source_file, import_string_literal),
-                        &updated,
+                        &lsutil::escape_string(
+                            &updated,
+                            lsutil::quote_char_of_literal(import_string_literal),
+                        ),
                     );
                 }
             }
@@ -650,7 +656,37 @@ pub fn create_string_text_range(source_file: Node, node: Node) -> TextRange {
     )
 }
 
-// Go: ls/file_rename.go:361 getTsConfigObjectLiteralExpression
+// Go: ls/file_rename.go:370 getReferencePathEdit
+// Reference directive paths have no escape syntax. A path containing the
+// directive's quote is written with the other quote character instead, and a
+// path containing both quotes or a line terminator cannot be written at all.
+// PORT: Go's `false` is `None`.
+fn get_reference_path_edit(
+    source_file: Node,
+    ref_: &FileReference,
+    path: &str,
+) -> Option<(TextRange, String)> {
+    if contains_line_break(path) {
+        return None;
+    }
+    let text = source_file_text(source_file);
+    let text = text.as_bytes();
+    let (pos, end) = (ref_.range.pos(), ref_.range.end());
+    let quote = text[pos as usize - 1];
+    if !path.contains(quote as char) {
+        return Some((ref_.range, path.to_string()));
+    }
+    let other_quote = if quote == b'"' { '\'' } else { '"' };
+    if path.contains(other_quote) || text.get(end as usize) != Some(&quote) {
+        return None;
+    }
+    Some((
+        TextRange::new(pos - 1, end + 1),
+        format!("{other_quote}{path}{other_quote}"),
+    ))
+}
+
+// Go: ls/file_rename.go:389 getTsConfigObjectLiteralExpression
 // PORT: Go returns `*ast.ObjectLiteralExpression`; nil is `Node::NIL`.
 pub fn get_ts_config_object_literal_expression(ts_config_source_file: Node) -> Node {
     if ts_config_source_file.is_some()

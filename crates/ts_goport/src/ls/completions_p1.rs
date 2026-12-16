@@ -1115,6 +1115,7 @@ impl LanguageService {
                                         )
                                         .is_some()
                                     {
+                                        jsx_initializer.is_initializer = true;
                                         jsx_initializer.initializer = previous_token;
                                     }
                                 }

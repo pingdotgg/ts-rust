@@ -1902,7 +1902,7 @@ pub fn get_first_non_decorator_token_of_node(node: Node) -> SyntaxKind {
         SyntaxKind::ClassDeclaration => return SyntaxKind::ClassKeyword,
         SyntaxKind::InterfaceDeclaration => return SyntaxKind::InterfaceKeyword,
         SyntaxKind::FunctionDeclaration => return SyntaxKind::FunctionKeyword,
-        SyntaxKind::EnumDeclaration => return SyntaxKind::EnumDeclaration,
+        SyntaxKind::EnumDeclaration => return SyntaxKind::EnumKeyword,
         SyntaxKind::GetAccessor => return SyntaxKind::GetKeyword,
         SyntaxKind::SetAccessor => return SyntaxKind::SetKeyword,
         SyntaxKind::MethodDeclaration | SyntaxKind::PropertyDeclaration | SyntaxKind::Parameter => {

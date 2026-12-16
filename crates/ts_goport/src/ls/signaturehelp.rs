@@ -1647,23 +1647,20 @@ pub fn get_spread_element_count(node: Node, c: &mut Checker) -> i32 {
     if c.is_tuple_type_exported(spread_type) {
         // PORT: Go tests `tupleType == nil`. The target of a tuple type is
         // always a tuple type, so the test is dropped.
-        let tuple_type = spread_type.target().as_tuple_type();
-        let element_flags = tuple_type.element_flags();
-        let fixed_length = tuple_type.fixed_length();
-        if fixed_length == 0 {
-            return 0;
-        }
-
-        let first_optional_index = element_flags
-            .iter()
-            .position(|f| !f.intersects(ElementFlags::REQUIRED))
-            .map_or(-1, |i| i as i32);
-        if first_optional_index < 0 {
-            return fixed_length;
-        }
-        return first_optional_index;
+        return get_required_tuple_element_count(spread_type.target().as_tuple_type());
     }
     0
+}
+
+// Go: ls/signaturehelp.go:1093 getRequiredTupleElementCount
+pub fn get_required_tuple_element_count(tuple_type: TypeId) -> i32 {
+    let fixed_length = tuple_type.fixed_length();
+    tuple_type
+        .element_infos()
+        .iter()
+        .take(fixed_length as usize)
+        .position(|info| !info.flags().intersects(ElementFlags::REQUIRED))
+        .map_or(fixed_length, |i| i as i32)
 }
 
 // Go: ls/signaturehelp.go:1105 getArgumentIndex

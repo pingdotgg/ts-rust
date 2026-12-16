@@ -2,7 +2,14 @@
 
 use crate::ls::prelude::*;
 
-// Go: ls/host.go:11 Host
+// Go: ls/host.go:11 WorkspaceFolder
+#[derive(Clone, Debug, Default)]
+pub struct WorkspaceFolder {
+    pub path: String,
+    pub name: String,
+}
+
+// Go: ls/host.go:16 Host
 // PORT: Go `*lsconv.Converters` is shared (`Rc`). Go `*sourcemap.ECMALineInfo`
 // and `*autoimport.Registry` can be nil, so they are `Option<Rc<..>>`.
 // `[]string` params are `&[String]`; a Go `nil` slice is `&[]`. The
@@ -14,6 +21,10 @@ pub trait Host {
     fn read_file(&self, path: &str) -> (FileText, bool);
     fn converters(&self) -> Rc<lsconv::Converters>;
     fn get_preferences(&self, active_file: &str) -> lsutil::UserPreferences;
+    // PORT: a host without workspace folders (the search threads) keeps this.
+    fn get_workspace_folders(&self) -> &[WorkspaceFolder] {
+        &[]
+    }
     fn get_ecma_line_info(&self, file_name: &str) -> Option<Rc<sourcemap::lineinfo::ECMALineInfo>>;
     fn auto_import_registry(&self) -> Option<Rc<autoimport::Registry>>;
 

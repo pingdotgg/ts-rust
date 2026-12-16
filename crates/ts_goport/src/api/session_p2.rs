@@ -1156,7 +1156,6 @@ impl Session {
         );
         let synthetic_file = create_synthetic_source_file(
             &factory,
-            node_with_pos,
             &text,
             source_file_info(target_source_file).parse_options(),
         );

@@ -190,7 +190,7 @@ impl View {
             results.reserve(exports.len());
             for e in exports {
                 // ts#64159: view.go:114, only a file module is the importing file.
-                if e.module_id.as_path_key() == Some(&importing_file_path) {
+                if e.module_id.is_file(&importing_file_path) {
                     // Don't auto-import from the importing file itself
                     continue;
                 }
@@ -283,20 +283,6 @@ pub struct FixAndExport {
     pub export: Rc<Export>,
 }
 
-/// Go `unicode.IsUpper`: general category Lu.
-// PORT: the Rust `Uppercase` property is Lu plus `Other_Uppercase`; the
-// `Other_Uppercase` ranges are removed so the result is Go's category test
-// (the same helper as in `util.rs`, which keeps it private).
-fn unicode_is_upper(c: char) -> bool {
-    if !c.is_uppercase() {
-        return false;
-    }
-    !matches!(
-        c as u32,
-        0x2160..=0x216F | 0x24B6..=0x24CF | 0x1F130..=0x1F149 | 0x1F150..=0x1F169 | 0x1F170..=0x1F189
-    )
-}
-
 impl View {
     // Go: ls/autoimport/view.go:180 GetCompletions
     // PORT: `ch` is the request checker, Go `v.checker` (ts#64178); the
@@ -346,8 +332,7 @@ impl View {
             if !is_identifier_text(&name, LanguageVariant::STANDARD) {
                 continue;
             }
-            // PORT: Go `rune(name[0])` is the first byte as a rune.
-            if for_jsx && !(unicode_is_upper(char::from(name.as_bytes()[0])) || e.is_renameable()) {
+            if for_jsx && is_intrinsic_jsx_name(&name) && !e.is_renameable() {
                 continue;
             }
             let mut target = e.export_id.clone();

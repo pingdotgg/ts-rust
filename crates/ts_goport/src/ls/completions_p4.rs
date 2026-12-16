@@ -1019,7 +1019,7 @@ pub fn get_js_doc_parameter_completions(
     result
 }
 
-// Go: completions.go:6278 getJSDocParamAnnotation
+// Go: completions.go:6307 getJSDocParamAnnotation
 // PORT: Go `tabstopCounter *int` is never nil at a call site, so it is
 // `&mut i32`; the Go `debug.Assert(tabstopCounter != nil)` always holds.
 #[allow(clippy::too_many_arguments)]
@@ -1089,7 +1089,10 @@ pub fn get_js_doc_param_annotation(
                             Some(Rc::clone(&emit_context)),
                         );
                         emit_context.set_emit_flags(type_node, EmitFlags::SINGLE_LINE);
-                        t = p.emit(type_node, file);
+                        let type_text = p.emit(type_node, file);
+                        if is_safe_in_js_doc_tag(&type_text) {
+                            t = type_text;
+                        }
                     }
                 }
             }
@@ -1122,12 +1125,19 @@ pub fn get_js_doc_param_annotation(
     }
 }
 
-// Go: completions.go:6364 getJSDocParamNameWithInitializer
+// Go: completions.go:6397 isSafeInJSDocTag
+// isSafeInJSDocTag reports whether text can be written into a single-line
+// JSDoc tag without ending the comment or breaking the line.
+fn is_safe_in_js_doc_tag(text: &str) -> bool {
+    !text.contains("*/") && !contains_line_break(text)
+}
+
+// Go: completions.go:6401 getJSDocParamNameWithInitializer
 // PORT: Go `strings.TrimSpace` and Rust `str::trim` both trim Unicode
 // White_Space.
 pub fn get_js_doc_param_name_with_initializer(param_name: &str, initializer: Node) -> String {
     let initializer_text = get_text_of_node(initializer).trim().to_string();
-    if initializer_text.contains('\n') || initializer_text.len() > 80 {
+    if !is_safe_in_js_doc_tag(&initializer_text) || initializer_text.len() > 80 {
         return format!("[{param_name}]");
     }
     format!("[{param_name}={initializer_text}]")
@@ -1275,7 +1285,7 @@ pub fn js_doc_param_element_worker(
         } else {
             element.name().text()
         };
-        if property_name.is_empty() {
+        if property_name.is_empty() || !is_safe_in_js_doc_tag(property_name) {
             return Vec::new();
         }
         let param_name = format!("{path}.{property_name}");
@@ -1295,7 +1305,7 @@ pub fn js_doc_param_element_worker(
     } else if element.property_name().is_some() {
         // `{ b: {...} }` or `{ b: [...] }`
         let (property_name, _) = try_get_text_of_property_name(element.property_name());
-        if property_name.is_empty() {
+        if property_name.is_empty() || !is_safe_in_js_doc_tag(property_name) {
             return Vec::new();
         }
         return js_doc_param_pattern_worker(
@@ -1361,15 +1371,13 @@ pub fn get_js_doc_parameter_name_completions(tag: Node) -> Vec<CompletionItem> {
 }
 
 impl LanguageService {
-    // Go: completions.go:6590 getExhaustiveCaseSnippets
-    #[allow(clippy::too_many_arguments)]
+    // Go: completions.go:6627 getExhaustiveCaseSnippets
     pub fn get_exhaustive_case_snippets(
         &self,
         ctx: &Context,
         case_block: Node,
         file: Node,
         position: i32,
-        options: &CompilerOptions,
         program: &compiler::NewProgram,
         c: &mut Checker,
     ) -> Result<Option<lsproto::CompletionItem>, GoError> {
@@ -1380,7 +1388,6 @@ impl LanguageService {
         {
             // Collect constant values in existing clauses.
             let mut tracker = new_case_clause_tracker(c, &case_block.clauses().nodes());
-            let target = options.get_emit_script_target();
             let quote_preference = lsutil::get_quote_preference(file, &self.user_preferences());
             // Tolerate a nil import adder in untitled files.
             let mut import_adder: Option<Box<dyn autoimport::ImportAdder>> = None;
@@ -1445,8 +1452,7 @@ impl LanguageService {
                     if type_node.is_nil() {
                         return Ok(None);
                     }
-                    let expr =
-                        type_node_to_expression(type_node, target, quote_preference, &factory);
+                    let expr = type_node_to_expression(type_node, quote_preference, &factory);
                     if expr.is_nil() {
                         return Ok(None);
                     }
@@ -1523,6 +1529,7 @@ impl LanguageService {
                     ..Default::default()
                 },
                 None, /*emitContext*/
+                true, /*escapeText*/
             );
             // Go: core.MapIndex(newClauses, func(clause, i) string { ... })
             let mut clause_texts: Vec<String> = Vec::with_capacity(new_clauses.len());
@@ -1575,23 +1582,22 @@ impl LanguageService {
     }
 }
 
-// Go: completions.go:6728 typeNodeToExpression
+// Go: completions.go:6763 typeNodeToExpression
 pub fn type_node_to_expression(
     type_node: Node,
-    target: ScriptTarget,
     quote_preference: lsutil::QuotePreference,
     factory: &NodeFactory,
 ) -> Node {
     match type_node.kind() {
         SyntaxKind::TypeReference => {
             let type_name = type_node.type_name();
-            entity_name_to_expression(type_name, target, quote_preference, factory)
+            entity_name_to_expression(type_name, factory)
         }
         SyntaxKind::IndexedAccessType => {
             let object_expression =
-                type_node_to_expression(type_node.object_type(), target, quote_preference, factory);
+                type_node_to_expression(type_node.object_type(), quote_preference, factory);
             let index_expression =
-                type_node_to_expression(type_node.index_type(), target, quote_preference, factory);
+                type_node_to_expression(type_node.index_type(), quote_preference, factory);
             if object_expression.is_some() && index_expression.is_some() {
                 return factory.new_element_access_expression(
                     object_expression,
@@ -1620,8 +1626,7 @@ pub fn type_node_to_expression(
             }
         }
         SyntaxKind::ParenthesizedType => {
-            let expr =
-                type_node_to_expression(type_node.type_(), target, quote_preference, factory);
+            let expr = type_node_to_expression(type_node.type_(), quote_preference, factory);
             if expr.is_nil() {
                 return Node::NIL;
             }
@@ -1630,9 +1635,7 @@ pub fn type_node_to_expression(
             }
             factory.new_parenthesized_expression(expr)
         }
-        SyntaxKind::TypeQuery => {
-            entity_name_to_expression(type_node.expr_name(), target, quote_preference, factory)
-        }
+        SyntaxKind::TypeQuery => entity_name_to_expression(type_node.expr_name(), factory),
         SyntaxKind::ImportType => {
             crate::gostd::debug::fail(
                 "We should not get an import type after calling 'typeToAutoImportableTypeNode'.",
@@ -1642,18 +1645,13 @@ pub fn type_node_to_expression(
     }
 }
 
-// Go: completions.go:6790 entityNameToExpression
-pub fn entity_name_to_expression(
-    entity_name: Node,
-    target: ScriptTarget,
-    quote_preference: lsutil::QuotePreference,
-    factory: &NodeFactory,
-) -> Node {
+// Go: completions.go:6821 entityNameToExpression
+pub fn entity_name_to_expression(entity_name: Node, factory: &NodeFactory) -> Node {
     if is_identifier(entity_name) {
         return entity_name;
     }
     factory.new_property_access_expression(
-        entity_name_to_expression(entity_name.left(), target, quote_preference, factory),
+        entity_name_to_expression(entity_name.left(), factory),
         Node::NIL, /*questionDotToken*/
         entity_name.right(),
         NodeFlags::NONE,
@@ -1735,7 +1733,6 @@ impl SnippetPrinter {
             .assign_positions_to_node(node, self.factory());
         let synthetic_file = create_synthetic_source_file(
             self.factory(),
-            node_with_pos,
             &text,
             source_file_info(source_file).parse_options(),
         );
@@ -1766,11 +1763,14 @@ impl SnippetPrinter {
     }
 }
 
-// Go: completions.go:6858 createSnippetPrinter
+// Go: completions.go:6889 createSnippetPrinter
+// createSnippetPrinter creates a printer whose output is snippet-escaped when
+// escapeText is set. Tab stops from snippet elements are written either way.
 // PORT: a nil Go `emitContext` is `None`.
 pub fn create_snippet_printer(
     options: PrinterOptions,
     emit_context: Option<Rc<EmitContext>>,
+    escape_text: bool,
 ) -> SnippetPrinter {
     let emit_context = match emit_context {
         Some(emit_context) => emit_context,
@@ -1784,6 +1784,7 @@ pub fn create_snippet_printer(
     );
     let writer = Rc::new(RefCell::new(SnippetEmitTextWriter {
         change_tracker_writer: base_writer,
+        escape_text,
         escapes: Vec::new(),
     }));
     SnippetPrinter {
@@ -1800,16 +1801,21 @@ pub fn create_snippet_printer(
 // method that Go does not override.
 pub struct SnippetEmitTextWriter {
     pub change_tracker_writer: ChangeTrackerWriter,
+    pub escape_text: bool,
     pub escapes: Vec<TextChange>,
 }
 
 impl SnippetEmitTextWriter {
-    // Go: completions.go:6910 escapingWrite
+    // Go: completions.go:6943 escapingWrite
     // The formatter/scanner will have issues with snippet-escaped text,
     // so instead of writing the escaped text directly to the writer,
     // generate a set of changes that can be applied to the unescaped text
     // to escape it post-formatting.
     pub fn escaping_write(&mut self, s: &str, write: impl FnOnce(&mut ChangeTrackerWriter)) {
+        if !self.escape_text {
+            write(&mut self.change_tracker_writer);
+            return;
+        }
         let escaped = escape_snippet_text(s);
         if escaped != s {
             let start = self.get_text_pos();

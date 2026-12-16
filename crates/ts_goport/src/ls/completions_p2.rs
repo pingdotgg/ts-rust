@@ -153,7 +153,12 @@ impl LanguageService {
         }
 
         for literal in &literals {
-            let literal_entry = create_completion_item_for_literal(file, &preferences, literal);
+            let literal_entry = create_completion_item_for_literal(
+                file,
+                &preferences,
+                literal,
+                data.jsx_initializer.is_initializer,
+            );
             unique_names.insert(literal_entry.label.clone());
             sorted_entries.push(CompletionItem {
                 completion_item: literal_entry,
@@ -182,7 +187,6 @@ impl LanguageService {
                     case_block,
                     file,
                     position,
-                    compiler_options,
                     &self.program,
                     type_checker,
                 )?;
@@ -343,7 +347,7 @@ impl LanguageService {
 
             if let Some(import_statement_completion) = &data.import_statement_completion {
                 is_snippet = client_supports_item_snippet(ctx);
-                (insert_text, replacement_span) =
+                let import_completion = |is_snippet: bool| {
                     get_insert_text_and_replacement_span_for_import_completion(
                         &auto_import.fix,
                         autoimport::get_import_kind_for_import_statement(
@@ -356,10 +360,16 @@ impl LanguageService {
                         file,
                         &preferences,
                         is_snippet,
-                    );
+                    )
+                };
+                (insert_text, replacement_span) = import_completion(is_snippet);
                 // The edit range covers the whole import statement typed so far, and clients match that text against the
-                // filter text, so it has to be the statement being inserted (as in Strada), not just the bare name.
-                filter_text = insert_text.clone();
+                // filter text, so it has to be the statement being inserted (as in Strada) without any snippet syntax.
+                filter_text = if is_snippet {
+                    import_completion(false).0
+                } else {
+                    insert_text.clone()
+                };
                 sort_text = SORT_TEXT_LOCATION_PRIORITY.to_string();
             }
 
@@ -455,7 +465,7 @@ pub fn completion_name_for_literal(
     }
 }
 
-// Go: ls/completions.go:2143 getInsertTextAndReplacementSpanForImportCompletion
+// Go: ls/completions.go:2154 getInsertTextAndReplacementSpanForImportCompletion
 pub fn get_insert_text_and_replacement_span_for_import_completion(
     fix: &autoimport::Fix,
     import_kind: lsproto::ImportKind,
@@ -466,9 +476,10 @@ pub fn get_insert_text_and_replacement_span_for_import_completion(
     is_snippet: bool,
 ) -> (String, Option<lsproto::Range>) {
     let mut quoted_module_specifier = quote(file, preferences, &fix.module_specifier);
+    let mut name = fix.name.clone();
     if is_snippet {
-        quoted_module_specifier =
-            escape_snippet_text(&quoted_module_specifier.replace('\\', "\\\\"));
+        quoted_module_specifier = escape_snippet_text(&quoted_module_specifier);
+        name = escape_snippet_text(&name);
     }
     let tab_stop = if is_snippet { "$1" } else { "" };
     let suffix = if use_semicolons { ";" } else { "" };
@@ -477,7 +488,6 @@ pub fn get_insert_text_and_replacement_span_for_import_completion(
     } else {
         " ".to_string()
     };
-    let name = escape_snippet_text(&fix.name);
     let replacement_span = import_statement_completion.replacement_span;
 
     match import_kind {
@@ -516,23 +526,34 @@ pub fn get_insert_text_and_replacement_span_for_import_completion(
     }
 }
 
-// Go: ls/completions.go:2168 createCompletionItemForLiteral
+// Go: ls/completions.go:2180 createCompletionItemForLiteral
 pub fn create_completion_item_for_literal(
     file: Node,
     preferences: &lsutil::UserPreferences,
     literal: &LiteralValue,
+    is_jsx_initializer: bool,
 ) -> lsproto::CompletionItem {
-    lsproto::CompletionItem {
+    let mut item = lsproto::CompletionItem {
         label: completion_name_for_literal(file, preferences, literal),
         kind: Some(lsproto::CompletionItemKind::CONSTANT),
         sort_text: Some(SORT_TEXT_LOCATION_PRIORITY.to_string()),
         commit_characters: Some(Vec::new()),
         ..Default::default()
+    };
+    if is_jsx_initializer {
+        let insert_text = match literal {
+            LiteralValue::String(value) => jsx_attribute_initializer_text(file, preferences, value),
+            _ => format!("{{{}}}", item.label),
+        };
+        if insert_text != item.label {
+            item.insert_text = Some(insert_text);
+        }
     }
+    item
 }
 
 impl LanguageService {
-    // Go: ls/completions.go:2181 createCompletionItem
+    // Go: ls/completions.go:2204 createCompletionItem
     // PORT: Go returns a nil `*lsproto.CompletionItem` when there is no dot
     // to convert; that is `None`. Go reassigns the `sortText` and `name`
     // parameters, so they are copied into locals.
@@ -565,6 +586,13 @@ impl LanguageService {
         let mut source = get_source_from_origin(origin);
         let mut label_details: Option<lsproto::CompletionItemLabelDetails> = None;
         let preferences = self.user_preferences();
+        if data.completion_kind == CompletionKind::STRING {
+            let escaped =
+                lsutil::escape_string(&name, lsutil::quote_char_of_literal(context_token));
+            if escaped != name {
+                insert_text = escaped;
+            }
+        }
         let insert_question_dot = origin_is_nullable_member(origin);
         let use_braces = origin_is_symbol_member(origin) || needs_convert_property_access;
         if origin_is_this_type_node(origin) {
@@ -847,7 +875,7 @@ impl LanguageService {
             find_ancestor(data.location, is_named_imports_or_exports);
         if parent_named_import_or_export.is_some() {
             if !is_identifier_text(&name, LanguageVariant::STANDARD) {
-                insert_text = quote_property_name(file, &preferences, &name);
+                insert_text = quote(file, &preferences, &name);
 
                 if parent_named_import_or_export.kind() == SyntaxKind::NamedImports {
                     // Check if it is `import { ^here as name } from '...'``.
@@ -931,7 +959,7 @@ pub struct MemberCompletionEntry {
 }
 
 impl LanguageService {
-    // Go: ls/completions.go:2477 getEntryForObjectLiteralMethodCompletion
+    // Go: ls/completions.go:2506 getEntryForObjectLiteralMethodCompletion
     // PORT: Go returns `*symbolOriginInfoObjectLiteralMethod`; nil is `None`.
     pub fn get_entry_for_object_literal_method_completion(
         &self,
@@ -941,6 +969,7 @@ impl LanguageService {
         enclosing_declaration: Node,
         file: Node,
     ) -> Option<SymbolOriginInfoObjectLiteralMethod> {
+        let is_snippet = client_supports_item_snippet(ctx);
         let mut snippet_printer = create_snippet_printer(
             PrinterOptions {
                 remove_comments: true,
@@ -951,9 +980,8 @@ impl LanguageService {
                 ..Default::default()
             },
             None, /*emitContext*/
+            is_snippet,
         );
-
-        let is_snippet = client_supports_item_snippet(ctx);
         let method = self.create_object_literal_method(
             &snippet_printer,
             type_checker,
@@ -1348,6 +1376,7 @@ impl LanguageService {
                 ..Default::default()
             },
             Some(Rc::clone(&change_tracker.emit_context)),
+            is_snippet,
         );
 
         let mut decorated_node = Node::NIL;
@@ -2753,16 +2782,13 @@ impl LanguageService {
     }
 }
 
-// Go: ls/completions.go:3712 quotePropertyName
+// Go: ls/completions.go:3740 quotePropertyName
 pub fn quote_property_name(
     file: Node,
     preferences: &lsutil::UserPreferences,
     name: &str,
 ) -> String {
-    let (r, _) = utf8_decode_rune_in_string(name, 0);
-    // Go `unicode.IsDigit` (go1.27.1, Unicode 17.0.0). The decoded rune is
-    // a char: RuneError (U+FFFD) for an empty name or a bad byte.
-    if char::from_u32(r as u32).is_some_and(unicode::is_digit) {
+    if name.starts_with(|c: char| c.is_ascii_digit()) && is_numeric_literal_name(name) {
         return name.to_string();
     }
     quote(file, preferences, name)
@@ -2795,9 +2821,9 @@ pub fn are_intersected_types_avoiding_string_reduction(
     t1.is_string() && type_checker.is_empty_anonymous_object_type(t2)
 }
 
-// Go: ls/completions.go:3737 escapeSnippetText
+// Go: ls/completions.go:3766 escapeSnippetText
 pub fn escape_snippet_text(text: &str) -> String {
-    text.replace('$', "\\$")
+    text.replace('\\', r"\\").replace('$', r"\$")
 }
 
 // Go: ls/completions.go:3741 isNamedImportsOrExports

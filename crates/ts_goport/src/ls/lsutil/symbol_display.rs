@@ -8,7 +8,7 @@ use crate::ls::lsutil::prelude::*;
 use crate::flags_macros::{go_enum, go_flags};
 
 // Go: ls/lsutil/symbol_display.go:10 ScriptElementKind
-go_enum!(ScriptElementKind, i32 {
+go_enum!(ScriptElementKind, u8 {
     UNKNOWN = 0; // ScriptElementKindUnknown
     WARNING = 1; // ScriptElementKindWarning
     // predefined type (void) or keyword (class)

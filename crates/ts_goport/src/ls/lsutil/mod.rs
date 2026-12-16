@@ -37,5 +37,5 @@ pub mod prelude {
     // Names that the crate prelude also exports. The package item wins.
     pub use super::organizeimports::get_external_module_name;
     pub use super::symbol_display::is_deprecated_declaration;
-    pub use super::utilities::is_non_contextual_keyword;
+    pub use super::utilities::{escape_string, is_non_contextual_keyword};
 }

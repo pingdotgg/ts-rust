@@ -883,11 +883,11 @@ impl Converters {
             return text_len;
         }
 
-        let start = line_map.line_starts[line as usize];
+        let start = line_map.line_starts[line as usize].min(text_len);
 
         // Determine the end of this line (start of next line, or end of text).
         let line_end = if i64::from(line) + 1 < line_map.line_starts.len() as i64 {
-            line_map.line_starts[(line + 1) as usize]
+            line_map.line_starts[(line + 1) as usize].min(text_len)
         } else {
             text_len
         };
@@ -917,13 +917,6 @@ impl Converters {
         let end = line_end as usize;
         let text = script.text();
         while pos < end {
-            // Go `text[pos:]` panics past the end of the text.
-            if pos > text.len() {
-                crate::core::go_panic(format!(
-                    "runtime error: slice bounds out of range [{pos}:{}]",
-                    text.len()
-                ));
-            }
             let (r, size) = utf8_decode_rune_in_string(&text, pos);
             let u16_len = utf16_rune_len(r);
             if utf16_char + u16_len > char {
@@ -1420,6 +1413,65 @@ mod tests {
         assert_eq!(positions[0].position, 1);
         assert!(positions[1].script == supplemental.root);
         assert_eq!(positions[1].position, 2);
+    }
+
+    // Go: ls/lsconv/converters_test.go:278 TestConvertersFailedContentMapperPosition
+    // A failed mapper leaves an empty virtual file without a span map, while the line map still
+    // describes the non-ASCII original text. Its second line starts at byte 3, so converting
+    // hover positions and inlay-hint ranges previously tried to scan the empty file from
+    // offset 3 and panicked. Both requests must instead clamp to the virtual file's offset 0.
+    #[test]
+    fn test_converters_failed_content_mapper_position() {
+        let original = "é\nhover here\n";
+        let file = parse_source_file(
+            &SourceFileParseOptions {
+                file_name: "/component.box".to_string(),
+                path: tspath::Path::from("/component.box"),
+                ..Default::default()
+            },
+            "",
+            ScriptKind::TS,
+        );
+        file.set_content_mapper_info(ContentMapperSourceFileInfo {
+            original_text: original.to_string(),
+            content_mapper: "mapper".to_string(),
+            ..Default::default()
+        });
+        assert!(file.is_content_mapper_failure_stub());
+
+        let line_map = compute_lsp_line_starts(original);
+        let converters = new_converters(lsproto::PositionEncodingKind::UTF16, move |_| {
+            Some(Rc::clone(&line_map))
+        });
+        let positions = from_lsp_position_for_source_file(
+            &converters,
+            file.root,
+            lsproto::Position {
+                line: 1,
+                character: 2,
+            },
+            Feature::HOVER,
+        );
+        assert_eq!(positions.len(), 1);
+        assert_eq!(positions[0].position, 0);
+
+        let ranges = from_lsp_range_intersecting_for_source_file(
+            &converters,
+            file.root,
+            lsproto::Range {
+                start: lsproto::Position {
+                    line: 1,
+                    character: 0,
+                },
+                end: lsproto::Position {
+                    line: 1,
+                    character: 5,
+                },
+            },
+            Feature::INLAY_HINTS,
+        );
+        assert_eq!(ranges.len(), 1);
+        assert_eq!(ranges[0].span, TextRange::new(0, 0));
     }
 
     /// A script that is the port form of some Go bytes.

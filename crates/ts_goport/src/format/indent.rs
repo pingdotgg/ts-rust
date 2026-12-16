@@ -718,7 +718,7 @@ pub fn find_first_non_whitespace_character_and_column(
         if ch == '\t' as i32 {
             if options.editor_settings.tab_size > 0 {
                 column +=
-                    options.editor_settings.tab_size + (column % options.editor_settings.tab_size);
+                    options.editor_settings.tab_size - (column % options.editor_settings.tab_size);
             }
         } else {
             column += 1;
@@ -737,7 +737,12 @@ pub fn child_starts_on_the_same_line_with_else_in_if_statement(
     source_file: Node,
 ) -> bool {
     if parent.kind() == SyntaxKind::IfStatement && parent.else_statement() == child {
-        let else_keyword = astnav::find_preceding_token(source_file, child.pos());
+        let else_keyword = astnav::find_preceding_token_ex(
+            source_file,
+            child.pos(),
+            parent,
+            false, /*excludeJSDoc*/
+        );
         crate::go_assert!(else_keyword.is_some());
         let else_keyword_start_line = get_start_line_for_node(else_keyword, source_file);
         return else_keyword_start_line == child_start_line;

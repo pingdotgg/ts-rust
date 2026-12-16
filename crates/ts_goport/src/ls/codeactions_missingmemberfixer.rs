@@ -88,6 +88,7 @@ impl<'a> MissingMemberFixer<'a> {
             self.type_checker,
             symbol,
             declaration,
+            quote_preference,
         );
         let modifiers = self.create_modifiers(symbol, declaration);
 
@@ -933,27 +934,59 @@ fn create_dummy_parameters(
     factory.new_node_list(&parameters)
 }
 
-// Go: ls/codeactions_missingmemberfixer.go:489 createDeclarationName
+// Go: ls/codeactions_missingmemberfixer.go:491 createDeclarationName
 fn create_declaration_name(
     factory: &NodeFactory,
     type_checker: &mut Checker,
     symbol: SymbolId,
     declaration: Node,
+    quote_preference: lsutil::QuotePreference,
 ) -> Node {
     if symbol.is_some() && symbol.check_flags().intersects(CheckFlags::MAPPED) {
         let name_type = type_checker.get_name_type_of_symbol(symbol);
+        if name_type.is_some() && name_type.flags().intersects(TypeFlags::NUMBER_LITERAL) {
+            // Numeric keys keep numeric syntax; a negative key needs a computed name, as in [-1].
+            let name = type_checker.get_property_name_from_type_exported(name_type);
+            if let Some(digits) = name.strip_prefix('-') {
+                return factory.new_computed_property_name(factory.new_prefix_unary_expression(
+                    SyntaxKind::MinusToken,
+                    factory.new_numeric_literal(digits, TokenFlags::NONE),
+                ));
+            }
+            return factory.new_numeric_literal(name, TokenFlags::NONE);
+        }
         if name_type.is_some() && type_checker.is_type_usable_as_property_name_exported(name_type) {
-            return factory
-                .new_identifier(type_checker.get_property_name_from_type_exported(name_type));
+            return create_property_name_from_text(
+                factory,
+                &type_checker.get_property_name_from_type_exported(name_type),
+                quote_preference,
+            );
         }
     }
     if declaration.is_some() && declaration.name().is_some() {
         return factory.clone_node(declaration.name());
     }
     if symbol.is_some() {
-        return factory.new_identifier(symbol.name().as_str());
+        return create_property_name_from_text(factory, symbol.name().as_str(), quote_preference);
     }
     Node::NIL
+}
+
+// Go: ls/codeactions_missingmemberfixer.go:515 createPropertyNameFromText
+fn create_property_name_from_text(
+    factory: &NodeFactory,
+    name: &str,
+    quote_preference: lsutil::QuotePreference,
+) -> Node {
+    if !is_identifier_text(name, LanguageVariant::STANDARD) {
+        let token_flags = if quote_preference == lsutil::QuotePreference::SINGLE {
+            TokenFlags::SINGLE_QUOTE
+        } else {
+            TokenFlags::NONE
+        };
+        return factory.new_string_literal(name, token_flags);
+    }
+    factory.new_identifier(name)
 }
 
 // Go: ls/codeactions_missingmemberfixer.go:505 createPropertyName

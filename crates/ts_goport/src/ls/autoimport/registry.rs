@@ -1190,7 +1190,7 @@ impl RegistryBuilder {
                             entry.change(&mut |bucket: &Rc<RegistryBucket>| {
                                 bucket.mark_node_modules_dirty(&package_name)
                             });
-                            if !entry
+                            if entry
                                 .value()
                                 .unwrap_or_else(|| crate::core::go_nil_dereference())
                                 .state
@@ -1222,7 +1222,7 @@ impl RegistryBuilder {
                                 entry.change(&mut |bucket: &Rc<RegistryBucket>| {
                                     bucket.mark_node_modules_dirty(&package_name)
                                 });
-                                if !entry
+                                if entry
                                     .value()
                                     .unwrap_or_else(|| crate::core::go_nil_dereference())
                                     .state

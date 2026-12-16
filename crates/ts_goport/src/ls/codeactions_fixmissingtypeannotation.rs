@@ -1055,15 +1055,26 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
                         NodeFlags::NONE,
                     );
                 } else if property_name.is_some() {
-                    // Use property name text (handles identifiers, string literals, numeric literals)
                     let prop_text = property_name.text();
                     let factory = self.change_tracker.node_factory();
-                    access_expr = factory.new_property_access_expression(
-                        base_expr,
-                        Node::NIL,
-                        factory.new_identifier(prop_text),
-                        NodeFlags::NONE,
-                    );
+                    if is_identifier(property_name)
+                        || is_identifier_text(prop_text, LanguageVariant::STANDARD)
+                    {
+                        access_expr = factory.new_property_access_expression(
+                            base_expr,
+                            Node::NIL,
+                            factory.new_identifier(prop_text),
+                            NodeFlags::NONE,
+                        );
+                    } else {
+                        // String and numeric literal names that aren't identifiers need an element access.
+                        access_expr = factory.new_element_access_expression(
+                            base_expr,
+                            Node::NIL,
+                            factory.deep_clone_node(property_name),
+                            NodeFlags::NONE,
+                        );
+                    }
                 } else if is_identifier(name) {
                     let factory = self.change_tracker.node_factory();
                     access_expr = factory.new_property_access_expression(
@@ -1316,7 +1327,10 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
     // createTypeOfFromEntityNameExpression creates a `typeof X` type query node.
     fn create_type_of_from_entity_name_expression(&self, node: Node) -> Node {
         let factory = self.change_tracker.node_factory();
-        factory.new_type_query_node(factory.deep_clone_node(node), NodeList::NIL)
+        factory.new_type_query_node(
+            crate::printer::factory::create_entity_name_from_expression(factory, node),
+            NodeList::NIL,
+        )
     }
 
     // Go: ls/codeactions_fixmissingtypeannotation.go:944 typeFromArraySpreadElements

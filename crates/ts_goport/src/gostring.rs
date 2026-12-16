@@ -776,8 +776,7 @@ pub fn compare_go_strings(a: &str, b: &str) -> std::cmp::Ordering {
     }
 }
 
-/// The Go bytes of a unit, written to `buf` (see `compare_go_strings` and
-/// ls `get_possible_symbol_reference_positions`).
+/// The Go bytes of a unit, written to `buf` (see `compare_go_strings`).
 pub fn go_unit_bytes(unit: GoUnit, buf: &mut [u8; 4]) -> &[u8] {
     match unit {
         GoUnit::Surrogate(cp) => {
