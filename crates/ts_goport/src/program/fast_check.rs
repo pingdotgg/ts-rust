@@ -707,6 +707,7 @@ impl Pass {
         let order_shows = is_silent
             || has_cycle
                 && (checker.job.has_late_nodes
+                    || checker.job.has_inner_cycle
                     || !is_equal(&check_backwards(checker, file, check), &checked.diagnostics));
         if has_doubt {
             // The outputs are of the types of one order.

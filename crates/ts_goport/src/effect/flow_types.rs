@@ -37,6 +37,7 @@ impl Checker {
         initial_type: TypeId,
         flow_container: Node,
         flow_node: FlowNodeId,
+        assignment: Option<FlowNodeId>,
     ) -> TypeId {
         let is_alone = self.flow_loop_stack.is_empty()
             && self.inference_context_infos.is_empty()
@@ -67,6 +68,7 @@ impl Checker {
             initial_type,
             flow_container,
             flow_node,
+            assignment,
         );
         debug_assert!(
             kept.is_none_or(|kept| kept.flow_type == flow_type),
