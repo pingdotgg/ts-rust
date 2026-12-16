@@ -344,7 +344,7 @@ impl Pages {
                 && self.unused < 4 * self.purge_at
                 && self.purged.is_some_and(soon);
             if !wait {
-                self.purge(PURGE);
+                self.purge(PURGE, &|| false);
             }
         }
     }
@@ -439,7 +439,7 @@ impl Pages {
     // MiB and an eighth, it held 45 MiB more.
     #[cold]
     #[inline(never)]
-    fn purge(&mut self, least: usize) {
+    fn purge(&mut self, least: usize, busy: &dyn Fn() -> bool) -> bool {
         for list in list_of(least)..LISTS {
             let mut run = self.lists[list];
             while !run.is_null() {
@@ -448,7 +448,13 @@ impl Pages {
                 unsafe {
                     if (*run).dirty {
                         let ends = size_of::<Run>() + size_of::<usize>();
-                        sys::purge(run.add(1).cast(), ((*run).len << SHIFT) - ends);
+                        let first = run.add(1).expose_provenance();
+                        for part in parts(first, ((*run).len << SHIFT) - ends) {
+                            if busy() {
+                                return false;
+                            }
+                            sys::purge(part);
+                        }
                         (*run).dirty = false;
                         self.unused -= (*run).len;
                     }
@@ -459,6 +465,7 @@ impl Pages {
         self.purge_at = self.unused + KEEP.max(self.fresh / 16);
         self.purged = Some(Instant::now());
         self.refilled = 0;
+        true
     }
 
     /// Makes the block of `old` granules at `start` `new` granules long, if
@@ -904,14 +911,24 @@ pub fn start() -> bool {
 
 /// Gives all free memory back to the system, as far as it has whole pages.
 /// For a program that has nothing to do and can wait long: a page that is
-/// used again costs a page fault.
-pub fn trim() {
-    if PURGES {
-        #[cfg(target_pointer_width = "64")]
-        crate::heap::trim();
-        small::trim();
-        PAGES.with(|pages| pages.purge(1));
+/// used again costs a page fault. It stops less than 1 ms after `busy` is
+/// true, and returns false then. `busy` must not allocate.
+pub fn trim(busy: &dyn Fn() -> bool) -> bool {
+    #[cfg(target_pointer_width = "64")]
+    if !crate::heap::trim(busy) {
+        return false;
     }
+    !PURGES || small::trim(busy) && PAGES.with(|pages| pages.purge(1, busy))
+}
+
+/// Cuts a range into parts of 4 MiB, which the system takes back in much less
+/// than 1 ms each.
+pub(crate) fn parts(at: usize, len: usize) -> impl Iterator<Item = std::ops::Range<usize>> {
+    const PART: usize = 4 << 20;
+    let end = at + len;
+    (at & !(PART - 1)..end)
+        .step_by(PART)
+        .map(move |part| part.max(at)..end.min(part + PART))
 }
 
 #[cfg(target_os = "linux")]
@@ -1046,7 +1063,9 @@ mod small {
     pub fn flush() {}
 
     /// The free objects are in no order here.
-    pub fn trim() {}
+    pub fn trim(_: &dyn Fn() -> bool) -> bool {
+        true
+    }
 }
 
 #[cfg(not(any(
@@ -1304,54 +1323,68 @@ mod small {
                 list = unsafe { (*list).next };
             }
         }
-
-        /// Gives whole free pages of the spans before the granule `end` back
-        /// to the system. Their objects stay in the table.
-        fn trim(&mut self, index: usize, end: usize) {
-            if self.first == END {
-                return;
-            }
-            let size = bin(index).size as usize;
-            let granules = bin(index).granules as usize;
-            let mut start = 0;
-            while start < end {
-                if kind(start).load(Relaxed) as usize != index {
-                    start += 1;
-                    continue;
-                }
-                let mut free = 0;
-                for at in (0..=granules * GRANULE).step_by(size) {
-                    // SAFETY: as in `take`.
-                    let is_free = at < granules * GRANULE
-                        && unsafe {
-                            let bits = (*entry(start + at / GRANULE)).bits[at % GRANULE / 1024];
-                            bits >> (at / 16 % 64) & 1 != 0
-                        };
-                    if !is_free {
-                        // The objects from `free` to `at` are free.
-                        if at - free >= TRIM {
-                            // SAFETY: the lock of the bin is held, so no
-                            // thread gets one of them.
-                            unsafe { sys::purge(address(start).add(free), at - free) };
-                        }
-                        free = at + size;
-                    }
-                }
-                start += granules;
-            }
-        }
     }
 
     /// `trim` leaves shorter parts of a span: a system call for each would
     /// take longer than it is worth.
     const TRIM: usize = 16 << 10;
 
-    /// Gives whole free pages in all spans back to the system.
-    pub fn trim() {
+    /// Gives whole free pages in all spans back to the system. Their objects
+    /// stay in the table.
+    pub fn trim(busy: &dyn Fn() -> bool) -> bool {
         flush();
         let end = PAGES.with(|pages| pages.fresh);
-        for (index, central) in CENTRAL.iter().enumerate().skip(1) {
-            central.0.with(|stock| stock.trim(index, end));
+        // The end of the last span, and the granule to look at.
+        let (mut last, mut at) = (0, 0);
+        while at < end {
+            let index = kind(at).load(Relaxed) as usize;
+            if !(1..=BINS).contains(&index) {
+                at += 1;
+                continue;
+            }
+            if busy() {
+                return false;
+            }
+            central(index).with(|_| {
+                // Another thread can have made the span after the look at its
+                // first granules.
+                while at > last && kind(at - 1).load(Relaxed) as usize == index {
+                    at -= 1;
+                }
+                trim_span(index, at);
+            });
+            at += bin(index).granules as usize;
+            last = at;
+        }
+        true
+    }
+
+    /// `trim` for the span that starts at the granule `start`. The caller has
+    /// the lock of its bin.
+    fn trim_span(index: usize, start: usize) {
+        let size = bin(index).size as usize;
+        let len = bin(index).granules as usize * GRANULE;
+        let mut free = 0;
+        for at in (0..=len).step_by(size) {
+            // SAFETY: as in `take`.
+            let is_free = at < len
+                && unsafe {
+                    let bits = (*entry(start + at / GRANULE)).bits[at % GRANULE / 1024];
+                    bits >> (at / 16 % 64) & 1 != 0
+                };
+            if is_free {
+                continue;
+            }
+            // The objects from `free` to `at` are free.
+            if at - free >= TRIM {
+                let first = address(start).expose_provenance();
+                // SAFETY: no thread gets one of them without the lock.
+                unsafe { sys::purge(first + free..first + at) };
+            }
+            free = at + size;
+            if free + TRIM > len {
+                break;
+            }
         }
     }
 
@@ -1505,9 +1538,9 @@ mod sys {
     /// # Safety
     ///
     /// The range is mapped, and nothing needs what is in it.
-    pub unsafe fn purge(p: *mut u8, len: usize) {
+    pub unsafe fn purge(range: std::ops::Range<usize>) {
         // SAFETY: as this function.
-        unsafe { crate::sys::purge(p.expose_provenance(), len) };
+        unsafe { crate::sys::purge(range.start, range.len()) };
     }
 
     /// Makes the system call `small::flush` at the end of this thread. The
@@ -1595,7 +1628,7 @@ mod sys {
         (old != usize::MAX).then_some(old * ALIGN)
     }
 
-    pub unsafe fn purge(_: *mut u8, _: usize) {}
+    pub unsafe fn purge(_: std::ops::Range<usize>) {}
 }
 
 /// Miri: one block of the system allocator.
@@ -1625,9 +1658,10 @@ mod sys {
         (first + n <= GRANULES).then_some(first)
     }
 
-    pub unsafe fn purge(p: *mut u8, len: usize) {
+    pub unsafe fn purge(range: std::ops::Range<usize>) {
+        let p = std::ptr::with_exposed_provenance_mut::<u8>(range.start);
         // SAFETY: the caller does not need what is in the range.
-        unsafe { p.write_bytes(0xAA, len) };
+        unsafe { p.write_bytes(0xAA, range.len()) };
     }
 
     pub fn at_thread_end() {
@@ -1767,9 +1801,8 @@ mod tests {
             let mut random = Random(seed as u64 * 0x9E37_79B9);
             let mut own = Vec::new();
             for step in 1..=STEPS {
-                // Miri needs minutes for one `trim`.
-                if !cfg!(miri) && step % (STEPS / 3) == 0 {
-                    trim();
+                if step % (STEPS / 3) == 0 {
+                    trim(&|| false);
                 }
                 match random.below(8) {
                     0..=3 => {

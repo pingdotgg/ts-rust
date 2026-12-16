@@ -1103,24 +1103,33 @@ fn misplaced_module_error(node: Node, module_name: Node) -> Option<(Node, &'stat
 
 /// True when the check of its file stops at an error before it looks for the
 /// target of `alias`, or for the module of an `export *`. So only who uses it
-/// finds the errors of that.
+/// finds the errors of that, and that a name is used.
 pub(crate) fn is_misplaced_alias(alias: Node) -> bool {
     let mut statement = alias;
-    while !is_module_block(statement.parent()) {
+    while matches!(
+        statement.kind(),
+        SyntaxKind::ImportSpecifier
+            | SyntaxKind::NamedImports
+            | SyntaxKind::NamespaceImport
+            | SyntaxKind::ImportClause
+            | SyntaxKind::ExportSpecifier
+            | SyntaxKind::NamedExports
+            | SyntaxKind::NamespaceExport
+    ) {
         statement = statement.parent();
-        if statement.is_nil() {
-            return false;
-        }
     }
     let module_name = match statement.kind() {
         SyntaxKind::ImportDeclaration
         | SyntaxKind::ImportEqualsDeclaration
         | SyntaxKind::ExportDeclaration => get_external_module_name(statement),
-        _ => Node::NIL,
+        SyntaxKind::ExportAssignment => Node::NIL,
+        _ => return false,
     };
-    module_name.is_some()
-        && is_string_literal(module_name)
-        && misplaced_module_error(statement, module_name).is_some()
+    !is_place_of_module_element(statement)
+        || is_module_block(statement.parent())
+            && module_name.is_some()
+            && is_string_literal(module_name)
+            && misplaced_module_error(statement, module_name).is_some()
 }
 
 // Go: checker/checker.go:5548 hasTypeJsonImportAttribute

@@ -412,7 +412,7 @@ goport_cell::shape_custom!(Json, BuildInfoReferenceMapEntry);
 // file id, a snapshot has the path. One struct has both, so a list goes from
 // one to the other by a change of only that field
 // (`ToBuildInfo::to_build_info_diagnostics_from_file_name_diagnostics`,
-// `ToSnapshot::to_build_info_diagnostics_with_file_name`).
+// `ToSnapshot::to_diagnostics_or_build_info_diagnostics_with_file_name`).
 // PORT: the Go slices are `Option`s, because the build info leaves out a nil
 // slice but writes an empty one (`omitzero`). A read empty list stays empty
 // in the snapshot (`core.Map`, buildinfotosnapshot.go:85 to :87), so it is
@@ -664,15 +664,15 @@ impl BuildInfoEmitSignature {
         emit_signatures: &FxHashMap<Path, EmitSignature>,
     ) -> EmitSignature {
         let signature = if self.differs_only_in_dts_map {
-            &emit_signatures
+            emit_signatures
                 .get(path)
                 .expect("emit signature for differsOnlyInDtsMap")
-                .signature
+                .same_options_signature()
         } else {
             &self.signature
         };
         EmitSignature {
-            signature: signature.clone(),
+            signature: signature.to_owned(),
             with_different_options: self.differs_only_in_dts_map || self.differs_in_options,
         }
     }

@@ -447,7 +447,7 @@ impl Program {
     /// PORT: not in Go (perf). When the options allow an early emit
     /// (`early_emit_options_allow`): `start_check`, then `start_emit`.
     /// `tsc -p` calls it when the program is made
-    /// (`perform_incremental_compilation`). When the options do not allow
+    /// (`perform_compilation`). When the options do not allow
     /// it, it does nothing, and the calls run in Go's order.
     ///
     /// Go waits for the whole check, then emits. Here each checker thread

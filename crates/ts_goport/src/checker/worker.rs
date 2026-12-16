@@ -174,7 +174,7 @@ impl Checker {
         }
         self.publish_start();
         self.start_errors = Arc::new(self.job.diagnostics.all().to_vec());
-        let nodes = ForeignNodes::new(self.program, &self.job);
+        let nodes = ForeignNodes::new(&self.job);
         self.foreign_nodes = StoreOnly::new(true, || Arc::new(nodes));
         self.end_file();
         self.job = FileJob::with_errors(self.start_errors.iter().cloned());

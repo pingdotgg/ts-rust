@@ -1219,10 +1219,7 @@ impl Session {
                 // Go: go func() { runtime.GC() }()
                 // PORT: gives the free memory back to the system, after the
                 // dispatch loop dropped what the old snapshot held.
-                gostd::local::go_idle(
-                    gostd::local::IdleStart::AfterQuiet,
-                    Box::new(crate::alloc::trim),
-                );
+                gostd::local::trim_later();
             }),
         );
         *self.idle_cache_clean_timer.borrow_mut() = Some(timer);
