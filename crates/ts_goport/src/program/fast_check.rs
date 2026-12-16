@@ -108,8 +108,17 @@ fn test_order(mut queue: Vec<usize>, files: &[Node], weights: &[u64]) -> Option<
     Some(queue)
 }
 
+/// True when the output of both is the same. A second check of a file can have
+/// an error twice: the one of the first check, and its own, which got its
+/// related information later. The output has it once.
 pub(super) fn is_equal(a: &[Diagnostic], b: &[Diagnostic]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| equal_diagnostics(a, b))
+    let (mut a, mut b) = (a.chunk_by(equal_diagnostics), b.chunk_by(equal_diagnostics));
+    loop {
+        match (a.next(), b.next()) {
+            (Some(a), Some(b)) if equal_diagnostics(&a[0], &b[0]) => {}
+            (a, b) => return a.is_none() && b.is_none(),
+        }
+    }
 }
 
 /// True when each error of one list is in the other one.
@@ -229,6 +238,8 @@ pub(super) struct Pass {
     declarations: bool,
     /// How many files `check_alone` can check.
     most_signs: usize,
+    /// How many values the jobs can keep for themselves (`State::private`).
+    most_private: usize,
     /// The pass ends without a result.
     stopped: OfThreads<AtomicBool>,
     /// The emit of each file follows its check, in its job.
@@ -289,6 +300,11 @@ struct State {
     open_orders: Vec<(usize, Vec<usize>)>,
     /// The errors that jobs found in other files.
     later_errors: Vec<LaterError>,
+    /// How many values only one job knows, for all files that are done. When all
+    /// files use a constant that needs itself (TS7022), each job computes all
+    /// that depends on it again: 1,000 values for each file and more. Sentry
+    /// has 10, most projects 0 to 2, and one with many open orders 50.
+    private: usize,
     /// How many files have asked `check_alone`, and the imports that decide in
     /// them.
     signs: usize,
@@ -346,6 +362,7 @@ impl Pass {
             declarations: (options().no_emit.is_true() || options().no_emit_on_error.is_true())
                 && options().get_emit_declarations(),
             most_signs: 16 + all.len() / 32,
+            most_private: 30_000 + 100 * all.len(),
             stopped: OfThreads::new(AtomicBool::new(false)),
             emit: None,
             state: Mutex::new(State {
@@ -506,6 +523,7 @@ impl Pass {
         let open_imports = checker.job_order.open_imports.take();
         let is_open = checker.has_open_order.take() || !self.know_order(i, open_imports);
         let mut has_doubt = is_open && !has_sign;
+        let private = checker.private_values();
         if self.is_stopped() {
             // The check of the file can have ended early.
             return;
@@ -592,6 +610,11 @@ impl Pass {
         state.results[i] = Some(checked);
         state.queue.done(i);
         state.open -= 1;
+        state.private += private;
+        if state.private > self.most_private && !self.is_stopped() {
+            // The way of Go is faster then.
+            cause = cause.or(Some("too many values that only one job knows"));
+        }
         if let Some(cause) = cause {
             Stats::add_redo(|| format!("{}: {cause}", self.name(i)));
             self.stop(&mut state);

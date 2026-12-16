@@ -304,9 +304,22 @@ impl<P: Copy + PartialEq> Frames<P> {
         self.notes.borrow_mut().push((self.time, note));
     }
 
-    /// The notes of all running computations go away.
-    pub fn drop_notes(&self) {
-        self.notes.borrow_mut().clear();
+    /// A new part of the notes begins. The ones since the last `mark` stay, with
+    /// a `mark` behind them, when `keeps` says so. Else they go away.
+    pub fn mark_notes(&self, mark: u32, keeps: impl FnOnce(&[(Time, u32)]) -> bool) {
+        let mut notes = self.notes.borrow_mut();
+        let last = notes.iter().rposition(|&(_, note)| note == mark);
+        let first = last.map_or(0, |at| at + 1);
+        let Some(&(time, _)) = notes[first..].last() else {
+            return;
+        };
+        if keeps(&notes[first..]) {
+            // For the computation that has the last note. A later one has begun
+            // after the new part, or the caller does not know when it began.
+            notes.push((time, mark));
+        } else {
+            notes.truncate(first);
+        }
     }
 
     /// True when the running computation has notes.

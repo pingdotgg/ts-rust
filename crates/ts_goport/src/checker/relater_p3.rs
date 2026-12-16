@@ -1426,6 +1426,9 @@ pub struct Relater {
     pub expanding_flags: ExpandingFlags,
     pub overflow: bool,
     pub relation_count: i32,
+    /// Not in Go, for a store: the deepest level at which a part of the
+    /// running comparison has failed (`Checker::failed_at`).
+    pub deepest_failure: usize,
     /// Not in Go: the texts of `Checker::relation_text` in this run.
     pub texts: FxHashMap<(u32, u32), (u64, Rc<[String; 2]>)>,
     /// Not in Go, for `Checker::settle_doubt`: the flags of the checker before
@@ -1585,6 +1588,7 @@ impl Checker {
             expanding_flags,
             overflow,
             relation_count,
+            deepest_failure,
             texts,
             // The next user sets them first.
             flags_before: _,
@@ -1608,6 +1612,7 @@ impl Checker {
         *expanding_flags = ExpandingFlags::NONE;
         *overflow = false;
         *relation_count = 0;
+        *deepest_failure = 0;
         if !texts.is_empty() {
             *texts = FxHashMap::default();
         }

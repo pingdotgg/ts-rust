@@ -360,11 +360,30 @@ pub struct Relation {
     pub(super) again: Option<(RelationKey, RelationComparisonResult)>,
 }
 
-/// In a store a failure has the job that made it, above the bits of the result.
-const MAKER_SHIFT: u32 = 6;
+/// In a store the bits from here on of a `FAILED` result are how deep the
+/// failure is.
+const FAILURE_DEPTH: u32 = 6;
+
+/// In a store a failure has the job that made it above its depth.
+const MAKER_SHIFT: u32 = FAILURE_DEPTH + 7;
 
 fn without_maker(result: RelationComparisonResult) -> RelationComparisonResult {
     RelationComparisonResult(result.0 & ((1 << MAKER_SHIFT) - 1))
+}
+
+impl RelationComparisonResult {
+    /// The comparison fails `depth` levels below the two types (1 to 100).
+    #[must_use]
+    pub fn with_failure_depth(self, depth: usize) -> Self {
+        debug_assert!(depth < 1 << (MAKER_SHIFT - FAILURE_DEPTH));
+        Self(self.0 | (depth as u32) << FAILURE_DEPTH)
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn failure_depth(self) -> usize {
+        (self.0 >> FAILURE_DEPTH) as usize
+    }
 }
 
 /// The plain results that all checkers of a store have together.
@@ -478,7 +497,7 @@ impl Relation {
     /// The check of the file with the number `file` begins.
     pub fn start_job(&mut self, file: usize) {
         if self.store.is_some() {
-            self.maker = file as u32 + 1;
+            self.maker = (file as u32 + 1) & (u32::MAX >> MAKER_SHIFT);
         }
     }
 

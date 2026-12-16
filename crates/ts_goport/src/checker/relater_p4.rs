@@ -676,6 +676,9 @@ impl Checker {
                         self.reach_limit();
                     }
                     rb.relation_count -= 1;
+                    if entry.intersects(RelationComparisonResult::FAILED) {
+                        self.failed_at(&mut rb, entry.failure_depth());
+                    }
                 }
                 self.reliability_flags |= entry
                     & (RelationComparisonResult::REPORTS_UNMEASURABLE
@@ -741,7 +744,7 @@ impl Checker {
         // PORT: one borrow for the stack pushes. The borrow is held across
         // isDeeplyNestedType, which cannot reach `r` (it is not in the
         // relater pool while in use).
-        let (maybe_start, save_expanding_flags, expanding_flags, questions) = {
+        let (maybe_start, save_expanding_flags, expanding_flags, questions, save_failure) = {
             let mut guard = r.borrow_mut();
             // Reborrow so the stack and its ids can be borrowed apart.
             let rb = &mut *guard;
@@ -756,6 +759,7 @@ impl Checker {
             let maybe_start = rb.maybe_keys.len() as i32;
             rb.push_maybe_key(id, self.now());
             let save_expanding_flags = rb.expanding_flags;
+            let save_failure = std::mem::take(&mut rb.deepest_failure);
             if recursion_flags.intersects(RecursionFlags::SOURCE) {
                 rb.source_stack.push(source);
                 if !rb.expanding_flags.intersects(ExpandingFlags::SOURCE) {
@@ -794,8 +798,13 @@ impl Checker {
                     rb.expanding_flags |= nested.answer(&rb.doubt);
                 }
             }
-            let flags = (save_expanding_flags, rb.expanding_flags);
-            (maybe_start, flags.0, flags.1, rb.questions)
+            (
+                maybe_start,
+                save_expanding_flags,
+                rb.expanding_flags,
+                rb.questions,
+                save_failure,
+            )
         };
         let save_reliability_flags = self.reliability_flags;
         self.reliability_flags = RelationComparisonResult::NONE;
@@ -837,7 +846,7 @@ impl Checker {
         };
         let propagating_variance_flags = self.reliability_flags;
         self.reliability_flags |= save_reliability_flags;
-        let at_depth_zero = {
+        let (at_depth_zero, deepest_failure) = {
             let mut guard = r.borrow_mut();
             let rb = &mut *guard;
             if recursion_flags.intersects(RecursionFlags::SOURCE) {
@@ -863,7 +872,10 @@ impl Checker {
             {
                 self.open_question(rb, expanding_flags);
             }
-            rb.source_stack.is_empty() && rb.target_stack.is_empty()
+            (
+                rb.source_stack.is_empty() && rb.target_stack.is_empty(),
+                std::mem::replace(&mut rb.deepest_failure, save_failure),
+            )
         };
         if result != Ternary::FALSE {
             if result == Ternary::TRUE || at_depth_zero {
@@ -882,8 +894,17 @@ impl Checker {
         } else {
             // A false result goes straight into global cache (when something is false under
             // assumptions it will also be false without assumptions)
-            let failed = RelationComparisonResult::FAILED | propagating_variance_flags;
+            let mut failed = RelationComparisonResult::FAILED | propagating_variance_flags;
             let mut rb = r.borrow_mut();
+            if self.has_frames() {
+                let level = rb.source_stack.len().max(rb.target_stack.len());
+                let depth = deepest_failure.saturating_sub(level).clamp(1, 100);
+                self.failed_at(&mut rb, depth);
+                // The two runs of a doubt compare their results.
+                if rb.doubt_since(questions).is_none() {
+                    failed = failed.with_failure_depth(depth);
+                }
+            }
             if !(report_errors && self.has_frames()) {
                 let doubt = rb.doubt_since(questions);
                 self.keep_relation(doubt, kind, id, failed);
@@ -899,6 +920,21 @@ impl Checker {
         }
         self.end(frame);
         result
+    }
+
+    /// In a store: the types on top of the stacks of `rb` are not related, and
+    /// the reason is `depth` levels below them.
+    ///
+    /// Go stops at level 100 and says "maybe". When it has compared the types
+    /// before, it knows the failure and does not get there. So a limit decides
+    /// also when only the levels of a known failure would go over it.
+    #[inline]
+    fn failed_at(&self, rb: &mut Relater, depth: usize) {
+        let level = rb.source_stack.len().max(rb.target_stack.len()) + depth.max(1);
+        rb.deepest_failure = rb.deepest_failure.max(level);
+        if level > 100 {
+            self.reach_silent_limit();
+        }
     }
 
     // Go: checker/relater.go:3202 resetMaybeStack
