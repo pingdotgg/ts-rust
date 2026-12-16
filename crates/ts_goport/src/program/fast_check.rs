@@ -625,10 +625,17 @@ impl Pass {
                 }
             }
         }
+        let is_silent = has_cycle && cycles.is_empty();
         let has_cycle = has_cycle || cycles.iter().any(|&(_, place, ..)| place == i);
         let has_sign = self.workers && (limit || first);
         let redo = |why| Stats::add_redo(|| format!("{}: {why}", source_file_file_name(file)));
-        if has_cycle
+        if is_silent && self.workers {
+            // Go keeps what a value inside of the cycle had when the cycle
+            // closed, and no error tells it. This job or another one can have
+            // made that value again, without the cycle.
+            depends_on_order = true;
+            redo("a cycle without an error");
+        } else if has_cycle
             && self.workers
             && !is_equal(&check_backwards(checker, file, check), &checked.diagnostics)
         {
