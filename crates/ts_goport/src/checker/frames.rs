@@ -1974,7 +1974,11 @@ impl Checker {
         let (start, low) = (self.frames.values.start(), self.low());
         self.close_inference_contexts(start);
         let values = &self.frames.values;
-        let mixed = values.first_mixed(|place| place.settled(self));
+        let mixed = values.first_mixed(|place| match place {
+            // `link_property`: the own one and the public one say the same.
+            Place::NodeSymbol(NodeSymbol(node)) if !is_identifier(node) => 0,
+            _ => place.settled(self),
+        });
         let lost = match self.frames.values.end_statement(statement, mixed) {
             Ended::Final => false,
             Ended::Group(group) => {
@@ -2532,16 +2536,27 @@ impl Checker {
         self.set(NodeSymbol(node), symbol)
     }
 
-    /// As `link_symbol`, for the property that an access names. In a loop that
-    /// is not complete it can be one of fewer types than at the end. In Go the
-    /// last one stays. Here only the running computation sees it, and the
-    /// check of the node after the loop links the right one.
+    /// As `link_symbol`, for the property that an access names. Each check of
+    /// the node can find another one: a type that is made again for each
+    /// inference has its own, and in a loop that is not complete it is one of
+    /// fewer types than at the end. In Go the last one stays. Here only the
+    /// running computation sees it, when another one is public.
     #[inline]
     pub(crate) fn link_property(&mut self, node: Node, property: SymbolId) {
-        if self.shares() && self.frames.values.is_from_loop() {
-            self.set_unfinished(NodeSymbol(node), property);
-        } else {
-            let _ = self.link_symbol(node, property);
+        let slot = NodeSymbol(node);
+        if self.shares() {
+            let known = self.settled(slot);
+            let is_other = known.is_some() && known != property;
+            if is_other || self.frames.values.is_from_loop() {
+                return self.set_unfinished(slot, property);
+            }
         }
+        let _ = self.set(slot, property);
+    }
+
+    /// The property that the last check of the node has found.
+    #[inline]
+    pub(crate) fn linked_property(&self, node: Node) -> SymbolId {
+        self.get_own(NodeSymbol(node))
     }
 }
