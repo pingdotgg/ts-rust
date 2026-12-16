@@ -6,6 +6,7 @@
 use crate::contentmapper::{Mapper, Project};
 use crate::frontend::prelude::*;
 use crate::gostd::GoError;
+use crate::gostd::context::{Context, background};
 use std::cell::OnceCell;
 use std::sync::Arc;
 
@@ -480,19 +481,37 @@ pub(crate) fn find_source_file_from_reference<T>(
         .find_map(|ext| get_source_file(&format!("{file_name}{ext}")))
 }
 
-// Go: program.go:314 NewProgram
+/// Go `NewProgram` with a context that nothing cancels.
 pub fn new_program(opts: ProgramOptions) -> NewProgram {
+    let program = new_program_with_context(&background(), opts);
+    program.expect("nothing cancels the load")
+}
+
+// Go: program.go:322 NewProgram (ts#64085)
+/// Stops loading new source files when `ctx` is cancelled. An in-progress file
+/// read, parse, or module resolution must finish first.
+// PORT: only the loads of `tsc`, `tsc -w` and `tsc -b` have a context that can
+// be cancelled. Go gives the others `context.WithoutCancel` or
+// `context.Background()`, so they call `new_program`.
+pub fn new_program_with_context(
+    ctx: &Context,
+    opts: ProgramOptions,
+) -> Result<NewProgram, GoError> {
     let (config, hosts, factories) = opts.split();
-    new_program_of_parts(config, hosts, factories)
+    new_program_of_parts(ctx, config, hosts, factories)
 }
 
 /// Go `NewProgram(ProgramOptions{ProgramConfig: .., ProgramHosts: ..,
 /// ProgramFactories: ..})` (ts#64519).
 fn new_program_of_parts(
+    ctx: &Context,
     config: ProgramConfig,
     hosts: ProgramHosts,
     factories: ProgramFactories,
-) -> NewProgram {
+) -> Result<NewProgram, GoError> {
+    if let Some(err) = ctx.err() {
+        return Err(err);
+    }
     let config_file_path = &config.config.compiler_options().config_file_path;
     let _trace = crate::tracing::push(
         crate::tracing::Phase::Program,
@@ -504,8 +523,13 @@ fn new_program_of_parts(
     // `p.SingleThreaded()`. `ProcessedFiles` has no zero value, so the files
     // are processed first. `SingleThreaded` reads only `opts`.
     let single_threaded = single_threaded(&config);
-    let (processed_files, module_resolution_error) =
-        process_all_program_files(config.clone(), hosts.clone(), factories, single_threaded);
+    let (processed_files, module_resolution_error) = process_all_program_files(
+        ctx,
+        config.clone(),
+        hosts.clone(),
+        factories,
+        single_threaded,
+    )?;
     let mut p = NewProgram {
         opts: config,
         hosts,
@@ -523,7 +547,10 @@ fn new_program_of_parts(
     };
     p.init_checker_pool();
     p.verify_compiler_options();
-    p
+    match ctx.err() {
+        Some(err) => Err(err),
+        None => Ok(p),
+    }
 }
 
 impl NewProgram {
@@ -536,6 +563,8 @@ impl NewProgram {
     // PORT: a nil `createModuleResolver` is `None` (ts#64299). Since ts#64519
     // a new program gets the factory that the caller passes, not the old
     // program's: the program does not keep its factories.
+    // PORT: only the language server updates a program, with a context that
+    // nothing cancels (Go project.go `context.WithoutCancel`), so this has none.
     pub fn update_program(
         &self,
         changed_file_path: &Path,
@@ -550,17 +579,11 @@ impl NewProgram {
             (Some(result), new_file, true) => (result, new_file, true),
             (_, new_file, _) => {
                 let (config, hosts) = (self.opts.clone(), ProgramHosts { host: new_host });
-                (
-                    new_program_of_parts(
-                        config,
-                        hosts,
-                        ProgramFactories {
-                            create_module_resolver,
-                        },
-                    ),
-                    new_file,
-                    false,
-                )
+                let factories = ProgramFactories {
+                    create_module_resolver,
+                };
+                let program = new_program_of_parts(&background(), config, hosts, factories);
+                (program.expect("nothing cancels the load"), new_file, false)
             }
         }
     }

@@ -22,7 +22,7 @@ pub struct ProjectReferenceParseTask {
 }
 
 impl ProjectReferenceParseTask {
-    // Go: projectreferenceparser.go:19 (*projectReferenceParseTask).parse
+    // Go: projectreferenceparser.go:20 (*projectReferenceParseTask).parse
     pub fn parse(&mut self, project_reference_parser: &ProjectReferenceParser<'_>) {
         let loader = &*project_reference_parser.loader;
         let _trace = crate::tracing::push(
@@ -37,6 +37,9 @@ impl ProjectReferenceParseTask {
         let Some(resolved) = &self.resolved else {
             return;
         };
+        if loader.is_cancelled() {
+            return;
+        }
         resolved.parse_input_output_names();
         let sub_references = resolved.resolved_project_reference_paths();
         if !sub_references.is_empty() {
@@ -88,7 +91,7 @@ impl<'a> ProjectReferenceParser<'a> {
         }
     }
 
-    // Go: projectreferenceparser.go:48 (*projectReferenceParser).parse
+    // Go: projectreferenceparser.go:49 (*projectReferenceParser).parse
     // PORT: Go `mapper.loader = p.loader`; see `MapperLoader`.
     pub fn parse(&mut self, mut tasks: Vec<ProjectReferenceParseTaskRef>) {
         let mapper_loader = MapperLoader::new(self.loader);
@@ -98,6 +101,9 @@ impl<'a> ProjectReferenceParser<'a> {
             .loader = Some(mapper_loader);
         self.start(&mut tasks);
         self.run_and_wait();
+        if self.loader.is_cancelled() {
+            return;
+        }
         self.init_mapper(&tasks);
     }
 
@@ -111,6 +117,9 @@ impl<'a> ProjectReferenceParser<'a> {
     fn run_and_wait(&mut self) {
         let single_threaded = self.single_threaded;
         while let Some(task) = self.queue.pop() {
+            if self.loader.is_cancelled() {
+                return;
+            }
             let mut run = || {
                 task.borrow_mut().parse(self);
                 let mut sub_tasks = std::mem::take(&mut task.borrow_mut().sub_tasks);

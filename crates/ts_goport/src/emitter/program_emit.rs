@@ -4,6 +4,7 @@
 //! (`program::get_output_paths_for_source_file`) are in `program.rs`, where
 //! the declaration diagnostics use them too.
 
+use crate::gostd::Context;
 use crate::prelude::*;
 
 use goport_cell::channel::{Receiver, sync_channel};
@@ -61,6 +62,9 @@ pub struct EmitOptions {
 /// `Program.Emit` computes from them.
 #[derive(Clone)]
 pub struct EmitterOptions {
+    /// Go `ctx` of `Program.Emit` (ts#64085): `GoProgram::run_context` or the
+    /// context of `ls_program::emit`.
+    pub ctx: Context,
     pub emit_only: EmitOnly,
     pub force_emit: bool,
     pub write_file: Option<WriteFile>,
@@ -71,6 +75,7 @@ impl EmitterOptions {
     #[must_use]
     pub fn of(options: &EmitOptions) -> Self {
         Self {
+            ctx: prog().run_context(),
             emit_only: options.emit_only,
             force_emit: options.force_emit,
             write_file: options.write_file.clone(),
@@ -151,8 +156,8 @@ pub struct SourceMapEmitResult {
 // Go: compiler/program.go:2062 Program.Emit
 // PORT: the transforms of a file run on the thread of its checker, and the
 // prints on the emit pool when it is on (`start_emit_files_with_pool`). The
-// results combine in file order. Go `ctx.Err()` checks are not ported: the port
-// has no context here.
+// results combine in file order. The context is `GoProgram::run_context`. Go
+// gives nil for a cancelled emit (ts#64085). Here that is a result without files.
 pub fn emit(options: EmitOptions) -> EmitResult {
     emit_with(options, |emit_file| emit_file())
 }
@@ -180,11 +185,18 @@ fn emit_results_with(
     options: EmitOptions,
     wrap: fn(&dyn Fn() -> EmitResult) -> EmitResult,
 ) -> Vec<EmitResult> {
+    let is_cancelled = || prog().is_cancelled();
+    if is_cancelled() {
+        return Vec::new();
+    }
     let _trace = trace_emit();
     if !options.force_emit && options.emit_only != EmitOnly::BuilderSignature {
         // #4407: Go `HandleNoEmitOptions(ctx, p, options.TargetSourceFiles, nil)`.
         if let Some(result) = handle_no_emit_options(options.target_source_files.as_deref()) {
             return vec![result];
+        }
+        if is_cancelled() {
+            return Vec::new();
         }
     }
 
@@ -197,7 +209,7 @@ fn emit_results_with(
     if crate::program::uses_store() {
         let files = source_files.iter().map(|&file| (file, target.clone()));
         if let Some(results) = emit_with_store(&files.collect::<Vec<_>>()) {
-            return results;
+            return if is_cancelled() { Vec::new() } else { results };
         }
     }
     // ts#64922: a checker transforms its files in reverse program order: the
@@ -213,6 +225,9 @@ fn emit_results_with(
             wrap(&|| emit_source_file(&new_emit_host(source_file), source_file, &target))
         }),
     };
+    if is_cancelled() {
+        return Vec::new();
+    }
     results.reverse();
     results
 }

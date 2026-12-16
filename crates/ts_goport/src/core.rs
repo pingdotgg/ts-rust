@@ -195,6 +195,33 @@ pub struct GoProgram {
     pub(crate) state: goport_cell::once::OnceLock<crate::program::ProgramState>,
     /// Fast mode is off for this program (`fast_mode::check_as_go`).
     pub(crate) checks_as_go: std::sync::atomic::AtomicBool,
+    /// See `run_context`.
+    pub(crate) run_context: goport_cell::once::OnceLock<crate::gostd::context::Context>,
+}
+
+impl GoProgram {
+    /// The context of the compile, build or watch that made this program. Go
+    /// passes it to each call of the program (ts#64085). It is the background
+    /// context for a program of another owner (the language server, the API),
+    /// whose calls take a context of their own.
+    #[must_use]
+    pub fn run_context(&self) -> crate::gostd::context::Context {
+        let context = self.run_context.get().cloned();
+        context.unwrap_or_else(crate::gostd::context::background)
+    }
+
+    /// Go `ctx.Err() != nil` for `run_context`. It is one atomic load.
+    #[must_use]
+    pub fn is_cancelled(&self) -> bool {
+        self.run_context
+            .get()
+            .is_some_and(|ctx| ctx.err().is_some())
+    }
+
+    /// Sets `run_context`. The owner calls it once, before the program is used.
+    pub fn set_run_context(&self, ctx: &crate::gostd::context::Context) {
+        let _ = self.run_context.set(ctx.clone());
+    }
 }
 
 static NEXT_PROGRAM_ID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);

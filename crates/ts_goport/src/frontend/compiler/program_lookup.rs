@@ -3,6 +3,7 @@
 //! cache and the `plainJSErrors` set.
 
 use crate::frontend::prelude::*;
+use crate::gostd::context::Context;
 use goport_cell::once::OnceLock;
 use std::sync::Arc;
 
@@ -132,7 +133,7 @@ impl NewProgram {
             .any(|missing_path| self.to_path(missing_path) == *path)
     }
 
-    // Go: program.go:2157 (*Program).ExplainFiles
+    // Go: program.go:2404 (*Program).ExplainFiles (ts#64085)
     // Each line is one write, as Go's `fmt.Fprintln`; its errors are ignored.
     // Go `fmt.Fprintln(w, "  ", x)` puts one more space between the operands.
     // PORT: the Go `explainFile` closure increments `filesExplained`; here
@@ -141,6 +142,7 @@ impl NewProgram {
     // current directory, execute/tsc/emit.go:156), not to the program's.
     pub fn explain_files(
         &self,
+        ctx: &Context,
         w: &mut dyn std::io::Write,
         locale: &crate::locale::Locale,
         current_directory: &str,
@@ -152,7 +154,12 @@ impl NewProgram {
                 self,
             )
         };
-        let explain_file = |w: &mut dyn std::io::Write, file: &dyn HasFileName| {
+        let is_cancelled = || ctx.err().is_some();
+        // False when the context is cancelled.
+        let explain_file = |w: &mut dyn std::io::Write, file: &dyn HasFileName| -> bool {
+            if is_cancelled() {
+                return false;
+            }
             let _ =
                 w.write_all(format!("{}\n", to_relative_file_name(file.file_name())).as_bytes());
             if let Some(reasons) = self
@@ -162,6 +169,9 @@ impl NewProgram {
                 .get(file.path())
             {
                 for reason in reasons {
+                    if is_cancelled() {
+                        return false;
+                    }
                     let line = format!(
                         "   {}\n",
                         reason
@@ -176,8 +186,12 @@ impl NewProgram {
                 .include_processor
                 .explain_redirect_and_implied_format(self, file.path(), to_relative_file_name)
             {
+                if is_cancelled() {
+                    return false;
+                }
                 let _ = w.write_all(format!("   {}\n", diag.localize(locale)).as_bytes());
             }
+            true
         };
         let mut files_explained: i32 = 0;
 
@@ -193,18 +207,24 @@ impl NewProgram {
         let files = self.get_source_files();
         let mut source_file_index = 0;
         let mut explain_source_files =
-            |w: &mut dyn std::io::Write, files_explained: &mut i32, end_index: i32| {
+            |w: &mut dyn std::io::Write, files_explained: &mut i32, end_index: i32| -> bool {
                 while *files_explained < end_index {
-                    explain_file(w, &*files[source_file_index]);
+                    if !explain_file(w, &*files[source_file_index]) {
+                        return false;
+                    }
                     *files_explained += 1;
                     source_file_index += 1;
                 }
+                true
             };
 
         for redirect_file in &redirect_files {
             // Explain all sourceFiles till we reach this redirectFile index
-            explain_source_files(w, &mut files_explained, redirect_file.index);
-            explain_file(w, *redirect_file);
+            if !explain_source_files(w, &mut files_explained, redirect_file.index)
+                || !explain_file(w, *redirect_file)
+            {
+                return;
+            }
             files_explained += 1;
         }
 

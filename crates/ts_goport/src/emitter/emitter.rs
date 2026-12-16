@@ -4,6 +4,7 @@
 //! `sourceFileMayBeEmitted`, `getSourceFilesToEmit`, `isSourceFileNotJson`
 //! and `getDeclarationDiagnostics` are ported in `program.rs`.
 
+use crate::gostd::Context;
 use crate::prelude::*;
 
 use std::panic::resume_unwind;
@@ -49,6 +50,9 @@ pub enum EmitOnly {
 // program), each print makes its own `writer`, and `tr *tracing.Tracing` is
 // the process session (`crate::tracing::get`).
 pub struct Emitter {
+    /// See `EmitterOptions::ctx`. A cancelled emit starts no transform, print
+    /// or write.
+    ctx: Context,
     pub emit_only: EmitOnly,
     pub emitter_diagnostics: DiagnosticsCollection,
     pub paths: OutputPaths,
@@ -88,6 +92,7 @@ impl Emitter {
     #[must_use]
     pub fn new(source_file: Node, target: &EmitterOptions) -> Self {
         Self {
+            ctx: target.ctx.clone(),
             emit_only: target.emit_only,
             emitter_diagnostics: DiagnosticsCollection::default(),
             paths: get_output_paths_for_source_file(
@@ -150,6 +155,9 @@ impl Emitter {
         emit_context: &Rc<EmitContext>,
         on_js_transformed: impl FnOnce(&EmitContext),
     ) -> Vec<Transformed> {
+        if self.ctx.err().is_some() {
+            return Vec::new();
+        }
         let _trace = trace("emit", "path", true, &|| {
             source_file_info(self.source_file).path().to_string()
         });
@@ -183,6 +191,9 @@ impl Emitter {
     // Go: compiler/emitter.go:61 emitter.print
     /// Prints and writes the outputs of `transform`. It asks no checker.
     pub(super) fn print(&mut self, outputs: Vec<Transformed>, emit_context: &Rc<EmitContext>) {
+        if self.ctx.err().is_some() {
+            return;
+        }
         let _trace = trace("emitPrint", "path", true, &|| {
             source_file_info(self.source_file).path().to_string()
         });
@@ -591,6 +602,9 @@ impl Emitter {
         text: &str,
         data: &mut WriteFileData,
     ) -> Result<(), String> {
+        if let Some(err) = self.ctx.err() {
+            return Err(err.to_string());
+        }
         match &self.write_file {
             Some(write_file) => write_file(file_name, text, data),
             None => crate::printer::EmitHost::write_file(

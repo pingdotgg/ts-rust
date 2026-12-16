@@ -11,7 +11,7 @@ use crate::frontend::bundled;
 use crate::frontend::compiler::{
     JsxRuntimeImportSpecifier, LibFile, NewProgram, ProgramOptions, TraceFn,
     find_source_file_from_reference, new_cached_fs_compiler_host, new_program,
-    start_default_lib_prefetch, with_loader_state_forgotten,
+    new_program_with_context, start_default_lib_prefetch, with_loader_state_forgotten,
 };
 use crate::frontend::module::ModeAwareCache;
 use crate::frontend::tsoptions::{
@@ -689,7 +689,7 @@ fn current_directory() -> Result<String, String> {
 
 /// Go tsc config parsing and compiler host (tsc.go:213 and :293): the
 /// program options of a load. It records the config time in `times`.
-fn load_config(
+pub(super) fn load_config(
     config_path: &str,
     edit_options: impl FnOnce(&mut CompilerOptions),
     times: &mut CompileTimes,
@@ -782,19 +782,30 @@ pub(super) fn install_new_program(
     opts: ProgramOptions,
     early_bind: bool,
 ) -> Result<&'static GoProgram, String> {
+    let program = install_new_program_with_context(&context::background(), opts, early_bind)?;
+    Ok(program.expect("nothing cancels the load"))
+}
+
+/// `install_new_program_with_context` (program.rs).
+pub(super) fn install_new_program_with_context(
+    ctx: &Context,
+    opts: ProgramOptions,
+    early_bind: bool,
+) -> Result<Option<&'static GoProgram>, String> {
     let cwd = current_directory()?;
     // PERF: the program of a one-program process is never freed, so its
     // loader state is not freed either (`with_loader_state_forgotten`). The
     // forgotten clone keeps the program when `FRONTENDS` drops at process
     // exit, so the exit does not free it either.
-    let new_program = Rc::new(with_loader_state_forgotten(|| new_program(opts)));
+    let load = || new_program_with_context(ctx, opts);
+    let Ok(new_program) = with_loader_state_forgotten(load) else {
+        return Ok(None);
+    };
+    let new_program = Rc::new(new_program);
     std::mem::forget(Rc::clone(&new_program));
-    Ok(build_program(
-        &new_program,
-        Entry::Only { early_bind },
-        cwd,
-        None,
-    ))
+    let program = build_program(&new_program, Entry::Only { early_bind }, cwd, None);
+    program.set_run_context(ctx);
+    Ok(Some(program))
 }
 
 /// How `build_program` makes a program known.
@@ -838,6 +849,7 @@ fn build_program(
         options: crate::program::intern_compiler_options(np.options()),
         state: OnceLock::new(),
         checks_as_go: Default::default(),
+        run_context: Default::default(),
     }));
     FRONTENDS.with(|frontends| {
         let old = frontends.borrow_mut().insert(program.id, Rc::clone(np));
@@ -1808,7 +1820,7 @@ pub(super) mod tests {
 
     /// Writes `files` (path, text) to a new dir under the system temp dir
     /// and returns the dir with `/` separators. `name` names the dir.
-    fn write_project(name: &str, files: &[(&str, &str)]) -> String {
+    pub(in crate::program) fn write_project(name: &str, files: &[(&str, &str)]) -> String {
         let dir = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         for (path, text) in files {

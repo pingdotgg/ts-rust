@@ -1322,7 +1322,7 @@ impl CompilerCheckerPool {
         sort_and_deduplicate_diagnostics(global_diagnostics.into_iter().flatten().collect())
     }
 
-    // Go: compiler/checkerpool.go:476 (*checkerPool).forEachCheckerGroupDo
+    // Go: compiler/checkerpool.go:495 (*checkerPool).forEachCheckerGroupDo (ts#64085)
     // forEachCheckerGroupDo runs one task per checker in parallel. Each task iterates
     // the provided files, processing only those assigned to its checker. Within each
     // checker's set, files are visited in their original order.
@@ -1335,6 +1335,13 @@ impl CompilerCheckerPool {
         single_threaded: bool,
         cb: &mut dyn FnMut(&mut Checker, usize, Node),
     ) {
+        if ctx.err().is_some() {
+            return;
+        }
+        bind_source_files(&self.program);
+        if ctx.err().is_some() {
+            return;
+        }
         self.create_checkers();
 
         let checker_count = self.checkers.len();
@@ -1345,6 +1352,9 @@ impl CompilerCheckerPool {
         for checker_idx in 0..checker_count {
             let mut checker = self.checker(checker_idx).borrow_mut();
             for (i, &file) in files.iter().enumerate() {
+                if ctx.err().is_some() {
+                    return;
+                }
                 if file_associations.get(&file.file_index()) == Some(&checker_idx) {
                     cb(&mut checker, i, file);
                 }
@@ -1469,7 +1479,7 @@ fn collect_diagnostics(
     filter_and_sort_diagnostics(result)
 }
 
-// Go: compiler/program.go:707 collectDiagnosticsFromFiles
+// Go: compiler/program.go:778 collectDiagnosticsFromFiles (ts#64085)
 // PORT: Go runs the files on a WorkGroup. On the dispatch thread they run
 // one after another, in file order.
 fn collect_diagnostics_from_files(
@@ -1481,12 +1491,15 @@ fn collect_diagnostics_from_files(
 ) -> Vec<Vec<Diagnostic>> {
     let mut diagnostics: Vec<Vec<Diagnostic>> = vec![Vec::new(); source_files.len()];
     for (i, &file) in source_files.iter().enumerate() {
+        if ctx.err().is_some() {
+            break;
+        }
         diagnostics[i] = collect(ctx, file);
     }
     diagnostics
 }
 
-// Go: compiler/program.go:724 collectCheckerDiagnostics
+// Go: compiler/program.go:801 collectCheckerDiagnostics (ts#64085)
 // collectCheckerDiagnostics collects diagnostics from a single file or all files,
 // using a callback that receives the checker for each file. When the checker pool
 // supports grouped iteration (compiler pool), files are grouped by checker and
@@ -1498,12 +1511,19 @@ fn collect_checker_diagnostics(
     source_file: Node,
     collect: &mut dyn FnMut(&Context, &mut Checker, Node) -> Vec<Diagnostic>,
 ) -> Vec<Diagnostic> {
+    if ctx.err().is_some() {
+        return Vec::new();
+    }
     if source_file.is_some() {
         if skip_type_checking(p, source_file, false) {
             return Vec::new();
         }
         let (c, done) = get_type_checker_for_file_exclusive(p, ctx, source_file);
-        let result = collect(ctx, &mut c.borrow_mut(), source_file);
+        let result = if ctx.err().is_some() {
+            Vec::new()
+        } else {
+            collect(ctx, &mut c.borrow_mut(), source_file)
+        };
         done.call();
         // #4712
         return filter_and_sort_diagnostics(result);
@@ -1513,7 +1533,7 @@ fn collect_checker_diagnostics(
     filter_and_sort_diagnostics(diagnostics.into_iter().flatten().collect())
 }
 
-// Go: compiler/program.go:749 collectCheckerDiagnosticsFromFiles
+// Go: compiler/program.go:832 collectCheckerDiagnosticsFromFiles (ts#64085)
 // collectCheckerDiagnosticsFromFiles collects checker diagnostics for a list of files.
 // PORT: Go runs the files of an external pool on a WorkGroup. On the
 // dispatch thread they run one after another, in file order.
@@ -1536,11 +1556,16 @@ fn collect_checker_diagnostics_from_files(
         );
     } else {
         for (i, &file) in source_files.iter().enumerate() {
+            if ctx.err().is_some() {
+                break;
+            }
             if skip_type_checking(p, file, false) {
                 continue;
             }
             let (c, done) = checkers.checker_pool.get_checker(ctx, file);
-            diagnostics[i] = collect(ctx, &mut c.borrow_mut(), file);
+            if ctx.err().is_none() {
+                diagnostics[i] = collect(ctx, &mut c.borrow_mut(), file);
+            }
             done.call();
         }
     }
@@ -1582,10 +1607,13 @@ pub fn get_syntactic_diagnostics(
     )
 }
 
-// Go: compiler/program.go:816 GetBindDiagnostics
+// Go: compiler/program.go:947 GetBindDiagnostics (ts#64085)
 // PORT: Go binds only `sourceFile` when it is set. This binds every file,
 // as `program::get_bind_diagnostics`.
 pub fn get_bind_diagnostics(p: &NewProgram, ctx: &Context, source_file: Node) -> Vec<Diagnostic> {
+    if ctx.err().is_some() {
+        return Vec::new();
+    }
     let _program = enter(p);
     bind_source_files(p);
     collect_diagnostics(
@@ -1711,14 +1739,18 @@ fn can_include_bind_and_check_diagnostics(p: &NewProgram, source_file: Node) -> 
     is_plain_js || is_check_js
 }
 
-// Go: compiler/program.go:1492 GetGlobalDiagnostics
+// Go: compiler/program.go:1647 GetGlobalDiagnostics (ts#64085)
 pub fn get_global_diagnostics(p: &NewProgram, ctx: &Context) -> Vec<Diagnostic> {
     let _program = enter(p);
-    if p.files.is_empty() {
+    if p.files.is_empty() || ctx.err().is_some() {
         return Vec::new();
     }
     let checkers = program_checkers(p);
     if let Some(pool) = &checkers.compiler_checker_pool {
+        bind_source_files(p);
+        if ctx.err().is_some() {
+            return Vec::new();
+        }
         return pool.get_global_diagnostics();
     }
     // For external pools (project system), global diagnostics are collected
@@ -1799,7 +1831,7 @@ fn new_emit_host(p: &NewProgram, ctx: &Context, file: Node) -> (Rc<EmitHost>, Re
     (host, done)
 }
 
-// Go: compiler/program.go:1903 Program.Emit
+// Go: compiler/program.go:2062 Program.Emit
 // PORT: the language service form of `program_emit::emit` (#4710: the
 // language server flake check; the API emit methods call Go `Program.Emit`
 // too). Each file's emit host gets its checker from the checker pool of `p`
@@ -1807,9 +1839,12 @@ fn new_emit_host(p: &NewProgram, ctx: &Context, file: Node) -> (Rc<EmitHost>, Re
 // diagnostics use, not a compile worker pool. Go runs the files on a
 // WorkGroup. On the dispatch thread they run one after another, in file
 // order. A language service program has no Go `opts.Tracing`, so there is
-// no trace event. Go returns nil when `ctx` is done after
-// `HandleNoEmitOptions` gave nil; here that is `EmitResult::default()`.
+// no trace event. Go returns nil when `ctx` is done; here that is
+// `EmitResult::default()`.
 pub fn emit(p: &NewProgram, ctx: &Context, options: EmitOptions) -> EmitResult {
+    if ctx.err().is_some() {
+        return EmitResult::default();
+    }
     let _program = enter(p);
     if !options.force_emit && options.emit_only != EmitOnly::BuilderSignature {
         let result = handle_no_emit_options(p, ctx, options.target_source_files.as_deref());
@@ -1818,7 +1853,8 @@ pub fn emit(p: &NewProgram, ctx: &Context, options: EmitOptions) -> EmitResult {
         }
     }
 
-    let target = EmitterOptions::of(&options);
+    let mut target = EmitterOptions::of(&options);
+    target.ctx = ctx.clone();
     let source_files = get_source_files_to_emit(
         options.target_source_files.as_deref(),
         target.force_dts_emit(),
@@ -1827,6 +1863,7 @@ pub fn emit(p: &NewProgram, ctx: &Context, options: EmitOptions) -> EmitResult {
 
     let results: Vec<EmitResult> = source_files
         .into_iter()
+        .take_while(|_| ctx.err().is_none())
         .map(|source_file| {
             let (host, done) = new_emit_host(p, ctx, source_file);
             let result = emit_source_file(&host, source_file, &target);
@@ -1835,6 +1872,9 @@ pub fn emit(p: &NewProgram, ctx: &Context, options: EmitOptions) -> EmitResult {
             result
         })
         .collect();
+    if ctx.err().is_some() {
+        return EmitResult::default();
+    }
 
     // collect results from emit, preserving input order
     combine_emit_results(results)
@@ -1901,7 +1941,45 @@ pub fn is_global_typings_file(p: &NewProgram, file_name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::super::go_frontend::{load_config, tests::write_project};
     use super::*;
+    use crate::gostd::context::{background, with_cancel};
+
+    // Go: compiler/checkerpool_test.go:18 TestCheckerGroupStopsOnCancellation
+    #[test]
+    fn test_checker_group_stops_on_cancellation() {
+        let config = r#"{"compilerOptions":{"noLib":true,"types":[]},"files":["a.ts","b.ts"]}"#;
+        let dir = write_project(
+            "goport-checker-group-cancel",
+            &[
+                ("tsconfig.json", config),
+                ("a.ts", "export const a = 1;"),
+                ("b.ts", "export const b = 2;"),
+            ],
+        );
+        let config = format!("{dir}/tsconfig.json");
+        let mut opts = load_config(&config, |_| {}, &mut CompileTimes::default()).unwrap();
+        opts.single_threaded = Tristate::True;
+        let program = new_program(opts, None);
+        let (ctx, cancel) = with_cancel(&background());
+        let mut visited = 0;
+        let _program = enter(&program);
+        let checkers = program_checkers(&program);
+        let pool = checkers.compiler_checker_pool.as_ref();
+        let files = source_file_nodes(&program);
+        pool.expect("the compiler pool").for_each_checker_group_do(
+            &ctx,
+            &files,
+            true,
+            &mut |checker, _, file| {
+                visited += 1;
+                cancel();
+                checker.get_diagnostics_exported(&ctx, file);
+            },
+        );
+        assert_eq!((files.len(), visited), (2, 1));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     // followups58 (R208 reviewer): the early split of a program with a
     // package dedup redirect path (`files_by_path` has more paths than the

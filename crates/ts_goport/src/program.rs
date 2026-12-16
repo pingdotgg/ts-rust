@@ -1090,6 +1090,7 @@ pub fn new_alias_resolver_program(
         options: intern_compiler_options(&options),
         state: OnceLock::new(),
         checks_as_go: Default::default(),
+        run_context: Default::default(),
     }));
     let program_state = ProgramState {
         cwd: intern_program_str(current_directory),
@@ -2076,6 +2077,16 @@ pub fn install_new_program(
     go_frontend::install_new_program(opts, true)
 }
 
+/// `install_new_program` for a run that can be cancelled (ts#64085). A
+/// cancelled load gives `None` and installs no program. The checks and the
+/// emit of the program stop when `ctx` is done (`GoProgram::run_context`).
+pub fn install_new_program_with_context(
+    ctx: &Context,
+    opts: crate::frontend::compiler::ProgramOptions,
+) -> Result<Option<&'static GoProgram>, String> {
+    go_frontend::install_new_program_with_context(ctx, opts, true)
+}
+
 /// Go `compiler.NewProgram` for a multi-program process (watch, language
 /// server, tests), with the Go frontend. It loads a new program version and
 /// does not make it current: read it inside `core::enter_program`. Call it
@@ -2225,7 +2236,7 @@ pub fn go_frontend_program() -> Option<Rc<crate::frontend::compiler::NewProgram>
     go_frontend()
 }
 
-// Go: compiler/program.go:2157 ExplainFiles
+// Go: compiler/program.go:2404 ExplainFiles
 // ts#64159: Go takes the directory that the names are relative to, and tsc
 // passes `Sys.GetCurrentDirectory()` (execute/tsc/emit.go:156).
 // PORT: this passes the program host's current directory, which is the
@@ -2234,10 +2245,10 @@ pub fn go_frontend_program() -> Option<Rc<crate::frontend::compiler::NewProgram>
 pub fn explain_files(w: &mut dyn std::io::Write, locale: &crate::locale::Locale) {
     let program = go_frontend().expect("explain files of an alias resolver program");
     let current_directory = program.host().get_current_directory();
-    program.explain_files(w, locale, &current_directory);
+    program.explain_files(&prog().run_context(), w, locale, &current_directory);
 }
 
-// Go: compiler/program.go:2157 ExplainFiles (ts#64159), with the directory
+// Go: compiler/program.go:2404 ExplainFiles (ts#64159), with the directory
 // that the names are relative to.
 pub fn explain_files_relative_to(
     w: &mut dyn std::io::Write,
@@ -2246,7 +2257,7 @@ pub fn explain_files_relative_to(
 ) {
     go_frontend()
         .expect("explain files of an alias resolver program")
-        .explain_files(w, locale, current_directory);
+        .explain_files(&prog().run_context(), w, locale, current_directory);
 }
 
 // Go: compiler/program.go:533 SourceFiles
@@ -2899,6 +2910,10 @@ pub(crate) fn uses_store() -> bool {
 /// PORT: not in Go. Ends the checkers of the current program and makes new
 /// ones, which check with Go's default split (`fast_mode::check_as_go`).
 fn restart_checkers() {
+    if prog().is_cancelled() {
+        // The checks and the emit that follow do nothing.
+        return;
+    }
     // The workers of a store use the objects of each other, so none can go
     // while one still checks a file.
     for_each_checker_parallel(|_, _| ());
@@ -3464,11 +3479,19 @@ fn new_pass(files: &[Node]) -> Option<fast_check::Pass> {
 }
 
 /// The first half of `for_each_checker_group_do`: sends one job to each
-/// checker of the current program and returns without waiting.
+/// checker of the current program and returns without waiting. The jobs stop
+/// when the program is cancelled (`GoProgram::is_cancelled`, ts#64085).
 fn start_checker_group_do(
     files: &[Node],
     cb: fn(&mut Checker, Node) -> Vec<Diagnostic>,
 ) -> PendingCheckerGroup {
+    if prog().is_cancelled() {
+        return PendingCheckerGroup {
+            pass: None,
+            files: Arc::new(files.to_vec()),
+            receivers: Vec::new(),
+        };
+    }
     let count = checker_count();
     let next_pass = with_pool(|pool| pool.next_pass.take());
     let next_pass = next_pass.filter(|pass| *pass.files == files);
@@ -3508,6 +3531,7 @@ fn start_checker_group_do(
                         .collect()
                 });
                 mine.into_iter()
+                    .take_while(|_| !prog().is_cancelled())
                     .map(|(i, file)| (i, cb(checker, file)))
                     .collect::<Vec<_>>()
             })
@@ -3532,7 +3556,7 @@ pub(crate) fn checkers_share_files() -> bool {
 // Diagnostics (Go compiler/program.go)
 // ---------------------------------------------------------------------------
 
-// Go: compiler/program.go:696 collectDiagnostics
+// Go: compiler/program.go:767 collectDiagnostics
 // PORT: the per-file work runs serially (see the checker pool note).
 fn collect_diagnostics(
     file: Node,
@@ -3543,6 +3567,7 @@ fn collect_diagnostics(
     } else {
         prog()
             .source_files()
+            .take_while(|_| !prog().is_cancelled())
             .flat_map(|f| collect(f.root))
             .collect()
     };
@@ -3550,13 +3575,16 @@ fn collect_diagnostics(
     filter_and_sort_diagnostics(result)
 }
 
-// Go: compiler/program.go:724 collectCheckerDiagnostics
+// Go: compiler/program.go:801 collectCheckerDiagnostics (ts#64085)
 /// Collects diagnostics for one file (or all files when `file` is nil) with
 /// the checker that owns each file. The bin uses this to guard each file.
 pub fn collect_checker_diagnostics_with(
     file: Node,
     collect: fn(&mut Checker, Node) -> Vec<Diagnostic>,
 ) -> Vec<Diagnostic> {
+    if prog().is_cancelled() {
+        return Vec::new();
+    }
     if file.is_some() {
         if skip_type_checking(file, false) {
             return Vec::new();
@@ -3743,14 +3771,14 @@ pub fn get_bind_diagnostics(source_file: Node) -> Vec<Diagnostic> {
 }
 
 // Go: compiler/program.go:827 GetSemanticDiagnostics
-// PORT: the compile path has no context; Go tsc passes context.Background()
-// (execute/tsc/emit.go:76). The same holds for the two functions below.
+// PORT: Go passes the context of the run; the program has it (`run_context`).
+// The same holds for the two functions below.
 pub fn get_semantic_diagnostics(source_file: Node) -> Vec<Diagnostic> {
     collect_checker_diagnostics_with(source_file, check_file_of_program)
 }
 
 fn check_file_of_program(c: &mut Checker, file: Node) -> Vec<Diagnostic> {
-    get_semantic_diagnostics_with_checker(&context::background(), c, file)
+    get_semantic_diagnostics_with_checker(&prog().run_context(), c, file)
 }
 
 /// PORT: not in Go. In a store, with `noEmitOnError`: checks `files` together,
@@ -3811,7 +3839,7 @@ pub fn start_semantic_diagnostics_for_incremental(
 
 fn check_file_for_incremental(c: &mut Checker, file: Node) -> Vec<Diagnostic> {
     get_bind_and_check_diagnostics_with_checker(
-        &context::background(),
+        &prog().run_context(),
         c,
         file,
         true, /*includeDeferredGlobals*/
@@ -3821,7 +3849,7 @@ fn check_file_for_incremental(c: &mut Checker, file: Node) -> Vec<Diagnostic> {
 // Go: compiler/program.go:844 GetSuggestionDiagnostics
 pub fn get_suggestion_diagnostics(source_file: Node) -> Vec<Diagnostic> {
     collect_checker_diagnostics_with(source_file, |c, f| {
-        get_suggestion_diagnostics_with_checker(&context::background(), c, f)
+        get_suggestion_diagnostics_with_checker(&prog().run_context(), c, f)
     })
 }
 
@@ -3910,12 +3938,14 @@ fn can_include_bind_and_check_diagnostics(source_file: Node) -> bool {
     is_plain_js || is_check_js
 }
 
-// Go: compiler/program.go:1492 GetGlobalDiagnostics
+// Go: compiler/program.go:1647 GetGlobalDiagnostics (ts#64085)
+// PORT: Go binds the files here and tests the context again before it makes
+// the checkers. Here the making of a checker waits for the bind of all files.
 /// Sends one job to each checker of the current program and waits for them.
 /// Each checker runs it after the jobs sent to it before, so the read sees
 /// what those jobs added. Loading thread only.
 pub fn get_global_diagnostics() -> Vec<Diagnostic> {
-    if with_tables(|tables| tables.source_files.is_empty()) {
+    if prog().is_cancelled() || with_tables(|tables| tables.source_files.is_empty()) {
         return Vec::new();
     }
     pool_get_global_diagnostics()
@@ -4022,6 +4052,9 @@ fn known_declaration_diagnostics(source_file: Node) -> Option<Vec<Diagnostic>> {
 fn get_declaration_diagnostics_for_file(source_file: Node) -> Vec<Diagnostic> {
     if let Some(known) = known_declaration_diagnostics(source_file) {
         return known;
+    }
+    if prog().is_cancelled() {
+        return Vec::new();
     }
 
     let work = || make_declaration_diagnostics(source_file);
@@ -4632,7 +4665,7 @@ pub fn instantiation_count() -> i32 {
     val as i32
 }
 
-// Go: compiler/program.go:2046 GetDiagnosticsOfAnyProgram
+// Go: compiler/program.go:2274 GetDiagnosticsOfAnyProgram (ts#64085)
 // PORT: Go calls `program.GetGlobalDiagnostics` and
 // `program.GetDeclarationDiagnostics` directly. They are callbacks here so a
 // caller can guard them the same way as the bind and semantic callbacks.
@@ -4656,16 +4689,17 @@ pub fn get_diagnostics_of_any_program(
         diagnostics: &mut Vec<Diagnostic>,
         get_diagnostics: &mut dyn FnMut(Node) -> Vec<Diagnostic>,
     ) {
-        match files {
-            None => diagnostics.extend(get_diagnostics(Node::NIL)),
-            Some(files) => {
-                for &file in files {
-                    diagnostics.extend(get_diagnostics(file));
-                }
+        for &file in files.unwrap_or(&[Node::NIL]) {
+            if prog().is_cancelled() {
+                break;
             }
+            diagnostics.extend(get_diagnostics(file));
         }
     }
 
+    if prog().is_cancelled() {
+        return Vec::new();
+    }
     let options = &prog().options;
     let mut all_diagnostics = get_config_file_parsing_diagnostics();
     let config_file_parsing_diagnostics_length = all_diagnostics.len();
@@ -4690,7 +4724,9 @@ pub fn get_diagnostics_of_any_program(
         all_diagnostics.extend(get_program_diagnostics());
 
         // Do binding early so we can track the time.
-        bind_source_files();
+        if !prog().is_cancelled() {
+            bind_source_files();
+        }
 
         if options.list_files_only.is_false_or_unknown() {
             all_diagnostics.extend(get_global_diagnostics());

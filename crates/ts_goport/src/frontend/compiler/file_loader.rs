@@ -10,6 +10,7 @@ use crate::contentmapper::{
     ProjectErrorKind, SupplementalFileCollisionError, TransformError, TransformErrorKind,
 };
 use crate::frontend::prelude::*;
+use crate::gostd::context::Context;
 use crate::gostd::{GoError, errors};
 use crate::spanmap::{MappingError, MappingErrorKind};
 use crate::switch::{OfThreads, THREADS};
@@ -53,6 +54,8 @@ pub struct SourceFileFromReferenceDiagnostic {
 // Go: fileloader.go:50 fileLoader (ts#64519: `opts ProgramConfig`, `host`,
 // `tracing`). PORT: `tracing` is the process session.
 pub struct FileLoader {
+    /// The context of the load (Go passes it as a parameter, ts#64085).
+    pub ctx: Context,
     pub opts: ProgramConfig,
     pub host: Rc<dyn CompilerHost>,
     /// The program has a `create_module_resolver` factory.
@@ -290,17 +293,19 @@ pub struct JsxRuntimeImportSpecifier {
     pub specifier: Node,
 }
 
-// Go: fileloader.go:167 processAllProgramFiles
+// Go: fileloader.go:167 processAllProgramFiles (ts#64085)
 // PORT: Go ts#64519 returns the processed files, the resolver's
 // `ResolutionData` and the module resolution error. The module part of
 // ts#64519 is not ported, so the processed files keep the resolver and
-// this returns the files and the error.
+// this returns the files and the error. When `ctx` is done, Go returns its
+// error as the module resolution error; here it is `Err`.
 pub fn process_all_program_files(
+    ctx: &Context,
     opts: ProgramConfig,
     hosts: ProgramHosts,
     factories: ProgramFactories,
     single_threaded: bool,
-) -> (ProcessedFiles, Option<GoError>) {
+) -> Result<(ProcessedFiles, Option<GoError>), GoError> {
     let ProgramHosts { host } = hosts;
     let compiler_options = opts.config.compiler_options().clone();
     // PERF (buildprog1): the root names are read from the config, as Go
@@ -323,6 +328,7 @@ pub fn process_all_program_files(
     }
     let current_directory = host.get_current_directory();
     let mut loader = FileLoader {
+        ctx: ctx.clone(),
         default_library_path: get_normalized_absolute_path(
             &host.default_library_path(),
             &current_directory,
@@ -365,6 +371,9 @@ pub fn process_all_program_files(
         host,
     };
     loader.add_project_reference_tasks(single_threaded);
+    if let Some(err) = ctx.err() {
+        return Err(err);
+    }
     let resolver_host: Rc<dyn ResolutionHost> = loader
         .project_reference_file_mapper
         .borrow()
@@ -469,6 +478,9 @@ pub fn process_all_program_files(
         loader.first_listed_root -= config.globbed_file_names().len();
     }
     for (index, root_file) in root_files.iter().enumerate() {
+        if loader.is_cancelled() {
+            break;
+        }
         // ts#64159 (Go N' fileloader.go:210): the diagnostics name a root
         // file as the command line gave it.
         let reference_text = config.root_file_name_for_diagnostic(index);
@@ -559,6 +571,9 @@ pub fn process_all_program_files(
         mapper.loader = None;
         mapper.host = None;
     }
+    if let Some(err) = ctx.err() {
+        return Err(err);
+    }
 
     let processed_files = files_parser.get_processed_files(&loader);
     let module_resolution_error = loader.module_resolution_error.borrow().clone();
@@ -568,14 +583,17 @@ pub fn process_all_program_files(
     if keeps_loader_state() {
         std::mem::forget((loader, files_parser));
     }
-    (processed_files, module_resolution_error)
+    Ok((processed_files, module_resolution_error))
 }
 
 /// `process_all_program_files` of the flat options, for the tests.
 #[cfg(test)]
 fn process_all_program_files_of(opts: ProgramOptions, single_threaded: bool) -> ProcessedFiles {
     let (config, hosts, factories) = opts.split();
-    process_all_program_files(config, hosts, factories, single_threaded).0
+    let ctx = crate::gostd::context::background();
+    process_all_program_files(&ctx, config, hosts, factories, single_threaded)
+        .expect("nothing cancels the load")
+        .0
 }
 
 thread_local! {
@@ -1088,6 +1106,9 @@ impl FileLoader {
         if !automatic_type_directive_names.is_empty() {
             to_parse.reserve(automatic_type_directive_names.len());
             for name in &automatic_type_directive_names {
+                if self.is_cancelled() {
+                    break;
+                }
                 // Under node16/nodenext module resolution, load `types`/ata include names as cjs resolution results by passing an `undefined` mode.
                 // Under bundler module resolution, this also triggers the "import" condition to be used.
                 let resolution_mode = RESOLUTION_MODE_NONE;
@@ -1175,6 +1196,11 @@ impl FileLoader {
         parser.parse(root_tasks);
     }
 
+    /// Go `ctx.Err() != nil` (ts#64085).
+    pub fn is_cancelled(&self) -> bool {
+        self.ctx.err().is_some()
+    }
+
     // Go: fileloader.go:362 (*fileLoader).sortLibs
     // ts#64693: a stable sort, so libs with the same priority (a lib
     // replacement and the libs it replaces) keep their order.
@@ -1232,6 +1258,9 @@ impl FileLoader {
 
     // Go: fileloader.go:413 (*fileLoader).parseSourceFile
     pub fn parse_source_file(&self, t: &ParseTask) -> Option<Arc<SourceFile>> {
+        if self.is_cancelled() {
+            return None;
+        }
         let _trace = crate::tracing::push(
             crate::tracing::Phase::Parse,
             "createSourceFile",
@@ -1703,6 +1732,9 @@ impl FileLoader {
         type_resolutions_in_file.reserve(file.type_reference_directives.len());
         let mut type_resolutions_trace: Vec<DiagAndArgs> = Vec::new();
         for (index, ref_) in file.type_reference_directives.iter().enumerate() {
+            if self.is_cancelled() {
+                break;
+            }
             let (redirect, file_name) = self
                 .project_reference_file_mapper
                 .borrow()
@@ -1831,6 +1863,9 @@ impl FileLoader {
             resolutions_in_file.reserve(module_names.len());
 
             for (index, entry) in module_names.iter().copied().enumerate() {
+                if self.is_cancelled() {
+                    break;
+                }
                 let module_name = entry.text();
                 // ts#63915: a source phase import is not resolved
                 // (fileloader.go:880).

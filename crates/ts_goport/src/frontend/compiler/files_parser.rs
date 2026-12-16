@@ -262,6 +262,9 @@ impl ParseTask {
         };
 
         self.file = Some(file.clone());
+        if loader.is_cancelled() {
+            return;
+        }
         self.outside_root = is_outside_root(
             loader.opts.config.compiler_options(),
             &file,
@@ -281,6 +284,9 @@ impl ParseTask {
         let compiler_options = loader.opts.config.compiler_options();
         if !compiler_options.no_resolve.is_true() && !loader.opts.skip_module_resolution {
             for (index, ref_) in file.referenced_files.iter().enumerate() {
+                if loader.is_cancelled() {
+                    return;
+                }
                 let (resolved_ref, processing_diagnostic) = loader
                     .resolve_tripleslash_path_reference(
                         &ref_.file_name,
@@ -300,6 +306,9 @@ impl ParseTask {
 
         if compiler_options.no_lib != Tristate::True && !loader.opts.skip_module_resolution {
             for (index, lib) in file.lib_reference_directives.iter().enumerate() {
+                if loader.is_cancelled() {
+                    return;
+                }
                 let include_reason = new_file_include_reason(
                     FileIncludeKind::LIB_REFERENCE_DIRECTIVE,
                     FileIncludeData::ReferencedFile(ReferencedFileData {
@@ -747,9 +756,14 @@ impl FilesParser {
     // run as it does in Go.
     // PORT: with the parse workers (`pool`), a run that opened a mapper
     // project queues the content-mapped jobs (`queue_mapped_prefetch`).
+    // PORT: Go tests the context in each queued func (ts#64085). Here a
+    // cancelled run leaves the queue.
     fn run_queue(&mut self, loader: &FileLoader, mut pool: Option<&mut PrefetchPool>) {
         loop {
             while let Some(queued) = self.queue.pop() {
+                if loader.is_cancelled() {
+                    return;
+                }
                 if let Queued::Path(data) = queued
                     && self.waits_for_worker(data)
                 {

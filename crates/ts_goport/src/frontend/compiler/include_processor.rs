@@ -509,7 +509,9 @@ mod tests {
         assert_eq!(
             found,
             [
-                // Its unit test include_reason_diagnostics_are_program_local.
+                // Its unit tests include_reason_diagnostics_are_program_local
+                // and an_edit_keeps_a_program_with_synthetic_imports.
+                "frontend/compiler/file_loader.rs get_include_reasons",
                 "frontend/compiler/file_loader.rs get_include_reasons",
                 "frontend/compiler/file_loader.rs get_include_reasons",
                 // Program::get_include_reasons (Go "Testing only").

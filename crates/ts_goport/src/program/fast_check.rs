@@ -415,6 +415,9 @@ impl Pass {
 
     fn next(&self) -> Option<usize> {
         let mut state = self.lock();
+        if prog().is_cancelled() {
+            self.stop(&mut state);
+        }
         (!self.is_stopped()).then(|| state.queue.next())?
     }
 
@@ -556,6 +559,9 @@ impl Pass {
         let is_open = checker.has_open_order.take() || !self.know_order(i, open_imports);
         let mut has_doubt = is_open && !has_sign;
         let private = checker.private_values();
+        if prog().is_cancelled() {
+            self.stop(&mut self.lock());
+        }
         if self.is_stopped() {
             // The check of the file can have ended early.
             return;
@@ -878,7 +884,7 @@ impl Pass {
     }
 
     /// Waits for the check. The diagnostics of each file, or None when they
-    /// can depend on the order of the files.
+    /// can depend on the order of the files, or when the program is cancelled.
     pub(super) fn wait(&self, check: Check) -> Option<Vec<Vec<Diagnostic>>> {
         let mut state = self.lock();
         while state.open > 0 && !self.is_stopped() {
