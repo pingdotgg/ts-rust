@@ -1521,7 +1521,8 @@ impl ShortKey {
 
 /// The key of one instantiation of `target` in `Checker::instantiations`. Go
 /// has a map for each target, with only `key` in it. `target` is the handle
-/// of the target type or conditional root, or of the alias symbol.
+/// of the target type or conditional root, or of the type parameters of the
+/// alias.
 #[must_use]
 pub fn instantiation_key(target: u32, key: CacheHashKey) -> CacheHashKey {
     let mix = u64::from(target).wrapping_mul(0x9E37_79B9_7F4A_7C15);

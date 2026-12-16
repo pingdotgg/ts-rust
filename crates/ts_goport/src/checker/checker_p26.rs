@@ -666,12 +666,14 @@ impl Checker {
                 }
             }
         }
-        let type_parameters = self.find_type_alias_links(symbol).type_parameters();
-        let key = instantiation_key(
-            symbol.bits(),
-            get_type_alias_instantiation_key(type_arguments, alias),
-        );
-        let mut instantiation = self.instantiations.get(&key).copied().unwrap_or_default();
+        let links = self.find_type_alias_links(symbol);
+        let type_parameters = links.type_parameters();
+        let key = get_type_alias_instantiation_key(type_arguments, alias);
+        let mut instantiation = self
+            .instantiations
+            .get(&instantiation_key(type_parameters.bits(), key))
+            .copied()
+            .unwrap_or_default();
         if instantiation.is_nil() {
             let min_type_argument_count = self.get_min_type_argument_count(&type_parameters);
             let filled = self.fill_missing_type_arguments(
@@ -682,6 +684,8 @@ impl Checker {
             );
             let mapper = self.new_type_mapper(&type_parameters, &filled);
             instantiation = self.instantiate_type_with_alias(t, mapper, alias);
+            // The alias can have a new map now.
+            let key = instantiation_key(links.type_parameters().bits(), key);
             self.instantiations.insert(key, instantiation);
         }
         instantiation
@@ -1022,9 +1026,12 @@ impl Checker {
                 if type_parameters.len() != 0 {
                     // Initialize the instantiation cache for generic type aliases. The declared type corresponds to
                     // an instantiation of the type alias with the type parameters supplied as type arguments.
-                    let key = instantiation_key(symbol.bits(), get_type_list_key(&type_parameters));
+                    // PORT: a circular alias can come here twice, and Go makes a new map each time. So the list,
+                    // which is also new each time, stands for the map in the keys.
+                    let list = self.list(&type_parameters);
+                    let key = instantiation_key(list.bits(), get_type_list_key(&type_parameters));
                     self.instantiations.insert(key, t);
-                    links.set_type_parameters(self.list(&type_parameters));
+                    links.set_type_parameters(list);
                 }
                 if t == self.intrinsic_marker_type && symbol.name() == "BuiltinIteratorReturn" {
                     t = self.get_builtin_iterator_return_type();
