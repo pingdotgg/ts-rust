@@ -1412,8 +1412,10 @@ impl Checker {
         ignore_constraints: bool,
     ) -> (RelationKey, bool) {
         let (mut source, mut target) = (source, target);
-        // Go compares the ids. Any order does, if it is the same in each call.
-        if is_identity && source.bits() > target.bits() {
+        // The order of the ids, as in Go, and not of the places in memory: a
+        // generic key names the type parameters by their position, so the order
+        // decides which pairs have one key.
+        if is_identity && source.number() > target.number() {
             std::mem::swap(&mut source, &mut target);
         }
         if self.is_type_reference_with_generic_arguments(source)

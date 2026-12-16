@@ -2237,6 +2237,16 @@ impl Checker {
         }
     }
 
+    /// Takes the open context `n` away, for another use of its memory. False
+    /// when a context after it is still open.
+    pub(super) fn forget_inference_context(&mut self, n: InferenceContextId) -> bool {
+        let is_last = self.frames.contexts.last().is_some_and(|it| it.1 == n);
+        if is_last {
+            self.frames.contexts.pop();
+        }
+        is_last || !self.has_frames()
+    }
+
     fn close_inference_contexts(&mut self, start: Time) {
         while let Some(&(time, context)) = self.frames.contexts.last()
             && time >= start

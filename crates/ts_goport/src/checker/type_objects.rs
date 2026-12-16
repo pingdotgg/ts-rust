@@ -365,6 +365,9 @@ heap_bits! {
     /// PERF: no Go field. An inference walk to this type was long
     /// (`infer_memo.rs`).
     long_inference, set_long_inference, put_long_inference = 14;
+    /// PERF: no Go field. The target of a call in `InferMemo::actions` of a
+    /// checker.
+    kept_action, set_kept_action, put_kept_action = 15;
 }
 
 heap_struct! {
@@ -660,6 +663,23 @@ impl std::fmt::Display for LiteralValue {
             LiteralValue::Bool(value) => write!(f, "{value}"),
             LiteralValue::PseudoBigInt(value) => write!(f, "{value}"),
         }
+    }
+}
+
+impl TypeId {
+    /// This type at a place where Go reads the field at `offset` of its `Type`
+    /// (types.go:786): `flags` 0x0, `objectFlags` 0x4, `kind` 0xc, `symbol`
+    /// 0x10. A nil type ends the process there. The global types are nil until
+    /// `initializeChecker` made them, and the merge of a global alias or a
+    /// spelling suggestion can check an expression by then.
+    #[inline(always)]
+    #[must_use]
+    #[track_caller]
+    pub fn go_read(self, offset: u64) -> TypeId {
+        if self.is_nil() {
+            crate::core::go_nil_dereference_at(offset);
+        }
+        self
     }
 }
 

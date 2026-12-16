@@ -581,6 +581,10 @@ impl Checker {
         }
         let mut class_type = TypeId::NIL;
         if is_constructor_declaration(declaration) {
+            if declaration.parent().is_nil() {
+                // Go stops at a copy, as in `get_immediately_invoked_function_expression`.
+                crate::core::go_nil_dereference_at(0x0);
+            }
             let merged = self.get_merged_symbol(declaration.parent().symbol());
             class_type = self.get_declared_type_of_class_or_interface(merged);
         }

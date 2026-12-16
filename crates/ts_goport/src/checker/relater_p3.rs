@@ -2049,7 +2049,7 @@ impl Checker {
             .intersects(ObjectFlags::JSX_ATTRIBUTES);
         let kind = r.borrow().kind;
         if (kind == RelationKind::Assignable || kind == RelationKind::Comparable)
-            && (self.is_type_subset_of(self.global_object_type, target)
+            && (self.is_type_subset_of(self.global_object_type.go_read(0x0), target)
                 || (!is_comparing_jsx_attributes && self.is_empty_object_type(target)))
         {
             return false;

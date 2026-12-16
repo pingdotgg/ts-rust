@@ -233,14 +233,25 @@ impl Checker {
             .position(|t| t.flags().intersects(TypeFlags::NEVER | TypeFlags::UNION));
         if let Some(union_index) = union_index {
             // PERF: Go makes the cross product again on each call. A repeat
-            // has no effect when the call had no error and each of its union
-            // calls can be kept without a count (`UnionCalls`). No other
-            // entry of the map has a union in its key.
+            // has no effect when the call had no error and instantiated
+            // nothing (`is_generic_index_type` does for a mapped type with an
+            // `as` clause, on each call), and each of its union calls can be
+            // kept without a count (`UnionCalls`). No other entry of the map
+            // has a union in its key. All jobs of a store take the entry, so
+            // the call has nothing that is only for its job.
             let key = get_template_type_key(texts, types);
             if let Some(t) = self.tables.template_literal_types.get(key) {
                 return t;
             }
-            let effects = |c: &Checker| (c.union_calls.mark, c.union_calls.origins);
+            let effects = |c: &Checker| {
+                let calls = &c.union_calls;
+                (
+                    calls.mark,
+                    calls.origins,
+                    c.total_instantiation_count,
+                    c.work_for_job() + c.unfinished_reads(),
+                )
+            };
             let before = effects(self);
             if !self.check_cross_product_union(types) {
                 return self.error_type;

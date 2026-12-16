@@ -384,7 +384,12 @@ impl Checker {
             SyntaxKind::FalseKeyword => return self.false_type,
             SyntaxKind::TemplateExpression => return self.check_template_expression(node),
             SyntaxKind::RegularExpressionLiteral => {
-                return self.check_regular_expression_literal(node);
+                let t = self.check_regular_expression_literal(node);
+                // The caller, `check_expression_ex`, reads the type first in
+                // `getSingleSignature` or in `isConstEnumObjectType`.
+                let has_signatures = check_mode
+                    .intersects(CheckMode::INFERENTIAL | CheckMode::SKIP_GENERIC_FUNCTIONS);
+                return t.go_read(if has_signatures { 0x0 } else { 0x4 });
             }
             SyntaxKind::ArrayLiteralExpression => {
                 return self.check_array_literal(node, check_mode);
