@@ -67,7 +67,7 @@ def watch(train, out, tsc):
 
 
 def look(project):
-    """The rounds of a session without edits: opens two files, and moves the cursor to 60 names in each."""
+    """The rounds of a session without edits: opens two files, and moves the cursor to some 60 names in each."""
     plan, rounds = bench.Plan(project), []
 
     def ask(doc, methods, **params):
@@ -83,7 +83,8 @@ def look(project):
             if n % 3 == 0:
                 rounds.append(([], ask(doc, "completion typeDefinition", **at)))
             if n % 10 == 0:
-                rounds.append(([], ask(doc, "references implementation", **at) + ask(doc, "rename", **at, newName="other")))
+                rename = ask(doc, "rename", **at, newName="other")
+                rounds.append(([], ask(doc, "references implementation", **at) + rename))
     return [*rounds, ([], [["workspace/symbol", {"query": "create"}]])]
 
 
