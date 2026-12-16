@@ -1802,6 +1802,9 @@ impl Checker {
                                     .intersects(ObjectFlags::CLASS)
                                 || self.is_type_derived_from(source, target))
                         {
+                            if self.is_older_form(source, target) {
+                                types[j - 1] = source;
+                            }
                             types.remove(i);
                             break;
                         }

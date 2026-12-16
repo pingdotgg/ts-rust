@@ -89,6 +89,8 @@ pub(super) struct CircleTests {
     /// The marker types that the job of the circle knows from before
     /// (`Checker::is_marker_type`).
     markers: Vec<OpenMarker>,
+    /// The most comparisons in one part.
+    size: i32,
     next: AtomicUsize,
     has_failed: AtomicBool,
     /// How many other threads make a part now. It changes only with the lock.
@@ -126,6 +128,7 @@ impl CircleTests {
             group: group.to_vec(),
             found: found.to_vec(),
             markers: markers.to_vec(),
+            size: 0,
             next: AtomicUsize::new(0),
             has_failed: AtomicBool::new(false),
             helpers: AtomicUsize::new(0),
@@ -239,7 +242,8 @@ impl Checker {
     }
 
     /// True when all parts of the proof are right.
-    pub(super) fn prove_variances(&mut self, tests: CircleTests) -> bool {
+    pub(super) fn prove_variances(&mut self, mut tests: CircleTests) -> bool {
+        tests.size = self.size_of_order_test();
         let tests = Arc::new(tests);
         let gets_help = self.open_variances.in_work > 0 && tests.group.len() >= LARGE_CIRCLE;
         if gets_help {
@@ -280,6 +284,7 @@ impl Checker {
             };
             Some(at)
         };
+        let outer_size = std::mem::replace(&mut self.job_order.test_size, tests.size);
         let mut last_round = None;
         while let Some(at) = next() {
             let (round, i) = (at / group.len(), at % group.len());
@@ -304,6 +309,7 @@ impl Checker {
         }
         self.open_variances.results.clear();
         self.open_variances.has_failed = false;
+        self.job_order.test_size = outer_size;
     }
 
     fn take_signs(&mut self) -> Signs {

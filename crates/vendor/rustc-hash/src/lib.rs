@@ -198,12 +198,14 @@ impl Hasher for FxHasher {
         // top to the bottom. Ideally we'd rotate left by exactly the hash table
         // size, but as we don't know this we'll choose 26 bits, giving decent
         // entropy up until 2^26 table sizes. On 32-bit hosts we'll dial it
-        // back down a bit to 15 bits.
+        // back down a bit to 20 bits. (Upstream has 15. Our keys are multiples
+        // of 8, so the product ends with three 0 bits. With 15 bits they are in
+        // the index of a table with more than 2^15 places.)
 
         #[cfg(target_pointer_width = "64")]
         const ROTATE: u32 = 26;
         #[cfg(target_pointer_width = "32")]
-        const ROTATE: u32 = 15;
+        const ROTATE: u32 = 20;
 
         self.hash.rotate_left(ROTATE) as u64
 
