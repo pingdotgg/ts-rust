@@ -1324,24 +1324,33 @@ impl Checker {
     /// them when it walks the members of a union (`mapType` in
     /// `getSpreadType`, checker.go:13654 and 13663, and in `getRestType`,
     /// 18230; `SameMap` in `getWidenedTypeWithContext`, 18813). One thread
-    /// makes one walk, so a type can keep its number in it. A type comes
-    /// after the types that it is made from. Types that are not of one walk
-    /// are in the order of their source types.
+    /// makes all walks for one literal, so a type can keep its number in them.
+    /// A type comes after the types that it is made from. Types that are not of
+    /// one walk are in the order of their source types.
     fn compare_made_types(&self, t1: TypeId, t2: TypeId) -> i32 {
-        fn steps(t: TypeId) -> u32 {
+        /// How often `t` has a type of an earlier check of its literal in it, how
+        /// often it was copied since then (widened, made regular), and the type
+        /// before that.
+        fn origin(t: TypeId) -> (u32, u32, TypeId) {
             let from = t.made_from();
             if from.is_nil() {
-                return 0;
+                return (0, 0, t);
             }
             let own = |s: TypeId| s.is_some() && s.symbol() == t.symbol() && s.has_given_members();
-            let of = |s: TypeId| if own(s) { steps(s) + 1 } else { 0 };
-            of(from.left()).max(of(from.right()))
+            let left = own(from.left()).then(|| origin(from.left()));
+            if from.place() == 0 {
+                return left.map_or((0, 0, t), |(checks, copies, t)| (checks, copies + 1, t));
+            }
+            let right = own(from.right()).then(|| origin(from.right()).0 + 1);
+            let left = left.map(|left| left.0);
+            (left.max(right).unwrap_or(0), 0, t)
         }
-        let c = steps(t1).cmp(&steps(t2)) as i32;
+        let (origin1, origin2) = (origin(t1), origin(t2));
+        let c = (origin1.0, origin1.1).cmp(&(origin2.0, origin2.1)) as i32;
         if c != 0 {
             return c;
         }
-        let (from1, from2) = (t1.made_from(), t2.made_from());
+        let (from1, from2) = (origin1.2.made_from(), origin2.2.made_from());
         if from1.is_some() && from2.is_some() {
             let c = self.compare_nodes(from1.pattern(), from2.pattern());
             if c != 0 {

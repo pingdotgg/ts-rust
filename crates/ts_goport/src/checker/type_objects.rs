@@ -74,8 +74,8 @@ heap_struct! {
         left, set_left: TypeId = 0;
         /// The right type of a spread, or nil.
         right, set_right: TypeId = 4;
-        /// The number of the type among those that one call of
-        /// `getSpreadType` or `getRestType` made from unions, or 0.
+        /// The number of the type among those that the spreads of one literal
+        /// or one call of `getRestType` made, or 0 for a copy.
         place, set_place: u32 = 8;
         /// The binding pattern whose type this is, or nil. Such a type has no
         /// symbol.

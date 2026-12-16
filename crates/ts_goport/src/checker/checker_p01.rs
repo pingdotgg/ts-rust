@@ -74,6 +74,14 @@ pub struct TypeResolution {
     pub result: bool,
 }
 
+/// `Checker::resolution_mark`: how many entries `type_resolutions` and
+/// `FileJob::asked_exports` have.
+#[derive(Clone, Copy)]
+pub(super) struct ResolutionMark {
+    pub entries: usize,
+    pub exports: usize,
+}
+
 // ContextualInfo
 
 // Go: checker/checker.go:78 ContextualInfo
@@ -346,9 +354,9 @@ pub struct WideningContext {
     /// Name of property in parent
     pub property_name: String,
     /// Types of siblings
-    pub siblings: Vec<TypeId>,
+    pub siblings: Option<Rc<[TypeId]>>,
     /// Properties occurring in sibling object literals
-    pub resolved_properties: Vec<SymbolId>,
+    pub resolved_properties: Option<Rc<[SymbolId]>>,
     pub child_contexts: FxHashMap<String, Rc<RefCell<WideningContext>>>,
     pub widened_types: FxHashMap<TypeId, TypeId>,
 }

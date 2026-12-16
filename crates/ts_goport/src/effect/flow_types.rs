@@ -85,7 +85,7 @@ impl Checker {
                 flow_type,
                 instantiations: self.total_instantiation_count - count,
             };
-            flow_types.insert(reference, kept);
+            flow_types.insert(lasting(reference), kept);
         }
         flow_type
     }

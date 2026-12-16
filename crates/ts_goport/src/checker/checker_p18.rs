@@ -1465,6 +1465,9 @@ impl Checker {
             return self.report_circularity_error(symbol);
         }
         if symbol.flags().intersects(SymbolFlags::MODULE_EXPORTS) {
+            if self.has_frames() {
+                self.job.asks_for_exports(symbol);
+            }
             if symbol.name() == "exports" {
                 let value_declaration_symbol = symbol.value_declaration().symbol();
                 let module_symbol = self.resolve_external_module_symbol(
