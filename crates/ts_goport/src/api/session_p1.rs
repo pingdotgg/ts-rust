@@ -751,8 +751,10 @@ pub fn new_source_file_descriptor(source_file: Node) -> SourceFileDescriptor {
 // sourceFileNodeID is stable for one Go AST and changes when an equal parse-cache key is
 // recreated, making it suitable for validating remote references without introducing another
 // source-file identity or ownership registry.
+// PORT: this is the file id, as another file can get the node id
+// (`ast::FileIds`).
 pub fn source_file_node_id(source_file: Node) -> u64 {
-    crate::ast::get_node_id(source_file)
+    source_file.file_index() as u64 + 1
 }
 
 // Go `strconv.ParseUint(s, base, bitSize)` for base 10 or 16: no sign, no

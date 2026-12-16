@@ -77,7 +77,9 @@ impl<V: 'static> Word for NameMap<V> {
         Self(bits, PhantomData)
     }
 }
-impl<V: 'static> Scalar for NameMap<V> {
+// SAFETY: as for `u32`.
+#[allow(unsafe_code)]
+unsafe impl<V: 'static> Scalar for NameMap<V> {
     const SIZE: usize = 4;
     #[inline(always)]
     fn load(h: u32, offset: usize) -> Self {

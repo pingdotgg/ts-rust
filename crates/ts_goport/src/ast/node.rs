@@ -32,7 +32,7 @@ use super::ast_generated::{
 use crate::prelude::*;
 use goport_cell::heap::{self, raw};
 use goport_cell::heap_struct;
-use goport_cell::ids::{IdBlock, Ids};
+use goport_cell::ids::{IdBlock, Ids, OwnedIds};
 use goport_cell::known;
 use goport_cell::list::{Scalar, Word};
 
@@ -210,8 +210,9 @@ thread_local! {
     // PERF: the links of a checker are in one table for each of the four
     // (`checker/links.rs`). With one block for all nodes, each table would
     // have memory for each id.
-    static ID_BLOCKS: [IdBlock; 4] = const { [const { IdBlock::new((0, 0)) }; 4] };
+    static ID_BLOCKS: [IdBlock; BLOCKS] = const { [const { IdBlock::new((0, 0)) }; BLOCKS] };
 }
+const BLOCKS: usize = 4;
 
 /// The number of the block for a node of this kind.
 #[inline]
@@ -228,9 +229,10 @@ fn id_block(kind: SyntaxKind) -> usize {
 }
 
 impl Node {
-    /// A number for this node that no other node of the process gets, also
-    /// after this one is freed. The first call gives it. 0 for nil. Use it as
-    /// the key of a side table that can live longer than the node.
+    /// A number for this node that no other node has. The first call gives it.
+    /// 0 for nil. Another node can get it when the memory of a freeable file
+    /// goes (`FileIds`). No other node gets the number of a freed synthetic
+    /// node: use it as the key of a side table that lives longer than these.
     #[inline]
     #[must_use]
     pub fn id(self) -> u32 {
@@ -264,6 +266,41 @@ impl Node {
     #[must_use]
     pub fn known_id(self) -> u32 {
         raw::load32(self.bits(), ID)
+    }
+}
+
+/// The ids of the nodes of a file that can be freed (`file_version.rs`). They
+/// are for other nodes when this is dropped, with the memory of the nodes. An
+/// editor makes 50,000 for each edit of a large file, and the tables of a
+/// checker are as long as the greatest id.
+#[derive(Debug, Default)]
+pub struct FileIds(Vec<u32>);
+
+/// The ids for `FileIds` while the parser makes the nodes, as `ID_BLOCKS`.
+#[derive(Default)]
+pub(super) struct NewFileIds([OwnedIds; BLOCKS]);
+
+impl NewFileIds {
+    /// Gives a new node its id.
+    pub(super) fn give(&self, node: Node) {
+        NODE_IDS.give_owned(&self.0[id_block(node.kind())], node.bits(), ID);
+    }
+
+    pub(super) fn finish(self) -> FileIds {
+        FileIds(
+            self.0
+                .into_iter()
+                .flat_map(|ids| ids.blocks.take())
+                .collect(),
+        )
+    }
+}
+
+impl Drop for FileIds {
+    fn drop(&mut self) {
+        if !self.0.is_empty() {
+            NODE_IDS.free(&mut self.0);
+        }
     }
 }
 
@@ -1048,9 +1085,10 @@ pub(super) mod tests {
 
     /// Go `(*Node)(nil).SubtreeFacts()` dereferences nil.
     #[test]
-    #[should_panic(expected = "nil node dereference")]
     fn subtree_facts_of_nil_is_a_nil_dereference() {
-        let _ = Node::NIL.subtree_facts();
+        let payload = std::panic::catch_unwind(|| Node::NIL.subtree_facts()).expect_err("a panic");
+        let panic = payload.downcast::<crate::core::GoPanic>().ok();
+        assert_eq!(panic.expect("a panic of Go").fault_address, Some(0x0));
     }
 
     /// Go caches `SubtreeFacts()` only in nodes of a `CompositeBase` type

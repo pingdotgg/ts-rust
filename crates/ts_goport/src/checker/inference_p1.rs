@@ -1177,7 +1177,7 @@ impl Checker {
                 .object_flags()
                 .contains(ObjectFlags::INSTANTIATED_MAPPED)
             {
-                let modifiers = target.as_mapped_type().modifiers_type();
+                let modifiers = target.modifiers_type();
                 if modifiers.is_nil() || *steps == 0 {
                     return false;
                 }
