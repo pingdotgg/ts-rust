@@ -2306,6 +2306,18 @@ NARROW = ["if («e» === 9) «f»;", "if (typeof «e» === \"string\") «f»; el
           "if (o.d.kind === 9) { o.d.v; «f»; } else o.d;", "if (kind === 9) v;", "switch (o.d.kind) { case 9: o.d.v; break; case 1: «f»; default: «e»; }", "o.a.c = 9;", "o.a.c = \"9\";", "o.a.b = o.d;",
           "o.d = { kind: 9, v: null! };", "o.a = o.a;", "for (;;) { if («e») break; «f»; }", "try { «e»; o.a.c = 9; } finally { «f»; }", "(() => { «e»; })();", "if (\"w\" in o.d) «f»;",
           "if («e» === «f») «e»; else «f»;", "if (u instanceof Error || «e») «f»;", "do { «e»; o.a.c = undefined; } while («f»);", "«e» ? «f» : o.a.c;", "o.a.c ??= 9;", "if (o.a.b?.kind === 9) «f»;", "u = «e»;"]
+# Signatures of the types that `callable_type` makes. The signature list of a type can be the one of its base type.
+SIGNATURES = ["(x: any): 1", "(x: any): 1", "(x?: number): 1", "(x: string): 2", "(...x: any[]): any", "<A>(x: A): A", "(this: { a: 1 }, x: string): void", "(x: string, y?: number): string", "(): void",
+              "new (x: any): { c: 1 }", "new (x?: string): { c: 2 }", "new <A>(x: A): A", "(x: any): 1; new (x: any): 1", "(x: 1): 1; (x: 2): 2", "a: 1", "(x: string): asserts x"]
+
+
+def callable_type(rng, i):
+    a, b = f"S{rng.randrange(i or 1)}", f"S{rng.randrange(i or 1)}"
+    own = f"interface S{i} {{ {choose(rng, SIGNATURES)}; b{i}: 1 }}"
+    return own if i < 2 else rng.choice([own, own, f"interface S{i} extends {a} {{ b{i}: 1 }}", f"interface S{i} extends {a} {{ b{i}: 1 }}", f"interface S{i} extends {a} {{ {choose(rng, SIGNATURES)} }}",
+        f"interface S{i} extends {a}, {b} {{ b{i}: 1 }}", f"type S{i} = {a} & {{ c{i}: 1 }};", f"type S{i} = {a} & {b};", f"type S{i} = {a} | {b};", f"type S{i} = {{ [K in keyof {a}]: {a}[K] }} & {b};"])
+
+
 # Names that are not declared: the checker keeps its suggestions for the second time.
 UNKNOWN = """Arary Obejct Strng parseItn JSNO consle docment Widgte Thign Spcae setTimeot Promis Mpa Infinty undefned NaM Errro prat inenr
 x:Arary<1> x:Strng x:Thign x:Widgte x:Promis<1> x:Spcae.Inner x:Space.Innr x:Partail<1> x:Recrod<"a",1> x:Parms x:Mpa<1,2> x:Iterabel<1>
@@ -2318,6 +2330,9 @@ def big_module(rng):
     n = choose(rng, SIZES)
     few, k, j = min(n, 60), rng.randrange(n), rng.randrange(n)
     rows = lambda f, sep=" ", m=n: sep.join(f(i) for i in range(m))
+    some_types = lambda: " | ".join(f"S{rng.randrange(min(n, 15))}" for _ in range(rng.choice([2, 2, 3, 3, 4]))) + choose(rng, ["", "", " | ((y?: 1) => 1)", " | (new (y?: 1) => 1)", " | undefined", " | Function"])
+    callers = lambda i: f'declare let u{i}: {some_types()}; ' + rng.choice([f"u{i}(1);", f"u{i}();", f'u{i}("a", 2);', f"new u{i}(1);", f"new u{i};", f"if (u{i}) 1;", f"export const r{i} = u{i}(null!);", f"u{i}`a`;",
+        f"let p{i}: Parameters<typeof u{i}>;", f"const f{i}: (x: string) => 1 = u{i};", f"u{i} = u{i // 2};", f"[1].map(u{i});", f"u{i}?.(1).c;", f"class C{i} extends u{i} {{}}", f"u{i}(x => x);"])
     affix = lambda i: choose(rng, [f"`p{i}-${{string}}`", f"`p{i}-${{string}}`", f"`${{string}}-q{i}`", f"`p{i}${{number}}`", f"`p${{string}}x{i % 3}`", f"`${{number}}-q{i}`", f"`p{i}-${{Uppercase<string>}}`"])
     leaf = lambda i: choose(rng, ["string", "number", f'"k{i}"', "boolean", f"{i}", "null", "string[]", f"{{ a: {i} }}", "() => void", "undefined"])
     kinds = [rng.choice(["string", "number", "boolean"]) for _ in range(7)]
@@ -2328,6 +2343,7 @@ def big_module(rng):
         "kinds": lambda: f'type D = {rows(lambda i: f"{{ kind: {chr(34)}k{i}{chr(34)}; a{i % 5}: {kinds[i % 7]}; b?: {i} }}", " | ")}; declare let d: D; switch (d.kind) {{ '
                          f'{rows(lambda i: f"case {chr(34)}k{i}{chr(34)}: d.a{i % 5}; {"break;" if i % 3 else ""}", m=n - 1)} default: const x: never = d; }} '
                          f'd = {{ kind: "k{k}", a0: 1 }}; d = {{ kind: "none" }}; if (d.kind === "k{j}") d.a1; else if ("a2" in d) d.a2; d.a0; const e = {{ ...d, b: 1 }}; d = e; const f: D["kind"] = d.kind + "";',
+        "calls": lambda: f'{rows(lambda i: callable_type(rng, i), chr(10), min(n, 15))} {rows(callers, chr(10), min(n, 12))}',
         "index": lambda: f'type V = "a" | "b" | "c-1"; interface I {{ {rows(lambda i: f"[k: {affix(i)}]: {leaf(i)};", m=few)} {choose(rng, ["", "[k: string]: any;", "[k: number]: 1;"])} }} declare let i: I, s: string, n: number; '
                          f'i["p{k}-a"]; i["p{j}-"]; i["none"]; i["a-q{j}"]; i[`p{k}-${{s}}`]; i[`${{n}}-q{j}`]; i[s]; i = {{ "p{k}-a": 1, "x-q{j}": "", q: 1 }}; type M = {{ [K in keyof I]: I[K] }}; let m: M = i; i = m; m["p{j}-b"]; '
                          f'type N = {{ [K in keyof I as `${{K & string}}z`]: I[K] }}; let o: N = i; o["p{k}-az"]; type P = {{ [K in `p${{{rows(str, " | ", few)}}}-${{V}}`]: K }}; let p: P = i; i = p; '
