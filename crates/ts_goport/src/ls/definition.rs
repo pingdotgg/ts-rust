@@ -405,6 +405,22 @@ impl LanguageService {
 
         for &decl in declarations {
             let file = get_source_file_of_node(decl);
+            if decl.kind() == SyntaxKind::SourceFile && !source_file_content_mapper(file).is_empty()
+            {
+                if location_ranges.insert(FileRange {
+                    file,
+                    file_range: TextRange::new(0, 0),
+                }) {
+                    locations.push(lsproto::LocationLink {
+                        origin_selection_range: Some(origin_selection_range),
+                        target_uri: lsconv::file_name_to_document_uri(
+                            source_file_original_file_name(file),
+                        ),
+                        ..Default::default()
+                    });
+                }
+                continue;
+            }
             let name = {
                 let name = get_name_of_declaration(decl);
                 if name.is_some() { name } else { decl }

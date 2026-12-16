@@ -8,6 +8,7 @@
 use crate::ls::prelude::*;
 
 use crate::spanmap::Feature;
+use std::borrow::Cow;
 use std::cell::OnceCell;
 
 // PORT: Go `findImplementationOrAllInitialDeclarations` and
@@ -172,7 +173,11 @@ pub fn get_call_hierarchy_item_name(
     node: Node,
 ) -> (String, i32, i32) {
     if is_source_file(node) {
-        return (source_file_file_name(node).to_string(), 0, 0);
+        return (
+            tspath::get_base_file_name(source_file_original_file_name(node)),
+            0,
+            0,
+        );
     }
 
     if (is_function_declaration(node) || is_class_declaration(node)) && node.name().is_nil() {
@@ -622,7 +627,33 @@ impl LanguageService {
     ) -> Option<lsproto::CallHierarchyItem> {
         let source_file = get_source_file_of_node(node);
         let (name_text, name_pos, name_end) = get_call_hierarchy_item_name(program, node);
-        let container_name = get_call_hierarchy_item_container_name(program, node);
+        let mut container_name = get_call_hierarchy_item_container_name(program, node);
+        if is_source_file(node) {
+            let directory = tspath::get_directory_path(source_file_original_file_name(source_file));
+            let workspace_folders = self.host.get_workspace_folders();
+            let use_case_sensitive_file_names = self.use_case_sensitive_file_names();
+            let containing_folder = get_containing_workspace_folder(
+                &directory,
+                workspace_folders,
+                use_case_sensitive_file_names,
+            );
+            container_name = match containing_folder {
+                Some(containing_folder) => {
+                    let relative_path = tspath::relative_path_within_directory(
+                        &containing_folder.path,
+                        &directory,
+                        use_case_sensitive_file_names,
+                    )
+                    .unwrap_or_default();
+                    if workspace_folders.len() > 1 && !containing_folder.name.is_empty() {
+                        format!("{}/{}", containing_folder.name, relative_path)
+                    } else {
+                        relative_path.into_owned()
+                    }
+                }
+                None => directory,
+            };
+        }
 
         let kind = get_symbol_kind_from_node(node);
 
@@ -671,7 +702,43 @@ impl LanguageService {
     }
 }
 
-// Go: ls/callhierarchy.go:535 callSite
+// Go: ls/callhierarchy.go:549 getContainingWorkspaceFolder
+// PORT: Go `tspath.CaseSensitivity` is the bool.
+fn get_containing_workspace_folder<'a>(
+    directory: &str,
+    workspace_folders: &'a [WorkspaceFolder],
+    use_case_sensitive_file_names: bool,
+) -> Option<&'a WorkspaceFolder> {
+    let options = tspath::ComparePathsOptions {
+        use_case_sensitive_file_names,
+        current_directory: String::new(),
+    };
+    let contains_path = |parent: &str, child: &str| {
+        tspath::relative_path_within_directory(parent, child, use_case_sensitive_file_names)
+            .is_some()
+    };
+    let mut containing_folder: Option<&WorkspaceFolder> = None;
+    for folder in workspace_folders {
+        let mut search_directory = Cow::Borrowed(directory);
+        // Like workspace.asRelativePath, resolve a workspace directory through its parent.
+        if tspath::compare_paths(&folder.path, directory, &options) == 0 {
+            search_directory = Cow::Owned(tspath::get_directory_path(directory));
+        }
+        if !contains_path(&folder.path, &search_directory) {
+            continue;
+        }
+        if containing_folder.is_some_and(|containing_folder| {
+            tspath::compare_paths(&containing_folder.path, &folder.path, &options) == 0
+                || !contains_path(&containing_folder.path, &folder.path)
+        }) {
+            continue;
+        }
+        containing_folder = Some(folder);
+    }
+    containing_folder
+}
+
+// Go: ls/callhierarchy.go:572 callSite
 #[derive(Clone, Copy, Debug)]
 pub struct CallSite {
     pub declaration: Node,
@@ -1480,5 +1547,26 @@ impl LanguageService {
             }
         }
         declarations
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Go: ls/file_rename_test.go:77 TestGetContainingWorkspaceFolderCaseFolding
+    #[test]
+    fn test_get_containing_workspace_folder_case_folding() {
+        let folder = |path: &str, name: &str| WorkspaceFolder {
+            path: path.to_string(),
+            name: name.to_string(),
+        };
+        let workspace_folders = [
+            folder("/repo/\u{212A}\u{212A}\u{212A}\u{212A}", "outer"),
+            folder("/repo/kkkk/sub", "inner"),
+        ];
+        let folder =
+            get_containing_workspace_folder("/repo/kkkk/sub/src", &workspace_folders, false);
+        assert_eq!(folder.map(|folder| folder.name.as_str()), Some("inner"));
     }
 }

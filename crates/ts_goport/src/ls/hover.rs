@@ -574,7 +574,7 @@ pub fn get_documentation_from_declaration(
                             write_optional_entity_name(&mut b, tag.name());
                         }
                         SyntaxKind::JsDocAugmentsTag => {
-                            write_optional_entity_name(&mut b, tag.class_name());
+                            write_optional_entity_name(&mut b, tag.class_name().type_name());
                         }
                         SyntaxKind::JsDocTemplateTag => {
                             for (i, tp) in tag.type_parameters().iter().enumerate() {
@@ -1122,7 +1122,32 @@ impl QuickInfoWriter<'_> {
         let node = self.node;
         if flags.intersects(SymbolFlags::VARIABLE | SymbolFlags::PROPERTY | SymbolFlags::ACCESSOR) {
             self.write_new_line();
-            if !symbol.check_flags().intersects(CheckFlags::INDEX_SYMBOL) {
+            if symbol.check_flags().intersects(CheckFlags::INDEX_SYMBOL) {
+                self.dpw.borrow_mut().write_punctuation("(");
+                self.dpw.borrow_mut().write("index");
+                self.dpw.borrow_mut().write_punctuation(") ");
+                if symbol.parent().is_some() {
+                    self.write_symbol_classified(
+                        symbol.parent(),
+                        Node::NIL,
+                        SymbolFlags::NONE,
+                        SYMBOL_FORMAT_FLAGS,
+                    );
+                }
+                self.dpw.borrow_mut().write_punctuation("[");
+                for (i, info) in self
+                    .c
+                    .get_index_infos_of_index_symbol_exported(symbol)
+                    .into_iter()
+                    .enumerate()
+                {
+                    if i != 0 {
+                        self.dpw.borrow_mut().write_punctuation(" | ");
+                    }
+                    self.write_type_classified(info.key_type(), container, TYPE_FORMAT_FLAGS);
+                }
+                self.dpw.borrow_mut().write_punctuation("]: ");
+            } else {
                 if flags.intersects(SymbolFlags::PROPERTY) {
                     self.dpw.borrow_mut().write_punctuation("(");
                     self.dpw.borrow_mut().write("property");

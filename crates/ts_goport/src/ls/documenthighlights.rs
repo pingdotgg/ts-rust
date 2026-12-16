@@ -21,8 +21,10 @@ impl LanguageService {
         // Extract highlights for the current file only.
         let mut document_highlights: Vec<lsproto::DocumentHighlight> = Vec::new();
         if let Some(multi_document_highlights) = &result.multi_document_highlights {
+            let use_case_sensitive_file_names = self.use_case_sensitive_file_names();
+            let document_path = document_uri.path(use_case_sensitive_file_names);
             for mh in multi_document_highlights {
-                if mh.uri == *document_uri {
+                if mh.uri.path(use_case_sensitive_file_names) == document_path {
                     document_highlights.extend(mh.highlights.iter().copied());
                 }
             }

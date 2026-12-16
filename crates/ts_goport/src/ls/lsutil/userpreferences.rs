@@ -450,7 +450,7 @@ impl Preference for IndentStyle {
     }
 
     fn serialize(&self) -> LspAny {
-        number(self.0)
+        text(self.0)
     }
 }
 
@@ -1096,6 +1096,7 @@ mod tests {
                     ("includeInlayParameterNameHints", string("ALL")),
                     ("organizeImportsTypeOrder", string("FIRST")),
                     ("workspaceSymbolsScope", string("CURRENTPROJECT")),
+                    ("indentStyle", string("BLOCK")),
                 ]),
                 |p| {
                     p.quote_preference = QuotePreference::SINGLE;
@@ -1105,6 +1106,7 @@ mod tests {
                         IncludeInlayParameterNameHints::ALL;
                     p.organize_imports_type_order = OrganizeImportsTypeOrder::FIRST;
                     p.workspace_symbols_scope = WorkspaceSymbolsScope::CURRENT_PROJECT;
+                    p.format_code_settings.editor_settings.indent_style = IndentStyle::BLOCK;
                 },
             ),
             (
@@ -1133,7 +1135,6 @@ mod tests {
                 "numeric conversion and array filtering",
                 config(vec![
                     ("maximumHoverLength", LspAny::Number(9.8)),
-                    ("indentStyle", LspAny::Number(1.7)),
                     (
                         "autoImportFileExcludePatterns",
                         LspAny::Array(vec![
@@ -1146,7 +1147,6 @@ mod tests {
                 ]),
                 |p| {
                     p.maximum_hover_length = 9;
-                    p.format_code_settings.editor_settings.indent_style = IndentStyle::BLOCK;
                     p.auto_import_file_exclude_patterns =
                         vec!["first".to_string(), "second".to_string()];
                 },

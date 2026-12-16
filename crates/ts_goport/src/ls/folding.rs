@@ -6,8 +6,25 @@ use crate::spanmap::{Feature, Fidelity};
 
 use crate::frontend::scanner::get_leading_comment_ranges;
 
+/// Whether `text` has a char that is not white space before its first `\r` or
+/// `\n`.
+// PORT: Go has this loop two times in `adjustFoldingEnd`. An invalid byte
+// (Go U+FFFD) is no white space, and neither is the marker of the port form.
+fn has_text_before_line_end(text: &str) -> bool {
+    for ch in text.chars() {
+        if !is_white_space_like(ch) {
+            // Non-whitespace after closing bracket on the same line
+            return true;
+        }
+        if ch == '\r' || ch == '\n' {
+            break;
+        }
+    }
+    false
+}
+
 impl LanguageService {
-    // Go: ls/folding.go:22 ProvideFoldingRange
+    // Go: ls/folding.go:24 ProvideFoldingRange
     pub fn provide_folding_range(
         &self,
         ctx: &Context,
@@ -66,7 +83,7 @@ impl LanguageService {
         })
     }
 
-    // Go: ls/folding.go:86 adjustFoldingEnd
+    // Go: ls/folding.go:88 adjustFoldingEnd
     // adjustFoldingEnd adjusts the end line of folding ranges when the client signals lineFoldingOnly.
     // This mirrors the behavior of VS Code's built-in TypeScript extension (workaround for vscode#47240).
     // When lineFoldingOnly is true, we hide lines from startLine+1 to endLine. And to keep closing
@@ -111,7 +128,41 @@ impl LanguageService {
                         || fold_end_char == b'>'
                     {
                         if r.end_line > r.start_line {
-                            r.end_line -= 1;
+                            // Decide whether to adjust the end line based on the original content following the folding range
+                            let adjust_line = if source_file_is_content_mapped(source_file) {
+                                let original_text = source_file_original_text(source_file);
+                                let end = lsproto::Position {
+                                    line: r.end_line,
+                                    character: r.end_character.unwrap(),
+                                };
+                                let offset = lsconv::from_lsp_range_to_original(
+                                    &self.converters,
+                                    &source_file,
+                                    lsproto::Range { start: end, end },
+                                )
+                                .end();
+                                has_text_before_line_end(&original_text[offset as usize..])
+                            } else {
+                                // Decide based on the TS content
+                                let token_after_fold =
+                                    astnav::get_token_at_position(source_file, end_offset);
+                                let is_jsx_text = is_jsx_text(token_after_fold);
+                                let jsx_start = astnav::get_start_of_node(
+                                    token_after_fold,
+                                    source_file,
+                                    false, /*includeJSDoc*/
+                                );
+                                let is_jsx_text_same_line = is_jsx_text
+                                    && jsx_start >= end_offset
+                                    && !source_text[end_offset as usize..jsx_start as usize]
+                                        .contains(['\r', '\n']);
+                                // Keep JSX text visible on same line
+                                is_jsx_text_same_line
+                                    || has_text_before_line_end(&source_text[end_offset as usize..])
+                            };
+                            if adjust_line {
+                                r.end_line -= 1;
+                            }
                         }
                     }
                 }
