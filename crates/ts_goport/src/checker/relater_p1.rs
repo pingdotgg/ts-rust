@@ -1283,9 +1283,10 @@ impl Checker {
         let mut error_node = error_node;
         let r = self.get_relater();
         let order = self.open_variances.order.take();
+        let compares_markers = std::mem::take(&mut self.open_variances.compares_markers);
         let instantiations = self.total_instantiation_count;
+        let kind = self.relation_kind(relation);
         {
-            let kind = self.relation_kind(relation);
             let relation_size = relation.borrow().size();
             let mut rb = r.borrow_mut();
             rb.kind = kind;
@@ -1315,6 +1316,9 @@ impl Checker {
             (rb.overflow, has_error_chain, has_doubt)
         };
         let (mut overflow, mut has_error_chain, has_doubt) = ends(&r);
+        if result == Ternary::UNKNOWN && !compares_markers && self.has_frames() {
+            self.note_open_answer(kind, source, target);
+        }
         if has_doubt {
             let is_small = self
                 .total_instantiation_count

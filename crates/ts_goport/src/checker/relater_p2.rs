@@ -43,6 +43,20 @@ pub(crate) struct OpenVariances {
     pub(super) in_work: u32,
     /// `Checker::is_right_variance` runs.
     is_round: bool,
+    /// For the next comparison: it is one of `compute_variances`.
+    pub(super) compares_markers: bool,
+    /// What other code than the comparisons of `compute_variances` has asked
+    /// while variances were open, where only that gave the answer yes.
+    answers: Vec<OpenAnswer>,
+}
+
+/// `source` is related to `target` while variances are open.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct OpenAnswer {
+    kind: RelationKind,
+    source: TypeId,
+    target: TypeId,
+    time: Time,
 }
 
 /// How a comparison for variances answers a question about the order of the types
@@ -1138,10 +1152,15 @@ impl Checker {
                         let _ = self.set(slot, variances);
                     }
                     let group = self.variance_group.split_off(group_start);
+                    let is_open = self.is_open_answer_other(start, &group);
                     if self.open_variances.test != VarianceTest::None {
                         self.never_final();
-                    } else if let Some((group, question)) = self.group_of_variances(symbol, group) {
-                        frame = match self.settle_variances(frame, symbol, &group, question) {
+                    } else if let Some((group, question)) =
+                        self.group_of_variances(symbol, group, is_open)
+                    {
+                        frame = match self
+                            .settle_variances(frame, symbol, &group, question, is_open)
+                        {
                             Ok(frame) => frame,
                             Err(frame) => {
                                 return self.settle_each_variance(frame, symbol, type_parameters);
@@ -1156,6 +1175,7 @@ impl Checker {
                 if is_last {
                     self.variance_group.clear();
                     self.open_variances.questions.clear();
+                    self.open_variances.answers.clear();
                 }
             }
             if let Some(variances) = computed {
@@ -1260,7 +1280,9 @@ impl Checker {
                 let type_with_sub = self.create_marker_type(symbol, tp, marker_sub_type);
                 let mut is_assignable = |c: &mut Self, source, target| {
                     c.open_variances.order = order.filter(|_| c.has_frames());
+                    c.open_variances.compares_markers = true;
                     let is_assignable = c.is_type_assignable_to(source, target);
+                    c.open_variances.compares_markers = false;
                     c.open_variances.order = None;
                     is_assignable
                 };
@@ -1380,6 +1402,7 @@ impl Checker {
         &mut self,
         first: SymbolId,
         mut group: Vec<VarianceStackEntry>,
+        is_open: bool,
     ) -> Option<(Vec<VarianceStackEntry>, bool)> {
         let questions = (self.open_variances.questions)
             .extract_if(.., |it| group.iter().any(|entry| entry.symbol == it.symbol));
@@ -1392,8 +1415,57 @@ impl Checker {
         // Another thread can have been faster.
         let at = group.iter().position(|it| it.symbol == first)?;
         group.swap(0, at);
-        (group.len() > 1 || self.open_variances.reads_marker || has_question)
+        (group.len() > 1 || self.open_variances.reads_marker || has_question || is_open)
             .then_some((group, has_question))
+    }
+
+    /// `check_type_related_to_ex` has the result `Unknown`: `source` is related
+    /// to `target` only because variances are open.
+    ///
+    /// Go keeps what this decides, a conditional type for example. A checker that
+    /// asks when the variances are known can get another answer.
+    #[cold]
+    pub(super) fn note_open_answer(
+        &mut self,
+        kind: RelationKind,
+        source: TypeId,
+        target: TypeId,
+    ) {
+        let open = &self.open_variances;
+        if !open.is_round && open.test == VarianceTest::None {
+            let time = self.now();
+            self.open_variances.answers.push(OpenAnswer {
+                kind,
+                source,
+                target,
+                time,
+            });
+        }
+    }
+
+    /// The variances of `group` are known now. Is one of the answers since `start`
+    /// (`note_open_answer`) another one with them?
+    fn is_open_answer_other(&mut self, start: Time, group: &[VarianceStackEntry]) -> bool {
+        let answers = &mut self.open_variances.answers;
+        let first = answers.partition_point(|it| it.time < start);
+        let mut answers = answers.split_off(first);
+        if answers.is_empty() || self.open_variances.test != VarianceTest::None {
+            return false;
+        }
+        let mut seen = FxHashSet::default();
+        answers.retain(|it| seen.insert((it.kind, it.source, it.target)));
+        let slot = |c: &Self, it: &VarianceStackEntry| c.find_variance_links(it.symbol).variances();
+        let known: Vec<_> = group.iter().map(|it| self.get(slot(self, it))).collect();
+        self.try_variances(VarianceTest::None, |c| {
+            for (it, &variances) in group.iter().zip(&known) {
+                let _ = c.set(slot(c, it), variances);
+            }
+            let outer = std::mem::replace(&mut c.open_variances.is_round, true);
+            let is_other =
+                (answers.iter()).any(|it| !c.is_type_related_to_kind(it.source, it.target, it.kind));
+            c.open_variances.is_round = outer;
+            is_other
+        })
     }
 
     /// Before the variances of a circle of types go out. `frame` has computed
@@ -1408,12 +1480,15 @@ impl Checker {
     ///
     /// `has_question`: the order of the types decides something in them. When
     /// they can be other ones in another order, this fails and gives `frame` back.
+    ///
+    /// `is_open`: they are right for no order (`is_open_answer_other`).
     fn settle_variances(
         &mut self,
         frame: Frame,
         mut first: SymbolId,
         group: &[VarianceStackEntry],
         has_question: bool,
+        is_open: bool,
     ) -> Result<Frame, Frame> {
         let mut seen = FxHashSet::default();
         let reads_marker = std::mem::take(&mut self.open_variances.reads_marker);
@@ -1457,6 +1532,10 @@ impl Checker {
                 // Nobody asks for its variances.
                 first = self.unknown_symbol;
             }
+        }
+        if is_open {
+            right_after.fill(false);
+            first = self.unknown_symbol;
         }
         let frame = self.begin();
         let time = self.now();
