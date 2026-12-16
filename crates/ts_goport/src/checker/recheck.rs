@@ -187,6 +187,9 @@ impl Checker {
         }
         // It makes slots empty that other threads have filled.
         goport_cell::writers::stop();
+        // A second computation that meets a sign of `shared_rules.rs` stops
+        // nothing: the types of all later ones would be errors.
+        let is_stopped = self.is_stopped.take();
         self.end_file();
         for (first, second, place) in std::mem::take(&mut r.dropped) {
             self.compare_dropped(r, first, second, place);
@@ -205,6 +208,7 @@ impl Checker {
         for sig in std::mem::take(&mut r.signatures) {
             self.recheck_signature(r, sig);
         }
+        self.is_stopped = is_stopped;
         r.report.print();
     }
 

@@ -1647,8 +1647,10 @@ impl Checker {
     /// No other computation runs.
     #[cfg(debug_assertions)]
     pub(super) fn alone<T>(&mut self, compute: impl FnOnce(&mut Self) -> T) -> T {
-        // As each expression does. Else all of them reach the limit together.
+        // As each expression does. Else all of them reach the limit together,
+        // also with the costs that they pay (`Checker::expression`).
         self.instantiation_count = 0;
+        self.infer_memo.checked_expressions += 1;
         let statement = self.frames.values.begin_statement(false);
         let result = compute(self);
         let _ = self.end_statement(statement);
