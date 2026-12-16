@@ -659,8 +659,8 @@ impl Checker {
             Some(most) if self.job_order.work <= most => false,
             Some(_) => {
                 self.job_order.guess.set(Some(0));
-                // No memo keeps what comes now.
-                lazy::touch();
+                // Also what begins only now: it would go out as a fact.
+                self.never_final();
                 true
             }
         }
