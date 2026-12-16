@@ -1237,7 +1237,8 @@ impl Checker {
                         }
                     }
                 }
-                if is_last {
+                // A test takes its own back (`try_variances`).
+                if is_last && self.open_variances.test == VarianceTest::None {
                     self.variance_group.clear();
                     self.open_variances.questions.clear();
                     self.open_variances.answers.clear();
