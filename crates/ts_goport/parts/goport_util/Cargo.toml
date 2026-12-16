@@ -64,11 +64,6 @@ nix = { version = "=0.31.3", default-features = false, features = ["event"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 notify = { version = "=8.2.0", default-features = false, features = ["macos_fsevent"] }
 
-# fswatch/windows.rs: ReadDirectoryChangesW through notify's safe
-# `ReadDirectoryChangesWatcher` (see the module comment).
-[target.'cfg(windows)'.dependencies]
-notify = { version = "=8.2.0", default-features = false }
-
 [features]
 # Go build tag `noembed`: the lib files are read from next to the binary, not
 # embedded (src/frontend/bundled.rs). Build it through ts_goport's feature.

@@ -1474,8 +1474,9 @@ each message and after each wake-up. Go `WaitForBackgroundTasks` runs
   (`src/fswatch/{inotify,fanotify}_linux.rs` on the `unix.rs` shim:
   `nix::sys::fanotify`, `name-to-handle-at`, `rustix`, `std`), kqueue
   (`kqueue.rs` on `unix_bsd.rs`), FSEvents (`fsevents_darwin.rs` on the
-  `notify` crate's `FsEventWatcher`) and Windows (`windows.rs` on the
-  `notify` crate). `fsevents_darwin.rs` lists what `notify` changes: its
+  `notify` crate's `FsEventWatcher`) and Windows (`windows.rs` on
+  `goport_cell::windows::FolderChanges`, because `notify` does not tell when
+  Windows drops changes). `fsevents_darwin.rs` lists what `notify` changes: its
   stream flags and latency, no event IDs (the event list's own sequence),
   one event per flag (every remove and rename checks with lstat) and no
   stream for a root that is gone. The server makes the in-process LSP
