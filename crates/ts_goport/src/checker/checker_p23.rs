@@ -527,6 +527,21 @@ impl Checker {
         false
     }
 
+    /// A text of a signature with the mapper `m` names `written`, a parameter of
+    /// its declaration (`y is string`). Go keeps the written type only when the
+    /// signature has the same symbol, so when the type of the parameter was known
+    /// before the instantiation. Does the first file that asks decide that?
+    pub(crate) fn is_parameter_by_order(&mut self, written: SymbolId, m: MapperId) -> bool {
+        m.is_some()
+            && self.has_frames()
+            && is_parameter_declaration(written.value_declaration())
+            && !(m.maps_this_only() && self.is_thisless(written))
+            && {
+                let t = self.get_type_of_symbol(written);
+                !self.could_contain_type_variables(t)
+            }
+    }
+
     /// The second part of Go `instantiateSymbol`. `id` is from
     /// `take_symbol_id`.
     pub(crate) fn new_instantiated_symbol(

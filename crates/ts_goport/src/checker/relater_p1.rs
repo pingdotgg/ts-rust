@@ -2529,7 +2529,14 @@ impl Checker {
         max_depth: i32,
     ) -> bool {
         debug_assert_eq!(stack.len(), ids.len());
-        debug_assert!(probe_key == RecursionKey::NONE || probe_key == self.stack_recursion_key(t));
+        // Another job can have asked for `t` in the other way since then
+        // (`note_creator`), and that changes the key.
+        debug_assert!(
+            probe_key == RecursionKey::NONE
+                || probe_key == self.stack_recursion_key(t)
+                || (t.object_flags())
+                    .contains(ObjectFlags::FROM_TYPE_NODE | ObjectFlags::NOT_FROM_TYPE_NODE)
+        );
         if stack.len() as i32 >= max_depth {
             let (identity, key) = if probe_key != RecursionKey::NONE {
                 let identity: Option<RecursionId> = probe_key.into();
