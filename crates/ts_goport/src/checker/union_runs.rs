@@ -104,8 +104,7 @@ impl Checker {
         drop(long);
         let before = order.compared_parts.get();
         let c = self.compare_types(t1, t2);
-        if order.compared_parts.get().wrapping_sub(before) > LONG_COMPARE && !order.needs_id.get()
-        {
+        if order.compared_parts.get().wrapping_sub(before) > LONG_COMPARE && !order.needs_id.get() {
             order.long_compares.borrow_mut().insert(pair, c);
         }
         c
