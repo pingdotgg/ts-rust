@@ -1516,7 +1516,7 @@ impl Checker {
         if !self.has_frames() {
             self.set_unfinished(slot, self.resolving_signature);
         } else if cached.is_some() {
-            old = self.get(slot);
+            old = self.own_signature(node);
         }
         let mut result = self.resolve_signature(node, candidates_out_array, check_mode);
         self.resolution_start = save_resolution_start;

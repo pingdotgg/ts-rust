@@ -448,8 +448,28 @@ fn owner_slot(page: u32) -> (u32, usize) {
 #[inline(always)]
 #[must_use]
 pub fn owner(h: u32) -> u32 {
+    let owner = page_owner(h);
+    if cfg!(debug_assertions) && owner == JOB {
+        0
+    } else {
+        owner
+    }
+}
+
+#[inline(always)]
+fn page_owner(h: u32) -> u32 {
     let (at, offset) = owner_slot(h / PAGE_UNITS);
     raw::load32(at, offset)
+}
+
+/// The owner of the objects of a `Bump::of_job`, in a debug build.
+const JOB: u32 = u32::MAX;
+
+/// True for an object of a `Bump::of_job`. Only a debug build knows it.
+#[inline(always)]
+#[must_use]
+pub fn is_of_job(h: u32) -> bool {
+    cfg!(debug_assertions) && h != NIL && page_owner(h) == JOB
 }
 
 fn set_owner(first_page: u32, pages: u32, owner: u32) {
@@ -459,7 +479,9 @@ fn set_owner(first_page: u32, pages: u32, owner: u32) {
             OWNERS[(page >> 10) as usize].store(take_pages(1), Ordering::Relaxed);
         }
         let (at, offset) = owner_slot(page);
-        raw::store32(at, offset, owner);
+        // The table is older than the store, but only the thread that has the
+        // page writes here.
+        crate::writers::allow(|| raw::store32(at, offset, owner));
     }
 }
 
@@ -1167,6 +1189,13 @@ impl Bump {
             #[cfg(any(debug_assertions, feature = "stress"))]
             places: reuse::Places::new(),
         }
+    }
+
+    /// For the objects of one job. Later jobs use their places again, so no
+    /// table that lives longer may have one as a key. `is_of_job` finds them.
+    #[must_use]
+    pub const fn of_job() -> Self {
+        Self::with_owner(if cfg!(debug_assertions) { JOB } else { 0 })
     }
 
     /// The owner of the objects (`with_owner`), or 0.

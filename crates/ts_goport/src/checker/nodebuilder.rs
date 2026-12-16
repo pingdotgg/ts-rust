@@ -576,7 +576,8 @@ impl Checker {
     /// The builder has the module specifiers too, and would find them without
     /// a lookup. It must stay: a text around the lost computation is open, and
     /// at its end this builder forgets the nodes of the memory that it frees.
-    pub(crate) fn forget_printed_types(&self) {
+    pub(crate) fn forget_printed_types(&mut self) {
+        self.forget_texts();
         let Some(nb) = &self.type_to_string_nodebuilder else {
             return;
         };

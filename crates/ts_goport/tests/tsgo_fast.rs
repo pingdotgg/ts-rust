@@ -397,6 +397,39 @@ declare namespace JSX {
 const list = [<div />, <div a={p => p} />, <div a={p => p} />, <div a={p => p.toFixed} />];
 ";
 
+/// The first question for the type of `module.exports` leaves an entry on the
+/// stack of Go, and that hides the circle of `exports.b`. Each file needs the
+/// entry, also when the job of another file has found the type.
+#[test]
+fn an_export_of_an_export_has_its_type_in_each_file() {
+    let files = [
+        (
+            "w.js",
+            "const m = require('./j');\nmodule.exports.z = m.b;\n",
+        ),
+        (
+            "j.js",
+            "module.exports.a = function a() {};\nmodule.exports.b = module.exports.a;\n",
+        ),
+        (
+            "tsconfig.json",
+            r#"{"compilerOptions": {"checkJs": true, "noCheck": true, "declaration": true,
+                "types": [], "outDir": "out"}, "files": ["w.js", "j.js"]}"#,
+        ),
+    ];
+    let files = files.map(|(name, text)| (name.to_string(), text.to_string()));
+    let dir = scratch("exports", &files);
+    for args in [&["-p", "."] as &[&str], &["-p", ".", "--fast"]] {
+        let output = tsgo(&dir, args, &[]);
+        assert_eq!(output.status.code(), Some(0), "{}", stdout(&output));
+        for (file, line) in [("w", "var z: () => void;"), ("j", "var b: () => void;")] {
+            let text = fs::read_to_string(dir.join(format!("out/{file}.d.ts"))).unwrap();
+            assert!(text.contains(line), "{args:?} {file}: {text}");
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
 /// The counts of `ELEMENTS` are those of Go.
 #[test]
 fn elements_add_the_counts_of_go() {
@@ -484,10 +517,61 @@ export function get() {{ return options; }}
     fs::remove_dir_all(&dir).unwrap();
 }
 
-/// The text of a program without `--fast`. With it the text is the same in the
-/// order of the program, in the other order and in random orders of the files,
-/// with 1 and 4 threads.
-fn text_in_each_order(name: &str, files: &[(&str, &str)], root: &str) -> String {
+/// After an edit, Go prints the declarations of the changed file and checks it
+/// then, with the same checker. Only that order gives this error: the first run
+/// has none.
+#[test]
+fn a_run_after_an_edit_finds_the_errors_of_go() {
+    let text = "export function listen({ server: { port = 8080 } } = { server: {} }): number { return port; }\n";
+    let config = r#"{ "compilerOptions": { "incremental": true, "noEmit": true, "strict": true, "types": [], "lib": ["es2015"] }, "files": ["a.ts", "b.ts"] }"#;
+    let files = [
+        ("a.ts", text),
+        ("b.ts", "export {};\n"),
+        ("tsconfig.json", config),
+    ];
+    let dir = scratch(
+        "edit",
+        &files.map(|(name, text)| (name.into(), text.into())),
+    );
+    assert_eq!(stdout(&tsgo(&dir, &["--fast"], &[])), "");
+    fs::write(dir.join("a.ts"), format!("// An edit.\n{text}")).unwrap();
+    let output = tsgo(&dir, &["--fast"], &[]);
+    let go = "a.ts(2,36): error TS2339: Property 'port' does not exist on type '{}'.\n";
+    assert_eq!(stdout(&output), go);
+    assert_eq!(output.status.code(), Some(2));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Go checks `create.ts` first, where the circle of `create` begins. The job of
+/// `use.ts` can enter the circle at another place, and no error tells it.
+#[test]
+fn a_circle_of_two_files_has_the_outputs_of_go() {
+    let create = "export function create() { return (next: ReturnType<typeof create>) => null; }\n";
+    let use_ = "import { create } from './create';\nexport const app = { start() { return create(); } };\nexport const n: number = app.start();\n";
+    let more =
+        "import { create } from './create';\nexport const more = { create: () => create };\n";
+    let files = [("create.ts", create), ("use.ts", use_), ("more.ts", more)];
+    let files = files.map(|(name, text)| (name.into(), text.into()));
+    let dir = scratch("circle_dts", &files);
+    for implicit_any in ["true", "false"] {
+        let args = "create.ts use.ts more.ts --declaration --outDir out --fast --noImplicitAny";
+        let args: Vec<_> = args.split(' ').chain([implicit_any]).collect();
+        let error = "use.ts(3,14): error TS2322: Type '(next: ReturnType<typeof create>) => null' is not assignable to type 'number'.\n";
+        assert_eq!(stdout(&tsgo(&dir, &args, &[])), error, "{args:?}");
+        let dts = fs::read_to_string(dir.join("out/use.d.ts")).unwrap();
+        let start = "start(): (next: ReturnType<typeof create>) => null;";
+        assert!(dts.contains(start), "{args:?}: {dts}");
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The text of a program without `--fast`, with `checkers`. With `--fast` the
+/// text is the same in the order of the program, in the other order and in
+/// random orders of the files, with 1 and 4 threads.
+///
+/// Where the answer of Go depends on the number of checkers, it is 16 for a
+/// second check of some files (`place_in_line`), and 4 for one of all files.
+fn text_in_each_order(name: &str, files: &[(&str, &str)], root: &str, checkers: &str) -> String {
     let files: Vec<(String, String)> = files
         .iter()
         .map(|&(name, text)| (name.into(), text.into()))
@@ -503,9 +587,13 @@ fn text_in_each_order(name: &str, files: &[(&str, &str)], root: &str) -> String 
         "--moduleResolution",
         "bundler",
         root,
-        "--fast",
     ];
-    let text = stdout(&tsgo(&dir, &args[..args.len() - 1], &[]));
+    let text = stdout(&tsgo(
+        &dir,
+        &[&args[..], &["--checkers", checkers]].concat(),
+        &[],
+    ));
+    let args = [&args[..], &["--fast"]].concat();
     assert_eq!(stdout(&tsgo(&dir, &args, &[])), text, "{name}");
     for order in ["", "rev", "1", "2", "3", "4"] {
         for threads in ["1", "4"] {
@@ -534,7 +622,7 @@ fn an_error_of_a_circle_shows_as_in_go() {
         ),
         ("d.ts", "import { w } from './b';\nexport const n = w;\n"),
     ];
-    let text = text_in_each_order("circle_error", &files, "a.ts");
+    let text = text_in_each_order("circle_error", &files, "a.ts", "16");
     assert_eq!(text.matches(": error TS").count(), 3, "{text}");
     assert!(!text.contains("b.ts(4,"), "{text}");
 }
@@ -562,7 +650,7 @@ fn a_circle_in_the_check_of_a_type_loses_no_error() {
             "import * as m2 from './m2';\nexport function f0(a: null) { return null! as { y?: m2.t2 }; }\n",
         ),
     ];
-    let text = text_in_each_order("circle_in_check", &files, "m3.ts");
+    let text = text_in_each_order("circle_in_check", &files, "m3.ts", "16");
     for error in ["m0.ts(3,13): error TS2456", "m0.ts(4,26): error TS7022"] {
         assert!(text.contains(error), "{text}");
     }
@@ -659,7 +747,7 @@ export declare const api: Api<string, typeof coreName | typeof reactName>;
 ",
         ),
     ];
-    let text = text_in_each_order("late_member", &files, "use.ts");
+    let text = text_in_each_order("late_member", &files, "use.ts", "4");
     assert_eq!(text.matches(": error TS2344").count(), 3, "{text}");
 }
 

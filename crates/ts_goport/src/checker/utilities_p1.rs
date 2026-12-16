@@ -1324,24 +1324,33 @@ impl Checker {
     /// them when it walks the members of a union (`mapType` in
     /// `getSpreadType`, checker.go:13654 and 13663, and in `getRestType`,
     /// 18230; `SameMap` in `getWidenedTypeWithContext`, 18813). One thread
-    /// makes one walk, so a type can keep its number in it. A type comes
-    /// after the types that it is made from. Types that are not of one walk
-    /// are in the order of their source types.
+    /// makes all walks for one literal, so a type can keep its number in them.
+    /// A type comes after the types that it is made from. Types that are not of
+    /// one walk are in the order of their source types.
     fn compare_made_types(&self, t1: TypeId, t2: TypeId) -> i32 {
-        fn steps(t: TypeId) -> u32 {
+        /// How often `t` has a type of an earlier check of its literal in it, how
+        /// often it was copied since then (widened, made regular), and the type
+        /// before that.
+        fn origin(t: TypeId) -> (u32, u32, TypeId) {
             let from = t.made_from();
             if from.is_nil() {
-                return 0;
+                return (0, 0, t);
             }
             let own = |s: TypeId| s.is_some() && s.symbol() == t.symbol() && s.has_given_members();
-            let of = |s: TypeId| if own(s) { steps(s) + 1 } else { 0 };
-            of(from.left()).max(of(from.right()))
+            let left = own(from.left()).then(|| origin(from.left()));
+            if from.place() == 0 {
+                return left.map_or((0, 0, t), |(checks, copies, t)| (checks, copies + 1, t));
+            }
+            let right = own(from.right()).then(|| origin(from.right()).0 + 1);
+            let left = left.map(|left| left.0);
+            (left.max(right).unwrap_or(0), 0, t)
         }
-        let c = steps(t1).cmp(&steps(t2)) as i32;
+        let (origin1, origin2) = (origin(t1), origin(t2));
+        let c = (origin1.0, origin1.1).cmp(&(origin2.0, origin2.1)) as i32;
         if c != 0 {
             return c;
         }
-        let (from1, from2) = (t1.made_from(), t2.made_from());
+        let (from1, from2) = (origin1.2.made_from(), origin2.2.made_from());
         if from1.is_some() && from2.is_some() {
             let c = self.compare_nodes(from1.pattern(), from2.pattern());
             if c != 0 {
@@ -2556,7 +2565,8 @@ type T76 = typeof f<boolean> | [string] | {} | { x: 1 };
                     list[middle..].sort_by(|&a, &b| c.compare_types(a, b).cmp(&0));
                 }
                 let go = go_union_members(c, &list);
-                let (set, _, ordered) = c.add_types_to_union(&list);
+                let mut set = TypeSet::new();
+                let (_, ordered) = c.add_types_to_union(&list, &mut set);
                 assert_eq!((&set[..], ordered), (&go[..], true), "round {round}");
                 for &t in types {
                     let want = binary_search_func(&go[..], t, |&a, &b| c.compare_types(a, b));
@@ -2630,7 +2640,8 @@ type Copy = ReturnType<typeof spread>;
                 [n, s, copy],
             ] {
                 let go = go_union_members(c, &list);
-                let (set, _, ordered) = c.add_types_to_union(&list);
+                let mut set = TypeSet::new();
+                let (_, ordered) = c.add_types_to_union(&list, &mut set);
                 assert_eq!((&set[..], ordered), (&go[..], false), "{list:?}");
             }
         });
@@ -2647,7 +2658,8 @@ type Copy = ReturnType<typeof spread>;
                     .map(|_| types[next_random(&mut state) % types.len()])
                     .collect();
                 let go = go_union_members(c, &list);
-                let (set, _, ordered) = c.add_types_to_union(&list);
+                let mut set = TypeSet::new();
+                let (_, ordered) = c.add_types_to_union(&list, &mut set);
                 assert_eq!((&set[..], ordered), (&go[..], true), "n {n}");
             }
         });
@@ -2729,10 +2741,12 @@ type Copy = ReturnType<typeof spread>;
                     .collect();
                 assert!(bare.iter().all(|symbol| symbol.go_id() == 0));
                 let members = if merge {
-                    let (members, _, ordered) = c.add_types_to_union(&list);
+                    let mut members = TypeSet::new();
+                    let (_, ordered) = c.add_types_to_union(&list, &mut members);
                     assert!(!ordered, "the merge gave up");
-                    let again = c.add_types_to_union(&list);
-                    assert_eq!((&again.0, again.2), (&members, true));
+                    let mut again = TypeSet::new();
+                    let (_, ordered) = c.add_types_to_union(&list, &mut again);
+                    assert_eq!((&again, ordered), (&members, true));
                     members.to_vec()
                 } else {
                     go_union_members(c, &list)

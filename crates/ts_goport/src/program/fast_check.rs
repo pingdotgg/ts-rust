@@ -29,6 +29,10 @@
 //! These checks have a budget (`most_work`). When it is empty, the check of the
 //! whole program takes less time, so it starts at once.
 //!
+//! The errors of a file and its outputs come from one check. So the checker of a
+//! check after the last job also makes what the job of the file has made after
+//! its check (`Pass::check_lines`).
+//!
 //! # A cycle
 //!
 //! A value that needs itself gets another type or an error where the check
@@ -54,8 +58,6 @@
 //!   only (`State::private`);
 //! - an output of a file with a sign or a cycle is not the same in each order
 //!   (`file_jobs::answer_in_job`);
-//! - a file is checked again after the last job, and its job has printed a
-//!   declaration file or looked for errors in it;
 //! - with `noEmitOnError`, an error is not in each order;
 //! - a worker has a panic. The second check has it too, or the first one came
 //!   from the types of two workers that do not fit together.
@@ -71,10 +73,10 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Condvar;
 
-use super::file_jobs::FileJobs;
+use super::file_jobs::{FileJobs, as_worker, set_checker_of};
 use super::file_queue::FileQueue;
 use super::*;
-use crate::checker::file_job::{CYCLE_CODES, ForeignNodes, Others};
+use crate::checker::file_job::{CYCLE_CODES, ForeignNodes, IMPLICIT_ANY_CODES, Others};
 use crate::checker::frames::JobEnds;
 use crate::checker::job_order::{Budget, First, Firsts};
 use crate::checker::store_stats::Stats;
@@ -158,11 +160,13 @@ struct Checked {
     globals: Vec<Diagnostic>,
     /// `FileJob::hides_errors`.
     hides_errors: bool,
-    /// `FileJob::has_lost_hidden`.
-    has_lost_hidden: bool,
+    /// `FileJob::drops_other_errors`.
+    drops_other_errors: bool,
     /// The checker was no worker of the store. So it has each error of the
     /// file that Go has, also those of facts that others have.
     is_as_go: bool,
+    /// What the check has looked up.
+    lookups: Lookups,
 }
 
 /// A doubt about the first creators of types (`JobOrder::is_open_by_order`) is
@@ -199,8 +203,11 @@ impl AsGo {
     /// `checker` has checked the files that come before `file`.
     fn new(checker: &mut Checker, file: Node, check: Check) -> AsGo {
         let seen = checker.job.diagnostics.all().len();
-        let diagnostics = check(checker, file);
-        checker.produce_deferred_diagnostics();
+        let (diagnostics, lookups) = with_lookups(|| {
+            let diagnostics = check(checker, file);
+            checker.produce_deferred_diagnostics();
+            diagnostics
+        });
         let found = &mut checker.job.diagnostics;
         let others = found.all()[seen..].iter();
         AsGo {
@@ -210,8 +217,9 @@ impl AsGo {
                 own: found.get_diagnostics_for_file(file),
                 globals: found.get_global_diagnostics(),
                 hides_errors: false,
-                has_lost_hidden: false,
+                drops_other_errors: false,
                 is_as_go: true,
+                lookups,
             },
         }
     }
@@ -349,8 +357,6 @@ struct State {
     limits: Vec<(usize, Vec<Diagnostic>)>,
     /// What the jobs leave to each other.
     foreign: Option<Arc<ForeignNodes>>,
-    /// What the check of each file has looked up.
-    lookups: Vec<Lookups>,
     panic: Option<Box<dyn std::any::Any + Send>>,
 }
 
@@ -504,7 +510,9 @@ impl Pass {
                 }
             });
         }
-        if let Some(emit) = &self.emit {
+        // Not after a stop: this checker can have ended its last check early, and
+        // then it panics (`check_not_canceled`).
+        if let Some(emit) = self.emit.as_ref().filter(|_| !self.is_stopped()) {
             emit.run_rest(me, |file| self.position[file.file_index()].is_some());
         }
         with_checker_at(me, |checker| checker.is_stopped = None);
@@ -588,8 +596,9 @@ impl Pass {
             own: checker.job.diagnostics.get_diagnostics_for_file(file),
             globals: checker.get_global_diagnostics(),
             hides_errors: checker.job.hides_errors,
-            has_lost_hidden: checker.job.has_lost_hidden,
+            drops_other_errors: checker.job.drops_other_errors(),
             is_as_go: false,
+            lookups,
         };
         let open_texts = std::mem::take(&mut checker.job.open_texts);
         // Also the errors of the start in this file.
@@ -606,7 +615,9 @@ impl Pass {
         // without the cycle.
         let is_silent = has_cycle && cycle_errors.is_empty();
         let order_shows = is_silent
-            || has_cycle && !is_equal(&check_backwards(checker, file, check), &checked.diagnostics);
+            || has_cycle
+                && (checker.job.has_late_nodes
+                    || !is_equal(&check_backwards(checker, file, check), &checked.diagnostics));
         if has_doubt {
             // The outputs are of the types of one order.
             has_doubt = self.emit.is_some()
@@ -615,6 +626,11 @@ impl Pass {
                     &checked.diagnostics,
                 );
             has_sign = has_doubt;
+        }
+        if !checker.no_implicit_any {
+            let is_shown = |error: &Diagnostic| !IMPLICIT_ANY_CODES.contains(&error.code);
+            checked.diagnostics.retain(is_shown);
+            checked.own.retain(is_shown);
         }
         let first = is_open.then(|| checked.diagnostics.clone());
         // Before the file counts as checked (`State::open`).
@@ -646,13 +662,7 @@ impl Pass {
         self.recheck(checker, cause.is_some());
         let is_known = first.is_some_and(|first| is_equal(&first, &checked.diagnostics));
         // The later work of the file is for the checker that has its types.
-        with_tables(|tables| {
-            let checkers = tables
-                .file_associations
-                .get()
-                .expect("checker pool not made");
-            checkers[file.file_index()].store(me, Ordering::Relaxed);
-        });
+        set_checker_of(file, me);
         let mut state = self.lock();
         state.has_errors |= !checked.diagnostics.is_empty();
         if has_cycle || private > 0 {
@@ -667,7 +677,6 @@ impl Pass {
         state.cycle_errors.extend(cycle_errors);
         let open_texts = open_texts.into_iter();
         (state.open_texts).extend(open_texts.filter_map(|file| self.position[file.file_index()]));
-        state.lookups.push(lookups);
         state.results[i] = Some(checked);
         state.queue.done(i);
         state.open -= 1;
@@ -898,12 +907,14 @@ impl Pass {
     }
 
     /// A new checker for each line checks its files. The results of the ones
-    /// that are wanted, or None when that costs too much.
+    /// that are wanted, or None when that costs too much. The checker also makes
+    /// what the jobs of these have made after their check.
     fn check_lines(&self, lines: Vec<(Vec<Node>, Vec<Node>)>, check: Check) -> Option<Vec<AsGo>> {
         let workers = checker_count();
         let jobs = lines.into_iter().enumerate().map(|(at, (line, wanted))| {
             let me = at % workers;
             let budget = OfThreads::clone(&self.budget);
+            let (declarations, emit) = (self.declarations, self.emit.clone());
             send_thread_job(me, move || {
                 let last = *line.last().expect("not empty");
                 let mut checker = new_checker(me, last, &budget);
@@ -918,6 +929,18 @@ impl Pass {
                         None
                     });
                     results.collect::<Vec<_>>()
+                });
+                as_worker(&mut checker, || {
+                    for file in wanted.into_iter().take_while(|_| !budget.is_over()) {
+                        set_checker_of(file, me);
+                        if declarations {
+                            with_declaration_diagnostic_cache(|cache| cache.remove(&file));
+                            with_lookups(|| get_declaration_diagnostics_for_file(file));
+                        }
+                        if let Some(emit) = &emit {
+                            emit.run_again(file);
+                        }
+                    }
                 });
                 // The start of `checker`, which shares nothing, has ended this
                 // for the thread.
@@ -991,7 +1014,6 @@ impl Pass {
         if !is_good || (self.emit.as_ref()).is_some_and(|emit| !emit.wait()) {
             return None;
         }
-        let lookups = std::mem::take(&mut state.lookups);
         let results = state.results.iter_mut();
         let mut results: Vec<_> = results.map(|r| r.take().unwrap_or_default()).collect();
         let mut errors = std::mem::take(&mut state.later_errors);
@@ -1029,7 +1051,7 @@ impl Pass {
         // one has the value (the parameters of a function expression).
         let hidden = |e: &&LaterError| e.is_public && results[e.file].hides_errors;
         again.extend(errors.iter().filter(hidden).map(|error| error.file));
-        again.extend((0..results.len()).filter(|&i| results[i].has_lost_hidden));
+        again.extend((0..results.len()).filter(|&i| results[i].drops_other_errors));
         again.extend(std::mem::take(&mut state.open_texts));
         // A check alone has found an error in a later file. In Go a file before
         // both can have asked for the fact first, in another way. Then one checker
@@ -1055,11 +1077,6 @@ impl Pass {
             }
         }
         drop(state);
-        let has_types = self.works_after_check() && options().get_emit_declarations();
-        if let Some(&i) = again.first().filter(|_| has_types) {
-            Stats::add_redo(|| format!("{}: a declaration of another order", self.name(i)));
-            return None;
-        }
         let Some(found) = self.check_in_lines(&again, check) else {
             Stats::add_redo(|| TOO_MUCH.to_string());
             return None;
@@ -1112,7 +1129,7 @@ impl Pass {
             Stats::add_redo(|| format!("{}: a limit decides", self.name(i)));
             return None;
         }
-        lookups.iter().for_each(use_lookups);
+        results.iter().for_each(|r| use_lookups(&r.lookups));
         self.keep_first_globals(&mut results);
         let globals = results.iter_mut();
         let globals = globals.flat_map(|r| std::mem::take(&mut r.globals));

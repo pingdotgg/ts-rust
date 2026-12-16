@@ -304,7 +304,9 @@ impl Checker {
             | CheckMode::SKIP_CONTEXT_SENSITIVE
             | CheckMode::SKIP_GENERIC_FUNCTIONS;
         if self.has_frames() && check_mode.intersects(early) {
-            self.job.early_assertion_types.insert(node, expr_type);
+            self.job
+                .early_assertion_types
+                .insert(lasting(node), expr_type);
         } else {
             if check_mode.intersects(CheckMode::FORCE_TUPLE) {
                 // The text of an error about an argument checks its elements again
@@ -312,8 +314,11 @@ impl Checker {
                 // call does not see that.
                 self.only_for_job();
             }
-            self.job.assertion_types.insert(node, expr_type);
+            self.job.assertion_types.insert(lasting(node), expr_type);
             self.job.early_assertion_types.remove(&node);
+            if self.is_for_other_job(get_source_file_of_node(node)) {
+                let _ = self.set(AssertedType(node), expr_type);
+            }
         }
         self.check_node_deferred(node);
         self.get_type_from_type_node(type_node)
@@ -342,9 +347,13 @@ impl Checker {
     pub fn check_assertion_deferred(&mut self, node: Node) {
         let type_node = node.type_();
         let known = self.job.assertion_types.get(&node).copied();
-        // Not known: another thread of the store has computed the type of the
-        // assertion, and left the node to this job.
-        let known = known.unwrap_or_else(|| self.check_expression(node.expression()));
+        // Not known: another job has computed the type of the assertion, and left
+        // the node to this one. The expression can have another type by now: that
+        // of `this` comes from the call around it.
+        let mut known = known.unwrap_or_else(|| self.get(AssertedType(node)));
+        if known.is_nil() {
+            known = self.check_expression(node.expression());
+        }
         let base = self.get_base_type_of_literal_type(known);
         let expr_type = self.get_regular_type_of_object_literal(base);
         let target_type = self.get_type_from_type_node(type_node);

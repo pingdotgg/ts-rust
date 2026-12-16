@@ -1802,9 +1802,11 @@ pub(crate) fn bind_after_parse(file: &SourceFile) -> bool {
 // PORT: not in Go (bindgap1, go-note 5.2 B1). Go binds when the program is
 // made (program.go:600 BindSourceFiles), and the bind reads only its file
 // (binder.go:120 to :130, `file.BindOnce`), so an early bind gives the same
-// output when nothing sees it before `bind_all`: `file_bind` stays empty
-// until then, so the "Symbols" sum and the file format lines read no bind. A
-// bind writes the binder fields of the nodes and the binder bits of their
+// output when nothing sees it before `bind_all`. The files that start here get
+// their `file_bind` there. A file of `bind_after_parse` has it at once, so the
+// two places that can come before `bind_all` ask if it ran: the "Symbols" sum
+// (`symbol_count`) and the file format lines (`IncludeProcessor::program_bound`).
+// A bind writes the binder fields of the nodes and the binder bits of their
 // flags (`BINDER_ADDED_FLAGS`) while it runs; no code from the load to
 // `bind_all` reads them (bindgap1 report section 2).
 // Go binds a program with a syntactic diagnostic only to emit it or for
@@ -2828,6 +2830,13 @@ fn checker_count_of(
     limit_checkers(checker_count, files)
 }
 
+/// The checker count of exact mode, also when the program is in fast mode.
+fn go_checker_count(np: &crate::frontend::compiler::NewProgram) -> usize {
+    let count = np.options().checkers.map_or(4, i64::from);
+    let count = if np.single_threaded() { 1 } else { count };
+    limit_checkers(count, np.files.len())
+}
+
 /// The count of Go for a program that wants `count` checkers.
 fn limit_checkers(count: i64, files: usize) -> usize {
     count.min(files as i64).min(256).max(1) as usize
@@ -2862,10 +2871,7 @@ fn create_checkers() -> CheckerPool {
         Some(np) => {
             let (associations, split) = ls_program::take_checker_split(&np, count);
             if split.is_some() {
-                // Not the count of threads that the check has.
-                let count = np.options().checkers.map_or(4, i64::from);
-                let count = if np.single_threaded() { 1 } else { count };
-                (tables.go_split).plan(&np, limit_checkers(count, tables.source_files.len()));
+                (tables.go_split).plan(&np, go_checker_count(&np));
             }
             pool.split = split;
             associations
@@ -2977,6 +2983,29 @@ pub fn goes_before(file: Node, other: Node) -> bool {
 /// jobs of the check make the outputs (`file_jobs`).
 pub(crate) fn uses_store() -> bool {
     crate::fast_mode::enabled()
+}
+
+/// PORT: not in Go. Starts the split that the current program needs when it
+/// leaves its store before it has checkers (`leave_store`).
+pub(crate) fn start_go_split() {
+    if let Some(np) = go_frontend_program() {
+        ls_program::start_checker_associations(&np);
+    }
+}
+
+/// PORT: not in Go. The current program has the checkers of Go's default split
+/// from now on, and no store. Before the first checker is made this costs
+/// nothing.
+pub(crate) fn leave_store() {
+    if !uses_store() {
+        return;
+    }
+    let id = prog().id;
+    if POOLS.with(|pools| pools.borrow().contains_key(&id)) {
+        restart_checkers();
+    } else {
+        crate::fast_mode::check_as_go(prog());
+    }
 }
 
 /// PORT: not in Go. Ends the checkers of the current program and makes new
@@ -3470,7 +3499,8 @@ fn pool_get_global_diagnostics() -> Vec<Diagnostic> {
     if pool_has_store() {
         let start = send_job(0, |checker| checker.start_global_diagnostics());
         // PERF: most often the check of all files comes next, so its queue is
-        // made while the first checker is.
+        // made while the first checker is. The check of VS Code and Sentry
+        // starts 3 ms earlier.
         if with_pool(|pool| pool.pass.is_none() && pool.next_pass.is_none()) {
             let pass = new_pass(&source_files());
             with_pool(|pool| pool.next_pass = pass);
@@ -4177,7 +4207,7 @@ fn get_declaration_diagnostics_worker(host: Rc<EmitHost>, file: Node) -> Vec<Dia
     // needs `&'static`, so read the program options directly.
     let options = options();
     // ts#64649 (emitter.go:558): a new emit resolver for a new emit context.
-    let emit_context = new_emit_context_with_memory(NodeMemory::default());
+    let emit_context = new_emit_context_with_memory(NodeMemory::of_job());
     let emit_resolver = host.new_emit_resolver(emit_context);
     let mut transform =
         crate::declarations::new_declaration_transformer(host, &emit_resolver, options, "");

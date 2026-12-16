@@ -3,6 +3,7 @@
 //! and index info lookup, structured member resolution, base types, and
 //! signature instantiation.
 
+use crate::checker::checker_p01::ResolutionMark;
 use crate::checker::member_layout::{LayoutBase, LazyMembers, NamedMembers};
 use crate::prelude::*;
 use goport_cell::small::SmallVec;
@@ -102,7 +103,7 @@ impl Checker {
         if self.last_get_combined_node_flags_node == node {
             return self.last_get_combined_node_flags_result;
         }
-        self.last_get_combined_node_flags_node = node;
+        self.last_get_combined_node_flags_node = lasting(node);
         self.last_get_combined_node_flags_result = get_combined_node_flags(node);
         self.last_get_combined_node_flags_result
     }
@@ -191,7 +192,7 @@ impl Checker {
         if self.last_get_combined_modifier_flags_node == node {
             return self.last_get_combined_modifier_flags_result;
         }
-        self.last_get_combined_modifier_flags_node = node;
+        self.last_get_combined_modifier_flags_node = lasting(node);
         self.last_get_combined_modifier_flags_result = get_combined_modifier_flags(node);
         self.last_get_combined_modifier_flags_result
     }
@@ -349,13 +350,46 @@ impl Checker {
     /// For the start of a file. Go pushes an entry for the type of a
     /// `module.exports` and never pops it (checker.go:17003 to 17013). An entry
     /// whose value is known only ends the search for a circle, so nothing
-    /// changes without it.
+    /// changes without it. In a store, the value can be gone with its job. The
+    /// next question for it would find a circle in this entry.
     // PERF: the memos that ask for no running resolution work again.
     pub(crate) fn drop_ended_resolutions(&mut self) {
         let left = std::mem::take(&mut self.type_resolutions);
-        if !(left.iter()).all(|resolution| self.type_resolution_has_property(resolution)) {
+        if !self.has_frames()
+            && !(left.iter()).all(|resolution| self.type_resolution_has_property(resolution))
+        {
             self.type_resolutions = left;
         }
+    }
+
+    /// This job asks for the type of `symbol`, the `module` or the `exports` of a
+    /// JS file. The first time Go leaves an entry on the stack
+    /// (`drop_ended_resolutions`), and that hides the circle of
+    /// `module.exports.b = module.exports.a`. So the entry has to be there also
+    /// when another job has found the type.
+    #[cold]
+    pub(super) fn ask_module_exports(&mut self, symbol: SymbolId) {
+        if self.job.asks_for_exports(symbol) && self.known_type_of_symbol(symbol).is_some() {
+            self.type_resolutions.push(TypeResolution {
+                time: self.now(),
+                target: TypeSystemEntity::Symbol(symbol),
+                property_name: TypeSystemPropertyName::TYPE,
+                result: true,
+            });
+        }
+    }
+
+    pub(super) fn resolution_mark(&self) -> ResolutionMark {
+        ResolutionMark {
+            entries: self.type_resolutions.len(),
+            exports: self.job.asked_exports.len(),
+        }
+    }
+
+    /// What was asked since `resolution_mark` is lost.
+    pub(super) fn drop_lost_resolutions(&mut self, mark: ResolutionMark) {
+        self.type_resolutions.truncate(mark.entries);
+        self.job.asked_exports.truncate(mark.exports);
     }
 
     // Go: checker/checker.go:19219 findResolutionCycleStartIndex
@@ -455,7 +489,7 @@ impl Checker {
                 return self.error_type;
             }
             // Check if variable has initializer that circularly references the variable itself
-            if self.no_implicit_any
+            if self.reports_circles()
                 && (!is_parameter_declaration(declaration) || declaration.initializer().is_some())
             {
                 let name = self.symbol_to_string(symbol);
@@ -803,6 +837,24 @@ impl Checker {
             );
         }
         SymbolId::NIL
+    }
+
+    /// True when `get_property_of_type_ex` of the apparent type of `t` gives
+    /// nil with a few reads. `name` is that of a `TableKey`. Else unknown.
+    // PERF, not in Go.
+    #[inline(always)]
+    pub(super) fn lacks_property(
+        &mut self,
+        t: TypeId,
+        name: Option<Name>,
+        skip_object_function_property_augment: bool,
+    ) -> bool {
+        let Some(name) = name else { return false };
+        let members = plain_object_members(t);
+        members.is_some()
+            && members.layout_members().get(name).is_nil()
+            && (skip_object_function_property_augment
+                || self.augment_lookups_miss(t, members, &name))
     }
 
     /// True when Go's lookups of `name` in the function type of `t` and in
@@ -1211,6 +1263,12 @@ impl Checker {
         if let Some((so_far, time)) = self.members_so_far(t) {
             // Who asks after the end gets more members.
             self.close_cycle(time);
+            let last = self.type_resolutions.last();
+            if last.is_some_and(|last| last.property_name == TypeSystemPropertyName::ALIAS_TARGET) {
+                // The members ask for an alias, and its target asks for them.
+                // It is a circle only for who asks first for the alias.
+                self.reach_limit();
+            }
             return so_far;
         }
         let frame = self.begin_fact(Members(t));
@@ -1880,7 +1938,7 @@ impl Checker {
         }
         let slot = CachedSignature(CachedSignatureKey {
             sig: signature,
-            key: *SIGNATURE_KEY_ERASED,
+            key: SIGNATURE_KEY_ERASED,
         });
         let mut erased = self.get(slot);
         if erased.is_nil() {
@@ -1901,7 +1959,7 @@ impl Checker {
         }
         let slot = CachedSignature(CachedSignatureKey {
             sig: signature,
-            key: *SIGNATURE_KEY_CANONICAL,
+            key: SIGNATURE_KEY_CANONICAL,
         });
         let mut canonical = self.get(slot);
         if canonical.is_nil() {
@@ -1947,7 +2005,7 @@ impl Checker {
         }
         let slot = CachedSignature(CachedSignatureKey {
             sig: signature,
-            key: *SIGNATURE_KEY_BASE,
+            key: SIGNATURE_KEY_BASE,
         });
         let cached = self.get(slot);
         if cached.is_some() {
