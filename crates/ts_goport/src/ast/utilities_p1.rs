@@ -180,11 +180,12 @@ impl SymbolIdGenerator {
 /// The first id of a new block. After the last one before `OWN` comes
 /// `OF_FILES` again.
 fn take_block(blocks: &AtomicU32) -> u32 {
-    let block = blocks.fetch_add(BLOCK_ID_SIZE, Ordering::Relaxed);
-    if block == OWN - BLOCK_ID_SIZE {
-        blocks.store(OF_FILES, Ordering::Relaxed);
-    }
-    block
+    let next = |block| match block + BLOCK_ID_SIZE {
+        OWN => Some(OF_FILES),
+        next => Some(next),
+    };
+    let taken = blocks.fetch_update(Ordering::Relaxed, Ordering::Relaxed, next);
+    taken.unwrap_or_else(|block| block)
 }
 
 // Go: ast/utilities.go:95 GetSymbolTable
