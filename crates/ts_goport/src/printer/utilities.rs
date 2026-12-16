@@ -969,29 +969,6 @@ pub(crate) fn make_identifier_from_module_name(module_name: &str) -> String {
     builder
 }
 
-// Go: printer/utilities.go:706 findSpanEndWithEmitContext
-pub(crate) fn find_span_end_with_emit_context<T: Copy>(
-    c: &EmitContext,
-    array: &[T],
-    test: impl Fn(&EmitContext, T) -> bool,
-    start: i32,
-) -> i32 {
-    let mut i = start;
-    while (i as usize) < array.len() && test(c, array[i as usize]) {
-        i += 1;
-    }
-    i
-}
-
-// Go: printer/utilities.go:714 findSpanEnd
-pub(crate) fn find_span_end<T: Copy>(array: &[T], test: impl Fn(T) -> bool, start: i32) -> i32 {
-    let mut i = start;
-    while (i as usize) < array.len() && test(array[i as usize]) {
-        i += 1;
-    }
-    i
-}
-
 /// Go `utf8.DecodeRuneInString(text[pos:])`: `(RuneError, 0)` at the end.
 // PORT: positions here always fall on char boundaries.
 fn decode_rune_in_string(text: &str, pos: usize) -> (char, usize) {

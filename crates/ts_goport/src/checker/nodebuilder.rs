@@ -115,9 +115,7 @@ fn simplify_class_declaration(
     replace_modifiers(
         f,
         class_decl,
-        f.new_modifier_list(&create_modifiers_from_modifier_flags(modifiers, &mut |k| {
-            f.new_modifier(k)
-        })),
+        f.new_modifier_list(&f.new_modifiers(modifiers)),
     )
 }
 
@@ -138,9 +136,7 @@ fn simplify_modifiers(
     replace_modifiers(
         f,
         new_decl,
-        f.new_modifier_list(&create_modifiers_from_modifier_flags(modifiers, &mut |k| {
-            f.new_modifier(k)
-        })),
+        f.new_modifier_list(&f.new_modifiers(modifiers)),
     )
 }
 

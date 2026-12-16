@@ -225,6 +225,13 @@ impl Instantiations {
         }
     }
 
+    /// The type and the depth of `key` when no other thread has the table.
+    #[inline(always)]
+    #[must_use]
+    pub fn get_own(&self, key: CacheHashKey) -> (TypeId, u8) {
+        self.own.get(&key).copied().unwrap_or_default()
+    }
+
     /// `Table::get_with_cost`.
     #[inline(always)]
     #[must_use]

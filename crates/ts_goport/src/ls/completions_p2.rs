@@ -1505,9 +1505,7 @@ pub fn create_modifier_list(
     for &decorator in decorators {
         nodes.push(factory.clone_node(decorator));
     }
-    nodes.extend(create_modifiers_from_modifier_flags(flags, &mut |kind| {
-        factory.new_modifier(kind)
-    }));
+    nodes.extend(factory.new_modifiers(flags));
     if nodes.is_empty() {
         return ModifierList::NIL;
     }

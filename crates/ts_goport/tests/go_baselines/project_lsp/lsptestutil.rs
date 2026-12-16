@@ -51,7 +51,7 @@ impl lsp::Reader for LspReader {
 /// give it (see the module comment).
 fn json_round_trip(msg: &lsproto::Message) -> lsproto::Message {
     let data = ts_goport::frontend::json::json_marshal(msg, &[])
-        .unwrap_or_else(|err| panic!("failed to encode message as JSON: {}", err.message));
+        .unwrap_or_else(|err| panic!("failed to encode message as JSON: {err}"));
     let mut copy = lsproto::Message::default();
     copy.unmarshal_json(data.as_bytes())
         .unwrap_or_else(|err| panic!("failed to decode message JSON: {}", err.error()));

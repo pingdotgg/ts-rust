@@ -1402,7 +1402,7 @@ impl LanguageService {
             }
 
             let mut elements: Vec<Node> = Vec::new();
-            let factory = NodeFactory::new_with_hooks(NodeFactoryHooks::default());
+            let factory = NodeFactory::new();
             for t in switch_type.types() {
                 // Enums
                 if t.is_enum_literal() {

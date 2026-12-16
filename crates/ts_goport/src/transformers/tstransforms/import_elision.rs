@@ -1,14 +1,11 @@
 //! Port of `transformers/tstransforms/importelision.go`.
 
-use super::TxVisit;
 use crate::prelude::*;
-use crate::transformers::transformer::{
-    TransformOptions, Transformer, TransformerBox, TransformerVisit,
-};
+use crate::transformers::transformer::{TransformOptions, TransformerBox, impl_transformer};
 
 // Go: transformers/tstransforms/importelision.go:10 ImportElisionTransformer
-pub struct ImportElisionTransformer {
-    emit_context: Rc<EmitContext>,
+pub struct ImportElisionTransformer<'a> {
+    emit_context: &'a EmitContext,
     compiler_options: &'static CompilerOptions,
     current_source_file: Node,
     emit_resolver: Rc<dyn EmitResolver>,
@@ -17,9 +14,11 @@ pub struct ImportElisionTransformer {
 // Go: transformers/tstransforms/importelision.go:17 NewImportElisionTransformer
 // PORT: Go never returns nil here. The result is an `Option` so the
 // constructor has the `TransformerFactory` shape.
-pub fn new_import_elision_transformer(opt: &TransformOptions) -> Option<TransformerBox> {
+pub fn new_import_elision_transformer<'a>(
+    opt: &TransformOptions<'a>,
+) -> Option<TransformerBox<'a>> {
     let compiler_options = opt.compiler_options;
-    let emit_context = opt.context.clone();
+    let emit_context = opt.context;
     if compiler_options.verbatim_module_syntax.is_true() {
         panic!("ImportElisionTransformer should not be used with VerbatimModuleSyntax");
     }
@@ -32,21 +31,9 @@ pub fn new_import_elision_transformer(opt: &TransformOptions) -> Option<Transfor
     Some(Box::new(tx))
 }
 
-impl Transformer for ImportElisionTransformer {
-    fn emit_context(&self) -> &Rc<EmitContext> {
-        &self.emit_context
-    }
+impl_transformer!(ImportElisionTransformer);
 
-    fn transform_source_file(&mut self, file: Node) -> Node {
-        self.visit_source_file_root(file)
-    }
-}
-
-impl TransformerVisit for ImportElisionTransformer {
-    fn emit_context_rc(&self) -> Rc<EmitContext> {
-        self.emit_context.clone()
-    }
-
+impl ImportElisionTransformer<'_> {
     // Go: transformers/tstransforms/importelision.go:27 ImportElisionTransformer.visit
     fn visit(&mut self, node: Node) -> Node {
         // PORT: Go also tests `tx.emitResolver != nil`; the Rust transformer
@@ -57,7 +44,7 @@ impl TransformerVisit for ImportElisionTransformer {
                 .mark_linked_references_recursively(original);
         }
 
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let f = ec.factory();
         match node.kind() {
             SyntaxKind::ImportEqualsDeclaration => {
@@ -181,7 +168,7 @@ impl TransformerVisit for ImportElisionTransformer {
     }
 }
 
-impl ImportElisionTransformer {
+impl ImportElisionTransformer<'_> {
     // Go: transformers/tstransforms/importelision.go:129 ImportElisionTransformer.shouldEmitAliasDeclaration
     fn should_emit_alias_declaration(&self, node: Node) -> bool {
         is_in_js_file(node) || self.is_referenced_alias_declaration(node)

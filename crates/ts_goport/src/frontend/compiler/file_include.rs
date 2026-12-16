@@ -611,16 +611,15 @@ impl FileIncludeReason {
                 } else {
                     let target = program.options().get_emit_script_target().string();
                     if !target.is_empty() {
-                        let target_value_syntax = for_each_property_assignment(
+                        let target_value_syntax = get_options_syntax_by_array_element_value(
                             program
                                 .processed_files
                                 .include_processor
                                 .get_compiler_options_object_literal_syntax(program),
                             "target",
-                            get_callback_for_finding_property_assignment_by_value(&target),
-                            &[],
+                            &target,
                         );
-                        if let Some(target_value_syntax) = target_value_syntax {
+                        if target_value_syntax.is_some() {
                             return Some(create_diagnostic_for_node_in_source_file(
                                 config_source_file,
                                 target_value_syntax,

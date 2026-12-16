@@ -291,7 +291,7 @@ pub fn process_all_program_files(
         total_file_count: Cell::new(0),
         lib_file_count: Cell::new(0),
         // PORT: Go uses the zero `ast.NodeFactory`, which makes synthetic nodes.
-        factory: NodeFactory::with_memory(NodeFactoryHooks::default(), NodeMemory::default()),
+        factory: NodeFactory::with_memory(NodeMemory::default()),
         project_reference_file_mapper: Rc::new(RefCell::new(ProjectReferenceFileMapper::new(
             &opts,
             host.clone(),
@@ -1144,11 +1144,11 @@ impl FileLoader {
             let name = without_prefix
                 .strip_suffix(".d.ts")
                 .unwrap_or(without_prefix);
-            if let Some(index) = LIBS.iter().position(|lib| lib == name) {
+            if let Some(index) = libs().position(|lib| lib == name) {
                 return index + 1;
             }
         }
-        LIBS.len() + 2
+        libs().len() + 2
     }
 
     // Go: fileloader.go:383 (*fileLoader).loadSourceFileMetaData
@@ -1867,8 +1867,12 @@ impl FileLoader {
                 let import_index = index as i32 - imports_start;
 
                 let should_add_file = !module_name.is_empty()
-                    && get_resolution_diagnostic(&options_for_file, &resolved_module, &file)
-                        .is_none()
+                    && get_resolution_diagnostic(
+                        &options_for_file,
+                        &resolved_module,
+                        file.is_declaration_file,
+                    )
+                    .is_none()
                     && !options_for_file.no_resolve.is_true()
                     && !(is_js_file && !options_for_file.get_allow_js())
                     && (import_index < 0
