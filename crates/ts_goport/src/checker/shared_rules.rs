@@ -101,7 +101,7 @@ rules! {
     type_order,
     /// `compareSymbols` reads no symbol id. Where the id in the name of a
     /// unique symbol of another file decides, that is a sign
-    /// (`Checker::compare_unique_symbols`).
+    /// (`Checker::compare_symbols_of`).
     symbol_order,
     /// A job uses no base constraint of another job where a cut could decide it
     /// (`Checker::base_constraint_in_chain`).

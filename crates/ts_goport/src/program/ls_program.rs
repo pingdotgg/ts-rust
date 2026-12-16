@@ -945,8 +945,9 @@ impl SplitInputs {
         let mut total_base_weight: i64 = 0;
         let mut declaration_base_weight: i64 = 0;
         for file in files {
+            let text_length = crate::scanner_util::go_text_len(&file.text);
             let base_weight =
-                get_checker_association_base_weight(file.node_count as i64, file.text.len() as i64);
+                get_checker_association_base_weight(file.node_count as i64, text_length as i64);
             total_base_weight += base_weight;
             if file.is_declaration_file {
                 declaration_base_weight += base_weight;

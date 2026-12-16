@@ -9,7 +9,7 @@
 #![allow(clippy::inline_always, clippy::cast_possible_truncation)]
 
 use crate::atom::Atom;
-use crate::heap::{Bump, NIL, raw, units};
+use crate::heap::{Bump, NIL, check_len, raw, units};
 use crate::list::{Column, Scalar, Word, debug_handle, scalar};
 use std::marker::PhantomData;
 
@@ -87,6 +87,7 @@ impl<V> NameMap<V> {
     pub fn new(heap: &Bump, room: usize) -> Self {
         let map = heap.alloc_bytes(BYTES);
         if room > 0 {
+            check_len(room, 8);
             grow(map, heap, room as u32);
         }
         Self(map, PhantomData)
@@ -174,6 +175,7 @@ impl<V: Word> NameMap<V> {
     pub fn fill(self, heap: &Bump, n: usize, mut entry: impl FnMut(usize) -> (Atom, V)) {
         let map = self.0;
         assert!(raw::load64(map, LEN) == 0, "the map is not new");
+        check_len(n, 8);
         let entries = heap.alloc_bytes(n * 8);
         for i in 0..n {
             let (name, value) = entry(i);
@@ -194,7 +196,8 @@ impl<V: Word> NameMap<V> {
         (entry != NIL).then(|| ((entry - raw::load32(self.0, ENTRIES)) / ENTRY) as usize)
     }
 
-    /// The entry that was inserted as number `i`, from 0.
+    /// The entry that was inserted as number `i`, from 0. Only debug builds
+    /// check `i`.
     #[inline]
     #[must_use]
     pub fn entry_at(self, i: usize) -> (Atom, V) {
@@ -504,7 +507,6 @@ mod tests {
 
     #[test]
     fn a_name_map_is_a_map_in_insert_order() {
-        let _one = crate::heap::ONE_TEST.lock();
         let nil = NameMap::<u32>::NIL;
         assert!(nil.is_nil() && nil.is_empty() && nil.get(Atom::new("a")) == 0);
         let heap = Bump::new();

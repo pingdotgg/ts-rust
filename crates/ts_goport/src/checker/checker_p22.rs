@@ -986,6 +986,14 @@ impl Checker {
             }
             let (yield_types, next_types) =
                 self.check_and_aggregate_yield_operand_types(fn_, check_mode);
+            if yield_types.len() > 1 && yield_types.contains(&TypeId::NIL) {
+                // An operand of an async generator can have no awaited type. In
+                // a union of two or more types Go reads its flags, or its id
+                // when the other one of two is a union.
+                let id =
+                    yield_types.len() == 2 && yield_types[0].flags().intersects(TypeFlags::UNION);
+                crate::core::go_nil_dereference_at(if id { 0x8 } else { 0x0 });
+            }
             if !yield_types.is_empty() {
                 yield_type = self.get_union_type_ex(
                     &yield_types,

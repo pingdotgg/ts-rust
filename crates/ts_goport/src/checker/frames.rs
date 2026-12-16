@@ -64,7 +64,7 @@ use goport_cell::cost::{CostId, value_of};
 use goport_cell::fact::{Fact, Write, commit, wait_for};
 use goport_cell::frames::{Ended, Group, Private, Statement};
 pub use goport_cell::frames::{FINAL, Time};
-use goport_cell::list::{List, Word};
+use goport_cell::list::{Grow, List, Word};
 use goport_cell::store_only::HAS_STORE;
 use goport_cell::stress::{Place as Pause, pause_at};
 use std::cell::Cell;
@@ -1867,8 +1867,11 @@ impl Checker {
     fn older_state(&self) -> OlderState {
         let mut inferences = Vec::new();
         for (_, context) in &self.frames.contexts {
+            // `push` writes in place, so the list itself does not tell it.
+            let sites = context.intra_expression_inference_sites();
+            inferences.push(sites.len() as u32);
+            inferences.extend(sites.iter().map(|site| site.to_bits()));
             inferences.extend([
-                context.intra_expression_inference_sites().to_bits(),
                 context.inferred_type_parameters().to_bits(),
                 context.outer_return_mapper().to_bits(),
             ]);
@@ -1889,7 +1892,12 @@ impl Checker {
         let mut words = older.inferences.into_iter();
         for (_, context) in &self.frames.contexts {
             let mut next = || words.next().expect("each context has it");
-            context.set_intra_expression_inference_sites(List::from_bits(next()));
+            let mut sites = Grow::NIL;
+            for _ in 0..next() {
+                let site = IntraExpressionInferenceSite::from_bits(next());
+                sites = sites.push(&self.heap, site);
+            }
+            context.set_intra_expression_inference_sites(sites);
             context.set_inferred_type_parameters(List::from_bits(next()));
             context.set_outer_return_mapper(MapperId::from_bits(next()));
             self.set_inferences(context.inferences(), &mut words);

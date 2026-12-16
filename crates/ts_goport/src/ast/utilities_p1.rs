@@ -7,15 +7,17 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 // PORT: `Node::id` gives the node ids of Go `GetNodeId` (`get_node_id`). All
 // callers use the id as a key; no id is printed. The one Go id that is in a
-// symbol name is `next_pattern_id`.
-/// The last id of `next_pattern_id`.
-static LAST_PATTERN_ID: AtomicU32 = AtomicU32::new(0);
+// symbol name comes from `give_node_ids`.
+/// The last id of `give_node_ids`.
+static LAST_NODE_ID: AtomicU32 = AtomicU32::new(0);
 
-/// The id in the name of the symbol of an ambient module with a pattern and
-/// import attributes (binder.go:314), where Go writes `GetNodeId` of the
-/// attributes. This counts from 1 in bind order, as Go's node ids do there.
-pub fn next_pattern_id() -> u32 {
-    LAST_PATTERN_ID.fetch_add(1, Ordering::Relaxed) + 1
+/// Counts `count` first calls of Go `GetNodeId` in a bind, and returns the
+/// last id. The name of the symbol of an ambient module with a pattern and
+/// import attributes has the id of the attributes (binder.go:314), and a
+/// trace shows that name. The only other ids of a bind are those of the
+/// statements of the modules (`SearchedBlocks::count_node_ids`).
+pub fn give_node_ids(count: u32) -> u32 {
+    LAST_NODE_ID.fetch_add(count, Ordering::Relaxed) + count
 }
 
 // PORT: a Go symbol has one 64-bit id. Go uses it as a key, and it shows the

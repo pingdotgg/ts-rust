@@ -945,9 +945,9 @@ impl CommonJSModuleTransformer<'_> {
     fn visit_top_level_import_equals_declaration(&mut self, node: Node) -> Node {
         if !is_external_module_import_equals_declaration(node) {
             // import m = n;
-            panic!(
+            crate::core::go_panic_fmt(format_args!(
                 "import= for internal module references should be handled in an earlier transformer."
-            );
+            ));
         }
 
         let ec = self.emit_context;

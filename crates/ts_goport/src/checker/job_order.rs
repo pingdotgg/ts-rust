@@ -847,12 +847,13 @@ impl Checker {
 
     // ── The ids of symbols ────────────────────────────────────────────
 
-    /// Go compares the ids in the names of two unique symbols, with these types
-    /// (utilities.go:385). They are in the order in which the checkers asked
-    /// for the symbols: Go counts the symbols of all checkers together. So are
-    /// the numbers of the types. An import can have asked before this file.
-    /// None when other files decide.
-    pub fn compare_unique_symbols(&self, t1: TypeId, t2: TypeId) -> Option<i32> {
+    /// Go compares the ids of two symbols, with these types: in the names of
+    /// unique symbols (utilities.go:385), and of two type names without a
+    /// declaration (`A.B` and `B`, utilities.go:390). They are in the order in
+    /// which the checkers asked for the symbols: Go counts the symbols of all
+    /// checkers together. So are the numbers of the types. An import can have
+    /// asked before this file. None when other files decide.
+    pub fn compare_symbols_of(&self, t1: TypeId, t2: TypeId) -> Option<i32> {
         let is_own = |t| self.is_of_this_job(t) && self.last_import_of(t).is_nil();
         if !self.shared_rules.alone && !(is_own(t1) && is_own(t2)) {
             self.first_decides();
