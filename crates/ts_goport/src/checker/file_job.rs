@@ -108,6 +108,8 @@ pub struct FileJob {
     pub hides_errors: bool,
     /// `Checker::report_first` has reported an error.
     has_first_place: bool,
+    /// `Checker::end_check` was called.
+    has_ended: bool,
     outputs: StoreOnly<Outputs>,
 }
 
@@ -637,11 +639,11 @@ impl Checker {
     }
 
     /// The check of the file is over, and the job makes its outputs now. Go does
-    /// that after the check of all files. So nobody sees an error of it, and a
-    /// node to check later stays unchecked. A check that needs such a fact, too,
-    /// must find them.
+    /// that after the check of all files, so nobody sees an error of it. A fact
+    /// with one is only for this job: a check that needs the fact, too, must find
+    /// the error.
     pub(crate) fn end_check(&mut self) {
-        self.job.special = Some(Reach::Job);
+        self.job.has_ended = true;
     }
 
     /// The job has worked for a file before or after the check of the file. So
@@ -836,7 +838,7 @@ impl Checker {
         let is_foreign = file.is_some() && file != self.checking_file;
         // Each checker of Go that needs a missing global type has the error. A
         // job that is lost must not have it, when nobody else needs the type.
-        let special = if file.is_nil() || CYCLE_CODES.contains(&code) {
+        let special = if job.has_ended || file.is_nil() || CYCLE_CODES.contains(&code) {
             Some(Reach::Job)
         } else if self.serialization_level > 0 {
             // The text of an error can need the fact, and the check of its own
@@ -955,7 +957,7 @@ impl Checker {
         self.log_change(Undo::Callback);
         // Go drops a callback that another one adds. So who needs the same fact
         // in a statement must add it again.
-        if in_statement || self.job.callback.is_some() || self.finds_alone() {
+        if in_statement || self.job.callback.is_some() || self.job.has_ended || self.finds_alone() {
             self.only_for_job();
         } else if self.foreign_nodes.is_some() {
             self.wait_to_share(Found::Callback(at));
