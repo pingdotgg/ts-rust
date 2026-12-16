@@ -21,34 +21,44 @@
 //!   (`Checker::first_decides`).
 //!
 //! An answer that needed the order of this job is never final
-//! (`Checker::never_final`): the next file has another order.
+//! (`Checker::never_final`): the next file has another order. And in Go it can
+//! be another one here, too, when the same checker has checked other files
+//! before. So the file can need a second check
+//! (`Checker::own_order_decides`, `Checker::note_first`).
 
-use std::cell::Cell;
-use std::sync::atomic::Ordering;
+use std::cell::{Cell, OnceCell};
+use std::hash::{BuildHasher, Hash};
+use std::panic::Location;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use rustc_hash::FxBuildHasher;
 
 use goport_cell::small::SmallVec;
 
+use crate::checker::shared_rules::OtherCreator;
+use crate::checker::store_stats::Stats;
 use crate::prelude::*;
-use crate::program::goes_before;
+use crate::program::{goes_before, line_before};
+use crate::switch::OfThreads;
 
 /// What the rules know about the job that runs. A new job starts with nothing.
 #[derive(Default)]
 pub struct JobOrder {
     /// The file of the job.
     pub file: Node,
-    /// For `SharedRules::alone`: the imports that Go checks before this file,
-    /// and that can decide an answer.
-    pub imports: RefCell<Vec<Node>>,
     /// Rule `known`: the conditional types that are the restrictive form of a
     /// type, when this job has asked for that form. True when it has asked for
     /// their distributive constraint before: Go keeps that one.
     restrictive: Notes<bool>,
     /// The restrictive forms that only a lost computation has asked for. The next
-    /// one can find what it has made, and then it does not ask.
+    /// one can find what it has made, and then it does not ask. Not the ones that
+    /// keep their constraint (`distributive`).
     lost_forms: Vec<TypeId>,
     /// Rule `known`: the conditional types whose distributive constraint this
-    /// job has asked for. The ones without a constraint are not here.
-    distributive: Notes<()>,
+    /// job has asked for. The ones without a constraint are not here. True when
+    /// nobody had asked for the type as a restrictive form then: so this job is
+    /// the first, and no value of another one hides that Go asks for the form.
+    distributive: Notes<bool>,
     /// Rule `known`: the types whose alias can be another one, if this job has
     /// asked for the type of a member before (`Checker::type_with_alias`).
     aliases: Notes<()>,
@@ -65,26 +75,39 @@ pub struct JobOrder {
     pub vain_trials: u32,
     /// How much work the job has done (`Checker::count_work`).
     pub work: u32,
+    /// When the job began the variances that it computes now, and how much work
+    /// it had done then.
+    pub variances_from: (Time, u32),
+    /// The most comparisons in a part of the proof for them
+    /// (`Checker::size_of_order_test`).
+    pub test_size: i32,
     /// `Checker::guess` runs until the job has done so much work. 0: it has no
     /// answer.
     pub guess: Cell<Option<u32>>,
     /// Where the order of the types of other jobs decides, this check takes them
     /// as nested (`Checker::order_is_open`).
     pub in_other_order: bool,
-    /// A comparison took types as nested, and can end in another way in another
-    /// order (`Checker::settle_doubt`).
-    pub is_undecided: bool,
     /// The imports in whose values the order decides
     /// (`Checker::order_is_open`).
     pub open_imports: RefCell<FxHashSet<Node>>,
-    /// The circles of types whose variances this job has read, and for which
-    /// type it asked first (`Checker::sees_variances_after`).
-    pub circles: Vec<(SymbolId, SymbolId)>,
+    /// The order of types decides, also without a question about who made one
+    /// first.
+    pub is_open_by_order: Cell<bool>,
     /// The check ends when it has made so many types, and this is not 0
     /// (`Checker::is_too_long`).
     pub most_types: u32,
     /// It has. All that is found from then on is wrong, and nobody reads it.
     pub has_ended: bool,
+    /// Pays for this check (`Checker::is_over_budget`).
+    pub budget: Option<OfThreads<Budget>>,
+    /// The part of `Checker::all_work` that is paid.
+    paid: Cell<u64>,
+    /// `Checker::own_order_decides`.
+    pub own_order_decides: Cell<bool>,
+    /// `Checker::has_files_before`.
+    has_files_before: OnceCell<bool>,
+    /// `Checker::note_first`.
+    pub firsts: RefCell<Firsts>,
     /// How many times `Checker::nesting` did not know it.
     open_levels: Cell<u32>,
     /// PERF: what `Checker::last_import_of` has found.
@@ -93,6 +116,38 @@ pub struct JobOrder {
     contained: RefCell<FxHashMap<(TypeId, TypeId), bool>>,
     /// PERF: what `Checker::size_of_type` has counted.
     sizes: RefCell<FxHashMap<TypeId, u32>>,
+}
+
+/// The questions that a job was the first to ask, and what it got as the first
+/// (`Checker::note_first`). Both are hashes.
+pub type Firsts = FxHashMap<u64, First>;
+
+#[derive(Clone, Copy)]
+pub struct First {
+    pub answer: u64,
+    /// The answer can be in a public value. Who reads that one does not ask.
+    pub is_public: bool,
+}
+
+/// What the checks that follow a sign cost together (`Checker::all_work`).
+pub struct Budget {
+    spent: AtomicU64,
+    most: u64,
+}
+
+impl Budget {
+    #[must_use]
+    pub fn new(most: u64) -> Budget {
+        Budget {
+            spent: AtomicU64::new(0),
+            most,
+        }
+    }
+
+    #[must_use]
+    pub fn is_over(&self) -> bool {
+        self.spent.load(Ordering::Relaxed) >= self.most
+    }
 }
 
 /// What a check of only the file of this job has as base constraint of a type.
@@ -113,7 +168,9 @@ impl JobOrder {
 
     /// All computations since `start` are lost, and what they have noted, too.
     pub fn lose(&mut self, start: Time) {
-        self.lost_forms.extend(self.restrictive.since(start));
+        let lost = self.restrictive.since(start);
+        let changes = lost.filter(|&form| self.distributive.get(form) != Some(true));
+        self.lost_forms.extend(changes);
         self.restrictive.lose(start);
         self.distributive.lose(start);
         self.aliases.lose(start);
@@ -366,31 +423,20 @@ impl Checker {
         Node::NIL
     }
 
-    /// For `SharedRules::alone`: an import that can have made one of `types`
-    /// first decides here.
-    pub fn note_imports_of(&self, types: &[TypeId]) {
-        let types = types.iter().map(|&t| self.import_with(t));
-        let imports = types.chain([self.import_in_evaluation()]);
-        let mut noted = self.job_order.imports.borrow_mut();
-        noted.extend(imports.filter(|import| import.is_some()));
-    }
-
     /// An import can have given `t` another value than this job. So this one is
     /// only for this job. Both are of an order of Go.
     pub fn import_decides(&self, t: TypeId) {
         if self.import_with(t).is_some() {
-            if self.shared_rules.alone {
-                self.note_imports_of(&[t]);
-            }
             self.never_final();
         }
     }
 
-    /// Ends a check that has made `JobOrder::most_types`. The instantiations
-    /// ask for it.
+    /// Ends a check that has made `JobOrder::most_types`, or that nobody can pay.
+    /// The instantiations ask for it.
     pub fn is_too_long(&mut self) -> bool {
         let most = self.job_order.most_types;
-        if most == 0 || self.type_count < most {
+        let is_long = most > 0 && self.type_count >= most;
+        if !is_long && !self.is_over_budget() {
             return false;
         }
         if let Some(is_stopped) = &self.is_stopped {
@@ -400,6 +446,78 @@ impl Checker {
         // Each instantiation from now on asks for the limit.
         self.deepest_instantiation = 0;
         true
+    }
+
+    /// The types, symbols and instantiations that this checker has made. It
+    /// shares nothing, so the number is the same in each run.
+    pub fn all_work(&self) -> u64 {
+        u64::from(self.type_count)
+            + u64::from(self.symbol_count)
+            + u64::from(self.total_instantiation_count)
+    }
+
+    /// Pays for the work since the last time. True when `JobOrder::budget` is
+    /// empty then.
+    pub fn is_over_budget(&self) -> bool {
+        let Some(budget) = &self.job_order.budget else {
+            return false;
+        };
+        let work = self.all_work();
+        let new = work - self.job_order.paid.replace(work);
+        budget.spent.fetch_add(new, Ordering::Relaxed) + new >= budget.most
+    }
+
+    // ── The files before this one ─────────────────────────────────────
+
+    /// The order of this job decides a result. Another file can have made the
+    /// types in another order. So when a checker of Go has files before this
+    /// one, a new checker checks them and then this file
+    /// (`fast_check::Pass::check_alone`).
+    #[cold]
+    #[inline(never)]
+    #[track_caller]
+    pub fn own_order_decides(&self) {
+        if self.has_files_before() && !self.fails_guess() {
+            self.job_order.own_order_decides.set(true);
+            Stats::add_sign_place(|| self.checked_file_index(), Location::caller());
+        }
+        self.never_final();
+    }
+
+    /// Does the checker of Go that checks this file have others before it?
+    pub fn has_files_before(&self) -> bool {
+        let file = self.job_order.file;
+        let has_files = || file.is_some() && !line_before(file).is_empty();
+        *self.job_order.has_files_before.get_or_init(has_files)
+    }
+
+    /// In Go the first file that asks for `question` decides it for all later
+    /// files of its checker. This job asks as the first of its order, and gets
+    /// `answer`. When the jobs get two answers, the files that asked are checked
+    /// again in the order of Go (`fast_check::Pass::ask_who_is_first`).
+    pub fn note_first(&self, question: impl Hash, answer: impl Hash) {
+        self.note_first_of(question, answer, false);
+    }
+
+    /// `note_first`, also for an answer that can be in a public value. When there
+    /// are two answers then, nobody knows all files that need them, and the
+    /// program is checked as Go does. True when this job had another one before.
+    #[cold]
+    #[inline(never)]
+    pub fn note_first_of(&self, question: impl Hash, answer: impl Hash, is_public: bool) -> bool {
+        // A guess leaves nothing.
+        if !self.has_frames() || self.job_order.guess.get().is_some() {
+            return false;
+        }
+        let [question, answer] = [
+            FxBuildHasher.hash_one(question),
+            FxBuildHasher.hash_one(answer),
+        ];
+        let mut firsts = self.job_order.firsts.borrow_mut();
+        let new = First { answer, is_public };
+        let first = firsts.entry(question).or_insert(new);
+        first.is_public |= is_public;
+        first.answer != answer
     }
 
     // ── The order of two types ────────────────────────────────────────
@@ -603,13 +721,19 @@ impl Checker {
             true => self.nesting(t, stack, max_depth),
             false => Nesting::No,
         };
+        if nesting != Nesting::No || !self.shared_rules.creators || flags.intersects(side.unsure())
+        {
+            return self.flags_of(nesting, side);
+        }
         // Go keeps only what the first creator of a type reference was
         // (`FROM_TYPE_NODE`, relater.go:849 and 856).
-        let is_open = nesting == Nesting::No
-            && self.shared_rules.creators
-            && !flags.intersects(side.unsure())
-            && self.is_nested_with_other_creators(t, stack, max_depth);
-        self.flags_of(if is_open { Nesting::Unsure } else { nesting }, side)
+        match self.nested_with_other_creators(t, stack, max_depth) {
+            None => ExpandingFlags::NONE,
+            Some(OtherCreator::Later) => side.only_here(),
+            Some(OtherCreator::Known) => {
+                self.flags_of(Nesting::Unsure, side) | ExpandingFlags::BY_CREATOR
+            }
+        }
     }
 
     /// The end of the test for 10 levels of one conditional type
@@ -670,7 +794,6 @@ impl Checker {
         }
         if self.shared_rules.alone {
             // All types are of this checker.
-            self.note_imports_of(&same);
             let newer = same.windows(2).filter(|t| t[1].number() >= t[0].number());
             nesting = if 1 + newer.count() >= max_depth {
                 Nesting::Yes
@@ -744,14 +867,22 @@ impl Checker {
             && self.job_order.restrictive.get(t).is_none()
             && self.job_order.distributive.get(t).is_none()
         {
+            let form = self.get(CachedType(CachedTypeKey {
+                kind: CachedTypeKind::RESTRICTIVE_INSTANTIATION,
+                type_id: t,
+            }));
             let now = self.now();
-            self.job_order.distributive.insert(t, (), now);
+            self.job_order.distributive.insert(t, form != t, now);
         }
     }
 
     /// What others compared with the constraint of `form` is known here. That is
-    /// a sign when it is another answer without the constraint.
+    /// a sign when it is another answer without the constraint, and this job can
+    /// have none.
     fn test_restrictive_form(&mut self, form: TypeId) {
+        if self.job_order.distributive.get(form) == Some(true) {
+            return;
+        }
         let conditional = form.as_conditional_type();
         let constraint = self.get(conditional.resolved_constraint_of_distributive());
         if constraint.is_nil() || constraint == self.no_constraint_type {
@@ -773,10 +904,22 @@ impl Checker {
     /// (`test_restrictive_form`).
     #[inline(never)]
     pub fn need_distributive_constraint(&mut self, t: TypeId) {
-        if self.job_order.restrictive.get(t).is_some() {
-            // Another job can have asked for the form first.
+        let form = CachedTypeKey {
+            kind: CachedTypeKind::RESTRICTIVE_INSTANTIATION,
+            type_id: t,
+        };
+        if self.job_order.restrictive.get(t).is_some()
+            || self.shared_rules.known && self.get(CachedType(form)) == t
+        {
+            // Another job has asked for the form, or can have asked for it first.
+            // PERF: with the mark all later jobs that ask would get a sign, and
+            // each keeps what it finds for itself.
             self.never_final();
-        } else if self.shared_rules.known && !t.needs_constraint() {
+        } else if self.shared_rules.known
+            && !t.needs_constraint()
+            // A guess leaves nothing.
+            && self.job_order.guess.get().is_none()
+        {
             t.put_needs_constraint(true, self.has_frames());
         }
     }
@@ -863,17 +1006,12 @@ impl Checker {
     /// checkers together. So are the numbers of the types. An import can have
     /// asked before this file. None when other files decide.
     pub fn compare_symbols_of(&self, t1: TypeId, t2: TypeId) -> Option<i32> {
-        let types = [t1, t2];
-        let imports = types.map(|t| self.last_import_of(t));
-        let has_import = imports.iter().any(|import| import.is_some());
-        if self.shared_rules.alone {
-            let imports = imports.into_iter().filter(|import| import.is_some());
-            self.job_order.imports.borrow_mut().extend(imports);
-        } else if has_import || !types.iter().all(|&t| self.is_of_this_job(t)) {
+        let is_own = |t| self.is_of_this_job(t) && self.last_import_of(t).is_nil();
+        if !self.shared_rules.alone && !(is_own(t1) && is_own(t2)) {
             self.first_decides();
             return None;
         }
-        self.never_final();
+        self.own_order_decides();
         Some(t1.number().cmp(&t2.number()) as i32)
     }
 }
