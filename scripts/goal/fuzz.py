@@ -2475,6 +2475,8 @@ class Lab:
         a.out, a.err, a.files = read(self.outs[0]), read(self.outs[1]), {}
         if "-b" in args:
             a.out = CLOCK.sub("TIME", a.out)
+        if "--singleThreaded" not in args:  # --traceResolution: the thread that is first makes the lookup
+            a.out = a.out.replace(" according to earlier cached lookups.", ".")
         out = self.dir / "out"
         if self.given is not None:
             a.files = {n: mask(data) for n, data in self.outputs(keep)}
