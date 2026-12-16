@@ -179,8 +179,6 @@ impl ToProgramSnapshot<'_> {
             let implied_node_format = get_source_file_meta_data(&file_path).implied_node_format;
             let affects_global_scope = file_affects_global_scope(file);
             let mut signature = String::new();
-            // PORT: Go stores the `newReferences` pointer and still reads it
-            // below. `Arc` shares the set in the same way, without a copy.
             let ReferencedFiles {
                 set: new_references,
                 same_as_old,
@@ -188,11 +186,6 @@ impl ToProgramSnapshot<'_> {
                 .pop_front()
                 .expect("one referenced files job per file")
                 .wait();
-            if let Some(new_references) = &new_references {
-                self.snapshot
-                    .referenced_map
-                    .store_references(file_path.clone(), Arc::clone(new_references));
-            }
             if let Some(old_snapshot) = old_snapshot {
                 if let Some(old_file_info) = old_snapshot.file_infos.get(&file_path) {
                     signature = old_file_info.signature.clone();
@@ -264,6 +257,12 @@ impl ToProgramSnapshot<'_> {
                 self.snapshot
                     .add_file_to_affected_files_pending_emit(file_path.clone(), emit_kind);
                 signature = version.clone();
+            }
+            // PORT: Go stores the pointer before it reads `newReferences`.
+            if let Some(new_references) = new_references {
+                self.snapshot
+                    .referenced_map
+                    .store_references(file_path.clone(), new_references);
             }
             self.snapshot.file_infos.insert(
                 file_path,
@@ -580,7 +579,7 @@ fn add_referenced_files_from_import_literal(
 #[derive(Default)]
 struct ReferencedFileSet {
     /// What Go adds to the set, in order. A path can repeat.
-    candidates: Vec<ReferencedCandidate>,
+    candidates: Frees<Vec<ReferencedCandidate>>,
     /// The files that `add_file` added.
     files: FxHashSet<Node>,
 }
@@ -616,15 +615,11 @@ impl ReferencedFileSet {
             return Some(old);
         }
         let mut paths = FxIndexSet::default();
-        for candidate in self.candidates {
-            match candidate {
-                ReferencedCandidate::File(file) => {
-                    paths.insert(source_file_info(file).path().clone());
-                }
-                ReferencedCandidate::Path(path) => {
-                    paths.insert(path);
-                }
-            }
+        for candidate in &self.candidates {
+            paths.insert(match candidate {
+                ReferencedCandidate::File(file) => source_file_info(*file).path().clone(),
+                ReferencedCandidate::Path(path) => path.clone(),
+            });
         }
         (!paths.is_empty()).then(|| Arc::new(paths))
     }

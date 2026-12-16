@@ -197,7 +197,7 @@ impl ParseTask {
             let compiler_options = loader.opts.config.compiler_options();
             let allow_non_ts_extensions = compiler_options.allow_non_ts_extensions.is_true();
             if !allow_non_ts_extensions {
-                let canonical_file_name = get_canonical_file_name(
+                let canonical_file_name = canonical_file_name(
                     &self.normalized_file_path,
                     loader.host.fs().use_case_sensitive_file_names(),
                 );
@@ -463,7 +463,7 @@ pub struct FilesParser {
     data_by_path: FxHashMap<PathId, usize>,
     data: Vec<ParseTaskData>,
     /// The first one has the roots of the program as its sub tasks.
-    tasks: Vec<ParseTask>,
+    tasks: Frees<Vec<ParseTask>>,
     pub max_depth: i32,
     /// Go `singleThreaded`: no parse workers.
     pub single_threaded: bool,
@@ -492,7 +492,7 @@ impl FilesParser {
             loads: FxHashMap::default(),
             data_by_path: FxHashMap::default(),
             data: Vec::new(),
-            tasks: Vec::new(),
+            tasks: frees(Vec::new()),
             max_depth,
             single_threaded,
             workers: None,
@@ -777,11 +777,11 @@ impl FilesParser {
         let mut tasks = std::mem::take(&mut self.tasks);
         let sub_tasks = unstarted(std::mem::take(&mut tasks[ROOTS].sub_tasks));
         *self = FilesParser {
-            tasks: vec![ParseTask {
+            tasks: frees(vec![ParseTask {
                 sub_tasks,
                 ..ParseTask::default()
-            }],
-            loads: (tasks.into_iter())
+            }]),
+            loads: (tasks.drain(..))
                 .filter(|task| task.loaded)
                 .map(|task| (task.normalized_file_path.id(), task))
                 .collect(),
@@ -883,17 +883,18 @@ impl FilesParser {
         let index = self.tasks.len();
         sub_task.task = NonZeroUsize::new(index);
         sub_task.made_task = true;
+        let file = match sub_task.kind {
+            TaskKind::Supplemental(index) => self.tasks[parent]
+                .file
+                .as_ref()
+                .map(|file| file.supplemental_source_files()[index as usize].clone()),
+            _ => None,
+        };
         self.tasks.push(ParseTask {
             normalized_file_path: sub_task.file_name.clone(),
             path: sub_task.path.clone(),
             kind: sub_task.kind,
-            file: match sub_task.kind {
-                TaskKind::Supplemental(index) => self.tasks[parent]
-                    .file
-                    .as_ref()
-                    .map(|file| file.supplemental_source_files()[index as usize].clone()),
-                _ => None,
-            },
+            file,
             lib_file: sub_task.lib_file.clone(),
             include_reason: sub_task.include_reason.clone(),
             data,
@@ -1360,11 +1361,11 @@ impl FilesParser {
                     // A reference back to a redirected task reads its one sub
                     // task (`add_include_reason`).
                     let sub_tasks = &mut self.parser.tasks[id].sub_tasks;
-                    let sub_tasks = if redirected {
+                    let sub_tasks = frees(if redirected {
                         sub_tasks.clone()
                     } else {
                         std::mem::take(sub_tasks)
-                    };
+                    });
                     self.collect_files(&sub_tasks);
                     // PERF: nothing reads a task after its file is collected,
                     // so its maps move out of it.

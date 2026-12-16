@@ -5,7 +5,6 @@
 
 use crate::diagnostics::Message;
 use crate::prelude::*;
-use goport_cell::slots::Slots;
 
 // PORT: the Go flag types `SignatureCheckMode`, `MinArgumentCountFlags`,
 // `IntersectionState`, `RecursionFlags`, `ExpandingFlags` and
@@ -225,7 +224,7 @@ const _: () = assert!(
 #[derive(Clone, Debug, Default)]
 pub struct PlainResultTable {
     /// Empty (no allocation) until the first insert; else a power of two.
-    slots: Slots<u64>,
+    slots: Frees<Box<[u64]>>,
     used: usize,
 }
 
@@ -322,8 +321,8 @@ impl PlainResultTable {
 /// faults per run). One store per 4 KiB page, and one on the last slot,
 /// makes the first touch a write. Linux only: it was measured only there,
 /// and wasm has no page faults.
-fn empty_slots(len: usize) -> Slots<u64> {
-    let mut slots = Slots::from(vec![0_u64; len]);
+fn empty_slots(len: usize) -> Frees<Box<[u64]>> {
+    let mut slots = frees(vec![0_u64; len].into_boxed_slice());
     if cfg!(target_os = "linux") && size_of_val(&*slots) >= 16 << 10 {
         for i in (0..len).step_by(4096 / size_of::<u64>()).chain([len - 1]) {
             // black_box: LLVM removes a plain store of 0 into calloc memory.

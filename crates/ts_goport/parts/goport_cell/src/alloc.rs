@@ -682,7 +682,7 @@ unsafe impl GlobalAlloc for Alloc {
 /// Each run of `tsc` has its own instance of the module, and all its memory
 /// goes away with it. So all code that only frees goes out of the module (with
 /// scripts/wasm/std.patch, 8% of it). What a run must have back earlier goes
-/// through `give_back` or `Slots`, and a list that grows frees its old block.
+/// through `give_back` or `Frees`, and a list that grows frees its old block.
 pub struct KeepAlloc;
 
 // SAFETY: as `Alloc`. `dealloc` does not have to free.
@@ -709,16 +709,28 @@ unsafe impl GlobalAlloc for KeepAlloc {
     }
 }
 
-/// Drops the elements of a list and frees its memory now.
+/// Drops a value that owns one block of memory, and frees the block now.
 ///
-/// A plain drop does the same, but not in the wasm module (`KeepAlloc`). Use
-/// this for a list that is large, or that each project of a build makes. For a
-/// `String`: `into_bytes`.
+/// A plain drop does the same, but not in the wasm module (`KeepAlloc`).
 #[inline]
-pub fn give_back<T>(list: Vec<T>) {
-    #[cfg(target_family = "wasm")]
-    {
-        let mut list = std::mem::ManuallyDrop::new(list);
+pub fn give_back<B: Block>(value: B) {
+    if cfg!(target_family = "wasm") {
+        value.free();
+    } else {
+        drop(value);
+    }
+}
+
+/// A type for `give_back` and `Frees`.
+pub trait Block {
+    /// Drops the value and frees its block.
+    fn free(self);
+}
+
+impl<T> Block for Vec<T> {
+    #[inline]
+    fn free(self) {
+        let mut list = std::mem::ManuallyDrop::new(self);
         list.clear();
         let block = list.spare_capacity_mut();
         if size_of_val(block) != 0 {
@@ -727,8 +739,35 @@ pub fn give_back<T>(list: Vec<T>) {
             unsafe { free_now(block.as_mut_ptr().cast(), Layout::for_value(block)) };
         }
     }
-    #[cfg(not(target_family = "wasm"))]
-    drop(list);
+}
+
+impl<T> Block for Box<[T]> {
+    #[inline]
+    fn free(self) {
+        self.into_vec().free();
+    }
+}
+
+impl<T> Block for Box<T> {
+    #[inline]
+    fn free(self) {
+        let value = Box::into_raw(self);
+        // SAFETY: the box owned the value and its block, and nothing uses
+        // them again.
+        unsafe {
+            value.drop_in_place();
+            if size_of::<T>() != 0 {
+                free_now(value.cast(), Layout::new::<T>());
+            }
+        }
+    }
+}
+
+impl Block for String {
+    #[inline]
+    fn free(self) {
+        self.into_bytes().free();
+    }
 }
 
 /// Frees a block of the global allocator now, also of `KeepAlloc`.

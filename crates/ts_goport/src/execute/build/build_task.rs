@@ -427,17 +427,17 @@ impl<T: Send + 'static> Drop for DropInBackground<T> {
 /// here when that thread cannot start. A value still queued at exit is not
 /// freed.
 pub(crate) fn drop_in_background<T: Send + 'static>(value: T) {
+    // wasm32-wasip1 has no threads, so the thread cannot start. Saying so
+    // leaves the thread out of the wasm module. A `Box` frees nothing there.
+    #[cfg(target_family = "wasm")]
+    drop(value);
+    #[cfg(not(target_family = "wasm"))]
     drop_box_in_background(Box::new(value));
 }
 
 /// `drop_in_background` with one copy for all types.
+#[cfg(not(target_family = "wasm"))]
 fn drop_box_in_background(value: Box<dyn Send>) {
-    // wasm32-wasip1 has no threads, so the thread cannot start. Saying so
-    // leaves the thread out of the wasm module.
-    if cfg!(target_family = "wasm") {
-        drop(value);
-        return;
-    }
     type Garbage = Box<dyn Send>;
     static QUEUE: goport_cell::once::OnceLock<
         Option<Mutex<goport_cell::channel::Sender<Garbage>>>,
@@ -2443,12 +2443,9 @@ fn new_task_write_file(
                     .map_err(|err| fs_error_text(&err))?,
                 Some(deferred) => write_or_defer(deferred, file_name, text)?,
             }
-            if let Some(build_info) = &data.build_info {
-                *written.lock().unwrap_or_else(PoisonError::into_inner) = Some((
-                    file_name.to_string(),
-                    build_info.clone(),
-                    task_write_file_now(),
-                ));
+            if let Some(build_info) = data.build_info.take() {
+                *written.lock().unwrap_or_else(PoisonError::into_inner) =
+                    Some((file_name.to_string(), build_info, task_write_file_now()));
             } else if store_output_time_stamp {
                 // Store time stamps
                 // Go: orchestrator.host.storeMTime(fileName, orchestrator.opts.Sys.Now())

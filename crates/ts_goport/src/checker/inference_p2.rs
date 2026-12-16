@@ -220,7 +220,7 @@ impl Checker {
         // context. `inferTypes` reads only the inference list.
         let inferences = InferenceContextId(self.inference_contexts.len() as u32);
         self.inference_contexts.push(InferenceContext {
-            inferences: vec![inference].into(),
+            inferences: frees(Box::new([inference])),
             ..InferenceContext::default()
         });
         self.infer_types(
@@ -873,7 +873,7 @@ impl Checker {
         // PERF: every field is set here. `..InferenceContext::default()`
         // would allocate the nil comparer (an `Rc`) and drop it again.
         self.inference_contexts.push(InferenceContext {
-            inferences: inferences.into(),
+            inferences: frees(inferences.into_boxed_slice()),
             signature,
             flags,
             compare_types,

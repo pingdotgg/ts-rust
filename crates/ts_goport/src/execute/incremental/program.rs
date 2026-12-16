@@ -296,6 +296,12 @@ impl Program {
     #[must_use]
     pub fn into_snapshot(self) -> Option<Snapshot> {
         let Program { snapshot, .. } = self;
+        // In the wasm module an `Rc` never says that it is the last one
+        // (scripts/wasm/std.patch). It is, in the build that calls this.
+        if cfg!(target_family = "wasm") {
+            let options = snapshot.borrow().options;
+            return Some(snapshot.replace(Snapshot::new(options)));
+        }
         Rc::try_unwrap(snapshot).ok().map(RefCell::into_inner)
     }
 
@@ -782,7 +788,7 @@ impl Program {
                 }
             };
         let text = match marshal_build_info(&build_info) {
-            Ok(text) => text,
+            Ok(text) => frees(text),
             Err(err) => panic!("Failed to marshal build info: {err}"),
         };
         let err = if let Some(write_file) = &options.write_file {

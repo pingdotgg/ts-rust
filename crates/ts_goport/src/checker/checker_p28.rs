@@ -6,8 +6,6 @@ use crate::checker::relater_p3::{TemplateLiteralEnds, text_ends};
 use crate::checker::union_runs::INCLUDES_FRESH_LITERAL;
 use crate::jsnum::{Number, PseudoBigInt};
 use crate::prelude::*;
-use goport_cell::alloc::give_back;
-use goport_cell::slots::Slots;
 use goport_cell::small::SmallVec;
 use std::hash::Hasher;
 
@@ -1790,13 +1788,13 @@ fn types_not_in_named_unions(
 /// call with more than 2^16 types is not kept.
 pub(crate) struct UnionCalls {
     /// A power of two of slots.
-    slots: Slots<KeptUnionCall>,
+    slots: Frees<Box<[KeptUnionCall]>>,
     /// A hash shifted right by this amount is a slot index.
     shift: u32,
     /// Calls kept since the table last grew or was cleared.
     added: usize,
     /// The types and alias type arguments of the kept calls, end to end.
-    types: Vec<TypeId>,
+    types: Frees<Vec<TypeId>>,
     /// Moves at each step of `get_union_type_worker` that makes its call
     /// unsafe to keep.
     pub(crate) mark: u32,
@@ -1810,23 +1808,16 @@ impl Default for UnionCalls {
     }
 }
 
-#[cfg(target_family = "wasm")]
-impl Drop for UnionCalls {
-    fn drop(&mut self) {
-        give_back(std::mem::take(&mut self.types));
-    }
-}
-
 impl UnionCalls {
     const MOST_SLOTS: usize = 1 << 12;
     const MOST_TYPES: usize = 1 << 18;
 
     fn with_slots(len: usize) -> Self {
         Self {
-            slots: vec![KeptUnionCall::default(); len].into(),
+            slots: frees(vec![KeptUnionCall::default(); len].into_boxed_slice()),
             shift: 64 - len.trailing_zeros(),
             added: 0,
-            types: Vec::new(),
+            types: frees(Vec::new()),
             mark: 0,
             origins: 0,
         }
@@ -1888,8 +1879,8 @@ impl UnionCalls {
     #[cold]
     fn grow(&mut self) {
         let len = self.slots.len() * 4;
-        let new = vec![KeptUnionCall::default(); len].into();
-        let old = std::mem::replace(&mut self.slots, new);
+        let new = vec![KeptUnionCall::default(); len].into_boxed_slice();
+        let old = std::mem::replace(&mut self.slots, frees(new));
         self.shift = 64 - len.trailing_zeros();
         self.added = 0;
         for kept in old.iter().filter(|kept| kept.types != 0) {
@@ -1908,7 +1899,7 @@ impl UnionCalls {
             kept.start = types.len() as u32;
             types.extend_from_slice(&self.types[start..end]);
         }
-        give_back(std::mem::replace(&mut self.types, types));
+        self.types = frees(types);
     }
 
     #[cold]

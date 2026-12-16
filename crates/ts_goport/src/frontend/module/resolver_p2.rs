@@ -27,7 +27,6 @@
 //! `modulespecifiers.ProcessEntrypointEnding` (language service) use them.
 
 use crate::frontend::prelude::*;
-use goport_cell::alloc::give_back;
 use std::borrow::Cow;
 
 /// Go `if r.tracer != nil { r.tracer.write(diag, args...) }`.
@@ -775,9 +774,8 @@ impl ResolutionState<'_> {
         extensionless: &str,
         resolved_using_ts_extension: bool,
     ) -> Option<Resolved> {
-        let file_name = format!("{extensionless}{extension}");
+        let file_name = frees(format!("{extensionless}{extension}"));
         let (path, ok) = self.try_file(&file_name);
-        give_back(file_name.into_bytes());
         if ok {
             return Some(Resolved {
                 path,
@@ -1118,7 +1116,7 @@ impl ResolutionState<'_> {
         &mut self,
         package_directory: &str,
     ) -> Option<Arc<InfoCacheEntry>> {
-        let package_json_path = combine_paths(package_directory, &["package.json"]);
+        let package_json_path = frees(combine_paths(package_directory, &["package.json"]));
 
         if let Some(existing) = self
             .resolver
@@ -1130,7 +1128,7 @@ impl ResolutionState<'_> {
                 trace_write!(
                     self,
                     diag::File_0_exists_according_to_earlier_cached_lookups,
-                    package_json_path
+                    &*package_json_path
                 );
                 return Some(existing.with_package_directory(package_directory));
             } else {
@@ -1138,7 +1136,7 @@ impl ResolutionState<'_> {
                     trace_write!(
                         self,
                         diag::File_0_does_not_exist_according_to_earlier_cached_lookups,
-                        package_json_path
+                        &*package_json_path
                     );
                 }
                 return None;
@@ -1148,13 +1146,13 @@ impl ResolutionState<'_> {
         let directory_exists = self.resolver.host.fs().directory_exists(package_directory);
         if directory_exists && self.resolver.host.fs().file_exists(&package_json_path) {
             // Ignore error
-            let (contents, _) = self.resolver.host.fs().read_file(&package_json_path);
+            let contents = frees(self.resolver.host.fs().read_file(&package_json_path).0);
             // PORT: Go `packagejson.Parse` returns zero `Fields` and an error for an invalid file.
             // `contents` is the port form of the Go text; Go parses its bytes.
             let parsed = crate::frontend::packagejson::parse(&go_string_bytes(&contents));
             let parseable = parsed.is_ok();
             let package_json_content = parsed.unwrap_or_default();
-            trace_write!(self, diag::Found_package_json_at_0, &package_json_path);
+            trace_write!(self, diag::Found_package_json_at_0, &*package_json_path);
             let result = Arc::new(InfoCacheEntry {
                 package_directory: package_directory.to_string(),
                 directory_exists: true,
@@ -1172,7 +1170,7 @@ impl ResolutionState<'_> {
             return Some(result.with_package_directory(package_directory));
         } else {
             if directory_exists {
-                trace_write!(self, diag::File_0_does_not_exist, &package_json_path);
+                trace_write!(self, diag::File_0_does_not_exist, &*package_json_path);
             }
             let stored = self.resolver.package_json_info_cache.set(
                 &package_json_path,

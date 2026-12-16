@@ -23,6 +23,7 @@ use crate::emitter::program_emit::{
 };
 use crate::frontend::prelude::*;
 use crate::program::source_file_may_be_emitted;
+use goport_cell::alloc::give_back;
 use std::cell::Cell;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -916,7 +917,10 @@ fn flush_writes(
                         &mut write.data,
                         write.differs_only_in_map,
                     ) {
-                        Ok(()) => continue,
+                        Ok(()) => {
+                            give_back(std::mem::take(&mut write.text));
+                            continue;
+                        }
                         Err(err) => Some(err),
                     }
                 };

@@ -97,7 +97,7 @@ impl TextWriter {
 impl EmitTextWriter for TextWriter {
     // Go: printer/textwriter.go:26 Clear
     fn clear(&mut self) {
-        give_back(std::mem::take(&mut self.builder).into_bytes());
+        give_back(std::mem::take(&mut self.builder));
         *self = TextWriter {
             new_line: std::mem::take(&mut self.new_line),
             indent_size: self.indent_size,
