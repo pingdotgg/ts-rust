@@ -89,10 +89,9 @@ The release workflow (`.github/workflows/release.yml`) makes a release:
    version is the tag without the `v`.
 2. It builds the tsc on Linux x64 and Linux arm64 (static musl, non-PIE: it starts on any Linux of
    its arch; each builds natively on a Blacksmith runner of that arch), on an arm64 Mac (both
-   macOS tscs), and on Windows x64 and arm64 (Rust's `gnullvm` target: it needs only DLLs of Windows 10), from the same source. Each is a PGO build trained on its own platform (see
-   below), except darwin-x64 and win32-arm64: these ship a plain fat-LTO build, about 10 to 13%
-   slower on a check, because their PGO builds took 76 and 48 minutes. Blacksmith has no arm64
-   Windows runner, so win32-arm64 builds on GitHub's `windows-11-arm`.
+   macOS tscs), and on Windows x64 and arm64 (Rust's `gnullvm` target: it needs only DLLs of
+   Windows 10), from the same source. Each is a PGO build trained on its own platform (see below).
+   Blacksmith has no arm64 Windows runner, so win32-arm64 builds on GitHub's `windows-11-arm`.
 3. It packs the set with `npm-pack.sh --name tsc-rs --package-version <v> --also linux-arm64=<tsc> --also darwin-arm64=<tsc> --also darwin-x64=<tsc> --also win32-x64=<tsc.exe> --also win32-arm64=<tsc.exe>`,
    and `@tsc-rs/typescript` with the same line and `--name @tsc-rs/typescript` (its platform
    packages must be the same bytes), makes one archive per platform (the tsc, the lib files,
