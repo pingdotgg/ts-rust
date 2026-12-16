@@ -2,19 +2,18 @@
 //! read. Each user unpacks its data once, on the first use, and keeps it.
 //!
 //! A native build packs with deflate, whose decoder is in the binary for the
-//! `loc/*.json.gz` files (`diagnostics_loc.rs`). It is 7 times faster than
-//! LZMA, and LZMA saves less than its decoder adds. The wasm build has the
-//! LZMA decoder for the libs (`frontend/bundled/embed.rs`), and no deflate.
+//! `loc/*.json.gz` files (`diagnostics_loc.rs`). The wasm build has the packs of
+//! `goport_packed`, which take 25% less space.
 // PORT: not in Go.
 
-/// The identifier tables of `scanner_util.rs`, for `Reader`, not packed.
-pub static IDENTIFIER_TABLES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/identifiers.bin"));
+use goport_cell::once::OnceLock;
+#[cfg(target_family = "wasm")]
+use goport_packed::Texts;
+#[cfg(target_family = "wasm")]
+use std::sync::{Mutex, PoisonError};
 
 /// The JavaScript case tables of `scanner_util.rs`, packed.
 pub static JS_CASE_TABLES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/js_case.bin"));
-
-/// The lists of `frontend/scanner/unicode_property_names.rs`, packed.
-pub static PROPERTY_NAMES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/property_names.bin"));
 
 /// The tables of `locale/tables.rs` that parse a language tag, packed.
 pub static LOCALE_PARSE_TABLES: &[u8] =
@@ -24,16 +23,24 @@ pub static LOCALE_PARSE_TABLES: &[u8] =
 pub static LOCALE_MATCH_TABLES: &[u8] =
     include_bytes!(concat!(env!("OUT_DIR"), "/locale_match.bin"));
 
-/// The lines of `effect/rules/outdated_api_db.txt` that have a hint, packed.
-pub static OUTDATED_APIS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/outdated_apis.bin"));
+/// The subtags of a language tag, for `locale/valid.rs`, packed.
+#[cfg(any(test, target_family = "wasm"))]
+pub static KNOWN_SUBTAGS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/known_subtags.bin"));
 
-/// The bytes of `packed`: their number (4 bytes, little endian) and a raw
-/// deflate stream.
-#[cfg(not(target_family = "wasm"))]
+/// The bytes of `packed`: their number (4 bytes, little endian), and then a raw
+/// deflate stream or a pack of `goport_packed`.
 #[must_use]
 pub fn unpack_bytes(packed: &[u8]) -> Vec<u8> {
-    let (len, stream) = packed.split_first_chunk().expect("a size");
-    let mut bytes = vec![0; u32::from_le_bytes(*len) as usize];
+    let (size, stream) = packed.split_first_chunk().expect("a size");
+    unpack_stream(stream, u32::from_le_bytes(*size) as usize)
+}
+
+#[cfg(target_family = "wasm")]
+use goport_packed::unpack_bytes as unpack_stream;
+
+#[cfg(not(target_family = "wasm"))]
+fn unpack_stream(stream: &[u8], size: usize) -> Vec<u8> {
+    let mut bytes = vec![0; size];
     let written = miniz_oxide::inflate::decompress_slice_iter_to_slice(
         &mut bytes,
         std::iter::once(stream),
@@ -44,17 +51,93 @@ pub fn unpack_bytes(packed: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// The bytes of `packed`: an LZMA stream.
-#[cfg(target_family = "wasm")]
-#[must_use]
-pub fn unpack_bytes(packed: &[u8]) -> Vec<u8> {
-    crate::unlzma::unlzma(packed)
+/// A list of texts that build.rs packed. The first read unpacks it.
+pub struct TextList {
+    packed: PackedTexts,
+    texts: OnceLock<Vec<&'static str>>,
 }
 
-/// The text of `packed`.
-#[must_use]
-pub fn unpack(packed: &[u8]) -> String {
-    String::from_utf8(unpack_bytes(packed)).expect("a packed text is UTF-8")
+/// Bytes for `unpack_bytes`.
+#[cfg(not(target_family = "wasm"))]
+type PackedTexts = &'static [u8];
+/// The place of the list in `TEXT_LISTS`.
+#[cfg(target_family = "wasm")]
+type PackedTexts = usize;
+
+impl TextList {
+    const fn new(packed: PackedTexts) -> Self {
+        Self {
+            packed,
+            texts: OnceLock::new(),
+        }
+    }
+
+    pub fn texts(&'static self) -> &'static [&'static str] {
+        self.texts.get_or_init(|| {
+            #[cfg(not(target_family = "wasm"))]
+            let texts = std::str::from_utf8(unpack_bytes(self.packed).leak());
+            #[cfg(not(target_family = "wasm"))]
+            let texts = texts.expect("build.rs packs texts");
+            #[cfg(target_family = "wasm")]
+            let texts = TEXT_LISTS.text(self.packed, &|_| 0);
+            texts.split_terminator('\u{1f}').collect()
+        })
+    }
+}
+
+// The lists, from build.rs:
+// - `TYPESCRIPT_MESSAGES` and `EFFECT_MESSAGES`: the messages of the diagnostics,
+//   `MESSAGES_PER_LIST` in each list, for `diagnostics/mod.rs`
+// - `BINARY_UNICODE_PROPERTIES`, `SCRIPT_VALUES` and `GENERAL_CATEGORY_VALUES`:
+//   the lists of `frontend/scanner/unicode_property_names.rs`
+// - `FEATURE_MAP`: the lines of `checker/feature_map.txt`
+// - `OUTDATED_APIS`: the lines of `effect/rules/outdated_api_db.txt` that have a
+//   hint
+// - `KIND_NAMES`: the names in Go of the constants of `SyntaxKind`
+include!(concat!(env!("OUT_DIR"), "/text_lists.rs"));
+
+/// The texts of the libs, in the order of `PACKED_LIBS`.
+#[cfg(target_family = "wasm")]
+pub static LIBS: LazyTexts =
+    LazyTexts::new(include_bytes!(concat!(env!("OUT_DIR"), "/libs.bin")), 14);
+
+#[cfg(target_family = "wasm")]
+static TEXT_LISTS: LazyTexts = LazyTexts::new(
+    include_bytes!(concat!(env!("OUT_DIR"), "/text_lists.bin")),
+    13,
+);
+
+/// A pack of texts. The first read of a text unpacks the texts before it too.
+#[cfg(target_family = "wasm")]
+pub struct LazyTexts {
+    packed: &'static [u8],
+    /// For `Texts::new`.
+    size: usize,
+    /// The texts so far, and the reader of the rest.
+    unpacked: Mutex<Option<(Vec<&'static str>, Texts<'static>)>>,
+}
+
+#[cfg(target_family = "wasm")]
+impl LazyTexts {
+    const fn new(packed: &'static [u8], size: usize) -> Self {
+        Self {
+            packed,
+            size,
+            unpacked: Mutex::new(None),
+        }
+    }
+
+    /// Text `index`. `size` gives the size of a text in bytes, or less.
+    pub fn text(&self, index: usize, size: &dyn Fn(usize) -> usize) -> &'static str {
+        let mut unpacked = self.unpacked.lock().unwrap_or_else(PoisonError::into_inner);
+        let (texts, rest) =
+            unpacked.get_or_insert_with(|| (Vec::new(), Texts::new(self.packed, self.size)));
+        while texts.len() <= index {
+            let text = rest.next(size(texts.len()));
+            texts.push(Box::leak(text.into_boxed_str()));
+        }
+        texts[index]
+    }
 }
 
 /// Reads the packed tables: what the writers of build.rs wrote (`write_int`,

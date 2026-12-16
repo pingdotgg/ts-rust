@@ -28,7 +28,9 @@ pub static RUN_EFFECT_INSIDE_EFFECT: Rule = Rule {
         };
         let callee = node.expression();
         let text = get_source_text_of_node_from_source_file(ctx.source_file, callee, false);
-        ctx.report_node(callee, message, &[&text, run.method]);
+        let arguments = [&text[..], run.method];
+        let count = if run.in_function { 2 } else { 1 };
+        ctx.report_node(callee, message, &arguments[..count]);
     }),
 };
 
