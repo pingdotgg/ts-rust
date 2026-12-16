@@ -492,7 +492,12 @@ impl Pass {
         let mut more: Vec<_> = with_checker_at(me, |checker| {
             checker.is_stopped = Some(OfThreads::clone(&self.stopped));
             self.lock().foreign = checker.foreign_nodes.get().cloned();
-            more.map(|_| Box::new(checker.worker())).collect()
+            let more = more.map(|_| {
+                let mut other = Box::new(checker.worker());
+                other.is_stopped.clone_from(&checker.is_stopped);
+                other
+            });
+            more.collect()
         });
         while let Some((i, _)) = self.next(me) {
             let file = self.files[i];
