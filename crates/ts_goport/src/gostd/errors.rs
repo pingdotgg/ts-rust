@@ -12,7 +12,7 @@
 use crate::prelude::*;
 
 use goport_cell::once::LazyLock;
-use std::any::{Any, TypeId};
+use std::any::Any;
 use std::fmt;
 use std::sync::Arc;
 
@@ -40,7 +40,6 @@ enum ErrorRepr {
 trait ErrorValue: Send + Sync + 'static {
     fn error(&self) -> String;
     fn as_any(&self) -> &dyn Any;
-    fn value_type_id(&self) -> TypeId;
     fn eq_value(&self, other: &dyn ErrorValue) -> bool;
 }
 
@@ -51,10 +50,6 @@ impl<T: Any + fmt::Display + fmt::Debug + PartialEq + Send + Sync> ErrorValue fo
 
     fn as_any(&self) -> &dyn Any {
         self
-    }
-
-    fn value_type_id(&self) -> TypeId {
-        TypeId::of::<T>()
     }
 
     fn eq_value(&self, other: &dyn ErrorValue) -> bool {
@@ -120,18 +115,17 @@ impl GoError {
     /// Go `err == target` on two non-nil error interface values.
     fn go_eq(&self, other: &GoError) -> bool {
         match (&*self.0, &*other.0) {
-            (ErrorRepr::Value(a), ErrorRepr::Value(b)) => {
-                a.value.value_type_id() == b.value.value_type_id() && a.value.eq_value(&*b.value)
-            }
+            (ErrorRepr::Value(a), ErrorRepr::Value(b)) => a.value.eq_value(&*b.value),
             (ErrorRepr::Value(_), _) | (_, ErrorRepr::Value(_)) => false,
             _ => Arc::ptr_eq(&self.0, &other.0),
         }
     }
 
-    /// Go type assertion `err.(T)` for a value type made with `from_value`.
-    pub fn downcast<T: Any + Clone>(&self) -> Option<T> {
+    /// The value that `from_value` made the error with. Go `err.(T)` for a
+    /// value type is a `downcast_ref` of it.
+    pub fn value(&self) -> Option<&dyn Any> {
         match &*self.0 {
-            ErrorRepr::Value(e) => e.value.as_any().downcast_ref::<T>().cloned(),
+            ErrorRepr::Value(e) => Some(e.value.as_any()),
             _ => None,
         }
     }
@@ -364,35 +358,22 @@ pub fn unwrap(err: &GoError) -> Option<GoError> {
 /// returns `err == target`; callers with an `Option<GoError>` test it
 /// first). Every `GoError` kind is comparable, so `isComparable` is true.
 pub fn is(err: &GoError, target: &GoError) -> bool {
-    let is_comparable = true;
-    is_unexported(err, target, is_comparable)
+    find(err, &mut |err| err.go_eq(target))
 }
 
-// Go: errors/wrap.go:54 is
-// PORT: named `is_unexported` because Go `Is` is `is` (plan contract C1).
-// No ported error kind has an `Is(error) bool` method, so that step is empty.
-fn is_unexported(err: &GoError, target: &GoError, target_comparable: bool) -> bool {
-    let mut err = err.clone();
-    loop {
-        if target_comparable && err.go_eq(target) {
-            return true;
+// Go: errors/wrap.go:54 is, :121 as, :176 asType
+/// Looks for the first error in err's tree with `test`, and returns true when
+/// it finds one: the error itself, then the errors it wraps.
+// PORT: one walk for the three Go functions. No ported error kind has an
+// `Is(error) bool` or an `As(any) bool` method, so these steps are empty,
+// and so is the lazily allocated `ppe` of `asType`.
+fn find(err: &GoError, test: &mut dyn FnMut(&GoError) -> bool) -> bool {
+    test(err)
+        || match err.unwrapped() {
+            Unwrapped::One(Some(wrapped)) => find(&wrapped, test),
+            Unwrapped::Many(errs) => errs.iter().any(|err| find(err, test)),
+            Unwrapped::One(None) | Unwrapped::None => false,
         }
-        match err.unwrapped() {
-            Unwrapped::One(u) => match u {
-                Some(u) => err = u,
-                None => return false,
-            },
-            Unwrapped::Many(errs) => {
-                for err in &errs {
-                    if is_unexported(err, target, target_comparable) {
-                        return true;
-                    }
-                }
-                return false;
-            }
-            Unwrapped::None => return false,
-        }
-    }
 }
 
 // Go: errors/wrap.go:102 As
@@ -404,13 +385,12 @@ fn is_unexported(err: &GoError, target: &GoError, target_comparable: bool) -> bo
 /// (`T`). Go also accepts an interface type as the target; the port has no
 /// such caller. No ported error kind has an `As(any) bool` method.
 pub fn as_<T: Any + Clone>(err: &GoError, target: &mut T) -> bool {
-    match as_type(err) {
-        Some(value) => {
-            *target = value;
-            true
-        }
-        None => false,
+    let found = as_type(err);
+    let is_found = found.is_some();
+    if let Some(value) = found {
+        *target = value;
     }
+    is_found
 }
 
 // Go: errors/wrap.go:167 AsType
@@ -421,27 +401,10 @@ pub fn as_<T: Any + Clone>(err: &GoError, target: &mut T) -> bool {
 /// PORT: `(E, bool)` is `Option<T>`; `T` is a value type made with
 /// `from_value`.
 pub fn as_type<T: Any + Clone>(err: &GoError) -> Option<T> {
-    find_type(err, TypeId::of::<T>())?.downcast()
-}
-
-// Go: errors/wrap.go:121 as
-// Go: errors/wrap.go:176 asType
-/// The first error in the tree of `err` with a value of the type `ty`.
-// PORT: Go has this walk in `as` and in `asType`. The lazily allocated `ppe`
-// of `asType` only serves `As(any) bool` methods, which no ported error kind
-// has.
-fn find_type(err: &GoError, ty: TypeId) -> Option<GoError> {
-    let mut err = err.clone();
-    loop {
-        if let ErrorRepr::Value(e) = &*err.0
-            && e.value.value_type_id() == ty
-        {
-            return Some(err);
-        }
-        match err.unwrapped() {
-            Unwrapped::One(u) => err = u?,
-            Unwrapped::Many(errs) => return errs.iter().find_map(|err| find_type(err, ty)),
-            Unwrapped::None => return None,
-        }
-    }
+    let mut found = None;
+    find(err, &mut |err| {
+        found = err.value().and_then(<dyn Any>::downcast_ref::<T>).cloned();
+        found.is_some()
+    });
+    found
 }

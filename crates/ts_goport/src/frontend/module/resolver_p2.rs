@@ -1202,12 +1202,14 @@ impl ResolutionState<'_> {
                     .version
                     .get_value();
                 if ok {
-                    let mut sub_module_name = String::new();
-                    if resolved_file_name.len() > package_info.package_directory.len() {
-                        sub_module_name = resolved_file_name
-                            [package_info.package_directory.len() + 1..]
-                            .to_string();
-                    }
+                    // Empty for a file outside of the package folder.
+                    let sub_module_name = relative_path_within_directory(
+                        &package_info.package_directory,
+                        resolved_file_name,
+                        true,
+                    )
+                    .map(Cow::into_owned)
+                    .unwrap_or_default();
                     return PackageId {
                         name,
                         version,

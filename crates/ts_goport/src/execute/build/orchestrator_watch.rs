@@ -19,7 +19,7 @@
 //! is built (orchestrator.rs). The old program is read from build info, as Go does in build
 //! mode (buildtask.go:251).
 
-use crate::execute::build::build_task::BuildTask;
+use crate::execute::build::build_task::{BuildTask, can_update_js_dts_output_timestamps};
 use crate::execute::build::host::ModuleIndicatorInputs;
 use crate::execute::build::orchestrator::Orchestrator;
 use crate::execute::tsc::compile::{Watcher, write_str};
@@ -33,33 +33,33 @@ use std::time::SystemTime;
 impl Orchestrator {
     // Go: build/orchestrator.go:473 (*Orchestrator).Watch
     pub fn watch(&mut self, ctx: &Context) {
-        self.wm.borrow().lock();
+        self.wm().borrow().lock();
 
         if self.opts.testing.is_none() {
             let (value, _) = self.opts.sys.get_environment_variable("TS_WATCH_DEBUG");
             if !value.is_empty() {
-                self.wm.borrow_mut().debug_log = Some(self.opts.sys.writer());
+                self.wm().borrow_mut().debug_log = Some(self.opts.sys.writer());
             }
-            self.wm.borrow_mut().ensure_default_backend();
+            self.wm().borrow_mut().ensure_default_backend();
         }
 
         self.update_watch();
         let desired_dirs = self.compute_desired_watches();
-        let reconciled = self.wm.borrow().reconcile_watches(&desired_dirs);
+        let reconciled = self.wm().borrow().reconcile_watches(&desired_dirs);
         if let Err(err) = reconciled {
             write_str(&self.opts.sys.writer(), &format!("{}\n", err.error()));
-            self.wm.borrow().force_overflow();
+            self.wm().borrow().force_overflow();
         }
         self.reset_caches();
         // PORT: not in Go (see `BuildHost::prefetch`). The first build
         // parsed ahead; its parses are static.
         self.host.prefetch.set(false);
 
-        self.wm.borrow().unlock();
+        self.wm().borrow().unlock();
 
         if self.opts.testing.is_none() {
             // PORT: Go passes the method value `o.DoCycle`.
-            let wm = Rc::clone(&self.wm);
+            let wm = Rc::clone(self.wm());
             wm.borrow().run_loop(ctx, &mut || self.do_cycle());
         }
     }
@@ -263,7 +263,7 @@ impl Orchestrator {
             let fs = CompilerHost::fs(&*self.host);
             for event_path in changed_paths.keys() {
                 if fs.directory_exists(event_path)
-                    && self.wm.borrow().is_path_under_watch(event_path)
+                    && self.wm().borrow().is_path_under_watch(event_path)
                 {
                     self.range_task(&mut |_path: &Path, task: &Rc<RefCell<BuildTask>>| {
                         task.borrow_mut().reset_status();
@@ -412,7 +412,9 @@ impl Orchestrator {
             }
         }
 
-        self.wm.borrow().resolve_desired_dirs(&desired_dirs.dirs())
+        self.wm()
+            .borrow()
+            .resolve_desired_dirs(&desired_dirs.dirs())
     }
 
     // Go: build/orchestrator.go:769 (*Orchestrator).addWatchDir
@@ -466,16 +468,16 @@ impl Orchestrator {
     // Go: build/orchestrator.go:812 (*Orchestrator).DoCycle
     // PORT: Go unlocks with `defer`; the port unlocks before each return.
     pub fn do_cycle(&mut self) {
-        self.wm.borrow().lock();
+        self.wm().borrow().lock();
 
-        let (changed_paths, overflow) = self.wm.borrow().drain_events();
+        let (changed_paths, overflow) = self.wm().borrow().drain_events();
         let has_events = !changed_paths.is_empty() || overflow;
 
         if !has_events {
-            if let Some(debug_log) = &self.wm.borrow().debug_log {
+            if let Some(debug_log) = &self.wm().borrow().debug_log {
                 write_str(debug_log, "[watch] DoCycle: no events, skipping\n");
             }
-            self.wm.borrow().unlock();
+            self.wm().borrow().unlock();
             return;
         }
 
@@ -522,7 +524,7 @@ impl Orchestrator {
 
         if !needs_update {
             self.reset_caches();
-            self.wm.borrow().unlock();
+            self.wm().borrow().unlock();
             return;
         }
 
@@ -554,14 +556,14 @@ impl Orchestrator {
         self.host.prefetch.set(false);
         self.update_watch();
         let desired_dirs = self.compute_desired_watches();
-        let reconciled = self.wm.borrow().reconcile_watches(&desired_dirs);
+        let reconciled = self.wm().borrow().reconcile_watches(&desired_dirs);
         if let Err(err) = reconciled {
             write_str(&self.opts.sys.writer(), &format!("{}\n", err.error()));
             // Mark overflow so the next event triggers a full rebuild
-            self.wm.borrow().force_overflow();
+            self.wm().borrow().force_overflow();
         }
         self.reset_caches();
-        self.wm.borrow().unlock();
+        self.wm().borrow().unlock();
     }
 
     /// PORT: not in Go (see
@@ -655,7 +657,7 @@ impl BuildTask {
         old_cache: &FxHashMap<Path, Option<SystemTime>>,
     ) {
         if let Some(resolved) = &self.resolved {
-            if self.can_update_js_dts_output_timestamps() {
+            if can_update_js_dts_output_timestamps(resolved.compiler_options()) {
                 for output_file in resolved.get_output_file_names() {
                     orchestrator
                         .host

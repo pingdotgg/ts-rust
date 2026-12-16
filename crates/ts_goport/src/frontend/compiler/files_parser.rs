@@ -167,17 +167,12 @@ impl ParseTask {
             }
             TaskKind::File | TaskKind::Supplemental(_) => {}
         }
-        let _trace = crate::tracing::get().map(|tr| {
-            tr.push(
-                crate::tracing::Phase::Program,
-                "findSourceFile",
-                vec![(
-                    "fileName",
-                    self.normalized_file_path.as_str().to_string().into(),
-                )],
-                false,
-            )
-        });
+        let _trace = crate::tracing::push(
+            crate::tracing::Phase::Program,
+            "findSourceFile",
+            &[("fileName", self.normalized_file_path.as_str())],
+            false,
+        );
         let redirect = loader
             .project_reference_file_mapper
             .borrow()
@@ -342,14 +337,12 @@ impl ParseTask {
 
     // Go: filesparser.go:254 (*parseTask).loadAutomaticTypeDirectives
     pub fn load_automatic_type_directives(&mut self, loader: &FileLoader) {
-        let _trace = crate::tracing::get().map(|tr| {
-            tr.push(
-                crate::tracing::Phase::Program,
-                "processTypeReferences",
-                Vec::new(),
-                false,
-            )
-        });
+        let _trace = crate::tracing::push(
+            crate::tracing::Phase::Program,
+            "processTypeReferences",
+            &[],
+            false,
+        );
         let (to_parse_type_refs, type_resolutions_in_file, type_resolutions_trace, p_diagnostics) =
             loader.resolve_automatic_type_directives(&self.normalized_file_path);
         self.type_resolutions_in_file = type_resolutions_in_file;
@@ -4304,7 +4297,7 @@ impl BuildStatCache {
 #[derive(Default)]
 pub(crate) struct SharedStatCache {
     own: StatCache,
-    host: OnceLock<Arc<BuildStatCache>>,
+    host: OnceLock<OfThreads<BuildStatCache>>,
     /// The OS stat of each path that a `FileExists`, `DirectoryExists` or
     /// root file size (`PrefetchShared::rank_largest`) asked for in the load,
     /// as (is a directory, size), when there is no host cache. Go
@@ -4621,7 +4614,7 @@ pub(crate) enum HostStatCache {
     /// thread can read (`empty`).
     Load(OfThreads<SharedStatCache>),
     /// The cache of the `tsc -b` host (`CompilerHost::stat_cache`).
-    Build(Arc<BuildStatCache>),
+    Build(OfThreads<BuildStatCache>),
 }
 
 impl HostStatCache {
@@ -4865,7 +4858,7 @@ fn prefetch_parse(
 }
 
 /// A parse worker's transform of a content-mapped file: the transform
-/// request that `transform_locked` sends, and the parse of the virtual text
+/// request that `Project::transform` sends, and the parse of the virtual text
 /// that `contentmapper::parse_result` would make. As in Go, the parse runs
 /// only for a result whose mappings and virtual extension pass the checks
 /// before it (`contentmapper::parses_canonical_output`). The loader takes both

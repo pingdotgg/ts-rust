@@ -59,8 +59,8 @@ impl ReferenceMap {
 
     // Go: incremental/referencemap.go:28 getPathsWithReferences
     #[must_use]
-    pub fn get_paths_with_references(&self) -> Vec<Path> {
-        self.references.keys().cloned().collect()
+    pub fn get_paths_with_references(&self) -> impl Iterator<Item = &Path> {
+        self.references.keys()
     }
 
     // Go: incremental/referencemap.go:32 getReferencedBy

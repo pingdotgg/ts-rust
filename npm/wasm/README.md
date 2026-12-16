@@ -73,9 +73,10 @@ To try the example, run `python3 -m http.server -d npm/wasm` and open
 - The module has no code that only frees memory (`scripts/wasm/std.patch` takes it out of the
   standard library): it was 8% of the module. Only large lists and tables go back during a run. One
   project takes up to 14% more memory this way.
-- The libs are in the module as one LZMA stream (0.12 MB), and the diagnostic message texts are
-  packed too. The libs have blanks in place of the comments that fill whole lines, so each position
-  stays the same. A code frame of `--pretty` that covers such lines of a lib shows the blanks.
+- The libs (0.09 MB) and the diagnostic message texts (0.03 MB) are in the module as packs of
+  words (`crates/ts_goport/src/packed/text.rs`). The libs have blanks in place of the comments that
+  fill whole lines, so each position stays the same. A code frame of `--pretty` that covers such
+  lines of a lib shows the blanks.
 - The host (`core.js`) gives the file system through two imports (`ts_host.fs`, `fs_take`), and a
   small WASI shim gives clocks, random bytes, stdout and stderr. There is no WASI file system and
   no `node:wasi`.
