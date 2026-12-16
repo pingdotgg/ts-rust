@@ -16,6 +16,8 @@ pub struct ClassMaker {
     is_old: bool,
     /// The type argument for the class. None: there is none.
     self_type: Option<Call>,
+    /// It is the only type argument.
+    only_self: bool,
     /// The text that identifies the class.
     key: Call,
 }
@@ -39,6 +41,7 @@ const fn maker(
         member: ExportMember::new(member),
         is_old: false,
         self_type: Some(self_type),
+        only_self: false,
         key,
     }
 }
@@ -60,8 +63,11 @@ pub static SCHEMA_REQUEST_CLASS: ClassMaker = maker(&SCHEMA, "RequestClass", Fir
 pub static SCHEMA_TAGGED_CLASS: ClassMaker = maker(&SCHEMA, "TaggedClass", First, First);
 pub static SCHEMA_TAGGED_ERROR: ClassMaker = maker(&SCHEMA, "TaggedError", First, First);
 pub static SCHEMA_TAGGED_REQUEST: ClassMaker = maker(&SCHEMA, "TaggedRequest", First, First);
-/// `Schema.Opaque<A>()(schema)`
-pub static SCHEMA_OPAQUE: ClassMaker = maker(&SCHEMA, "Opaque", First, First);
+/// `Schema.Opaque<A>()(schema)`, but not `Schema.Opaque<A, Brand>()(schema)`
+pub static SCHEMA_OPAQUE: ClassMaker = ClassMaker {
+    only_self: true,
+    ..maker(&SCHEMA, "Opaque", First, First)
+};
 pub static SQL_MODEL_CLASS: ClassMaker = maker(&SQL_MODEL, "Class", First, First);
 pub static MODEL_CLASS: ClassMaker = maker(&MODEL, "Class", First, First);
 /// `Data.TaggedError("A")`
@@ -103,8 +109,7 @@ impl TypeParser<'_> {
         if let Some(which) = maker.self_type {
             let types = call(which).type_arguments();
             self_type = types.at(0);
-            // Go takes an opaque class only with one type argument.
-            if self_type.is_nil() || maker.member.name == "Opaque" && types.len() != 1 {
+            if self_type.is_nil() || maker.only_self && types.len() > 1 {
                 return None;
             }
         }

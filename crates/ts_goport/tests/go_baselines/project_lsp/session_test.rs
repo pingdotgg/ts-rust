@@ -2188,21 +2188,21 @@ child_test! {
 child_test! {
     // PORT: no Go counterpart (editfuzz2 P1). The parser allows any
     // expression as a module specifier or an import attribute value. Go's
-    // `Node.Text` panics for a kind with no text (ast.go:308): in
+    // `Node.Text` panics for a kind with no text (ast.go:282): in
     // coalesceExportsWorker (organizeimports.go:851) and in
     // getImportAttributesKey (:380). The server answers that panic as Go's
     // InternalError, so the port panics with Go's text.
     fn organize_imports_panics_like_go_on_an_expression_with_no_text() {
         const B_URI: &str = "file:///home/projects/app/b.ts";
         let cases = [
-            ("export * as a.b from './a';\n", "PropertyAccessExpression"),
-            ("export * from this;\n", "KeywordExpression"),
+            ("export * as a.b from './a';\n", "KindPropertyAccessExpression"),
+            ("export * from this;\n", "KindThisKeyword"),
             (
                 "import { A } from './a' with { type: f() };\nexport const c = A;\n",
-                "CallExpression",
+                "KindCallExpression",
             ),
         ];
-        for (text, data) in cases {
+        for (text, kind) in cases {
             let session = bare_session(files(&[
                 ("/home/projects/app/a.ts", "export class A {}\n"),
                 ("/home/projects/app/b.ts", text),
@@ -2226,7 +2226,7 @@ child_test! {
                 .map(|panic| panic.message.clone());
             assert_eq!(
                 message.as_deref(),
-                Some(format!("Unhandled case in Node.Text: *ast.{data}").as_str()),
+                Some(format!("Unhandled case in Node.Text: {kind}").as_str()),
                 "{text:?}"
             );
             session.close();

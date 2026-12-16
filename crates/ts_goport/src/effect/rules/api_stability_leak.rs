@@ -219,10 +219,7 @@ fn symbol_of_entity(c: &mut Checker, entity: Node) -> SymbolId {
         return SymbolId::NIL;
     }
     let symbol = c.get_symbol_at_location_exported(entity);
-    if symbol.flags().intersects(SymbolFlags::ALIAS) {
-        return c.get_aliased_symbol(symbol);
-    }
-    symbol
+    aliased_symbol(c, symbol)
 }
 
 /// The export statements of a module are in these nodes: the source file or the

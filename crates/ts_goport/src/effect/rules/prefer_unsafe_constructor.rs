@@ -40,15 +40,14 @@ pub fn unsafe_constructor(tp: &mut TypeParser<'_>, call: Node) -> Option<UnsafeC
     if call.arguments().len() != 1 || !tp.is_effect_api(call.expression(), member!("runSync")) {
         return None;
     }
-    let inner = skip_parentheses(call.arguments().at(0));
+    let inner = call_in(call.arguments().at(0));
     let callee = inner.expression();
     let name = match callee.kind() {
         SyntaxKind::PropertyAccessExpression => callee.name(),
         _ => callee,
     };
     let mut arguments = inner.arguments().into_iter();
-    if inner.kind() != SyntaxKind::CallExpression
-        || name.kind() != SyntaxKind::Identifier
+    if name.kind() != SyntaxKind::Identifier
         || arguments.any(|argument| argument.kind() == SyntaxKind::SpreadElement)
     {
         return None;
