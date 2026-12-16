@@ -805,7 +805,7 @@ impl Checker {
             if expanding_flags.intersects(ExpandingFlags::CUT) {
                 self.first_decides();
             } else if expanding_flags.is_only_here() {
-                self.never_final();
+                self.open_own_doubt(&mut r.borrow_mut());
             }
             if let Some(tr) = self.tracer {
                 let (depth, target_depth) = {
@@ -860,7 +860,7 @@ impl Checker {
                             || propagating_variance_flags != RelationComparisonResult::NONE))
             {
                 if expanding_flags.is_only_here() {
-                    self.never_final();
+                    self.open_own_doubt(rb);
                 } else if expanding_flags.is_unsure() && !save_expanding_flags.is_unsure() {
                     self.open_doubt(rb);
                 }

@@ -228,10 +228,17 @@ impl ExpandingFlags {
     #[inline]
     #[must_use]
     pub fn answer(self, doubt: &Option<Box<Doubt>>) -> ExpandingFlags {
-        if self.0 & (3 << 2) != 0 && doubt.as_ref().is_some_and(|doubt| doubt.relates_more) {
-            return ExpandingFlags(self.0 >> 2);
+        let is_open = self.0 & (3 << 2) != 0;
+        let is_own = self.0 & (3 << 5) != 0;
+        match doubt {
+            Some(doubt) if is_own && doubt.is_second && doubt.has_own => {
+                ExpandingFlags(if doubt.relates_more { self.0 >> 5 } else { 0 })
+            }
+            Some(doubt) if is_open && doubt.is_second => {
+                ExpandingFlags(if doubt.relates_more { self.0 >> 2 } else { 0 })
+            }
+            _ => self,
         }
-        self
     }
 }
 
@@ -254,15 +261,25 @@ pub type Unsettled = FxHashMap<(RelationKind, RelationKey), [RelationComparisonR
 /// (`Checker::settle_doubt`).
 #[derive(Default)]
 pub struct Doubt {
-    /// The answer that this run takes: the one with which more types are
-    /// related.
-    pub relates_more: bool,
+    /// The second run takes one answer for all questions.
+    is_second: bool,
+    /// It is the one with which more types are related.
+    relates_more: bool,
+    /// The order of this job answers a question (`ExpandingFlags::only_here`).
+    has_own: bool,
+    /// It does not answer one (`ExpandingFlags::unsure`).
+    has_unsure: bool,
     /// The results of this run since the first open question. They are no
     /// facts yet.
     results: FxHashMap<RelationKey, RelationComparisonResult>,
 }
 
 impl Doubt {
+    /// The order of this job answers all questions of this comparison.
+    fn is_own(&self) -> bool {
+        self.has_own && !self.has_unsure
+    }
+
     #[cold]
     #[inline(never)]
     fn keep(&mut self, key: RelationKey, result: RelationComparisonResult) {
@@ -541,6 +558,11 @@ impl Checker {
     /// (`Checker::unsettled`): who asks for it has an open question, too. A
     /// `FAILED` that only one run has found is no such result: the types can
     /// be compared again.
+    ///
+    /// When the order of this job answers all questions, the first run has its
+    /// answers. The second one takes the ones that can change the result. Then
+    /// no result stays open: this job has its own one, and others can have it
+    /// when it is the same in both runs.
     #[cold]
     #[inline(never)]
     pub fn settle_doubt(
@@ -563,16 +585,22 @@ impl Checker {
         // Without a doubt all results of the first run are known already, and
         // the second run is only for the text.
         let is_open = r.borrow().doubt.is_some();
+        let is_own = r.borrow().doubt.as_ref().is_some_and(|it| it.is_own());
+        if !is_own && r.borrow().doubt.as_ref().is_some_and(|it| it.has_own) {
+            self.never_final();
+        }
         let (first, error, reports) = {
             let rb = &mut *r.borrow_mut();
             self.reliability_flags = rb.flags_before;
             let size = self.relation_of(rb.kind).borrow().size();
             rb.relation_count = (16_000_000 - size) / 8;
-            let more = Doubt {
-                relates_more: true,
+            let other = Doubt {
+                is_second: true,
+                relates_more: !is_own || answer == Ternary::FALSE,
+                has_own: is_own,
                 ..Doubt::default()
             };
-            let (first, error) = take(rb, Some(Box::new(more)));
+            let (first, error) = take(rb, Some(Box::new(other)));
             (first, error, rb.error_node.is_some())
         };
         let other_answer = self.is_related_to_ex(
@@ -590,11 +618,26 @@ impl Checker {
             || self.reliability_flags != flags
             || !is_same_error(&error, &other_error)
         {
-            self.first_decides();
+            if is_own {
+                self.never_final();
+            } else {
+                self.first_decides();
+            }
         }
         self.reliability_flags = flags;
         (rb.error_chain, rb.related_info) = (error.error_chain, error.related_info);
         if !is_open {
+            return;
+        }
+        if is_own {
+            for (key, result) in first {
+                let slot = Related(rb.kind, key);
+                if second.get(&key) == Some(&result) {
+                    let _ = self.set(slot, result);
+                } else {
+                    self.set_for_job(slot, result);
+                }
+            }
             return;
         }
         let mut unsettled = self.unsettled.take().unwrap_or_default();
@@ -619,10 +662,21 @@ impl Checker {
     #[inline(never)]
     pub fn open_doubt(&mut self, r: &mut Relater) {
         if self.has_frames() {
-            r.doubt.get_or_insert_default();
+            r.doubt.get_or_insert_default().has_unsure = true;
             self.unsettled.get_or_insert_default();
         } else {
             self.first_decides();
+        }
+    }
+
+    /// As `open_doubt`, when the order of this job decides.
+    #[cold]
+    #[inline(never)]
+    pub fn open_own_doubt(&mut self, r: &mut Relater) {
+        if self.has_frames() {
+            r.doubt.get_or_insert_default().has_own = true;
+        } else {
+            self.never_final();
         }
     }
 
@@ -652,7 +706,9 @@ impl Checker {
         else {
             return RelationComparisonResult::NONE;
         };
-        if r.doubt.get_or_insert_default().relates_more {
+        let doubt = r.doubt.get_or_insert_default();
+        doubt.has_unsure = true;
+        if doubt.relates_more {
             most
         } else {
             fewest
@@ -765,7 +821,7 @@ impl Checker {
         }
         r.knows_failure = true;
         match &r.doubt {
-            Some(doubt) if doubt.relates_more => doubt.results.get(&key).copied(),
+            Some(doubt) if doubt.is_second => doubt.results.get(&key).copied(),
             _ => return result,
         }
         .unwrap_or_default()
