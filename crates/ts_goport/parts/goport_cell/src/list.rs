@@ -1023,7 +1023,8 @@ mod tests {
     }
 
     /// Of 64 MiB, one half keeps its memory (`KEEP` in `heap.rs`), and the
-    /// system gets the other half. Both read as zeros.
+    /// system gets the other half. Both read as zeros (`FREED` in a debug
+    /// build).
     #[test]
     fn a_dropped_owner_gives_its_chunks_back_as_zeros() {
         const N: u32 = if cfg!(miri) { 10_000 } else { 2_000_000 };
@@ -1039,7 +1040,12 @@ mod tests {
         last.set_flags(1);
         assert!(heap.bytes() >= 32 * N as usize);
         drop(heap);
-        assert_eq!((first.flags(), last.flags()), (0, 0));
+        let freed = if cfg!(debug_assertions) {
+            crate::heap::FREED as u32
+        } else {
+            0
+        };
+        assert_eq!((first.flags(), last.flags()), (freed, freed));
         let again = Bump::new();
         for _ in 0..N {
             assert_eq!(Pair::alloc(&again).flags(), 0);

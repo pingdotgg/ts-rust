@@ -1350,12 +1350,13 @@ impl Checker {
                             .intersects(NodeFlags::CONSTANT)
                         || is_parameter_declaration(root_declaration)
                     {
-                        let is_in_check = self.in_check_identifier.contains(&parent);
-                        // Another check can narrow here.
-                        if is_in_check {
-                            lazy::touch();
+                        let in_check = self.in_check_identifier.iter();
+                        let in_check = in_check.rev().find(|entry| entry.0 == parent);
+                        if let Some(&(_, time)) = in_check {
+                            // Another check can narrow here.
+                            self.sees_unfinished(time);
                         } else {
-                            self.in_check_identifier.push(parent);
+                            self.in_check_identifier.push((parent, self.now()));
                             let parent_type =
                                 self.get_type_for_binding_element_parent(parent, CheckMode::NORMAL);
                             let mut parent_type_constraint = TypeId::NIL;
@@ -1585,11 +1586,8 @@ impl Checker {
 
     // Go: checker/checker.go:14158 getResolvedSymbol
     pub fn get_resolved_symbol(&mut self, node: Node) -> SymbolId {
-        // One link lookup on the cached hit. The miss returns the value it
-        // just stored, as Go returns links.resolvedSymbol.
-        let cached = self.linked_symbol(node);
-        if cached.is_some() {
-            return cached;
+        if let Some(symbol) = self.known_symbol_of_node(node) {
+            return symbol;
         }
         self.get_resolved_symbol_slow(node)
     }
@@ -1597,8 +1595,13 @@ impl Checker {
     // PERF: out of line, so the cached hit needs no stack frame.
     #[inline(never)]
     fn get_resolved_symbol_slow(&mut self, node: Node) -> SymbolId {
+        let known = self.linked_symbol(node);
+        if known.is_some() {
+            return known;
+        }
         // A name does not depend on what its reader has read before.
-        let frame = self.begin();
+        let slot = NodeSymbol(node);
+        let frame = self.begin_fact(slot);
         let mut symbol = SymbolId::NIL;
         if !node_is_missing(node) {
             // PERF: the resolver builds the Go
@@ -1618,13 +1621,19 @@ impl Checker {
         } else {
             self.unknown_symbol
         };
-        let resolved = self.link_symbol(node, resolved);
-        self.end(frame);
-        resolved
+        self.finish(frame, slot, resolved)
     }
 
     // Go: checker/checker.go:14171 getResolvedSymbolOrNil
     pub fn get_resolved_symbol_or_nil(&mut self, node: Node) -> SymbolId {
+        match self.known_symbol_of_node(node) {
+            Some(symbol) => symbol,
+            None => self.linked_symbol_slow(node),
+        }
+    }
+
+    #[inline(never)]
+    fn linked_symbol_slow(&self, node: Node) -> SymbolId {
         self.linked_symbol(node)
     }
 
@@ -1779,7 +1788,12 @@ impl Checker {
     pub(crate) fn keeps_errors(&self) -> bool {
         lazy::touch();
         self.managed_memo.note_other();
-        self.serialization_level < MAX_SERIALIZATION_LEVEL
+        let keeps = self.serialization_level < MAX_SERIALIZATION_LEVEL;
+        if !keeps {
+            // Each job must have the chance to report it.
+            self.only_for_job();
+        }
+        keeps
     }
 
     // Go: checker/checker.go:14254 addDiagnostic

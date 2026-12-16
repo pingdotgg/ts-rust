@@ -1,0 +1,123 @@
+//! What it took to compute a value, for a limit on the work of a reader.
+//!
+//! Go stops an expression after a number of steps. A thread that finds the
+//! value of another thread did not do its steps, so it must add them, once.
+//! A value that took many steps has a [`Cost`]: the steps of its own
+//! computation, and the other values with a cost that it has read. So a reader
+//! can add each part once.
+//!
+//! The fact of such a value has the number of the cost as its word. These
+//! numbers are next to `BUSY`, larger than all handles. So the fast path of a
+//! read has no test more, and the slow one finds the value in the cost.
+
+use crate::fact::{BUSY, NIL};
+use crate::store_only::HAS_STORE;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+
+/// The most costs of a process.
+const LEN: u32 = 1 << 22;
+const CHUNK: usize = 1 << 12;
+const CHUNKS: usize = LEN as usize / CHUNK;
+
+/// The words from here to `BUSY` are costs. The heap gives no such handle.
+pub(crate) const FIRST: u32 = if HAS_STORE { BUSY - LEN } else { BUSY };
+
+/// The largest number that is a value and no cost.
+pub const MAX_VALUE: u32 = FIRST - 1;
+
+/// See the head of this file.
+#[derive(Debug)]
+pub struct Cost {
+    pub value: u32,
+    /// The steps of the computation, without those of `parts`.
+    pub steps: u32,
+    pub parts: Box<[CostId]>,
+}
+
+/// The number of a cost. It is a word that a fact can have.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct CostId(u32);
+
+type Chunk = Box<[OnceLock<Cost>]>;
+static COSTS: [OnceLock<Chunk>; CHUNKS] = [const { OnceLock::new() }; CHUNKS];
+static NEXT: AtomicU32 = AtomicU32::new(0);
+
+impl CostId {
+    /// `None` after some millions of them: then the value has no cost.
+    ///
+    /// # Panics
+    ///
+    /// When `value` is nil.
+    #[must_use]
+    pub fn new(value: u32, steps: u32, parts: Vec<CostId>) -> Option<Self> {
+        assert!(value != NIL && value < FIRST, "only a value has a cost");
+        let number = NEXT.fetch_add(1, Relaxed);
+        if number >= LEN {
+            NEXT.store(LEN, Relaxed);
+            return None;
+        }
+        let at = number as usize;
+        let chunk = COSTS[at / CHUNK].get_or_init(|| (0..CHUNK).map(|_| OnceLock::new()).collect());
+        let cost = Cost {
+            value,
+            steps,
+            parts: parts.into(),
+        };
+        chunk[at % CHUNK].set(cost).expect("each number comes once");
+        Some(Self(FIRST + number))
+    }
+
+    /// The cost that this word of a fact says.
+    #[inline]
+    #[must_use]
+    pub fn of(word: u32) -> Option<Self> {
+        (FIRST..BUSY).contains(&word).then_some(Self(word))
+    }
+
+    #[must_use]
+    pub fn word(self) -> u32 {
+        self.0
+    }
+
+    /// The costs have the numbers from 0 on.
+    #[must_use]
+    pub fn number(self) -> usize {
+        (self.0 - FIRST) as usize
+    }
+
+    /// # Panics
+    ///
+    /// Never: only `new` makes a number.
+    #[must_use]
+    pub fn get(self) -> &'static Cost {
+        let at = self.number();
+        let chunk = COSTS[at / CHUNK].get().expect("the number of a cost");
+        chunk[at % CHUNK].get().expect("the number of a cost")
+    }
+}
+
+/// The value that a fact with this word has.
+#[inline]
+#[must_use]
+pub fn value_of(word: u32) -> u32 {
+    CostId::of(word).map_or(word, |id| id.get().value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_fact_with_a_cost_has_its_value() {
+        let part = CostId::new(7, 100, Vec::new()).unwrap();
+        let id = CostId::new(9, 50, vec![part]).unwrap();
+        assert_eq!(CostId::of(id.word()), Some(id));
+        assert_eq!((value_of(id.word()), value_of(9)), (9, 9));
+        assert_eq!((id.get().steps, id.get().parts[0].get().steps), (50, 100));
+        assert_eq!(
+            [CostId::of(NIL), CostId::of(BUSY), CostId::of(9)],
+            [None; 3]
+        );
+    }
+}

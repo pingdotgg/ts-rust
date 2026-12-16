@@ -3,6 +3,7 @@
 //! numbers. A long run needs a release build:
 //! `STRESS_SECONDS=1800 cargo test --release --test shared -- --ignored`
 
+use goport_cell::cost::MAX_VALUE;
 use goport_cell::fact::commit;
 use goport_cell::heap::{Bump, raw, units};
 use goport_cell::list::List;
@@ -441,11 +442,11 @@ fn an_equal_value_does_not_stop_a_group() {
     check(holder.third(), 3);
 }
 
-/// A fact has all numbers but nil and `u32::MAX`.
+/// A fact has all numbers that a handle can be.
 #[test]
 fn a_fact_has_large_numbers() {
     let table = RecordTable::<u32>::shared();
-    for (index, value) in [1, 5, 1 << 31, u32::MAX - 1].into_iter().enumerate() {
+    for (index, value) in [1, 5, 1 << 31, MAX_VALUE].into_iter().enumerate() {
         let index = u32::try_from(index).unwrap();
         let fact = table.fact(index);
         assert_eq!((fact.published(), fact.ready()), (0, None));

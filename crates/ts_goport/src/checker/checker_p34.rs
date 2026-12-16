@@ -90,14 +90,16 @@ impl Checker {
 
     /// PERF, not in Go: moves when the checker makes, instantiates or reports
     /// something, starts a flow analysis, or reads a value that can still
-    /// change. A sum: each part only grows. When it is equal before and after
-    /// an evaluation, the next one gives the same answer and has no effect, if
-    /// the contextual types and the inference contexts on the stacks are the
-    /// same. So it does not have to run.
+    /// change. A sum: during an evaluation no part gets smaller (the callbacks
+    /// are emptied only at the end of a file, and `make_lazy_member` takes back
+    /// only what it counted just before). When it is equal before and after an
+    /// evaluation, the next one gives the same answer and has no effect, if the
+    /// contextual types and the inference contexts on the stacks are the same.
+    /// So it does not have to run.
     ///
-    /// In a store it does not move when the evaluation reads unfinished state
-    /// (`frames`): the kept answer needs its `low`. An answer that lives
-    /// longer than the running computation needs `lasting_effects`.
+    /// In a store it does not move when the evaluation reads a value that is
+    /// not final (`frames`): the kept answer needs its `low`. An answer that
+    /// lives longer than the running computation needs `lasting_effects`.
     #[inline]
     pub(crate) fn effects(&self) -> u64 {
         u64::from(self.type_count)
@@ -856,6 +858,11 @@ impl Checker {
     }
 
     /// The part of Go `getAwaitedTypeNoAliasEx` after the cache.
+    ///
+    /// Each nil result here is an error, but only when the caller gives a node.
+    /// A union around it hides it: the awaited type of `T | Bad` is `T`, and who
+    /// finds that one in its slot reports nothing. So it is never final, and
+    /// each file asks for itself.
     fn compute_awaited_type_no_alias(
         &mut self,
         t: TypeId,
@@ -865,7 +872,8 @@ impl Checker {
     ) -> TypeId {
         // For a union, get a union of the awaited types of each constituent.
         if t.flags().intersects(TypeFlags::UNION) {
-            if self.is_awaited_type_on_stack(t) {
+            if self.awaited_type_stack.contains(&t) {
+                self.never_final();
                 if error_node.is_some() {
                     self.error(
                         error_node,
@@ -875,7 +883,7 @@ impl Checker {
                 }
                 return TypeId::NIL;
             }
-            self.awaited_type_stack.push((t, self.now()));
+            self.awaited_type_stack.push(t);
             let mapped = self.map_type(t, &mut |c: &mut Checker, t: TypeId| {
                 c.get_awaited_type_no_alias_ex(t, error_node, diagnostic_message, args.clone())
             });
@@ -893,7 +901,8 @@ impl Checker {
             Some(&mut this_type_for_error),
         );
         if promised_type.is_some() {
-            if t == promised_type || self.is_awaited_type_on_stack(promised_type) {
+            if t == promised_type || self.awaited_type_stack.contains(&promised_type) {
+                self.never_final();
                 // Verify that we don't have a bad actor in the form of a promise whose
                 // promised type is the same as the promise type, or a mutually recursive
                 // promise. If so, we return undefined as we cannot guess the shape. If this
@@ -938,7 +947,7 @@ impl Checker {
             }
             // Keep track of the type we're about to unwrap to avoid bad recursive promise types.
             // See the comments above for more information.
-            self.awaited_type_stack.push((t, self.now()));
+            self.awaited_type_stack.push(t);
             let awaited_type = self.get_awaited_type_no_alias_ex(
                 promised_type,
                 error_node,
@@ -964,6 +973,7 @@ impl Checker {
         // function, they would need to wrap it in some other value. If they want it to
         // be treated as a promise, they can cast to <any>.
         if self.is_thenable_type(t) {
+            self.never_final();
             if error_node.is_some() {
                 let mut diagnostic: Option<Diagnostic> = None;
                 if this_type_for_error.is_some() {
@@ -985,15 +995,6 @@ impl Checker {
             return TypeId::NIL;
         }
         t
-    }
-
-    /// Go `slices.Contains(c.awaitedTypeStack, t)`.
-    fn is_awaited_type_on_stack(&self, t: TypeId) -> bool {
-        let entry = self.awaited_type_stack.iter().find(|entry| entry.0 == t);
-        if let Some(&(_, time)) = entry {
-            self.depends_on(time);
-        }
-        entry.is_some()
     }
 
     // Go: checker/checker.go:32028 isAwaitedTypeInstantiation
@@ -1624,25 +1625,29 @@ mod tests {
     }
 
     /// Go `getStringLiteralType` (checker.go:25839) keys its map on the
-    /// value: "a" and "b" give their own types, and "c" makes a new type
-    /// once.
+    /// value. Here the key is the name (`goport_cell::atom`), and the table
+    /// of the names finds a text by its hash. Two texts with one hash have
+    /// types of their own.
     #[test]
     fn string_literal_types_compare_values_in_a_hash_bucket() {
-        let aliases = [r#""a""#, r#""b""#];
-        let got = with_alias_types("strlit_bucket", &aliases, true, |checker, types| {
-            let (a, b) = (types[0], types[1]);
-            assert_eq!(checker.get_string_literal_type("a"), a);
-            assert_eq!(checker.get_string_literal_type("b"), b);
-            let c = checker.get_string_literal_type("c");
-            (
-                checker.get_string_literal_type("a") == a,
-                c != b && c != a,
-                checker.get_string_literal_value(c) == "c",
-                checker.get_string_literal_type("c") == c,
-                checker.get_string_literal_type("b") == b,
-            )
+        let mut texts = FxHashMap::default();
+        let (a, b) = (0..)
+            .find_map(|i| {
+                let text = format!("text {i}");
+                let hash = goport_cell::atom::hash_text(text.as_bytes());
+                Some((texts.insert(hash, text.clone())?, text))
+            })
+            .expect("two texts with one hash");
+        let aliases = [format!("\"{a}\""), format!("\"{b}\"")];
+        let aliases = [aliases[0].as_str(), aliases[1].as_str()];
+        let got = with_alias_types("strlit_bucket", &aliases, true, move |checker, types| {
+            let values = types
+                .iter()
+                .map(|&t| checker.get_string_literal_value(t).to_string());
+            assert_eq!(values.collect::<Vec<_>>(), [a.as_str(), &b]);
+            [a, b].map(|text| checker.get_string_literal_type(text.as_str())) == *types
         });
-        assert_eq!(got, (true, true, true, true, true));
+        assert!(got);
     }
 
     /// Go `maybeTypeOfKind` recurses into a union or intersection

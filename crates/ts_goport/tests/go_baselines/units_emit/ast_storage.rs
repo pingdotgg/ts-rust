@@ -482,7 +482,10 @@ fn a_dead_file_gives_its_memory_back_after_two_releases() {
         );
         release_file_version_pins();
         assert!(live_bytes() < live);
-        assert_eq!(root.kind(), SyntaxKind::Unknown);
+        // A debug build finds a read of freed memory.
+        let kind = std::panic::catch_unwind(|| root.kind()).ok();
+        assert_eq!(kind.is_none(), cfg!(debug_assertions));
+        assert_eq!(kind.unwrap_or(SyntaxKind::Unknown), SyntaxKind::Unknown);
         assert_eq!(facts(parse("/next.jsx", TEXT).root), expected);
     });
 }
