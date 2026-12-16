@@ -262,7 +262,7 @@ impl IncludeProcessor {
         *self.compiler_options_syntax.get_or_init(|| {
             if let Some(config_file) = &program.opts.config.config_file {
                 if let Some(compiler_options_property) =
-                    for_each_tsconfig_prop_array(config_file.source_file, "compilerOptions", Some)
+                    find_tsconfig_prop(config_file.source_file, "compilerOptions")
                     && compiler_options_property.initializer().is_some()
                     && is_object_literal_expression(compiler_options_property.initializer())
                 {

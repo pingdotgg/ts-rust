@@ -29,8 +29,7 @@ impl OptionsSyntax {
         } else {
             String::new()
         };
-        let compiler_options_property =
-            for_each_tsconfig_prop_array(source_file, "compilerOptions", Some);
+        let compiler_options_property = find_tsconfig_prop(source_file, "compilerOptions");
         let mut compiler_options_object_literal = Node::NIL;
         if let Some(compiler_options_property) = compiler_options_property
             && compiler_options_property.initializer().is_some()
@@ -44,6 +43,13 @@ impl OptionsSyntax {
             compiler_options_property,
             compiler_options_object_literal,
         }
+    }
+
+    // Go: program.go:1127 forEachOptionPathsSyntax (closure)
+    /// The object of the option `paths`.
+    fn paths_object_literal(&self) -> Option<Node> {
+        let paths = find_property_assignment(self.compiler_options_object_literal, &["paths"])?;
+        Some(paths.initializer()).filter(|paths| is_object_literal_expression(*paths))
     }
 }
 
@@ -74,27 +80,20 @@ impl NewProgram {
         message: &'static Message,
         args: &[String],
     ) -> Option<usize> {
-        let diag = for_each_property_assignment(
-            object_literal,
-            key1,
-            |property: Node| {
-                Some(create_diagnostic_for_node_in_source_file(
-                    syntax.source_file,
-                    if on_key {
-                        property.name()
-                    } else {
-                        property.initializer()
-                    },
-                    message,
-                    args.to_vec(),
-                ))
-            },
-            &[key2],
-        );
-        diag.map(|diag| {
-            self.program_diagnostics.push(diag);
-            self.program_diagnostics.len() - 1
-        })
+        let property = find_property_assignment(object_literal, &[key1, key2])?;
+        let node = if on_key {
+            property.name()
+        } else {
+            property.initializer()
+        };
+        self.program_diagnostics
+            .push(create_diagnostic_for_node_in_source_file(
+                syntax.source_file,
+                node,
+                message,
+                args.to_vec(),
+            ));
+        Some(self.program_diagnostics.len() - 1)
     }
 
     // Go: program.go:957 createCompilerOptionsDiagnostic (closure)
@@ -204,8 +203,6 @@ impl NewProgram {
     }
 
     // Go: program.go:1131 createDiagnosticForOptionPaths (closure)
-    // PORT: Go `forEachOptionPathsSyntax` (program.go:1127) is inlined; it is
-    // `ForEachPropertyAssignment(getCompilerOptionsObjectLiteralSyntax(), "paths", callback)`.
     fn create_diagnostic_for_option_paths(
         &mut self,
         syntax: &OptionsSyntax,
@@ -214,25 +211,11 @@ impl NewProgram {
         message: &'static Message,
         args: &[String],
     ) -> usize {
-        let diag = for_each_property_assignment(
-            syntax.compiler_options_object_literal,
-            "paths",
-            |path_prop: Node| {
-                if is_object_literal_expression(path_prop.initializer()) {
-                    return self.create_option_diagnostic_in_object_literal_syntax(
-                        syntax,
-                        path_prop.initializer(),
-                        on_key,
-                        key,
-                        "",
-                        message,
-                        args,
-                    );
-                }
-                None
-            },
-            &[],
-        );
+        let diag = syntax.paths_object_literal().and_then(|paths| {
+            self.create_option_diagnostic_in_object_literal_syntax(
+                syntax, paths, on_key, key, "", message, args,
+            )
+        });
         match diag {
             Some(diag) => diag,
             None => self.create_compiler_options_diagnostic(syntax, message, args),
@@ -248,41 +231,21 @@ impl NewProgram {
         message: &'static Message,
         args: &[String],
     ) -> usize {
-        let diag = for_each_property_assignment(
-            syntax.compiler_options_object_literal,
-            "paths",
-            |path_prop: Node| {
-                if is_object_literal_expression(path_prop.initializer()) {
-                    return for_each_property_assignment(
-                        path_prop.initializer(),
-                        key,
-                        |key_props: Node| {
-                            let initializer = key_props.initializer();
-                            if is_array_literal_expression(initializer)
-                                && initializer.elements().len() > value_index
-                            {
-                                let diag = create_diagnostic_for_node_in_source_file(
-                                    syntax.source_file,
-                                    initializer.elements()[value_index],
-                                    message,
-                                    args.to_vec(),
-                                );
-                                self.program_diagnostics.push(diag);
-                                return Some(self.program_diagnostics.len() - 1);
-                            }
-                            None
-                        },
-                        &[],
-                    );
-                }
-                None
-            },
-            &[],
-        );
-        match diag {
-            Some(diag) => diag,
-            None => self.create_compiler_options_diagnostic(syntax, message, args),
+        if let Some(paths) = syntax.paths_object_literal()
+            && let Some(key_props) = find_property_assignment(paths, &[key])
+            && is_array_literal_expression(key_props.initializer())
+            && key_props.initializer().elements().len() > value_index
+        {
+            let diag = create_diagnostic_for_node_in_source_file(
+                syntax.source_file,
+                key_props.initializer().elements()[value_index],
+                message,
+                args.to_vec(),
+            );
+            self.program_diagnostics.push(diag);
+            return self.program_diagnostics.len() - 1;
         }
+        self.create_compiler_options_diagnostic(syntax, message, args)
     }
 
     // Go: program.go:914 (*Program).verifyCompilerOptions (ts#64581: external outputs, ts#64832)

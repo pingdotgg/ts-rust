@@ -46,9 +46,7 @@ impl Custom<Json> for JSONRPCVersion {
     const NAME: &'static str = "jsonrpc.JSONRPCVersion";
 
     fn write(&self, enc: &mut String) -> Result<(), JsonError> {
-        let data = self
-            .marshal_json()
-            .map_err(|e| JsonError { message: e.error() })?;
+        let data = self.marshal_json().map_err(|e| JsonError::new(e.error()))?;
         write_value(enc, &data)
     }
 
@@ -60,7 +58,7 @@ impl Custom<Json> for JSONRPCVersion {
             crate::frontend::json_ext::unmarshal_json_method_error(
                 data,
                 "jsonrpc.JSONRPCVersion",
-                e.error(),
+                &e,
             )
         })
     }
@@ -173,9 +171,7 @@ impl Custom<Json> for ID {
     const NAME: &'static str = "jsonrpc.ID";
 
     fn write(&self, enc: &mut String) -> Result<(), JsonError> {
-        let data = self
-            .marshal_json()
-            .map_err(|e| JsonError { message: e.error() })?;
+        let data = self.marshal_json().map_err(|e| JsonError::new(e.error()))?;
         write_value(enc, &data)
     }
 
@@ -185,7 +181,7 @@ impl Custom<Json> for ID {
     fn read(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
         let data = dec.read_value()?;
         self.unmarshal_json(data).map_err(|e| {
-            crate::frontend::json_ext::unmarshal_json_method_error(data, "jsonrpc.ID", e.error())
+            crate::frontend::json_ext::unmarshal_json_method_error(data, "jsonrpc.ID", &e)
         })
     }
 }

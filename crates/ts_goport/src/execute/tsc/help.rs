@@ -14,7 +14,7 @@ use crate::diagnostics::Message;
 use crate::diagnostics_loc::message_localize;
 use crate::frontend::tsoptions::{
     CommandLineOption, CommandLineOptionKind, CompilerOptionsValue, OPTIONS_DECLARATIONS,
-    OPTIONS_FOR_BUILD, ParsedCommandLine, TSC_BUILD_OPTION,
+    OPTIONS_FOR_BUILD, OptionValue, ParsedCommandLine, TSC_BUILD_OPTION,
 };
 use crate::locale::Locale;
 
@@ -47,7 +47,7 @@ pub fn print_help(sys: &dyn System, locale: &Locale, command_line: &ParsedComman
 fn get_options_for_help(command_line: &ParsedCommandLine) -> Vec<&'static CommandLineOption> {
     // Sort our options by their names, (e.g. "--noImplicitAny" comes before "--watch")
     let mut opts: Vec<&'static CommandLineOption> = OPTIONS_DECLARATIONS.to_vec();
-    opts.push(&*TSC_BUILD_OPTION);
+    opts.push(&TSC_BUILD_OPTION);
 
     if command_line.compiler_options().all.is_true() {
         // Go: execute/tsc/help.go:33 slices.SortFunc(opts, strings.Compare on the lower case names)
@@ -174,11 +174,7 @@ fn print_easy_help(
     let mut cli_commands: Vec<&'static CommandLineOption> = Vec::new();
     let mut config_opts: Vec<&'static CommandLineOption> = Vec::new();
     for &opt in simple_options {
-        if opt.is_command_line_only
-            || opt
-                .category
-                .is_some_and(|category| std::ptr::eq(category, diag::Command_line_Options))
-        {
+        if opt.is_command_line_only || opt.has_category(diag::Command_line_Options) {
             cli_commands.push(opt);
         } else {
             config_opts.push(opt);
@@ -249,11 +245,7 @@ fn print_all_help(sys: &dyn System, locale: &Locale, options: &[&'static Command
         locale,
         &args!["https://aka.ms/tsc-composite-builds"],
     );
-    let build_options: Vec<&'static CommandLineOption> = OPTIONS_FOR_BUILD
-        .iter()
-        .copied()
-        .filter(|option| !std::ptr::eq(*option, &*TSC_BUILD_OPTION))
-        .collect();
+    let build_options: Vec<&'static CommandLineOption> = OPTIONS_FOR_BUILD.iter().collect();
     output.extend(generate_section_options_output(
         sys,
         locale,
@@ -292,7 +284,7 @@ pub fn print_build_help(
     let options: Vec<&'static CommandLineOption> = build_options
         .iter()
         .copied()
-        .filter(|option| !std::ptr::eq(*option, &*TSC_BUILD_OPTION))
+        .filter(|option| !std::ptr::eq(*option, &TSC_BUILD_OPTION))
         .collect();
     output.extend(generate_section_options_output(
         sys,
@@ -430,13 +422,13 @@ fn generate_option_output(
     let value_candidates = get_value_candidate(sys, locale, option);
 
     let default_value_description =
-        if let CompilerOptionsValue::Message(msg) = option.default_value_description {
+        if let OptionValue::Message(msg) = option.default_value_description {
             message_localize(msg, locale, &[])
         } else {
             // Go evaluates both `core.IfElse` arguments.
             let elements = option.elements();
             format_default_value(
-                &option.default_value_description,
+                &option.default_value_description.value(),
                 if option.kind == CommandLineOptionKind::LIST
                     || option.kind == CommandLineOptionKind::LIST_OR_ELEMENT
                 {
@@ -450,7 +442,7 @@ fn generate_option_output(
     let terminal_width = sys.get_width_of_terminal();
 
     if terminal_width >= 80 {
-        let description = match option.description {
+        let description = match option.description() {
             Some(description) => message_localize(description, locale, &[]),
             None => String::new(),
         };
@@ -493,7 +485,7 @@ fn generate_option_output(
         text.push("\n".to_string());
     } else {
         text.extend([colors.blue(&name), "\n".to_string()]);
-        if let Some(description) = option.description {
+        if let Some(description) = option.description() {
             text.push(message_localize(description, locale, &[]));
         }
         text.push("\n".to_string());
@@ -539,13 +531,11 @@ fn format_default_value(
     let option = option.expect("nil option dereference");
     if option.kind == CommandLineOptionKind::ENUM {
         // e.g. ScriptTarget.ES2015 -> "es6/es2015"
-        let mut names: Vec<&str> = Vec::new();
-        for (name, value) in option.enum_map().expect("nil enum map dereference") {
-            if value == default_value {
-                names.push(name.as_str());
-            }
-        }
-        return names.join("/");
+        let enum_map = option.enum_map().expect("nil enum map dereference");
+        return enum_map
+            .names_of(default_value)
+            .collect::<Vec<_>>()
+            .join("/");
     }
     format_value_v(default_value)
 }
@@ -609,19 +599,15 @@ fn show_additional_info_output(
     value_candidates: Option<&ValueCandidate>,
     option: &CommandLineOption,
 ) -> bool {
-    if option
-        .category
-        .is_some_and(|category| std::ptr::eq(category, diag::Command_line_Options))
-    {
+    if option.has_category(diag::Command_line_Options) {
         return false;
     }
     if let Some(value_candidates) = value_candidates
         && value_candidates.possible_values == "string"
-        && (option.default_value_description.is_nil()
-            || matches!(
-                &option.default_value_description,
-                CompilerOptionsValue::String(value) if value == "false" || value == "n/a"
-            ))
+        && matches!(
+            option.default_value_description,
+            OptionValue::Nil | OptionValue::String("false" | "n/a")
+        )
     {
         return false;
     }
@@ -689,14 +675,15 @@ fn get_possible_values(option: &CommandLineOption) -> String {
     let enum_map = option.enum_map().expect("nil enum map dereference");
     // PORT: Go uses an ordered map keyed by the `any` value. The values are
     // not hashable here, so this is a list in insertion order.
-    let mut inverted: Vec<(&CompilerOptionsValue, Vec<&str>)> = Vec::with_capacity(enum_map.len());
+    let mut inverted: Vec<(CompilerOptionsValue, Vec<&str>)> = Vec::new();
     let deprecated_keys = option.deprecated_keys();
 
-    for (name, value) in enum_map {
-        if !deprecated_keys.is_some_and(|keys| keys.contains(name)) {
+    for (name, value) in enum_map.0 {
+        if !deprecated_keys.contains(name) {
+            let value = value.value();
             match inverted.iter_mut().find(|(key, _)| *key == value) {
-                Some((_, names)) => names.push(name.as_str()),
-                None => inverted.push((value, vec![name.as_str()])),
+                Some((_, names)) => names.push(name),
+                None => inverted.push((value, vec![name])),
             }
         }
     }
