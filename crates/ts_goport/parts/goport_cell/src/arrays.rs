@@ -128,6 +128,8 @@ impl Drop for Arrays {
         if self.small == NIL {
             return;
         }
+        // Another thread can have made these arrays.
+        let _all = crate::writers::Shared::new();
         let mut spare = spare();
         while self.small != NIL {
             let array = self.small;

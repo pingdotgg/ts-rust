@@ -2784,7 +2784,6 @@ pub(crate) fn uses_store() -> bool {
         && !options.diagnostics.is_true()
         && !options.extended_diagnostics.is_true()
         && crate::tracing::get().is_none()
-        && crate::effect::rulerunner::enabled_options(options).is_none()
 }
 
 /// PORT: not in Go. Ends the checkers of the current program and makes new
@@ -2793,6 +2792,7 @@ fn restart_checkers() {
     // The workers of a store use the objects of each other, so none can go
     // while one still checks a file.
     for_each_checker_parallel(|_, _| ());
+    goport_cell::writers::stop();
     crate::fast_mode::check_as_go();
     let id = prog().id;
     let pool = POOLS.with(|pools| pools.borrow_mut().remove(&id));

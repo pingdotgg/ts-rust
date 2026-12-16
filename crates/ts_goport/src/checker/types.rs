@@ -195,8 +195,6 @@ heap_struct! {
     ] {}
 
     // Go: checker/types.go:336 ArrayLiteralLinks
-    /// PORT: 0 until it is computed. Go has a bool for that, but a thread can
-    /// see such a mark before the numbers of another one.
     pub struct ArrayLiteralLinks: (16) {
         first_spread, set_first_spread: i32 = 8; // Index of first spread expression (or -1 if none) + 2
         last_spread, set_last_spread: i32 = 12; // Index of last spread expression (or -1 if none) + 2
@@ -283,13 +281,6 @@ heap_struct! {
         /// PORT: `INTERNAL_SYMBOL_NAME_MISSING` for Go `hasName == TSFalse`.
         name: Name = 8; // Resolved name associated with the type of the node
     ] {}
-
-    // Links for assertion expressions
-
-    // Go: checker/types.go:476 AssertionLinks
-    pub struct AssertionLinks: (12) {
-        expr_type, set_expr_type: TypeId = 8; // Assertion expression type
-    }
 
     // Signature specific links
 

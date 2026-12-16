@@ -58,6 +58,13 @@ pub fn after_check_source_file(ctx: &Context, c: &mut Checker, source_file: Node
     let Some(effect_config) = c.compiler_options.effect.clone() else {
         return;
     };
+    // In a store the values of a file can end with its job, and those of a lost
+    // statement are gone when it runs again.
+    if c.has_frames()
+        && let Some(links) = &mut c.effect_links
+    {
+        links.forget_file();
+    }
     let min = rulerunner::min_visible_severity(Some(&effect_config));
     let program = c.program;
     for diag in rulerunner::run(ctx, program, c, source_file, &effect_config, min) {
@@ -78,7 +85,8 @@ impl Checker {
                 .unwrap_or_else(crate::gostd::context::background);
             self.get_diagnostics(&ctx, sf, false);
         }
-        self.effect_relation_errors
+        self.job
+            .relation_errors
             .get(&sf)
             .cloned()
             .unwrap_or_default()

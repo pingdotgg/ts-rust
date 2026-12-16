@@ -30,6 +30,7 @@
 //! or one that belongs to the first place in a file (`Checker::only_for_job`).
 
 use crate::checker::frames::{Found, Report};
+use crate::effect::RelationError;
 use crate::prelude::*;
 use goport_cell::index_map::Entry;
 use goport_cell::list::Word;
@@ -55,6 +56,10 @@ pub struct FileJob {
     special: Option<Reach>,
     pub renamed_binding_elements_in_types: Vec<Node>,
     pub reported_unreachable_nodes: FxIndexSet<Node>,
+    /// Go `AssertionLinks.exprType`, for `check_assertion_deferred`: the last
+    /// type of the expression that was found. It can come from an inference
+    /// that runs. So another thread of a store must not see it.
+    pub assertion_types: FxHashMap<Node, TypeId>,
     /// The number of errors before each check.
     checked: FxIndexMap<(Once, u32), usize>,
     /// How many errors in other files the job has found that were not public at
@@ -62,6 +67,10 @@ pub struct FileJob {
     errors: usize,
     /// Go `sourceFileLinks`.
     files: FxHashMap<Node, SourceFileLinks>,
+    /// Effect-TS/tsgo patches 002 and 004 `SourceFileLinks.relationErrors`:
+    /// the relation errors of each source file, for Effect rules. Kept only
+    /// when the program has Effect diagnostics options.
+    pub relation_errors: FxHashMap<Node, Vec<RelationError>>,
     /// How many of the nodes in `ForeignNodes` this job has.
     taken: usize,
     /// How to take back each change of a running computation, in a store.
@@ -118,6 +127,8 @@ enum Undo {
     Check,
     /// The requested and the missing helpers of the file.
     Helpers(Node, ExternalEmitHelpers, ExternalEmitHelpers),
+    /// A new relation error in the file.
+    RelationError(Node),
 }
 
 /// A check that runs once for each symbol or node.
@@ -290,6 +301,9 @@ impl FileJob {
                     let links = self.files.entry(file).or_default();
                     links.requested_external_emit_helpers = requested;
                     links.missing_external_emit_helpers = missing;
+                }
+                Undo::RelationError(file) => {
+                    self.relation_errors.entry(file).or_default().pop();
                 }
             }
         }
@@ -513,6 +527,18 @@ impl Checker {
         let at = self.job.diagnostics.position(diagnostic)?;
         self.log_more_text(at);
         Some(self.job.diagnostics.at_mut(at))
+    }
+
+    /// Keeps a relation error in `file` for the Effect rules.
+    // They run in the job of the file. So it must compute the fact itself, also
+    // when nothing reports the error.
+    pub(crate) fn add_relation_error(&mut self, file: Node, error: RelationError) {
+        if !crate::program::skip_type_checking(file, false) {
+            self.only_for_job();
+        }
+        let errors = self.job.relation_errors.entry(file);
+        errors.or_default().push(error);
+        self.log_change(Undo::RelationError(file));
     }
 
     fn log_more_text(&mut self, at: usize) {
