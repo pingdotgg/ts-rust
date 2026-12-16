@@ -687,11 +687,12 @@ impl Checker {
                 );
             }
             // PERF: a namespace can have a declaration in each file, so the
-            // flags of the symbol say first if there is a class or function.
+            // flags of the symbol say first if there can be a class or function
+            // (`EXPORT_VALUE` stands for an exported one in the local symbol).
             if symbol.declarations().len() > 1
-                && symbol
-                    .flags()
-                    .intersects(SymbolFlags::CLASS | SymbolFlags::FUNCTION)
+                && symbol.flags().intersects(
+                    SymbolFlags::CLASS | SymbolFlags::FUNCTION | SymbolFlags::EXPORT_VALUE,
+                )
             {
                 let first_non_ambient_class_or_func =
                     self.get_first_non_ambient_class_or_function_declaration(symbol);

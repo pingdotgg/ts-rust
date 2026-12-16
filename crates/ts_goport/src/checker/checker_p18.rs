@@ -462,7 +462,8 @@ impl Checker {
                 );
             } else {
                 index_symbol = self.clone_symbol(early);
-                index_symbol.set_check_flags(index_symbol.check_flags() | CheckFlags::LATE);
+                // Without the marks of the binder, which has not seen `decl`.
+                index_symbol.set_check_flags(CheckFlags::LATE);
                 // `push` must not write into the list of `early`.
                 index_symbol.set_declarations(self.list(&early.declarations()));
             }
