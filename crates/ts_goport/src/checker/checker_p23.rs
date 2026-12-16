@@ -497,12 +497,6 @@ impl Checker {
         // If the type of the symbol is already resolved, and if that type could not possibly
         // be affected by instantiation, simply return the symbol itself.
         if resolved_type.is_some() && !self.could_contain_type_variables(resolved_type) {
-            if self.shared_rules.known
-                && resolved_type.alias().is_some()
-                && self.is_of_other_file(resolved_type)
-            {
-                self.keep_alias_of_other_file(resolved_type, m);
-            }
             if !symbol.flags().intersects(SymbolFlags::SET_ACCESSOR) {
                 return true;
             }

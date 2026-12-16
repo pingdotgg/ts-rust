@@ -446,7 +446,7 @@ impl Relation {
 // c.identityRelation`). Hot code here tests a `RelationKind`, so it does not
 // clone the `Rc` of the relation to keep it while `self` is borrowed.
 /// One of the checker's five relations (see `Checker::relation_of`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum RelationKind {
     #[default]
     Identity,
@@ -621,8 +621,8 @@ impl Checker {
                 self.get_relation_key(source, target, IntersectionState::NONE, is_identity, false);
             let related = self.relation_of(kind).borrow().get(id);
             if related != RelationComparisonResult::NONE {
-                if related.intersects(RelationComparisonResult::READS_ORDER) {
-                    self.reliability_flags |= RelationComparisonResult::READS_ORDER;
+                if related.intersects(self.noted_results) {
+                    self.note_use(kind, id, related);
                 }
                 return related.intersects(RelationComparisonResult::SUCCEEDED);
             }
@@ -1069,6 +1069,9 @@ impl Checker {
     ) -> bool {
         let mut error_node = error_node;
         let r = self.get_relater();
+        if error_node.is_some() {
+            self.start_report();
+        }
         {
             let kind = self.relation_kind(relation);
             let relation_size = relation.borrow().size();
@@ -1133,6 +1136,7 @@ impl Checker {
             );
             self.report_diagnostic(diagnostic, diagnostic_output);
         } else if has_error_chain {
+            self.end_report();
             // Check if we should issue an extra diagnostic to produce a quickfix for a slightly incorrect import statement
             let source_symbol = source.symbol();
             if head_message.is_some()

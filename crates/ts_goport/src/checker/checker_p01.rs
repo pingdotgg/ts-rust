@@ -8,7 +8,7 @@
 //! `TypeFacts`, `IterationUse`, `IterationTypeKind`) are generated in
 //! `crate::flags` and are not repeated here.
 
-use crate::checker::shared_rules::{Doubt, ImportDefault, Instantiation, SharedRules};
+use crate::checker::shared_rules::{Doubt, Failures, ImportDefault, Instantiation, SharedRules};
 use crate::diagnostics::Message;
 use crate::gostd::Context;
 use crate::jsnum::{Number, PseudoBigInt};
@@ -1227,6 +1227,9 @@ pub struct Checker {
     /// first file of a checker, and without shared rules
     /// (`Checker::is_of_this_file`).
     pub file_start: u32,
+    /// The number of the first symbol that the check of this file made. 0 as
+    /// `file_start`.
+    pub file_start_symbol: u32,
     pub has_checked_file: bool,
     /// Rule `known`: the types that this file asked for by
     /// getRestrictiveInstantiation.
@@ -1272,6 +1275,11 @@ pub struct Checker {
     pub leaves_order: std::cell::Cell<bool>,
     /// The results with `RelationComparisonResult::READS_ORDER`.
     pub relations_of_file: Vec<(RelationKind, RelationKey)>,
+    /// `READS_ORDER`, and with the rule `failures` also `FAILED` when this
+    /// checker has checked other files: the bits of a relation result that the
+    /// rules note.
+    pub noted_results: RelationComparisonResult,
+    pub failures: Failures,
     /// `u32::MAX` with the rule `nesting`, else 0. Go counts a type of a stack
     /// when it is newer than the one before it (relater.go:783). The hot loops
     /// count also a type with this number or less, and `Checker::nesting`
@@ -1698,6 +1706,7 @@ impl Checker {
             fast_never_order: crate::checker::checker_p24::fast_never_order_from_env(),
             start_type_count: 0,
             file_start: 0,
+            file_start_symbol: 0,
             has_checked_file: false,
             restrictive_in_file: FxHashSet::default(),
             constraints_of_file: FxHashMap::default(),
@@ -1715,6 +1724,8 @@ impl Checker {
             open_enums: Vec::new(),
             leaves_order: std::cell::Cell::new(false),
             relations_of_file: Vec::new(),
+            noted_results: RelationComparisonResult::READS_ORDER,
+            failures: Failures::default(),
             counted_number: 0,
             made_types: 0,
             free_property_counts: Vec::new(),

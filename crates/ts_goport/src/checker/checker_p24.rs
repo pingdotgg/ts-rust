@@ -2086,15 +2086,20 @@ impl Checker {
             if alias.is_nil() {
                 alias = self.instantiate_type_alias(t.alias(), m);
             }
-            if source.flags().intersects(TypeFlags::INTERSECTION) {
-                return self.get_intersection_type_ex(new_types, IntersectionFlags::NONE, alias);
+            let result = if source.flags().intersects(TypeFlags::INTERSECTION) {
+                self.get_intersection_type_ex(new_types, IntersectionFlags::NONE, alias)
+            } else {
+                self.get_union_type_ex(
+                    new_types,
+                    UnionReduction::LITERAL,
+                    alias,
+                    TypeId::NIL, /*origin*/
+                )
+            };
+            if changed.is_none() && self.shared_rules.known && result != t {
+                result.set_object_flags(result.object_flags() | ObjectFlags::ONLY_OTHER_ALIAS);
             }
-            return self.get_union_type_ex(
-                new_types,
-                UnionReduction::LITERAL,
-                alias,
-                TypeId::NIL, /*origin*/
-            );
+            return result;
         } else if flags.intersects(TypeFlags::INDEX) {
             let instantiated = self.instantiate_type(t.target(), m);
             return self.get_index_type(instantiated);

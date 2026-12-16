@@ -523,6 +523,7 @@ impl Checker {
         {
             // If we should expand this type alias, skip the alias and fall through to expand the underlying type
             if !self.should_expand_type(b, t, true /*isAlias*/) {
+                self.read_alias(t, true);
                 let sym = t.alias().symbol();
                 let type_argument_nodes = self.map_to_type_nodes(
                     b,

@@ -70,9 +70,9 @@ rules! {
     creators,
     /// Go asks if a value is computed yet: the name type of a mapped type
     /// (checker.go:8228), the restrictive form of a conditional type (17707),
-    /// the type of a parameter (18130), the members of a type (27078). Where
-    /// an answer that another file can have made changes the result, that is a
-    /// sign.
+    /// the type of a parameter (18130), the type of a member (21205, see
+    /// `Checker::read_alias`), the members of a type (27078). Where an answer
+    /// that another file can have made changes the result, that is a sign.
     known,
     /// `isDeeplyNestedType` reads the order of two types only when the check
     /// of the current file made both, and no import can have made them. Where
@@ -94,6 +94,11 @@ rules! {
     /// The types of an import can have the order of its own check
     /// (`Checker::import_with`). A part of `nesting` and `depth`.
     imports,
+    /// The text of an error names the first part of a comparison that fails. A
+    /// part that is still compared counts as related when nobody knows that it
+    /// failed (relater.go:3105 to 3131). Where a failed result of another file
+    /// can decide that, it is a sign (`Checker::known_failure`).
+    failures,
     /// A private member is unused when no file before its own uses it
     /// (`Checker::use_in_other_file`). A global alias has no use in another
     /// file (`Checker::is_alias_of_other_file`).
@@ -132,6 +137,11 @@ impl ObjectFlags {
     /// Not in Go. Something else than a type node asked for this type
     /// reference (`SharedRules::creators`). `FROM_TYPE_NODE` can be set too.
     pub const NOT_FROM_TYPE_NODE: ObjectFlags = ObjectFlags(1 << 30);
+
+    /// Not in Go. Of a union or an intersection, which has no
+    /// `NOT_FROM_TYPE_NODE`: an instantiation made it from a type that differs
+    /// only in the alias (`Checker::read_alias`).
+    pub const ONLY_OTHER_ALIAS: ObjectFlags = ObjectFlags(1 << 30);
 }
 
 impl ExpandingFlags {
@@ -229,6 +239,44 @@ pub struct Doubt {
     pub declaration: Node,
     /// Its return type.
     pub is_function: bool,
+}
+
+/// Rule `failures`: the failed comparisons that this file made or used.
+#[derive(Debug, Default)]
+pub struct Failures {
+    /// Made in this file. `known` has the older ones.
+    made: Vec<(RelationKind, RelationKey)>,
+    known: FxHashSet<(RelationKind, RelationKey)>,
+    /// Used in this file, until one of them is of another file.
+    used: Vec<(RelationKind, RelationKey)>,
+    uses_other: bool,
+    /// The error that is made now can name another part with other files.
+    is_unsure: bool,
+}
+
+impl Failures {
+    fn note_use(&mut self, key: (RelationKind, RelationKey)) {
+        if !self.uses_other {
+            self.used.push(key);
+            if self.used.len() == 1 << 10 {
+                self.uses_other();
+            }
+        }
+    }
+
+    /// Has this file used a failed comparison of another file?
+    fn uses_other(&mut self) -> bool {
+        if !self.used.is_empty() {
+            self.known.extend(self.made.drain(..));
+            self.uses_other = self.used.drain(..).any(|key| !self.known.contains(&key));
+        }
+        self.uses_other
+    }
+
+    fn is_of_this_file(&mut self, key: (RelationKind, RelationKey)) -> bool {
+        self.known.extend(self.made.drain(..));
+        self.known.contains(&key)
+    }
 }
 
 /// True when the word `default` is in the text of `file`, so that its code
@@ -403,6 +451,11 @@ impl Checker {
     pub fn start_file(&mut self, file: Node) {
         self.file_in_check = file;
         self.deciding_imports.borrow_mut().clear();
+        self.failures = Failures::default();
+        self.noted_results = RelationComparisonResult::READS_ORDER;
+        if self.shared_rules.failures && self.has_checked_file && !self.checks_again {
+            self.noted_results |= RelationComparisonResult::FAILED;
+        }
         if self.checks_again {
             // As Go: all files of this checker come in the order of Go.
             self.has_checked_file = true;
@@ -412,6 +465,7 @@ impl Checker {
             && self.has_checked_file
         {
             self.file_start = self.type_count;
+            self.file_start_symbol = self.take_symbol_id();
         }
         self.has_checked_file = true;
         self.restrictive_in_file.clear();
@@ -561,8 +615,81 @@ impl Checker {
         result: RelationComparisonResult,
     ) {
         self.relation_of(kind).borrow_mut().set(key, result);
-        if result.intersects(RelationComparisonResult::READS_ORDER) {
-            self.relations_of_file.push((kind, key));
+        if result.intersects(self.noted_results) {
+            if result.intersects(RelationComparisonResult::READS_ORDER) {
+                self.relations_of_file.push((kind, key));
+            }
+            if result.intersects(RelationComparisonResult::FAILED) {
+                self.failures.made.push((kind, key));
+            }
+        }
+    }
+
+    /// This file uses the known `result` of a comparison, outside of the report
+    /// of an error.
+    #[inline(never)]
+    pub fn note_use(
+        &mut self,
+        kind: RelationKind,
+        key: RelationKey,
+        result: RelationComparisonResult,
+    ) {
+        self.reliability_flags |= result & RelationComparisonResult::READS_ORDER;
+        if (result & self.noted_results).intersects(RelationComparisonResult::FAILED) {
+            self.failures.note_use((kind, key));
+        }
+    }
+
+    /// The comparison `key` failed, `result` says. In the report of an error
+    /// the check of only this file can take it as related (`Maybe`) when this
+    /// file did not make it before: it is compared now, or it needs a
+    /// comparison that is. In the first case the error is a sign. In the other
+    /// case this makes the comparison again.
+    #[inline(never)]
+    pub fn known_failure(
+        &mut self,
+        r: &Rc<RefCell<Relater>>,
+        key: RelationKey,
+        result: RelationComparisonResult,
+        report_errors: bool,
+    ) -> RelationComparisonResult {
+        let rb = r.borrow();
+        if rb.error_node.is_nil() {
+            self.failures.note_use((rb.kind, key));
+            return result;
+        }
+        self.failures.uses_other();
+        if self.failures.is_of_this_file((rb.kind, key)) {
+            return result;
+        }
+        if rb.maybe_keys_contain(&key) {
+            self.failures.is_unsure = true;
+        } else if !report_errors {
+            return RelationComparisonResult::NONE;
+        }
+        result
+    }
+
+    /// The report of an error takes a comparison as related that is not done
+    /// yet. When a failed result of another file has ended an earlier comparison
+    /// of this file, the check of only this file can know that this one failed.
+    #[cold]
+    #[inline(never)]
+    pub fn assume_in_report(&mut self) {
+        self.failures.is_unsure |= self.failures.uses_other();
+    }
+
+    /// The comparison that starts now can end with an error.
+    #[inline]
+    pub fn start_report(&mut self) {
+        self.failures.is_unsure = false;
+    }
+
+    /// The comparison has given an error.
+    #[inline]
+    pub fn end_report(&mut self) {
+        if self.failures.is_unsure {
+            self.give_sign();
         }
     }
 
@@ -596,20 +723,41 @@ impl Checker {
                 != get_source_file_of_node(location)
     }
 
-    /// A symbol keeps its type `t`, because `t` is known and has no type
-    /// variable (checker.go:21205). Another file made `t`. When the alias of
-    /// `t` has a type variable that `m` changes (`A<T>` of `type A<T> = 1`),
-    /// a checker that does not know `t` makes a type with another alias.
-    #[cold]
+    /// The text of `t` or an inference reads its alias. Go instantiates the type
+    /// of a symbol when it has a type variable or is not known yet
+    /// (checker.go:21205). So for `a: A<T>` with `type A<T> = 1 | 2`, the first
+    /// file that asks decides if the alias is `A<T>` or `A<string>`.
+    // PERF: an inference that reads `A<string>` is no sign. It would be one in
+    // 37 files of Sentry.
+    #[inline]
+    pub fn read_alias(&mut self, t: TypeId, for_text: bool) {
+        if self.shared_rules.known
+            && t.flags().intersects(TypeFlags::UNION_OR_INTERSECTION)
+            && self.is_of_other_file(t)
+            && (for_text && t.object_flags().intersects(ObjectFlags::ONLY_OTHER_ALIAS)
+                || self.has_alias_of_symbol(t))
+        {
+            self.first_decides();
+        }
+    }
+
+    /// Has only the alias of `t` a type variable?
+    fn has_alias_of_symbol(&mut self, t: TypeId) -> bool {
+        !self.could_contain_type_variables(t) && {
+            let mut arguments = t.alias().type_arguments().into_iter();
+            arguments.any(|argument| self.could_contain_type_variables(argument))
+        }
+    }
+
+    /// This file asks for the type `t` of a symbol that another file
+    /// instantiated. As in `read_alias`: this file can have asked for the type
+    /// before the instantiation.
     #[inline(never)]
-    pub fn keep_alias_of_other_file(&mut self, t: TypeId, m: MapperId) {
-        let arguments = t.alias().type_arguments().to_vec();
-        let changes = arguments.into_iter().any(|argument| {
-            self.could_contain_type_variables(argument)
-                && self.instantiate_type(argument, m) != argument
-        });
-        if changes {
-            self.give_sign();
+    pub fn instantiate_for_other_file(&self, t: TypeId) {
+        if t.flags().intersects(TypeFlags::UNION_OR_INTERSECTION)
+            && t.object_flags().intersects(ObjectFlags::ONLY_OTHER_ALIAS)
+        {
+            self.first_decides();
         }
     }
 

@@ -647,7 +647,10 @@ impl Checker {
             let mut relation = self.relation_of(kind).borrow_mut();
             relation.compare_template(source, target);
         }
-        let entry = self.relation_of(kind).borrow().get(id);
+        let mut entry = self.relation_of(kind).borrow().get(id);
+        if (entry & self.noted_results).intersects(RelationComparisonResult::FAILED) {
+            entry = self.known_failure(r, id, entry, report_errors);
+        }
         if entry != RelationComparisonResult::NONE {
             if report_errors
                 && entry.intersects(RelationComparisonResult::FAILED)
@@ -686,6 +689,9 @@ impl Checker {
             // PORT: perf. A linear scan while the stack is small (see
             // `Relater::maybe_keys_contain`).
             if rb.maybe_keys_contain(&id) {
+                if rb.error_node.is_some() {
+                    self.assume_in_report();
+                }
                 return Ternary::MAYBE;
             }
         }

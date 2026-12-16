@@ -1209,6 +1209,9 @@ impl Checker {
         let t = self.get_type_of_symbol(target);
         let resolved_type = self.instantiate_type(t, mapper);
         links.set_resolved_type(resolved_type);
+        if symbol.go_id() < self.file_start_symbol {
+            self.instantiate_for_other_file(resolved_type);
+        }
         resolved_type
     }
 
