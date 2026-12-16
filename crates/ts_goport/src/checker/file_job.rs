@@ -254,6 +254,9 @@ impl Checker {
         self.union_calls = Default::default();
         self.infer_memo = Default::default();
         self.resolved_specifiers.clear();
+        // It has the module specifiers of texts. Each job must look them up
+        // itself (`modulespecifiers::host::Lookups`).
+        self.type_to_string_nodebuilder = None;
         self.aliases_in_exports.clear();
         self.applicable_index_infos.clear();
         self.popped_contextual_info = Default::default();

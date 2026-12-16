@@ -48,14 +48,14 @@ pub(crate) struct HostFsCache {
     frontend_package_jsons: RwLock<FxHashMap<tspath::Path, Arc<PackageJson>>>,
     /// The keys of `package_json_info` that only work whose result nobody has
     /// used has asked for (`with_lookups`).
-    unused_package_jsons: RwLock<Lookups>,
+    unused_package_jsons: RwLock<FxHashSet<tspath::Path>>,
 }
 
 /// PORT: not in Go. The package.json files that some work has looked up, by
 /// their keys.
 // The build info has a list of all lookups. A program with a store does some
 // work before it is known if Go does it, and other work twice.
-pub(crate) type Lookups = FxHashSet<tspath::Path>;
+pub(crate) type Lookups = FxIndexSet<tspath::Path>;
 
 thread_local! {
     /// The lookups of the running `with_lookups` of this thread.
@@ -67,6 +67,20 @@ pub(crate) fn with_lookups<R>(work: impl FnOnce() -> R) -> (R, Lookups) {
     let outer = LOOKUPS.replace(Some(Lookups::default()));
     let result = work();
     (result, LOOKUPS.replace(outer).unwrap_or_default())
+}
+
+/// How many lookups the running `with_lookups` of this thread has.
+pub(crate) fn lookup_count() -> usize {
+    LOOKUPS.with_borrow(|lookups| lookups.as_ref().map_or(0, Lookups::len))
+}
+
+/// Nobody uses the result of the work since `lookup_count` was `count`.
+pub(crate) fn forget_lookups(count: usize) {
+    LOOKUPS.with_borrow_mut(|lookups| {
+        if let Some(lookups) = lookups {
+            lookups.truncate(count);
+        }
+    });
 }
 
 /// This thread uses the result of the work that made `lookups`.

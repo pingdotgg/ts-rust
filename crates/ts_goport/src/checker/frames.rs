@@ -51,6 +51,7 @@ use crate::checker::checker_p01::{
 };
 use crate::checker::checker_p21::SHOWS_PART;
 use crate::checker::file_job::Visible;
+use crate::modulespecifiers::host::{forget_lookups, lookup_count};
 use crate::checker::relater_p1::{CacheKeyMap, RelationKey, RelationKind, fold_mul};
 use crate::checker::store_stats::Stats;
 use crate::checker::tables::{Instantiations, Table};
@@ -1069,6 +1070,8 @@ pub(crate) struct EmitStatement {
     statement: Statement,
     /// `FileJob::changes` at the start.
     changes: u32,
+    /// `lookup_count` at the start.
+    lookups: usize,
     /// `FileJob::visible` at the start.
     visible: Visible,
 }
@@ -1590,6 +1593,7 @@ impl Checker {
             self.job.keep_changes();
         }
         let mark = self.job.changes();
+        let lookups = lookup_count();
         for round in 0.. {
             // A fault: the values of the other threads must fit together. It
             // ends with values that can be a mix.
@@ -1604,7 +1608,16 @@ impl Checker {
                 return;
             }
             Stats::add(|stats| &stats.undone_errors, self.job.undo(mark));
+            self.forget_specifiers(lookups);
         }
+    }
+
+    /// Forgets the module specifiers of texts, and the lookups for them since
+    /// `lookup_count` was `count`.
+    fn forget_specifiers(&mut self, count: usize) {
+        forget_lookups(count);
+        // It has the specifiers, and would find them without a lookup.
+        self.type_to_string_nodebuilder = None;
     }
 
     /// `run_statement` in two parts, for the transforms of an emit: they borrow
@@ -1617,6 +1630,7 @@ impl Checker {
         self.job.marked_aliases.clear();
         EmitStatement {
             changes: self.job.changes(),
+            lookups: lookup_count(),
             visible: self.job.visible.clone(),
             statement: self.frames.values.begin_statement(round == 10),
         }
@@ -1630,6 +1644,7 @@ impl Checker {
         if !is_good {
             self.job.undo(emit.changes);
             self.job.visible = emit.visible;
+            self.forget_specifiers(emit.lookups);
         }
         is_good
     }

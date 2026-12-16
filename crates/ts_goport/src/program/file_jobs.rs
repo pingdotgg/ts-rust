@@ -211,7 +211,10 @@ pub(crate) fn answer_in_job<R>(
     }
     let other = with_worker_checker(|checker| {
         if std::mem::take(&mut checker.cycle_decides) && checker.job.other_order.is_none() {
-            fast_check::check_backwards(checker, file, check_file_of_program);
+            // Also with `noCheck`: it enters the cycles at other places.
+            fast_check::check_backwards(checker, file, |checker, file| {
+                checker.get_diagnostics_exported(&context::background(), file)
+            });
         }
         checker.job.other_order.take()
     });
@@ -241,9 +244,8 @@ pub(crate) fn run_as_statement<R>(mut work: impl FnMut(Option<R>) -> R) -> R {
     let mut lost = None;
     for round in 0.. {
         let statement = with_worker_checker(|checker| checker.begin_emit(round));
-        let (result, lookups) = with_lookups(|| work(lost));
+        let result = work(lost);
         if with_worker_checker(|checker| checker.end_emit(statement)) {
-            use_lookups(&lookups);
             return result;
         }
         lost = Some(result);

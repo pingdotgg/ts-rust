@@ -5,8 +5,8 @@
 //! process: tsc, the LSP and the API server) turns on, together:
 //!
 //! - more checkers (`checker_count`). An explicit `--checkers N` or
-//!   `--singleThreaded` still wins, and `tsc -b` keeps Go's 4 (it can check
-//!   several projects at once);
+//!   `--singleThreaded` still wins, and `tsc -b` keeps Go's 4 when they do not
+//!   share a store (it can check several projects at once);
 //! - checkers that share out the files while they check
 //!   (`program/fast_check.rs`), in a tsc process with one program
 //!   (`shares_files`);
@@ -240,7 +240,7 @@ pub fn random_split() -> Option<u64> {
 
 /// The checker count of fast mode without an explicit `--checkers`: at most
 /// one per core (`available_parallelism`, which reads the CPU affinity and
-/// the cgroup quota), at least Go's 4. Go's 4 in `tsc -b`.
+/// the cgroup quota), at least Go's 4. Go's 4 in `tsc -b` without a store.
 // PERF (sched): each checker makes its own types of the declarations it uses.
 // With few source nodes for each declaration node that is most of the work,
 // and then a second thread on a core makes the run slower. Measured in ms, 6

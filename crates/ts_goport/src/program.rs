@@ -2740,9 +2740,13 @@ fn program_size(np: &crate::frontend::compiler::NewProgram) -> crate::fast_mode:
 /// or one source file. Go has one answer for such a program, so its check
 /// needs no rules (`shared_rules.rs`).
 fn has_files_to_share(np: &crate::frontend::compiler::NewProgram) -> bool {
+    let store = crate::fast_mode::store();
+    if store && crate::tracing::get().is_some() {
+        // A trace tells what each checker of Go does, and with which types.
+        return false;
+    }
     // A test of the store with few threads has the rules too.
-    let tests_store = crate::fast_mode::store() && crate::fast_mode::store_threads().is_some();
-    tests_store
+    store && crate::fast_mode::store_threads().is_some()
         || !np.single_threaded()
             && np.options().checkers != Some(1)
             && program_size(np).source_files > 1
@@ -2819,13 +2823,7 @@ fn create_checkers() -> CheckerPool {
 /// the file, so each later question about a file is a job of its own, and the
 /// jobs of the check make the outputs (`file_jobs`).
 pub(crate) fn uses_store() -> bool {
-    let options = options();
-    crate::fast_mode::store()
-        // These print or collect what each checker does.
-        && crate::tracing::get().is_none()
-        && !options.diagnostics.is_true()
-        && !options.extended_diagnostics.is_true()
-        && crate::effect::rulerunner::enabled_options(options).is_none()
+    crate::fast_mode::store() && crate::effect::rulerunner::enabled_options(options()).is_none()
 }
 
 /// PORT: not in Go. Ends the checkers of the current program and makes new
