@@ -1037,9 +1037,11 @@ impl Checker {
                             }
                         } else if helper
                             .intersects(ExternalEmitHelpers::REWRITE_RELATIVE_IMPORT_EXTENSION)
-                            && !crate::program::content_mapper_extension_rewrites().is_empty()
+                            && crate::frontend::tspath::has_runtime_extension_rewrites(
+                                &crate::program::content_mapper_extension_rewrites(),
+                            )
                         {
-                            // ts#64581 (checker.go:29227): the helper takes the
+                            // ts#64581 (checker.go:29695): the helper takes the
                             // output extensions as a 4th parameter.
                             if !self.has_signature_with_arity_greater_than(symbol, 3) {
                                 self.error(
