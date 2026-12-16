@@ -545,18 +545,12 @@ impl Checker {
     /// `noUncheckedIndexedAccess`, the one of a type node does not. Each is a
     /// subtype of the other, so a union keeps the one that Go made first.
     pub fn is_older_form(&self, source: TypeId, target: TypeId) -> bool {
-        let alone = self.shared_rules.alone;
-        if !(self.shared_rules.type_order || alone)
+        if !self.shared_rules.type_order
             || source.kind() != TypeKind::IndexedAccess
             || target.kind() != TypeKind::IndexedAccess
             || source.object_type() != target.object_type()
             || source.index_type() != target.index_type()
         {
-            return false;
-        }
-        if alone {
-            // The ids of this checker have the order.
-            self.note_imports_of(&[source, target]);
             return false;
         }
         let is_newer = self.is_newer(source, target, Order::OfJob);
