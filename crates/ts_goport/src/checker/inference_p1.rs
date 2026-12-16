@@ -14,28 +14,51 @@ use goport_cell::small::{SmallVec, smallvec};
 // ts#64553 (Go N' inference.go:11 InferenceKey): the key also holds the
 // priority and the variance of the inference state, so a cached inference
 // from type arguments is reused only in the same state.
+// PORT: perf. The priority and the variance are one word, so an entry of
+// `InferenceVisitedMap` takes 16 bytes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct InferenceKey {
     pub source: TypeId,
     pub target: TypeId,
-    pub priority: InferencePriority,
-    pub contravariant: bool,
-    pub bivariant: bool,
+    /// The priority, 4 times, and 2 for `contravariant` and 1 for
+    /// `bivariant`.
+    state: u32,
 }
 
 impl InferenceKey {
+    #[inline]
+    #[must_use]
+    pub fn new(
+        source: TypeId,
+        target: TypeId,
+        priority: InferencePriority,
+        contravariant: bool,
+        bivariant: bool,
+    ) -> Self {
+        Self {
+            source,
+            target,
+            state: (priority.bits() as u32) << 2
+                | u32::from(contravariant) << 1
+                | u32::from(bivariant),
+        }
+    }
+
+    /// The priority, `contravariant` and `bivariant`.
+    #[inline]
+    #[must_use]
+    pub fn state(self) -> (InferencePriority, bool, bool) {
+        (
+            InferencePriority((self.state >> 2) as i32),
+            self.state & 2 != 0,
+            self.state & 1 != 0,
+        )
+    }
+
     /// PORT: perf. The two ids as one word.
     #[inline]
     fn ids_word(&self) -> u64 {
         ((self.source.bits() as u64) << 32) | self.target.bits() as u64
-    }
-
-    /// PORT: perf. The priority bits and the two variance flags as one word.
-    #[inline]
-    fn state_word(&self) -> u64 {
-        ((self.priority.bits() as u32 as u64) << 2)
-            | ((self.contravariant as u64) << 1)
-            | self.bivariant as u64
     }
 }
 
@@ -44,7 +67,7 @@ impl InferenceKey {
 impl FlatKey for InferenceKey {
     #[inline]
     fn flat_hash(&self) -> u64 {
-        mix(mix(self.ids_word()) ^ self.state_word())
+        mix(mix(self.ids_word()) ^ u64::from(self.state))
     }
 }
 
@@ -99,11 +122,12 @@ impl Default for DefinitelyUnrelatedCache {
 }
 
 /// `InferenceState::visited`, Go `map[InferenceKey]InferencePriority`. Go
-/// clears it once per inference.
-pub type InferenceVisitedMap = ClearMap<InferenceKey, InferencePriority>;
+/// clears it once per inference. A value is the bits of the priority, with its
+/// questions (`InferencePriority::UNSURE`).
+pub type InferenceVisitedMap = ClearMap<InferenceKey, i16>;
 
 /// Not in Go: the pair was only in a guess (`Checker::infer_in_doubt`).
-const NOT_VISITED: InferencePriority = InferencePriority(i32::MIN);
+const NOT_VISITED: i16 = i16::MIN;
 
 /// PORT: perf. Not in Go. A `RecursionId` as one word, so the inference
 /// stacks store and compare ids with plain 8-byte moves. 0 is `None`. A node
@@ -369,7 +393,46 @@ pub struct InferenceState {
     /// Not in Go: what `Checker::infer_in_doubt` has added to `visited` while
     /// it looks.
     pub guessed: Option<Vec<InferenceKey>>,
+    // PORT: perf. Not in Go. The actions of this walk that `infer_action` ran
+    // or found in its memo, and those that it found.
+    pub actions: u32,
+    pub known_actions: u32,
     pub next: Option<Rc<RefCell<InferenceState>>>,
+}
+
+/// The types that Go `inferFromMatchingTypes` found a match for. Go returns
+/// the other types of both lists: see `unmatched_types`.
+// PERF: not a return value (see `Checker::map_type_parameters`). Most calls
+// match no type, and then no list is copied.
+#[derive(Default)]
+pub struct MatchedTypes {
+    pub sources: SmallVec<[TypeId; 8]>,
+    pub targets: SmallVec<[TypeId; 8]>,
+}
+
+impl MatchedTypes {
+    fn add(&mut self, source: TypeId, target: TypeId) {
+        if !self.sources.contains(&source) {
+            self.sources.push(source);
+        }
+        if !self.targets.contains(&target) {
+            self.targets.push(target);
+        }
+    }
+}
+
+// Go: checker/inference.go:411-416 inferFromMatchingTypes: the tail.
+/// The types of `list` that are not in `matched`. A new list goes to `rest`.
+fn unmatched_types<'a>(
+    list: &'a [TypeId],
+    matched: &[TypeId],
+    rest: &'a mut SmallVec<[TypeId; 8]>,
+) -> &'a [TypeId] {
+    if matched.is_empty() {
+        return list;
+    }
+    rest.extend(list.iter().copied().filter(|t| !matched.contains(t)));
+    rest
 }
 
 impl Checker {
@@ -410,6 +473,8 @@ impl Checker {
                 open_action: _,
                 calls: _,
                 guessed: _,
+                actions,
+                known_actions,
                 next,
             } = &mut *guard;
             // Go `clear(n.visited)`. It writes no slot (see
@@ -417,6 +482,7 @@ impl Checker {
             visited.clear();
             source_stack.clear();
             target_stack.clear();
+            (*actions, *known_actions) = (0, 0);
             // The cache slots of this inference are stale from here on.
             *generation += 1;
             *inferences = Inferences::NIL;
@@ -510,22 +576,37 @@ impl Checker {
             // PORT: perf (identmatch1). Go calls inferFromMatchingTypes with isTypeOrBaseIdenticalTo and sort
             // false. `infer_from_identical_types` is that call.
             let target_types = target.types();
-            let (temp_sources, temp_targets) =
-                self.infer_from_identical_types(n, source_types, &target_types, true /*base*/);
+            let mut identical = MatchedTypes::default();
+            self.infer_from_identical_types(
+                n,
+                source_types,
+                &target_types,
+                true, /*base*/
+                &mut identical,
+            );
+            let mut rest = MatchedTypes::default();
+            let temp_sources = unmatched_types(source_types, &identical.sources, &mut rest.sources);
+            let temp_targets =
+                unmatched_types(&target_types, &identical.targets, &mut rest.targets);
             // Next, infer between closely matching source and target constituents and remove
             // the matching types. Types closely match when they are instantiations of the same
             // object type or instantiations of the same type alias.
-            let (sources, targets) = self.infer_from_matching_types(
+            let mut close = MatchedTypes::default();
+            self.infer_from_matching_types(
                 n,
-                &temp_sources,
-                &temp_targets,
+                temp_sources,
+                temp_targets,
                 &mut |c: &mut Checker, s: TypeId, t: TypeId| c.is_type_closely_matched_by(s, t),
                 true, /*sort*/
+                &mut close,
             );
+            let mut rest = MatchedTypes::default();
+            let sources = unmatched_types(temp_sources, &close.sources, &mut rest.sources);
+            let targets = unmatched_types(temp_targets, &close.targets, &mut rest.targets);
             if targets.is_empty() {
                 return;
             }
-            target = self.get_union_type(&targets);
+            target = self.get_union_type(targets);
             if sources.is_empty() {
                 // All source constituents have been matched and there is nothing further to infer from.
                 // However, simply making no inferences is undesirable because it could ultimately mean
@@ -535,7 +616,7 @@ impl Checker {
                 self.infer_with_priority(n, source, target, InferencePriority::NAKED_TYPE_VARIABLE);
                 return;
             }
-            source = self.get_union_type(&sources);
+            source = self.get_union_type(sources);
         } else if target.flags().intersects(TypeFlags::INTERSECTION)
             && !target
                 .types()
@@ -560,17 +641,22 @@ impl Checker {
                 // PORT: perf (identmatch1). Go calls inferFromMatchingTypes with isTypeIdenticalTo and sort
                 // false. `infer_from_identical_types` is that call.
                 let target_types = target.types();
-                let (sources, targets) = self.infer_from_identical_types(
+                let mut identical = MatchedTypes::default();
+                self.infer_from_identical_types(
                     n,
                     source_types,
                     &target_types,
                     false, /*base*/
+                    &mut identical,
                 );
+                let mut rest = MatchedTypes::default();
+                let sources = unmatched_types(source_types, &identical.sources, &mut rest.sources);
+                let targets = unmatched_types(&target_types, &identical.targets, &mut rest.targets);
                 if sources.is_empty() || targets.is_empty() {
                     return;
                 }
-                source = self.get_intersection_type(&sources);
-                target = self.get_intersection_type(&targets);
+                source = self.get_intersection_type(sources);
+                target = self.get_intersection_type(targets);
             }
         }
         if target
@@ -941,13 +1027,7 @@ impl Checker {
         target: TypeId,
         action: InferenceAction,
     ) {
-        let key = InferenceKey {
-            source,
-            target,
-            priority: n.priority,
-            contravariant: n.contravariant,
-            bivariant: n.bivariant,
-        };
+        let key = InferenceKey::new(source, target, n.priority, n.contravariant, n.bivariant);
         self.log_call(n, (key, action));
         if self.has_frames() && self.count_work(1) {
             return;
@@ -958,10 +1038,12 @@ impl Checker {
             if let Some(p) = s.visited.get(&key)
                 && p != NOT_VISITED
             {
+                let p = InferencePriority(p.into());
                 s.inference_priority = s.inference_priority.lower(p);
                 return;
             }
-            s.visited.insert(key, InferencePriority::CIRCULARITY);
+            let circularity = InferencePriority::CIRCULARITY.bits() as i16;
+            s.visited.insert(key, circularity);
             if let Some(guessed) = &mut s.guessed {
                 guessed.push(key);
             }
@@ -1035,7 +1117,7 @@ impl Checker {
             let inference_priority = s.inference_priority;
             // PORT: the key was inserted above, so this overwrites it in
             // place.
-            s.visited.insert(key, inference_priority);
+            s.visited.insert(key, inference_priority.bits() as i16);
             s.inference_priority = s.inference_priority.lower(save_inference_priority);
         }
     }
@@ -1299,23 +1381,15 @@ impl Checker {
         targets: &[TypeId],
         matches: &mut dyn FnMut(&mut Checker, TypeId, TypeId) -> bool,
         sort: bool,
-    ) -> (SmallVec<[TypeId; 8]>, SmallVec<[TypeId; 8]>) {
-        // PORT: perf. The matched and returned lists are short temporaries,
-        // so they live on the stack up to 8 entries.
-        let mut matched_sources: SmallVec<[TypeId; 8]> = SmallVec::new();
-        let mut matched_targets: SmallVec<[TypeId; 8]> = SmallVec::new();
+        matched: &mut MatchedTypes,
+    ) {
         for &t in targets {
             for &s in sources {
                 if matches(self, s, t) {
                     if !sort {
                         self.infer_from_types(n, s, t);
                     }
-                    if !matched_sources.contains(&s) {
-                        matched_sources.push(s);
-                    }
-                    if !matched_targets.contains(&t) {
-                        matched_targets.push(t);
-                    }
+                    matched.add(s, t);
                 }
             }
         }
@@ -1330,21 +1404,17 @@ impl Checker {
             // pdqsort), so the comparisons, and the type arguments that
             // `get_type_depth` resolves, come in Go's order.
             crate::gostd::slices::sort_func(
-                &mut matched_targets[..],
+                &mut matched.targets[..],
                 |&t1: &TypeId, &t2: &TypeId| self.compare_types_and_depth(t1, t2),
             );
-            for &t in &matched_targets {
-                for &s in &matched_sources {
+            for &t in &matched.targets {
+                for &s in &matched.sources {
                     if matches(self, s, t) {
                         self.infer_from_types(n, s, t);
                     }
                 }
             }
         }
-        (
-            Self::unmatched_types(sources, &matched_sources),
-            Self::unmatched_types(targets, &matched_targets),
-        )
     }
 
     // Go: checker/inference.go:381 inferFromMatchingTypes with sort false and the matcher isTypeOrBaseIdenticalTo
@@ -1361,9 +1431,8 @@ impl Checker {
         sources: &[TypeId],
         targets: &[TypeId],
         base: bool,
-    ) -> (SmallVec<[TypeId; 8]>, SmallVec<[TypeId; 8]>) {
-        let mut matched_sources: SmallVec<[TypeId; 8]> = SmallVec::new();
-        let mut matched_targets: SmallVec<[TypeId; 8]> = SmallVec::new();
+        matched: &mut MatchedTypes,
+    ) {
         // The normalized source members (writing false), by index. A slot is empty until a type is kept.
         let mut source_slots: SmallVec<[NormalizedSlot; 8]> =
             SmallVec::from_elem(NormalizedSlot::EMPTY, sources.len());
@@ -1372,38 +1441,17 @@ impl Checker {
             let mut target_slot = NormalizedSlot::EMPTY;
             for (i, &s) in sources.iter().enumerate() {
                 let slots = (&mut source_slots[i], &mut target_slot);
-                let matched = if base {
+                let is_identical = if base {
                     self.is_type_or_base_identical_to(s, t, slots)
                 } else {
                     self.is_type_identical_in_matching(s, t, slots)
                 };
-                if matched {
+                if is_identical {
                     self.infer_from_types(n, s, t);
-                    if !matched_sources.contains(&s) {
-                        matched_sources.push(s);
-                    }
-                    if !matched_targets.contains(&t) {
-                        matched_targets.push(t);
-                    }
+                    matched.add(s, t);
                 }
             }
         }
-        (
-            Self::unmatched_types(sources, &matched_sources),
-            Self::unmatched_types(targets, &matched_targets),
-        )
-    }
-
-    // Go: checker/inference.go:411-416 inferFromMatchingTypes: the tail. It copies the list once, without the
-    // matched types.
-    fn unmatched_types(list: &[TypeId], matched: &[TypeId]) -> SmallVec<[TypeId; 8]> {
-        if matched.is_empty() {
-            return SmallVec::from_slice(list);
-        }
-        list.iter()
-            .copied()
-            .filter(|t| !matched.contains(t))
-            .collect()
     }
 
     // Compare two types first by depth and then by the regular type ordering.
@@ -2506,26 +2554,32 @@ mod tests {
     /// generation wrap: a clear must hide every key of the earlier inference.
     #[test]
     fn inference_visited_map_matches_hash_map() {
-        let key = |n: u32| InferenceKey {
-            source: TypeId::of(n % 37),
-            target: TypeId::of(n % 11),
-            priority: InferencePriority((n % 3) as i32),
-            contravariant: n % 2 == 0,
-            bivariant: n % 5 == 0,
+        let key = |n: u32| {
+            let priority = InferencePriority((n % 3) as i32);
+            let state = (priority, n % 2 == 0, n % 5 == 0);
+            let key = InferenceKey::new(
+                TypeId::of(n % 37),
+                TypeId::of(n % 11),
+                state.0,
+                state.1,
+                state.2,
+            );
+            assert_eq!(key.state(), state);
+            key
         };
         let mut map = InferenceVisitedMap::default();
         let mut std_map = std::collections::HashMap::new();
         let mut rng: u32 = 0x9e37_79b9;
         for round in 0..300u32 {
             if round == 200 {
-                map.generation = u32::MAX;
+                map.generation = u16::MAX;
             }
             for _ in 0..(round % 50) {
                 rng ^= rng << 13;
                 rng ^= rng >> 17;
                 rng ^= rng << 5;
                 let k = key(rng % 4000);
-                let v = InferencePriority((rng >> 20) as i32);
+                let v = (rng >> 20) as i16;
                 assert_eq!(map.get(&k), std_map.get(&k).copied());
                 map.insert(k, v);
                 std_map.insert(k, v);
@@ -2547,31 +2601,28 @@ mod tests {
     /// three old keys, not of all of them.
     #[test]
     fn inference_visited_map_wrap_empties_old_slots() {
-        let key = |n: u32| InferenceKey {
-            source: TypeId::of(n),
-            target: TypeId::of(n),
-            priority: InferencePriority(0),
-            contravariant: false,
-            bivariant: false,
+        let key = |n: u32| {
+            let t = TypeId::of(n);
+            InferenceKey::new(t, t, InferencePriority::NONE, false, false)
         };
         let mut map = InferenceVisitedMap::default();
         for n in 1..=3 {
-            map.insert(key(n), InferencePriority(1));
+            map.insert(key(n), 1);
         }
         map.clear();
-        map.generation = u32::MAX;
-        map.insert(key(4), InferencePriority(2));
+        map.generation = u16::MAX;
+        map.insert(key(4), 2);
         map.clear();
         assert_eq!(map.generation, 1);
         for n in 1..=4 {
             assert_eq!(map.get(&key(n)), None, "{n}");
         }
-        map.insert(key(5), InferencePriority(3));
+        map.insert(key(5), 3);
         assert_eq!(map.len(), 1);
         for n in 1..=4 {
             assert_eq!(map.get(&key(n)), None, "{n}");
         }
-        assert_eq!(map.get(&key(5)), Some(InferencePriority(3)));
+        assert_eq!(map.get(&key(5)), Some(3));
     }
 
     #[test]

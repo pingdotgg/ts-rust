@@ -935,9 +935,9 @@ impl Checker {
         let slot = CachedSignature(CachedSignatureKey {
             sig: signature,
             key: if call_chain_flags == SignatureFlags::IS_INNER_CALL_CHAIN {
-                *SIGNATURE_KEY_INNER
+                SIGNATURE_KEY_INNER
             } else {
-                *SIGNATURE_KEY_OUTER
+                SIGNATURE_KEY_OUTER
             },
         });
         let cached = self.get(slot);

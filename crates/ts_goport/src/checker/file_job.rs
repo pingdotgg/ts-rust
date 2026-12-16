@@ -901,7 +901,7 @@ impl Checker {
         self.frames.drop_private_values();
         // PERF: `infer_memo`, `union_calls` and `applicable_index_infos` stay.
         // They keep only what comes from final values.
-        self.infer_memo.end_file();
+        self.infer_memo.end_job();
         self.flow_type_cache.clear();
         self.resolved_specifiers.clear();
         self.aliases_in_exports.clear();

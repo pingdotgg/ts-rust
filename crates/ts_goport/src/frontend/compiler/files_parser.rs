@@ -1,7 +1,9 @@
 //! Go: compiler/filesparser.go (parse tasks, the files parser and
 //! `getProcessedFiles`).
 
-use super::file_loader::{ImportUsage, SyntheticImports, import_adds_file, import_usage};
+use super::file_loader::{
+    ImportUsage, SyntheticImports, import_adds_file, import_usage, keeps_loader_state,
+};
 use crate::frontend::prelude::*;
 use crate::gostd::slices::stable_sort_by;
 use crate::program::ThreadBudget;
@@ -135,8 +137,6 @@ pub struct ParseTask {
     outside_root: bool,
     /// The index of the path in `FilesParser::data`.
     data: usize,
-    /// `FilesParser::maps` has the metadata and the resolutions.
-    is_in_maps: bool,
 }
 
 // Go: filesparser.go:51 (*parseTask).FileName, filesparser.go:55 (*parseTask).PathKey
@@ -473,8 +473,6 @@ pub struct FilesParser {
     references: usize,
     /// The index of each package id. A file of a package mostly has its own.
     packages: FxHashMap<PackageId, usize>,
-    /// What the loaded files give to the program, by path.
-    maps: FileMaps,
     /// The hashes of the loaded paths in lower case.
     case_hashes: FxHashSet<u64>,
     /// True when two loaded paths can differ only in case.
@@ -498,7 +496,6 @@ impl FilesParser {
             loads: FxHashMap::default(),
             references: 0,
             packages: FxHashMap::default(),
-            maps: FileMaps::default(),
             data_by_path: FxHashMap::default(),
             data: Vec::new(),
             tasks: Vec::new(),
@@ -732,7 +729,7 @@ impl FilesParser {
         // PERF: the state of the workers is freed beside the rest of the
         // load, as Go's GC frees it, or not at all, as the state of the loader.
         // The free thread (`goport-free`) is one for each process.
-        if super::file_loader::keeps_loader_state() {
+        if keeps_loader_state() {
             std::mem::forget(shared);
         } else {
             crate::execute::build::build_task::drop_in_background(shared);
@@ -797,9 +794,6 @@ impl FilesParser {
     /// the new tasks of their files (`load`).
     fn start_in_order(&mut self, loader: &FileLoader) {
         let mut tasks = std::mem::take(&mut self.tasks);
-        for task in &mut tasks {
-            self.maps.give_back(task);
-        }
         let sub_tasks = unstarted(std::mem::take(&mut tasks[ROOTS].sub_tasks));
         *self = FilesParser {
             tasks: vec![ParseTask {
@@ -1065,7 +1059,6 @@ impl FilesParser {
             }
             task.load(loader);
         }
-        self.maps.take(task);
     }
 
     /// The parse of a task's file that the parse workers can do ahead of
@@ -1152,10 +1145,17 @@ impl FilesParser {
             } else {
                 None
             };
+        let mut resolved_modules: FxHashMap<Path, ModeAwareCache<Arc<ResolvedModule>>> =
+            FxHashMap::with_capacity_and_hasher(total_file_count, Default::default());
         let mut type_resolutions_in_file: FxHashMap<
             Path,
             ModeAwareCache<Rc<ResolvedTypeReferenceDirective>>,
         > = FxHashMap::default();
+        // `symlink_cache_seed` walks this map, so it needs the same order, and
+        // with it the same room, in each run. `total_file_count` also counts
+        // the files that only a load before `start_in_order` had.
+        let mut source_file_meta_datas: FxHashMap<Path, SourceFileMetaData> =
+            FxHashMap::with_capacity_and_hasher(self.data.len(), Default::default());
         let mut jsx_runtime_import_specifiers: Option<FxHashMap<Path, JsxRuntimeImportSpecifier>> =
             None;
         let mut import_helpers_import_specifiers: Option<FxHashMap<Path, Node>> = None;
@@ -1199,8 +1199,10 @@ impl FilesParser {
             output_file_to_project_reference_source: &'a mut Option<FxHashMap<Path, String>>,
             noted_resolutions: &'a mut Vec<Arc<ResolvedModule>>,
             found_searching_node_modules: &'a mut FxHashSet<Path>,
+            resolved_modules: &'a mut FxHashMap<Path, ModeAwareCache<Arc<ResolvedModule>>>,
             type_resolutions_in_file:
                 &'a mut FxHashMap<Path, ModeAwareCache<Rc<ResolvedTypeReferenceDirective>>>,
+            source_file_meta_datas: &'a mut FxHashMap<Path, SourceFileMetaData>,
             jsx_runtime_import_specifiers:
                 &'a mut Option<FxHashMap<Path, JsxRuntimeImportSpecifier>>,
             import_helpers_import_specifiers: &'a mut Option<FxHashMap<Path, Node>>,
@@ -1478,6 +1480,12 @@ impl FilesParser {
                     {
                         self.add_imports(id, &sub_tasks);
                     }
+                    // PERF: kept, as the rest of the loader state. A drop
+                    // writes to each package that they name (0.5 ms of the
+                    // 11 ms of this walk in Sentry).
+                    if keeps_loader_state() {
+                        sub_tasks.into_iter().for_each(std::mem::forget);
+                    }
 
                     let task = &mut self.parser.tasks[id];
                     let path = task.path.clone();
@@ -1511,6 +1519,10 @@ impl FilesParser {
                         self.outside_root.push(path.clone());
                     }
                     self.files_by_path.insert(path.clone(), file.clone());
+                    self.resolved_modules
+                        .insert(path.clone(), std::mem::take(&mut task.resolutions_in_file));
+                    self.source_file_meta_datas
+                        .insert(path.clone(), std::mem::take(&mut task.metadata));
                     // PORT: Go adds an empty map too, which no reader sees.
                     if !task.type_resolutions_in_file.is_empty() {
                         self.type_resolutions_in_file.insert(
@@ -1531,9 +1543,6 @@ impl FilesParser {
                     self.noted_resolutions.append(&mut task.noted);
                     if found_searching_node_modules {
                         self.found_searching_node_modules.insert(path);
-                    }
-                    if !task.is_in_maps {
-                        self.parser.maps.set(task);
                     }
                 }
             }
@@ -1561,7 +1570,9 @@ impl FilesParser {
             output_file_to_project_reference_source: &mut output_file_to_project_reference_source,
             noted_resolutions: &mut noted_resolutions,
             found_searching_node_modules: &mut found_searching_node_modules,
+            resolved_modules: &mut resolved_modules,
             type_resolutions_in_file: &mut type_resolutions_in_file,
+            source_file_meta_datas: &mut source_file_meta_datas,
             jsx_runtime_import_specifiers: &mut jsx_runtime_import_specifiers,
             import_helpers_import_specifiers: &mut import_helpers_import_specifiers,
             lib_files_map: &mut lib_files_map,
@@ -1582,13 +1593,6 @@ impl FilesParser {
         let lib_files_len = lib_files.len() as i32;
         let mut all_files = lib_files;
         all_files.extend(files);
-        let mut maps = std::mem::take(&mut self.maps);
-        if maps.source_file_meta_datas.len() > all_files.len() {
-            let paths: FxHashSet<PathId> = all_files.iter().map(|f| f.path().id()).collect();
-            let has = |path: &Path| paths.contains(&path.id());
-            maps.resolved_modules.retain(|path, _| has(path));
-            maps.source_file_meta_datas.retain(|path, _| has(path));
-        }
         if let Some(redirect_files_by_path) = redirect_files_by_path.as_mut() {
             for redirect_file in redirect_files_by_path.values_mut() {
                 redirect_file.index += lib_files_len;
@@ -1619,7 +1623,7 @@ impl FilesParser {
                 value.resolution.clone(),
             );
             noted_resolutions.extend(noted(&cache));
-            maps.resolved_modules.insert(key, cache);
+            resolved_modules.insert(key, cache);
             for trace in &value.trace {
                 loader.host.trace(trace.message, trace.args.clone());
             }
@@ -1641,10 +1645,10 @@ impl FilesParser {
             duplicate_source_files,
             files_by_path: Arc::new(files_by_path),
             project_reference_file_mapper: Some(loader.project_reference_file_mapper.clone()),
-            resolved_modules: Arc::new(maps.resolved_modules),
+            resolved_modules: Arc::new(resolved_modules),
             noted_resolutions: Arc::new(noted_resolutions),
             type_resolutions_in_file: Rc::new(type_resolutions_in_file),
-            source_file_meta_datas: Arc::new(maps.source_file_meta_datas),
+            source_file_meta_datas: Arc::new(source_file_meta_datas),
             jsx_runtime_import_specifiers: jsx_runtime_import_specifiers.map(Arc::new),
             import_helpers_import_specifiers: import_helpers_import_specifiers.map(Arc::new),
             source_files_found_searching_node_modules: Arc::new(found_searching_node_modules),
@@ -1668,46 +1672,6 @@ pub(super) fn noted(resolutions: &ModeAwareCache<Arc<ResolvedModule>>) -> Vec<Ar
         !resolution.original_path.is_empty() || !resolution.resolution_diagnostics.is_empty()
     };
     resolutions.values().filter(is_noted).cloned().collect()
-}
-
-/// Go `resolvedModules` and `sourceFileMetaDatas`.
-// PERF: Go's `collectFiles` fills them. Here a file goes in when it is loaded:
-// the loading thread mostly waits then, and each step after the last file
-// delays the first check. `get_processed_files` removes the files that the
-// program does not have.
-#[derive(Default)]
-struct FileMaps {
-    resolved_modules: FxHashMap<Path, ModeAwareCache<Arc<ResolvedModule>>>,
-    source_file_meta_datas: FxHashMap<Path, SourceFileMetaData>,
-}
-
-impl FileMaps {
-    /// Moves the entries of a loaded task here. A second task of the path
-    /// (another casing of the name) keeps its own.
-    fn take(&mut self, task: &mut ParseTask) {
-        if task.file.is_some() && !self.source_file_meta_datas.contains_key(&task.path) {
-            task.is_in_maps = true;
-            self.set(task);
-        }
-    }
-
-    fn set(&mut self, task: &mut ParseTask) {
-        let resolutions = std::mem::take(&mut task.resolutions_in_file);
-        self.resolved_modules.insert(task.path.clone(), resolutions);
-        let metadata = std::mem::take(&mut task.metadata);
-        self.source_file_meta_datas
-            .insert(task.path.clone(), metadata);
-    }
-
-    /// Undoes `take`.
-    fn give_back(&mut self, task: &mut ParseTask) {
-        if std::mem::take(&mut task.is_in_maps) {
-            let resolutions = self.resolved_modules.remove(&task.path);
-            task.resolutions_in_file = resolutions.unwrap_or_default();
-            let metadata = self.source_file_meta_datas.remove(&task.path);
-            task.metadata = metadata.unwrap_or_default();
-        }
-    }
 }
 
 /// Go `strings.Join(core.Flatten(supportedExtensions), "', '")`.
