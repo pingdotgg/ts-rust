@@ -525,7 +525,7 @@ impl Checker {
     }
 
     /// As `begin_file`, for a check of the file of `first` in which the types of
-    /// other jobs have the order in which they were made
+    /// other jobs are nested where only their order decides
     /// (`fast_check::check_in_other_order`).
     pub(crate) fn begin_file_in_other_order(&mut self, file: Node, first: &Checker) {
         self.begin_file_again(file, &first.job);

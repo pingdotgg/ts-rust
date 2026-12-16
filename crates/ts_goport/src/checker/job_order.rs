@@ -23,8 +23,11 @@
 //! An answer that needed the order of this job is never final
 //! (`Checker::never_final`): the next file has another order.
 
+use std::sync::atomic::Ordering;
+
 use goport_cell::small::SmallVec;
 
+use super::costs::INSTANTIATION_LIMIT;
 use crate::prelude::*;
 use crate::program::goes_before;
 
@@ -47,9 +50,12 @@ pub struct JobOrder {
     pub constraints: Notes<ConstraintOfJob>,
     /// One of `constraints` has `needs_order`.
     pub has_own_constraints: bool,
-    /// Where the order of the types of other jobs decides, this check takes the
-    /// one that they have (`Checker::order_is_open`).
+    /// Where the order of the types of other jobs decides, this check takes them
+    /// as nested (`Checker::order_is_open`).
     pub in_other_order: bool,
+    /// The check ends after so many instantiations, when this is not 0
+    /// (`Checker::is_too_long`).
+    pub most_instantiations: u32,
     /// PERF: what `Checker::contains_part` has found.
     contained: RefCell<FxHashMap<(TypeId, TypeId), bool>>,
     /// PERF: what `Checker::size_of_type` has counted.
@@ -154,9 +160,6 @@ enum Order {
     Any,
     /// Also that of the types that this job has made.
     OfJob,
-    /// Other jobs were before this one, and the numbers tell the rest
-    /// (`JobOrder::in_other_order`).
-    OthersFirst,
 }
 
 /// Is `t` the type of a conditional type node? Its instantiations are made
@@ -300,6 +303,21 @@ impl Checker {
         }
     }
 
+    /// Ends a check that has made `JobOrder::most_instantiations`. A cold
+    /// place that counts them asks.
+    pub fn is_too_long(&mut self) -> bool {
+        let most = self.job_order.most_instantiations;
+        if most == 0 || self.total_instantiation_count < most {
+            return false;
+        }
+        if let Some(is_stopped) = &self.is_stopped {
+            is_stopped.store(true, Ordering::Relaxed);
+        }
+        // Each evaluation ends at its first instantiation.
+        self.instantiation_count = INSTANTIATION_LIMIT;
+        true
+    }
+
     // ── The order of two types ────────────────────────────────────────
 
     /// Is `t` newer than `last` or the same (relater.go:783)? `None` when that
@@ -326,12 +344,8 @@ impl Checker {
             Some(true)
         } else if self.contains_part(last, t) {
             Some(false)
-        } else if order != Order::OthersFirst {
-            None
-        } else if self.is_of_this_job(t) == self.is_of_this_job(last) {
-            Some(is_later)
         } else {
-            Some(self.is_of_this_job(t))
+            None
         }
     }
 
@@ -466,6 +480,7 @@ impl Checker {
             Nesting::YesHere => side | side.only_here(),
             Nesting::NoHere => side.only_here(),
             Nesting::Cut => side | ExpandingFlags::CUT,
+            Nesting::Unsure if self.job_order.in_other_order => side | side.only_here(),
             Nesting::Unsure => side.unsure(),
             // Go keeps only what the first creator of a type reference was
             // (`FROM_TYPE_NODE`, relater.go:849 and 856).
@@ -502,7 +517,7 @@ impl Checker {
             }
             Nesting::Unsure => {
                 self.order_is_open();
-                false
+                self.job_order.in_other_order
             }
             Nesting::Cut => {
                 self.first_decides();
@@ -537,17 +552,12 @@ impl Checker {
             return nesting;
         }
         let own_counts = !self.shared_rules.values || self.import_in_evaluation().is_nil();
-        for (order, is_known) in [
-            (Order::OfJob, own_counts),
-            (Order::OthersFirst, self.job_order.in_other_order),
-        ] {
-            if is_known && nesting.is_open() {
-                nesting = match self.count_levels(&same, max_depth, order) {
-                    Nesting::No => return Nesting::NoHere,
-                    Nesting::Yes => return Nesting::YesHere,
-                    nesting => nesting,
-                };
-            }
+        if own_counts {
+            nesting = match self.count_levels(&same, max_depth, Order::OfJob) {
+                Nesting::No => return Nesting::NoHere,
+                Nesting::Yes => return Nesting::YesHere,
+                nesting => nesting,
+            };
         }
         if self.shared_rules.alone {
             // All types are of this checker.

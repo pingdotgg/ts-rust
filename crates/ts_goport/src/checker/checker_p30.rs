@@ -1051,7 +1051,7 @@ impl Checker {
             self.note_constraint(t, constraint, depth, is_for_job);
             if depth >= CUT {
                 // Another chain in an import can have made it.
-                self.import_decides(t);
+                self.never_final();
             }
         }
         let Some(frame) = frame else {

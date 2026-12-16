@@ -353,7 +353,7 @@ impl Checker {
             self.note_instantiations();
         }
         let depth = self.instantiation_stack.len();
-        if depth == 100 || self.instantiation_count >= INSTANTIATION_LIMIT {
+        if depth == 100 || self.instantiation_count >= INSTANTIATION_LIMIT || self.is_too_long() {
             return false;
         }
         if depth >= self.deepest_instantiation {
@@ -489,7 +489,7 @@ impl Checker {
 
     /// The order of the types of other jobs decides a result here. It is now the
     /// one for types that are not nested. When the check of the file ends in the
-    /// same way in the order in which the types were made, that is no sign
+    /// same way with nested types, that is no sign
     /// (`fast_check::check_in_other_order`).
     #[cold]
     #[inline(never)]

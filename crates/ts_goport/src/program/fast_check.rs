@@ -136,6 +136,14 @@ struct Checked {
     is_as_go: bool,
 }
 
+/// A doubt about the order of types is not worth more
+/// (`Checker::order_is_open`): alone, a file that uses Effect takes a second.
+/// The number is the same in each run.
+const MOST_INSTANTIATIONS: u32 = 50_000;
+
+/// Why `check_alone` has no answer.
+const ENDS_EARLY: &str = "the check has ended";
+
 /// The answer of a checker that does what Go does.
 struct AsGo {
     checked: Checked,
@@ -201,7 +209,7 @@ pub(super) fn check_backwards(checker: &mut Checker, file: Node, check: Check) -
 }
 
 /// Checks `file` in the job of `checker` with another order of the types of other
-/// jobs (`Checker::order_is_open`): the one in which they were made.
+/// jobs (`Checker::order_is_open`).
 fn check_in_other_order(checker: &mut Checker, file: Node, check: Check) -> Vec<Diagnostic> {
     let mut other = Box::new(checker.worker());
     other.is_stopped.clone_from(&checker.is_stopped);
@@ -470,7 +478,7 @@ impl Pass {
         checker.end_restrictive_forms();
         let has_limit = checker.limit_decides.take();
         let mut has_sign = checker.first_file_decides.take() || has_limit;
-        let has_doubt = checker.has_open_order.take();
+        let mut has_doubt = checker.has_open_order.take() && !has_sign;
         if self.is_stopped() {
             // The check of the file can have ended early.
             return;
@@ -501,13 +509,14 @@ impl Pass {
                     &check_backwards(checker, file, check),
                     &checked.diagnostics,
                 );
-        if has_doubt && !has_sign {
+        if has_doubt {
             // The outputs are of the types of one order.
-            has_sign = self.emit.is_some()
+            has_doubt = self.emit.is_some()
                 || !is_equal(
                     &check_in_other_order(checker, file, check),
                     &checked.diagnostics,
                 );
+            has_sign = has_doubt;
         }
         // Before the file counts as checked (`State::open`).
         if has_sign {
@@ -517,7 +526,11 @@ impl Pass {
         }
         let mut cause = None;
         if has_sign {
-            match self.check_alone(me, checker, i, &checked.diagnostics, check) {
+            let most_instantiations = if has_doubt { MOST_INSTANTIATIONS } else { 0 };
+            let answer = &checked.diagnostics;
+            match self.check_alone(me, checker, i, answer, most_instantiations, check) {
+                // Both answers are of some order. This one is the same in each run.
+                Err(ENDS_EARLY) if has_doubt && !self.is_stopped() => {}
                 Ok(found) if has_limit => {
                     let mut globals = checker.start_global_diagnostics();
                     globals.extend_from_slice(&checked.globals);
@@ -604,6 +617,7 @@ impl Pass {
         checker: &mut Checker,
         i: usize,
         answer: &[Diagnostic],
+        most_instantiations: u32,
         check: Check,
     ) -> Result<Checked, &'static str> {
         let signs = {
@@ -619,7 +633,13 @@ impl Pass {
         let mut answer = answer.to_vec();
         for round in 1.. {
             let mut alone = Box::new(Checker::of_one_file(me, file));
-            alone.is_stopped.clone_from(&checker.is_stopped);
+            let is_stopped = if most_instantiations == 0 {
+                OfThreads::clone(&self.stopped)
+            } else {
+                OfThreads::new(AtomicBool::new(false))
+            };
+            alone.is_stopped = Some(OfThreads::clone(&is_stopped));
+            alone.job_order.most_instantiations = most_instantiations;
             // The start of `alone` has ended this for the thread.
             goport_cell::writers::begin();
             let (found, _) = with_lookups(|| {
@@ -628,9 +648,9 @@ impl Pass {
                 }
                 AsGo::new(&mut alone, file, check)
             });
-            if self.is_stopped() {
+            if self.is_stopped() || is_stopped.load(Ordering::Relaxed) {
                 // The check can have ended early.
-                return Err("the check has ended");
+                return Err(ENDS_EARLY);
             }
             let known = imports.len();
             let deciding = alone.job_order.imports.take().into_iter();
