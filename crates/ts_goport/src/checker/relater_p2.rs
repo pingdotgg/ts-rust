@@ -47,6 +47,8 @@ pub(crate) struct OpenVariances {
     /// What other code than the comparisons of `compute_variances` has asked
     /// while variances were open, where only that gave the answer yes.
     answers: Vec<OpenAnswer>,
+    /// The types whose variances are known, but not public yet, and since when.
+    closed: Vec<(Time, SymbolId)>,
 }
 
 /// `source` is related to `target` while variances are open.
@@ -106,6 +108,7 @@ impl OpenVariances {
         self.asked.lose(start);
         self.questions.retain(|it| it.time < start);
         self.answers.retain(|it| it.time < start);
+        self.closed.retain(|it| it.0 < start);
     }
 }
 
@@ -1122,6 +1125,7 @@ impl Checker {
             let start = self.now();
             let mut computed = None;
             let group_start = self.variance_group.len();
+            let mut closed = Vec::new();
             let markers = self.open_variances.markers.len();
             // Go defers the end of the event to the function return and adds
             // the final variances to its args first (see the end of this block).
@@ -1195,6 +1199,7 @@ impl Checker {
                         let _ = self.set(slot, variances);
                     }
                     let group = self.variance_group.split_off(group_start);
+                    closed.extend(group.iter().map(|it| it.symbol));
                     let is_open = self.is_open_answer_other(start, &group);
                     if self.open_variances.test != VarianceTest::None {
                         self.never_final();
@@ -1228,6 +1233,10 @@ impl Checker {
             }
             if slot.ready().is_some() {
                 self.open_variances.markers.truncate(markers);
+            } else {
+                let now = self.now();
+                let closed = closed.into_iter().map(|symbol| (now, symbol));
+                self.open_variances.closed.extend(closed);
             }
             if let Some(args) = trace.as_mut().and_then(crate::tracing::Pop::args_mut) {
                 let variances = self.get(slot);
@@ -1539,8 +1548,16 @@ impl Checker {
         let found: Vec<_> = group.iter().map(|it| self.get(slot(self, it))).collect();
         let mut markers = self.open_variances.markers.clone();
         let pairs = self.compared_markers(&markers);
-        let asked: Vec<_> = (self.open_variances.asked)
-            .since(self.frames.values.start())
+        let start = self.frames.values.start();
+        let asked: Vec<_> = self.open_variances.asked.since(start).collect();
+        // Go knows these, too. They depend on nothing outside of them.
+        let closed: Vec<_> = (self.open_variances.closed.iter())
+            .filter(|it| it.0 >= start)
+            .map(|&(_, symbol)| {
+                let links = self.find_variance_links(symbol);
+                let first = (self.get(links.first()), self.get(links.same_as_first()));
+                (links, self.get(links.variances()), first)
+            })
             .collect();
         self.forget(frame);
         // True when Go gives these variances after it was asked for `first`.
@@ -1593,6 +1610,15 @@ impl Checker {
         self.open_variances.markers.extend(new);
         for symbol in asked {
             self.note_ask(symbol, time);
+        }
+        for (links, variances, (first, same_as_first)) in closed {
+            if links.variances().published().is_nil() {
+                let _ = self.set(links.variances(), variances);
+                if first.is_some() {
+                    let _ = self.set(links.first(), first);
+                    let _ = self.set(links.same_as_first(), same_as_first);
+                }
+            }
         }
         let is_right = right_after.iter().all(|&is_right| is_right);
         if !is_proved {
