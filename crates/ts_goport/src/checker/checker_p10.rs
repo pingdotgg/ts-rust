@@ -1339,10 +1339,12 @@ impl Checker {
                     if !diags.is_empty() {
                         let mut diagnostic = diags.swap_remove(0);
                         if head_message.is_some() {
+                            let type_argument = self.type_to_string(type_argument);
+                            let target = self.type_to_string(target);
                             diagnostic = new_diagnostic_chain(
                                 Some(diagnostic),
                                 diag::Type_0_does_not_satisfy_the_constraint_1,
-                                args![],
+                                args![type_argument, target],
                             );
                         }
                         self.add_diagnostic(diagnostic);

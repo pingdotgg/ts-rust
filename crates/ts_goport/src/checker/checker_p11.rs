@@ -138,7 +138,7 @@ impl Checker {
                         return_context.inferences(),
                         return_source_type,
                         inference_target_type,
-                        InferencePriority::NONE,
+                        InferencePriority::RETURN_TYPE,
                         false,
                     );
                     // PORT: the clone is nil when no inference has candidates, as Go
