@@ -170,7 +170,8 @@ impl Checker {
         if flags.intersects(TypeFlags::UNIQUE_ES_SYMBOL) {
             (t.as_unique_es_symbol_type().name(), true)
         } else if flags.intersects(TypeFlags::STRING_LITERAL) {
-            (t.as_literal_type().literal_text(), true)
+            let text = t.as_literal_type().literal_text();
+            (self.property_name_of_text(text), true)
         } else if flags.intersects(TypeFlags::NUMBER_LITERAL) {
             (self.get_number_literal_value(t).to_string().into(), true)
         } else {

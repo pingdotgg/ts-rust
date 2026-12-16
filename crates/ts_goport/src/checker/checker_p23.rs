@@ -724,7 +724,7 @@ impl Checker {
     pub fn get_property_name_from_type_as_name(&self, t: TypeId) -> Name {
         let flags = t.flags();
         if flags.intersects(TypeFlags::STRING_LITERAL) && t.literal_kind() == LiteralKind::String {
-            return t.literal_text();
+            return self.property_name_of_text(t.literal_text());
         }
         if flags.intersects(TypeFlags::NUMBER_LITERAL) {
             let literal = t.as_literal_type();

@@ -862,6 +862,8 @@ pub struct Checker {
     pub string_literal_types: FlatMap<Name, TypeId>,
     /// The types of long texts (`get_type_of_literal_text`), by `text_key`.
     pub long_string_literal_types: CacheKeyMap<TypeId>,
+    /// The name of a private member by the text of its literal type (`get_literal_text_of_symbol_name`).
+    pub private_literal_names: FxHashMap<Name, Name>,
     pub number_literal_types: FxHashMap<NumberKey, TypeId>,
     pub nan_type: TypeId,
     pub bigint_literal_types: FxHashMap<PseudoBigIntKey, TypeId>,
@@ -1346,6 +1348,7 @@ impl Checker {
             evaluate: nil_evaluator(),
             string_literal_types: FlatMap::default(),
             long_string_literal_types: CacheKeyMap::default(),
+            private_literal_names: FxHashMap::default(),
             number_literal_types: FxHashMap::default(),
             nan_type: TypeId::NIL,
             bigint_literal_types: FxHashMap::default(),

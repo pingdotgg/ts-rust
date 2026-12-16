@@ -1251,7 +1251,8 @@ impl Checker {
                         t = self.get_literal_type_from_property_name(name);
                     }
                     if t.is_nil() && !self.is_known_symbol(prop) {
-                        t = self.get_string_literal_type(symbol_text_name(prop));
+                        let text = self.get_literal_text_of_symbol_name(prop);
+                        t = self.get_string_literal_type(text);
                     }
                 }
             }
@@ -1260,6 +1261,32 @@ impl Checker {
             }
         }
         self.never_type
+    }
+
+    /// `ast.SymbolName(prop)` as Go has it, for a literal type.
+    // PORT: the name of a private member holds the key of its class, and Go's holds the id of the class symbol. A
+    // literal type has the text of Go, which a message can print and a template can split. `property_name_of_text`
+    // finds the member again.
+    fn get_literal_text_of_symbol_name(&mut self, prop: SymbolId) -> Name {
+        let name = symbol_text_name(prop);
+        if name.is_internal()
+            && let Some(go_name) = go_private_name(prop)
+        {
+            let go_name = Name::from(go_name);
+            self.private_literal_names.insert(go_name, name);
+            return go_name;
+        }
+        name
+    }
+
+    /// The name in our symbol tables for the text of a literal type.
+    #[inline(always)]
+    pub fn property_name_of_text(&self, text: Name) -> Name {
+        if self.private_literal_names.is_empty() {
+            return text;
+        }
+        let name = self.private_literal_names.get(&text);
+        name.copied().unwrap_or(text)
     }
 
     // Go: checker/checker.go:27374 getLiteralTypeFromPropertyName
