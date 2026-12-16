@@ -312,7 +312,14 @@ pub fn parse_file(
     source_text: impl Into<FileText>,
     script_kind: ScriptKind,
 ) -> ParsedFile {
-    let source_text: FileText = source_text.into();
+    parse_text(opts, source_text.into(), script_kind)
+}
+
+fn parse_text(
+    opts: &SourceFileParseOptions,
+    source_text: FileText,
+    script_kind: ScriptKind,
+) -> ParsedFile {
     let jsdoc_cut_text = OnceCell::new();
     let mut p = new_parser();
     p.initialize_state(opts, &source_text, script_kind);

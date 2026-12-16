@@ -1199,7 +1199,7 @@ impl Checker {
         {
             return t;
         }
-        self.get_template_literal_type(&[Name::EMPTY, Name::EMPTY], &[t])
+        self.get_template_literal_type(&["", ""], &[t])
     }
 
     // Go: checker/relater.go:2510 isValidTypeForTemplateLiteralPlaceholder

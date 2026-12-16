@@ -1757,16 +1757,16 @@ pub fn get_indexed_access_key(
 }
 
 // Go: checker/checker.go:18021 getTemplateTypeKey
-pub fn get_template_type_key(texts: &[impl AsRef<str>], types: &[TypeId]) -> CacheHashKey {
+pub fn get_template_type_key(texts: &[&str], types: &[TypeId]) -> CacheHashKey {
     let mut b = KeyBuilder::default();
     b.write_types(types);
     b.write_byte(b'|');
     for s in texts {
-        b.write_int(s.as_ref().len() as i32);
+        b.write_int(s.len() as i32);
     }
     b.write_byte(b'|');
     for s in texts {
-        b.write_string(s.as_ref());
+        b.write_string(s);
     }
     b.hash()
 }
