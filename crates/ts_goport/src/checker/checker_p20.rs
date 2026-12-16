@@ -884,7 +884,9 @@ impl Checker {
             }
 
             if report_errors {
-                self.report_errors_from_widening(declaration, t, WideningKind::NORMAL);
+                self.report_declaration(declaration, |c| {
+                    c.report_errors_from_widening(declaration, t, WideningKind::NORMAL);
+                });
             }
 
             // always widen a 'unique symbol' type if the type was created for a different declaration.
@@ -908,7 +910,9 @@ impl Checker {
         // Report implicit any errors unless this is a private property within an ambient declaration
         if report_errors {
             if !declaration_belongs_to_private_ambient_member(declaration) {
-                self.report_implicit_any(declaration, t, WideningKind::NORMAL);
+                self.report_declaration(declaration, |c| {
+                    c.report_implicit_any(declaration, t, WideningKind::NORMAL);
+                });
             }
         }
         t

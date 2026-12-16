@@ -294,6 +294,10 @@ pub(crate) struct ForeignNodes {
     /// True for each of `files` that the running pass does not check, as the
     /// ones that an incremental check leaves out.
     without_job: Vec<AtomicBool>,
+    /// For two types that are identical in one direction only: the files whose
+    /// jobs have asked, each with the source that it asked for first
+    /// (`Checker::asks_one_direction`).
+    directions: Mutex<FxHashMap<(TypeId, TypeId), Vec<(Node, TypeId)>>>,
 }
 
 #[derive(Default)]
@@ -325,6 +329,7 @@ impl ForeignNodes {
         let nodes = Self {
             without_job: nodes.iter().map(|_| AtomicBool::new(false)).collect(),
             files: nodes,
+            directions: Mutex::default(),
         };
         for file in files {
             if let Some(links) = start.files.find(file)
@@ -853,6 +858,25 @@ impl Checker {
         }
     }
 
+    /// Runs `report` for the type of `declaration`. The check of a file asks for
+    /// the type of the member that a parameter property declares, not for that
+    /// of the parameter. When the member has another declaration before this one,
+    /// only who uses the parameter finds the error.
+    pub(crate) fn report_declaration(
+        &mut self,
+        declaration: Node,
+        report: impl FnOnce(&mut Self),
+    ) {
+        if self.has_frames()
+            && is_parameter_property_declaration(declaration, declaration.parent())
+            && self.get_symbol_of_declaration(declaration).value_declaration() != declaration
+        {
+            self.report_to_reader(report);
+        } else {
+            report(self);
+        }
+    }
+
     /// Runs a trial (`try_out`): Go does not always do this work here. So no
     /// other job gets a fact with an error, a callback or a node for its file.
     pub(super) fn find_alone<T>(&mut self, run: impl FnOnce(&mut Self) -> T) -> T {
@@ -974,6 +998,36 @@ impl Checker {
         if is_foreign && self.job.reach[at] != Reach::All {
             self.job.errors += 1;
             self.log_change(Undo::ErrorCount);
+        }
+    }
+
+    /// `source` and `target` are identical in one direction only, because one
+    /// of them is the type of `[]` (relater.go:3857). Go keeps one result for
+    /// both directions, so the file that asks first decides it for all files of
+    /// its checker. That is known only when two of them ask in the same way.
+    pub(crate) fn asks_one_direction(&mut self, source: TypeId, target: TypeId) {
+        self.never_final();
+        let file = self.job_order.file;
+        let Some(foreign) = self.foreign_nodes.get() else {
+            return;
+        };
+        if file.is_nil() || self.job.is_lost {
+            return;
+        }
+        let mut directions = (foreign.directions.lock()).unwrap_or_else(PoisonError::into_inner);
+        let is_ordered = source.bits() < target.bits();
+        let types = if is_ordered { (source, target) } else { (target, source) };
+        let asked = directions.entry(types).or_default();
+        if asked.iter().any(|&(other, _)| other == file) {
+            return;
+        }
+        let first_decides = asked.iter().any(|&(other, first)| {
+            first != source && (goes_before(other, file) || goes_before(file, other))
+        });
+        asked.push((file, source));
+        drop(directions);
+        if first_decides {
+            self.stop_workers("two files compare a type and that of `[]` in both directions");
         }
     }
 

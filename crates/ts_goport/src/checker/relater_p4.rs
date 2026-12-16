@@ -2176,14 +2176,13 @@ impl Checker {
                 && !self.is_marker_type(target, false)
             {
                 // Rule `known`: an identity has one result for both directions
-                // (`get_relation_key`), but only `source` is asked here. So the
-                // file that compares first decides it.
+                // (`get_relation_key`), but only `source` is asked here.
                 if self.shared_rules.known
                     && relation_is(r, RelationKind::Identity)
                     && (self.is_empty_array_literal_type(source)
                         || self.is_empty_array_literal_type(target))
                 {
-                    self.never_final();
+                    self.asks_one_direction(source, target);
                 }
                 // When strictNullChecks is disabled, the element type of the empty array literal is undefinedWideningType,
                 // and an empty array literal wouldn't be assignable to a `never[]` without this check.
