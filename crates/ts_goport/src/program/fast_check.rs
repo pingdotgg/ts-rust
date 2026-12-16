@@ -23,8 +23,8 @@
 //!   answer. When the new checker finds other errors, the pass gives no result.
 //! - The first file that asks for some values decides them for all later files of
 //!   its checker (`Checker::note_first`). When the jobs do not agree, the files
-//!   that are not the first of their line are checked after the last job
-//!   (`Pass::ask_who_is_first`).
+//!   that are not the first ones are checked after the last job, and the first
+//!   ones before them (`Pass::ask_who_is_first`).
 //!
 //! These checks have a budget (`most_work`). When it is empty, the check of the
 //! whole program takes less time, so it starts at once.
@@ -207,6 +207,10 @@ fn nodes_of(file: Node) -> u64 {
 /// webpack that took longer than the check of the whole program, and with 40% of
 /// jest and 51% of prettier the budget was not enough.
 const MOST_NODES_AGAIN: u64 = 20_000;
+
+/// For a file the ones that its checker has checked before it, and that have asked
+/// a question first (`Pass::ask_who_is_first`).
+type FilesBefore = BTreeMap<usize, BTreeSet<usize>>;
 
 /// Why `check_alone` has no answer.
 const ENDS_EARLY: &str = "the check has ended";
@@ -985,17 +989,26 @@ impl Pass {
         of_files
     }
 
-    /// The files for which another file of their line has asked a question first,
-    /// and got another answer (`Checker::note_first`). None when a file that has
-    /// not asked can have a wrong one.
-    fn ask_who_is_first(&self, firsts: &[(usize, Firsts)]) -> Option<BTreeSet<usize>> {
+    /// The files for which another file of their checker has asked a question
+    /// first, and got another answer (`Checker::note_first`). And for each file
+    /// that asked such a question, the files that asked before. None when a file
+    /// that has not asked can have a wrong one.
+    ///
+    /// The checkers are the ones of `place_in_go`. In the lines of `line_before`
+    /// another file is the first one: Angular has errors then that Go has only with
+    /// 32 checkers or more.
+    fn ask_who_is_first(
+        &self,
+        firsts: &[(usize, Firsts)],
+        results: &[Checked],
+    ) -> Option<(BTreeSet<usize>, FilesBefore)> {
         let mut questions: FxHashMap<u64, Vec<(usize, First)>> = FxHashMap::default();
         for (file, firsts) in firsts {
             for (&question, &answer) in firsts {
                 questions.entry(question).or_default().push((*file, answer));
             }
         }
-        let mut late = BTreeSet::new();
+        let (mut late, mut before) = (BTreeSet::new(), FilesBefore::new());
         for mut asked in questions.into_values() {
             if asked.iter().all(|it| it.1.answer == asked[0].1.answer) {
                 continue;
@@ -1003,18 +1016,30 @@ impl Pass {
             if asked.iter().any(|it| it.1.is_public) {
                 return None;
             }
-            asked.sort_unstable_by_key(|it| place_in_line(self.files[it.0]));
-            let line = |it: &(usize, First)| place_in_line(self.files[it.0]).0;
-            for asked in asked.chunk_by(|a, b| line(a) == line(b)) {
-                let others = asked.iter().filter(|it| it.1.answer != asked[0].1.answer);
-                late.extend(others.filter(|it| it.1.is_needed).map(|it| it.0));
+            asked.sort_unstable_by_key(|it| place_in_go(self.files[it.0]));
+            let checker = |it: &(usize, First)| place_in_go(self.files[it.0]).0;
+            for asked in asked.chunk_by(|a, b| checker(a) == checker(b)) {
+                let (first, answer) = (asked[0].0, asked[0].1.answer);
+                for &(file, own) in &asked[1..] {
+                    before.entry(file).or_default().insert(first);
+                    // A check alone has other files before it.
+                    if own.is_needed && (own.answer != answer || results[file].is_as_go) {
+                        late.insert(file);
+                    }
+                }
             }
         }
-        Some(late)
+        Some((late, before))
     }
 
-    /// The results of `files` after the files before them in their lines.
-    fn check_in_lines(&self, files: &BTreeSet<usize>, check: Check) -> Option<Vec<(usize, AsGo)>> {
+    /// The results of `files` after the ones of `before` and the files before them
+    /// in their lines.
+    fn check_in_lines(
+        &self,
+        files: &BTreeSet<usize>,
+        before: &FilesBefore,
+        check: Check,
+    ) -> Option<Vec<(usize, AsGo)>> {
         if files.is_empty() {
             return Some(Vec::new());
         }
@@ -1022,16 +1047,23 @@ impl Pass {
             return None;
         }
         Stats::add_sign(|| format!("{} files after the check", files.len()));
-        let mut lines: BTreeMap<usize, BTreeMap<usize, usize>> = BTreeMap::new();
+        let mut lines: BTreeMap<_, BTreeMap<usize, usize>> = BTreeMap::new();
         for &i in files {
             let (line, at) = place_in_line(self.files[i]);
-            lines.entry(line).or_default().insert(at, i);
+            let checker = before.get(&i).map(|_| place_in_go(self.files[i]).0);
+            lines.entry((line, checker)).or_default().insert(at, i);
         }
         let jobs = lines.values().map(|wanted| {
+            let firsts = wanted.values().filter_map(|i| before.get(i)).flatten();
+            let mut line: Vec<Node> = firsts.map(|&i| self.files[i]).collect();
+            line.sort_unstable_by_key(|&file| place_in_go(file));
+            line.dedup();
             let wanted: Vec<Node> = wanted.values().map(|&i| self.files[i]).collect();
+            line.retain(|file| !wanted.contains(file));
             let last = *wanted.last().expect("not empty");
-            let mut line = line_before(last);
-            line.push(last);
+            let others = line_before(last).into_iter().chain([last]);
+            let others: Vec<Node> = others.filter(|file| !line.contains(file)).collect();
+            line.extend(others);
             (line, wanted)
         });
         let results = self.check_lines(jobs.collect(), check)?;
@@ -1176,7 +1208,7 @@ impl Pass {
                 error,
             })
         }));
-        let Some(mut again) = self.ask_who_is_first(&state.firsts) else {
+        let Some((mut again, before)) = self.ask_who_is_first(&state.firsts, &results) else {
             Stats::add_redo(|| "the first of two files answers a question for both".to_owned());
             return None;
         };
@@ -1231,7 +1263,7 @@ impl Pass {
             }
         }
         drop(state);
-        let Some(found) = self.check_in_lines(&again, check) else {
+        let Some(found) = self.check_in_lines(&again, &before, check) else {
             Stats::add_redo(|| TOO_MUCH.to_string());
             return None;
         };

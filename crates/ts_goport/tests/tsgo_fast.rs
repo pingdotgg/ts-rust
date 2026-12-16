@@ -584,8 +584,9 @@ fn a_circle_of_two_files_has_the_outputs_of_go() {
 /// text is the same in the order of the program, in the other order and in
 /// random orders of the files, with 1 and 4 threads.
 ///
-/// Where the answer of Go depends on the number of checkers, it is 16 for a
-/// second check of some files (`place_in_line`), and 4 for one of all files.
+/// Where the answer of Go depends on the number of checkers, it is 4, as without
+/// `--checkers` (`fast_check::Pass::ask_who_is_first`), or 16 when only a check
+/// alone finds that the order decides (`place_in_line`).
 fn text_in_each_order(name: &str, files: &[(&str, &str)], args: &[&str], checkers: &str) -> String {
     let files: Vec<(String, String)> = files
         .iter()
@@ -687,7 +688,7 @@ fn a_circle_in_the_check_of_a_type_loses_no_error() {
             "import * as m2 from './m2';\nexport function f0(a: null) { return null! as { y?: m2.t2 }; }\n",
         ),
     ];
-    let text = text_in_each_order("circle_in_check", &files, &["m3.ts"], "16");
+    let text = text_in_each_order("circle_in_check", &files, &["m3.ts"], "4");
     for error in ["m0.ts(3,13): error TS2456", "m0.ts(4,26): error TS7022"] {
         assert!(text.contains(error), "{text}");
     }
