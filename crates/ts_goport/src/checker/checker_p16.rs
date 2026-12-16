@@ -363,7 +363,9 @@ impl Checker {
                 let table = get_exports(&self.heap, target);
                 self.merge_symbol_table(table, source.exports(), unidirectional, target);
             }
-            if in_place {
+            // In a store the instances can be of other threads, and the program
+            // is checked again (`get_resolved_members_or_exports_of_symbol`).
+            if in_place && !shared {
                 self.share_data_with_instances(target);
             }
             if !unidirectional {
