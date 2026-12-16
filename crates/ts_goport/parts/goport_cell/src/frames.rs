@@ -381,6 +381,20 @@ impl<P: Copy + PartialEq> Frames<P> {
         }
     }
 
+    /// A cycle that began at `time` is closed. All computations since then are
+    /// a part of it, also one that runs a statement inside of the cycle: who
+    /// takes its value does not run the statement, and does not find the cycle.
+    #[cold]
+    pub fn close_cycle(&mut self, time: Time) {
+        self.depends_on(0);
+        for at in (1..self.running.len()).rev() {
+            if self.running[at - 1].start < time {
+                break;
+            }
+            self.running[at].outer = 0;
+        }
+    }
+
     /// The running computation has read what a loop has found so far. The path
     /// that leads back to the loop is walked since `time`.
     #[inline]
@@ -952,6 +966,15 @@ impl<P: Copy + PartialEq> Frames<P> {
         self.depends_on(0);
     }
 
+    /// The running statement is lost, so it runs again, with each statement in
+    /// it. The values of the ones that have ended can be gone, and code that
+    /// needs them would find other errors now.
+    #[inline]
+    #[must_use]
+    pub fn is_lost(&self) -> bool {
+        self.lost != FINAL
+    }
+
     /// Takes all private values out, when no computation runs. The memos must
     /// be empty, or the caller knows that the values are final.
     pub fn take_all(&mut self) -> Option<Group<P>> {
@@ -1104,6 +1127,13 @@ impl<P: Copy + PartialEq> Frames<P> {
     #[must_use]
     pub fn is_unfinished(&self, code: u64) -> bool {
         (self.find(code)).is_some_and(|at| self.privates[at].unfinished)
+    }
+
+    /// True when the place has a mark that was set before `time`.
+    #[must_use]
+    pub fn has_mark_before(&self, code: u64, time: Time) -> bool {
+        let private = self.find(code).map(|at| &self.privates[at]);
+        private.is_some_and(|private| private.unfinished && private.low < time)
     }
 
     /// The place has no private value any more, for the running computation.

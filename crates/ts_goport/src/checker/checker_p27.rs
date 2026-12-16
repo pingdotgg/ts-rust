@@ -1301,8 +1301,8 @@ impl Checker {
     #[inline(never)]
     fn is_generic_key_type_nested(&mut self, t: TypeId) -> bool {
         self.generic_mapped_depth += 1;
-        let is_endless = self.generic_mapped_depth > 100
-            || self.generic_mapped_depth > 1 && self.is_canceled();
+        let is_endless =
+            self.generic_mapped_depth > 100 || self.generic_mapped_depth > 1 && self.is_canceled();
         if is_endless {
             self.reach_limit();
         }
