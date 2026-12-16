@@ -758,7 +758,8 @@ impl Pass {
         mut errors: Vec<LaterError>,
         check: Check,
     ) {
-        stable_sort_by(&mut errors, |a, b| a.file.cmp(&b.file));
+        let order = |e: &LaterError| (e.file, !e.is_public, e.job);
+        stable_sort_by(&mut errors, |a, b| order(a).cmp(&order(b)));
         for errors in errors.chunk_by(|a, b| a.file == b.file) {
             let i = errors[0].file;
             let file = self.files[i];
@@ -767,8 +768,15 @@ impl Pass {
                 all.add(error);
             }
             let own = all.count;
-            for later in errors {
-                all.add(later.error.clone());
+            for LaterError {
+                error, is_public, ..
+            } in errors
+            {
+                // The checks of two files can report one error with two texts.
+                let is_same = |own: &Diagnostic| own.code == error.code && own.loc() == error.loc();
+                if *is_public || !all.all().iter().any(is_same) {
+                    all.add(error.clone());
+                }
             }
             if all.count == own {
                 continue;

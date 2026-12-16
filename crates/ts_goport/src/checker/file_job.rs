@@ -614,7 +614,10 @@ impl Checker {
         if file == self.checking_file {
             return false;
         }
-        if let Some(mut found) = foreign.of(file)
+        if self.can_know_loop() {
+            // As for an error (`wait_to_share`).
+            self.only_for_job();
+        } else if let Some(mut found) = foreign.of(file)
             && found.nodes.insert(node)
             && found.has_ended
         {

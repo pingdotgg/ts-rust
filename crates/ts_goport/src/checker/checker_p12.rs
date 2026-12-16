@@ -616,13 +616,15 @@ impl Checker {
             non_applicable_type: TypeId::NIL,
         };
         result = self.instantiation_expression_get_instantiated_type(&mut state, expr_type);
-        result = self.finish(frame, slot, result);
         let error_type = if state.has_some_applicable_signature {
             state.non_applicable_type
         } else {
             expr_type
         };
         if error_type.is_some() {
+            // The text can ask for the type. Other threads get it with the error.
+            self.depends_on(self.now());
+            let _ = self.set(slot, result);
             let source_file = get_source_file_of_node(node);
             let loc = TextRange::new(
                 skip_trivia(&source_file_text(source_file), type_arguments.pos()),
@@ -636,7 +638,7 @@ impl Checker {
                 args![type_string],
             ));
         }
-        result
+        self.finish(frame, slot, result)
     }
 
     // PORT: Go closure `getInstantiatedSignatures` inside getInstantiationExpressionType.
