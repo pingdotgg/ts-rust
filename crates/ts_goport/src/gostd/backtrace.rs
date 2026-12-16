@@ -259,8 +259,9 @@ mod tests {
     }
 
     /// A name of the full text without its hashes: v0 crate hashes
-    /// (`std[7714dba5b6ef3665]::`, nightly builds). A legacy `::h0123...`
-    /// suffix (stable 1.95) stays: the short name is then a prefix.
+    /// (`std[7714dba5b6ef3665]::`, nightly builds; a leading zero is not
+    /// printed, so some have fewer digits). A legacy `::h0123...` suffix
+    /// (stable 1.95) stays: the short name is then a prefix.
     fn without_hashes(name: &str) -> String {
         let mut out = String::new();
         let mut rest = name;
@@ -268,7 +269,9 @@ mod tests {
             out.push_str(head);
             match tail.split_once(']') {
                 Some((hash, after))
-                    if hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_hexdigit()) =>
+                    // The lower limit keeps a slice type, as `[f64]`.
+                    if (8..=16).contains(&hash.len())
+                        && hash.bytes().all(|b| b.is_ascii_hexdigit()) =>
                 {
                     rest = after;
                 }
