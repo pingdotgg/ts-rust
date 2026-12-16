@@ -104,9 +104,9 @@ pub fn go_panic(message: String) -> ! {
 }
 
 /// `go_panic` with the arguments of `panic!`, for a Go `panic("...")` that no
-/// known program reaches. A site that a program reaches calls `go_panic`: on
-/// wasm this macro is a plain `panic!` (a trap), so that the module does not
-/// have these texts.
+/// known program reaches. A site that a program reaches calls `go_panic_fmt`:
+/// on wasm this macro is a plain `panic!` (a trap), so that the module does
+/// not have these texts.
 #[cfg(not(target_family = "wasm"))]
 #[macro_export]
 macro_rules! go_panic {
@@ -122,7 +122,8 @@ macro_rules! go_panic {
     };
 }
 
-/// The out-of-line half of `go_panic!`.
+/// `go_panic` with `format_args!`: the text is made only when the site panics,
+/// and not in the code of the caller.
 #[cold]
 #[inline(never)]
 #[track_caller]

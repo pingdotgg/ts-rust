@@ -419,7 +419,7 @@ impl ClassFieldsTransformer<'_> {
             SyntaxKind::ClassDeclaration => self.visit_class_declaration(node),
             SyntaxKind::ClassExpression => self.visit_class_expression(node),
             SyntaxKind::ClassStaticBlockDeclaration | SyntaxKind::PropertyDeclaration => {
-                crate::core::go_panic("Use `classElementVisitor` instead.".to_string())
+                crate::core::go_panic_fmt(format_args!("Use `classElementVisitor` instead."))
             }
             SyntaxKind::PropertyAssignment => self.visit_property_assignment(node),
             SyntaxKind::VariableStatement => self.visit_variable_statement(node),

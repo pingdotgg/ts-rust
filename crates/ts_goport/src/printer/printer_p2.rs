@@ -1101,7 +1101,7 @@ impl Printer {
         if node.kind() != SyntaxKind::TemplateLiteralTypeSpan {
             // The node copier can put a type in the place of a span, because
             // `IsTypeNode` is true for a span. Go stops in the cast.
-            crate::core::go_panic("Invalid node cast to TemplateLiteralTypeSpan".to_string());
+            crate::core::go_panic_fmt(format_args!("Invalid node cast to TemplateLiteralTypeSpan"));
         }
         self.emit_template_type_span(node);
     }
