@@ -1925,6 +1925,10 @@ impl Checker {
         // What a lost check finds is wrong (`note_instantiations`), and others
         // would get it.
         if self.frames.values.is_lost() || self.job.is_lost {
+            // A fact around it does not have all errors. So nobody gets it.
+            if !self.frames.values.is_idle() {
+                self.never_final();
+            }
             return;
         }
         if self.frames.values.is_idle() {

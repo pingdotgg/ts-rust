@@ -779,6 +779,7 @@ impl Checker {
         if constraint == self.no_constraint_type {
             return TypeId::NIL;
         }
+        self.ask_distributive_constraint(t);
         constraint
     }
 
