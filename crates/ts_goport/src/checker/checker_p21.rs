@@ -1193,26 +1193,28 @@ impl Checker {
                 );
             }
             bases.push(self.layout_base(instantiated_base_type));
-            call_signatures = self.inherit_signatures(
-                call_signatures,
-                instantiated_base_type,
-                SignatureKind::CALL,
-            );
-            construct_signatures = self.inherit_signatures(
-                construct_signatures,
-                instantiated_base_type,
-                SignatureKind::CONSTRUCT,
-            );
-            let inherited_index_infos = if instantiated_base_type != self.any_type {
-                self.get_index_infos_of_type(instantiated_base_type)
-            } else {
-                self.list(&[self.any_base_type_index_info])
-            };
-            let new_index_infos: SmallVec<[IndexInfoId; 4]> = inherited_index_infos
-                .into_iter()
-                .filter(|info| self.find_index_info(&index_infos, info.key_type()).is_nil())
-                .collect();
-            index_infos = self.append_to_list(index_infos, &new_index_infos);
+            // Go asks for the reduced type for each list. It is the same one.
+            let base = self.get_reduced_apparent_type(instantiated_base_type);
+            let mut inherited_index_infos = List::NIL;
+            if base.flags().intersects(TypeFlags::STRUCTURED_TYPE) {
+                self.resolve_structured_type_members(base);
+                inherited_index_infos = base.index_infos();
+                if !base.signatures().is_empty() {
+                    let (calls, constructs) = (base.call_signatures(), base.construct_signatures());
+                    call_signatures = self.inherit_signatures(call_signatures, base, calls);
+                    construct_signatures =
+                        self.inherit_signatures(construct_signatures, base, constructs);
+                }
+            } else if instantiated_base_type == self.any_type {
+                inherited_index_infos = self.list(&[self.any_base_type_index_info]);
+            }
+            if !inherited_index_infos.is_empty() {
+                let new_index_infos: SmallVec<[IndexInfoId; 4]> = inherited_index_infos
+                    .into_iter()
+                    .filter(|info| self.find_index_info(&index_infos, info.key_type()).is_nil())
+                    .collect();
+                index_infos = self.append_to_list(index_infos, &new_index_infos);
+            }
         }
         self.set_lazy_members(t, source, lazy, named_members, &bases);
         t.set_signatures(
@@ -1225,23 +1227,18 @@ impl Checker {
         self.augment_members_set(t);
     }
 
-    /// Go `core.Concatenate(list, c.getSignaturesOfType(base, kind))`. An empty
-    /// `list` gives the list of `base` itself, so that both types have one list
-    /// as in Go (`get_union_signatures` asks). A type with signatures of both
-    /// kinds makes its own list in any case.
+    /// Go `core.Concatenate(list, inherited)` for the call or the construct
+    /// signatures of `base`. An empty `list` gives the list of `base` itself, so
+    /// that both types have one list as in Go (`get_union_signatures` asks). A
+    /// type with signatures of both kinds makes its own list in any case.
     fn inherit_signatures(
-        &mut self,
+        &self,
         list: List<SignatureId>,
         base: TypeId,
-        kind: SignatureKind,
+        inherited: Span<SignatureId>,
     ) -> List<SignatureId> {
-        let inherited = self.get_signatures_of_type(base, kind);
-        if list.is_empty() && !inherited.is_empty() {
-            let base = self.get_reduced_apparent_type(base);
-            let all = base.as_structured_type().signatures();
-            if all.len() == inherited.len() {
-                return all;
-            }
+        if list.is_empty() && inherited.len() == base.signatures().len() {
+            return base.signatures();
         }
         self.append_to_list(list, &inherited)
     }
