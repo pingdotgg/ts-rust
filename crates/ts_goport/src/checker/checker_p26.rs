@@ -249,7 +249,7 @@ pub struct TupleNormalizer {
 }
 
 impl TupleNormalizer {
-    // Go: checker/checker.go:23926 TupleNormalizer.normalize
+    // Go: checker/checker.go:24297 TupleNormalizer.normalize
     pub fn normalize(
         &mut self,
         c: &mut Checker,
@@ -269,20 +269,26 @@ impl TupleNormalizer {
                         info.labeled_declaration(),
                     );
                     self.add(c, t, rest);
-                } else if t.flags().intersects(TypeFlags::INSTANTIABLE_NON_PRIMITIVE)
-                    || c.is_generic_mapped_type(t)
-                {
+                } else if c.some_contained_type(t, &mut |c, t| {
+                    t.flags().intersects(TypeFlags::INSTANTIABLE_NON_PRIMITIVE)
+                        || c.is_generic_mapped_type(t)
+                }) {
                     // Generic variadic elements stay as they are.
                     self.add(c, t, info);
                 } else if c.is_tuple_type(t) {
                     let spread_types = c.get_element_types(t);
                     if spread_types.len() + self.types.len() >= 10_000 {
-                        let message = if is_part_of_type_node(c.current_node) {
-                            diag::Type_produces_a_tuple_type_that_is_too_large_to_represent
-                        } else {
-                            diag::Expression_produces_a_tuple_type_that_is_too_large_to_represent
-                        };
-                        c.error_at_current_node(message, vec![]);
+                        // c.currentNode is nil when declaration emit resolves a type through the emit
+                        // resolver. There is no location to report against, and a diagnostic raised
+                        // during emit would never be shown on the command line or in the editor.
+                        if c.current_node.is_some() {
+                            let message = if is_part_of_type_node(c.current_node) {
+                                diag::Type_produces_a_tuple_type_that_is_too_large_to_represent
+                            } else {
+                                diag::Expression_produces_a_tuple_type_that_is_too_large_to_represent
+                            };
+                            c.error_at_current_node(message, vec![]);
+                        }
                         return false;
                     }
                     // Spread variadic elements with tuple types into the resulting tuple.
@@ -1327,7 +1333,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/checker.go:24596 evaluateEntity
+    // Go: checker/checker.go:24974 evaluateEntity
     pub fn evaluate_entity(&mut self, expr: Node, location: Node) -> EvaluatorResult {
         match expr.kind() {
             SyntaxKind::Identifier | SyntaxKind::PropertyAccessExpression => {
@@ -1431,7 +1437,7 @@ impl Checker {
                     if root_symbol.is_some() && root_symbol.flags().intersects(SymbolFlags::ENUM) {
                         let name = expr.argument_expression().text();
                         let member = root_symbol.exports().get(name);
-                        if member.is_some() {
+                        if member.is_some() && member.flags().intersects(SymbolFlags::ENUM_MEMBER) {
                             if location.is_some() {
                                 return self.evaluate_enum_member(expr, member, location);
                             }
