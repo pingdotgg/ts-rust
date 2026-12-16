@@ -1,6 +1,5 @@
 //! Port of Effect-TS/tsgo `internal/fixables/overridden_schema_constructor.go`.
 
-use crate::ast::visitor::{NodeVisitorHooks, new_node_visitor};
 use crate::effect::ls::prelude::*;
 use crate::effect::rules::overridden_schema_constructor::overridden_constructor;
 
@@ -40,8 +39,9 @@ fn remove_constructor(ctx: &mut ActionContext<'_, '_>, class: Node) {
 /// `return _this` ends the body.
 fn static_new_method(f: &NodeFactory, ctor: Node) -> Node {
     // Build a visitor that transforms super(...) calls and this keywords
-    let mut v = new_node_visitor(
-        |node: Node, v| {
+    let mut v = VisitWith {
+        factory: f,
+        visit: &|v, node| {
             // Replace super(...) expression statements with: const _this = new this(...)
             if node.kind() == SyntaxKind::ExpressionStatement {
                 let expr = node.expression();
@@ -72,12 +72,9 @@ fn static_new_method(f: &NodeFactory, ctor: Node) -> Node {
             if node.kind() == SyntaxKind::ThisKeyword {
                 return v.factory().new_identifier("_this");
             }
-            v.visit_each_child(node)
+            visit_each_child(v, node)
         },
-        Some(f),
-        NodeVisitorHooks::default(),
-        (),
-    );
+    };
 
     // Transform the constructor body
     let new_body = v.visit_node(ctor.body());

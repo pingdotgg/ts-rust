@@ -185,9 +185,9 @@ impl ts_goport::frontend::json_shape::Custom<ts_goport::frontend::json_shape::Js
 {
     const NAME: &'static str = "UnserializableResult";
     fn write(&self, _enc: &mut String) -> Result<(), ts_goport::frontend::json::JsonError> {
-        Err(ts_goport::frontend::json::JsonError {
-            message: "exceeded max depth".to_string(),
-        })
+        Err(ts_goport::frontend::json::JsonError::new(
+            "exceeded max depth",
+        ))
     }
 }
 goport_cell::shape_custom!(ts_goport::frontend::json_shape::Json, text_only UnserializableResult);

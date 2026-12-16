@@ -6,11 +6,11 @@ use crate::transformers::utilities::is_generated_identifier;
 // Go: transformers/tstransforms/typeserializer.go:11 metadataSerializer
 // PORT: Go keeps both the factory and the emit context; the factory is
 // `ec.factory()` here.
-pub(super) struct MetadataSerializer {
+pub(super) struct MetadataSerializer<'a> {
     resolver: Rc<dyn EmitResolver>,
     language_version: ScriptTarget,
     strict_null_checks: bool,
-    ec: Rc<EmitContext>,
+    ec: &'a EmitContext,
     c: MetadataSerializerContext,
 }
 
@@ -23,12 +23,12 @@ pub(super) struct MetadataSerializerContext {
 }
 
 // Go: transformers/tstransforms/typeserializer.go:26 newMetadataSerializer
-pub(super) fn new_metadata_serializer(
+pub(super) fn new_metadata_serializer<'a>(
     resolver: Rc<dyn EmitResolver>,
-    ec: Rc<EmitContext>,
+    ec: &'a EmitContext,
     language_version: ScriptTarget,
     strict_null_checks: bool,
-) -> MetadataSerializer {
+) -> MetadataSerializer<'a> {
     MetadataSerializer {
         resolver,
         language_version,
@@ -38,7 +38,7 @@ pub(super) fn new_metadata_serializer(
     }
 }
 
-impl MetadataSerializer {
+impl MetadataSerializer<'_> {
     // Go: transformers/tstransforms/typeserializer.go:30 metadataSerializer.setContext
     fn set_context(&mut self, ctx: MetadataSerializerContext) {
         self.c = ctx;
@@ -121,10 +121,11 @@ impl MetadataSerializer {
 
         if value_declaration.is_nil() {
             let f = self.f();
-            return f.new_array_literal_expression(f.new_node_list(&[]), false);
+            return f.new_array_of(&[], false);
         }
 
-        let mut expressions: Vec<Node> = Vec::new();
+        let f = self.ec.factory();
+        let mut expressions = Nodes::new();
         let parameters = get_parameters_of_decorated_declaration(value_declaration, container);
         for (i, parameter) in parameters.nodes().iter().enumerate() {
             if i == 0 && is_identifier(parameter.name()) && parameter.name().text() == "this" {
@@ -132,14 +133,14 @@ impl MetadataSerializer {
             }
             if parameter.dot_dot_dot_token().is_some() {
                 expressions.push(
+                    f,
                     self.serialize_type_node(get_rest_parameter_element_type(parameter.type_())),
                 );
             } else {
-                expressions.push(self.serialize_type_of_node(parameter, container));
+                expressions.push(f, self.serialize_type_of_node(parameter, container));
             }
         }
-        let f = self.f();
-        f.new_array_literal_expression(f.new_node_list(&expressions), false)
+        f.new_array_of(&expressions, false)
     }
 
     // Go: transformers/tstransforms/typeserializer.go:151 metadataSerializer.serializeReturnTypeOfNode
