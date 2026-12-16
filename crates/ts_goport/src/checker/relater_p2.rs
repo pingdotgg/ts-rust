@@ -568,7 +568,8 @@ impl Checker {
                         .contains(CheckFlags::NON_UNIFORM_AND_LITERAL)
                     {
                         let frame = self.begin();
-                        self.show_part(slot, known);
+                        self.set_unfinished_cycle(slot, known);
+                        self.open_part();
                         let prop_type = self.get_type_of_symbol(prop);
                         if !self.is_generic_type(prop_type) {
                             known |= CheckFlags::IS_DISCRIMINANT;

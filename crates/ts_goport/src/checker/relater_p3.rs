@@ -292,7 +292,8 @@ impl Checker {
             let frame = self.begin_fact(slot);
             if self.infers_type_predicate(sig) {
                 // avoid infinite loop
-                self.show_record(slot, self.no_type_predicate, sig.bits());
+                self.set_unfinished_cycle(slot, self.no_type_predicate);
+                self.open_record(sig.bits());
                 resolved = self.get_type_predicate_from_body(sig.declaration());
                 if resolved.is_nil() {
                     resolved = self.no_type_predicate;
@@ -474,10 +475,18 @@ impl Checker {
         TypePredicateId::new(&self.heap, kind, parameter_index, parameter_name, t)
     }
 
+    /// `asker` is the function whose return expressions ask for the return type
+    /// of their context. This can be the signature of the function itself, when
+    /// a call around it infers its type arguments from it. Then the evaluation
+    /// is the one of `asker`, for each checker.
     // Go: checker/relater.go:2146 isResolvingReturnTypeOfSignature
-    pub fn is_resolving_return_type_of_signature(&mut self, signature: SignatureId) -> bool {
+    pub fn is_resolving_return_type_of_signature(
+        &mut self,
+        signature: SignatureId,
+        asker: Node,
+    ) -> bool {
         for s in signature.composite().signatures() {
-            if self.is_resolving_return_type_of_signature(s) {
+            if self.is_resolving_return_type_of_signature(s, asker) {
                 return true;
             }
         }
@@ -486,6 +495,10 @@ impl Checker {
                 TypeSystemEntity::Signature(signature),
                 TypeSystemPropertyName::RESOLVED_RETURN_TYPE,
             ) >= 0;
+        if resolving && (asker.is_nil() || signature.declaration() != asker) {
+            // Who asks after the evaluation gets the type.
+            self.never_final();
+        }
         resolving
     }
 
