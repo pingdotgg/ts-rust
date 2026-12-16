@@ -51,8 +51,10 @@ def main():
 
     runs = []
     for f in pick(sorted(pathlib.Path(raw).iterdir())):
-        count = re.search(r"^Total count: (\d+)$", llvm("show", "--detailed-summary", f), re.MULTILINE)
-        runs.append(f"--weighted-input={COUNTS // int(count[1])},{f}")
+        # The counts of the second training (after the inliner) are only in the text of --showcs.
+        shown = llvm("show", "--detailed-summary", f) + llvm("show", "--detailed-summary", "--showcs", f)
+        count = sum(map(int, re.findall(r"^Total count: (\d+)$", shown, re.MULTILINE)))
+        runs.append(f"--weighted-input={COUNTS // count},{f}")
     lines = llvm("merge", "--num-threads=1", "--text", "-o", "-", *runs).split("\n")
     total = collections.Counter()
     for i, line in enumerate(lines):
