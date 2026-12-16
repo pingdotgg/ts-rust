@@ -1360,7 +1360,8 @@ impl Checker {
         // In a store another thread can have made it known.
         let is_checked = declaration.pos() < self.current_node.pos();
         if !is_checked {
-            self.reach_limit();
+            // Only this file asks here, so it is enough to check it alone.
+            self.first_decides();
         }
         is_checked
     }
