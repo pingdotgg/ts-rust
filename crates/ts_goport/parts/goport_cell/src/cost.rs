@@ -26,6 +26,9 @@ pub(crate) const FIRST: u32 = if HAS_STORE {
     BUSY
 };
 
+/// The largest number that is a value and no cost.
+pub const MAX_VALUE: u32 = FIRST - 1;
+
 /// See the head of this file.
 #[derive(Debug)]
 pub struct Cost {
