@@ -34,8 +34,8 @@ use TypeKind as K;
 use goport_cell::fact::{Fact, Write};
 use goport_cell::heap::{Bump, raw};
 use goport_cell::list::{List, Scalar, Span, Str};
+use goport_cell::small::{SmallVec, smallvec};
 use goport_cell::{heap_bits, heap_struct, scalar_enum};
-use smallvec::SmallVec;
 
 /// Scratch list for the type set of a union or intersection under
 /// construction. Most sets have at most 16 members, so they stay on the
@@ -51,7 +51,7 @@ heap_struct! {
     pub struct TypeId: (24) {
         // Go: checker/types.go:786 Type
         flags, set_flags: TypeFlags = 0;
-        object_flags, set_object_flags: ObjectFlags = OBJECT_FLAGS;
+        object_flags, set_object_flags: ObjectFlags = OBJECT_FLAGS, bits;
         /// The number of this type in its checker, from 1 in creation order.
         /// In a store the numbers of all checkers are different, and those of
         /// one checker still grow (`ObjectIds`).
@@ -88,7 +88,7 @@ heap_struct! {
 /// separate from `heap_struct!` above because the size of the object depends
 /// on the kind.
 macro_rules! kind_fields {
-    ($($(#[$meta:meta])* $get:ident, $set:ident: $ty:ty = $offset:expr, $has:expr $(, $lazy:ident)?;)*) => {
+    ($($(#[$meta:meta])* $get:ident, $set:ident: $ty:ty = $offset:expr, $has:expr $(, $word:ident)?;)*) => {
         impl TypeId {
             $(
                 $(#[$meta])*
@@ -97,13 +97,13 @@ macro_rules! kind_fields {
                 pub fn $get(self) -> $ty {
                     const { goport_cell::list::check_field::<$ty>($offset, MAX_TYPE_BYTES) };
                     debug_assert!(self.is_nil() || $has(self.kind()), "{:?} has no {}", self.kind(), stringify!($get));
-                    goport_cell::load_field!($ty, self.bits(), $offset $(, $lazy)?)
+                    goport_cell::load_field!($ty, self.bits(), $offset $(, $word)?)
                 }
                 #[inline(always)]
                 #[track_caller]
                 pub fn $set(self, value: $ty) {
                     debug_assert!($has(self.kind()), "{:?} has no {}", self.kind(), stringify!($get));
-                    goport_cell::store_field!($ty, self.bits(), $offset, value $(, $lazy)?);
+                    goport_cell::store_field!($ty, self.bits(), $offset, value $(, $word)?);
                 }
             )*
         }
@@ -122,7 +122,7 @@ kind_fields! {
     /// Not in Go. Shared rule `depth`: how many levels of constraints are
     /// below this type (`base_constraint_in_chain`). The offset of
     /// `literal_kind`.
-    base_constraint_depth, set_base_constraint_depth: u8 = 21, K::is_constrained;
+    base_constraint_depth, set_base_constraint_depth: u8 = 21, K::is_constrained, shared;
 
     // Go: checker/types.go:1074 LiteralType
     /// Regular version of type.
@@ -196,7 +196,7 @@ kind_fields! {
     /// PERF: no Go field. What the members add to `includes` in Go
     /// `addTypesToUnion` (`includes_of_union_members`), or none before it is
     /// known.
-    member_includes, set_member_includes: TypeFlags = 84, |k| k == K::Union;
+    member_includes, set_member_includes: TypeFlags = 84, |k| k == K::Union, shared;
 
     // Go: checker/types.go:1389 IntersectionType
 
@@ -884,7 +884,7 @@ impl TypeId {
         if flags.intersects(TypeFlags::NEVER) {
             return TypeSet::new();
         }
-        smallvec::smallvec![self]
+        smallvec![self]
     }
 
     // Go: checker/types.go:1301 TupleType.IsReadonly

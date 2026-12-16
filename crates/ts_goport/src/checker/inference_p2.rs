@@ -2,7 +2,7 @@
 
 use super::mapper::init_inference_type_mapper;
 use crate::prelude::*;
-use smallvec::SmallVec;
+use goport_cell::small::SmallVec;
 
 /// PERF (identmatch1, not in Go): the slot of one member in
 /// `infer_from_identical_types` (`normalize_for_matching`). `normalized` is

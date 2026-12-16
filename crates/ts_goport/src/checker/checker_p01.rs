@@ -898,7 +898,7 @@ pub struct Checker {
     pub in_check_identifier: Vec<(Node, Time)>,
     // ts#64469, Go N' checker.go:701. Go nil is `None`.
     pub external_module_containers:
-        Option<Box<crate::checker::symbol_accessibility::ExternalModuleContainerIndex>>,
+        Option<Frees<Box<crate::checker::symbol_accessibility::ExternalModuleContainerIndex>>>,
     pub reliability_flags: RelationComparisonResult,
     pub cached_arguments_referenced: FxHashMap<Node, bool>,
     /// PERF: `get_property_of_type_ex`'s filters of the member
@@ -1066,6 +1066,22 @@ pub struct Checker {
 // PORT: Go `make(map...)` initializations are the `Default` values in the
 // struct literal; Go nil fields not set here keep their nil value.
 impl Checker {
+    /// Frees the large tables that a drop of the checker leaves in the wasm
+    /// module: those in an `Rc`, whose drop does nothing there
+    /// (scripts/wasm/std.patch).
+    #[cfg(target_family = "wasm")]
+    pub(crate) fn free_shared_tables(&mut self) {
+        for relation in [
+            &self.subtype_relation,
+            &self.strict_subtype_relation,
+            &self.assignable_relation,
+            &self.comparable_relation,
+            &self.identity_relation,
+        ] {
+            relation.take();
+        }
+    }
+
     /// A checker that goes on after `start`. All that is not in it is empty.
     pub(crate) fn with_start(checker_index: usize, start: Start) -> Checker {
         let Start {

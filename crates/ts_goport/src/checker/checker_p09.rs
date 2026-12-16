@@ -3,7 +3,7 @@
 
 use super::checker_p32::as_strs;
 use crate::prelude::*;
-use smallvec::SmallVec;
+use goport_cell::small::SmallVec;
 
 /// What `enter_check_expression` saved for `exit_check_expression`: the
 /// trace event (it ends when this drops) and Go `saveCurrentNode`.

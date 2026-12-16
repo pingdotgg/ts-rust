@@ -38,6 +38,7 @@ use crate::prelude::*;
 use goport_cell::index_map::Entry;
 use goport_cell::list::Word;
 use goport_cell::store_only::StoreOnly;
+use std::cell::Cell;
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// What the check of a file makes, and what it has checked.
@@ -55,6 +56,9 @@ pub struct FileJob {
     reported: Vec<usize>,
     /// The number of `Report`s.
     reports: u32,
+    /// The public errors that a lost computation has left (`undo`), and that
+    /// were not found again.
+    kept: Vec<usize>,
     /// Who needs the errors of the code that runs, when their file does not
     /// find each of them (`Checker::report_to_reader`, `report_first`).
     special: Option<Reach>,
@@ -75,6 +79,8 @@ pub struct FileJob {
     /// How often the job has found an error or added a callback, also one that
     /// it had before. It only grows.
     pub(super) finds: u32,
+    /// How often `only_for_job` was called.
+    only_for_job: Cell<u32>,
     files: FileLinks,
     /// Effect-TS/tsgo patches 002 and 004 `SourceFileLinks.relationErrors`:
     /// the relation errors of each source file, for Effect rules. Kept only
@@ -96,7 +102,7 @@ pub struct FileJob {
     met_loops: FxIndexSet<FlowLoopKey>,
     /// The check of the file must begin again (`Ended::AllLost`).
     pub(super) is_lost: bool,
-    /// In Go this job can lose an error that another job finds: in a print
+    /// The check of the file can lose an error that others find: in a print
     /// inside of a print, or of a callback that a callback has added.
     pub hides_errors: bool,
     /// `Checker::report_first` has reported an error.
@@ -193,6 +199,8 @@ enum Undo {
     /// The error at this place in the list has more related information. It
     /// had this many before.
     MoreText(usize, usize),
+    /// The error at this place was found again (`FileJob::has_kept`).
+    Kept(usize),
     Callback,
     UnreachableNode,
     Check,
@@ -388,6 +396,11 @@ impl FileJob {
         }
     }
 
+    /// Moves when the running computation finds something for the list of a file.
+    pub(super) fn found(&self) -> (u32, u32) {
+        (self.finds, self.only_for_job.get())
+    }
+
     /// The number of changes that `undo` can take back. Each computation keeps
     /// the one of its start. A memo that `undo` does not know keeps nothing of
     /// a call that has moved it.
@@ -427,6 +440,7 @@ impl FileJob {
                     let nodes = &mut self.reported_unreachable_nodes;
                     nodes.truncate(nodes.len() - 1);
                 }
+                Undo::Kept(at) => self.kept.push(at),
                 Undo::Check => self.checked.truncate(self.checked.len() - 1),
                 Undo::MetLoop => self.met_loops.truncate(self.met_loops.len() - 1),
                 Undo::Helpers(file, requested, missing) => {
@@ -445,7 +459,9 @@ impl FileJob {
             .collect();
         self.diagnostics.truncate(kept);
         self.reach.truncate(kept);
+        self.kept.retain(|&at| at < kept);
         self.add_public_errors(public);
+        self.kept.extend(kept..self.diagnostics.all().len());
         for callback in self.deferred_diagnostic_callbacks.split_off(callbacks) {
             if callback.reach == Reach::All {
                 self.deferred_diagnostic_callbacks.push(callback);
@@ -454,6 +470,21 @@ impl FileJob {
         }
         self.suggestion_diagnostics.truncate(suggestions);
         errors - self.diagnostics.all().len()
+    }
+}
+
+impl FileJob {
+    /// True when a lost computation has found this error and left it here. So
+    /// it is not a second one, as when Go finds it twice.
+    pub(super) fn has_kept(&mut self, error: &Diagnostic) -> bool {
+        let errors = self.diagnostics.all();
+        let is_same = |&at: &usize| equal_diagnostics(&errors[at], error);
+        let Some(found) = self.kept.iter().position(is_same) else {
+            return false;
+        };
+        let at = self.kept.swap_remove(found);
+        self.log.push(Undo::Kept(at));
+        true
     }
 }
 
@@ -584,6 +615,8 @@ impl Checker {
     // `end_file`. There each such value would stay private until the end.
     pub(crate) fn only_for_job(&self) {
         if self.foreign_nodes.is_some() {
+            let calls = &self.job.only_for_job;
+            calls.set(calls.get() + 1);
             self.never_final();
         }
     }
@@ -853,7 +886,6 @@ impl Checker {
         self.job.callback = None;
         // The errors that these callbacks added are lost, as in Go.
         if !self.job.deferred_diagnostic_callbacks.is_empty() {
-            self.cycle_decides();
             self.job.hides_errors = true;
             self.job.deferred_diagnostic_callbacks = Vec::new();
         }
@@ -929,7 +961,7 @@ impl Checker {
         // The job checks each type node where it is. Others leave the ones of
         // another file to its job (`check_source_element`).
         if !is_type_node(node) {
-            self.never_final();
+            self.only_for_job();
         }
     }
 

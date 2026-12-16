@@ -424,6 +424,7 @@ impl Checker {
         self.first_file_decides.set(false);
         self.has_open_order.set(false);
         self.cycle_decides = false;
+        self.job.hides_errors = false;
         self.unsettled = None;
     }
 

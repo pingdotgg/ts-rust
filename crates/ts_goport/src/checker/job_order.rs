@@ -23,7 +23,7 @@
 //! An answer that needed the order of this job is never final
 //! (`Checker::never_final`): the next file has another order.
 
-use smallvec::SmallVec;
+use goport_cell::small::SmallVec;
 
 use crate::prelude::*;
 use crate::program::goes_before;
@@ -146,6 +146,18 @@ const MORE_LEVELS_OF_INFERENCE: usize = 40;
 
 /// How many types a walk through the parts of a type looks at.
 const BUDGET: u32 = 200;
+
+/// Which orders of two types `Checker::is_newer` knows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Order {
+    /// What is the same in each order of the files.
+    Any,
+    /// Also that of the types that this job has made.
+    OfJob,
+    /// Other jobs were before this one, and the numbers tell the rest
+    /// (`JobOrder::in_other_order`).
+    OthersFirst,
+}
 
 /// Is `t` the type of a conditional type node? Its instantiations are made
 /// from it, so it is older than all of them.
@@ -291,9 +303,8 @@ impl Checker {
     // ── The order of two types ────────────────────────────────────────
 
     /// Is `t` newer than `last` or the same (relater.go:783)? `None` when that
-    /// depends on the files that were checked before. `own`: what this job has
-    /// made has its order.
-    fn is_newer(&self, t: TypeId, last: TypeId, own: bool) -> Option<bool> {
+    /// depends on the files that were checked before.
+    fn is_newer(&self, t: TypeId, last: TypeId, order: Order) -> Option<bool> {
         if t == last {
             return Some(true);
         }
@@ -305,7 +316,7 @@ impl Checker {
             (is_start, _) => return Some(!is_start),
         }
         // An import that made the older one first does not change the order.
-        if own
+        if order != Order::Any
             && self.is_of_this_job(t)
             && self.is_of_this_job(last)
             && self.import_with(if is_later { t } else { last }).is_nil()
@@ -315,14 +326,18 @@ impl Checker {
             Some(true)
         } else if self.contains_part(last, t) {
             Some(false)
-        } else {
+        } else if order != Order::OthersFirst {
             None
+        } else if self.is_of_this_job(t) == self.is_of_this_job(last) {
+            Some(is_later)
+        } else {
+            Some(self.is_of_this_job(t))
         }
     }
 
     /// False when `t` is older than `last` in each order.
     pub fn can_be_newer(&self, t: TypeId, last: TypeId) -> bool {
-        self.is_newer(t, last, false) != Some(false)
+        self.is_newer(t, last, Order::Any) != Some(false)
     }
 
     /// `is_made_from` for a pair of types on a stack.
@@ -517,45 +532,49 @@ impl Checker {
         if same.len() < max_depth {
             return Nesting::No;
         }
-        let mut nesting = self.count_levels(&same, max_depth, false);
+        let mut nesting = self.count_levels(&same, max_depth, Order::Any);
         if !nesting.is_open() {
             return nesting;
         }
         let own_counts = !self.shared_rules.values || self.import_in_evaluation().is_nil();
-        if own_counts {
-            nesting = match self.count_levels(&same, max_depth, true) {
-                Nesting::No => return Nesting::NoHere,
-                Nesting::Yes => return Nesting::YesHere,
-                nesting => nesting,
-            };
+        for (order, is_known) in [
+            (Order::OfJob, own_counts),
+            (Order::OthersFirst, self.job_order.in_other_order),
+        ] {
+            if is_known && nesting.is_open() {
+                nesting = match self.count_levels(&same, max_depth, order) {
+                    Nesting::No => return Nesting::NoHere,
+                    Nesting::Yes => return Nesting::YesHere,
+                    nesting => nesting,
+                };
+            }
         }
-        if self.shared_rules.alone || self.job_order.in_other_order {
+        if self.shared_rules.alone {
+            // All types are of this checker.
+            self.note_imports_of(&same);
             let newer = same.windows(2).filter(|t| t[1].number() >= t[0].number());
-            let is_nested = 1 + newer.count() >= max_depth;
-            nesting = if self.shared_rules.alone {
-                // All types are of this checker.
-                self.note_imports_of(&same);
-                [Nesting::No, Nesting::Yes][usize::from(is_nested)]
+            nesting = if 1 + newer.count() >= max_depth {
+                Nesting::Yes
             } else {
-                [Nesting::NoHere, Nesting::YesHere][usize::from(is_nested)]
+                Nesting::No
             };
         }
         nesting
     }
 
     /// `nesting` for all orders of the types in `same` that other files can
-    /// have made first. `own`: as in `is_newer`.
+    /// have made first.
     ///
     /// `lowest` is Go's count in the order with the fewest, `highest` in the
     /// order with the most.
-    fn count_levels(&self, same: &[TypeId], max_depth: usize, own: bool) -> Nesting {
+    fn count_levels(&self, same: &[TypeId], max_depth: usize, order: Order) -> Nesting {
         let (mut lowest, mut highest) = (1, 1);
         // A type that is newer than one some steps before it: one of the steps
         // between them goes up.
         let mut counted = 0;
         for i in 1..same.len() {
-            highest += usize::from(self.is_newer(same[i], same[i - 1], own) != Some(false));
-            if (counted..i).any(|j| self.is_newer(same[i], same[j], own) == Some(true)) {
+            highest += usize::from(self.is_newer(same[i], same[i - 1], order) != Some(false));
+            if (counted..i).any(|j| self.is_newer(same[i], same[j], order) == Some(true)) {
                 lowest += 1;
                 counted = i;
             }
