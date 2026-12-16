@@ -12,8 +12,9 @@ not free its memory, and it does not drop what it holds. For the code of the com
 One loop fills a list from an iterator. std has a copy of a faster loop for each iterator that
 knows its length.
 
-Smaller changes: `Vec::new` is a call, a plain search for a text in a text, no texts for the errors
-of the system, and thread locals without a destructor.
+Smaller changes: `Vec::new` and the end of a `Ref` are calls, the end of a `RefMut` is one store (so
+there is no `RefMut::map_split`), a plain search for a text in a text, no texts for the errors of
+the system, and thread locals without a destructor.
 
 --- a/alloc/src/boxed.rs
 +++ b/alloc/src/boxed.rs
@@ -204,6 +205,32 @@ of the system, and thread locals without a destructor.
 +        let mut vec = Vec::new();
 +        vec.spec_extend(iterator);
 +        vec
+     }
+ }
+--- a/core/src/cell.rs
++++ b/core/src/cell.rs
+@@ -1584,5 +1584,6 @@
+ #[rustc_const_unstable(feature = "const_ref_cell", issue = "137844")]
+ const impl Drop for BorrowRef<'_> {
+-    #[inline]
++    // ts-rust: a call is smaller than a load, a subtraction and a store.
++    #[inline(never)]
+     fn drop(&mut self) {
+         let borrow = self.borrow.get();
+@@ -2002,4 +2003,5 @@
+         F: FnOnce(&mut T) -> (&mut U, &mut V),
+     {
++        const { panic!("ts-rust: the end of one half would end the borrow of the other half") }
+         let borrow = orig.borrow.clone();
+         let (a, b) = f(&mut *orig);
+@@ -2054,7 +2056,6 @@
+     #[inline]
+     fn drop(&mut self) {
+-        let borrow = self.borrow.get();
+-        debug_assert!(is_writing(borrow));
+-        self.borrow.replace(borrow + 1);
++        // ts-rust: a `RefMut` is the only one (`map_split`), so its end needs no count.
++        self.borrow.replace(UNUSED);
      }
  }
 --- a/core/src/str/pattern.rs
