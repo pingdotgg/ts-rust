@@ -330,10 +330,14 @@ impl Run {
     }
 }
 
-/// A run of a comparison with other answers takes at most so many times the
-/// work of the first one, or `LEAST_WORK`.
+/// The most work of a run with other answers (`Checker::guess`): so many times
+/// the work of the first run, or so much. All files need the variances of an
+/// alias, so they are worth more.
 const MOST_TIMES: u32 = 4;
-const LEAST_WORK: u32 = 500;
+const WORK_OF_ONE: u32 = 2_000;
+const WORK_OF_VARIANCE: u32 = 20_000;
+/// The same for an inference.
+pub const WORK_OF_INFERENCE: u32 = 500;
 
 /// In `Fixed::doubts`: a guess had no answer.
 const IN_VAIN: u32 = 1;
@@ -649,7 +653,7 @@ impl Checker {
     /// looks at what it finds from now on.
     #[inline]
     pub fn count_work(&mut self, work: u32) -> bool {
-        self.job_order.work += work;
+        self.job_order.work = self.job_order.work.saturating_add(work);
         match self.job_order.guess.get() {
             None => false,
             Some(most) if self.job_order.work <= most => false,
@@ -663,9 +667,9 @@ impl Checker {
     }
 
     /// Runs `run` as a check with another order of types would. That is only a
-    /// guess, so it leaves nothing. `work` is what `run` took with the answers
-    /// of this job. None when it takes much more, or would leave a sign.
-    pub fn guess<T>(&mut self, work: u32, run: impl FnOnce(&mut Self) -> T) -> Option<T> {
+    /// guess, so it leaves nothing. None when it takes more than `most` units of
+    /// work, or would leave a sign.
+    pub fn guess<T>(&mut self, most: u32, run: impl FnOnce(&mut Self) -> T) -> Option<T> {
         if !self.has_frames() {
             return Some(run(self));
         }
@@ -673,7 +677,7 @@ impl Checker {
             // PERF: the file is checked again in any case.
             return None;
         }
-        let most = self.job_order.work + (work * MOST_TIMES).max(LEAST_WORK);
+        let most = self.job_order.work.saturating_add(most);
         let outer = self.job_order.guess.get();
         let most = outer.map_or(most, |outer| most.min(outer));
         self.job_order.guess.set(Some(most));
@@ -759,11 +763,16 @@ impl Checker {
         let shows = r.borrow().error_node.is_some() || !self.variance_stack.is_empty();
         let fails = answer == Ternary::FALSE;
         let is_useful = self.is_guess_useful(source, target, is_own);
+        let least = match self.variance_stack.is_empty() {
+            true => WORK_OF_ONE,
+            false => WORK_OF_VARIANCE,
+        };
+        let most = work.saturating_mul(MOST_TIMES).max(least);
         let mut run = |relates_more| {
             if !is_useful {
                 return None;
             }
-            let run = self.guess(work, |c| {
+            let run = self.guess(most, |c| {
                 let reports = {
                     let rb = &mut *r.borrow_mut();
                     c.reliability_flags = rb.flags_before;

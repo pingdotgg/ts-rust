@@ -1051,7 +1051,7 @@ impl Checker {
         };
         let before = read(n);
         n.guessed = Some(Vec::new());
-        let after = self.guess(0, |c| {
+        let after = self.guess(shared_rules::WORK_OF_INFERENCE, |c| {
             c.infer_action(n, call);
             read(n)
         });
