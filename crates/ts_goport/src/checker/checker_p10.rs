@@ -846,6 +846,7 @@ impl Checker {
             }
             self.report_call_resolution_errors(node, &mut s, signatures, head_message);
         }
+        self.keep_early_assertions(node);
         result
     }
 

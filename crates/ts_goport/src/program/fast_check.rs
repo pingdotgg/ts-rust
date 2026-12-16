@@ -765,7 +765,7 @@ impl Pass {
         }
         if let Some(panic) = state.panic.take() {
             drop(state);
-            std::panic::resume_unwind(panic);
+            super::resume_work_group_panic(panic);
         }
         if self.workers && self.works_after_check() && !self.is_stopped() {
             // The last files can still find errors for others, and a limit can

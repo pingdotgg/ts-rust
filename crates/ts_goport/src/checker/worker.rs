@@ -91,6 +91,8 @@ tables! {
     /// type. Only the node builder fills it.
     object_type_without_abstract_construct_signatures: FxHashMap<TypeId, TypeId>,
     string_literal_types: FlatMap<Name, TypeId>,
+    /// The types of long texts (`get_type_of_literal_text`), by `text_key`.
+    long_string_literal_types: CacheKeyMap<TypeId>,
     number_literal_types: FxHashMap<NumberKey, TypeId>,
     bigint_literal_types: FxHashMap<PseudoBigIntKey, TypeId>,
     enum_literal_types: FxHashMap<EnumLiteralKey, TypeId>,

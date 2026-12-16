@@ -663,6 +663,10 @@ fn alias_marking_target(node: Node) -> Option<Node> {
 // The emit resolver and node_copy.rs (Go nodecopy.go) both call it.
 pub(super) fn get_meaning_of_entity_name_reference(entity_name: Node) -> SymbolFlags {
     let parent = entity_name.parent();
+    if parent.is_nil() {
+        // Go stops: the copy of a node has no parent.
+        crate::core::go_nil_dereference_at(0x0);
+    }
     // get symbol of the first identifier of the entityName
     if parent.kind() == SyntaxKind::TypeQuery
         || parent.kind() == SyntaxKind::ExpressionWithTypeArguments && !is_part_of_type_node(parent)

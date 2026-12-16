@@ -1580,8 +1580,14 @@ impl Checker {
         Stats::add_lost(place.kind_name());
         let changes_stay = self.frames.values.has_changed_older(start);
         Stats::add(|stats| &stats.older_changes, usize::from(changes_stay));
-        Stats::add(|stats| &stats.undone_errors, self.job.undo(mark));
+        self.undo_job(mark);
         self.lose_memos(start);
+    }
+
+    /// Takes back what a lost computation has changed in the job.
+    fn undo_job(&mut self, mark: u32) {
+        Stats::add(|stats| &stats.undone_errors, self.job.undo(mark));
+        self.forget_printed_types();
     }
 
     /// The values go to their slots in one step, or none of them does because
@@ -1765,7 +1771,7 @@ impl Checker {
                 Stats::add_rounds(round);
                 return;
             }
-            Stats::add(|stats| &stats.undone_errors, self.job.undo(mark));
+            self.undo_job(mark);
             self.forget_specifiers(lookups);
             // The statement counts from 0 again, also what it has paid.
             self.frames.costs.get_mut().forget();
