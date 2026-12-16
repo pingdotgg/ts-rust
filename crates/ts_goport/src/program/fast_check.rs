@@ -615,7 +615,9 @@ impl Pass {
         // without the cycle.
         let is_silent = has_cycle && cycle_errors.is_empty();
         let order_shows = is_silent
-            || has_cycle && !is_equal(&check_backwards(checker, file, check), &checked.diagnostics);
+            || has_cycle
+                && (checker.job.has_late_nodes
+                    || !is_equal(&check_backwards(checker, file, check), &checked.diagnostics));
         if has_doubt {
             // The outputs are of the types of one order.
             has_doubt = self.emit.is_some()
