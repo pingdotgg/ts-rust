@@ -18,8 +18,10 @@ pub(crate) struct OpenVariances {
     /// The places in the variance stack of the types whose known variances
     /// are computed again (`Checker::marker_matters`).
     again: Vec<usize>,
-    /// For whose variances this job has made marker types, and when.
-    asked: FxHashMap<SymbolId, Time>,
+    /// For whose variances this job has asked, and when: the first time for
+    /// each computation of variances that ran (`Checker::note_ask`). Go makes the
+    /// marker types then. Here another job can have made them.
+    asked: FxHashMap<SymbolId, Vec<Time>>,
     test: VarianceTest,
     /// A computation of variances has asked if a type is a marker, and the
     /// answer depends on what the checker did before.
@@ -86,7 +88,10 @@ impl OpenVariances {
     #[inline]
     pub(super) fn lose(&mut self, start: Time) {
         self.markers.retain(|it| it.time < start);
-        self.asked.retain(|_, time| *time < start);
+        self.asked.retain(|_, times| {
+            times.retain(|&time| time < start);
+            !times.is_empty()
+        });
         self.questions.retain(|it| it.time < start);
     }
 }
@@ -1175,6 +1180,7 @@ impl Checker {
                 self.sees_open_variances(symbol);
             }
         } else if self.has_frames() {
+            self.note_ask(symbol, self.now());
             let first = self.find_variance_links(symbol).first();
             // The note of a group that is not final yet is in this thread. The
             // variances can be public some time before their note: this waits
@@ -1344,22 +1350,20 @@ impl Checker {
         let same_as_first = self.find_variance_links(symbol).same_as_first();
         let is_right = first == symbol || self.get(same_as_first) != 0;
         // In Go the first file of a checker that asks decides. So each file has to
-        // ask itself, and the pass compares the lines of Go
-        // (`fast_check::Pass::files_with_circles`). A library type has too many
-        // users for that: there each file has the variances of its own order.
-        let is_for_pass = Self::is_of_checked_file(first);
-        if !is_right || is_for_pass {
+        // ask itself. A library type has too many users for that: there each file
+        // has the variances of its own order.
+        let asks_itself = Self::is_of_checked_file(first);
+        if !is_right || asks_itself {
             self.never_final();
         }
         // The first type of the group that this file asks for decides.
         if self.has_checked(Once::Variances, first) {
             return;
         }
-        if is_for_pass {
-            let asked = if is_right { first } else { symbol };
-            self.job_order.circles.push((first, asked));
+        if asks_itself {
+            self.note_first(first, if is_right { first } else { symbol });
         }
-        if is_right || is_for_pass {
+        if is_right || asks_itself {
             let _ = self.first_check(Once::Variances, first);
         }
         if !is_right {
@@ -1595,9 +1599,44 @@ impl Checker {
                 time,
             };
             self.open_variances.markers.push(marker);
-            self.open_variances.asked.entry(symbol).or_insert(time);
+            self.note_ask(symbol, time);
         }
         result
+    }
+
+    /// This job asks for the variances of `symbol` (`is_marker_in_store`).
+    fn note_ask(&mut self, symbol: SymbolId, now: Time) {
+        // PERF: only a computation of variances compares marker types.
+        let Some(open) = self.variance_stack.last() else {
+            return;
+        };
+        let times = self.open_variances.asked.entry(symbol).or_default();
+        if times.last().is_none_or(|&last| last < open.time) {
+            times.push(now);
+        }
+    }
+
+    /// This job reads the result for two types, which another job can have made.
+    /// Go compares them itself, and asks for the variances when they are of one
+    /// generic type.
+    #[inline]
+    pub(super) fn note_ask_of_known(&mut self, source: TypeId, target: TypeId) {
+        if self.variance_stack.is_empty() {
+            return;
+        }
+        let (alias, other) = (source.alias(), target.alias());
+        let is_reference = |t: TypeId| t.object_flags().intersects(ObjectFlags::REFERENCE);
+        let symbol = if alias.is_some() && other.is_some() && alias.symbol() == other.symbol() {
+            alias.symbol()
+        } else if is_reference(source) && is_reference(target) && source.target() == target.target()
+        {
+            source.target().symbol()
+        } else {
+            return;
+        };
+        if symbol.is_some() {
+            self.note_ask(symbol, self.now());
+        }
     }
 
     // Go: checker/relater.go:1462 isMarkerType
@@ -1625,15 +1664,18 @@ impl Checker {
         } else {
             t.target().symbol()
         };
+        let asked = self.open_variances.asked.get(&symbol);
+        let last = asked.and_then(|times| times.last().copied());
+        if let (Some(last), Some(open)) = (last, self.variance_stack.last())
+            && open.time <= last
+        {
+            // The computation that runs now has asked. Each job does it there.
+            self.depends_on(last);
+            return true;
+        }
         if self.marker_matters(symbol) {
-            if let Some(&time) = self.open_variances.asked.get(&symbol) {
-                // This job has asked. When the running computation has, each
-                // job does it there.
-                if (self.variance_stack.last()).is_some_and(|open| open.time < time) {
-                    self.depends_on(time);
-                } else {
-                    self.never_final();
-                }
+            if last.is_some() {
+                self.never_final();
                 return true;
             }
             // Each answer can be right for Go. Say that nobody has asked.

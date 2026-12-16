@@ -1411,7 +1411,8 @@ impl Checker {
                 // The value needs itself, and a call hides that from the
                 // resolution stack. Go gives `t` to who asks first, and the
                 // value of the computation inside of this one to all others.
-                self.reach_limit();
+                // Both are private, so each file that asks comes here.
+                self.first_decides();
             }
         }
         t

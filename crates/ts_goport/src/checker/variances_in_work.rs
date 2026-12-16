@@ -132,6 +132,8 @@ struct Signs {
     hides_errors: bool,
     unsettled: Option<Box<super::shared_rules::Unsettled>>,
     open_imports: FxHashSet<Node>,
+    own_order_decides: bool,
+    firsts: super::job_order::Firsts,
 }
 
 impl Checker {
@@ -291,6 +293,8 @@ impl Checker {
             hides_errors: self.job.hides_errors,
             unsettled: self.unsettled.take(),
             open_imports: self.job_order.open_imports.take(),
+            own_order_decides: self.job_order.own_order_decides.take(),
+            firsts: self.job_order.firsts.take(),
         };
         self.forget_signs();
         signs
@@ -304,5 +308,7 @@ impl Checker {
         self.job.hides_errors = signs.hides_errors;
         self.unsettled = signs.unsettled;
         self.job_order.open_imports.replace(signs.open_imports);
+        (self.job_order.own_order_decides).set(signs.own_order_decides);
+        self.job_order.firsts.replace(signs.firsts);
     }
 }

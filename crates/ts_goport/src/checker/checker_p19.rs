@@ -923,7 +923,7 @@ impl Checker {
                         if self.has_frames() && self.low() == 0 {
                             // A circle of imports: who asks first decides
                             // which names are found, and finds its errors.
-                            self.reach_limit();
+                            self.first_decides();
                         }
                         if base_symbol.is_nil()
                             || !base_symbol.flags().intersects(SymbolFlags::INTERFACE)

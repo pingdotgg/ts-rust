@@ -44,9 +44,8 @@ macro_rules! rules {
         #[derive(Clone, Copy, Debug, Default)]
         pub struct SharedRules {
             $($(#[$meta])* pub $name: bool,)*
-            /// For the second check of a file: the checker does what Go does,
-            /// and notes the imports that can decide an answer
-            /// (`Checker::of_one_file`).
+            /// For a second check (`Checker::of_one_file`): all types are of
+            /// this checker, so it knows their order.
             pub alone: bool,
             /// For tests, 0 is off: `place` is random.
             pub scramble: u32,
@@ -124,6 +123,13 @@ impl SharedRules {
         alone: true,
         ..SharedRules::NONE
     };
+    /// For the second check of a program: the first one has given ids to the
+    /// symbols, in another order in each run.
+    const AGAIN: SharedRules = SharedRules {
+        symbol_order: true,
+        alone: true,
+        ..SharedRules::NONE
+    };
 }
 
 impl SharedRules {
@@ -132,10 +138,9 @@ impl SharedRules {
     /// `GOPORT_SHARED_RULES` is for tests: names of rules, or `all`, with
     /// commas between them. With an empty value no rule is on.
     /// `scramble=<seed>` makes each order random that a rule calls arbitrary.
-    pub fn of_mode(is_fast: bool) -> RulesOfMode {
-        if !is_fast && crate::fast_mode::enabled() {
-            // `Checker::as_go`.
-            return RulesOfMode(SharedRules::default());
+    pub fn of_mode(program: &crate::core::GoProgram, is_fast: bool) -> RulesOfMode {
+        if program.checks_again.load(Ordering::Relaxed) {
+            return RulesOfMode(SharedRules::AGAIN);
         }
         let names = crate::switch::var("GOPORT_SHARED_RULES");
         let mode = if is_fast { "all" } else { "" };
@@ -203,6 +208,9 @@ impl ExpandingFlags {
     /// too many levels (`Nesting::Cut`).
     pub const CUT: ExpandingFlags = ExpandingFlags(16);
 
+    /// Not in Go. A side is unsure because of the first creator of a type.
+    pub const BY_CREATOR: ExpandingFlags = ExpandingFlags(128);
+
     /// Not in Go. The order of this job says if `SOURCE` or `TARGET` is set
     /// (`Nesting::YesHere`, `Nesting::NoHere`). Another job can have another
     /// order.
@@ -224,7 +232,7 @@ impl ExpandingFlags {
     #[inline]
     #[must_use]
     pub fn is_only_here(self) -> bool {
-        self.0 > 31 && (self.0 | self.0 >> 2 | self.0 >> 5) & 3 == 3 && !self.is_unsure()
+        self.0 >> 5 & 3 != 0 && self.has_question() && !self.is_unsure()
     }
 
     /// True when an answer to an open question makes this `BOTH`.
@@ -265,7 +273,10 @@ impl InferencePriority {
     /// circularity (`ExpandingFlags::is_only_here`).
     pub const ONLY_HERE: InferencePriority = InferencePriority(1 << 17);
 
-    const QUESTIONS: i32 = Self::UNSURE.0 | Self::ONLY_HERE.0;
+    /// Not in Go. `UNSURE` also because of `ExpandingFlags::BY_CREATOR`.
+    pub const BY_CREATOR: InferencePriority = InferencePriority(1 << 18);
+
+    const QUESTIONS: i32 = Self::UNSURE.0 | Self::ONLY_HERE.0 | Self::BY_CREATOR.0;
 
     /// The lower one, with the questions of both. A circularity that is sure
     /// is one in each order.
@@ -302,6 +313,8 @@ pub struct Doubt {
     relates_more: bool,
     /// The order of this job answers a question (`ExpandingFlags::only_here`).
     has_own: bool,
+    /// The answer to one of these is yes: the types are nested.
+    has_own_yes: bool,
     /// It does not answer one (`ExpandingFlags::unsure`).
     has_unsure: bool,
     /// This is a test of variances with one answer for all questions
@@ -408,27 +421,41 @@ fn is_same_error(a: &ErrorState, b: &ErrorState) -> bool {
             .all(|(a, b)| equal_diagnostics(a, b))
 }
 
-/// The recursion identity of a type reference that something else than a type
-/// node made (relater.go:849 and 856): what it refers to. `None` when each
+/// Who has asked for a type reference that is no type node, or for enough of
+/// them (`Checker::nested_with_other_creators`).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum OtherCreator {
+    /// Nobody, but a later job can.
+    Later,
+    Known,
+}
+
+/// The recursion identity of a type reference when something else than a type
+/// node made it (relater.go:849 and 856): what it refers to. `None` when each
 /// creator gives the same one: a deferred reference has its node (843).
 #[inline]
-fn origin_of_reference(t: TypeId) -> Option<RecursionId> {
+fn origin_of_reference(t: TypeId) -> Option<(RecursionId, OtherCreator)> {
     let flags = t.object_flags();
-    let from_type_node = flags.intersects(ObjectFlags::FROM_TYPE_NODE)
-        && !flags.intersects(ObjectFlags::NOT_FROM_TYPE_NODE);
     if !flags.intersects(ObjectFlags::REFERENCE)
         || flags.intersects(ObjectFlags::OBJECT_LITERAL | ObjectFlags::ARRAY_LITERAL)
-        || from_type_node
         || t.as_type_reference().node().is_some()
     {
         return None;
     }
+    let from_type_node = flags.intersects(ObjectFlags::FROM_TYPE_NODE)
+        && !flags.intersects(ObjectFlags::NOT_FROM_TYPE_NODE);
+    let creator = if from_type_node {
+        OtherCreator::Later
+    } else {
+        OtherCreator::Known
+    };
     let symbol = t.symbol();
-    Some(if symbol.is_some() {
+    let origin = if symbol.is_some() {
         as_recursion_id(symbol)
     } else {
         as_recursion_id(t.target())
-    })
+    };
+    Some((origin, creator))
 }
 
 /// Next to the depth of an instantiation, which is at most 100: its evaluation
@@ -520,7 +547,7 @@ impl Checker {
         }
     }
 
-    fn checked_file_index(&self) -> usize {
+    pub(super) fn checked_file_index(&self) -> usize {
         let file = self.checking_file;
         file.is_some()
             .then(|| file.file_index())
@@ -615,11 +642,12 @@ impl Checker {
     /// one for types that are not nested. When the check of the file ends in the
     /// same way with nested types, that is no sign
     /// (`fast_check::check_in_other_order`). When the value of an import has the
-    /// question, too, the check of the import answers it.
+    /// question, too, the check of the import answers it. `by_creator`: as
+    /// `ExpandingFlags::BY_CREATOR`.
     #[cold]
     #[inline(never)]
     #[track_caller]
-    pub fn order_is_open(&self) {
+    pub fn order_is_open(&self, by_creator: bool) {
         if self.fails_guess() {
             return;
         }
@@ -631,6 +659,9 @@ impl Checker {
             self.job_order.open_imports.borrow_mut().insert(import);
         } else {
             self.has_open_order.set(true);
+        }
+        if !by_creator {
+            self.job_order.is_open_by_order.set(true);
         }
         Stats::add_sign_place(|| self.checked_file_index(), Location::caller());
         self.never_final();
@@ -659,8 +690,8 @@ impl Checker {
             Some(most) if self.job_order.work <= most => false,
             Some(_) => {
                 self.job_order.guess.set(Some(0));
-                // No memo keeps what comes now.
-                lazy::touch();
+                // Also what begins only now: it would go out as a fact.
+                self.never_final();
                 true
             }
         }
@@ -692,21 +723,22 @@ impl Checker {
     }
 
     /// PERF: is it useful to compare `source` and `target` with other orders?
-    /// When the order of this job answers all questions (`is_own`), only others
-    /// need it. Mostly there are none, so the second job that has the doubt does
-    /// it. Nobody does it when another job has had no answer.
+    /// When the order of this job answers all questions (`is_own`), and it is the
+    /// one of Go, only others need it. Mostly there are none, so the second job
+    /// that has the doubt does it. Nobody does it when another job has had no
+    /// answer.
     fn is_guess_useful(&self, source: TypeId, target: TypeId, is_own: bool) -> bool {
         if self.is_checked_again() {
             return false;
         }
         let job = (self.checked_file_index() as u32 + 1) << 1;
         let first = self.doubts.insert(pair(source, target), job);
-        first & IN_VAIN == 0 && (!is_own || first != job)
+        first & IN_VAIN == 0 && (!is_own || first != job || self.has_files_before())
     }
 
     /// Something in a guess needs a sign: then the guess has no answer, and the
     /// file needs no sign.
-    fn fails_guess(&self) -> bool {
+    pub(super) fn fails_guess(&self) -> bool {
         let is_guess = self.job_order.guess.get().is_some();
         if is_guess {
             self.job_order.guess.set(Some(0));
@@ -762,11 +794,13 @@ impl Checker {
             )
         };
         // Without a doubt all results of the first run are known already.
-        let (has_own, has_unsure) = (first.doubt.has_own, first.doubt.has_unsure);
+        let Doubt {
+            has_own,
+            has_own_yes,
+            has_unsure,
+            ..
+        } = first.doubt;
         let is_own = has_own && !has_unsure;
-        if has_own && has_unsure {
-            self.never_final();
-        }
         let shows = r.borrow().error_node.is_some() || !self.variance_stack.is_empty();
         let fails = answer == Ternary::FALSE;
         let is_useful = self.is_guess_useful(source, target, is_own);
@@ -788,7 +822,7 @@ impl Checker {
                     rb.doubt = Some(Box::new(Doubt {
                         is_guess: true,
                         relates_more,
-                        has_own: is_own,
+                        has_own,
                         ..Doubt::default()
                     }));
                     rb.error_node.is_some()
@@ -804,9 +838,10 @@ impl Checker {
             run
         };
         // Only the text of an error or the flags of a variance can change when
-        // nested types are not related.
-        let less = (has_unsure && (!fails || shows) || is_own && !fails).then(|| run(false));
-        let more = (fails && (is_own || knows_failure)).then(|| run(true));
+        // nested types are not related. Without a yes of this job the first run
+        // has related as less as a run can.
+        let less = (has_unsure && (!fails || shows) || has_own_yes && !fails).then(|| run(false));
+        let more = (fails && (has_own || knows_failure)).then(|| run(true));
         let mut runs = less.iter().chain(&more);
         let is_settled = runs.all(|run| run.as_ref().is_some_and(|run| run.is_same(&first)));
         {
@@ -816,9 +851,8 @@ impl Checker {
         }
         self.reliability_flags = first.flags;
         if !is_settled && is_own {
-            self.never_final();
+            self.own_order_decides();
         } else if !is_settled {
-            self.job_order.is_undecided = true;
             self.first_decides();
         }
         if !has_own && !has_unsure {
@@ -840,8 +874,8 @@ impl Checker {
             let (less, more) = (find(&less, &key), find(&more, &key));
             // The guess that could end in another way.
             let (guess, is_known) = match has_failed {
-                true => (more, has_unsure && !knows_failure),
-                false => (less, false),
+                true => (more, !has_own && !knows_failure),
+                false => (less, !has_unsure && !has_own_yes),
             };
             let is_same = [less, more].iter().flatten().all(|it| *it == result);
             let is_fact = has_answer && is_same && (is_known || guess.is_some());
@@ -917,7 +951,7 @@ impl Checker {
         if r.doubt.as_ref().is_some_and(|doubt| doubt.is_guess) {
             r.questions += 1;
         } else if flags.is_only_here() {
-            self.open_own_doubt(r);
+            self.open_own_doubt(r, flags.contains(ExpandingFlags::BOTH));
         } else {
             self.open_doubt(r);
         }
@@ -938,10 +972,12 @@ impl Checker {
     /// As `open_doubt`, when the order of this job decides.
     #[cold]
     #[inline(never)]
-    pub fn open_own_doubt(&mut self, r: &mut Relater) {
+    fn open_own_doubt(&mut self, r: &mut Relater, is_nested: bool) {
         if self.has_frames() {
             r.questions += 1;
-            r.doubt.get_or_insert_default().has_own = true;
+            let doubt = r.doubt.get_or_insert_default();
+            doubt.has_own = true;
+            doubt.has_own_yes |= is_nested;
         } else {
             self.never_final();
         }
@@ -1009,57 +1045,68 @@ impl Checker {
         if is_open {
             self.never_final();
         }
-        if self.asks_first((t, TypeId::NIL), has_default.into(), !is_open) && !is_open {
+        // In Go the first import of a file decides for its others, too.
+        if self.note_first_of((t, "default"), has_default, !is_open) {
             self.first_decides();
         }
     }
 
     /// Go's `isDeeplyNestedType` (relater.go:766) for type references. Another
-    /// type has the same recursion identity for each creator.
+    /// type has the same recursion identity for each creator. `None` when `t` is
+    /// not nested with other creators.
     #[inline(never)]
-    pub(super) fn is_nested_with_other_creators(
+    pub(super) fn nested_with_other_creators(
         &mut self,
         t: TypeId,
         stack: &[TypeId],
         max_depth: usize,
-    ) -> bool {
+    ) -> Option<OtherCreator> {
         let target = self.get_recursion_identity_target(t);
         if target.flags().intersects(TypeFlags::INTERSECTION) {
-            return target
-                .types()
-                .into_iter()
-                .any(|t| self.is_nested_with_other_creators(t, stack, max_depth));
+            let parts = target.types().into_iter();
+            let nested = parts.map(|t| self.nested_with_other_creators(t, stack, max_depth));
+            return nested.max().flatten();
         }
-        let Some(origin) = origin_of_reference(target) else {
-            return false;
-        };
-        let mut count = 0;
-        let mut last = None;
+        let (origin, creator) = origin_of_reference(target)?;
+        // The types with a known creator, and all of them: how many levels
+        // there are, and the last type.
+        let mut known = (0, None);
+        let mut all = (0, None);
         for &t in stack {
-            if self.has_origin(t, origin) {
-                let is_newer = last.is_none_or(|last| self.can_be_newer(t, last));
-                count += usize::from(is_newer);
-                last = Some(t);
+            let Some(creator) = self.creator_of(t, origin) else {
+                continue;
+            };
+            let mut count = |levels: &mut (usize, Option<TypeId>)| {
+                let is_newer = levels.1.is_none_or(|last| self.can_be_newer(t, last));
+                *levels = (levels.0 + usize::from(is_newer), Some(t));
+            };
+            count(&mut all);
+            if creator == OtherCreator::Known {
+                count(&mut known);
             }
         }
-        count >= max_depth
+        if creator == OtherCreator::Known && known.0 >= max_depth {
+            Some(OtherCreator::Known)
+        } else {
+            (all.0 >= max_depth).then_some(OtherCreator::Later)
+        }
     }
 
-    fn has_origin(&mut self, t: TypeId, origin: RecursionId) -> bool {
+    /// Who has asked for `t`, when a creator can give it the identity `origin`.
+    fn creator_of(&mut self, t: TypeId, origin: RecursionId) -> Option<OtherCreator> {
         let target = self.get_recursion_identity_target(t);
         if target.flags().intersects(TypeFlags::INTERSECTION) {
-            return target
-                .types()
-                .into_iter()
-                .any(|t| self.has_origin(t, origin));
+            let parts = target.types().into_iter();
+            return parts.map(|t| self.creator_of(t, origin)).max().flatten();
         }
-        origin_of_reference(target) == Some(origin)
+        let (own_origin, creator) = origin_of_reference(target)?;
+        (own_origin == origin).then_some(creator)
     }
 
     /// Go `relation.set(key, result)` for a result of a comparison. In a doubt
     /// only this run knows it. When another thread has found the other answer,
-    /// the caller has read values that do not fit to it: the statement runs
-    /// again.
+    /// the caller has read values that do not fit to it, or the order decides:
+    /// the statement runs again and finds that answer, and this is a sign.
     #[inline]
     pub fn keep_relation(
         &mut self,
@@ -1075,6 +1122,7 @@ impl Checker {
             let known = self.set(Related(kind, key), result);
             let answer = |it: RelationComparisonResult| it & RelationComparisonResult::SUCCEEDED;
             if answer(known) != answer(result) {
+                self.first_decides();
                 self.lose();
             }
         } else {

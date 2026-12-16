@@ -767,17 +767,12 @@ impl Checker {
             // The answer can be another one after the members are resolved.
             lazy::touch();
             self.managed_memo.note_other();
-            let has_rule = self.shared_rules.known || self.shared_rules.alone;
-            if has_rule && self.can_be_empty(t) {
+            if self.shared_rules.known && self.can_be_empty(t) {
                 // Only an error makes a type literal with members empty. The
                 // check of its file resolves it, so an import comes first.
                 let is_literal =
                     symbol.is_some() && symbol.flags().intersects(SymbolFlags::TYPE_LITERAL);
                 if is_literal && self.import_with(t).is_some() {
-                    if self.shared_rules.alone {
-                        self.note_imports_of(&[t]);
-                    }
-                    self.job_order.is_undecided = true;
                     self.first_decides();
                 } else {
                     self.never_final();
