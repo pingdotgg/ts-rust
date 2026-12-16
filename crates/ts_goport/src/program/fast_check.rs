@@ -162,6 +162,11 @@ struct Checked {
     is_as_go: bool,
 }
 
+/// A doubt about the order of types is not worth more
+/// (`Checker::order_is_open`): alone, a file that uses Effect takes a second.
+/// The number is the same in each run.
+const MOST_TYPES: u32 = 8_000;
+
 /// How much `Checker::all_work` the checks after a sign can do in a program with
 /// this number of nodes in the files that are checked, and in all files. Then
 /// they take less time than a check of the whole program as Go does.
@@ -606,7 +611,10 @@ impl Pass {
         }
         let mut cause = None;
         if has_sign {
-            match self.check_alone(me, checker, i, check) {
+            let most_types = if has_doubt { MOST_TYPES } else { 0 };
+            match self.check_alone(me, checker, i, most_types, check) {
+                // Both answers are of some order. This one is the same in each run.
+                Err(ENDS_EARLY) if has_doubt && !self.is_stopped() => {}
                 Ok(found) if has_limit => {
                     let mut globals = checker.start_global_diagnostics();
                     globals.extend_from_slice(&checked.globals);
@@ -693,12 +701,14 @@ impl Pass {
     }
 
     /// Checks file `i` after the files before it in its line, with a new checker
-    /// that does what Go does. An error says why there is no answer.
+    /// that does what Go does. `most_types`: the check ends when it has made so
+    /// many, and this is not 0. An error says why there is no answer.
     fn check_alone(
         &self,
         me: usize,
         checker: &mut Checker,
         i: usize,
+        most_types: u32,
         check: Check,
     ) -> Result<Checked, &'static str> {
         if self.budget.is_over() {
@@ -707,8 +717,15 @@ impl Pass {
         let file = self.files[i];
         let line = line_before(file);
         let mut alone = Box::new(new_checker(me, file, &self.budget));
-        alone.is_stopped = Some(OfThreads::clone(&self.stopped));
-        let has_ended = || self.is_stopped() || self.budget.is_over();
+        let is_stopped = if most_types == 0 {
+            OfThreads::clone(&self.stopped)
+        } else {
+            OfThreads::new(AtomicBool::new(false))
+        };
+        alone.is_stopped = Some(OfThreads::clone(&is_stopped));
+        alone.job_order.most_types = most_types;
+        let has_ended =
+            || self.is_stopped() || is_stopped.load(Ordering::Relaxed) || self.budget.is_over();
         let (found, _) = with_lookups(|| {
             for &file in &line {
                 check(&mut alone, file);
