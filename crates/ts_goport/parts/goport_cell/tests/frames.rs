@@ -766,8 +766,8 @@ fn rounds(n: u64, threads: u32, facts: usize) {
         computations += count.computations;
         errors += count.errors;
     }
-    assert!(lost > 0, "no group was lost");
-    assert!(computations > 0, "no computation was lost");
+    assert!(cfg!(miri) || lost > 0, "no group was lost");
+    assert!(cfg!(miri) || computations > 0, "no computation was lost");
     assert!(cfg!(miri) || mixed > 0, "no statement has seen a mix");
     assert!(cfg!(miri) || errors > 0, "no error was taken back");
 }
