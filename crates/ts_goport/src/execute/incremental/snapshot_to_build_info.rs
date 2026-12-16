@@ -213,9 +213,12 @@ impl ToBuildInfo<'_> {
     }
 
     // Go: incremental/snapshottobuildinfo.go:183 toBuildInfoDiagnosticsFromDiagnostics
+    // PORT: `text_file` is the file of the diagnostic that holds `diagnostics`:
+    // the positions of an entry without a file are in its text.
     fn to_build_info_diagnostics_from_diagnostics(
         &mut self,
         file_path: &Path,
+        text_file: Node,
         diagnostics: &[Diagnostic],
     ) -> Vec<BuildInfoDiagnostic> {
         diagnostics
@@ -228,8 +231,13 @@ impl ToBuildInfo<'_> {
                 } else if source_file_info(d.file()).path() != file_path {
                     file = self.to_file_id(source_file_info(d.file()).path());
                 }
+                let text_file = if d.file().is_some() {
+                    d.file()
+                } else {
+                    text_file
+                };
                 // PORT: Go byte offsets (see `go_text_range`).
-                let (pos, end) = go_text_range(d.file(), d.loc());
+                let (pos, end) = go_text_range(text_file, d.loc());
                 BuildInfoDiagnostic {
                     file,
                     no_file,
@@ -241,15 +249,15 @@ impl ToBuildInfo<'_> {
                     message_text: d.message_text().to_string(),
                     message_key: d.message_key().to_string(),
                     message_args: non_empty(d.message_args().to_vec()),
-                    message_chain: non_empty(
-                        self.to_build_info_diagnostics_from_diagnostics(
-                            file_path,
-                            d.message_chain(),
-                        ),
-                    ),
+                    message_chain: non_empty(self.to_build_info_diagnostics_from_diagnostics(
+                        file_path,
+                        text_file,
+                        d.message_chain(),
+                    )),
                     related_information: non_empty(
                         self.to_build_info_diagnostics_from_diagnostics(
                             file_path,
+                            text_file,
                             d.related_information(),
                         ),
                     ),
@@ -271,8 +279,11 @@ impl ToBuildInfo<'_> {
         if let Some(diagnostics) = diags.diagnostics.as_ref().filter(|d| !d.is_empty()) {
             return Some(BuildInfoDiagnosticsOfFile {
                 file_id: self.to_file_id(file_path),
-                diagnostics: self
-                    .to_build_info_diagnostics_from_diagnostics(file_path, diagnostics),
+                diagnostics: self.to_build_info_diagnostics_from_diagnostics(
+                    file_path,
+                    Node::NIL,
+                    diagnostics,
+                ),
             });
         }
         if !diags.build_info_diagnostics.is_empty() {

@@ -139,9 +139,16 @@ impl BuildInfoDiagnosticWithFileName {
             .flatten()
             .map(|info| info.to_diagnostic(file_for_diagnostic))
             .collect();
+        // PORT: an entry without a file (a hint of the regular expression check)
+        // has positions in the text of `file`.
+        let text_file = if file_for_diagnostic.is_some() {
+            file_for_diagnostic
+        } else {
+            file
+        };
         let mut diagnostic = new_diagnostic_from_serialized(
             file_for_diagnostic,
-            port_text_range(file_for_diagnostic, self.pos, self.end),
+            port_text_range(text_file, self.pos, self.end),
             self.code,
             crate::diagnostics::Category(self.category),
             &self.message_key,
