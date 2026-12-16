@@ -534,15 +534,19 @@ impl Checker {
         if let Some(&t) = self.string_literal_types.get(&value) {
             return t;
         }
-        let new = |c: &mut Self| {
-            let value = Some(LiteralValue::String(value));
-            c.new_literal_type(TypeFlags::STRING_LITERAL, value, TypeId::NIL)
-        };
-        let t = if value.len() > LONG_TEXT {
-            self.get_long_string_literal_type(value.as_str(), new)
-        } else {
-            new(self)
-        };
+        // A long text can have a type without a name.
+        let key = (value.len() > LONG_TEXT).then(|| text_key(&value));
+        let known = key.and_then(|key| self.long_string_literal_types.get(&key));
+        let t = known.copied().unwrap_or_else(|| {
+            self.new_literal_type(
+                TypeFlags::STRING_LITERAL,
+                Some(LiteralValue::String(value)),
+                TypeId::NIL,
+            )
+        });
+        if let Some(key) = key {
+            self.long_string_literal_types.insert(key, t);
+        }
         self.string_literal_types.insert(value, t);
         t
     }
@@ -554,24 +558,14 @@ impl Checker {
     /// each key gives another text.
     #[inline]
     pub fn get_type_of_literal_text(&mut self, text: Str) -> TypeId {
-        if text.len() > LONG_TEXT {
-            return self.get_long_string_literal_type(&text, |c| {
-                c.new_long_string_literal_type(text, TypeId::NIL)
-            });
+        if text.len() <= LONG_TEXT {
+            return self.get_string_literal_type(text.as_str());
         }
-        self.get_string_literal_type(text.as_str())
-    }
-
-    fn get_long_string_literal_type(
-        &mut self,
-        text: &str,
-        new: impl FnOnce(&mut Self) -> TypeId,
-    ) -> TypeId {
-        let key = text_key(text);
+        let key = text_key(&text);
         if let Some(&t) = self.long_string_literal_types.get(&key) {
             return t;
         }
-        let t = new(self);
+        let t = self.new_long_string_literal_type(text, TypeId::NIL);
         self.long_string_literal_types.insert(key, t);
         t
     }

@@ -1462,17 +1462,19 @@ impl Checker {
         }
         let num_type_arguments = type_arguments.len();
         if is_java_script_implicit_any || num_type_arguments < num_type_parameters {
+            let mut result = frees(vec![TypeId::NIL; num_type_parameters]);
             // PORT: Go `copy` copies min(len(dst), len(src)) elements.
             let copied = num_type_arguments.min(num_type_parameters);
-            let mut result: Grow<TypeId> = Grow::new(&self.heap, &type_arguments[..copied]);
+            result[..copied].copy_from_slice(&type_arguments[..copied]);
             // PORT: Go makes a mapper for each default. All of them share two
             // lists and see each new argument, so one is enough. It maps
             // invalid forward references in default types to the error type.
-            let mapper = self.new_defaults_type_mapper(type_parameters, result);
+            let mut targets: Grow<TypeId> = Grow::new(&self.heap, &result[..copied]);
+            let mapper = self.new_defaults_type_mapper(type_parameters, targets);
             let base_default_type =
                 self.get_default_type_argument_type(is_java_script_implicit_any);
-            for &type_parameter in &type_parameters[copied..] {
-                let mut default_type = self.get_default_from_type_parameter(type_parameter);
+            for i in num_type_arguments..num_type_parameters {
+                let mut default_type = self.get_default_from_type_parameter(type_parameters[i]);
 
                 if is_java_script_implicit_any
                     && default_type.is_some()
@@ -1482,15 +1484,15 @@ impl Checker {
                     default_type = self.any_type;
                 }
 
-                let argument = if default_type.is_some() {
+                result[i] = if default_type.is_some() {
                     self.instantiate_type(default_type, mapper)
                 } else {
                     base_default_type
                 };
-                result = result.push(&self.heap, argument);
-                mapper.set_default_targets(result);
+                targets = targets.push(&self.heap, result[i]);
+                mapper.set_default_targets(targets);
             }
-            return frees(result.to_vec());
+            return result;
         }
         frees(type_arguments.to_vec())
     }
