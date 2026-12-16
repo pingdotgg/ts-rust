@@ -11,7 +11,7 @@ usage: real-stress.py --list FILE --bin ours=PATH [--cpus 2,4,8 [--tries N] | --
 Run it on the box, beside real.py, after `real.py prepare`, and not at the same time as real.py: both use <work>/bin.
 A text or an exit code that differs from Go's is compared with the answers of Go with one checker and with 2, 3, 8 and 16.
 `varies`: ours is one of them. `DIFF`: it is not. Both texts are in <work>/out/NAME/diff. On 16 CPUs 500 configs in 2 modes
-need 4 minutes for Go and 1 minute for each seed. A mode with `skip` in the list is left out.
+need 4 minutes for Go (0 with the saved answers of `real.py record`) and 1 minute for each seed. A mode with `skip` in the list is left out.
 """
 import sys
 from pathlib import Path
@@ -38,6 +38,7 @@ def stress():
     a.results = a.results and a.results.resolve()
     a.work = a.work.resolve()
     a.out = a.work / "out" / a.out
+    a.no_golden = False
     a.bin = {"go": GO} | {n: Path(p).resolve() for n, p in (b.split("=", 1) for b in a.bin)}
     _, configs = load(a)
     wait_for_disk(a)
@@ -67,7 +68,11 @@ def stress():
 
     start = time.time()
     with concurrent.futures.ThreadPoolExecutor(a.j) as pool, (a.out / "stress.txt").open("w") as log:
-        go = dict(zip([(c.id, m) for c, m in pairs], pool.map(lambda x: answer("go", *x), pairs)))
+        def go_answer(pair):  # the saved one of `real.py record`, if there is one
+            s = answers(a, *pair)[0][0]
+            return s.rc, s.text
+
+        go = dict(zip([(c.id, m) for c, m in pairs], pool.map(go_answer, pairs)))
         say(f"# {len(configs)} configs, {len(pairs)} with a mode, go done after {time.time() - start:.0f} s", log)
         bad = collections.defaultdict(lambda: collections.defaultdict(list))
         for name in rounds:

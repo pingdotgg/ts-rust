@@ -12,7 +12,9 @@
 # At a microsoft/TypeScript pin (go.mod module github.com/microsoft/TypeScript/tsc; the Go
 # checkout is the repo's tsc/ dir) the client is packages/typescript of the repo root, it reads
 # tsc/testdata (fixtures and the astnav baselines), it runs built/local/tsc, and the repo root
-# must have node_modules (npm ci --ignore-scripts).
+# must have node_modules (npm ci --ignore-scripts). It runs the files of the package script `test:only`, without
+# test/sync/wasm.test.ts: that file tests Go's own WebAssembly module, not the binary. From typescript 7.1.0-rc on the
+# package also has browser tests, which are left out too.
 # NP_KEEP=1 keeps the tree. NP_TEST_TIMEOUT (ms, default 300000) limits each test.
 # Output: target/continuation-r97-goport/compat-backlog/np-suite/<label>/
 #   results.jsonl  one line per test and suite: file, name ("a > b"), kind, status, msg
@@ -99,12 +101,13 @@ export default async function* (source) {
   }
 }
 EOF
+  rm -f "$pkg/test/sync/wasm.test.ts"
   echo "np-suite $label: running with $bin"
   ( cd "$pkg" && timeout "${NP_TIMEOUT:-1800}" node --experimental-strip-types --no-warnings \
       --conditions @typescript/source --test --test-timeout="${NP_TEST_TIMEOUT:-300000}" \
       --test-reporter=spec --test-reporter-destination="$o/spec.log" \
       --test-reporter="$t/reporter.mjs" --test-reporter-destination="$o/results.jsonl" \
-      './test/**/*.test.ts' )
+      './test/*.test.ts' './test/async/**/*.test.ts' './test/sync/**/*.test.ts' )
   local rc=$?
   echo "rc $rc" >> "$o/meta.txt"
   node -e '

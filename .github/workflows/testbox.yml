@@ -66,13 +66,12 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
-      # main's Go pin is the saved state's batch.upstreamPin.to (AGENTS.md, "Pin"). The Go checkout sits
+      # The Go version that this tree follows: `target` of UPSTREAM.json. The Go checkout sits
       # outside the workspace, so a sync of the local tree does not touch it.
       - name: Resolve the Go pin
         id: pin
         run: |
-          key=$(jq -r '.batch.upstreamPin.to // empty' docs/typechecker-state/current.json)
-          python3 scripts/upstream/pin.py show ${key:+"$key"} > "$RUNNER_TEMP/pin.json"
+          python3 scripts/upstream/pin.py show target > "$RUNNER_TEMP/pin.json"
           jq -r '"key=\(.key)", "repo=\(.repo)", "commit=\(.commit)", "subdir=\(.subdir // "")", "go=\(.oracle.go | ltrimstr("go"))"' "$RUNNER_TEMP/pin.json" >> "$GITHUB_OUTPUT"
       # The zbook files of the gate and the LSP and API oracles (scripts/goport/testbox-data.txt), filled by
       # `testbox.sh seed`. on-change: a testbox that only reads them does not commit an older copy. Validation
