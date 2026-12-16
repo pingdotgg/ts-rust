@@ -33,6 +33,7 @@ use crate::checker::checker_p01::{FlowLoopKey, TypeResolution, TypeSystemEntity}
 use crate::checker::flow_p1::{FlowState, FlowType, SharedFlow};
 use crate::checker::frames::{FlowLoopTrail, FlowLoopType, Frame};
 use crate::prelude::*;
+use goport_cell::frames::Time;
 use goport_cell::list::{List, Word};
 
 /// How a walk takes the loops that have a trail.
@@ -51,6 +52,8 @@ enum LoopOrder {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct MetLoops {
     order: LoopOrder,
+    /// The start of the trial, when `order` is not `Found`.
+    trial: Time,
     /// One of them has a trail.
     has_trail: bool,
     /// One of these has grown.
@@ -98,9 +101,11 @@ pub(super) struct FoundLoop {
 }
 
 impl MetLoops {
-    fn with(order: LoopOrder) -> Self {
+    /// For a walk inside of the walk of `self`.
+    fn inside(self) -> Self {
         Self {
-            order,
+            order: self.order,
+            trial: self.trial,
             ..Self::default()
         }
     }
@@ -221,7 +226,8 @@ impl Checker {
         let slot = FlowLoopType(key);
         let first = self.shared_flows.len();
         let order = f.loops.order;
-        let around = std::mem::replace(&mut f.loops, MetLoops::with(order));
+        let inside = f.loops.inside();
+        let around = std::mem::replace(&mut f.loops, inside);
         let frame: Frame = self.begin_fact(slot);
         let walk = |c: &mut Checker, f: &mut FlowState| {
             c.get_type_at_flow_loop_antecedents(f, flow, key).flow_type
@@ -245,7 +251,7 @@ impl Checker {
         }
         if order != LoopOrder::Found {
             // Only this trial has it.
-            self.never_final();
+            self.depends_on(inside.trial);
         } else if inside.can_give_another(found.t) {
             self.compare_loop_orders(f, found, &walk);
         }
@@ -388,7 +394,11 @@ impl Checker {
             let first = c.shared_flows.len();
             let mut f = f.clone();
             f.shared_flow_start = first as i32;
-            f.loops = MetLoops::with(order);
+            f.loops = MetLoops {
+                order,
+                trial: c.now(),
+                ..MetLoops::default()
+            };
             let result = walk(c, &mut f);
             c.shared_flows.truncate(first);
             result

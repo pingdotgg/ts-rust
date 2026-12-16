@@ -87,7 +87,7 @@ pub struct FileJob {
     log: Vec<Undo>,
     /// Each list of statements is checked from its end
     /// (`Pass::is_same_backwards`).
-    pub backwards: bool,
+    pub(super) backwards: bool,
     /// The flow loops with a trail that the job has met (`flow_order.rs`).
     met_loops: FxIndexSet<FlowLoopKey>,
     /// The check of the file must begin again (`Ended::AllLost`).
@@ -391,9 +391,18 @@ impl Checker {
         links.effect_checked = true;
     }
 
+    /// As `begin_file`, for a check of the file of `first` from its end
+    /// (`Pass::is_same_backwards`). Nobody reports what it finds. So no other job
+    /// gets a fact with an error from it.
+    pub(crate) fn begin_file_backwards(&mut self, file: Node, first: &FileJob) {
+        self.begin_file_again(file, first);
+        self.job.backwards = true;
+        self.job.special = Some(Reach::Job);
+    }
+
     /// As `begin_file`, for the second check of the file of `first`. The facts
     /// of the first check are there, so it does not find their errors.
-    pub(crate) fn begin_file_again(&mut self, file: Node, first: &FileJob) {
+    fn begin_file_again(&mut self, file: Node, first: &FileJob) {
         self.begin_file(file);
         let errors = first.shared_errors().filter(|(_, is_public)| *is_public);
         let errors = errors.map(|(error, _)| error.clone());
@@ -409,6 +418,7 @@ impl Checker {
         self.end_file();
         self.begin_file_again(file, &old);
         self.job.backwards = old.backwards;
+        self.job.special = old.special;
         // As for a lost statement (`FileJob::undo`, `FileJob::log`).
         let callbacks = old.deferred_diagnostic_callbacks.into_iter();
         let callbacks = callbacks.filter(|callback| callback.reach == Reach::All);

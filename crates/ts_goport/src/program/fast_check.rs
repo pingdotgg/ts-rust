@@ -626,8 +626,7 @@ impl Pass {
         let diagnostics = &checked.diagnostics;
         let mut other = Box::new(checker.worker());
         other.is_stopped.clone_from(&checker.is_stopped);
-        other.begin_file_again(file, &checker.job);
-        other.job.backwards = true;
+        other.begin_file_backwards(file, &checker.job);
         let found = check(&mut other, file);
         self.add_errors_for_others(&other.job, i, false);
         // Its heap holds objects that the others use.
