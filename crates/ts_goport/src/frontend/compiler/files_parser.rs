@@ -683,9 +683,17 @@ impl FilesParser {
         if pool.workers > 0 {
             self.workers = Some(pool.shared.clone());
             // Only when the workers make whole loads. A content mapper sees
-            // the order of the loads.
-            self.in_order =
-                loader.shared_resolution.is_none() || !loader.content_mapper_extensions.is_empty();
+            // the order of the loads. With `libReplacement` a file can be a
+            // lib and a normal file, and only a normal file has package.json
+            // lookups (for the build info): `start_in_order` cannot undo them.
+            self.in_order = loader.shared_resolution.is_none()
+                || !loader.content_mapper_extensions.is_empty()
+                || loader
+                    .opts
+                    .config
+                    .compiler_options()
+                    .lib_replacement
+                    .is_true();
         }
         self.start(loader, ROOTS, 0);
         if !roots_queued {
@@ -853,7 +861,7 @@ impl FilesParser {
                     depth,
                     data,
                 });
-            } else if self.join(loader, parent, sub_task, depth, data) && !self.data[data].waits {
+            } else if self.join(parent, sub_task, depth, data) && !self.data[data].waits {
                 self.queue.push(Queued::Path(data));
             }
         }
@@ -914,7 +922,7 @@ impl FilesParser {
                 data,
             } => {
                 let mut sub_task = std::mem::take(&mut self.tasks[parent].sub_tasks[index]);
-                let has_work = self.join(loader, parent, &mut sub_task, depth, data);
+                let has_work = self.join(parent, &mut sub_task, depth, data);
                 self.tasks[parent].sub_tasks[index] = sub_task;
                 if has_work {
                     self.run_path(loader, data);
@@ -928,14 +936,7 @@ impl FilesParser {
     /// path has something to do (`run_path`).
     // Go: filesparser.go:288 (*filesParser).start, the queued function up to
     // the loop over the tasks of the path
-    fn join(
-        &mut self,
-        loader: &FileLoader,
-        parent: usize,
-        sub_task: &mut SubTask,
-        depth: i32,
-        data: usize,
-    ) -> bool {
+    fn join(&mut self, parent: usize, sub_task: &mut SubTask, depth: i32, data: usize) -> bool {
         let mut start_sub_tasks = false;
         if !sub_task.made_task {
             let existing = self.data[data]
@@ -946,12 +947,6 @@ impl FilesParser {
                 let task = &self.tasks[task];
                 self.order_decides |=
                     task.kind != sub_task.kind || task.lib_file != sub_task.lib_file;
-                if task.lib_file.is_some() != sub_task.lib_file.is_some() && !self.single_threaded {
-                    // The file replaces a lib and is a normal file too. The
-                    // package.json lookups are in the build info, and only a
-                    // normal file has them: make them in each run.
-                    loader.load_source_file_meta_data(&sub_task.file_name);
-                }
             } else {
                 self.order_decides = true;
                 let task = self.add_task(parent, sub_task, data);
