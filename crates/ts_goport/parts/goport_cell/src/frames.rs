@@ -652,6 +652,25 @@ impl<P: Copy + PartialEq> Frames<P> {
         running.mark
     }
 
+    /// Begins a computation of which only the result is looked at. It leaves
+    /// nothing, and its caller sets back what it has changed of older state.
+    /// Gives what `end_trial` needs.
+    #[must_use]
+    pub fn begin_trial(&mut self, mark: u32) -> Vec<(Time, Time)> {
+        self.begin(mark);
+        std::mem::take(&mut self.changes)
+    }
+
+    /// As `lose_running`, for `begin_trial`.
+    ///
+    /// # Panics
+    ///
+    /// See `start`.
+    pub fn end_trial(&mut self, changes: Vec<(Time, Time)>) -> u32 {
+        self.changes = changes;
+        self.lose_running()
+    }
+
     /// The commit of `group` has failed, and its head has a value of another
     /// thread. So its computation, which has ended, was lost and leaves
     /// nothing. Before anything else happens. Gives back the mark of its

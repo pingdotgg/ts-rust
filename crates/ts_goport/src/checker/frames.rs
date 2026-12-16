@@ -1067,6 +1067,15 @@ impl FlowTypeCache {
     }
 }
 
+/// See `Checker::try_out`.
+struct OlderState {
+    /// The result of each entry of `type_resolutions`.
+    resolutions: Vec<bool>,
+    /// The contexts of the running computations.
+    inferences: Vec<u32>,
+    instantiations: (u32, u32),
+}
+
 /// A computation between `begin` and `end`.
 #[must_use]
 pub struct Frame(());
@@ -1704,14 +1713,54 @@ impl Checker {
     /// Runs `run` to see its result. It leaves nothing, as a lost computation.
     #[cold]
     pub(super) fn try_out<R>(&mut self, run: impl FnOnce(&mut Self) -> R) -> R {
-        std::mem::forget(self.begin());
+        let older = self.older_state();
+        let changes = self.frames.values.begin_trial(self.job.changes());
         let result = run(self);
         let start = self.frames.values.start();
         self.close_inference_contexts(start);
-        let mark = self.frames.values.lose_running();
+        let mark = self.frames.values.end_trial(changes);
         self.job.undo(mark);
         self.lose_memos(start);
+        self.set_back(older);
         result
+    }
+
+    /// All that `changes_older` is for, and the counts of the statement.
+    fn older_state(&self) -> OlderState {
+        let mut inferences = Vec::new();
+        for (_, context) in &self.frames.contexts {
+            inferences.extend([
+                context.intra_expression_inference_sites().to_bits(),
+                context.inferred_type_parameters().to_bits(),
+                context.outer_return_mapper().to_bits(),
+            ]);
+            Self::push_inferences(context.inferences(), &mut inferences);
+        }
+        OlderState {
+            resolutions: self.type_resolutions.iter().map(|it| it.result).collect(),
+            inferences,
+            instantiations: (self.instantiation_count, self.total_instantiation_count),
+        }
+    }
+
+    fn set_back(&mut self, older: OlderState) {
+        (self.instantiation_count, self.total_instantiation_count) = older.instantiations;
+        for (resolution, result) in self.type_resolutions.iter_mut().zip(older.resolutions) {
+            resolution.result = result;
+        }
+        let mut words = older.inferences.into_iter();
+        for (_, context) in &self.frames.contexts {
+            let mut next = || words.next().expect("each context has it");
+            context.set_intra_expression_inference_sites(List::from_bits(next()));
+            context.set_inferred_type_parameters(List::from_bits(next()));
+            context.set_outer_return_mapper(MapperId::from_bits(next()));
+            self.set_inferences(context.inferences(), &mut words);
+            for inference in context.inferences().iter() {
+                if !inference.is_fixed() {
+                    inference.inferred_type().init(TypeId::NIL);
+                }
+            }
+        }
     }
 
     /// Moves when a computation is lost.
