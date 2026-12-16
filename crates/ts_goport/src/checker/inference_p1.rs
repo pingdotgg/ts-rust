@@ -39,8 +39,6 @@ impl InferenceKey {
     }
 }
 
-// PORT: perf. Not `FxHasher`: on wasm32 only the low 15 bits of its hash are
-// good, so all keys of a larger table would go to one part of it.
 impl FlatKey for InferenceKey {
     #[inline]
     fn flat_hash(&self) -> u64 {

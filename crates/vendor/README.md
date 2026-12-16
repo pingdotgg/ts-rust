@@ -32,6 +32,9 @@ In `rustc-hash`:
 
 - `src/lib.rs`: `FxHashMap` and `FxHashSet` are maps of `hashbrown` with the marker `Shared`, not
   maps of `std`. `Cargo.toml`: the dependency on `hashbrown`.
+- `src/lib.rs`, only on 32-bit targets (wasm): a hash is rotated by 22 bits, not by 15. With 15, a
+  table of more than 32,768 slots of node addresses had all its keys in one part, and a program with
+  many emitted names took up to 9 times longer. The expected values of the tests are rotated too.
 
 In `hashbrown`:
 

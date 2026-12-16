@@ -87,13 +87,7 @@ const fn index_of_slot(slot: u64) -> usize {
 /// The low bits of an Fx hash are its best bits: they pick the slot.
 #[inline]
 fn hash_key<Q: Hash + ?Sized>(query: &Q) -> u32 {
-    let hash = FxBuildHasher.hash_one(query);
-    if cfg!(target_pointer_width = "64") {
-        return hash as u32;
-    }
-    // On wasm32 only the low 15 bits are good, so all keys of a larger table
-    // would go to one part of it.
-    (hash.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) as u32
+    FxBuildHasher.hash_one(query) as u32
 }
 
 // Each `unsafe fn` below has the same contract: `elem` describes the type of
