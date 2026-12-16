@@ -1910,7 +1910,9 @@ impl Checker {
             if is_last {
                 self.reach_limit();
             }
-            let statement = self.frames.values.begin_statement(is_last);
+            // After the check of a file only `end_emit` can check it again.
+            let is_late = self.checking_file.is_nil() && self.frames.values.is_idle();
+            let statement = self.frames.values.begin_statement(is_last || is_late);
             run(self);
             #[cfg(feature = "stress")]
             if round == 0 && goport_cell::stress::loses_statement() {
@@ -1964,13 +1966,17 @@ impl Checker {
         }
     }
 
-    /// False when the statement is lost: the transforms must run again.
-    pub(crate) fn end_emit(&mut self, emit: EmitStatement) -> bool {
+    /// False when the statement is lost: the transforms of `file` must run
+    /// again.
+    pub(crate) fn end_emit(&mut self, file: Node, emit: EmitStatement) -> bool {
         self.job.outputs().marked_aliases = None;
         let is_good =
             self.end_quiet_statement(&emit.statement) || !self.end_statement(emit.statement);
         if !is_good {
             self.job.undo(emit.changes);
+            if self.job.is_lost {
+                self.check_again(file);
+            }
             self.job.outputs().visible = emit.visible;
             self.forget_specifiers(emit.lookups);
             self.frames.costs.get_mut().forget();
@@ -2015,8 +2021,8 @@ impl Checker {
             Ended::Lost => true,
             Ended::AllLost => {
                 self.lose_memos(0);
-                self.job.is_lost = self.checking_file.is_some();
-                !self.job.is_lost
+                self.job.is_lost = true;
+                true
             }
         };
         if lost {

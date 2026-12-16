@@ -874,7 +874,7 @@ impl PrintedFile {
     /// The transforms and the prints of `source_file`, in the job of the file
     /// on a worker of the store.
     pub(crate) fn new(source_file: Node, target: &EmitterOptions) -> Self {
-        let mut print = crate::program::run_as_statement(|lost: Option<FilePrint>| {
+        let mut print = crate::program::run_as_statement(source_file, |lost: Option<FilePrint>| {
             if let Some(lost) = lost {
                 let memory = &target.spare_memory;
                 memory.end_emit_context(&EmitContext::from_print_tables(lost.tables));

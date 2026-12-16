@@ -549,10 +549,27 @@ impl Checker {
         self.limit_decides.set(false);
         self.first_file_decides = false;
         self.cycle_decides = false;
+    }
+
+    /// The check of `file` begins again, so others can leave it nodes again.
+    pub(super) fn open_file(&mut self, file: Node) {
         let foreign = self.foreign_nodes.get();
         if let Some(mut found) = foreign.and_then(|foreign| foreign.of(file)) {
             found.has_ended = false;
             found.unused.clear();
+        }
+    }
+
+    /// After the check of `file` its values are lost. Some of them only the
+    /// check finds: a statement inside of a computation closes a circle, and the
+    /// job runs each statement once. So all of it runs again. Its errors are
+    /// known, and other nodes still come late.
+    #[cold]
+    pub(super) fn check_again(&mut self, file: Node) {
+        let was_checked = self.source_file_links(file).type_checked;
+        self.begin_lost_file(file);
+        if was_checked {
+            self.get_diagnostics_exported(&crate::gostd::context::background(), file);
         }
     }
 
