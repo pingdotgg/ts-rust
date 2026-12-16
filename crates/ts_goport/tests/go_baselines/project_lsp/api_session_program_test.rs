@@ -5,8 +5,9 @@ use std::rc::Rc;
 use ts_goport::api::{
     self, CreateSnapshotParams, DocumentIdentifier, GetCurrentLanguageServerSnapshotParams,
     GetProjectDiagnosticsParams, GetSourceFileParams, ProgramStatisticsResponse,
-    SnapshotRequestChangesParams,
+    SelectedFilesEmitParams, SnapshotRequestChangesParams,
 };
+use ts_goport::emitter::emitter::EmitOnly;
 use ts_goport::lsp::lsproto;
 use ts_goport::project;
 
@@ -125,6 +126,44 @@ child_test! {
             ),
             "not found",
         );
+        session.close();
+        project_session.close();
+    }
+}
+
+child_test! {
+    // PORT: no Go test. The API crawl of the compiler cases found it: Go emits a file each time that
+    // the client names it, and the emit pool had one part for each file.
+    fn selected_files_emit_takes_a_file_twice() {
+        const FILE_NAME: &str = "/home/projects/p/index.ts";
+        let (project_session, _) =
+            projecttestutil::setup(files(&[(FILE_NAME, "export const value = [1].length;")]));
+        let session = api::new_lsp_session(project_session.clone(), None);
+        let response = nil_error(session.handle_create_snapshot(
+            &bg(),
+            &CreateSnapshotParams {
+                snapshot_request_changes_params: SnapshotRequestChangesParams {
+                    create_programs: Some(vec![Some(program_params(&[FILE_NAME], no_lib()))]),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        ));
+        let file = DocumentIdentifier {
+            file_name: FILE_NAME.to_string(),
+            ..Default::default()
+        };
+        let output = nil_error(session.handle_selected_files_emit(
+            &bg(),
+            &SelectedFilesEmitParams {
+                snapshot: response.snapshot,
+                project: response.projects[0].handle,
+                files: Some(vec![file.clone(), file]),
+            },
+            EmitOnly::Dts,
+        ));
+        let names: Vec<_> = output.output_files.iter().map(|file| &file.file_name).collect();
+        assert_eq!(names, ["/home/projects/p/index.d.ts"; 2]);
         session.close();
         project_session.close();
     }
