@@ -1,8 +1,11 @@
 # ts-rust-wasm
 
 The ts-rust TypeScript compiler (`crates/ts_goport`, a Rust port of typescript-go) as one
-WebAssembly module. It type-checks and emits like the native `tsgo`, in Node, Deno, Bun and
-browsers. Nothing here publishes.
+WebAssembly module. It type-checks and emits like the native `tsc-rs`, in Node, Deno, Bun and
+browsers. The package is not on npm: build it from this repository.
+
+The module has 2,069,409 bytes, 946,192 with gzip and 821,238 with brotli. TypeScript
+7.1.0-beta has no WebAssembly module.
 
 ## Build
 
@@ -17,10 +20,11 @@ faster and larger, with your own toolchain (`rustup target add wasm32-wasip1`).
 
 ## Use
 
-Node, on the real file system:
+Node, Bun or Deno, on the real file system:
 
 ```sh
-npx tsc-wasm -p tsconfig.json
+npx tsc-wasm -p tsconfig.json                                          # Node
+deno run -A node_modules/ts-rust-wasm/bin/tsc-wasm.js -p tsconfig.json   # Deno
 ```
 
 ```js
@@ -55,7 +59,8 @@ block the page. It also works on the page's main thread. With emit on, a Chrome 
 800 terms of `a + b + ...` and a chain of 400 method calls. A Safari worker has a small stack and no
 JSPI: a run there fails at about 230 terms, or at a chain of 200 method calls, and on Safari's main
 thread at about 7,000 terms. The Safari numbers are from an older module. In the same engine (Bun
-and WebKit on Linux), the present module reaches 20% to 50% less than that one with emit on.
+and WebKit on Linux), the present module reaches 20% to 50% less than that one with emit on. We have
+not run the present module in Safari itself.
 Serve `ts_rust.wasm` as `application/wasm`, so that it compiles while it downloads.
 To try the example, run `python3 -m http.server -d npm/wasm` and open
 `http://localhost:8000/examples/browser/`.
@@ -67,9 +72,12 @@ To try the example, run `python3 -m http.server -d npm/wasm` and open
 
 - `crates/ts_wasm` is the module: `tsc` from `ts_goport` for `wasm32-wasip1`. The `wasm` cargo
   profile (opt-level z, fat LTO), the settings of `scripts/wasm/build.sh` and wasm-opt make it
-  2.8 MB (1.3 MB gzip, 1.1 MB brotli). `scripts/wasm/order-functions.mjs` puts similar functions
-  next to each other, so gzip and brotli find more matches. With
-  `CARGO_PROFILE_WASM_OPT_LEVEL=s` a run takes 10% to 11% fewer instructions, at 3.4 MB.
+  2.1 MB (0.95 MB gzip, 0.82 MB brotli). `scripts/wasm/order-functions.mjs` puts similar functions
+  next to each other and numbers their locals in one way, so gzip and brotli find more matches. With
+  `CARGO_PROFILE_WASM_OPT_LEVEL=s` a run takes 10% fewer instructions, at 2.4 MB.
+- The module has no code that only frees memory (`scripts/wasm/std.patch` takes it out of the
+  standard library): it was 8% of the module. Only large lists and tables go back during a run. One
+  project takes up to 14% more memory this way.
 - The libs (0.09 MB) and the diagnostic message texts (0.03 MB) are in the module as packs of
   words (`crates/ts_goport/src/packed/text.rs`). The libs have blanks in place of the comments that
   fill whole lines, so each position stays the same. A code frame of `--pretty` that covers such
@@ -78,10 +86,12 @@ To try the example, run `python3 -m http.server -d npm/wasm` and open
   small WASI shim gives clocks, random bytes, stdout and stderr. There is no WASI file system and
   no `node:wasi`.
 - wasm has one thread. The checkers run their jobs on the calling thread
-  (`program.rs` `send_thread_job`), as Go's `--singleThreaded` runs its work groups inline. Each
-  checker keeps its own node and symbol ids, as a native checker thread does.
+  (`program.rs` `send_thread_job`), as Go's `--singleThreaded` runs its work groups inline.
 - Each run uses a new instance of the compiled module, because the compiler keeps one program per
   process. The module is compiled once. Memory goes back when a run ends.
+- A module can use up to 4 GiB of memory. A project that needs more than 2 GiB works in Node, Deno, Bun,
+  Chrome, Firefox and WebKit. A check of VS Code takes about 2.8 GB in Node. A run that needs more than
+  4 GiB ends with exit code 70.
 - The compiler recurses on some deep nesting, so it can run out of stack. Node runs each call in a
   worker thread with a 256 MB stack. Bun ignores that setting, so under Bun a call runs on the
   calling thread. In a browser worker, `tsc` runs through JSPI where the engine has it, which gives
@@ -91,19 +101,20 @@ To try the example, run `python3 -m http.server -d npm/wasm` and open
   worker with `stackSizeMb: 1`, the Node main thread through `core.js`) checks 20,000 terms of
   such a chain with `noEmit`. Other shapes still recurse, as in Go. In a worker with
   `stackSizeMb: 1`, the stack ends at about (the lowest result of Node 22, 24 and 26):
-  - 440 functions inside each other
-  - 440 calls of a method chain, as in `a.f().f().f()`
+  - 590 calls of a method chain, as in `a.f().f().f()`
+  - 600 functions inside each other
+  - 760 levels of arrays with emit on
   - 770 levels of parentheses, as in `((a + b) + c) + d`
-  - 780 levels of arrays, blocks or `else if`, with emit on
-  - 880 terms of any chain with emit on
-  - 1,000 levels of type arguments, as in `A<A<A<number>>>`
-  - 1,300 terms of a destructuring chain, as in `[a] = [b] = [c]`
-  - 1,300 terms of a chain in unreachable code, or after `false &&`
+  - 940 levels of blocks or `else if`, with emit on
+  - 930 levels of type arguments, as in `A<A<A<number>>>`
+  - 1,100 terms of any chain with emit on
+  - 1,200 terms of a destructuring chain, as in `[a] = [b] = [c]`
+  - 1,400 terms of a chain in unreachable code, or after `false &&`
   - 1,400 terms of a `**` chain, as in `a ** b ** c`, or of `a = b = c`
   - 1,500 terms of a `?:` chain, as in `a ? 1 : b ? 2 : 3`
 
   Go recurses the same way, but its stacks grow. Issue #99 tracks these shapes. With the 256 MB
-  stack of Node, the module's own stack of 32 MB ends first, at about 23,000 method calls. A run
+  stack of Node, the module's own stack of 32 MB ends first, at about 27,000 method calls. A run
   with no more stack throws. A run that used the last KB of the module's stack gives exit code 70,
   because its output can be wrong.
 - `scripts/wasm/diff.mjs` compares the module with the native tsgo on Query core, Hono, the
@@ -113,8 +124,9 @@ To try the example, run `python3 -m http.server -d npm/wasm` and open
   has no more memory) gives exit code 70, and stderr shows the memory in use and the wasm stack. A
   panic that Go has too keeps the text and the exit code 2 of tsgo.
 - Not supported: `--watch`, `--pprofDir`, `--lsp`, `--api`, diagnostics as JSON with `--build`, and
-  plugins or content mappers that start processes. `--locale` gives English: the module has no
+  plugins or content mappers that start processes. There is no `--fast`: the module has one thread, so
+  there is nothing to share. `--locale` gives English: the module has no
   message catalogs, to keep it small. With `--generateTrace`, a panic in the trace's type display
   ends the run (native recovers from it).
-- `tsc -b` keeps the synthetic nodes of each built project until the run ends (native frees them
-  when a project is done), so a very large build uses more memory.
+- `tsc -b` keeps about 40 MB of each finished project until the run ends (native frees it), so a
+  very large build uses more memory: 40 projects with 180 files each take 2.1 GB.
