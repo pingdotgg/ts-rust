@@ -599,7 +599,9 @@ impl Checker {
         {
             let name = match name_type.as_literal_type().literal_value() {
                 Some(LiteralValue::Number(n)) => n.to_string(),
-                Some(LiteralValue::String(s)) => s.to_string(),
+                Some(LiteralValue::String(s)) => {
+                    go_private_name_of_text(&s).unwrap_or_else(|| s.to_string())
+                }
                 _ => String::new(),
             };
             if !is_identifier_text(&name, LanguageVariant::STANDARD)

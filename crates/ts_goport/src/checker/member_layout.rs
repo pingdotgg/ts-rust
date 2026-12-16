@@ -644,9 +644,15 @@ impl Checker {
         if !base_types.is_empty() {
             let resolving = self.resolving_object_types.pop();
             let resolving = resolving.expect("open_object_type has added it");
+            let slots = self.member_slots(lazy);
             for (name, member) in resolving.resolved_members {
-                if let Some(i) = layout.members().position(name) {
-                    self.member_slots(lazy).set(i, member);
+                let Some(i) = layout.members().position(name) else {
+                    continue;
+                };
+                if self.links.is_shared() {
+                    let _ = slots.publish(i, member);
+                } else {
+                    slots.set(i, member);
                 }
             }
         }
@@ -701,8 +707,12 @@ impl Checker {
             }
         }
         if resolved.is_some() {
-            let entry = &mut self.resolving_object_types[place];
-            entry.resolved_members.push((resolved.name(), resolved));
+            let members = &mut self.resolving_object_types[place].resolved_members;
+            // The lookup can ask for the same name. Go keeps the last member.
+            match members.iter_mut().find(|known| known.0 == resolved.name()) {
+                Some(known) => known.1 = resolved,
+                None => members.push((resolved.name(), resolved)),
+            }
         }
         resolved
     }

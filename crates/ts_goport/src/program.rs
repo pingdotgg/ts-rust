@@ -5682,7 +5682,7 @@ mod tests {
     // privname1 (Bun corpus case 05-P4): Go's bind gives each class with
     // private names its symbol id when it names the first private member
     // (binder.go:375), and the node builder prints that id in the name
-    // (`typeof D.\u{FFFD}#1@#d`). `bind_all` gives the ids after the bind,
+    // (`(typeof D)["\uFFFD#1@#d"]`). `bind_all` gives the ids after the bind,
     // in Go's `--singleThreaded` order: b.ts first, then a.ts in binder
     // order (function declarations first). The serial, parallel and
     // `--singleThreaded` binds of the port give the same ids. Go with
@@ -5768,15 +5768,15 @@ mod tests {
                 ids.is_sorted(),
                 "Go gives the ids in this order: {classes:?}"
             );
-            // The output writes the internal prefix as U+FFFD, as Go's does.
+            // The literal has the escape of the internal prefix, as in Go.
             let (b, d) = (a[2].1, b[0].1);
             assert!(
                 messages.len() == 2
                     && messages[0].contains(&format!(
-                        "Type 'typeof B.\u{FFFD}#{b}@#b' is not assignable"
+                        "Type '(typeof B)[\"\\uFFFD#{b}@#b\"]' is not assignable"
                     ))
                     && messages[1].contains(&format!(
-                        "Type 'typeof D.\u{FFFD}#{d}@#d' is not assignable"
+                        "Type '(typeof D)[\"\\uFFFD#{d}@#d\"]' is not assignable"
                     )),
                 "the node builder prints Go's ids: {messages:?}"
             );
