@@ -576,8 +576,40 @@ fn malloc(size: usize) -> *mut u8 {
 // that (54 KB). The compiler does not find it out: `Instant::now` can panic.
 #[inline(never)]
 unsafe extern "C" fn free(p: *mut u8) {
+    #[cfg(any(debug_assertions, feature = "stress"))]
+    // SAFETY: as this function.
+    if !unsafe { is_used_again(p) } {
+        return;
+    }
     // SAFETY: as this function.
     unsafe { small::free(whole(p), kind(granule_of(p)).load(Relaxed) as usize) }
+}
+
+/// The part of `free` for `GOPORT_REUSE` (`reuse.rs`). A thread gives the
+/// object that it freed last to the next `malloc` of that size in any case.
+///
+/// # Safety
+///
+/// As `free`.
+#[cfg(any(debug_assertions, feature = "stress"))]
+unsafe fn is_used_again(p: *mut u8) -> bool {
+    use crate::reuse::{Reuse, mode};
+    if mode() == Reuse::Default {
+        return true;
+    }
+    if mode() == Reuse::Never {
+        return false;
+    }
+    let start = granule_of(p);
+    let index = kind(start).load(Relaxed) as usize;
+    let len = if index <= BINS {
+        bin(index).size as usize
+    } else {
+        large_len(start) * GRANULE
+    };
+    // SAFETY: the object has `len` bytes, and the caller gave it up.
+    unsafe { whole(p).write_bytes(0xdd, len) };
+    mode() != Reuse::Fill
 }
 
 #[inline(never)]
