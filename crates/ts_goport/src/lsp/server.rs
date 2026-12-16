@@ -5368,8 +5368,15 @@ pub fn parse_content_mapper_contributions(
             ));
         };
         let identity = format!("{}[{}]", value.contributor_id, index);
-        let mut valid_extensions: Vec<String> = Vec::with_capacity(value.extensions.len());
-        for extension in &value.extensions {
+        let mut extensions = value.extensions.as_deref().unwrap_or_default();
+        if extensions.is_empty()
+            && let Some(contribution) = &value.inferred_project_contribution
+            && let Some(manifest) = &contribution.manifest
+        {
+            extensions = manifest.extensions.as_deref().unwrap_or_default();
+        }
+        let mut valid_extensions: Vec<String> = Vec::with_capacity(extensions.len());
+        for extension in extensions {
             if !is_valid_contributed_content_mapper_extension(extension) {
                 return Err(errors::new(format!(
                     "content mapper contribution {} has invalid extension {}",
