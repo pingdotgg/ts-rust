@@ -1186,14 +1186,12 @@ fn give_private_name_class_ids(files: &[Node]) {
 
 /// Go program.go:450: the "bindSourceFile" event of one file, when tracing.
 fn trace_bind_source_file(file: Node) -> Option<crate::tracing::Pop> {
-    crate::tracing::get().map(|tr| {
-        tr.push(
-            crate::tracing::Phase::Bind,
-            "bindSourceFile",
-            vec![("path", source_file_info(file).path().into())],
-            true,
-        )
-    })
+    crate::tracing::push(
+        crate::tracing::Phase::Bind,
+        "bindSourceFile",
+        &[("path", source_file_info(file).path())],
+        true,
+    )
 }
 
 /// Number of bind threads for `files` files to bind:
@@ -2853,20 +2851,10 @@ pub fn send_checker_barrier<T: Send + 'static>(signal: impl Fn() -> T) -> usize 
 }
 
 /// wasm: every job already ran when it was sent (`send_thread_job`), so
-/// each value drops at once.
+/// there is nothing to wait for.
 #[cfg(target_family = "wasm")]
-pub fn send_checker_barrier<T: Send + 'static>(signal: impl Fn() -> T) -> usize {
-    let id = prog().id;
-    POOLS.with(|pools| {
-        let pools = pools.borrow();
-        let Some(pool) = pools.get(&id) else {
-            return 0;
-        };
-        for _ in &pool.checkers {
-            drop(signal());
-        }
-        pool.checkers.len()
-    })
+pub fn send_checker_barrier<T: Send + 'static>(_signal: impl Fn() -> T) -> usize {
+    0
 }
 
 /// Runs `f` with the checker pool of the current program, made first when
@@ -2925,6 +2913,16 @@ fn send_thread_job<R: Send + 'static>(
     index: usize,
     f: impl FnOnce() -> R + Send + 'static,
 ) -> JobReceiver<R> {
+    let program = enter_worker(index);
+    let result = f();
+    leave_worker(program, index);
+    JobReceiver(result)
+}
+
+/// Makes checker `index` the worker checker of this thread. Returns the id
+/// of its program.
+#[cfg(target_family = "wasm")]
+fn enter_worker(index: usize) -> u32 {
     assert!(
         worker_index().is_none(),
         "checker job sent from a checker job"
@@ -2936,17 +2934,21 @@ fn send_thread_job<R: Send + 'static>(
     let checker = slot.into_checker(index);
     WORKER_CHECKER.with(|slot| *slot.borrow_mut() = Some(checker));
     WORKER_INDEX.with(|slot| slot.set(Some(index)));
-    let result = f();
+    id
+}
+
+/// Gives the worker checker of this thread back to the pool of `program`.
+#[cfg(target_family = "wasm")]
+fn leave_worker(program: u32, index: usize) {
     WORKER_INDEX.with(|slot| slot.set(None));
     let checker = WORKER_CHECKER
         .with(|slot| slot.borrow_mut().take())
         .expect("worker checker");
     POOLS.with(|pools| {
-        if let Some(pool) = pools.borrow_mut().get_mut(&id) {
+        if let Some(pool) = pools.borrow_mut().get_mut(&program) {
             pool.checkers[index] = InlineChecker::Made(checker);
         }
     });
-    JobReceiver(result)
 }
 
 /// Waits for a job result. A panic in the job continues on this thread.
