@@ -199,26 +199,37 @@ impl ToBuildInfo<'_> {
     }
 
     // Go: incremental/snapshottobuildinfo.go:183 toBuildInfoDiagnosticsFromDiagnostics
+    // PORT: `text_file` is the file of the diagnostic that holds `diagnostics`:
+    // the positions of an entry without a file are in its text.
     fn to_build_info_diagnostics_from_diagnostics(
         &mut self,
         file_path: &Path,
+        text_file: Node,
         diagnostics: &[Diagnostic],
     ) -> Vec<BuildInfoDiagnostic> {
         diagnostics
             .iter()
             .map(|d| {
-                let mut b = BuildInfoDiagnostic::new(d);
+                let text_file = if d.file().is_nil() {
+                    text_file
+                } else {
+                    d.file()
+                };
+                let mut b = BuildInfoDiagnostic::new(d, text_file);
                 if d.file().is_nil() {
                     b.no_file = true;
                 } else if source_file_info(d.file()).path() != file_path {
                     b.file = self.to_file_id(source_file_info(d.file()).path());
                 }
-                let chain = d.message_chain();
-                b.message_chain =
-                    non_empty(self.to_build_info_diagnostics_from_diagnostics(file_path, chain));
-                let related = d.related_information();
-                b.related_information =
-                    non_empty(self.to_build_info_diagnostics_from_diagnostics(file_path, related));
+                let mut entries = |diagnostics| {
+                    non_empty(self.to_build_info_diagnostics_from_diagnostics(
+                        file_path,
+                        text_file,
+                        diagnostics,
+                    ))
+                };
+                b.message_chain = entries(d.message_chain());
+                b.related_information = entries(d.related_information());
                 b.reports_unnecessary = d.reports_unnecessary();
                 b.reports_deprecated = d.reports_deprecated();
                 b.skipped_on_no_emit = d.skipped_on_no_emit();
@@ -244,7 +255,7 @@ impl ToBuildInfo<'_> {
                     &diags.build_info_diagnostics,
                 )
             } else {
-                self.to_build_info_diagnostics_from_diagnostics(file_path, from_checker)
+                self.to_build_info_diagnostics_from_diagnostics(file_path, Node::NIL, from_checker)
             },
         })
     }
