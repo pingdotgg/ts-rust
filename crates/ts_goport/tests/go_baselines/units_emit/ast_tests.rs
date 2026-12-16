@@ -99,8 +99,11 @@ fn test_visit_each_child_required_child() {
             };
             match std::panic::catch_unwind(std::panic::AssertUnwindSafe(visit)) {
                 Err(error)
-                    if error.downcast_ref()
-                        == Some(&"Visitor returned nil for a required child") =>
+                    if error
+                        .downcast_ref::<ts_goport::core::GoPanic>()
+                        .is_some_and(|panic| {
+                            panic.message == "Visitor returned nil for a required child"
+                        }) =>
                 {
                     Ok(())
                 }

@@ -331,8 +331,10 @@ fn visit_child_token(v: &mut dyn NodeVisitor<'_>, node: Node) -> Node {
 }
 
 // Go: ast/visitor.go:195 requiredChild
+#[cold]
+#[track_caller]
 fn removed_required_child() -> ! {
-    panic!("Visitor returned nil for a required child")
+    crate::core::go_panic("Visitor returned nil for a required child".to_string())
 }
 
 // Go: ast/visitor.go:240 visitNodes

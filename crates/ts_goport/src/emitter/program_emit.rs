@@ -163,8 +163,14 @@ pub fn emit_with(
     options: EmitOptions,
     wrap: fn(&dyn Fn() -> EmitResult) -> EmitResult,
 ) -> EmitResult {
+    let results = emit_results_with(options, wrap);
+    // ts#64922: Go groups the files by checker (compiler/program.go:2156), so it
+    // makes the checkers also when there is no file to emit.
+    if results.is_empty() && !single_threaded() && !crate::fast_mode::enabled() {
+        crate::program::make_checkers();
+    }
     // collect results from emit, preserving input order
-    combine_emit_results(emit_results_with(options, wrap))
+    combine_emit_results(results)
 }
 
 /// `emit` without the final `combine_emit_results`: one result per file, in
