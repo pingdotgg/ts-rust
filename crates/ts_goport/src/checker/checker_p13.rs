@@ -366,7 +366,7 @@ impl Checker {
             self.check_property_not_used_before_declaration(prop, node, right);
             let is_self_type_access = self.is_self_type_access(left, parent_symbol);
             self.mark_property_as_referenced(prop, node, is_self_type_access, node);
-            self.link_property(node, prop);
+            let is_open = self.link_before_type(node, prop);
             // PERF: a write access to a property is always an assignment
             // target, so most reads need no walk for their access kind.
             let is_target = assignment_kind != AssignmentKind::NONE;
@@ -383,6 +383,9 @@ impl Checker {
                     diag::Cannot_assign_to_0_because_it_is_a_read_only_property,
                     args![right.text()],
                 );
+                if is_open {
+                    self.link_after_type();
+                }
                 return self.error_type;
             }
             prop_type = if self.is_this_property_access_in_constructor(node, prop) {
@@ -392,6 +395,9 @@ impl Checker {
             } else {
                 self.get_type_of_symbol(prop)
             };
+            if is_open {
+                self.link_after_type();
+            }
         }
         self.get_flow_type_of_access_expression(node, prop, prop_type, right, check_mode)
     }
