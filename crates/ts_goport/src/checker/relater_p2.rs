@@ -1324,7 +1324,7 @@ impl Checker {
         if let (Some(open), Some(resolution)) = (open, resolution)
             && resolution.time > open.time
         {
-            self.never_final();
+            self.close_cycle(open.time);
         }
     }
 
@@ -1430,7 +1430,7 @@ impl Checker {
             c.open_variances.settles_each = outer;
             is_same
         };
-        let tests = CircleTests::new(group, &found, &self.open_variances.markers);
+        let tests = CircleTests::new(self.program, group, &found, &self.open_variances.markers);
         let mut is_proved = self.prove_variances(tests);
         if !is_proved {
             if has_question {
