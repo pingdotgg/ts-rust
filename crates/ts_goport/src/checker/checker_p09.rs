@@ -23,6 +23,10 @@ impl Checker {
     // `enter_check_expression` and `exit_check_expression`, which the binary
     // frames (`check_binary_like_expression`) also run for an operand.
     pub fn check_expression_ex(&mut self, node: Node, check_mode: CheckMode) -> TypeId {
+        // PERF: the type of a variable can need the check of many files.
+        if self.job_order.has_ended {
+            return self.error_type;
+        }
         let saved = self.enter_check_expression(node);
         let uninstantiated_type = self.check_expression_worker(node, check_mode);
         self.exit_check_expression(node, uninstantiated_type, check_mode, saved)
