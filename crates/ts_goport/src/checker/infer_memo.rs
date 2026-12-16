@@ -125,7 +125,8 @@ pub struct InferMemo {
     /// computation does much other work (`open_record`).
     open_records: Vec<u32>,
     asked: std::cell::Cell<u32>,
-    /// The answers of `get_inference_info_for_type` that are not `None`.
+    /// The answers of `get_inference_info_for_type` that are not `None`, and
+    /// the repeats of calls whose answers can depend on them (`Visits::open`).
     pub found: std::cell::Cell<u32>,
 }
 
@@ -438,7 +439,7 @@ impl Checker {
             return;
         }
         let visit = n.visited.len();
-        if let Some(p) = n.visited.open(key, action) {
+        if let Some(p) = n.visited.open(key, action, &self.infer_memo.found) {
             n.inference_priority = std::cmp::min(n.inference_priority, p);
             return;
         }

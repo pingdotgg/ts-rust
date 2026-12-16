@@ -9,7 +9,8 @@
 //!
 //! A call is `Visit::SAME` when it and all calls in it left the checker as it
 //! was, read only values that are final and found no type parameter of the
-//! inferences (`infer_memo.rs`). While the second walk makes the calls of the
+//! inferences (`infer_memo.rs`). It also did not repeat a call that is not
+//! `SAME`, because the answer of that one can be another one. While the second walk makes the calls of the
 //! first one, it has the same stacks and the same `visited` at each of them,
 //! so such a call has the same answer, also when the stacks cut it. All other
 //! calls run again. When one of them makes another call than the first time,
@@ -192,19 +193,27 @@ impl Visits {
         }
     }
 
-    /// The priority of the call `key`, or `None` after it is opened.
+    /// The priority of the call `key`, or `None` after it is opened. `repeats`
+    /// goes up when the call has ended and is not `SAME`.
     #[inline]
     pub fn open(
         &mut self,
         key: InferenceKey,
         action: InferenceAction,
+        repeats: &std::cell::Cell<u32>,
     ) -> Option<InferencePriority> {
         let hash = key.flat_hash();
         let found = self.find(&key, hash);
         let visit = found.unwrap_or(self.list.len());
         self.open.push(visit as u32);
         let slot = match found {
-            Ok(i) => return Some(self.list[i].priority),
+            Ok(i) => {
+                let v = &self.list[i];
+                if v.calls != Visit::SAME && v.end != 0 {
+                    repeats.set(repeats.get().wrapping_add(1));
+                }
+                return Some(v.priority);
+            }
             Err(slot) => slot,
         };
         self.list.push(Visit {
@@ -417,6 +426,7 @@ mod tests {
             let (source, target) = (TypeId::of(n % 37), TypeId::of(n % 11));
             InferenceKey::new(source, target, priority, n % 2 == 0, n % 5 == 0)
         };
+        let repeats = std::cell::Cell::new(0);
         let mut visits = Visits::default();
         let mut map = std::collections::HashMap::new();
         let mut rng: u32 = 0x9e37_79b9;
@@ -433,7 +443,7 @@ mod tests {
                 let priority = InferencePriority((rng >> 20) as i32);
                 let visit = visits.len();
                 assert_eq!(
-                    visits.open(key(n), InferenceAction::ObjectTypes),
+                    visits.open(key(n), InferenceAction::ObjectTypes, &repeats),
                     map.get(&k).copied()
                 );
                 if visits.len() > visit {
