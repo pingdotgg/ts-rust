@@ -157,6 +157,7 @@ fn in_job_of<T>(me: usize, file: Node, work: impl FnOnce() -> T) -> T {
         checker.begin_file(file);
         checker.limit_decides = false;
         checker.first_file_decides = false;
+        checker.cycle_decides = false;
     });
     // The emit asks the checker of its file (`new_emit_host`).
     with_tables(|tables| {
@@ -192,6 +193,41 @@ pub(crate) fn run_file_jobs<R: Send + 'static>(
     }
     jobs.give_globals();
     files.iter().map(|&file| jobs.take(file)).collect()
+}
+
+/// The answer of `work` about `file`, the file of the job of this thread.
+// A value that needs itself has the type that it gets where the cycle starts.
+// So an answer with such a value can depend on the order of the checks. A
+// second worker then gives the answer after a check in another order. When it
+// is not the same, Go's order decides.
+pub(crate) fn answer_in_job<R>(
+    file: Node,
+    work: impl Fn() -> R,
+    is_same: impl Fn(&R, &R) -> bool,
+) -> R {
+    let answer = work();
+    if worker_index().is_none() || !uses_store() {
+        return answer;
+    }
+    let other = with_worker_checker(|checker| {
+        if std::mem::take(&mut checker.cycle_decides) && checker.job.other_order.is_none() {
+            fast_check::check_backwards(checker, file, check_file_of_program);
+        }
+        checker.job.other_order.take()
+    });
+    if let Some(mut other) = other {
+        let swap = |other: &mut Checker| with_worker_checker(|mine| std::mem::swap(mine, other));
+        swap(&mut other);
+        let (again, _) = with_lookups(work);
+        swap(&mut other);
+        with_worker_checker(|checker| {
+            if !is_same(&answer, &again) || other.limit_decides || other.first_file_decides {
+                checker.first_decides();
+            }
+            checker.job.other_order = Some(other);
+        });
+    }
+    answer
 }
 
 /// Runs `work`, which asks the checker of a worker of a store about the file
@@ -261,7 +297,10 @@ fn with_planned_emit<R>(f: impl FnOnce(&mut PlannedEmit) -> R) -> R {
 pub(crate) fn plan_emit(files: Vec<(Node, EmitterOptions)>) {
     let targets: FxHashMap<Node, EmitterOptions> = files.iter().cloned().collect();
     let files = files.into_iter().map(|(file, _)| file).collect();
-    let jobs = FileJobs::new(files, move |file| PrintedFile::new(file, &targets[&file]));
+    let jobs = FileJobs::new(files, move |file| {
+        let print = || PrintedFile::new(file, &targets[&file]);
+        answer_in_job(file, print, PrintedFile::is_same)
+    });
     with_planned_emit(|planned| {
         *planned = PlannedEmit {
             jobs: Some(OfThreads::new(jobs)),

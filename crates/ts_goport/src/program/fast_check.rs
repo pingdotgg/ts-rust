@@ -188,6 +188,23 @@ const CYCLE_CODES: [i32; 12] = [
     1062, 2303, 2310, 2313, 2456, 2502, 2506, 2577, 2716, 7022, 7023, 7024,
 ];
 
+/// In a store: checks `file` from its last statement to the first, in the job
+/// of `checker`. A new worker does it, so it enters each cycle again, and most
+/// of them at another place. It stays there (`FileJob::other_order`).
+pub(super) fn check_backwards(checker: &mut Checker, file: Node, check: Check) -> Vec<Diagnostic> {
+    let mut other = Box::new(checker.worker());
+    other.is_stopped.clone_from(&checker.is_stopped);
+    other.begin_file(file);
+    other.job.backwards = true;
+    let (diagnostics, _) = with_lookups(|| check(&mut other, file));
+    checker.job.other_order = Some(other);
+    diagnostics
+}
+
+pub(super) fn same_diagnostics(a: &[Diagnostic], b: &[Diagnostic]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| equal_diagnostics(a, b))
+}
+
 /// One check of files by all checkers of a program.
 pub(super) struct Pass {
     files: Arc<Vec<Node>>,
@@ -538,7 +555,8 @@ impl Pass {
         }
         let is_own_cycle = |&(_, place, code, _): &_| place == i && CYCLE_CODES.contains(&code);
         if !depends_on_order && (has_cycle || errors.iter().any(is_own_cycle)) {
-            depends_on_order = !Self::is_same_backwards(checker, file, check, &diagnostics);
+            let again = check_backwards(checker, file, check);
+            depends_on_order = !same_diagnostics(&again, &diagnostics);
             if depends_on_order {
                 let name = source_file_file_name(file);
                 Stats::add_redo(|| format!("{name}: the errors of a cycle depend on the order"));
@@ -576,29 +594,6 @@ impl Pass {
             self.done.notify_all();
         }
         true
-    }
-
-    /// In a store: true when `file` has the same errors when it is checked from
-    /// its last statement to the first. A new worker does it, so it enters each
-    /// cycle again, and most of them at another place.
-    fn is_same_backwards(
-        checker: &Checker,
-        file: Node,
-        check: Check,
-        diagnostics: &[Diagnostic],
-    ) -> bool {
-        let mut other = Box::new(checker.worker());
-        other.is_stopped.clone_from(&checker.is_stopped);
-        other.begin_file(file);
-        other.job.backwards = true;
-        let (found, _) = with_lookups(|| check(&mut other, file));
-        // Its heap holds objects that the others use.
-        keep_heap(other);
-        found.len() == diagnostics.len()
-            && found
-                .iter()
-                .zip(diagnostics)
-                .all(|(a, b)| equal_diagnostics(a, b))
     }
 
     /// In a store: true when no file needs what the job of another file knows.

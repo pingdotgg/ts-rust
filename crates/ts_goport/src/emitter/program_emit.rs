@@ -888,6 +888,15 @@ impl PrintedFile {
         Self(print.print())
     }
 
+    /// True when `other` has the same outputs and errors.
+    pub(crate) fn is_same(&self, other: &Self) -> bool {
+        let errors = |file: &Self| file.0.emitter_diagnostics.get_diagnostics();
+        let (a, b) = (errors(self), errors(other));
+        self.0.kept == other.0.kept
+            && a.len() == b.len()
+            && a.iter().zip(&b).all(|(a, b)| equal_diagnostics(a, b))
+    }
+
     /// True when these are the outputs that an emit of the file with `target`
     /// makes.
     pub(crate) fn is_for(&self, target: &EmitterOptions) -> bool {

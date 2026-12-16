@@ -63,11 +63,12 @@ pub struct Emitter {
     pub js_part: Option<EmitPoolJob<EmitResult>>,
     /// PORT: not in Go. The outputs that wait for `write_kept`
     /// (`keep_outputs`).
-    kept: Option<Vec<Output>>,
+    pub(super) kept: Option<Vec<Output>>,
 }
 
 /// One printed output of a file.
-struct Output {
+#[derive(PartialEq)]
+pub(super) struct Output {
     file_name: String,
     text: String,
     /// The place of its source map comment. None for a source map.

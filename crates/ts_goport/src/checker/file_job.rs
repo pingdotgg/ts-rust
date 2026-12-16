@@ -16,6 +16,7 @@
 //! - a use of a private member in another file counts only when Go checks
 //!   that file first, with the same checker (`ForeignNodes::hidden_uses`).
 
+use crate::checker::worker::keep_heap;
 use crate::prelude::*;
 use goport_cell::index_map::Entry;
 use goport_cell::list::Word;
@@ -44,8 +45,10 @@ pub struct FileJob {
     // again. A second entry does nothing: equal errors are dropped.
     log: Vec<Undo>,
     /// Each list of statements is checked from its end
-    /// (`Pass::is_same_backwards`).
+    /// (`fast_check::check_backwards`).
     pub backwards: bool,
+    /// The worker that has checked the file so. It does not run.
+    pub other_order: Option<Box<Checker>>,
     /// The outputs of the file are made now (`Checker::begin_emit`). Go does
     /// that after the check of all files, so nobody sees an error of it.
     pub emits: bool,
@@ -242,7 +245,9 @@ impl Checker {
 
     /// The job ends. Nothing that only this job can know stays in the checker.
     pub(crate) fn end_file(&mut self) {
-        self.job = FileJob::default();
+        let job = std::mem::take(&mut self.job);
+        // Its heap holds objects that the others use.
+        job.other_order.map(keep_heap);
         self.frames.drop_private_values();
         // These memos can have types of the private values.
         self.flow_type_cache.clear();
