@@ -56,23 +56,9 @@ pub enum MapperData {
     Inference,
 }
 
-crate::checker::type_objects::scalar_enum!(
-    MapperData,
-    [
-        MapperData::Base,
-        MapperData::Simple,
-        MapperData::Array,
-        MapperData::ArrayToSingle,
-        MapperData::Deferred,
-        MapperData::UniqueLiteral,
-        MapperData::ReportUnreliable,
-        MapperData::ReportUnmeasurable,
-        MapperData::Restrictive,
-        MapperData::Permissive,
-        MapperData::Merged,
-        MapperData::Composite,
-        MapperData::Inference,
-    ]
+goport_cell::scalar_enum!(
+    MapperData: Base Simple Array ArrayToSingle Deferred UniqueLiteral ReportUnreliable
+        ReportUnmeasurable Restrictive Permissive Merged Composite; Inference
 );
 
 goport_cell::heap_struct! {

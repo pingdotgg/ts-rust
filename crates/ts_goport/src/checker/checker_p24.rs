@@ -125,6 +125,11 @@ impl Checker {
                 return symbol;
             }
         }
+        // The global object type is nil while the checker is made, and an
+        // error for an alias can look for a property by then.
+        if t.is_nil() {
+            crate::core::go_nil_dereference_at(0x0);
+        }
         SymbolId::NIL
     }
 
@@ -1238,6 +1243,11 @@ impl Checker {
         // that type may need further reduction to remove empty intersections.
         let reduced = self.get_reduced_type(t);
         let apparent = self.get_apparent_type(reduced);
+        // A global type is nil while the checker is made, and import
+        // attributes in a global augmentation can be checked by then.
+        if apparent.is_nil() {
+            crate::core::go_nil_dereference_at(0x0);
+        }
         self.get_reduced_type(apparent)
     }
 
@@ -2110,7 +2120,7 @@ impl Checker {
         } else if flags.intersects(TypeFlags::UNION_OR_INTERSECTION) {
             let mut source = t;
             if t.flags().intersects(TypeFlags::UNION) {
-                let origin = t.as_union_type().origin();
+                let origin = t.origin();
                 if origin.is_some() && origin.flags().intersects(TypeFlags::UNION_OR_INTERSECTION) {
                     source = origin;
                 }
@@ -2140,13 +2150,12 @@ impl Checker {
             if alias.is_nil() {
                 alias = self.instantiate_type_alias(t.alias(), m);
             }
-            let d = t.as_indexed_access_type();
-            let new_object_type = self.instantiate_type(d.object_type(), m);
-            let new_index_type = self.instantiate_type(d.index_type(), m);
+            let new_object_type = self.instantiate_type(t.object_type(), m);
+            let new_index_type = self.instantiate_type(t.index_type(), m);
             return self.get_indexed_access_type_ex(
                 new_object_type,
                 new_index_type,
-                d.access_flags(),
+                t.access_flags(),
                 Node::NIL, /*accessNode*/
                 alias,
             );

@@ -13,6 +13,7 @@
 use super::ast_generated::NAME;
 use super::factory::NodeSlots;
 use super::node::{HEADER, hook};
+use crate::core::go_panic;
 use crate::prelude::*;
 use crate::printer::EmitContext;
 
@@ -205,11 +206,11 @@ pub fn visit_node(v: &mut dyn NodeVisitor<'_>, node: Node) -> Node {
     if visited.kind() == SyntaxKind::SyntaxList {
         let nodes = visited.syntax_children();
         if nodes.len() != 1 {
-            panic!("Expected only a single node to be written to output");
+            go_panic("Expected only a single node to be written to output".to_string());
         }
         visited = nodes.get(0);
         if visited.kind() == SyntaxKind::SyntaxList {
-            panic!("The result of visiting and lifting a Node may not be SyntaxList");
+            go_panic("The result of visiting and lifting a Node may not be SyntaxList".to_string());
         }
     }
     visited
@@ -295,7 +296,7 @@ fn lift_to_block(v: &dyn NodeVisitor<'_>, mut node: Node) -> Node {
         };
     }
     if node.kind() == SyntaxKind::SyntaxList {
-        panic!("The result of visiting and lifting a Node may not be SyntaxList");
+        go_panic("The result of visiting and lifting a Node may not be SyntaxList".to_string());
     }
     node
 }
