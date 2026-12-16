@@ -194,11 +194,8 @@ struct CheckerPool {
     split: Option<fast_check::Split>,
     /// Fast mode: the first check pass.
     pass: Option<OfThreads<fast_check::Pass>>,
-    /// A store: the first check pass until it starts, when it is made before.
+    /// The first check pass until it starts, when it is made before.
     next_pass: Option<fast_check::Pass>,
-    /// Fast mode: a checker had a job before the first check pass (the
-    /// signatures of an incremental build), so the checkers are not equal.
-    worked: bool,
     /// The checkers are workers of a store (`checker/worker.rs`).
     store: StoreOnly<StoreAnswers>,
 }
@@ -634,10 +631,13 @@ pub(crate) struct VersionTables {
     /// the checker pool is made. Only the check pass of fast mode
     /// (`fast_check`) and `restart_checkers` change an entry; Go never does.
     file_associations: OnceLock<Vec<AtomicUsize>>,
+    /// Fast mode: the checker of each file in Go. Not in Go.
+    go_split: ls_program::GoSplit,
+    /// `go_split` by file index, with the place of the file in the program
+    /// (`place_in_go`).
+    places_in_go: OnceLock<Vec<(usize, usize)>>,
     /// Go `Program.declarationDiagnosticCache`.
     declaration_diagnostic_cache: Mutex<DeclarationDiagnostics>,
-    /// Fast mode: see `with_shared_variances`. Not in Go.
-    shared_variances: Mutex<FxHashMap<Node, Vec<crate::flags::VarianceFlags>>>,
     /// In a program with a store: see `file_jobs::plan_emit`.
     planned_emit: Mutex<file_jobs::PlannedEmit>,
     /// The file system answers of Go `p.Host().FS()`, a `cachedvfs.FS`
@@ -683,7 +683,8 @@ impl VersionTables {
             _kept_files: Vec::new(),
             file_associations: OnceLock::new(),
             declaration_diagnostic_cache: Mutex::new(FxHashMap::default()),
-            shared_variances: Mutex::default(),
+            go_split: Default::default(),
+            places_in_go: OnceLock::new(),
             planned_emit: Mutex::default(),
             host_fs_cache: Default::default(),
             package_json_cache: Arc::default(),
@@ -2778,13 +2779,12 @@ fn program_size(np: &crate::frontend::compiler::NewProgram) -> crate::fast_mode:
 /// or one source file. Go has one answer for such a program, so its check
 /// needs no rules (`shared_rules.rs`).
 fn has_files_to_share(np: &crate::frontend::compiler::NewProgram) -> bool {
-    let store = crate::fast_mode::store();
-    if store && crate::tracing::get().is_some() {
+    if crate::fast_mode::enabled() && crate::tracing::get().is_some() {
         // A trace tells what each checker of Go does, and with which types.
         return false;
     }
     // A test of the store with few threads has the rules too.
-    store && crate::fast_mode::store_threads().is_some()
+    crate::fast_mode::enabled() && crate::fast_mode::store_threads().is_some()
         || !np.single_threaded()
             && np.options().checkers != Some(1)
             && program_size(np).source_files > 1
@@ -2798,7 +2798,8 @@ fn checker_count_of(
     size: impl FnOnce() -> crate::fast_mode::Size,
 ) -> usize {
     let mut checker_count: i64 = 4;
-    let store_threads = || crate::fast_mode::store_threads().filter(|_| crate::fast_mode::store());
+    let store_threads =
+        || crate::fast_mode::store_threads().filter(|_| crate::fast_mode::enabled());
     if single_threaded {
         checker_count = 1;
     } else if let Some(threads) = store_threads() {
@@ -2845,6 +2846,12 @@ fn create_checkers() -> CheckerPool {
     let associations = match go_frontend_program() {
         Some(np) => {
             let (associations, split) = ls_program::take_checker_split(&np, count);
+            if split.is_some() {
+                // Not the count of threads that the check has.
+                let count = np.options().checkers.map_or(4, i64::from);
+                let count = if np.single_threaded() { 1 } else { count };
+                (tables.go_split).plan(&np, limit_checkers(count, tables.source_files.len()));
+            }
             pool.split = split;
             associations
         }
@@ -2861,12 +2868,35 @@ fn create_checkers() -> CheckerPool {
     pool
 }
 
+/// Fast mode: the checker of Go that has `file`, and the place of the file in the
+/// program. The checker takes its files in the order of the program.
+fn place_in_go(file: Node) -> (usize, usize) {
+    with_tables(|tables| {
+        let places = tables.places_in_go.get_or_init(|| {
+            let mut places = vec![(0, 0); tables.file_id_limit()];
+            let checkers = tables.go_split.checkers().iter();
+            for (at, (file, &checker)) in tables.source_files.iter().zip(checkers).enumerate() {
+                places[file.file_index()] = (checker, at);
+            }
+            places
+        });
+        places[file.file_index()]
+    })
+}
+
+/// Fast mode: true when one checker of Go checks both files, and `file` before
+/// `other`.
+pub fn goes_before(file: Node, other: Node) -> bool {
+    let ((checker, at), (other_checker, other_at)) = (place_in_go(file), place_in_go(other));
+    checker == other_checker && at < other_at
+}
+
 /// True when the checkers of the current program are workers of a store
 /// (`checker/worker.rs`). They forget what belongs to a file with the job of
 /// the file, so each later question about a file is a job of its own, and the
 /// jobs of the check make the outputs (`file_jobs`).
 pub(crate) fn uses_store() -> bool {
-    crate::fast_mode::store()
+    crate::fast_mode::enabled()
 }
 
 /// PORT: not in Go. Ends the checkers of the current program and makes new
@@ -2885,14 +2915,6 @@ fn restart_checkers() {
     file_jobs::drop_planned_emit();
     // Makes the new ones: a file has another checker now.
     with_pool(|_| ());
-}
-
-/// PORT: not in Go. Gives this worker thread a new checker
-/// (`fast_check::Pass::next`). The old one stays in memory, as all checkers of
-/// a one-program process do.
-fn renew_checker(index: usize) {
-    let checker = Box::new(Checker::new(index));
-    std::mem::forget(WORKER_CHECKER.with(|slot| slot.borrow_mut().replace(checker)));
 }
 
 /// What the first checker of a store gives to the others.
@@ -2992,7 +3014,6 @@ fn start_checkers(count: usize) -> CheckerPool {
         split: None,
         pass: None,
         next_pass: None,
-        worked: false,
         store: StoreOnly::new(store, StoreAnswers::default),
     }
 }
@@ -3006,7 +3027,6 @@ fn start_checkers(count: usize) -> CheckerPool {
         split: None,
         pass: None,
         next_pass: None,
-        worked: false,
         store: StoreOnly::default(),
     }
 }
@@ -3151,7 +3171,6 @@ fn send_thread_job<R: Send + 'static>(
         let job: Job = Box::new(move || {
             let _ = sender.send(std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)));
         });
-        pool.worked |= pool.split.is_some();
         pool.workers[index]
             .send(job)
             .expect("checker thread stopped");
@@ -3399,23 +3418,8 @@ fn pool_get_global_diagnostics() -> Vec<Diagnostic> {
         });
         return sort_and_deduplicate_diagnostics(found);
     }
-    // PORT: fast mode. The checkers of a new pool are all equal, so one
-    // answers for all, and the check starts before the others are ready.
-    let (is_new, pass) = with_pool(|pool| {
-        let pass = pool.pass.clone().filter(|_| !pool.worked);
-        (pool.split.is_some() && !pool.worked, pass)
-    });
-    if let Some(pass) = pass {
-        return sort_and_deduplicate_diagnostics(pass.globals());
-    }
-    let receivers = (0..if is_new { 1 } else { checker_count() })
-        .map(|index| send_job(index, |checker| checker.get_global_diagnostics()))
-        .collect();
-    if is_new {
-        // The question changes no checker.
-        with_pool(|pool| pool.worked = false);
-    }
-    sort_and_deduplicate_diagnostics(wait_jobs(receivers).into_iter().flatten().collect())
+    let found = for_each_checker_parallel(|_, checker| checker.get_global_diagnostics());
+    sort_and_deduplicate_diagnostics(found.concat())
 }
 
 // Go: compiler/checkerpool.go:476 forEachCheckerGroupDo
@@ -3468,12 +3472,9 @@ fn new_pass(files: &[Node]) -> Option<fast_check::Pass> {
         return None;
     }
     let split = with_pool(|pool| pool.split.take())?;
-    let store = pool_has_store();
-    let pass = fast_check::Pass::new(Arc::new(files.to_vec()), &split, store);
-    if store {
-        // Each check of files is a pass there.
-        with_pool(|pool| pool.split = Some(split));
-    }
+    let pass = fast_check::Pass::new(Arc::new(files.to_vec()), &split);
+    // Each check of files is a pass.
+    with_pool(|pool| pool.split = Some(split));
     Some(pass)
 }
 
@@ -3539,7 +3540,7 @@ fn start_checker_group_do(
 /// (`emitter::program_emit::early_emit_options_allow`): an emit job goes to
 /// the checker of its file when it is sent. Loading thread only.
 pub(crate) fn checkers_share_files() -> bool {
-    crate::fast_mode::shares_files_among(checker_count()) && !options().no_check.is_true()
+    crate::fast_mode::enabled() && !options().no_check.is_true()
 }
 
 // ---------------------------------------------------------------------------
@@ -4044,20 +4045,6 @@ fn get_declaration_diagnostics_for_file(source_file: Node) -> Vec<Diagnostic> {
     with_declaration_diagnostic_cache(|cache| {
         let entry = cache.entry(source_file).or_insert((diagnostics, lookups));
         entry.0.clone()
-    })
-}
-
-/// Fast mode: the variances of the generic types of the current program that
-/// a checker computed (`get_variances_worker`), by the first declaration of
-/// the type. Not in Go.
-pub(crate) fn with_shared_variances<R>(
-    f: impl FnOnce(&mut FxHashMap<Node, Vec<crate::flags::VarianceFlags>>) -> R,
-) -> R {
-    with_tables(|tables| {
-        f(&mut tables
-            .shared_variances
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner))
     })
 }
 

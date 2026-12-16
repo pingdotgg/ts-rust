@@ -856,7 +856,7 @@ fn build_program(
         tables: TablesSlot::new(tables_of(np, previous), one_program),
     };
     assert!(program.state.set(program_state).is_ok());
-    if !one_program && crate::fast_mode::store() && checks_as_go() {
+    if !one_program && crate::fast_mode::enabled() && checks_as_go() {
         crate::fast_mode::check_as_go(program);
     }
     program

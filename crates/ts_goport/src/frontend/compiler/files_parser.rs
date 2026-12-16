@@ -1200,7 +1200,7 @@ impl FilesParser {
             redirect_targets_map: &'a mut Option<FxHashMap<Path, Vec<String>>>,
             redirect_files_by_path: &'a mut Option<FxHashMap<Path, RedirectsFile>>,
             package_id_to_source_file: &'a mut Option<Vec<Option<usize>>>,
-            /// In a program with a store: the files that `files` import.
+            /// In fast mode: the files that `files` import.
             import_graph: Option<ImportGraph>,
             /// For `import_graph`: the position in `files` of each task.
             places: Vec<u32>,
@@ -1563,7 +1563,7 @@ impl FilesParser {
             package_id_to_source_file: &mut package_id_to_source_file,
             recorded_duplicates: FxHashMap::default(),
             total_file_count,
-            import_graph: crate::fast_mode::store().then(ImportGraph::default),
+            import_graph: crate::fast_mode::enabled().then(ImportGraph::default),
             places: vec![NO_PLACE; self.tasks.len()],
             same_places: Vec::new(),
             parser: self,

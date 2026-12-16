@@ -229,7 +229,7 @@ pub struct ProcessedFiles {
     /// Keeps the nodes of the two maps above alive. Whoever shares the maps shares it too.
     pub synthetic_imports: Arc<Mutex<NodeMemory>>,
     pub lib_files: Arc<FxHashMap<Path, Arc<LibFile>>>,
-    /// Empty in a program without a store.
+    /// Empty without fast mode.
     pub import_graph: Arc<ImportGraph>,
     // List of present unsupported extensions
     pub source_files_found_searching_node_modules: Arc<FxHashSet<Path>>,

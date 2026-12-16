@@ -14,7 +14,9 @@ use std::process::{Command, Output};
 const FAST_VARS: &[&str] = &[
     "GOPORT_FAST",
     "GOPORT_FAST_NEVER_ORDER",
-    "GOPORT_FAST_SPLIT",
+    "GOPORT_STORE",
+    "GOPORT_STORE_ORDER",
+    "GOPORT_STORE_THREADS",
 ];
 
 /// Writes `files` to a new scratch dir and returns it.
@@ -29,9 +31,16 @@ fn scratch(name: &str, files: &[(String, String)]) -> PathBuf {
 }
 
 /// Runs tsgo with `args` in `dir`, with only the fast-mode variables in
-/// `vars`.
+/// `vars`. With `--fast` the checkers share one store.
 fn tsgo(dir: &Path, args: &[&str], vars: &[(&str, &str)]) -> Output {
-    run_bin(env!("CARGO_BIN_EXE_tsgo"), dir, args, vars)
+    let store = [("GOPORT_STORE", "1")];
+    let is_fast = args.contains(&"--fast");
+    let vars: Vec<_> = store
+        .into_iter()
+        .filter(|_| is_fast)
+        .chain(vars.iter().copied())
+        .collect();
+    run_bin(env!("CARGO_BIN_EXE_tsgo"), dir, args, &vars)
 }
 
 /// Runs the bin `exe` as `tsgo` does.
@@ -117,14 +126,12 @@ fn fast_mode_is_off_by_default() {
     };
     assert_eq!(run("default", &[], &[]), 4);
 
-    // 7 (201 files / 32) with many cores, fewer with few cores: the unit test
-    // of `fast_mode` has the numbers.
+    // At most 7 (201 files / 32), fewer with few cores: the unit test of
+    // `fast_mode` has the numbers. A worker without a file writes no types.
     let fast = run("flag", &["--fast"], &[]);
     assert!((4..=7).contains(&fast), "{fast} checkers");
-    if std::thread::available_parallelism().is_ok_and(|cores| cores.get() >= 14) {
-        assert_eq!(fast, 7);
-    }
-    assert_eq!(run("env", &[], &[("GOPORT_FAST", "1")]), fast);
+    let env = [("GOPORT_FAST", "1"), ("GOPORT_STORE", "1")];
+    assert_eq!(run("env", &[], &env), fast);
     assert_eq!(run("flag-4", &["--fast", "--checkers", "4"], &[]), 4);
     fs::remove_dir_all(&dir).unwrap();
 }
@@ -197,8 +204,8 @@ fn split_go(checkers: usize) -> String {
 ///
 /// The checkers of `--fast` share out the files while they check, so the
 /// files of each checker change from run to run. The TS5114 errors make
-/// `--fast` check again with Go's split. `GOPORT_FAST_SPLIT=random:<seed>`
-/// starts from a random split. Without `--fast` it does nothing.
+/// `--fast` check again with Go's split. `GOPORT_STORE_ORDER=<seed>` is a
+/// random order of the files. Without `--fast` it does nothing.
 #[test]
 fn same_output_on_every_run() {
     let mut files = vec![("deep.ts".to_string(), format!("{REC_TS}\n"))];
@@ -232,10 +239,9 @@ fn same_output_on_every_run() {
         }
     }
     for seed in ["1", "2", "3", "4", "5"] {
-        let split = format!("random:{seed}");
-        let vars = [("GOPORT_FAST_SPLIT", split.as_str())];
-        check_with(&["--fast"], &vars, 4, &format!("--fast, {split}"));
-        check_with(&[], &vars, 4, &format!("{split} without --fast"));
+        let vars = [("GOPORT_STORE_ORDER", seed)];
+        check_with(&["--fast"], &vars, 4, &format!("--fast, order {seed}"));
+        check_with(&[], &vars, 4, &format!("order {seed} without --fast"));
     }
     fs::remove_dir_all(&dir).unwrap();
 }
@@ -442,11 +448,115 @@ export function get() {{ return options; }}
         check(&["--fast"], &[], &format!("--fast, run {run}"));
     }
     for seed in ["1", "2", "3"] {
-        let split = format!("random:{seed}");
-        let vars = [("GOPORT_FAST_SPLIT", split.as_str())];
-        check(&["--fast"], &vars, &format!("--fast, {split}"));
+        let vars = [("GOPORT_STORE_ORDER", seed)];
+        check(&["--fast"], &vars, &format!("--fast, order {seed}"));
     }
     fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The text of a program without `--fast`. With it the text is the same in the
+/// other order of the files and in random orders, with 1 and 4 threads.
+fn text_in_each_order(name: &str, files: &[(&str, &str)], root: &str) -> String {
+    let files: Vec<(String, String)> = files
+        .iter()
+        .map(|&(name, text)| (name.into(), text.into()))
+        .collect();
+    let dir = scratch(name, &files);
+    let args = [
+        "--noEmit",
+        "--strict",
+        "--target",
+        "esnext",
+        "--module",
+        "esnext",
+        "--moduleResolution",
+        "bundler",
+        root,
+        "--fast",
+    ];
+    let text = stdout(&tsgo(&dir, &args[..args.len() - 1], &[]));
+    assert_eq!(stdout(&tsgo(&dir, &args, &[])), text, "{name}");
+    for order in ["rev", "1", "2", "3", "4"] {
+        for threads in ["1", "4"] {
+            let vars = [
+                ("GOPORT_STORE_ORDER", order),
+                ("GOPORT_STORE_THREADS", threads),
+            ];
+            let label = format!("{name}: order {order}, {threads} threads");
+            assert_eq!(stdout(&tsgo(&dir, &args, &vars)), text, "{label}");
+        }
+    }
+    fs::remove_dir_all(&dir).unwrap();
+    text
+}
+
+/// `w` has an error only when a check comes to the circle through `w`, as that
+/// of `d.ts` does. Go gives `d.ts` and `b.ts` to two checkers, so this error
+/// does not show.
+#[test]
+fn an_error_of_a_circle_shows_as_in_go() {
+    let files = [
+        ("a.ts", "import { y } from './b';\nexport var x = y;\n"),
+        (
+            "b.ts",
+            "import { x } from './a';\nimport './d';\nexport var y = [x, 1 as any ? w : 1];\nexport var w = { a: x };\n",
+        ),
+        ("d.ts", "import { w } from './b';\nexport const n = w;\n"),
+    ];
+    let text = text_in_each_order("circle_error", &files, "a.ts");
+    assert_eq!(text.matches(": error TS").count(), 3, "{text}");
+    assert!(!text.contains("b.ts(4,"), "{text}");
+}
+
+/// `index.ts` gives `ApiModules` a second symbol. Go adds the member with the
+/// computed name to the symbol that is asked first. (The packages of
+/// `@reduxjs/toolkit` have this form.)
+#[test]
+fn a_member_with_a_computed_name_is_added_as_in_go() {
+    let files = [
+        (
+            "api.ts",
+            "import type { CoreModule } from './core';
+export interface ApiModules<A> {}
+export declare type ModuleName = keyof ApiModules<any>;
+export declare type Module<Name extends ModuleName> = { name: Name; init<A>(api: Api<A, ModuleName>): void };
+export declare type Api<A, Enhancers extends ModuleName = CoreModule> = ApiModules<A>[Enhancers] & {
+    inject<N>(_: { over?: N }): Api<A & N, Enhancers>;
+};
+",
+        ),
+        (
+            "core.ts",
+            "import type { Module } from './api';
+export declare const coreName: unique symbol;
+export declare type CoreModule = typeof coreName;
+declare module './api' { interface ApiModules<A> { [coreName]: { reducer: A } } }
+export declare const coreModule: () => Module<CoreModule>;
+",
+        ),
+        (
+            "index.ts",
+            "export type { Api, ApiModules, Module } from './api';\nexport { coreModule, coreName } from './core';\n",
+        ),
+        (
+            "react.ts",
+            "import type { Module } from './api';
+export declare const reactName: unique symbol;
+export declare type ReactModule = typeof reactName;
+declare module './index' { interface ApiModules<A> { [reactName]: { hook: A } } }
+export declare const reactModule: () => Module<ReactModule>;
+",
+        ),
+        (
+            "use.ts",
+            "import type { Api, coreName } from './index';
+import type { reactName } from './react';
+export declare const api: Api<string, typeof coreName | typeof reactName>;
+",
+        ),
+    ];
+    let text = text_in_each_order("late_member", &files, "use.ts");
+    assert_eq!(text.matches(": error TS2344").count(), 3, "{text}");
 }
 
 /// Functions and variables with inferred types of each form that a checker of
@@ -570,10 +680,10 @@ fn inferred_types_are_those_of_go() {
         let errors = 12 * (types.len() + 1) + if cycle { 2 } else { 0 };
         assert_eq!(want.matches("error TS").count(), errors, "{want}");
         for seed in 0..8 {
-            let split = format!("random:{seed}");
-            let vars = [("GOPORT_FAST_SPLIT", split.as_str())];
+            let order = format!("{seed}");
+            let vars = [("GOPORT_STORE_ORDER", order.as_str())];
             let output = tsgo(&dir, &["--fast", "--checkers", "8"], &vars);
-            assert_eq!(stdout(&output), want, "{split}, cycle: {cycle}");
+            assert_eq!(stdout(&output), want, "order {order}, cycle: {cycle}");
         }
         fs::remove_dir_all(&dir).unwrap();
     }
