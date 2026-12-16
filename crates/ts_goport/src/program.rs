@@ -662,7 +662,7 @@ pub(crate) struct VersionTables {
     go: Option<go_frontend::GoSharedState>,
     /// Set when the files of the program are bound (`bind_all`). A bind that
     /// panics leaves it unset.
-    bound: OnceLock<()>,
+    bound: OnceLock<BoundFiles>,
     /// Go `Program.packagesMap`, made on first use (`get_packages_map`).
     packages_map: OnceLock<Arc<FxHashMap<String, bool>>>,
 }
@@ -1112,7 +1112,10 @@ pub fn new_alias_resolver_program(
     for &file in files {
         bind_source_file(file);
     }
-    held_tables(program).bound.get_or_init(|| {});
+    let notes = root_files.iter().map(|&file| BindNote::of(file));
+    held_tables(program)
+        .bound
+        .get_or_init(|| BoundFiles::of(notes));
     ALIAS_RESOLVERS.with(|resolvers| resolvers.borrow_mut().insert(program.id, resolver));
     AliasResolverProgramScope {
         program,
@@ -1173,27 +1176,27 @@ pub fn bind_all() {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
-        let mut files: Vec<Node> = program
-            .source_files()
-            .filter(|file| file.file_bind.get().is_none())
-            .map(|file| file.root)
-            .collect();
         // PERF: a file of `bind_after_parse` is not read again, unless it has
         // a class for `give_private_name_class_ids`.
-        let mut done: FxHashSet<Node> = FxHashSet::default();
-        if !cfg!(target_family = "wasm") {
-            for file in std::mem::take(&mut *bound_after_parse()) {
-                if !file.has_private_names() {
-                    done.insert(file.root());
-                }
-                file.install();
+        let mut notes = vec![None; tables.file_id_limit()];
+        for note in std::mem::take(&mut *bound_after_parse()) {
+            if let Some(slot) = notes.get_mut(note.file.file_index()) {
+                *slot = Some(note);
             }
         }
-        files.retain(|file| !done.contains(file));
-        let new_files = files.clone();
-        files.retain(|&file| !source_file_is_bound(file));
-        // wasm has one thread.
-        if program.single_threaded() || cfg!(target_family = "wasm") {
+        let note = |file: Node| -> Option<BindNote> { notes[file.file_index()] };
+        let all = || tables.source_files.iter().copied();
+        let new_files: Vec<Node> = all()
+            .filter(|&file| {
+                note(file).map_or_else(|| !source_file_is_bound(file), |n| n.private_names)
+            })
+            .collect();
+        let mut files = new_files.clone();
+        files.retain(|&file| note(file).is_none());
+        if files.is_empty() && early.is_none() {
+            // All are bound.
+        } else if program.single_threaded() || cfg!(target_family = "wasm") {
+            // wasm has one thread.
             // Go `core.singleThreadedWorkGroup` runs the queued binds
             // last-queued-first (core/workgroup.go:67).
             for &file in files.iter().rev() {
@@ -1217,7 +1220,64 @@ pub fn bind_all() {
         if let Some(go) = &tables.go {
             go.mark_program_bound();
         }
+        BoundFiles::of(all().map(|file| note(file).unwrap_or_else(|| BindNote::of(file))))
     });
+}
+
+/// What the start of a checker reads of the program files.
+#[derive(Clone, Default)]
+pub(crate) struct BoundFiles {
+    /// The files that change the globals (`checker::changes_globals`), in
+    /// program order.
+    pub global_files: Vec<Node>,
+    pub has_js_files: bool,
+}
+
+impl BoundFiles {
+    /// `notes`: of each program file, in program order.
+    fn of(notes: impl Iterator<Item = BindNote>) -> Self {
+        let mut bound = BoundFiles::default();
+        for note in notes {
+            if note.changes_globals {
+                bound.global_files.push(note.file);
+            }
+            bound.has_js_files |= note.is_js;
+        }
+        bound
+    }
+}
+
+/// Binds the files of the current program (`bind_all`).
+pub(crate) fn bound_files() -> BoundFiles {
+    bind_all();
+    let bound = held_tables(prog()).bound.get().cloned();
+    bound.expect("the files are bound")
+}
+
+/// What the steps after the bind look for in a file.
+// PERF: the thread that binds the file notes it, when the file is in its cache.
+// To read each file again took one thread 2 ms for the 5,000 files of a web app,
+// before the first check.
+#[derive(Clone, Copy)]
+struct BindNote {
+    file: Node,
+    /// `give_private_name_class_ids` finds a class.
+    private_names: bool,
+    /// See `BoundFiles`.
+    changes_globals: bool,
+    is_js: bool,
+}
+
+impl BindNote {
+    /// The note of a bound file.
+    fn of(file: Node) -> Self {
+        BindNote {
+            file,
+            private_names: !file_bind_data(file).private_name_classes.is_empty(),
+            changes_globals: crate::checker::changes_globals(file),
+            is_js: is_source_file_js(file),
+        }
+    }
 }
 
 /// Go binder.go:375: Go's bind gives each class with private names its
@@ -1644,10 +1704,10 @@ pub(crate) fn test_bind_on_threads(files: &[Node]) -> impl FnOnce() + use<> {
 /// after its parse (`bind_after_parse`).
 static BIND_AFTER_PARSE: AtomicBool = AtomicBool::new(false);
 
-/// The files that `bind_after_parse` bound. `bind_all` installs them.
-static BOUND_AFTER_PARSE: Mutex<Vec<BoundFile>> = Mutex::new(Vec::new());
+/// The files that `bind_after_parse` bound, until `bind_all`.
+static BOUND_AFTER_PARSE: Mutex<Vec<BindNote>> = Mutex::new(Vec::new());
 
-fn bound_after_parse() -> std::sync::MutexGuard<'static, Vec<BoundFile>> {
+fn bound_after_parse() -> std::sync::MutexGuard<'static, Vec<BindNote>> {
     BOUND_AFTER_PARSE
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -1688,10 +1748,13 @@ pub(crate) fn bind_after_parse(file: &SourceFile) -> bool {
         BIND_AFTER_PARSE.store(false, Ordering::Relaxed);
         return true;
     }
-    let bound = bind_new_source_file(file.root);
-    let done = bound.is_some();
-    bound_after_parse().extend(bound);
-    done
+    let Some(bound) = bind_new_source_file(file.root) else {
+        return false;
+    };
+    bound.install();
+    let note = BindNote::of(file.root);
+    bound_after_parse().push(note);
+    true
 }
 
 /// Starts the parallel bind of `program_files`, the files of a one-program
@@ -1729,13 +1792,12 @@ pub(crate) fn start_early_bind(program_files: &[Arc<SourceFile>]) {
         return;
     }
     let options = &prog().options;
-    let bound: FxHashSet<Node> = bound_after_parse().iter().map(BoundFile::root).collect();
     let mut files: Vec<Node> = Vec::with_capacity(program_files.len());
     for file in program_files {
         if has_syntactic_diagnostics(file, options) {
             return;
         }
-        if file.file_bind.get().is_none() && !bound.contains(&file.root) {
+        if file.file_bind.get().is_none() {
             files.push(file.root);
         }
     }
@@ -4482,7 +4544,9 @@ pub fn identifier_count() -> i64 {
 // value.
 pub fn symbol_count() -> i32 {
     let mut count: u32 = 0;
-    for file in prog().source_files() {
+    // Go has not bound the files of `bind_after_parse` before `bind_all`.
+    let is_bound = held_tables(prog()).bound.get().is_some() || bound_after_parse().is_empty();
+    for file in prog().source_files().filter(|_| is_bound) {
         count += file
             .file_bind
             .get()

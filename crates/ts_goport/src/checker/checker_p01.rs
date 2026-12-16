@@ -473,7 +473,7 @@ pub struct Fixed {
     pub compiler_options: &'static CompilerOptions,
     /// Not in Go: a file of the program is a JS file.
     pub has_js_files: bool,
-    pub file_index_map: Arc<FxHashMap<Node, i32>>,
+    pub file_index_map: Arc<FileIndexMap>,
     pub language_version: ScriptTarget,
     pub module_kind: ModuleKind,
     pub module_resolution_kind: ModuleResolutionKind,
@@ -616,13 +616,13 @@ impl std::ops::Deref for Checker {
 
 impl Fixed {
     /// `store`: the checkers share one store of types.
-    fn new(program: &'static GoProgram, files: &[Node], store: bool, is_fast: bool) -> Self {
+    fn new(program: &'static GoProgram, has_js_files: bool, store: bool, is_fast: bool) -> Self {
         let compiler_options = &program.options;
         Self {
             program,
             compiler_options,
-            has_js_files: files.iter().any(|&file| is_source_file_js(file)),
-            file_index_map: Arc::new(create_file_index_map(files)),
+            has_js_files,
+            file_index_map: Arc::new(FileIndexMap::new(&crate::program::source_files())),
             language_version: compiler_options.get_emit_script_target(),
             module_kind: compiler_options.get_emit_module_kind(),
             module_resolution_kind: compiler_options.get_module_resolution_kind(),
@@ -1251,10 +1251,9 @@ impl Checker {
     /// `store`: more checkers can go on after its start (`Checker::start`).
     pub(crate) fn first(checker_index: usize, store: bool, is_fast: bool) -> Checker {
         goport_cell::writers::end();
-        bind_all();
+        let bound = crate::program::bound_files();
         let program = prog();
-        let files: Vec<Node> = program.source_files().map(|f| f.root).collect();
-        let fixed = Fixed::new(program, &files, store, is_fast);
+        let fixed = Fixed::new(program, bound.has_js_files, store, is_fast);
         let mut c = Checker::with_start(checker_index, Start::new(fixed, store));
         // Go: compiler/checkerpool.go:375 makes the tracer when the pool
         // has a tracing session; NewChecker stores it (checker.go:941).
@@ -1263,7 +1262,7 @@ impl Checker {
         c.fixed.lazy_globals = LazyGlobals::alloc(&c.heap);
         // PORT: Go `make(ast.SymbolTable, n)` sizes the map, and so does this.
         let global_symbol_count =
-            usize::try_from(c.count_global_symbols(&files)).expect("negative symbol count");
+            usize::try_from(c.count_global_symbols(&bound.global_files)).expect("negative symbol count");
         c.fixed.globals = SymbolTable::with_capacity(&c.heap, global_symbol_count);
         c.fixed.undefined_symbol = c.new_symbol(SymbolFlags::PROPERTY, "undefined");
         c.fixed.arguments_symbol = c.new_symbol(SymbolFlags::PROPERTY, "arguments");
@@ -1523,7 +1522,7 @@ impl Checker {
         .map(|s| c.get_string_literal_type(s))
         .collect();
         c.fixed.typeof_type = c.get_union_type(&typeof_types);
-        c.initialize_checker(&files);
+        c.initialize_checker(&bound.global_files);
         c.fixed.start_type_count = c.type_count;
         c
     }

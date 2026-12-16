@@ -1900,8 +1900,8 @@ impl FileLoader {
                 }
             }
 
+            t.noted = super::files_parser::noted(&resolutions_in_file);
             t.resolutions_in_file = resolutions_in_file;
-            t.may_note = true;
             t.resolutions_trace = resolutions_trace;
         }
     }

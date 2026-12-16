@@ -560,7 +560,7 @@ impl Checker {
         }
         let file = get_source_file_of_node(declaration);
         if file != last_file.0 || file.is_nil() {
-            *last_file = (file, self.file_index_map.get(&file).copied().unwrap_or(-1));
+            *last_file = (file, self.file_index_map.get(file).unwrap_or(-1));
         }
         if last_file.1 >= 0 {
             // The sign bit flip maps `i32` order onto `u32` order.
@@ -691,8 +691,8 @@ impl Checker {
         let s1 = get_source_file_of_node(n1);
         let s2 = get_source_file_of_node(n2);
         if s1 != s2 {
-            let f1 = self.file_index_map.get(&s1).copied().unwrap_or(0);
-            let f2 = self.file_index_map.get(&s2).copied().unwrap_or(0);
+            let f1 = self.file_index_map.get(s1).unwrap_or(0);
+            let f2 = self.file_index_map.get(s2).unwrap_or(0);
             if f1 == f2 {
                 self.type_order.not_transitive.set(true);
             }

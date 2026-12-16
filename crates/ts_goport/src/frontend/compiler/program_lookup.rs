@@ -517,14 +517,17 @@ impl NewProgram {
         // this last, after the lookup of the file.
         let mut seen_directories: FxHashSet<&str> = FxHashSet::default();
         let mut packages = Vec::new();
-        for (file_path, meta) in self.processed_files.source_file_meta_datas.iter() {
-            let directory = meta.package_json_directory.as_str();
-            if directory.is_empty() || seen_directories.contains(directory) {
+        // PORT: Go ranges over `sourceFileMetaDatas`, in random order.
+        for file in self.get_source_files() {
+            let meta = self.processed_files.source_file_meta_datas.get(file.path());
+            let Some(meta) = meta else {
                 continue;
-            }
-            // PORT: Go passes a possibly nil file to `SourceFileMayBeEmitted`.
-            let source_file = self.get_source_file_by_path(file_path);
-            if !source_file.is_some_and(|f| self.source_file_may_be_emitted(&f, false)) {
+            };
+            let directory = meta.package_json_directory.as_str();
+            if directory.is_empty()
+                || seen_directories.contains(directory)
+                || !self.source_file_may_be_emitted(file, false)
+            {
                 continue;
             }
             seen_directories.insert(directory);
