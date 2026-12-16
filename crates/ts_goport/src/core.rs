@@ -195,6 +195,9 @@ pub struct GoProgram {
     pub(crate) state: goport_cell::once::OnceLock<crate::program::ProgramState>,
     /// Fast mode is off for this program (`fast_mode::check_as_go`).
     pub(crate) checks_as_go: std::sync::atomic::AtomicBool,
+    /// Three other projects of the build are checked at the same time
+    /// (`Orchestrator::note_busy_depths`).
+    pub(crate) shares_cores: std::sync::atomic::AtomicBool,
     /// A first check has given ids to the symbols (`program::restart_checkers`).
     pub(crate) checks_again: std::sync::atomic::AtomicBool,
 }
