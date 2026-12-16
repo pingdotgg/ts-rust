@@ -463,6 +463,29 @@ fn a_run_after_an_edit_finds_the_errors_of_go() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
+/// Go checks `create.ts` first, where the circle of `create` begins. The job of
+/// `use.ts` can enter the circle at another place, and no error tells it.
+#[test]
+fn a_circle_of_two_files_has_the_outputs_of_go() {
+    let create = "export function create() { return (next: ReturnType<typeof create>) => null; }\n";
+    let use_ = "import { create } from './create';\nexport const app = { start() { return create(); } };\nexport const n: number = app.start();\n";
+    let more =
+        "import { create } from './create';\nexport const more = { create: () => create };\n";
+    let files = [("create.ts", create), ("use.ts", use_), ("more.ts", more)];
+    let files = files.map(|(name, text)| (name.into(), text.into()));
+    let dir = scratch("circle_dts", &files);
+    for implicit_any in ["true", "false"] {
+        let args = "create.ts use.ts more.ts --declaration --outDir out --fast --noImplicitAny";
+        let args: Vec<_> = args.split(' ').chain([implicit_any]).collect();
+        let error = "use.ts(3,14): error TS2322: Type '(next: ReturnType<typeof create>) => null' is not assignable to type 'number'.\n";
+        assert_eq!(stdout(&tsgo(&dir, &args, &[])), error, "{args:?}");
+        let dts = fs::read_to_string(dir.join("out/use.d.ts")).unwrap();
+        let start = "start(): (next: ReturnType<typeof create>) => null;";
+        assert!(dts.contains(start), "{args:?}: {dts}");
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}
+
 /// The text of a program without `--fast`. With it the text is the same in the
 /// order of the program, in the other order and in random orders of the files,
 /// with 1 and 4 threads.
