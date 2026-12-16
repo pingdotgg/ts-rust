@@ -174,6 +174,26 @@ impl HasFileName for RedirectsFile {
     }
 }
 
+/// The program files that each program file imports, by their positions in
+/// `ProcessedFiles::files`. Not in Go: the queue of a store asks for it
+/// (`fast_check`).
+#[derive(Default)]
+pub struct ImportGraph {
+    /// The end of the part of each file in `imports`.
+    pub(super) ends: Vec<u32>,
+    pub(super) imports: Vec<u32>,
+}
+
+impl ImportGraph {
+    pub fn of(&self, file: usize) -> &[u32] {
+        let Some(&end) = self.ends.get(file) else {
+            return &[];
+        };
+        let start = if file == 0 { 0 } else { self.ends[file - 1] };
+        &self.imports[start as usize..end as usize]
+    }
+}
+
 // Go: fileloader.go:117 processedFiles
 // PORT: Go nil maps that stay nil until first use are `Option`. Go
 // `*includeProcessor` is owned by value. Go `UpdateProgram` copies this
@@ -209,6 +229,8 @@ pub struct ProcessedFiles {
     /// Keeps the nodes of the two maps above alive. Whoever shares the maps shares it too.
     pub synthetic_imports: Arc<Mutex<NodeMemory>>,
     pub lib_files: Arc<FxHashMap<Path, Arc<LibFile>>>,
+    /// Empty in a program without a store.
+    pub import_graph: Arc<ImportGraph>,
     // List of present unsupported extensions
     pub source_files_found_searching_node_modules: Arc<FxHashSet<Path>>,
     pub include_processor: IncludeProcessor,

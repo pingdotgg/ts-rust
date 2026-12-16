@@ -1029,8 +1029,7 @@ impl SplitInputs {
         files.iter().enumerate().map(imports_of).collect()
     }
 
-    /// The split of fast mode (`fast_check`). `skip_lib_check`: the check
-    /// skips declaration files.
+    /// The split of fast mode without a store (`fast_check`).
     // PORT: not in Go.
     fn fast_split(
         &self,
@@ -1038,23 +1037,28 @@ impl SplitInputs {
         skip_lib_check: bool,
         redirect: impl Fn(&ResolvedModule) -> Option<Arc<SourceFile>>,
     ) -> CheckerSplit {
-        let (base_weights, import_counts): (Vec<i64>, Vec<i64>) = self
-            .files
-            .iter()
-            .map(|file| {
-                if skip_lib_check && file.is_declaration_file {
-                    return (0, 0);
-                }
-                let (nodes, text) = (file.node_count as i64, file.text.len() as i64);
-                let weight = get_checker_association_base_weight(nodes, text);
-                (weight, file.imports.len() as i64)
-            })
-            .unzip();
-        let weights = get_checker_association_weights(&base_weights, &import_counts);
-        let weights = weights.into_iter().map(|weight| weight as u64).collect();
+        let weights = fast_weights(&self.files, skip_lib_check);
         let split = Split::new(weights, self.imports(redirect), checker_count);
         (split.checkers(), Some(split))
     }
+}
+
+/// The work of each file in fast mode. `skip_lib_check`: the check skips
+/// declaration files.
+fn fast_weights(files: &[Arc<SourceFile>], skip_lib_check: bool) -> Vec<u64> {
+    let (base_weights, import_counts): (Vec<i64>, Vec<i64>) = files
+        .iter()
+        .map(|file| {
+            if skip_lib_check && file.is_declaration_file {
+                return (0, 0);
+            }
+            let (nodes, text) = (file.node_count as i64, file.text.len() as i64);
+            let weight = get_checker_association_base_weight(nodes, text);
+            (weight, file.imports.len() as i64)
+        })
+        .unzip();
+    let weights = get_checker_association_weights(&base_weights, &import_counts);
+    weights.into_iter().map(|weight| weight as u64).collect()
 }
 
 /// The checker of each program file, and the rest of the split of fast mode.
@@ -1096,7 +1100,8 @@ pub(super) fn start_checker_associations(program: &NewProgram) {
         program.files.len(),
         || super::program_size(program),
     );
-    if checker_count <= 1 {
+    // PERF: a store needs no split, only what the load has found (`take_checker_split`).
+    if checker_count <= 1 || crate::fast_mode::store() {
         return;
     }
     {
@@ -1146,6 +1151,12 @@ pub(super) fn take_checker_split(program: &NewProgram, checker_count: usize) -> 
             .split
             .join()
             .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+    }
+    if crate::fast_mode::store() {
+        let weights = fast_weights(&program.files, program.options().skip_lib_check.is_true());
+        let imports = Arc::clone(&program.processed_files.import_graph);
+        let split = Split::of_store(weights, imports, checker_count);
+        return (split.checkers(), Some(split));
     }
     if crate::fast_mode::shares_files_among(checker_count) {
         let skip_lib_check = program.options().skip_lib_check.is_true();

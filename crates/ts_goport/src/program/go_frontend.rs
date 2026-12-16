@@ -341,11 +341,44 @@ pub(super) fn build_lazy_shared_state() {
         return;
     }
     match SymlinkSeed::of(&frontend) {
-        Some(seed) => with_go(|go| go.symlink_seed.set(seed)),
+        Some(seed) => with_go(|go| go.symlink_seed.set(SeedState::Ready(seed))),
         None => {
             let _ = known_symlinks();
         }
     }
+}
+
+/// `build_lazy_shared_state` and `start`, which starts threads that are seeded
+/// from this one. The seed of the symlink cache comes after `start`: a thread
+/// that needs it waits (`SymlinkSeedSlot::finish`).
+// PERF: the first check waits for `start`, but almost no check needs the
+// seed. It takes 1.6 ms for VS Code.
+pub(super) fn build_lazy_shared_state_beside<R>(start: impl FnOnce() -> R) -> R {
+    /// Ends the wait of the other threads, also after a panic here.
+    struct NoSeed;
+    impl Drop for NoSeed {
+        fn drop(&mut self) {
+            with_go(|go| {
+                if matches!(*go.symlink_seed.lock(), SeedState::Coming) {
+                    let text = "the loading thread made no symlink cache seed";
+                    let panic = PanicCopy::Text(text.to_string());
+                    go.symlink_seed.set(SeedState::Panicked(panic));
+                }
+            });
+        }
+    }
+    let frontend = super::loading_thread_frontend();
+    if !frontend.is_some_and(|frontend| SymlinkSeed::is_possible(&frontend))
+        || with_go(|go| go.known_symlinks.get().is_some() || go.symlink_seed.is_set())
+    {
+        build_lazy_shared_state();
+        return start();
+    }
+    with_go(|go| go.symlink_seed.set(SeedState::Coming));
+    let _no_seed = NoSeed;
+    let result = start();
+    build_lazy_shared_state();
+    result
 }
 
 /// The symlink cache seed of a program (`SymlinkSeed`), until the first
@@ -356,7 +389,11 @@ pub(super) fn build_lazy_shared_state() {
 /// when the program's shared state drops.
 // PORT: not in Go (see `SymlinkSeed`).
 #[derive(Default)]
-pub(super) struct SymlinkSeedSlot(std::sync::Mutex<SeedState>);
+pub(super) struct SymlinkSeedSlot {
+    state: std::sync::Mutex<SeedState>,
+    /// The state is not `SeedState::Coming` any more.
+    came: std::sync::Condvar,
+}
 
 #[derive(Default)]
 enum SeedState {
@@ -364,6 +401,8 @@ enum SeedState {
     /// finished it, or the loading thread built the cache.
     #[default]
     Empty,
+    /// The loading thread makes the seed now (`build_lazy_shared_state_beside`).
+    Coming,
     Ready(SymlinkSeed),
     /// The finish of the seed panicked, and this is a copy of its payload.
     /// The seed is gone, so each later user of the cache raises it again.
@@ -372,7 +411,7 @@ enum SeedState {
 
 impl SymlinkSeedSlot {
     fn lock(&self) -> std::sync::MutexGuard<'_, SeedState> {
-        self.0
+        self.state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
@@ -380,11 +419,12 @@ impl SymlinkSeedSlot {
     /// True when the loading thread made the seed: it is here, or its
     /// finish panicked.
     fn is_set(&self) -> bool {
-        !matches!(*self.lock(), SeedState::Empty)
+        matches!(*self.lock(), SeedState::Ready(_) | SeedState::Panicked(_))
     }
 
-    fn set(&self, seed: SymlinkSeed) {
-        *self.lock() = SeedState::Ready(seed);
+    fn set(&self, state: SeedState) {
+        *self.lock() = state;
+        self.came.notify_all();
     }
 
     /// The symlink cache: the seed finished with `finish`, for the first
@@ -396,7 +436,10 @@ impl SymlinkSeedSlot {
         finish: impl FnOnce(SymlinkSeed) -> crate::modulespecifiers::symlinks::KnownSymlinks,
     ) -> crate::modulespecifiers::symlinks::KnownSymlinks {
         let seed = {
-            let mut state = self.lock();
+            let mut state = self
+                .came
+                .wait_while(self.lock(), |state| matches!(state, SeedState::Coming))
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             match std::mem::take(&mut *state) {
                 SeedState::Ready(seed) => seed,
                 SeedState::Panicked(panic) => {
@@ -405,7 +448,7 @@ impl SymlinkSeedSlot {
                     drop(state);
                     again.raise()
                 }
-                SeedState::Empty => {
+                SeedState::Empty | SeedState::Coming => {
                     drop(state);
                     panic!(
                         "the loading thread made the symlink cache seed (`build_lazy_shared_state`)"
@@ -508,6 +551,15 @@ pub(super) struct SymlinkSeed {
 }
 
 impl SymlinkSeed {
+    /// Whether `of` gives a seed.
+    fn is_possible(frontend: &NewProgram) -> bool {
+        let options = frontend.options();
+        frontend.host().is_plain_os_fs()
+            && frontend.get_resolved_project_references().is_empty()
+            && frontend.content_mapper_extensions().is_empty()
+            && !(options.get_emit_declarations() && !options.no_emit.is_true())
+    }
+
     /// The seed of `frontend`. `None` where the loading thread builds the
     /// cache itself: a host that does not show the plain OS file system (a
     /// new resolver of another thread would not see its files), project
@@ -533,12 +585,7 @@ impl SymlinkSeed {
             .stat_cache()
             .map(HostStatCache::Build)
             .or_else(|| frontend.load_stats.take());
-        let options = frontend.options();
-        if !frontend.host().is_plain_os_fs()
-            || !frontend.get_resolved_project_references().is_empty()
-            || !frontend.content_mapper_extensions().is_empty()
-            || (options.get_emit_declarations() && !options.no_emit.is_true())
-        {
+        if !Self::is_possible(frontend) {
             if let Some(stats) = stats {
                 stats.free();
             }
@@ -546,7 +593,7 @@ impl SymlinkSeed {
         }
         Some(SymlinkSeed {
             seed: frontend.symlink_cache_seed(),
-            options: options.clone(),
+            options: frontend.options().clone(),
             typings_location: frontend.get_global_typings_cache_location(),
             project_name: frontend.opts.project_name.clone(),
             current_directory: frontend.host().get_current_directory(),

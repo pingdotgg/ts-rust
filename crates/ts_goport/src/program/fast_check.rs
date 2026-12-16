@@ -44,6 +44,7 @@ use crate::checker::file_job::{CYCLE_CODES, ForeignNodes};
 use crate::checker::store_stats::Stats;
 use crate::checker::worker::keep_heap;
 use crate::emitter::program_emit::PrintedFile;
+use crate::frontend::compiler::ImportGraph;
 use crate::gostd::slices::stable_sort_by;
 
 /// Checks one file with a checker.
@@ -59,8 +60,8 @@ pub(super) struct Split {
     /// The work of each program file.
     weights: Vec<u64>,
     threads: Threads,
-    /// The program files that each file imports.
-    imports: Vec<Vec<usize>>,
+    /// In a store: the program files that each file imports.
+    imports: Arc<ImportGraph>,
 }
 
 impl Split {
@@ -88,7 +89,7 @@ impl Split {
                 kept,
                 weights,
                 threads: Threads::default(),
-                imports,
+                imports: Arc::default(),
             };
         }
         let share = weights.iter().sum::<u64>() / count as u64 + 1;
@@ -142,6 +143,25 @@ impl Split {
         Split {
             queues,
             kept,
+            weights,
+            threads: Threads::default(),
+            imports: Arc::default(),
+        }
+    }
+
+    /// The split of a store: only the parts of equal weight. Its workers take
+    /// the files from one queue (`FileQueue`).
+    pub(super) fn of_store(weights: Vec<u64>, imports: Arc<ImportGraph>, count: usize) -> Split {
+        let mut queues = vec![Vec::new(); count];
+        let share = weights.iter().sum::<u64>() / count as u64 + 1;
+        let mut before = 0;
+        for (file, weight) in weights.iter().enumerate() {
+            queues[((before + weight / 2) / share) as usize].push(file);
+            before += weight;
+        }
+        Split {
+            queues,
+            kept: vec![0; count],
             weights,
             threads: Threads::default(),
             imports,
@@ -297,8 +317,12 @@ impl Pass {
         let mut position = vec![None; tables.file_id_limit()];
         let mut results = vec![Some(Checked::default()); files.len()];
         let mut open = 0;
+        let mut is_checked = vec![false; tables.file_id_limit()];
+        for file in checked_files() {
+            is_checked[file.file_index()] = true;
+        }
         for (i, &file) in files.iter().enumerate() {
-            if !skip_type_checking(file, false) {
+            if is_checked[file.file_index()] {
                 position[file.file_index()] = Some(i);
                 results[i] = None;
                 open += 1;
@@ -329,9 +353,10 @@ impl Pass {
             for (at, &file) in order.iter().enumerate() {
                 if let Some(i) = checked(file) {
                     // A later file is part of a cycle.
-                    let before = split.imports[at].iter().filter(|&&import| import < at);
+                    let before = split.imports.of(at).iter().map(|&import| import as usize);
                     imports[i] = before
-                        .filter_map(|&import| checked(order[import]))
+                        .filter(|&import| import < at)
+                        .filter_map(|import| checked(order[import]))
                         .collect();
                 }
             }

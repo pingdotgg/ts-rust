@@ -1172,6 +1172,7 @@ impl FilesParser {
 
         // PORT: the Go closure `collectFiles` is a recursive method of the
         // walk state.
+        const NO_PLACE: u32 = u32::MAX;
         struct Collector<'a> {
             loader: &'a FileLoader,
             parser: &'a mut FilesParser,
@@ -1199,12 +1200,59 @@ impl FilesParser {
             redirect_targets_map: &'a mut Option<FxHashMap<Path, Vec<String>>>,
             redirect_files_by_path: &'a mut Option<FxHashMap<Path, RedirectsFile>>,
             package_id_to_source_file: &'a mut Option<Vec<Option<usize>>>,
+            /// In a program with a store: the files that `files` import.
+            import_graph: Option<ImportGraph>,
+            /// For `import_graph`: the position in `files` of each task.
+            places: Vec<u32>,
+            /// Tasks that have the file of another task.
+            same_places: Vec<(usize, usize)>,
             // PORT: Go `map[*parseTaskData]*collections.Set[string]`, made on first use.
             recorded_duplicates: FxHashMap<usize, FxHashSet<Path>>,
             total_file_count: usize,
         }
 
         impl Collector<'_> {
+            /// Notes the imports of `task`, the file that comes next in
+            /// `files`. Until `end_import_graph` they are tasks.
+            fn add_imports(&mut self, task: usize, sub_tasks: &[SubTask]) {
+                let Some(graph) = &mut self.import_graph else {
+                    return;
+                };
+                self.places[task] = self.files.len() as u32;
+                for sub_task in sub_tasks {
+                    if let Some(reason) = &sub_task.include_reason
+                        && reason.kind == FileIncludeKind::IMPORT
+                        && let Some(import) = sub_task.task
+                    {
+                        graph.imports.push(import.get() as u32);
+                    }
+                }
+                graph.ends.push(graph.imports.len() as u32);
+            }
+
+            /// The import graph.
+            fn end_import_graph(mut self) -> ImportGraph {
+                // They come before `files` in the program.
+                let lib_files = self.lib_files.len();
+                let graph = self.import_graph.take().unwrap_or_default();
+                for (task, same) in self.same_places {
+                    self.places[task] = self.places[same];
+                }
+                let mut result = ImportGraph::default();
+                result.ends.resize(lib_files, 0);
+                let mut start = 0;
+                for (file, end) in graph.ends.into_iter().enumerate() {
+                    let imports = graph.imports[start..end as usize].iter();
+                    start = end as usize;
+                    let places = imports.map(|&task| self.places[task as usize]);
+                    let places = places.filter(|&at| at != NO_PLACE && at != file as u32);
+                    let places = places.map(|at| at + lib_files as u32);
+                    result.imports.extend(places);
+                    result.ends.push(result.imports.len() as u32);
+                }
+                result
+            }
+
             /// Go `append(duplicateSourceFiles, ..)` for the file of `task`.
             fn add_duplicate(&mut self, task: usize) {
                 let Some(file) = &self.parser.tasks[task].file else {
@@ -1349,6 +1397,7 @@ impl FilesParser {
                         if let Some(first) = *first {
                             let package_id_file = self.parser.tasks[first].file.clone();
                             let package_id_file = package_id_file.expect("it has a file");
+                            self.same_places.push((id, first));
                             self.add_duplicate(id);
                             let task = &self.parser.tasks[id];
                             self.redirect_targets_map
@@ -1410,9 +1459,19 @@ impl FilesParser {
                                     task.normalized_file_path.as_str().to_string(),
                                 );
                         }
+                        if let Some(output) = sub_tasks[0].task {
+                            self.same_places.push((id, output.get()));
+                        }
                         continue;
                     }
+                    if task.kind != TaskKind::TypeDirectives
+                        && task.file.is_some()
+                        && task.lib_file.is_none()
+                    {
+                        self.add_imports(id, &sub_tasks);
+                    }
 
+                    let task = &mut self.parser.tasks[id];
                     let path = task.path.clone();
                     self.include_processor
                         .processing_diagnostics
@@ -1504,9 +1563,13 @@ impl FilesParser {
             package_id_to_source_file: &mut package_id_to_source_file,
             recorded_duplicates: FxHashMap::default(),
             total_file_count,
+            import_graph: crate::fast_mode::store().then(ImportGraph::default),
+            places: vec![NO_PLACE; self.tasks.len()],
+            same_places: Vec::new(),
             parser: self,
         };
         collector.collect_files(&roots);
+        let import_graph = collector.end_import_graph();
         loader.sort_libs(&mut lib_files);
 
         let lib_files_len = lib_files.len() as i32;
@@ -1579,6 +1642,7 @@ impl FilesParser {
             import_helpers_import_specifiers: import_helpers_import_specifiers.map(Arc::new),
             source_files_found_searching_node_modules: Arc::new(found_searching_node_modules),
             lib_files: Arc::new(lib_files_map),
+            import_graph: Arc::new(import_graph),
             missing_files,
             include_processor,
             output_file_to_project_reference_source: output_file_to_project_reference_source

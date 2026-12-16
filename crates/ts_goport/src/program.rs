@@ -665,6 +665,8 @@ pub(crate) struct VersionTables {
     bound: OnceLock<BoundFiles>,
     /// Go `Program.packagesMap`, made on first use (`get_packages_map`).
     packages_map: OnceLock<Arc<FxHashMap<String, bool>>>,
+    /// See `checked_files`.
+    checked_files: OnceLock<Vec<Node>>,
 }
 
 /// The declaration diagnostics of files, and what the work for them has looked
@@ -686,6 +688,7 @@ impl VersionTables {
             go: None,
             bound: OnceLock::new(),
             packages_map: OnceLock::new(),
+            checked_files: OnceLock::new(),
         }
     }
 
@@ -1237,6 +1240,8 @@ pub(crate) struct BoundFiles {
     /// program order.
     pub global_files: Vec<Node>,
     pub has_js_files: bool,
+    /// The files that are no declaration files.
+    source_files: Vec<Node>,
 }
 
 impl BoundFiles {
@@ -1248,6 +1253,9 @@ impl BoundFiles {
                 bound.global_files.push(note.file);
             }
             bound.has_js_files |= note.is_js;
+            if !note.is_declaration_file {
+                bound.source_files.push(note.file);
+            }
         }
         bound
     }
@@ -1272,6 +1280,7 @@ struct BindNote {
     /// See `BoundFiles`.
     changes_globals: bool,
     is_js: bool,
+    is_declaration_file: bool,
 }
 
 impl BindNote {
@@ -1282,6 +1291,7 @@ impl BindNote {
             private_names: !file_bind_data(file).private_name_classes.is_empty(),
             changes_globals: crate::checker::changes_globals(file),
             is_js: is_source_file_js(file),
+            is_declaration_file: source_file_info(file).is_declaration_file,
         }
     }
 }
@@ -2701,8 +2711,9 @@ impl WorkerSeed {
 
     /// `take` without building the shared state values that the program
     /// makes on first use (`go_frontend::build_lazy_shared_state`), for a
-    /// thread that does not read them (a bind thread). The caller builds them
-    /// before it seeds any other thread.
+    /// thread that does not read them (a bind thread), or that can wait for
+    /// them (`build_lazy_shared_state_beside`). The caller builds them before
+    /// it seeds any other thread.
     fn take_unbuilt() -> Self {
         Self {
             program: prog(),
@@ -2828,7 +2839,7 @@ fn create_checkers() -> CheckerPool {
         go_frontend::fill_include_diagnostics(&np);
     }
     let count = checker_count();
-    let mut pool = start_checkers(count);
+    let mut pool = go_frontend::build_lazy_shared_state_beside(|| start_checkers(count));
     let tables = held_tables(prog());
     let associations = match go_frontend_program() {
         Some(np) => {
@@ -2940,7 +2951,7 @@ fn start_checkers(count: usize) -> CheckerPool {
     let (workers, threads): (Vec<_>, Vec<_>) = (0..count)
         .map(|index| {
             let (sender, receiver) = goport_cell::channel::channel::<Job>();
-            let seed = WorkerSeed::take();
+            let seed = WorkerSeed::take_unbuilt();
             let start = if index > 0 { take.next() } else { None };
             let give = std::mem::take(&mut give);
             let thread = crate::core::GoThread::new()
@@ -3849,6 +3860,22 @@ pub fn skip_type_checking(source_file: Node, ignore_no_check: bool) -> bool {
         || options.skip_default_lib_check.is_true() && is_source_file_default_library(info.path())
         || is_source_from_project_reference(info.path())
         || !can_include_bind_and_check_diagnostics(source_file)
+}
+
+/// The files of the current program that a full check has: those without
+/// `skip_type_checking`, in program order.
+pub(crate) fn checked_files() -> Vec<Node> {
+    let tables = held_tables(prog());
+    let find = || {
+        let mut files = if options().skip_lib_check.is_true() {
+            bound_files().source_files
+        } else {
+            tables.source_files.clone()
+        };
+        files.retain(|&file| !skip_type_checking(file, false));
+        files
+    };
+    tables.checked_files.get_or_init(find).clone()
 }
 
 // Go: compiler/program.go:885 canIncludeBindAndCheckDiagnostics
