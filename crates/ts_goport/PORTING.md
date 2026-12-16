@@ -860,15 +860,17 @@ process (bin/tsgo.rs `unblock_go_signals`, `go_runtime_start`).
   tree while its owner lives (`ast/heaps.rs` has the owners). A worker
   starts with the current program and its tables (`WorkerSeed`).
 - Symbol ids: as in Go, the id is on the symbol (`SymbolId::go_id`), and the
-  first id stays. Go has two kinds (ts#64711). A `valueSymbolLinks` read (Go
-  `symbolLinkStore`) gives a symbol that has no id a block id: 2^48 + n, from
-  a block of 256 ids that the checker takes (`ast::SymbolIdGenerator`). An
-  explicit `ast.GetSymbolId` call (node builder, symbol accessibility, key
-  builder, enum relation key, emit resolver, `compareSymbols`, private names,
-  LS, API) gives a global id. The port gives each kind where Go does:
-  `Checker::value_symbol_links` gives the id. `value_symbol_links_without_id`
-  is for a read that Go makes after another one of the same symbol (a pushed
-  type resolution).
+  first id stays. Go has two kinds (ts#64711). A read of `valueSymbolLinks` or
+  `mergedSymbols` (ts#64869, each a Go `symbolLinkStore`) gives a symbol that
+  has no id a block id: 2^48 + n, from a block of 256 ids that the store takes
+  (`ast::SymbolIdGenerator`). An explicit `ast.GetSymbolId` call (node builder,
+  symbol accessibility, key builder, enum relation key, emit resolver,
+  `compareSymbols`, private names, LS, API) gives a global id. The port gives
+  each kind where Go does: `Checker::value_symbol_links` and
+  `Checker::get_merged_symbol` give the block ids. So most global ids are those
+  of the classes with private names, from the bind. The `_without_id` forms are
+  for a read that Go does not make, or makes after another one of the same
+  symbol (a pushed type resolution).
   - Go's id has 64 bits, the port's has 32, and a language server gives
     559,616 for one edit of a large file. So the key of a symbol is its place
     in memory (`get_symbol_id`), and the id is only for what Go shows

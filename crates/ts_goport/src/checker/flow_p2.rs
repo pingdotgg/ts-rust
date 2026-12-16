@@ -1095,7 +1095,7 @@ impl Checker {
     fn merge_rule_holds(&self, export_symbol: SymbolId, target: Node) -> bool {
         let symbol = target.symbol();
         symbol.is_nil()
-            || self.get_merged_symbol(symbol) != export_symbol
+            || self.get_merged_symbol_without_id(symbol) != export_symbol
             || export_symbol.declarations().contains(&target)
     }
 

@@ -248,7 +248,10 @@ static LAST_CHECKER: AtomicU32 = AtomicU32::new(0);
 pub struct Links {
     /// `ValueSymbolLinks::state` of a symbol of this owner that has its id.
     state: u32,
+    /// The ids of Go `valueSymbolLinks`.
     ids: SymbolIdGenerator,
+    /// The ids of Go `mergedSymbols` (`Checker::get_merged_symbol`).
+    pub(super) merged_ids: SymbolIdGenerator,
     /// The links of each symbol whose own links another owner has
     /// (`other_index`). Their `id` is the state of that owner.
     others: IndexTable<ValueSymbolLinks>,
@@ -293,6 +296,7 @@ impl Links {
         Self {
             state: number * CHECKER + HAS_ID,
             ids: SymbolIdGenerator::new(shared),
+            merged_ids: SymbolIdGenerator::new(true),
             others: index_table(shared),
             node_symbols: index_table(shared),
             node_types: index_table(shared),
@@ -312,6 +316,7 @@ impl Links {
         Self {
             state: self.state,
             ids: SymbolIdGenerator::new(true),
+            merged_ids: SymbolIdGenerator::new(true),
             others: self.others.share(),
             node_symbols: self.node_symbols.share(),
             node_types: self.node_types.share(),
