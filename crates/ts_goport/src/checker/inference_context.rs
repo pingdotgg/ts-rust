@@ -42,6 +42,8 @@ goport_cell::heap_struct! {
     /// Go `[]*InferenceInfo`: the count, and behind it the infos.
     pub struct Inferences: (8) {
         count, set_count: u32 = 0;
+        /// The context that they are a part of, or `NIL`.
+        context, set_context: InferenceContextId = 4;
     }
 
     // Go: checker/checker.go:293 InferenceInfo

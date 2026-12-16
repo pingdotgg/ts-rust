@@ -161,7 +161,7 @@ impl Checker {
     }
 
     /// Appends all that a walk reads and writes of `inferences`.
-    fn push_inferences(inferences: Inferences, out: &mut Vec<u32>) {
+    pub(super) fn push_inferences(inferences: Inferences, out: &mut Vec<u32>) {
         for info in inferences.iter() {
             out.extend([
                 info.type_parameter().bits(),
@@ -172,6 +172,27 @@ impl Checker {
             for list in [info.candidates(), info.contra_candidates()] {
                 out.push(list.len() as u32);
                 out.extend(list.iter().map(|t| t.bits()));
+            }
+        }
+    }
+
+    /// Gives `inferences` what `push_inferences` has taken.
+    pub(super) fn set_inferences(
+        &self,
+        inferences: Inferences,
+        words: &mut impl Iterator<Item = u32>,
+    ) {
+        let mut next = || words.next().expect("`push_inferences` has made them");
+        for info in inferences.iter() {
+            let (_, priority, _, bits) = (next(), next(), next(), next());
+            info.set_priority(InferencePriority(priority as i32));
+            info.set_top_level(bits & 1 != 0);
+            info.set_is_fixed(bits & 2 != 0);
+            info.clear_candidates();
+            for contra in [false, true] {
+                for _ in 0..next() {
+                    info.add_candidate(&self.inference_heap, TypeId::of(next()), contra);
+                }
             }
         }
     }
@@ -212,20 +233,8 @@ impl Checker {
         Self::push_inferences(s.inferences, &mut key);
         if let Some(after) = self.infer_memo.walks.get(&key[..]) {
             if !after.is_empty() {
-                let mut words = after.iter().copied();
-                for info in s.inferences.iter() {
-                    let mut next = || words.next().unwrap();
-                    let (_, priority, _, bits) = (next(), next(), next(), next());
-                    info.set_priority(InferencePriority(priority as i32));
-                    info.set_top_level(bits & 1 != 0);
-                    info.clear_candidates();
-                    for contra in [false, true] {
-                        for _ in 0..next() {
-                            info.add_candidate(&self.inference_heap, TypeId::of(next()), contra);
-                        }
-                    }
-                }
-                clear_cached_inferences(s.inferences);
+                self.set_inferences(s.inferences, &mut after.iter().copied());
+                self.clear_cached_inferences(s.inferences);
             }
             self.infer_memo.key = key;
             return;
