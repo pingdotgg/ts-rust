@@ -84,6 +84,7 @@ fn is_disposal_release(tp: &mut TypeParser<'_>, node: Node) -> bool {
     let call = skip_parentheses(release.expression);
     let args = call.arguments();
     if resource.is_nil()
+        || call.kind() != SyntaxKind::CallExpression
         || args.len() != 1
         || call.question_dot_token().is_some()
         || contains_spread_element(&args)

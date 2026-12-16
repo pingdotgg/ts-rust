@@ -1014,7 +1014,7 @@ mod tests {
         };
         let command = Rc::new(ParsedBuildCommandLine {
             build_options: BuildOptions::default(),
-            compiler_options: Rc::new(CompilerOptions::default()),
+            compiler_options: Arc::new(CompilerOptions::default()),
             projects: Vec::new(),
             errors: Vec::new(),
             raw: CompilerOptionsValue::Nil,

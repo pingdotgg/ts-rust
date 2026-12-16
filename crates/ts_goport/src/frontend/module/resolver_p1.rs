@@ -11,7 +11,7 @@
 //!   with the state. `trace_write!` keeps the Go `if r.tracer != nil` form.
 //! - Go `*packagejson.InfoCacheEntry` is `Option<Arc<InfoCacheEntry>>`. Go
 //!   embedding is nesting (`contents.fields.path_fields.exports.json_value`).
-//! - Go `*core.CompilerOptions` is `Rc<CompilerOptions>`. The state compares
+//! - Go `*core.CompilerOptions` is `Arc<CompilerOptions>`. The state compares
 //!   it by pointer with the resolver options.
 //! - Go `*ResolvedModule` results are owned values. The resolver caches
 //!   hold them as `Rc`.
@@ -277,7 +277,7 @@ pub struct ResolutionState<'a> {
     pub esm_mode: bool,
     pub conditions: Vec<String>,
     pub extensions: Extensions,
-    pub compiler_options: Rc<CompilerOptions>,
+    pub compiler_options: Arc<CompilerOptions>,
     pub resolve_package_directory_only: bool,
 
     // state fields
@@ -295,7 +295,7 @@ impl<'a> ResolutionState<'a> {
     // zero fields of the other composite literals.
     fn zero(
         resolver: &'a DefaultResolver,
-        compiler_options: Rc<CompilerOptions>,
+        compiler_options: Arc<CompilerOptions>,
     ) -> ResolutionState<'a> {
         ResolutionState {
             resolver,
@@ -324,7 +324,7 @@ pub fn new_resolution_state<'a>(
     containing_directory: &str,
     is_type_reference_directive: bool,
     resolution_mode: ResolutionMode,
-    compiler_options: &Rc<CompilerOptions>,
+    compiler_options: &Arc<CompilerOptions>,
     redirected_reference: Option<&dyn ModuleResolvedProjectReference>,
     resolver: &'a DefaultResolver,
     trace_builder: Option<Rc<RefCell<Tracer>>>,
@@ -369,9 +369,9 @@ pub fn new_resolution_state<'a>(
 // Go: module/resolver.go:325 GetCompilerOptionsWithRedirect
 #[must_use]
 pub fn get_compiler_options_with_redirect(
-    compiler_options: &Rc<CompilerOptions>,
+    compiler_options: &Arc<CompilerOptions>,
     redirected_reference: Option<&dyn ModuleResolvedProjectReference>,
-) -> Rc<CompilerOptions> {
+) -> Arc<CompilerOptions> {
     let Some(redirected_reference) = redirected_reference else {
         return compiler_options.clone();
     };
@@ -406,7 +406,7 @@ impl std::ops::Deref for DefaultResolver {
 #[derive(Clone, Default)]
 pub struct ResolverOptions {
     pub host: Option<Rc<dyn ResolutionHost>>,
-    pub compiler_options: Option<Rc<CompilerOptions>>,
+    pub compiler_options: Option<Arc<CompilerOptions>>,
     pub typings_location: String,
     pub project_name: String,
     pub extra_extensions: Vec<String>,
@@ -2493,7 +2493,7 @@ mod internal_tests {
         });
         new_resolver(ResolverOptions {
             host: Some(host),
-            compiler_options: Some(Rc::new(options)),
+            compiler_options: Some(Arc::new(options)),
             ..Default::default()
         })
     }
@@ -2587,7 +2587,7 @@ mod internal_tests {
         });
         let resolver = new_resolver(ResolverOptions {
             host: Some(host),
-            compiler_options: Some(Rc::new(CompilerOptions {
+            compiler_options: Some(Arc::new(CompilerOptions {
                 out_dir: format!("{dir}/s/dist"),
                 config_file_path: format!("{dir}/s/tsconfig.json"),
                 ..Default::default()
@@ -2636,7 +2636,7 @@ mod internal_tests {
             });
             let resolver = new_resolver(ResolverOptions {
                 host: Some(host),
-                compiler_options: Some(Rc::new(CompilerOptions {
+                compiler_options: Some(Arc::new(CompilerOptions {
                     out_dir: format!("{dir}/p/{out}"),
                     config_file_path: format!("{dir}/p/tsconfig.json"),
                     ..Default::default()

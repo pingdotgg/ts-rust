@@ -88,7 +88,7 @@ pub fn parse_command_line(
         .map(|file_name| crate::frontend::tspath::to_rooted_path(file_name, &current_directory))
         .collect();
     let mut result = new_parsed_command_line(
-        Rc::new(compiler_options),
+        Arc::new(compiler_options),
         file_names,
         None,
         ComparePathsOptions {

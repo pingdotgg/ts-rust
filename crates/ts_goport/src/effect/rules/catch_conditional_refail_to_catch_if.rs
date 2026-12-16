@@ -69,22 +69,14 @@ fn has_tag_of(tp: &mut TypeParser<'_>, node: Node, root: SymbolId) -> bool {
     if symbol.is_nil() || checker.get_symbol_if_same_reference(symbol, root).is_nil() {
         return false;
     }
-    let owner = tp.get_type_at_location(unwrap_expression(node));
-    if owner.is_nil() {
-        return false;
-    }
-    let mut owners = vec![owner];
-    owners.extend(tp.unroll_union_members(owner));
-    let checker = &mut tp.checker;
-    owners
-        .into_iter()
-        .any(|t| t.is_some() && checker.get_property_of_type_exported(t, "_tag").is_some())
+    tp.has_tag(unwrap_expression(node))
 }
 
 /// `node` is `Effect.fail(error)`.
 fn is_refail(tp: &mut TypeParser<'_>, node: Node, fail: &ExportMember, symbol: SymbolId) -> bool {
     let call = skip_parentheses(node);
-    call.arguments().len() == 1
+    call.kind() == SyntaxKind::CallExpression
+        && call.arguments().len() == 1
         && tp.is_effect_api(call.expression(), fail)
         && tp.refers_to(call.arguments().at(0), symbol)
 }

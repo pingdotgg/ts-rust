@@ -47,7 +47,7 @@ pub(crate) fn new_program(
 ) -> Rc<NewProgram> {
     let config = ParsedCommandLine {
         parsed_config: ParsedOptions {
-            compiler_options: Rc::new(options),
+            compiler_options: Arc::new(options),
             file_names: file_names.iter().map(|name| name.to_string()).collect(),
             ..Default::default()
         },
