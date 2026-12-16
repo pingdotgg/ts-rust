@@ -774,7 +774,7 @@ impl ResolutionState<'_> {
         extensionless: &str,
         resolved_using_ts_extension: bool,
     ) -> Option<Resolved> {
-        let file_name = frees(format!("{extensionless}{extension}"));
+        let file_name = format!("{extensionless}{extension}");
         let (path, ok) = self.try_file(&file_name);
         if ok {
             return Some(Resolved {
@@ -1122,7 +1122,7 @@ impl ResolutionState<'_> {
         &mut self,
         package_directory: &str,
     ) -> Option<Arc<InfoCacheEntry>> {
-        let package_json_path = frees(combine_paths(package_directory, &["package.json"]));
+        let package_json_path = combine_paths(package_directory, &["package.json"]);
 
         if let Some(existing) = self
             .resolver
@@ -1152,7 +1152,7 @@ impl ResolutionState<'_> {
         let directory_exists = self.resolver.host.fs().directory_exists(package_directory);
         if directory_exists && self.resolver.host.fs().file_exists(&package_json_path) {
             // Ignore error
-            let contents = frees(self.resolver.host.fs().read_file(&package_json_path).0);
+            let contents = self.resolver.host.fs().read_file(&package_json_path).0;
             // PORT: Go `packagejson.Parse` returns zero `Fields` and an error for an invalid file.
             // `contents` is the port form of the Go text; Go parses its bytes.
             let parsed = crate::frontend::packagejson::parse(&go_string_bytes(&contents));

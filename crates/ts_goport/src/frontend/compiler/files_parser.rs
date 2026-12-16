@@ -463,7 +463,7 @@ pub struct FilesParser {
     data_by_path: FxHashMap<PathId, usize>,
     data: Vec<ParseTaskData>,
     /// The first one has the roots of the program as its sub tasks.
-    tasks: Frees<Vec<ParseTask>>,
+    tasks: Vec<ParseTask>,
     pub max_depth: i32,
     /// Go `singleThreaded`: no parse workers.
     pub single_threaded: bool,
@@ -501,7 +501,7 @@ impl FilesParser {
             maps: FileMaps::default(),
             data_by_path: FxHashMap::default(),
             data: Vec::new(),
-            tasks: frees(Vec::new()),
+            tasks: Vec::new(),
             max_depth,
             single_threaded,
             workers: None,
@@ -802,10 +802,10 @@ impl FilesParser {
         }
         let sub_tasks = unstarted(std::mem::take(&mut tasks[ROOTS].sub_tasks));
         *self = FilesParser {
-            tasks: frees(vec![ParseTask {
+            tasks: vec![ParseTask {
                 sub_tasks,
                 ..ParseTask::default()
-            }]),
+            }],
             loads: (tasks.drain(..))
                 .filter(|task| task.loaded)
                 .map(|task| (task.normalized_file_path.id(), task))
@@ -1445,11 +1445,11 @@ impl FilesParser {
                     // A reference back to a redirected task reads its one sub
                     // task (`add_include_reason`).
                     let sub_tasks = &mut self.parser.tasks[id].sub_tasks;
-                    let sub_tasks = frees(if redirected {
+                    let sub_tasks = if redirected {
                         sub_tasks.clone()
                     } else {
                         std::mem::take(sub_tasks)
-                    });
+                    };
                     self.collect_files(&sub_tasks);
                     // PERF: nothing reads a task after its file is collected,
                     // so its maps move out of it.

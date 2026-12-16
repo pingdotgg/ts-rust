@@ -505,7 +505,7 @@ impl Checker {
             crate::core::go_nil_dereference_at(0x18);
         }
         let frame = self.begin_fact(NodeSignature(declaration));
-        let mut parameters: Frees<Vec<SymbolId>> = frees(Vec::new());
+        let mut parameters: Vec<SymbolId> = Vec::new();
         let mut flags = SignatureFlags::NONE;
         let mut this_parameter = SymbolId::NIL;
         let mut min_argument_count: i32 = 0;

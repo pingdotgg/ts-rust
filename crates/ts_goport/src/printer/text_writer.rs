@@ -1,7 +1,6 @@
 //! Go `printer/textwriter.go`: the multi-line `EmitTextWriter`.
 
 use crate::prelude::*;
-use goport_cell::alloc::give_back;
 
 /// Go `printer.textWriter`.
 // Go: printer/textwriter.go:14 textWriter
@@ -97,7 +96,6 @@ impl TextWriter {
 impl EmitTextWriter for TextWriter {
     // Go: printer/textwriter.go:26 Clear
     fn clear(&mut self) {
-        give_back(std::mem::take(&mut self.builder));
         *self = TextWriter {
             new_line: std::mem::take(&mut self.new_line),
             indent_size: self.indent_size,
