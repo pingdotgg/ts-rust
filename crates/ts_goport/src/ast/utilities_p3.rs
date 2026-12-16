@@ -458,13 +458,11 @@ pub fn is_part_of_type_node_in_parent(node: Node) -> bool {
     false
 }
 
-// Go: ast/utilities.go:2175 isPartOfTypeExpressionWithTypeArguments
+// Go: ast/utilities.go:2163 isPartOfTypeExpressionWithTypeArguments
 pub fn is_part_of_type_expression_with_type_arguments(node: Node) -> bool {
     let parent = node.parent();
     is_heritage_clause(parent)
         && (!is_class_like(parent.parent()) || parent.token() == SyntaxKind::ImplementsKeyword)
-        || is_js_doc_implements_tag(parent)
-        || is_js_doc_augments_tag(parent)
 }
 
 // Go: ast/utilities.go:2182 IsJSDocLinkLike

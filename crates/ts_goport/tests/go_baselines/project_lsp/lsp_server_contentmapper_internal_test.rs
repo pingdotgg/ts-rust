@@ -72,6 +72,7 @@ fn manifest(name: &str, exec: &[&str]) -> lsproto::ContentMapperManifest {
         compiler_options: None,
         dynamic_config: None,
         output_extensions: None,
+        extensions: None,
     }
 }
 
@@ -128,7 +129,7 @@ child_test! {
         let mut values = [
             Some(lsproto::ContentMapperContribution {
                 contributor_id: "publisher.extension".to_string(),
-                extensions: vec![".vue".to_string()],
+                extensions: Some(vec![".vue".to_string()]),
                 inferred_project_contribution: Some(lsproto::InferredProjectContentMapperContribution {
                     options: Some(options),
                     manifest: Some(lsproto::ContentMapperManifest {
@@ -139,12 +140,13 @@ child_test! {
                         compiler_options: Some(vec!["strict".to_string()]),
                         dynamic_config: None,
                         output_extensions: Some(output_extensions),
+                        extensions: None,
                     }),
                 }),
             }),
             Some(lsproto::ContentMapperContribution {
                 contributor_id: "publisher.extension".to_string(),
-                extensions: vec![".svelte".to_string()],
+                extensions: Some(vec![".svelte".to_string()]),
                 inferred_project_contribution: None,
             }),
         ];
@@ -190,12 +192,12 @@ child_test! {
         let result = lsp::parse_content_mapper_contributions(&[
             Some(lsproto::ContentMapperContribution {
                 contributor_id: "first".to_string(),
-                extensions: vec![".vue".to_string()],
+                extensions: Some(vec![".vue".to_string()]),
                 inferred_project_contribution: Some(inferred_project_contribution("first")),
             }),
             Some(lsproto::ContentMapperContribution {
                 contributor_id: "second".to_string(),
-                extensions: vec![".vue".to_string()],
+                extensions: Some(vec![".vue".to_string()]),
                 inferred_project_contribution: Some(inferred_project_contribution("second")),
             }),
         ]);
@@ -220,12 +222,12 @@ child_test! {
         let result = lsp::parse_content_mapper_contributions(&[
             Some(lsproto::ContentMapperContribution {
                 contributor_id: "first".to_string(),
-                extensions: vec![".vue".to_string()],
+                extensions: Some(vec![".vue".to_string()]),
                 inferred_project_contribution: Some(inferred_project_contribution("first")),
             }),
             Some(lsproto::ContentMapperContribution {
                 contributor_id: "second".to_string(),
-                extensions: vec![".VUE".to_string()],
+                extensions: Some(vec![".VUE".to_string()]),
                 inferred_project_contribution: Some(inferred_project_contribution("second")),
             }),
         ]);
@@ -240,7 +242,7 @@ child_test! {
 
         let result = lsp::parse_content_mapper_contributions(&[Some(lsproto::ContentMapperContribution {
             contributor_id: "built-in".to_string(),
-            extensions: vec![".TS".to_string()],
+            extensions: Some(vec![".TS".to_string()]),
             inferred_project_contribution: None,
         })]);
         match result {
@@ -259,7 +261,7 @@ child_test! {
     fn parse_content_mapper_contributions_defaults_options_to_object() {
         let contributions = lsp::parse_content_mapper_contributions(&[Some(lsproto::ContentMapperContribution {
             contributor_id: "publisher.extension".to_string(),
-            extensions: vec![".vue".to_string()],
+            extensions: Some(vec![".vue".to_string()]),
             inferred_project_contribution: Some(lsproto::InferredProjectContentMapperContribution {
                 options: None,
                 manifest: Some(manifest("mapper", &["mapper"])),
@@ -288,7 +290,7 @@ fn output_extension<'a>(mapper: &'a ts_goport::contentmapper::Mapper, source: &s
 fn contribution(id: &str, extension: &str) -> Option<lsproto::ContentMapperContribution> {
     Some(lsproto::ContentMapperContribution {
         contributor_id: id.to_string(),
-        extensions: vec![extension.to_string()],
+        extensions: Some(vec![extension.to_string()]),
         inferred_project_contribution: None,
     })
 }
@@ -330,12 +332,13 @@ child_test! {
             let output_extensions = IndexMap::from([(".vue".to_string(), "js".to_string())]);
             let result = lsp::parse_content_mapper_contributions(&[Some(lsproto::ContentMapperContribution {
                 contributor_id: "publisher.extension".to_string(),
-                extensions: vec![".vue".to_string()],
+                extensions: Some(vec![".vue".to_string()]),
                 inferred_project_contribution: Some(lsproto::InferredProjectContentMapperContribution {
                     options: None,
                     manifest: Some(lsproto::ContentMapperManifest {
                         compiler_options,
                         output_extensions: Some(output_extensions),
+                        extensions: None,
                         ..manifest("mapper", &["mapper"])
                     }),
                 }),

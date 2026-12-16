@@ -680,7 +680,6 @@ fn is_left_hand_side_expression_kind(kind: SyntaxKind) -> bool {
             | SyntaxKind::ExpressionWithTypeArguments
             | SyntaxKind::MetaProperty
             | SyntaxKind::ImportKeyword
-            | SyntaxKind::MissingDeclaration
     )
 }
 
@@ -795,7 +794,6 @@ pub fn is_function_like_kind(kind: SyntaxKind) -> bool {
         kind,
         SyntaxKind::MethodSignature
             | SyntaxKind::CallSignature
-            | SyntaxKind::JsDocSignature
             | SyntaxKind::ConstructSignature
             | SyntaxKind::IndexSignature
             | SyntaxKind::FunctionType
@@ -1062,7 +1060,7 @@ pub fn is_catch_clause_variable_declaration_or_binding_element(declaration: Node
         && node.parent().kind() == SyntaxKind::CatchClause
 }
 
-// Go: ast/utilities.go:775 IsTypeNodeKind
+// Go: ast/utilities.go:774 IsTypeNodeKind
 pub fn is_type_node_kind(kind: SyntaxKind) -> bool {
     match kind {
         SyntaxKind::AnyKeyword
@@ -1077,7 +1075,6 @@ pub fn is_type_node_kind(kind: SyntaxKind) -> bool {
         | SyntaxKind::UndefinedKeyword
         | SyntaxKind::NeverKeyword
         | SyntaxKind::IntrinsicKeyword
-        | SyntaxKind::ExpressionWithTypeArguments
         | SyntaxKind::JsDocAllType
         | SyntaxKind::JsDocNullableType
         | SyntaxKind::JsDocNonNullableType

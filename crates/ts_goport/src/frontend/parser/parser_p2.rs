@@ -15,7 +15,7 @@
 use crate::frontend::prelude::*;
 
 impl<'a> Parser<'a> {
-    // Go: parser/parser.go:1407 parseDefaultClause
+    // Go: parser/parser.go:1466 parseDefaultClause
     pub fn parse_default_clause(&mut self) -> Node {
         let pos = self.node_pos();
         let jsdoc = self.jsdoc_scanner_info();
@@ -25,11 +25,7 @@ impl<'a> Parser<'a> {
             ParsingContext::SwitchClauseStatements,
             Parser::parse_statement,
         );
-        let node = self.factory.new_case_or_default_clause(
-            SyntaxKind::DefaultClause,
-            Node::NIL, /*expression*/
-            statements,
-        );
+        let node = self.factory.new_default_clause(statements);
         let result = self.finish_node(node, pos);
         self.with_js_doc(result, jsdoc);
         result

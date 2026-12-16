@@ -65,6 +65,7 @@ go_flags!(FlowFlags, u32 {
     REDUCE_LABEL = 0x400; // FlowFlagsReduceLabel
     REFERENCED = 0x800; // FlowFlagsReferenced
     SHARED = 0x1000; // FlowFlagsShared
+    NON_NULLISH = 0x2000; // FlowFlagsNonNullish
     LABEL = 0xc; // FlowFlagsLabel
     CONDITION = 0x60; // FlowFlagsCondition
 });
@@ -233,6 +234,7 @@ go_flags!(SymbolFlags, u32 {
     CONST_ENUM_ONLY_MODULE = 0x10000000; // SymbolFlagsConstEnumOnlyModule
     REPLACEABLE_BY_METHOD = 0x20000000; // SymbolFlagsReplaceableByMethod
     GLOBAL_LOOKUP = 0x40000000; // SymbolFlagsGlobalLookup
+    NAME_PROXY = 0x40000000; // SymbolFlagsNameProxy
     ALL = 0x3fffffff; // SymbolFlagsAll
     ENUM = 0x180; // SymbolFlagsEnum
     VARIABLE = 3; // SymbolFlagsVariable

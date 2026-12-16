@@ -1640,6 +1640,9 @@ pub struct ContentMapperManifest {
 
     // Default source-to-runtime output extension mappings.
     pub output_extensions: Option<IndexMap<String, String>>,
+
+    // Default source extensions handled by the mapper.
+    pub extensions: Option<Vec<String>>,
 }
 
 json_type!(ContentMapperManifest: Message {
@@ -1650,6 +1653,7 @@ json_type!(ContentMapperManifest: Message {
     compiler_options: "compilerOptions" OMIT_ZERO | NO_NULL,
     dynamic_config: "dynamicConfig" OMIT_ZERO | NO_NULL,
     output_extensions: "outputExtensions" OMIT_ZERO | NO_NULL | go_map(0),
+    extensions: "extensions" OMIT_ZERO | NO_NULL,
 });
 
 // Content mapper configuration contributed to inferred projects.
@@ -1674,7 +1678,7 @@ pub struct ContentMapperContribution {
     pub contributor_id: String,
 
     // File extensions handled by this content mapper.
-    pub extensions: Vec<String>,
+    pub extensions: Option<Vec<String>>,
 
     // When present, contributes this mapper to inferred projects.
     pub inferred_project_contribution: Option<InferredProjectContentMapperContribution>,
@@ -1682,7 +1686,7 @@ pub struct ContentMapperContribution {
 
 json_type!(ContentMapperContribution: Message {
     contributor_id: "contributorId" REQUIRED,
-    extensions: "extensions" REQUIRED | NO_NULL,
+    extensions: "extensions" OMIT_ZERO | NO_NULL,
     inferred_project_contribution: "inferredProjectContribution" OMIT_ZERO | NO_NULL,
 });
 

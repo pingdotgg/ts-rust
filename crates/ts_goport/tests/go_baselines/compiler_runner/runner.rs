@@ -167,6 +167,7 @@ pub fn compiler_vary_by() -> &'static HashSet<String> {
         "declarationmap",
         "deduplicatepackages",
         "diagnostics",
+        "disabledynamicimportextensionrewriting",
         "disablereferencedprojectload",
         "disablesizelimit",
         "disablesolutionsearching",

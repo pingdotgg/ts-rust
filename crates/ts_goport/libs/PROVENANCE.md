@@ -1,8 +1,9 @@
 # Bundled lib provenance
 
 The 116 `lib*.d.ts` files here are exact copies of `tsc/internal/bundled/libs`
-in microsoft/TypeScript at `3e9236361fa97a9e6c685f4833ac457ae2d8c50a`
-(2026-10-19, the bump E pin, typescript@7.1.0-beta). Since #63993 that
+in microsoft/TypeScript at `37bcb0e907ba5311a7f012e9d105a3fbe6da7922`
+(2026-12-08, typescript@7.2.0-dev.20261208.1). They are also the files of the
+npm package `@typescript/typescript-linux-x64` of that version. Since #63993 that
 directory is the lib source: the TypeScript submodule is gone, and the files
 are edited in place.
 

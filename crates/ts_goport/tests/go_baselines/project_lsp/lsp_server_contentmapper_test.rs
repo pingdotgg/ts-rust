@@ -190,7 +190,7 @@ child_test! {
                 open_documents: vec![document(&u)],
                 contributions: vec![Some(lsproto::ContentMapperContribution {
                     contributor_id: "test".to_string(),
-                    extensions: vec![".vue".to_string(), ".svelte".to_string()],
+                    extensions: Some(vec![".vue".to_string(), ".svelte".to_string()]),
                     inferred_project_contribution: None,
                 })],
             },

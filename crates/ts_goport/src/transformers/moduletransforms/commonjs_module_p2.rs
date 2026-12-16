@@ -492,17 +492,26 @@ impl CommonJSModuleTransformer<'_> {
             .visit_each_child(node)
     }
 
-    // Go: transformers/moduletransforms/commonjsmodule.go:1306 CommonJSModuleTransformer.visitTopLevelNestedCaseOrDefaultClause
+    // Go: transformers/moduletransforms/commonjsmodule.go:1308 CommonJSModuleTransformer.visitTopLevelNestedCaseOrDefaultClause
     /// Visits a top-level nested `case` or `default` clause as it may contain `var` declarations that are hoisted and may
     /// still be exported with `export {}`.
     pub(super) fn visit_top_level_nested_case_or_default_clause(&mut self, node: Node) -> Node {
-        let expression = self.visit_node(node.expression());
+        if node.kind() == SyntaxKind::CaseClause {
+            let expression = self.visit_node(node.expression());
+            let statements = self
+                .with(Self::visit_top_level_nested)
+                .visit_nodes(node.statement_list());
+            return self
+                .emit_context
+                .factory()
+                .update_case_clause(node, expression, statements);
+        }
         let statements = self
             .with(Self::visit_top_level_nested)
             .visit_nodes(node.statement_list());
         self.emit_context
             .factory()
-            .update_case_or_default_clause(node, expression, statements)
+            .update_default_clause(node, statements)
     }
 
     // Go: transformers/moduletransforms/commonjsmodule.go:1316 CommonJSModuleTransformer.visitTopLevelNestedTryStatement

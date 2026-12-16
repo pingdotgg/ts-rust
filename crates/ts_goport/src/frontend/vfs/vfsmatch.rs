@@ -21,6 +21,8 @@ pub enum Usage {
     Files,
     Directories,
     Exclude,
+    /// Matches include specs without discovery's hidden/package-folder exclusions.
+    ContentMapperInclude,
 }
 
 // Go: vfs/vfsmatch/stringer_generated.go:20 Usage.String
@@ -32,6 +34,7 @@ impl std::fmt::Display for Usage {
             Usage::Files => "Files",
             Usage::Directories => "Directories",
             Usage::Exclude => "Exclude",
+            Usage::ContentMapperInclude => "ContentMapperInclude",
         };
         f.write_str(name)
     }
