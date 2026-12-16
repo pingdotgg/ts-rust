@@ -154,7 +154,13 @@ impl Checker {
         self.open_variances.in_work -= 1;
         let is_last = self.open_variances.in_work == 0;
         // The others of its circle can still be open.
-        if is_last || self.find_variance_links(symbol).variances().ready().is_some() {
+        if is_last
+            || self
+                .find_variance_links(symbol)
+                .variances()
+                .ready()
+                .is_some()
+        {
             let me = thread::current().id();
             let mut all = in_work();
             (all.symbols).retain(|it| it.1 != me || !is_last && it.0 != symbol);

@@ -2044,6 +2044,11 @@ impl Checker {
                 lost
             }
             Ended::Lost => true,
+            Ended::LostAround => {
+                // What still runs of the statement around it must not find them.
+                self.lose_memos(start);
+                return false;
+            }
             Ended::AllLost => {
                 self.lose_memos(0);
                 self.job.is_lost = self.checking_file.is_some();
@@ -2191,7 +2196,6 @@ impl Checker {
     /// final, also not one around a statement.
     #[cold]
     pub(crate) fn close_cycle(&self, time: Time) {
-        self.meets_cycle.set(true);
         if self.has_frames() {
             self.frames.values.close_cycle(time);
         }
