@@ -182,7 +182,6 @@ impl Checker {
         self.serialization_level += 1;
         // Fast mode, not in Go: errors are dropped from here on (`add_diagnostic`).
         if self.serialization_level == MAX_SERIALIZATION_LEVEL {
-            self.cycle_decides();
             self.job.hides_errors = true;
         }
         // PORT: Go does not restore serializationLevel when TypeToTypeNode

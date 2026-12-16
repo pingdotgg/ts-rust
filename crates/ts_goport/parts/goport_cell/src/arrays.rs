@@ -56,7 +56,7 @@ fn spare() -> MutexGuard<'static, Spare> {
     }
     // A thread that ends has no number.
     let thread = THREAD.try_with(|thread| *thread).unwrap_or(0);
-    let spare = &SPARE[thread % PLACES];
+    let spare = &SPARE[thread % SPARE.len()];
     spare.lock().unwrap_or_else(PoisonError::into_inner)
 }
 

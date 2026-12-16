@@ -8,7 +8,6 @@ use crate::diagnostics::Message;
 use crate::prelude::*;
 use goport_cell::shared::{PairMap, pair};
 use goport_cell::store_only::StoreOnly;
-use goport_cell::writers::allow;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 // PORT: the Go flag types `SignatureCheckMode`, `MinArgumentCountFlags`,
@@ -2283,7 +2282,7 @@ impl Checker {
     fn make_type_height(&self, t: TypeId) -> u32 {
         let mut highest = TypeId::IS_HEIGHT | self.start_type_count;
         self.for_each_part(t, &mut |part| highest = highest.max(self.type_height(part)));
-        allow(|| t.set_number(highest + 1));
+        t.set_number(highest + 1);
         highest + 1
     }
 
