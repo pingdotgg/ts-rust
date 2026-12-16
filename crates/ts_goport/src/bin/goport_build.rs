@@ -44,11 +44,10 @@ fn main() {
         .name("goport_build".to_string())
         .stack_size(ts_goport::gostd::stack::max_stack_size())
         .spawn(move || {
-            // PORT: not in Go (fastmode1). As the tsc bin (`tsgo.rs`
-            // `run_main`): `--fast` turns fast mode on, and the build flag
-            // keeps Go's 4 checkers in fast mode (`fast_mode::checker_count`),
-            // with `GOPORT_FAST=1` too. On the work thread, after the panic
-            // hook, so a panic here exits 70, as one in the build does.
+            // PORT: not in Go. As the tsc bin (`tsgo.rs` `run_main`): `--fast`
+            // or `GOPORT_FAST=1` turns fast mode on. On the work thread, after
+            // the panic hook, so a panic here exits 70, as one in the build
+            // does.
             ts_goport::fast_mode::take_flag(&mut args);
             run(&args)
         });

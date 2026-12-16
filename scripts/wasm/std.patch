@@ -1,89 +1,57 @@
 Changes to the standard library of Rust 1.100.1 for the wasm module. scripts/wasm/build.sh applies
-them to a copy of its source. Each change has a `ts-rust` comment.
+them to a copy of its source. Each change has a `ts-rust` comment. They only make the module
+smaller. The memory of a value goes back when the value drops, as without them.
 
-Nothing is freed. Each run of `tsc` has its own instance of the module, and all its memory goes
-away with it. So a `Vec`, `Box`, `Rc`, `Arc`, `VecDeque` and `BTreeMap` has no drop code: it does
-not free its memory, and it does not drop what it holds. For the code of the compiler this means:
-* What a run must have back goes through `give_back` or `Frees` (goport_cell/src/{alloc,frees}.rs).
-* A `Drop` that does more than free memory must not be inside of one of these types.
-* `Rc::get_mut`, `make_mut`, `try_unwrap` and `strong_count` say "shared" after the first clone,
-  and `Weak::upgrade` gives the value also after the last owner went away. The same for `Arc`.
+The drop of a list gives only its pointer to the allocator, also when the list is empty. So the
+global allocator must be `Alloc` (goport_cell/src/alloc.rs).
 
 One loop fills a list from an iterator. std has a copy of a faster loop for each iterator that
 knows its length.
 
-Smaller changes: `Vec::new` and the end of a `Ref` are calls, the end of a `RefMut` is one store (so
-there is no `RefMut::map_split`), a plain search for a text in a text, no texts for the errors of
-the system, and thread locals without a destructor.
+Smaller changes: the drop of an `Rc` or an `Arc`, `Vec::new` and the end of a `Ref` are calls, the
+end of a `RefMut` is one store (so there is no `RefMut::map_split`), a plain search for a text in a
+text, no texts for the errors of the system, and thread locals without a destructor.
 
---- a/alloc/src/boxed.rs
-+++ b/alloc/src/boxed.rs
-@@ -2056,4 +2056,6 @@
- 
- #[stable(feature = "rust1", since = "1.0.0")]
-+// ts-rust: nothing is freed.
-+#[cfg(false)]
- unsafe impl<#[may_dangle] T: ?Sized, A: Allocator> Drop for Box<T, A> {
-     #[inline]
---- a/alloc/src/collections/btree/map.rs
-+++ b/alloc/src/collections/btree/map.rs
-@@ -204,4 +204,6 @@
- 
- #[stable(feature = "btree_drop", since = "1.7.0")]
-+// ts-rust: nothing is freed.
-+#[cfg(false)]
- unsafe impl<#[may_dangle] K, #[may_dangle] V, A: AllocatorClone> Drop for BTreeMap<K, V, A> {
-     fn drop(&mut self) {
-@@ -1910,4 +1912,6 @@
- 
- #[stable(feature = "btree_drop", since = "1.7.0")]
-+// ts-rust: nothing is freed.
-+#[cfg(false)]
- impl<K, V, A: AllocatorClone> Drop for IntoIter<K, V, A> {
-     fn drop(&mut self) {
---- a/alloc/src/collections/vec_deque/mod.rs
-+++ b/alloc/src/collections/vec_deque/mod.rs
-@@ -148,4 +148,6 @@
- 
- #[stable(feature = "rust1", since = "1.0.0")]
-+// ts-rust: nothing is freed.
-+#[cfg(false)]
- unsafe impl<#[may_dangle] T, A: Allocator> Drop for VecDeque<T, A> {
-     fn drop(&mut self) {
 --- a/alloc/src/raw_vec/mod.rs
 +++ b/alloc/src/raw_vec/mod.rs
-@@ -437,4 +437,6 @@
- 
- #[rustc_const_unstable(feature = "const_heap", issue = "79597")]
-+// ts-rust: nothing is freed.
-+#[cfg(false)]
- const unsafe impl<#[may_dangle] T, A: [const] Allocator + [const] Destruct> Drop for RawVec<T, A> {
+@@ -440,6 +440,11 @@
      /// Frees the memory owned by the `RawVec` *without* trying to drop its contents.
+     fn drop(&mut self) {
+-        // SAFETY: We are in a Drop impl, self.inner will not be used again.
+-        unsafe { self.inner.deallocate(T::LAYOUT) }
++        // ts-rust: only the pointer. The allocator of the module needs no layout, and it does
++        // nothing for the pointer of an empty list (goport_cell/src/alloc.rs). So a list that a
++        // function makes and drops can be in registers.
++        if !T::IS_ZST {
++            // SAFETY: We are in a Drop impl, self.inner will not be used again.
++            unsafe { self.inner.alloc.deallocate(self.inner.non_null(), Layout::new::<u8>()) }
++        }
+     }
+ }
 --- a/alloc/src/rc.rs
 +++ b/alloc/src/rc.rs
-@@ -2567,4 +2567,6 @@
- 
- #[stable(feature = "rust1", since = "1.0.0")]
-+// ts-rust: nothing is freed.
-+#[cfg(false)]
- unsafe impl<#[may_dangle] T: ?Sized, A: Allocator> Drop for Rc<T, A> {
-     /// Drops the `Rc`.
-@@ -3764,4 +3766,6 @@
- 
- #[stable(feature = "rc_weak", since = "1.4.0")]
-+// ts-rust: nothing is freed.
-+#[cfg(false)]
- unsafe impl<#[may_dangle] T: ?Sized, A: Allocator> Drop for Weak<T, A> {
-     /// Drops the `Weak` pointer.
-@@ -3887,5 +3891,7 @@
+@@ -2595,9 +2595,18 @@
+     #[inline]
+     fn drop(&mut self) {
++        // ts-rust: a call is smaller. It gets the pointer, not the address of the pointer, so an
++        // `Rc` that a function makes and drops can be in a register.
++        unsafe { Self::drop_owner(mem::ManuallyDrop::new(ptr::read(self))) }
++    }
++}
++
++impl<T: ?Sized, A: Allocator> Rc<T, A> {
++    #[inline(never)]
++    unsafe fn drop_owner(mut this: mem::ManuallyDrop<Self>) {
+         // ignore-tidy-undocumented-unsafe
+         unsafe {
+-            self.inner().dec_strong();
+-            if self.inner().strong() == 0 {
+-                self.drop_slow();
++            this.inner().dec_strong();
++            if this.inner().strong() == 0 {
++                this.drop_slow();
+             }
          }
- 
--        let strong = strong.wrapping_add(1);
-+        // ts-rust: no drop counts down. So the count only tells whether there was
-+        // ever a second owner. `get_mut` and `make_mut` ask for that.
-+        let strong = 2;
-         self.strong_ref().set(strong);
- 
 --- a/alloc/src/string.rs
 +++ b/alloc/src/string.rs
 @@ -2780,5 +2780,6 @@
@@ -96,38 +64,44 @@ the system, and thread locals without a destructor.
  }
 --- a/alloc/src/sync.rs
 +++ b/alloc/src/sync.rs
-@@ -2530,5 +2530,7 @@
-         //
-         // [1]: (www.boost.org/doc/libs/1_55_0/doc/html/atomic/usage_examples.html)
--        let old_size = self.inner().strong.fetch_add(1, Relaxed);
-+        // ts-rust: see `Rc`: no drop counts down.
-+        self.inner().strong.store(2, Relaxed);
-+        let old_size = 1;
- 
-         // However we need to guard against massive refcounts in case someone is `mem::forget`ing
-@@ -2953,4 +2955,6 @@
- 
- #[stable(feature = "rust1", since = "1.0.0")]
-+// ts-rust: nothing is freed.
-+#[cfg(false)]
- unsafe impl<#[may_dangle] T: ?Sized, A: Allocator> Drop for Arc<T, A> {
-     /// Drops the `Arc`.
-@@ -3629,4 +3633,6 @@
- 
- #[stable(feature = "arc_weak", since = "1.4.0")]
-+// ts-rust: nothing is freed.
-+#[cfg(false)]
- unsafe impl<#[may_dangle] T: ?Sized, A: Allocator> Drop for Weak<T, A> {
-     /// Drops the `Weak` pointer.
---- a/alloc/src/vec/into_iter.rs
-+++ b/alloc/src/vec/into_iter.rs
-@@ -602,4 +602,6 @@
- 
- #[stable(feature = "rust1", since = "1.0.0")]
-+// ts-rust: nothing is freed.
-+#[cfg(false)]
- unsafe impl<#[may_dangle] T, A: Allocator> Drop for IntoIter<T, A> {
+@@ -2981,8 +2981,16 @@
+     #[inline]
      fn drop(&mut self) {
++        // ts-rust: see `Rc`.
++        unsafe { Self::drop_owner(mem::ManuallyDrop::new(ptr::read(self))) }
++    }
++}
++
++impl<T: ?Sized, A: Allocator> Arc<T, A> {
++    #[inline(never)]
++    unsafe fn drop_owner(mut this: mem::ManuallyDrop<Self>) {
+         // Because `fetch_sub` is already atomic, we do not need to synchronize
+         // with other threads unless we are going to delete the object. This
+         // same logic applies to the below `fetch_sub` to the `weak` count.
+-        if self.inner().strong.fetch_sub(1, Release) != 1 {
++        if this.inner().strong.fetch_sub(1, Release) != 1 {
+             return;
+         }
+@@ -3016,10 +3024,10 @@
+         // [1]: (www.boost.org/doc/libs/1_55_0/doc/html/atomic/usage_examples.html)
+         // [2]: (https://github.com/rust-lang/rust/pull/41714)
+-        acquire!(self.inner().strong);
++        acquire!(this.inner().strong);
+ 
+         // Make sure we aren't trying to "drop" the shared static for empty slices
+         // used by Default::default.
+         debug_assert!(
+-            !ptr::addr_eq(self.ptr.as_ptr(), &STATIC_INNER_SLICE.inner),
++            !ptr::addr_eq(this.ptr.as_ptr(), &STATIC_INNER_SLICE.inner),
+             "Arcs backed by a static should never reach a strong count of 0. \
+             Likely decrement_strong_count or from_raw were called too many times.",
+@@ -3028,5 +3036,5 @@
+         // ignore-tidy-undocumented-unsafe
+         unsafe {
+-            self.drop_slow();
++            this.drop_slow();
+         }
+     }
 --- a/alloc/src/vec/mod.rs
 +++ b/alloc/src/vec/mod.rs
 @@ -463,5 +463,6 @@
@@ -170,14 +144,7 @@ the system, and thread locals without a destructor.
 +            self.push(element);
          }
      }
-@@ -4315,4 +4299,6 @@
- #[stable(feature = "rust1", since = "1.0.0")]
- #[rustc_const_unstable(feature = "const_heap", issue = "79597")]
-+// ts-rust: nothing is freed.
-+#[cfg(false)]
- const unsafe impl<#[may_dangle] T: [const] Destruct, A: [const] Allocator + [const] Destruct> Drop
-     for Vec<T, A>
-@@ -4336,6 +4322,8 @@
+@@ -4336,6 +4320,8 @@
      ///
      /// The vector will not allocate until elements are pushed onto it.
 +    // ts-rust: inline, because `mem::take` of a list is hot.
@@ -299,20 +266,6 @@ the system, and thread locals without a destructor.
 +#[cfg(false)]
  impl TwoWaySearcher {
      fn new(needle: &[u8], end: usize) -> TwoWaySearcher {
---- a/std/src/sys/env/wasi.rs
-+++ b/std/src/sys/env/wasi.rs
-@@ -27,8 +27,9 @@
-     _ => {
-         // No need for a lock if we are single-threaded.
--        pub fn env_read_lock() -> impl Drop {
-+        // ts-rust: a `Box` has no drop code.
-+        pub fn env_read_lock() -> Box<()> {
-             Box::new(())
-         }
--        pub fn env_write_lock() -> impl Drop {
-+        pub fn env_write_lock() -> Box<()> {
-             Box::new(())
-         }
 --- a/std/src/sys/io/error/unix.rs
 +++ b/std/src/sys/io/error/unix.rs
 @@ -197,36 +197,6 @@

@@ -1710,7 +1710,7 @@ mod tests {
         let dir = root.to_string_lossy().replace('\\', "/");
         let shared = OfThreads::new(SharedInfoCache::default());
         let worker = || {
-            let cache = new_info_cache(&dir, true);
+            let cache = new_info_cache(&dir, osvfs_fs().use_case_sensitive_file_names());
             cache.share(shared.clone());
             cache
         };

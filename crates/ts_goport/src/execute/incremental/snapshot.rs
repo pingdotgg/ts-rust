@@ -433,7 +433,7 @@ pub fn compute_signature_with_diagnostics(
     data: &WriteFileData,
     hash_with_text: bool,
 ) -> String {
-    let mut builder = frees(String::new());
+    let mut builder = String::new();
     builder.push_str(&get_text_handling_source_map_for_signature(text, data));
     for diag in &data.diagnostics {
         diagnostic_to_string_builder(Some(diag), file, &mut builder);

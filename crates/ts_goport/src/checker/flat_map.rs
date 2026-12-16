@@ -11,7 +11,6 @@
 //! No code of the compiler iterates such a map, so its layout cannot change
 //! any output.
 
-use goport_cell::frees::{Frees, frees};
 use goport_cell::lazy;
 use goport_cell::list::Word;
 use hashbrown::HashTable;
@@ -181,7 +180,7 @@ const fn max_used(slots: usize) -> usize {
 // `FlatMap` for each `ClearMap`, a check needs 1.2% more instructions.
 pub struct ClearMap<K, V> {
     /// Empty until the first insert; else a power of two.
-    slots: Frees<Box<[ClearSlot<K, V>]>>,
+    slots: Box<[ClearSlot<K, V>]>,
     /// Keys of the current generation.
     used: usize,
     /// Never 0: new slots have generation 0, so they are empty.
@@ -274,7 +273,7 @@ impl<K: FlatKey + Default, V: Copy + Default> ClearMap<K, V> {
     #[cold]
     fn grow(&mut self) {
         let len = (self.slots.len() * 2).max(MIN_SLOTS);
-        let new = frees(vec![ClearSlot::default(); len].into_boxed_slice());
+        let new = vec![ClearSlot::default(); len].into_boxed_slice();
         let old = std::mem::replace(&mut self.slots, new);
         for slot in &*old {
             if slot.generation == self.generation {

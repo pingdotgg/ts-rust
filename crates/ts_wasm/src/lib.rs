@@ -35,12 +35,8 @@ use ts_goport::scanner_util::go_string_from_utf8;
 
 pub mod host;
 
-#[cfg(not(test))]
-#[global_allocator]
-static GLOBAL: ts_goport::alloc::KeepAlloc = ts_goport::alloc::KeepAlloc;
-
-// The tests see what a drop frees.
-#[cfg(test)]
+// The std of the shipped module needs this one: a list that drops gives its
+// pointer to it also when it is empty (scripts/wasm/std.patch).
 #[global_allocator]
 static GLOBAL: ts_goport::alloc::Alloc = ts_goport::alloc::Alloc;
 
