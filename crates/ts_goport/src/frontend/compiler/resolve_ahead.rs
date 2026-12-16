@@ -252,7 +252,7 @@ pub struct ScratchFs {
 
 /// What a worker resolver needs: the loader resolver's options.
 struct ResolverConfig {
-    options: CompilerOptions,
+    options: Arc<CompilerOptions>,
     typings_location: String,
     project_name: String,
     extra_extensions: Vec<String>,
@@ -273,7 +273,7 @@ impl ResolverConfig {
                 fs,
                 current_directory: self.current_directory.clone(),
             })),
-            compiler_options: Some(Rc::new(self.options.clone())),
+            compiler_options: Some(self.options.clone()),
             typings_location: self.typings_location.clone(),
             project_name: self.project_name.clone(),
             extra_extensions: self.extra_extensions.clone(),
@@ -297,7 +297,7 @@ impl ResolveAhead {
     /// (`process_all_program_files`).
     pub fn start(host: ResolveAheadHost, resolver: &DefaultResolver) -> Self {
         let config = Arc::new(ResolverConfig {
-            options: resolver.compiler_options.as_ref().clone(),
+            options: resolver.compiler_options.clone(),
             typings_location: resolver.typings_location.clone(),
             project_name: resolver.project_name.clone(),
             extra_extensions: resolver.extra_extensions.clone(),
@@ -1481,7 +1481,7 @@ mod tests {
             },
             stats: Arc::default(),
             config: Arc::new(ResolverConfig {
-                options: crate::options::CompilerOptions::default(),
+                options: Arc::default(),
                 typings_location: String::new(),
                 project_name: String::new(),
                 extra_extensions: Vec::new(),

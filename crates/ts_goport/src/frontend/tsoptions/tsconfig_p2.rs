@@ -1052,7 +1052,7 @@ pub fn parse_json_config_file_content_worker(
     ParsedCommandLine {
         parsed_config: ParsedOptions {
             // PORT: Go nil options become the default options.
-            compiler_options: Rc::new(parsed_config.options.unwrap_or_default()),
+            compiler_options: Arc::new(parsed_config.options.unwrap_or_default()),
             type_acquisition: parsed_config.type_acquisition,
             file_names,
             project_references,

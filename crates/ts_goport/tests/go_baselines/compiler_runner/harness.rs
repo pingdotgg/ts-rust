@@ -316,7 +316,7 @@ pub fn compile_files_ex(
         _ => current_directory.to_string(),
     };
     let mut config = new_parsed_command_line(
-        Rc::new(compiler_options.clone()),
+        Arc::new(compiler_options.clone()),
         program_file_names,
         None,
         ComparePathsOptions {
@@ -702,7 +702,7 @@ fn compile_files_with_host(
     // ts#64159 (harnessutil.go:627): the pre-emit command line keeps the
     // project references, base directory and case sensitivity of `config`.
     let mut pre_config = new_parsed_command_line(
-        Rc::new(pre_compiler_options),
+        Arc::new(pre_compiler_options),
         config.file_names().to_vec(),
         config.parsed_config.project_references.clone(),
         config.compare_paths_options.clone(),

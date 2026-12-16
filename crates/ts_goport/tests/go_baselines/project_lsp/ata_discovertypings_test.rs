@@ -29,7 +29,7 @@ fn typings_info(unresolved_imports: &[&str]) -> TypingsInfo {
             enable: Tristate::True,
             ..Default::default()
         })),
-        compiler_options: Some(Rc::new(CompilerOptions::default())),
+        compiler_options: Some(std::sync::Arc::new(CompilerOptions::default())),
         unresolved_imports: if unresolved_imports.is_empty() {
             None
         } else {

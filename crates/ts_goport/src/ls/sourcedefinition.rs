@@ -273,7 +273,7 @@ impl LanguageService {
             resolve_from: resolve_from.to_string(),
             resolver: module::new_resolver(module::ResolverOptions {
                 host: Some(resolution_host),
-                compiler_options: Some(Rc::new(no_dts_options)),
+                compiler_options: Some(Arc::new(no_dts_options)),
                 typings_location: program.get_global_typings_cache_location(),
                 extra_extensions: program.command_line().content_mapper_extensions(),
                 ..Default::default()

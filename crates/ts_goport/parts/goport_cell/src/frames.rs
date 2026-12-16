@@ -1106,6 +1106,13 @@ impl<P: Copy + PartialEq> Frames<P> {
         (self.find(code)).is_some_and(|at| self.privates[at].unfinished)
     }
 
+    /// True when the place has a mark that was set before `time`.
+    #[must_use]
+    pub fn has_mark_before(&self, code: u64, time: Time) -> bool {
+        let private = self.find(code).map(|at| &self.privates[at]);
+        private.is_some_and(|private| private.unfinished && private.low < time)
+    }
+
     /// The place has no private value any more, for the running computation.
     pub fn forget(&mut self, code: u64, place: P) {
         if self.find(code).is_some() {
