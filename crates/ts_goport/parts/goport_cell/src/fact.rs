@@ -388,7 +388,8 @@ pub fn commit(group: &mut [Write<'_>], fill: impl FnOnce()) -> bool {
     true
 }
 
-/// Waits for a short step of another thread, until `ready` gives a value.
+/// Waits for a short step of another thread, until `ready` gives a value. It
+/// panics when that can never come (`shared::give_up`).
 pub fn wait_for<T>(mut ready: impl FnMut() -> Option<T>) -> T {
     let mut turn = 0;
     loop {
