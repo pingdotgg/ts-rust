@@ -883,6 +883,21 @@ pub fn go_offset_before(text: &str, pos: i32) -> i32 {
     (at + go_k - 1) as i32
 }
 
+/// Go `pos+len` on the port offset `pos` of the port form `text`: the port
+/// offset that is `len` Go bytes after `pos`.
+// PERF: without a unit there, both forms have the same bytes.
+pub fn go_offset_after(text: &str, pos: i32, len: i32) -> i32 {
+    let end = pos + len;
+    let has_unit = || {
+        let bytes = text.as_bytes().get(pos as usize..end as usize);
+        bytes.is_some_and(|bytes| bytes.contains(&GO_STRING_MARKER_BYTES[0]))
+    };
+    if !ANY_UNIT.load(Ordering::Relaxed) || !has_unit() {
+        return end;
+    }
+    port_byte_offset(text, go_byte_offset(text, pos) + len)
+}
+
 /// `go_byte_offset` and `port_byte_offset` for many offsets of one text,
 /// with one scan for markers. LSP code lenses and references convert one
 /// offset for each item; each call of the plain functions scans from the

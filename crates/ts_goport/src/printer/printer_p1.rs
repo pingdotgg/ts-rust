@@ -1426,10 +1426,12 @@ impl Printer {
         // !!! emit leading and trailing source maps
         let token_string = token_to_string(token);
         self.write_as(token_string, write_kind);
-        if position_is_synthesized(pos) {
-            pos
-        } else {
-            pos + token_string.len() as i32
+        let len = token_string.len() as i32;
+        match &self.current_source_file {
+            _ if position_is_synthesized(pos) => pos,
+            // PORT: Go bytes. For a missing token the text at `pos` is another one.
+            Some(file) => crate::scanner_util::go_offset_after(&file.text, pos, len),
+            None => pos + len,
         }
     }
 
