@@ -67,6 +67,12 @@ pub struct JobOrder {
     pub vain_trials: u32,
     /// How much work the job has done (`Checker::count_work`).
     pub work: u32,
+    /// When the job began the variances that it computes now, and how much work
+    /// it had done then.
+    pub variances_from: (Time, u32),
+    /// The most comparisons in a part of the proof for them
+    /// (`Checker::size_of_order_test`).
+    pub test_size: i32,
     /// `Checker::guess` runs until the job has done so much work. 0: it has no
     /// answer.
     pub guess: Cell<Option<u32>>,
