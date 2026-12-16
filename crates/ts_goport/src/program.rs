@@ -1560,7 +1560,7 @@ impl BindThreads {
         }
         if let Some(payload) = panic {
             drop(bound);
-            std::panic::resume_unwind(payload);
+            resume_job_panic(payload);
         }
         for file in bound {
             file.install();
@@ -2962,11 +2962,25 @@ fn send_thread_job<R: Send + 'static>(
     JobReceiver(result)
 }
 
-/// Waits for a job result. A panic in the job continues on this thread.
+/// Waits for a job result. A panic in the job continues on this thread
+/// (`resume_job_panic`).
 fn wait_job<R: 'static>(receiver: JobReceiver<R>) -> R {
-    match job_result(receiver) {
-        Ok(value) => value,
-        Err(payload) => std::panic::resume_unwind(payload),
+    job_result(receiver).unwrap_or_else(|payload| resume_job_panic(payload))
+}
+
+/// Continues the panic of a checker job on this thread. Go runs the work of
+/// each of these jobs on `core.NewWorkGroup(p.SingleThreaded())`
+/// (checkerpool.go:453 and :480, program.go:709, incremental/
+/// programtosnapshot.go:99, affectedfileshandler.go:365), so on a parallel
+/// group a Go panic gets ` [recovered, repanicked]`.
+#[cold]
+#[inline(never)]
+fn resume_job_panic(payload: Box<dyn std::any::Any + Send>) -> ! {
+    let resume = || std::panic::resume_unwind(payload);
+    if single_threaded() {
+        resume()
+    } else {
+        crate::core::go_work_group_task(resume)
     }
 }
 
@@ -2976,7 +2990,7 @@ fn wait_jobs<R: 'static>(receivers: Vec<JobReceiver<R>>) -> Vec<R> {
     let results: Vec<JobResult<R>> = receivers.into_iter().map(job_result).collect();
     results
         .into_iter()
-        .map(|result| result.unwrap_or_else(|payload| std::panic::resume_unwind(payload)))
+        .map(|result| result.unwrap_or_else(|payload| resume_job_panic(payload)))
         .collect()
 }
 
@@ -3145,7 +3159,8 @@ impl PendingCheckerGroup {
     /// position (see `for_each_checker_group_do`).
     fn wait(self) -> Vec<Vec<Diagnostic>> {
         if let Some((pass, cb)) = self.pass {
-            return pass.wait().unwrap_or_else(|| {
+            let done = crate::core::go_work_group_task(|| pass.wait());
+            return done.unwrap_or_else(|| {
                 restart_checkers();
                 for_each_checker_group_do(&self.files, cb)
             });

@@ -204,7 +204,8 @@ fn compute(node: Node) -> F {
     };
     match kind {
         _ if is_type_syntax(kind) => TS,
-        K::Unknown if node.is_nil() => panic!("nil node dereference"),
+        // Go reads `n.Kind`.
+        K::Unknown if node.is_nil() => crate::core::go_nil_dereference_at(0x0),
 
         // Go: ast.go:1548 (*Token), ast.go:1939 (*KeywordExpression)
         K::UsingKeyword => F::SUBTREE_CONTAINS_USING,

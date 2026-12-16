@@ -1048,9 +1048,11 @@ pub(super) mod tests {
 
     /// Go `(*Node)(nil).SubtreeFacts()` dereferences nil.
     #[test]
-    #[should_panic(expected = "nil node dereference")]
     fn subtree_facts_of_nil_is_a_nil_dereference() {
-        let _ = Node::NIL.subtree_facts();
+        let text = crate::core::go_panic_text(|| {
+            let _ = Node::NIL.subtree_facts();
+        });
+        assert!(text.contains("nil pointer dereference"), "{text}");
     }
 
     /// Go caches `SubtreeFacts()` only in nodes of a `CompositeBase` type
