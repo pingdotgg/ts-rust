@@ -666,8 +666,8 @@ impl Binder<'_> {
 // `go_symbol_name` puts the id of Go back where the text of a name is shown:
 // in the API and in the node builder.
 
-fn private_name(class_key: u128, description: &str) -> String {
-    format!("{INTERNAL_SYMBOL_NAME_PREFIX}#{class_key}@{description}")
+fn private_name(number: u128, description: &str) -> String {
+    format!("{INTERNAL_SYMBOL_NAME_PREFIX}#{number}@{description}")
 }
 
 /// The key of a class: the hash of the name of its file, and its place in
@@ -691,7 +691,7 @@ fn key_of_class(class: Node) -> Option<u128> {
 // Go: binder/binder.go:374 GetSymbolNameForPrivateIdentifier
 /// The name that the binder gave to private member `description` of the class
 /// of `containing_class_symbol`. For any other symbol (an interface, a merged
-/// copy of a class) no member has the name.
+/// copy of a class) no member has the name, and it is the name of Go.
 #[must_use]
 pub fn get_symbol_name_for_private_identifier_of_symbol(
     containing_class_symbol: SymbolId,
@@ -704,7 +704,7 @@ pub fn get_symbol_name_for_private_identifier_of_symbol(
             is_class_like(declaration) && declaration.symbol() == containing_class_symbol
         })
         .and_then(|&class| key_of_class(class))
-        .unwrap_or(u128::from(containing_class_symbol.bits()));
+        .unwrap_or_else(|| u128::from(symbol_handle_number(containing_class_symbol)));
     private_name(key, description)
 }
 
@@ -720,39 +720,53 @@ pub fn go_private_name(symbol: SymbolId) -> Option<String> {
     if !symbol.name().is_internal() {
         return None;
     }
-    let declarations = symbol.declarations();
-    let classes = declarations
-        .iter()
-        .filter(|&&declaration| is_private_identifier(get_name_of_declaration(declaration)))
-        .map(|&declaration| get_containing_class(declaration))
-        .filter(|class| class.is_some());
-    with_go_class_id(symbol.name().as_str(), classes)
-}
-
-/// `go_private_name` for a text without its symbol: the value of a literal
-/// type (Go `getApplicableIndexInfoForName`).
-#[must_use]
-pub fn go_private_name_of_text(name: &str) -> Option<String> {
-    if !name.starts_with(INTERNAL_SYMBOL_NAME_PREFIX) {
-        return None;
-    }
-    crate::program::source_files().into_iter().find_map(|file| {
-        let file = source_file(file);
-        let classes = &file.file_bind.get()?.private_name_classes;
-        with_go_class_id(name, classes.iter().copied())
+    with_number(symbol.name().as_str(), &|key| {
+        let declarations = symbol.declarations();
+        let class = declarations
+            .iter()
+            .filter(|&&declaration| is_private_identifier(get_name_of_declaration(declaration)))
+            .map(|&declaration| get_containing_class(declaration))
+            .find(|&class| {
+                class.is_some() && key_of_class(class).is_some_and(|it| it.to_string() == key)
+            })?;
+        Some(symbol_handle_number(class.symbol()).into())
     })
 }
 
-/// Private name `name` with the id of Go for its class, one of `classes`.
-fn with_go_class_id(name: &str, mut classes: impl Iterator<Item = Node>) -> Option<String> {
+/// Private name `name` with the number that `other` gives for the one in it.
+pub(crate) fn with_number(name: &str, other: &dyn Fn(&str) -> Option<u128>) -> Option<String> {
     let rest = name
         .strip_prefix(INTERNAL_SYMBOL_NAME_PREFIX)?
         .strip_prefix('#')?;
-    let (key, description) = rest.split_once('@')?;
-    let key = key.parse::<u128>().ok()?;
-    let class = classes.find(|&class| key_of_class(class) == Some(key))?;
-    let id = symbol_handle_number(class.symbol());
-    Some(format!("{INTERNAL_SYMBOL_NAME_PREFIX}#{id}@{description}"))
+    let (number, description) = rest.split_once('@')?;
+    Some(private_name(other(number)?, description))
+}
+
+/// The numbers in the private names of a program (`with_number`): the key of
+/// the class (`class_key`), and in the names of Go the id of its symbol.
+// PORT: a class has its id at the end of the bind, before the first check. So
+// each thread gets the same names, at any time.
+#[derive(Default)]
+pub struct PrivateNumbers {
+    pub(crate) id_of_key: FxHashMap<String, u128>,
+    pub(crate) key_of_id: FxHashMap<String, u128>,
+}
+
+impl PrivateNumbers {
+    pub(crate) fn new(files: impl Iterator<Item = Node>) -> Self {
+        let mut numbers = Self::default();
+        for file in files {
+            let file = source_file(file);
+            let classes = file.file_bind.get().map(|bind| &bind.private_name_classes);
+            for (index, &class) in classes.into_iter().flatten().enumerate() {
+                let key = class_key(file.file_name(), index);
+                let id = symbol_handle_number(class.symbol()).into();
+                numbers.id_of_key.insert(key.to_string(), id);
+                numbers.key_of_id.insert(id.to_string(), key);
+            }
+        }
+        numbers
+    }
 }
 
 impl Binder<'_> {

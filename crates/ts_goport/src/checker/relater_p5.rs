@@ -1819,9 +1819,8 @@ impl Checker {
     // failures again and again, and drops the text when it succeeds later
     // (Excalidraw: 42,755 prints of 97 types were a fifth of the work).
     // The memo gives Go's text and hides no effect of a print:
-    // - It is filled only by a print that made no type, symbol, signature or
-    //   instantiation, and read only lazy fields that have their value
-    //   (`Checker::touches`). So a repeat makes nothing either.
+    // - It is filled only by a print that had no effect
+    //   (`Checker::lasting_effects`). So a repeat has none either.
     // - It ends with the run of `r`. A resolution that is not complete at the
     //   first print started before the run, so it is in the same state at the
     //   repeat.
@@ -1832,24 +1831,15 @@ impl Checker {
         key: (u32, u32),
         print: impl FnOnce(&mut Checker) -> [String; 2],
     ) -> Rc<[String; 2]> {
-        let state = |c: &Checker| {
-            (
-                c.touches(),
-                c.type_count,
-                c.symbol_count,
-                c.signature_count,
-                c.total_instantiation_count,
-            )
-        };
         let changes = lazy::changes();
         if let Some((kept, text)) = r.borrow().texts.get(&key)
             && *kept == changes
         {
             return text.clone();
         }
-        let before = state(self);
+        let effects = self.lasting_effects();
         let text = Rc::new(print(self));
-        if state(self) == before {
+        if self.lasting_effects() == effects {
             r.borrow_mut().texts.insert(key, (changes, text.clone()));
         }
         text

@@ -673,7 +673,7 @@ impl Checker {
                     );
                 }
             } else if !(self.type_has_call_or_construct_signatures(right_type) || {
-                let global_function_type = self.global_function_type;
+                let global_function_type = self.global_function_type.go_read(0x0);
                 self.is_type_subtype_of(right_type, global_function_type)
             }) {
                 self.error(

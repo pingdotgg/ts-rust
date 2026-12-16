@@ -679,7 +679,8 @@ impl Checker {
         types: &[TypeId],
         flags: IntersectionFlags,
     ) -> Vec<TypeId> {
-        let count = self.get_cross_product_union_size(types);
+        // Below the limit of `check_cross_product_union`.
+        let count = self.get_cross_product_union_size(types) as i32;
         let mut intersections: Vec<TypeId> = Vec::new();
         let mut constituents = types.to_vec();
         for i in 0..count {
@@ -1268,18 +1269,17 @@ impl Checker {
     }
 
     // Go: checker/checker.go:27265 getCrossProductUnionSize
-    // PORT: Go `int` is `i32` (PORTING.md), so the overflow cap is `i32::MAX`
-    // in place of `math.MaxInt`. Both are far above the 100_000 limit.
-    pub fn get_cross_product_union_size(&self, types: &[TypeId]) -> i32 {
-        let mut size: i32 = 1;
+    // PORT: Go `int` is `i64` here, as a trace shows the size.
+    pub fn get_cross_product_union_size(&self, types: &[TypeId]) -> i64 {
+        let mut size: i64 = 1;
         for &t in types {
             if t.flags().intersects(TypeFlags::UNION) {
-                let n = t.types().len() as i32;
+                let n = t.types().len() as i64;
                 // Cap the result to avoid integer overflow when computing the cross product of many large unions.
                 // In TypeScript, number overflow produces Infinity which naturally exceeds the limit check;
                 // in Go, we must guard against int wrapping to zero or negative.
-                if n > 0 && size > i32::MAX / n {
-                    return i32::MAX;
+                if n > 0 && size > i64::MAX / n {
+                    return i64::MAX;
                 }
                 size *= n;
             } else if t.flags().intersects(TypeFlags::NEVER) {
@@ -1430,7 +1430,7 @@ impl Checker {
                         t = self.get_literal_type_from_property_name(name);
                     }
                     if t.is_nil() && !self.is_known_symbol(prop) {
-                        t = self.get_string_literal_type(symbol_text_name(prop));
+                        t = self.get_literal_type_of_name(symbol_text_name(prop).into());
                     }
                 }
             }
@@ -1439,6 +1439,68 @@ impl Checker {
             }
         }
         self.never_type
+    }
+
+    /// `get_string_literal_type` for the name of a member.
+    // PORT: the name of a private member holds the key of its class, and Go's holds the id of the class symbol. A
+    // literal type has the text of Go, which a message can print and a template can split. `property_name_of_text`
+    // finds the member again.
+    #[inline]
+    pub fn get_literal_type_of_name(&mut self, name: TableKey<'_>) -> TypeId {
+        if is_internal_name(name.text()) {
+            return self.get_literal_type_of_internal_name(name);
+        }
+        self.get_string_literal_type(name)
+    }
+
+    /// The key of the index info for a name with the internal prefix (`get_applicable_index_info_for_name`).
+    #[inline(never)]
+    pub fn get_key_type_of_internal_name(&mut self, name: TableKey<'_>) -> TypeId {
+        if is_late_bound_name(name.text()) {
+            return self.es_symbol_type;
+        }
+        self.get_literal_type_of_internal_name(name)
+    }
+
+    #[inline(never)]
+    fn get_literal_type_of_internal_name(&mut self, name: TableKey<'_>) -> TypeId {
+        match self.go_private_name_text(name.text()) {
+            Some(text) => self.get_string_literal_type(text.as_str()),
+            None => self.get_string_literal_type(name),
+        }
+    }
+
+    /// The text of Go for the name of a private member, else None. A property
+    /// that is made from a literal type has such a name and no declaration.
+    pub fn go_private_name_text(&self, name: &str) -> Option<String> {
+        with_number(name, &|key| {
+            self.private_numbers().id_of_key.get(key).copied()
+        })
+    }
+
+    /// The name in our symbol tables for the text of a literal type.
+    // PORT: the text alone decides. "Has somebody asked for the literal type of
+    // this name?" depends on the order of the files.
+    #[inline]
+    pub fn property_name_of_text(&self, text: Name) -> Name {
+        if is_internal_name(&text) {
+            return self.property_name_of_internal_text(text);
+        }
+        text
+    }
+
+    #[inline(never)]
+    fn property_name_of_internal_text(&self, text: Name) -> Name {
+        let name = with_number(&text, &|id| {
+            self.private_numbers().key_of_id.get(id).copied()
+        });
+        name.map_or(text, Name::from)
+    }
+
+    fn private_numbers(&self) -> &PrivateNumbers {
+        let files = self.program.source_files().map(|file| file.root);
+        self.private_numbers
+            .get_or_init(|| PrivateNumbers::new(files))
     }
 
     // Go: checker/checker.go:27374 getLiteralTypeFromPropertyName
@@ -1497,6 +1559,10 @@ fn has_intersection_with(t: TypeId, part: TypeId, depth: u32) -> bool {
 
 // Go: checker/checker.go:27401 isInvalidComputedPropertyName
 pub fn is_invalid_computed_property_name(node: Node) -> bool {
+    if node.parent().is_nil() {
+        // Go stops: the copy of a name has no parent.
+        crate::core::go_nil_dereference_at(0x18);
+    }
     let grandparent = node.parent().parent();
     (is_type_literal_node(grandparent)
         || is_class_like(grandparent)

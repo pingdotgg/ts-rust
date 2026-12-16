@@ -426,8 +426,6 @@ impl Checker {
         }
         if t_flags.intersects(TypeFlags::STRING_LITERAL) {
             let value = self.get_string_literal_value(t);
-            let private_name = go_private_name_of_text(value);
-            let value = private_name.as_deref().unwrap_or(value);
             // PORT: Go `len` counts Go bytes (see `scanner_util::go_len`).
             nb_add_length(b, go_len(value) as i32 + 2);
             let lit = self.nb_new_string_literal(b, value);

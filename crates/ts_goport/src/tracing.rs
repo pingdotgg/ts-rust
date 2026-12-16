@@ -1062,19 +1062,10 @@ fn display(
     object_flags: ObjectFlags,
 ) -> String {
     if object_flags.intersects(ObjectFlags::ANONYMOUS) || flags.intersects(TypeFlags::LITERAL) {
-        let text = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        return std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             checker.type_to_string_exported(t)
         }))
         .unwrap_or_default();
-        if flags.intersects(TypeFlags::STRING_LITERAL) {
-            let value = checker.get_string_literal_value(t);
-            if let Some(name) = crate::binder::go_private_name_of_text(value) {
-                // The text has an escape for the prefix.
-                let rest = |name: &str| name.replacen(INTERNAL_SYMBOL_NAME_PREFIX, "", 1);
-                return text.replace(&rest(value), &rest(&name));
-            }
-        }
-        return text;
     }
     String::new()
 }

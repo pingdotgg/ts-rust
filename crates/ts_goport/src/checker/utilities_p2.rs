@@ -95,6 +95,12 @@ impl Checker {
     }
 }
 
+/// The first byte tells that a name can be late bound, private or of another internal kind.
+#[inline]
+pub fn is_internal_name(name: &str) -> bool {
+    name.as_bytes().first() == INTERNAL_SYMBOL_NAME_PREFIX.as_bytes().first()
+}
+
 // Go: checker/utilities.go:1108 isLateBoundName
 // PORT: Go checks `name[0] == '\xfe' && name[1] == '@'`. The byte 0xFE is
 // INTERNAL_SYMBOL_NAME_PREFIX in the port form (see `ast::misc`), so this

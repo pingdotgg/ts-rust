@@ -912,7 +912,7 @@ impl Checker {
         type_arguments: &[TypeId],
     ) -> TypeId {
         if generic_global_type != self.empty_generic_type {
-            return self.create_type_reference(generic_global_type, type_arguments);
+            return self.create_type_reference(generic_global_type.go_read(0xc), type_arguments);
         }
         self.empty_object_type
     }

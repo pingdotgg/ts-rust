@@ -736,7 +736,7 @@ impl Checker {
     pub fn get_property_name_from_type_as_name(&self, t: TypeId) -> Name {
         let flags = t.flags();
         if flags.intersects(TypeFlags::STRING_LITERAL) && t.literal_kind() == LiteralKind::String {
-            return t.literal_text();
+            return self.property_name_of_text(t.literal_text());
         }
         if flags.intersects(TypeFlags::NUMBER_LITERAL) {
             let literal = t.as_literal_type();
@@ -1127,10 +1127,15 @@ impl Checker {
 
     // Go: checker/checker.go:21535 isArrayOrTupleSymbol
     pub fn is_array_or_tuple_symbol(&mut self, symbol: SymbolId) -> bool {
-        let global_array_symbol = self.global_array_type.symbol();
-        let global_readonly_array_symbol = self.global_readonly_array_type.symbol();
-        if symbol.is_nil() || global_array_symbol.is_nil() || global_readonly_array_symbol.is_nil()
-        {
+        if symbol.is_nil() {
+            return false;
+        }
+        let global_array_symbol = self.global_array_type.go_read(0x10).symbol();
+        if global_array_symbol.is_nil() {
+            return false;
+        }
+        let global_readonly_array_symbol = self.global_readonly_array_type.go_read(0x10).symbol();
+        if global_readonly_array_symbol.is_nil() {
             return false;
         }
         self.get_symbol_if_same_reference(symbol, global_array_symbol)
@@ -1142,8 +1147,11 @@ impl Checker {
 
     // Go: checker/checker.go:21542 isReadonlyArraySymbol
     pub fn is_readonly_array_symbol(&mut self, symbol: SymbolId) -> bool {
-        let global_readonly_array_symbol = self.global_readonly_array_type.symbol();
-        if symbol.is_nil() || global_readonly_array_symbol.is_nil() {
+        if symbol.is_nil() {
+            return false;
+        }
+        let global_readonly_array_symbol = self.global_readonly_array_type.go_read(0x10).symbol();
+        if global_readonly_array_symbol.is_nil() {
             return false;
         }
         self.get_symbol_if_same_reference(symbol, global_readonly_array_symbol)
@@ -1271,12 +1279,12 @@ impl Checker {
     }
 
     /// Go `core.Same` of the equal signature lists of two types: are they one
-    /// slice? A type can take the slice of its base type. An intersection or a
-    /// union makes its own.
+    /// slice? A type can have the slice of its base type (`inherit_signatures`).
     fn share_signatures(&mut self, a: TypeId, b: TypeId) -> bool {
         let a = self.get_reduced_apparent_type(a);
         let b = self.get_reduced_apparent_type(b);
-        a == b || !(a.flags() | b.flags()).intersects(TypeFlags::UNION_OR_INTERSECTION)
+        let mut list = |t| self.resolve_structured_type_members(t).signatures();
+        a == b || list(a).same(list(b))
     }
 
     // Go: checker/checker.go:21624 combineUnionOrIntersectionMemberSignatures

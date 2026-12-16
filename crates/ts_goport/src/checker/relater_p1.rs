@@ -2647,7 +2647,7 @@ impl Checker {
                 seen = t;
             }
         }
-        crate::core::go_panic("stack overflow".to_string())
+        crate::core::go_stack_overflow()
     }
 
     // Go: checker/relater.go:840 getRecursionIdentityFromTarget
