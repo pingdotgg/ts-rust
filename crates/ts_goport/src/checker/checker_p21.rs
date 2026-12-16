@@ -30,6 +30,8 @@ impl Checker {
     }
 
     // Go: checker/checker.go:19076 getOptionalType
+    // Not `go_assert!`: Go stops here for `class C { static x; static { this.x = 1; } static y = this.x; }`
+    // without `strictNullChecks`. We go on (decision sweepN3-go-assert-2026-10-01).
     pub fn get_optional_type(&mut self, t: TypeId, is_property: bool) -> TypeId {
         debug_assert!(self.strict_null_checks);
         let missing_or_undefined = if is_property {
@@ -1053,7 +1055,7 @@ impl Checker {
         if !t.object_flags().intersects(ObjectFlags::MEMBERS_RESOLVED) {
             self.resolve_structured_type_members_slow(t);
         }
-        t.as_structured_type()
+        t
     }
 
     /// The member resolution dispatch of `resolve_structured_type_members`.
@@ -1083,14 +1085,14 @@ impl Checker {
             } else if object_flags.intersects(ObjectFlags::MAPPED) {
                 self.resolve_mapped_type_members(t);
             } else {
-                panic!("Unhandled case in resolveStructuredTypeMembers");
+                crate::core::go_panic("Unhandled case in resolveStructuredTypeMembers".to_string());
             }
         } else if flags.intersects(TypeFlags::UNION) {
             self.resolve_union_type_members(t);
         } else if flags.intersects(TypeFlags::INTERSECTION) {
             self.resolve_intersection_type_members(t);
         } else {
-            panic!("Unhandled case in resolveStructuredTypeMembers");
+            crate::core::go_panic("Unhandled case in resolveStructuredTypeMembers".to_string());
         }
         self.members_in_progress -= 1;
         if shows_part {
@@ -1965,8 +1967,7 @@ pub(crate) fn set_members_resolved(t: TypeId) {
 fn is_resolved_plain_object(t: TypeId) -> bool {
     t.flags().intersects(TypeFlags::OBJECT)
         && t.object_flags().intersects(ObjectFlags::MEMBERS_RESOLVED)
-        && (!t.object_flags().intersects(ObjectFlags::MAPPED)
-            || t.as_mapped_type().resolved_apparent_type() == t)
+        && (!t.object_flags().intersects(ObjectFlags::MAPPED) || t.resolved_apparent_type() == t)
 }
 
 /// True when `prop`, found in the member table of `t`, is the property (see
