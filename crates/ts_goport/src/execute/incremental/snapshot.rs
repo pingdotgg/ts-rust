@@ -19,6 +19,7 @@ use super::hash::*;
 use super::reference_map::ReferenceMap;
 use crate::emitter::program_emit::WriteFileData;
 use crate::frontend::prelude::*;
+use std::borrow::Cow;
 use std::cell::OnceCell;
 
 /// The Go byte offsets of the port text range `loc` in `file`.
@@ -409,15 +410,16 @@ impl Snapshot {
 }
 
 // Go: incremental/snapshot.go:389 getTextHandlingSourceMapForSignature
+// The position does not count the BOM of `emitBOM`, so the cut can be in a char.
 #[must_use]
 pub fn get_text_handling_source_map_for_signature<'a>(
     text: &'a str,
     data: &WriteFileData,
-) -> &'a str {
+) -> Cow<'a, str> {
     if data.source_map_url_pos != -1 {
-        return &text[..data.source_map_url_pos as usize];
+        return crate::scanner_util::go_cut_slice(text, 0, data.source_map_url_pos as usize);
     }
-    text
+    Cow::Borrowed(text)
 }
 
 // Go: incremental/snapshot.go:396 computeSignatureWithDiagnostics
@@ -432,7 +434,7 @@ pub fn compute_signature_with_diagnostics(
     hash_with_text: bool,
 ) -> String {
     let mut builder = String::new();
-    builder.push_str(get_text_handling_source_map_for_signature(text, data));
+    builder.push_str(&get_text_handling_source_map_for_signature(text, data));
     for diag in &data.diagnostics {
         diagnostic_to_string_builder(Some(diag), file, &mut builder);
     }
