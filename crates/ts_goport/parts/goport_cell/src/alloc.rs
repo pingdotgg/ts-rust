@@ -801,12 +801,16 @@ pub fn start() -> bool {
 /// Gives all free memory back to the system, as far as it has whole pages.
 /// For a program that has nothing to do and can wait long: a page that is
 /// used again costs a page fault. It stops less than 1 ms after `busy` is
-/// true, and returns false then. `busy` must not allocate.
+/// true, and returns false then. `busy` must not allocate. It also stops for
+/// a thread that needs pages: the reader of a large message needs them
+/// before it can make `busy` true.
 pub fn trim(busy: &dyn Fn() -> bool) -> bool {
     #[cfg(target_pointer_width = "64")]
     if !crate::heap::trim(busy) {
         return false;
     }
+    #[cfg(not(target_family = "wasm"))]
+    let busy = &|| busy() || PAGES.is_wanted();
     !PURGES || small::trim(busy) && PAGES.with(|pages| pages.purge(1, busy))
 }
 
@@ -1330,8 +1334,9 @@ mod small {
 /// A lock that never allocates, for a value that is used for a very short
 /// time. std's `Mutex` allocates on macOS.
 pub(crate) struct Shared<T> {
+    /// 0: free, 1: in use, 2: in use and another thread waits.
     #[cfg(not(target_family = "wasm"))]
-    busy: std::sync::atomic::AtomicBool,
+    busy: std::sync::atomic::AtomicU8,
     value: UnsafeCell<T>,
 }
 
@@ -1343,7 +1348,7 @@ impl<T> Shared<T> {
     pub(crate) const fn new(value: T) -> Self {
         Self {
             #[cfg(not(target_family = "wasm"))]
-            busy: std::sync::atomic::AtomicBool::new(false),
+            busy: std::sync::atomic::AtomicU8::new(0),
             value: UnsafeCell::new(value),
         }
     }
@@ -1353,7 +1358,7 @@ impl<T> Shared<T> {
     #[inline(always)]
     pub(crate) fn with<R: Default>(&self, f: impl FnOnce(&mut T) -> R) -> R {
         #[cfg(not(target_family = "wasm"))]
-        if self.busy.swap(true, std::sync::atomic::Ordering::Acquire)
+        if self.busy.swap(1, std::sync::atomic::Ordering::Acquire) != 0
             && !self.wait()
             && cfg!(windows)
         {
@@ -1363,8 +1368,14 @@ impl<T> Shared<T> {
         // thread. `f` does not come back here.
         let result = f(unsafe { &mut *self.value.get() });
         #[cfg(not(target_family = "wasm"))]
-        self.busy.store(false, std::sync::atomic::Ordering::Release);
+        self.busy.store(0, std::sync::atomic::Ordering::Release);
         result
+    }
+
+    /// Whether another thread waits for the value.
+    #[cfg(not(target_family = "wasm"))]
+    fn is_wanted(&self) -> bool {
+        self.busy.load(Relaxed) == 2
     }
 
     /// Waits until this thread has the value. Returns false on Windows when
@@ -1376,8 +1387,10 @@ impl<T> Shared<T> {
     #[inline(never)]
     fn wait(&self) -> bool {
         let mut spins = 0;
-        while self.busy.load(Relaxed) || self.busy.swap(true, std::sync::atomic::Ordering::Acquire)
+        while self.busy.load(Relaxed) != 0
+            || self.busy.swap(1, std::sync::atomic::Ordering::Acquire) != 0
         {
+            let _ = self.busy.compare_exchange(1, 2, Relaxed, Relaxed);
             // The other thread can have lost its core.
             if spins < 100 {
                 spins += 1;

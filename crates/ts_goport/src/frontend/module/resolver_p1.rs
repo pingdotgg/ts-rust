@@ -774,6 +774,17 @@ impl DefaultResolver {
         root
     }
 
+    /// Makes `directory` its own lookup root. For names in a file without
+    /// metadata (a lib file): the lookup of the metadata finds the
+    /// package.json files from the directory of a file up to its lookup root,
+    /// and the build info lists them.
+    pub fn resolve_from_own_directory(&self, directory: &str) {
+        self.caches
+            .lookup_roots
+            .borrow_mut()
+            .insert(directory.to_string(), Rc::from(directory));
+    }
+
     // Go: module/resolver.go:477 resolveModuleName
     // PORT: named `resolve_module_name_worker`; the Go names
     // `ResolveModuleName` and `resolveModuleName` share a snake name.

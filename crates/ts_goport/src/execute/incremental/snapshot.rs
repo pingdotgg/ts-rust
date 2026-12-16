@@ -19,6 +19,7 @@ use super::hash::*;
 use super::reference_map::ReferenceMap;
 use crate::emitter::program_emit::WriteFileData;
 use crate::frontend::prelude::*;
+use std::borrow::Cow;
 use std::cell::OnceCell;
 
 /// The Go byte offsets of the port text range `loc` in `file`.
@@ -96,7 +97,14 @@ impl BuildInfoDiagnostic {
         if let Some(info) = &self.repopulate_info {
             return self.repopulate(info, file_for_diagnostic);
         }
-        let mut diagnostic = self.to_diagnostic_without_repopulate(file_for_diagnostic);
+        // PORT: an entry without a file (a hint of the regular expression
+        // check) has positions in the text of `file`.
+        let text_file = if file_for_diagnostic.is_some() {
+            file_for_diagnostic
+        } else {
+            file
+        };
+        let mut diagnostic = self.to_diagnostic_without_repopulate(file_for_diagnostic, text_file);
         if !self.source.is_empty() || !self.message_text.is_empty() {
             diagnostic.set_external_data(&self.source, &self.message_text);
         }
@@ -104,10 +112,10 @@ impl BuildInfoDiagnostic {
     }
 
     // Go: incremental/snapshot.go:212 toDiagnosticWithoutRepopulate
-    fn to_diagnostic_without_repopulate(&self, file: Node) -> Diagnostic {
+    fn to_diagnostic_without_repopulate(&self, file: Node, text_file: Node) -> Diagnostic {
         new_diagnostic_from_serialized(
             file,
-            port_text_range(file, self.pos, self.end),
+            port_text_range(text_file, self.pos, self.end),
             self.code,
             crate::diagnostics::Category(self.category),
             &self.message_key,
@@ -154,7 +162,7 @@ impl BuildInfoDiagnostic {
         };
         let Some(details) = details else {
             // Fall back to using the stored (possibly stale) data
-            return self.to_diagnostic_without_repopulate(file);
+            return self.to_diagnostic_without_repopulate(file, file);
         };
         new_diagnostic_from_serialized(
             file,
@@ -172,10 +180,11 @@ impl BuildInfoDiagnostic {
     }
 
     /// The fields of `d` but its file, its flags and the diagnostics in it.
+    /// Its positions are in the text of `text_file`.
     #[must_use]
-    pub fn new(d: &Diagnostic) -> Self {
+    pub fn new(d: &Diagnostic, text_file: Node) -> Self {
         // PORT: Go byte offsets (see `go_text_range`).
-        let (pos, end) = go_text_range(d.file(), d.loc());
+        let (pos, end) = go_text_range(text_file, d.loc());
         let message_args = d.message_args();
         BuildInfoDiagnostic {
             pos,
@@ -194,7 +203,7 @@ impl BuildInfoDiagnostic {
     // Go: incremental/programtosnapshot.go:448 astDiagToBuildInfoDiag
     #[must_use]
     pub fn from_diagnostic(d: &Diagnostic) -> Self {
-        let mut b = Self::new(d);
+        let mut b = Self::new(d, d.file());
         b.message_chain = Some(
             d.message_chain()
                 .iter()
@@ -401,15 +410,16 @@ impl Snapshot {
 }
 
 // Go: incremental/snapshot.go:389 getTextHandlingSourceMapForSignature
+// The position does not count the BOM of `emitBOM`, so the cut can be in a char.
 #[must_use]
 pub fn get_text_handling_source_map_for_signature<'a>(
     text: &'a str,
     data: &WriteFileData,
-) -> &'a str {
+) -> Cow<'a, str> {
     if data.source_map_url_pos != -1 {
-        return &text[..data.source_map_url_pos as usize];
+        return crate::scanner_util::go_cut_slice(text, 0, data.source_map_url_pos as usize);
     }
-    text
+    Cow::Borrowed(text)
 }
 
 // Go: incremental/snapshot.go:396 computeSignatureWithDiagnostics
@@ -424,7 +434,7 @@ pub fn compute_signature_with_diagnostics(
     hash_with_text: bool,
 ) -> String {
     let mut builder = String::new();
-    builder.push_str(get_text_handling_source_map_for_signature(text, data));
+    builder.push_str(&get_text_handling_source_map_for_signature(text, data));
     for diag in &data.diagnostics {
         diagnostic_to_string_builder(Some(diag), file, &mut builder);
     }
