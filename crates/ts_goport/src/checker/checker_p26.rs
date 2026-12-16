@@ -1136,10 +1136,10 @@ impl Checker {
         let value = self.find_enum_member_links(node).value();
         if self.get_optional(value).is_nil() {
             // The running computation of the parent did not come to `node`.
-            // Who asks for the type of the enum first gets a value. The answer
-            // is the same in a checker that has only this file. But Go checks
-            // a small file beside the file that it imports, so its checker
-            // has entered the circle at another enum.
+            // Who asks for the type of the enum first gets a value. This is no
+            // silent sign: in one order of the files each file has the errors
+            // that it has alone, in another order one file has not, and then
+            // the whole program is checked. Go has other errors in the two.
             self.reach_limit();
         }
         self.enum_member_value(node)
@@ -1477,8 +1477,8 @@ impl Checker {
         let is_other_enum = location.parent() != declaration.parent();
         if is_other_enum && self.is_unfinished(EnumValues(declaration.parent())) {
             // A circle of enums. A member that has a value here has none for
-            // who enters the circle at the other enum. One file does not tell
-            // where Go enters it (`get_enum_member_value`).
+            // who enters the circle at the other enum. No silent sign, as in
+            // `get_enum_member_value`.
             self.reach_limit();
         }
         let value = self.get_enum_member_value(declaration);
