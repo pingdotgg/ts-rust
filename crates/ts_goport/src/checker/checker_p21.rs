@@ -311,11 +311,28 @@ impl Checker {
     fn close_resolution_cycle(&mut self, start: usize) {
         self.note_cycle(start);
         let time = self.type_resolutions[start].time;
-        self.close_cycle(time);
+        if !self.is_circular_in_each_order(start) {
+            self.close_cycle(time);
+        }
         self.changes_older(time);
         for resolution in &mut self.type_resolutions[start..] {
             resolution.result = false;
         }
+    }
+
+    /// Is the cycle from `start` the base constraint of one type, which needs
+    /// itself? That is circular whoever asks first. Who asks inside of it gets
+    /// this answer at once, so all values from there are right, too. The text of
+    /// an error depends on who asks.
+    fn is_circular_in_each_order(&self, start: usize) -> bool {
+        let last = &self.type_resolutions[start];
+        let TypeSystemEntity::Type(t) = last.target else {
+            return false;
+        };
+        start + 1 == self.type_resolutions.len()
+            && last.property_name == TypeSystemPropertyName::RESOLVED_BASE_CONSTRAINT
+            && !(t.flags().intersects(TypeFlags::TYPE_PARAMETER)
+                && self.get_constraint_declaration(t).is_some())
     }
 
     // Go: checker/checker.go:19211 popTypeResolution

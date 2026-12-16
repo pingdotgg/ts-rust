@@ -51,11 +51,14 @@ pub struct JobOrder {
     /// their distributive constraint before: Go keeps that one.
     restrictive: Notes<bool>,
     /// The restrictive forms that only a lost computation has asked for. The next
-    /// one can find what it has made, and then it does not ask.
+    /// one can find what it has made, and then it does not ask. Not the ones that
+    /// keep their constraint (`distributive`).
     lost_forms: Vec<TypeId>,
     /// Rule `known`: the conditional types whose distributive constraint this
-    /// job has asked for. The ones without a constraint are not here.
-    distributive: Notes<()>,
+    /// job has asked for. The ones without a constraint are not here. True when
+    /// nobody had asked for the type as a restrictive form then: so this job is
+    /// the first, and no value of another one hides that Go asks for the form.
+    distributive: Notes<bool>,
     /// Rule `known`: the types whose alias can be another one, if this job has
     /// asked for the type of a member before (`Checker::type_with_alias`).
     aliases: Notes<()>,
@@ -72,6 +75,12 @@ pub struct JobOrder {
     pub vain_trials: u32,
     /// How much work the job has done (`Checker::count_work`).
     pub work: u32,
+    /// When the job began the variances that it computes now, and how much work
+    /// it had done then.
+    pub variances_from: (Time, u32),
+    /// The most comparisons in a part of the proof for them
+    /// (`Checker::size_of_order_test`).
+    pub test_size: i32,
     /// `Checker::guess` runs until the job has done so much work. 0: it has no
     /// answer.
     pub guess: Cell<Option<u32>>,
@@ -159,7 +168,9 @@ impl JobOrder {
 
     /// All computations since `start` are lost, and what they have noted, too.
     pub fn lose(&mut self, start: Time) {
-        self.lost_forms.extend(self.restrictive.since(start));
+        let lost = self.restrictive.since(start);
+        let changes = lost.filter(|&form| self.distributive.get(form) != Some(true));
+        self.lost_forms.extend(changes);
         self.restrictive.lose(start);
         self.distributive.lose(start);
         self.aliases.lose(start);
@@ -877,14 +888,22 @@ impl Checker {
             && self.job_order.restrictive.get(t).is_none()
             && self.job_order.distributive.get(t).is_none()
         {
+            let form = self.get(CachedType(CachedTypeKey {
+                kind: CachedTypeKind::RESTRICTIVE_INSTANTIATION,
+                type_id: t,
+            }));
             let now = self.now();
-            self.job_order.distributive.insert(t, (), now);
+            self.job_order.distributive.insert(t, form != t, now);
         }
     }
 
     /// What others compared with the constraint of `form` is known here. That is
-    /// a sign when it is another answer without the constraint.
+    /// a sign when it is another answer without the constraint, and this job can
+    /// have none.
     fn test_restrictive_form(&mut self, form: TypeId) {
+        if self.job_order.distributive.get(form) == Some(true) {
+            return;
+        }
         let conditional = form.as_conditional_type();
         let constraint = self.get(conditional.resolved_constraint_of_distributive());
         if constraint.is_nil() || constraint == self.no_constraint_type {
