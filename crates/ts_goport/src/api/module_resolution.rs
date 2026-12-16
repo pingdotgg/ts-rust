@@ -28,7 +28,7 @@ use std::sync::Arc;
 // Go: api/session.go moduleResolverRegistration (ts#64299)
 pub struct ModuleResolverRegistration {
     pub id: ModuleResolverID,
-    pub compiler_options: Rc<CompilerOptions>,
+    pub compiler_options: Arc<CompilerOptions>,
     pub resolutions: Option<Rc<module::StaticResolutions>>,
     pub resolve_module_name_callback: String,
 }
@@ -602,7 +602,7 @@ impl Session {
         let id = ModuleResolverID(self.next_module_resolver_id.get());
         let data = Rc::new(ModuleResolverRegistration {
             id,
-            compiler_options: Rc::new(params.compiler_options.clone()),
+            compiler_options: Arc::new(params.compiler_options.clone()),
             resolutions: provider,
             resolve_module_name_callback: params.resolve_module_name_callback.clone(),
         });

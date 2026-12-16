@@ -338,7 +338,7 @@ fn format_single_value(
     // indent is plain `json.Marshal` (internal/json/json.go). The value
     // has the Go `any` marshaler, whose error is a text.
     let mut b = String::new();
-    if let Err(JsonError::Text(err)) = value.marshal_json_to(&mut b) {
+    if let Err(err) = value.marshal_json_to(&mut b) {
         crate::core::go_panic(format!("should not happen: {err}"));
     }
     b
