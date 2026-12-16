@@ -9,12 +9,12 @@
 #                                     sources changed after the last commit that wrote it, or whose stored sources
 #                                     hash is not the hash of its key sources at <rev> (a blob written before a
 #                                     later edit of a key file in the same commit). One line per stale blob and
-#                                     check; exit 1 when one is stale. candidate.sh check runs it.
+#                                     check; exit 1 when one is stale. A tree of the Query core rewrite has no
+#                                     blobs: exit 0. candidate.sh check runs it.
 #        lib-blobs.sh write           in the current checkout: write lib_parse.bin, then lib_bind.bin, then check.
 #        lib-blobs.sh check           in the current checkout: the snapshot_matches_live_* and bind_key_parse_is_snapshot_parse
 #                                     tests (a release test build). They also find a blob that a helper outside the key made stale.
-# After merges, write once, after the last merge, not after each one. A merge keeps our side of a blob without a
-# conflict (.gitattributes merge=lib-blob; the repo config has merge.lib-blob.driver=true), so write after it.
+# After merges, write once, after the last merge, not after each one.
 set -euo pipefail
 C=crates/ts_goport
 PARSE_TEST=frontend::parser::lib_parse_snapshot::tests
@@ -88,6 +88,7 @@ cargo_test() { scripts/run-cargo-capped.sh test --release -p goport_core --lib -
 case ${1:-} in
   stale)
     rev=$(git rev-parse --verify "${2:-HEAD}^{commit}")
+    [[ -n $(git ls-tree "$rev" -- "$C/src/binder/lib_snapshot.rs" "$C/src/binder/lib_bind.bin") ]] || exit 0
     out=$(stale_one "$rev" src/frontend/parser/lib_parse.bin src/frontend/parser/lib_parse_snapshot.rs
       stale_key "$rev" src/frontend/parser/lib_parse.bin src/frontend/parser/lib_parse_snapshot.rs
       stale_one "$rev" src/binder/lib_bind.bin src/binder/lib_snapshot.rs

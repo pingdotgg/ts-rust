@@ -1842,7 +1842,7 @@ fn handle_no_emit_options(
         let diagnostics = get_diagnostics_of_any_program(
             files,
             true,
-            &mut |file: Node| get_bind_diagnostics(p, ctx, file),
+            &mut || bind_source_files(p),
             &mut |file: Node| get_semantic_diagnostics(p, ctx, file),
             &mut || get_global_diagnostics(p, ctx),
             &mut |file: Node| get_declaration_diagnostics(p, ctx, file),
