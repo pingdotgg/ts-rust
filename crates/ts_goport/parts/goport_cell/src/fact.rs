@@ -293,6 +293,7 @@ impl FactIn<'_> {
     fn publish_first(self, value: u32) -> u32 {
         self.check(value);
         writers::note(value);
+        pause_at(Place::Publish);
         match raw::swap32(self.object, usize::from(self.offset), NIL, value) {
             NIL => value,
             BUSY => self.publish_after_wait(value),
@@ -353,6 +354,7 @@ pub fn commit(group: &mut [Write<'_>], fill: impl FnOnce()) -> bool {
     }
     // Stable: the last write of a fact stays the last.
     group.sort_by_key(|write| write.fact.key());
+    pause_at(Place::Commit);
     let mut taken = 0;
     for i in 0..group.len() {
         let write = group[i];
@@ -377,6 +379,7 @@ pub fn commit(group: &mut [Write<'_>], fill: impl FnOnce()) -> bool {
     drop(shared);
     for write in &group[..taken] {
         write.fact.store(write.value);
+        pause_at(Place::Values);
     }
     true
 }

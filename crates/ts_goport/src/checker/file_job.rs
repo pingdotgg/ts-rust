@@ -457,6 +457,7 @@ impl Checker {
         {
             self.recheck = super::recheck::Recheck::new();
         }
+        goport_cell::stress::pause_at(goport_cell::stress::Place::Job);
         let errors = self.start_errors.iter();
         let errors = errors.filter(|error| error.file == file).cloned();
         self.job = FileJob::with_errors(errors);

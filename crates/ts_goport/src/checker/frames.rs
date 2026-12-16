@@ -41,8 +41,9 @@
 //! - `GOPORT_STORE_PRIVATE=<kind>,<kind>`: each thread keeps its own values of
 //!   these kinds, for one file. The names are those of `Place`, and `Field44`
 //!   is the facts in an object at offset 44.
-//! - `GOPORT_STORE_PAUSE=<seed>`, in a build with the feature `stress`: the
-//!   threads stop at random places (`goport_cell::stress`).
+//! - `GOPORT_STORE_PAUSE=<seed>[:<level>]`, in a build with the feature
+//!   `stress`: the threads stop at random places (`goport_cell::stress`).
+//!   Level 6 to 10 is for a small program.
 
 use crate::checker::checker_p01::{
     AssignmentReducedKey, CachedSignatureKey, CachedTypeKey, DiscriminatedContextualTypeKey,
