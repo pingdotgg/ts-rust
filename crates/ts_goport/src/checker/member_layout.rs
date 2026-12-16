@@ -468,17 +468,17 @@ impl Checker {
                 self.inherited_member(lazy.base_types()[base], name, symbol, place as u32)
             }
         };
+        if !self.links.is_shared() {
+            // The work above can come to this member again and make it. As in
+            // Go, the last one to end wins.
+            self.member_slots(lazy).set(i, member);
+            return member;
+        }
         if member.is_nil() {
             return member;
         }
-        let shared = self.links.is_shared();
-        let slots = self.member_slots(lazy);
-        if shared {
-            // Another checker can make the same member now.
-            return slots.publish(i, member);
-        }
-        slots.set(i, member);
-        member
+        // Another checker can make the same member now.
+        self.member_slots(lazy).publish(i, member)
     }
 
     /// `get_property_of_type(t, name)` for a base `t` of a type whose layout
@@ -883,6 +883,7 @@ mod tests {
             case!("variadicTupleBase", errors),
             case!("declaredMemberThroughInterfaces"),
             case!("inheritedMemberOverOther", errors),
+            case!("memberMadeTwice", errors),
             case!("augmentationAfterLayout", errors),
             case!("mergeAfterResolve", errors),
             case!("lateBindingAfterResolve", errors),
