@@ -1909,6 +1909,8 @@ impl Checker {
                 self.reach_limit();
             }
             let statement = self.frames.values.begin_statement(is_last);
+            // `run` begins to count at 0 (`Checker::expression`).
+            self.infer_memo.checked_expressions += 1;
             run(self);
             let low = self.low();
             #[cfg(feature = "stress")]

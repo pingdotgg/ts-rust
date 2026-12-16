@@ -4,7 +4,8 @@
 //! value of another thread did not do its steps, so it must add them, once.
 //! A value that took many steps has a [`Cost`]: the steps of its own
 //! computation, and the other values with a cost that it has read. So a reader
-//! can add each part once.
+//! can add each part once. They are in their order, with a mark where Go begins
+//! to count at 0 again.
 //!
 //! The fact of such a value has the number of the cost as its word. These
 //! numbers are next to `BUSY`, larger than all handles. So the fast path of a
@@ -33,9 +34,20 @@ pub struct Cost {
     /// The slot of the value. Two threads can compute it at the same time, and
     /// then it has two costs. A reader adds one of them.
     pub slot: u64,
-    /// The steps of the computation, without those of `parts`.
-    pub steps: u32,
-    pub parts: Box<[CostId]>,
+    /// What the computation has done, in its order: a number of steps, the word
+    /// of a `CostId`, or `RESTART`.
+    pub parts: Box<[u32]>,
+    /// All steps of `parts`, at most. A part of two parts counts twice.
+    pub total: u32,
+}
+
+/// Go begins to count at 0 here.
+pub const RESTART: u32 = 0;
+
+/// The steps of a part of a cost, at most.
+#[must_use]
+pub fn total_of(part: u32) -> u32 {
+    CostId::of(part).map_or(part, |id| id.get().total)
 }
 
 /// The number of a cost. It is a word that a fact can have.
@@ -53,8 +65,9 @@ impl CostId {
     ///
     /// When `value` is nil.
     #[must_use]
-    pub fn new(value: u32, slot: u64, steps: u32, parts: Vec<CostId>) -> Option<Self> {
+    pub fn new(value: u32, slot: u64, parts: Vec<u32>) -> Option<Self> {
         assert!(value != NIL && value < FIRST, "only a value has a cost");
+        let total = parts.iter().fold(0, |sum: u32, &part| sum.saturating_add(total_of(part)));
         let number = NEXT.fetch_add(1, Relaxed);
         if number >= LEN {
             NEXT.store(LEN, Relaxed);
@@ -65,8 +78,8 @@ impl CostId {
         let cost = Cost {
             value,
             slot,
-            steps,
             parts: parts.into(),
+            total,
         };
         chunk[at % CHUNK].set(cost).expect("each number comes once");
         Some(Self(FIRST + number))
@@ -112,11 +125,11 @@ mod tests {
 
     #[test]
     fn a_fact_with_a_cost_has_its_value() {
-        let part = CostId::new(7, 1, 100, Vec::new()).unwrap();
-        let id = CostId::new(9, 2, 50, vec![part]).unwrap();
+        let part = CostId::new(7, 1, vec![100]).unwrap();
+        let id = CostId::new(9, 2, vec![50, part.word(), RESTART, 1]).unwrap();
         assert_eq!(CostId::of(id.word()), Some(id));
         assert_eq!((value_of(id.word()), value_of(9)), (9, 9));
-        assert_eq!((id.get().steps, id.get().parts[0].get().steps), (50, 100));
+        assert_eq!((id.get().total, part.get().total), (151, 100));
         assert_eq!(
             [CostId::of(NIL), CostId::of(BUSY), CostId::of(9)],
             [None; 3]
