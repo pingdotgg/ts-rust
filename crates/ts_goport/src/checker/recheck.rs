@@ -164,7 +164,7 @@ impl Checker {
             return;
         };
         recheck.symbols = self.links.symbols.take();
-        recheck.is_dropped = self.limit_decides || self.first_file_decides;
+        recheck.is_dropped = self.limit_decides.get() || self.first_file_decides;
         let mut notes = NOTES.lock().unwrap_or_else(PoisonError::into_inner);
         if !is_last {
             notes.push(recheck);

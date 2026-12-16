@@ -478,7 +478,9 @@ impl Pass {
     // has checked, while others still check. `get_declaration_diagnostics`
     // finds them in the cache.
     fn check_declarations(&self, file: Node) {
-        if self.declarations && !self.lock().has_errors {
+        // The check of the file can have ended early. Then this checker does
+        // not have its types.
+        if self.declarations && !self.is_stopped() && !self.lock().has_errors {
             get_declaration_diagnostics_for_file(file);
         }
     }
@@ -501,7 +503,7 @@ impl Pass {
             checker.job.diagnostics.all().len()
         };
         let globals = checker.get_global_diagnostics().len();
-        checker.limit_decides = false;
+        checker.limit_decides.set(false);
         checker.first_file_decides = false;
         checker.cycle_decides = false;
         let diagnostics = check(checker, file);
@@ -521,7 +523,7 @@ impl Pass {
         // The errors do not tell each cycle.
         let has_cycle = std::mem::take(&mut checker.cycle_decides);
         let mut depends_on_order =
-            checker.limit_decides || checker.first_file_decides || has_cycle && !self.workers;
+            checker.limit_decides.get() || checker.first_file_decides || has_cycle && !self.workers;
         let mut asked = Vec::new();
         let mut cycles = Vec::new();
         for found in &checker.job.diagnostics.all()[seen..] {
@@ -672,9 +674,9 @@ impl Pass {
         let mut places = vec![(0, 0); self.files.len()];
         let program = go_frontend_program().expect("a program of the command line");
         let files = held_tables(prog()).source_files.clone();
-        // Not `checker_count_of`: a test can set the number of our threads.
-        let count = program.options().checkers.map_or(4, |count| count as usize);
-        let count = count.min(files.len()).clamp(1, 256);
+        // Not the count of threads that this pass has.
+        let count = program.options().checkers.map_or(4, i64::from);
+        let count = limit_checkers(count, files.len());
         let checkers = ls_program::get_checker_associations(&program, count);
         for (at, (file, checker)) in files.iter().zip(checkers).enumerate() {
             if let Some(i) = self.position[file.file_index()] {

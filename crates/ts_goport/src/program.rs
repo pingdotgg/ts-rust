@@ -2719,7 +2719,12 @@ fn checker_count_of(
         // PORT: not in Go (fastmode1): fast mode's count.
         checker_count = crate::fast_mode::checker_count(size()) as i64;
     }
-    checker_count.min(files as i64).min(256).max(1) as usize
+    limit_checkers(checker_count, files)
+}
+
+/// The count of Go for a program that wants `count` checkers.
+fn limit_checkers(count: i64, files: usize) -> usize {
+    count.min(files as i64).min(256).max(1) as usize
 }
 
 // Go: compiler/checkerpool.go:367 createCheckers

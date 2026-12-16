@@ -376,11 +376,6 @@ impl Checker {
         self.create_type_reference(test.target, &type_arguments)
     }
 
-    fn add_instantiations(&mut self, count: u32) {
-        self.instantiation_count += count;
-        self.total_instantiation_count += count;
-    }
-
     fn tag_test(&mut self, root: ConditionalRootId) -> Option<TagTest> {
         if let Some(&test) = self.tag_memo.tests.get(&root) {
             return test;
