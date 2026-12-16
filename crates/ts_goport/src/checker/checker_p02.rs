@@ -548,9 +548,6 @@ impl Checker {
 
     // Go: checker/checker.go:1566 symbolReferenced
     pub fn symbol_referenced(&mut self, symbol: SymbolId, meaning: SymbolFlags) {
-        if self.job.hides_uses {
-            return;
-        }
         self.add_reference_kinds(symbol, meaning);
     }
 

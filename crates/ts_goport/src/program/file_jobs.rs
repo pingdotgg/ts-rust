@@ -93,9 +93,9 @@ impl<R> FileJobs<R> {
         }
     }
 
-    /// Does the work for the files that no job of a check takes, on worker `me`,
-    /// while there are any. Each is a job. `has_job`: None when no check runs.
-    pub(super) fn run_rest(&self, me: usize, has_job: Option<&dyn Fn(Node) -> bool>) {
+    /// Does the work for the files that no other job takes (`has_job`), on
+    /// worker `me`, while there are any. Each is a job.
+    pub(super) fn run_rest(&self, me: usize, has_job: impl Fn(Node) -> bool) {
         loop {
             let mut state = self.lock();
             let Some(&file) = self.files.get(state.next).filter(|_| !state.failed) else {
@@ -103,13 +103,8 @@ impl<R> FileJobs<R> {
             };
             state.next += 1;
             drop(state);
-            if !has_job.is_some_and(|has_job| has_job(file)) {
-                in_job_of(me, file, || {
-                    if has_job.is_some() {
-                        with_checker_at(me, Checker::begin_outputs);
-                    }
-                    self.run_in_job(file, false);
-                });
+            if !has_job(file) {
+                in_job_of(me, file, || self.run_in_job(file, false));
             }
         }
     }
@@ -154,7 +149,7 @@ impl<R: Send + 'static> FileJobs<R> {
         for me in 0..checker_count().min(jobs.files.len()) {
             let jobs = jobs.clone();
             drop(send_thread_job(me, move || {
-                let run = std::panic::AssertUnwindSafe(|| jobs.run_rest(me, None));
+                let run = std::panic::AssertUnwindSafe(|| jobs.run_rest(me, |_| false));
                 // The checkers of Go's split then come to the same panic.
                 if std::panic::catch_unwind(run).is_err() {
                     jobs.fail();

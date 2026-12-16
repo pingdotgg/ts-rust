@@ -443,13 +443,15 @@ impl Pass {
                 }
                 checker.begin_file(file);
                 self.check_file(me, checker, i, check);
-                checker.begin_outputs();
             });
             self.check_declarations(file);
             self.emit_file(file);
             with_checker_at(me, |checker| {
                 if checker.has_sign() {
                     checker.stop_workers("a sign in a declaration or an output");
+                }
+                if self.works_after_check() {
+                    checker.keep_errors();
                 }
                 checker.end_file();
                 for other in &mut more.0 {
@@ -458,8 +460,7 @@ impl Pass {
             });
         }
         if let Some(emit) = &self.emit {
-            let has_job = |file: Node| self.position[file.file_index()].is_some();
-            emit.run_rest(me, Some(&has_job));
+            emit.run_rest(me, |file| self.position[file.file_index()].is_some());
         }
         with_checker_at(me, |checker| checker.is_stopped = None);
         if self.is_stopped() {
