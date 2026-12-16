@@ -493,22 +493,13 @@ fn new_program_of_parts(
     hosts: ProgramHosts,
     factories: ProgramFactories,
 ) -> NewProgram {
-    let _trace = crate::tracing::get().map(|tr| {
-        tr.push(
-            crate::tracing::Phase::Program,
-            "createProgram",
-            vec![(
-                "configFilePath",
-                config
-                    .config
-                    .compiler_options()
-                    .config_file_path
-                    .clone()
-                    .into(),
-            )],
-            true,
-        )
-    });
+    let config_file_path = &config.config.compiler_options().config_file_path;
+    let _trace = crate::tracing::push(
+        crate::tracing::Phase::Program,
+        "createProgram",
+        &[("configFilePath", config_file_path)],
+        true,
+    );
     // PORT: Go builds `p` with a zero `processedFiles` and then calls
     // `p.SingleThreaded()`. `ProcessedFiles` has no zero value, so the files
     // are processed first. `SingleThreaded` reads only `opts`.

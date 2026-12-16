@@ -389,7 +389,8 @@ impl SyntaxKind {
             r#"    /// The name of the kind in Go, without `Kind`.
     #[must_use]
     pub fn as_str(self) -> &'static str {
-        NAMES.get(self.0 as usize).copied().unwrap_or("")
+        let names = crate::packed::KIND_NAMES.texts();
+        names.get(self.0 as usize).copied().unwrap_or("")
     }
 "#,
         );
@@ -450,14 +451,8 @@ impl TryFrom<u16> for SyntaxKind {
         }
     }
 }
-
 ",
         );
-        writeln!(output, "static NAMES: [&str; SyntaxKind::COUNT] = [").unwrap();
-        for kind in &self.kinds {
-            writeln!(output, "    {:?},", kind.schema_name).unwrap();
-        }
-        writeln!(output, "];").unwrap();
         Ok(output)
     }
 
