@@ -1738,14 +1738,17 @@ impl Checker {
     }
 
     // Go: checker/relater.go:1462 isMarkerType
-    /// `of_alias`: `t` is compared as an instantiation of its alias.
+    /// Is `source` or `target` a marker type? They are of one generic type, or with
+    /// `of_alias` of one alias.
     #[inline]
-    pub fn is_marker_type(&mut self, t: TypeId, of_alias: bool) -> bool {
-        let is_marker = self.tables.marker_types.get(t).is_some();
+    pub fn is_marker_pair(&mut self, source: TypeId, target: TypeId, of_alias: bool) -> bool {
+        let is_marker = |c: &Self, t| c.tables.marker_types.get(t).is_some();
+        let has_marker = is_marker(self, source) || is_marker(self, target);
         if !self.has_frames() {
-            return is_marker;
+            return has_marker;
         }
-        (is_marker || self.can_be_marker(t, of_alias)) && self.is_marker_in_store(t, of_alias)
+        (has_marker || self.can_be_marker(source, of_alias) || self.can_be_marker(target, of_alias))
+            && self.is_marker_in_store(source, target, of_alias)
     }
 
     /// True for `S<T>` when `T` is a marker type. It becomes one itself when
@@ -1783,20 +1786,22 @@ impl Checker {
         parameter.is_none_or(|it| !self.get_type_parameter_modifiers(it).intersects(written))
     }
 
-    /// Is `t` a marker type? In a store, another thread can have made it one, or
-    /// nobody yet. Go asks if this checker has asked for the variances before.
+    /// `is_marker_pair` in a store. There, another thread can have made the marker
+    /// type, or nobody yet. Go asks if this checker has asked for the variances
+    /// before.
     #[cold]
-    fn is_marker_in_store(&mut self, t: TypeId, of_alias: bool) -> bool {
-        let known = self.open_variances.markers.iter().rfind(|it| it.t == t);
+    fn is_marker_in_store(&mut self, source: TypeId, target: TypeId, of_alias: bool) -> bool {
+        let mut markers = self.open_variances.markers.iter();
+        let known = markers.rfind(|it| it.t == source || it.t == target);
         if let Some(&OpenMarker { symbol, time, .. }) = known {
             self.depends_on(time);
             let _ = self.get(self.find_variance_links(symbol).variances());
             return true;
         }
         let symbol = if of_alias {
-            t.alias().symbol()
+            source.alias().symbol()
         } else {
-            t.target().symbol()
+            source.target().symbol()
         };
         let asked = self.open_variances.asked.get(&symbol);
         let last = asked.and_then(|times| times.last().copied());
@@ -1808,10 +1813,14 @@ impl Checker {
             self.depends_on(last);
             return true;
         }
-        match self.open_variances.test {
-            VarianceTest::Marked => return true,
-            VarianceTest::Unmarked => return false,
-            VarianceTest::None | VarianceTest::First => {}
+        let test = self.open_variances.test;
+        if matches!(test, VarianceTest::Marked | VarianceTest::Unmarked) {
+            // What follows from it is only right in the test.
+            match open {
+                Some(open) => self.depends_on(open),
+                None => self.never_final(),
+            }
+            return test == VarianceTest::Marked;
         }
         if let (None, Some(open)) = (last, open) {
             // Go asks for them next.
@@ -1819,7 +1828,7 @@ impl Checker {
             if of_alias {
                 self.get_alias_variances(symbol);
             } else {
-                self.get_variances(t.target());
+                self.get_variances(source.target());
             }
             let low = self.low();
             self.end(frame);
