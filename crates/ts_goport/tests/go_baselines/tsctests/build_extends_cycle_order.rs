@@ -9,8 +9,7 @@
 //! project gets. With `--singleThreaded`, Go's work group is a stack
 //! (core/workgroup.go:78), so the configs parse depth first, each reference
 //! list last first, and command-line projects last first too. The expected
-//! outputs are Go's at pin 3e9236361fa9 with `--singleThreaded` (20 of 20
-//! runs for each case).
+//! outputs are Go's at pin 37bcb0e907ba with `--singleThreaded`.
 //!
 //! Go's default mode parses on a parallel work group and has no fixed
 //! order. Each of its runs that ends gives the output of some serial order,
@@ -127,7 +126,17 @@ impl Files {
     }
 }
 
-const TS18000: &str = "error TS18000: Circularity detected while resolving configuration: {0}\n";
+/// The error of a cycle through the configs `names`. `{dir}` is the directory of the case.
+fn cycle(names: &str) -> String {
+    let files: Vec<String> = names
+        .chars()
+        .map(|name| format!("{{dir}}/{name}.json"))
+        .collect();
+    format!(
+        "error TS18000: Circularity detected while resolving configuration: {}\n",
+        files.join(" -> ")
+    )
+}
 
 fn unused(project: &str) -> String {
     format!(
@@ -146,7 +155,7 @@ fn unused_y(project: &str) -> String {
 /// The cases (name, files, Go's `tsc -b --pretty false --singleThreaded`
 /// output). Each exits 2.
 fn cases() -> Vec<(&'static str, Files, String)> {
-    let (s, u, a, y) = (TS18000, unused, implicit_any, unused_y);
+    let (s, u, a, y) = (cycle, unused, implicit_any, unused_y);
     vec![
         // bunprobe1 min/cfgcycle1-b: the port reported TS6133 in p0.
         (
@@ -156,7 +165,7 @@ fn cases() -> Vec<(&'static str, Files, String)> {
                 .refs("", &["p0", "p1"])
                 .leaf("p0", Some("a"))
                 .leaf("p1", Some("b")),
-            [s, &a("p0"), s, &u("p1"), &a("p1")].concat(),
+            [s("bab"), a("p0"), s("bab"), u("p1"), a("p1")].concat(),
         ),
         (
             "cfgcycle1-b-rev",
@@ -165,7 +174,7 @@ fn cases() -> Vec<(&'static str, Files, String)> {
                 .refs("", &["p1", "p0"])
                 .leaf("p0", Some("a"))
                 .leaf("p1", Some("b")),
-            [s, &u("p1"), &a("p1"), s, &u("p0"), &a("p0")].concat(),
+            [s("aba"), u("p1"), a("p1"), s("aba"), u("p0"), a("p0")].concat(),
         ),
         (
             "cfgcycle-b",
@@ -174,7 +183,7 @@ fn cases() -> Vec<(&'static str, Files, String)> {
                 .refs("", &["p0", "p1"])
                 .leaf("p0", Some("a"))
                 .leaf("p1", Some("b")),
-            [s, &u("p0"), &a("p0"), s, &u("p1")].concat(),
+            [s("bab"), u("p0"), a("p0"), s("bab"), u("p1")].concat(),
         ),
         (
             "cfgcycle-b-rev",
@@ -183,7 +192,7 @@ fn cases() -> Vec<(&'static str, Files, String)> {
                 .refs("", &["p1", "p0"])
                 .leaf("p0", Some("a"))
                 .leaf("p1", Some("b")),
-            [s, s, &u("p0")].concat(),
+            [s("aba"), s("aba"), u("p0")].concat(),
         ),
         // Depth first: p3, a reference of p2, parses before p1.
         (
@@ -195,7 +204,16 @@ fn cases() -> Vec<(&'static str, Files, String)> {
                 .leaf("p1", Some("b"))
                 .refs("p2", &["p3"])
                 .leaf("p3", Some("a")),
-            [&a("p0"), s, &u("p1"), &a("p1"), s, &u("p3"), &a("p3")].concat(),
+            [
+                a("p0"),
+                s("aba"),
+                u("p1"),
+                a("p1"),
+                s("aba"),
+                u("p3"),
+                a("p3"),
+            ]
+            .concat(),
         ),
         (
             "three3",
@@ -205,7 +223,7 @@ fn cases() -> Vec<(&'static str, Files, String)> {
                 .leaf("p0", Some("a"))
                 .leaf("p1", Some("b"))
                 .leaf("p2", Some("c")),
-            [s, &u("p0"), s, s, &u("p2")].concat(),
+            [s("cabc"), u("p0"), s("cabc"), s("cabc"), u("p2")].concat(),
         ),
         (
             "nested2",
@@ -218,7 +236,7 @@ fn cases() -> Vec<(&'static str, Files, String)> {
                 .leaf("q1", Some("b"))
                 .leaf("q2", Some("c"))
                 .leaf("q3", None),
-            [s, &u("q0"), s, s, &u("q2"), &a("q3")].concat(),
+            [s("cabc"), u("q0"), s("cabc"), s("cabc"), u("q2"), a("q3")].concat(),
         ),
         // r0, a reference of a reference of p1, parses before p0.
         (
@@ -231,7 +249,7 @@ fn cases() -> Vec<(&'static str, Files, String)> {
                 .leaf("p2", None)
                 .refs("q0", &["r0"])
                 .leaf("r0", Some("b")),
-            [s, &u("p0"), &a("p0"), s, &u("r0"), &a("p2")].concat(),
+            [s("bab"), u("p0"), a("p0"), s("bab"), u("r0"), a("p2")].concat(),
         ),
         (
             "siblings3",
@@ -241,7 +259,7 @@ fn cases() -> Vec<(&'static str, Files, String)> {
                 .leaf("p0", Some("a"))
                 .leaf("p1", Some("b"))
                 .leaf("p2", None),
-            [s, &a("p0"), s, &u("p1"), &a("p1"), &a("p2")].concat(),
+            [s("bab"), a("p0"), s("bab"), u("p1"), a("p1"), a("p2")].concat(),
         ),
         // A 3-member cycle with an option in each member: c parses first.
         (
@@ -257,12 +275,12 @@ fn cases() -> Vec<(&'static str, Files, String)> {
                 .leaf_with("q0", Some("a"), LEAF3, TS3)
                 .leaf_with("q1", Some("b"), LEAF3, TS3),
             [
-                s,
+                &s("cabc"),
                 &u("q0"),
                 &y("q0"),
-                s,
+                &s("cabc"),
                 &y("q1"),
-                s,
+                &s("cabc"),
                 &u("p1"),
                 "p1/a.ts(2,17): error TS7030: Not all code paths return a value.\n",
                 &y("p1"),
@@ -294,6 +312,7 @@ fn check_cases(mode: &str, args: &[&str]) {
         for (path, text) in &files.0 {
             dir.write(path, text);
         }
+        let expected = expected.replace("{dir}", dir.0.to_str().expect("a UTF-8 path"));
         let actual = build(&dir.0, args);
         if actual != (Some(2), expected.clone()) {
             failures.push(format!(

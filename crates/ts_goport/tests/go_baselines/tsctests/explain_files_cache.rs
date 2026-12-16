@@ -234,11 +234,10 @@ fn build_watch_cycles(files: &[(&str, &str)], args: &[&str], edit: (&str, &str))
 
 /// Input A of the R232 review: src/c.js has only CommonJS syntax and is
 /// outside `rootDir`, so TS6059 explains it. `tsc -b` without
-/// `incremental` builds the TS6059 chain before any bind. Go parses c.js
-/// again for the program of each cycle, so the chain of cycle 2 has no
-/// CommonJS line either. The port kept the parse of c.js, bound by cycle 1,
-/// and printed the line in cycle 2. The expected lines are Go's
-/// (`tsgo-oracle-3e9236361fa9 -b tsconfig.json --watch`, edit of a.ts).
+/// `incremental` builds the TS6059 chain before any bind. The parser finds
+/// the CommonJS syntax (ts#65073), so each cycle has the CommonJS line. The
+/// expected lines are Go's (`tsgo-oracle-37bcb0e907ba -b tsconfig.json
+/// --watch`, edit of a.ts).
 fn build_watch_root_dir_chain(extra_args: &[&str]) {
     let mut args = vec!["-b", "tsconfig.json", "--watch", "--pretty", "false"];
     args.extend_from_slice(extra_args);
@@ -262,14 +261,11 @@ fn build_watch_root_dir_chain(extra_args: &[&str]) {
         "error TS6059: File '{PROJECT}/src/c.js' is not under 'rootDir' '{PROJECT}/src/sub'. 'rootDir' is expected to contain all source files.\n"
     );
     let chain = format!(
-        "  The file is in the program because:\n    Matched by include pattern 'src' in '{PROJECT}/tsconfig.json'\n"
+        "  The file is in the program because:\n    Matched by include pattern 'src' in '{PROJECT}/tsconfig.json'\n  File is CommonJS module because '{PROJECT}/package.json' does not have field \"type\"\n"
     );
-    assert_eq!(first, format!("{ts5055}{ts6059}{chain}"), "cycle 1");
-    assert_eq!(
-        second,
-        format!("{ts5055}{ts6059}{chain}{ts6059}"),
-        "cycle 2"
-    );
+    for (cycle, lines) in [("cycle 1", first), ("cycle 2", second)] {
+        assert_eq!(lines, format!("{ts5055}{ts6059}{chain}"), "{cycle}");
+    }
 }
 
 #[test]

@@ -1,14 +1,11 @@
-//! Port-only test of the TS6059 errors that a checker records on a
-//! referenced project (Go `checker/checker.go:15605`
-//! `redirect.CommonSourceDirectory()`).
+//! Port-only test: a checker adds no TS6059 to a referenced project (Go
+//! `checker/checker.go:15706` `redirect.CommonSourceDirectory()`).
 //!
 //! PORT: no Go counterpart (projfix1 skeptic case t11). With
 //! `rewriteRelativeImportExtensions`, the checker of `a` reads the common
-//! source directory of its reference `b`, and that first call appends
-//! TS6059 to b's `Errors` (`tsoptions/parsedcommandline.go:181`). In a
-//! cycle `b` builds after `a`, so it reports that error with the one of its
-//! own program. The port's checker reads a thread-safe copy of `b`, and
-//! the error was lost. The expected counts are Go N's.
+//! source directory of its reference `b`. Until ts#64193 the first call
+//! added TS6059 to b's `Errors`, so in a cycle, where `b` builds after `a`,
+//! `b` reported the error two times. The expected counts are Go's.
 
 use crate::support::child::run_command_in_child;
 use crate::support::runner::TscInput;
@@ -28,7 +25,7 @@ fn ts6059_count(sys: &TestSys, args: &[&str]) -> (usize, String) {
 }
 
 #[test]
-fn a_checker_records_ts6059_on_a_reference_like_go() {
+fn a_checker_adds_no_ts6059_to_a_reference() {
     let file = |name: &str, text: &str| (format!("{PROJECT}/{name}"), text.into());
     let input = TscInput {
         files: [
@@ -61,8 +58,7 @@ fn a_checker_records_ts6059_on_a_reference_like_go() {
     // not read b's directory.
     let (count, output) = ts6059_count(&sys, &["-b", "-v", "b"]);
     assert_eq!(count, 1, "{output}");
-    // Now a's checker reads it: b reports the error of its program and the
-    // one the checker recorded on its config.
+    // Now a's checker reads it, and b reports only the error of its program.
     let (count, output) = ts6059_count(&sys, &["-b", "-v", "b"]);
-    assert_eq!(count, 2, "{output}");
+    assert_eq!(count, 1, "{output}");
 }
