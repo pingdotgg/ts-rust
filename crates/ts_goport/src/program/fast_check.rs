@@ -147,7 +147,7 @@ struct Checked {
 /// A doubt about the order of types is not worth more
 /// (`Checker::order_is_open`): alone, a file that uses Effect takes a second.
 /// The number is the same in each run.
-const MOST_INSTANTIATIONS: u32 = 50_000;
+const MOST_INSTANTIATIONS: u32 = 10_000;
 
 /// Why `check_alone` has no answer.
 const ENDS_EARLY: &str = "the check has ended";
