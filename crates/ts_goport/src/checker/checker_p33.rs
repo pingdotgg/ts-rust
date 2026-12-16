@@ -369,7 +369,7 @@ impl Checker {
         if decorator_signature.is_nil() {
             let frame = self.begin();
             decorator_signature = self.any_signature;
-            self.set_unfinished(slot, decorator_signature);
+            self.show_cycle(slot, decorator_signature);
             match node.kind() {
                 SyntaxKind::ClassDeclaration | SyntaxKind::ClassExpression => {
                     // For a class decorator, the `target` is the type of the class (e.g. the
@@ -478,7 +478,7 @@ impl Checker {
                 }
                 _ => {}
             }
-            decorator_signature = self.finish(frame, slot, decorator_signature);
+            decorator_signature = self.settle_part(frame, slot, decorator_signature);
         }
         if decorator_signature == self.any_signature {
             return SignatureId::NIL;
@@ -574,7 +574,7 @@ impl Checker {
         if decorator_signature.is_nil() {
             let frame = self.begin();
             decorator_signature = self.any_signature;
-            self.set_unfinished(slot, decorator_signature);
+            self.show_cycle(slot, decorator_signature);
             match node.kind() {
                 SyntaxKind::ClassDeclaration | SyntaxKind::ClassExpression => {
                     // Class decorators have a `context` of `ClassDecoratorContext<Class>`, where the `Class` type
@@ -687,7 +687,7 @@ impl Checker {
                 }
                 _ => {}
             }
-            decorator_signature = self.finish(frame, slot, decorator_signature);
+            decorator_signature = self.settle_part(frame, slot, decorator_signature);
         }
         if decorator_signature == self.any_signature {
             return SignatureId::NIL;

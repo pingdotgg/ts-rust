@@ -1646,11 +1646,17 @@ impl Checker {
     /// read says nothing about the code around it. When it is lost, its errors
     /// can be wrong. It then runs again, and finds the values of the other
     /// thread.
-    #[inline]
+    // PERF: exact mode has only the test, and calls `run` in place.
+    #[inline(always)]
     pub(crate) fn run_statement(&mut self, run: impl Fn(&mut Self)) {
-        if !self.has_frames() {
-            return run(self);
+        if self.has_frames() {
+            self.run_shared_statement(run);
+        } else {
+            run(self);
         }
+    }
+
+    fn run_shared_statement(&mut self, run: impl Fn(&mut Self)) {
         if self.frames.values.is_idle() {
             self.job.keep_changes();
         }
