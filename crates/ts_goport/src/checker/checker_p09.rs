@@ -1525,6 +1525,11 @@ impl Checker {
             // In such a case we ignore the local result and reuse the correct one that was cached.
             let links_resolved = self.get(slot);
             if links_resolved.is_some() && links_resolved != self.resolving_signature {
+                // An argument has asked for a value that needs this call, and no
+                // resolution tells it. Where that circle starts decides.
+                if links_resolved != result && self.get_final(slot).is_nil() {
+                    self.never_final();
+                }
                 result = links_resolved;
             }
             // If signature resolution originated in control flow type analysis (for example to compute the
