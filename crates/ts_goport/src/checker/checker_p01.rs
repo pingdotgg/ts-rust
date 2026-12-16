@@ -885,7 +885,7 @@ pub struct Checker {
     pub links: crate::checker::links::Links,
     /// Go `NodeCheckFlagsInCheckIdentifier`: the nodes that have it now. It
     /// tells what this checker does, so it is not in the links of the node.
-    pub in_check_identifier: Vec<Node>,
+    pub in_check_identifier: Vec<(Node, Time)>,
     // ts#64469, Go N' checker.go:701. Go nil is `None`.
     pub external_module_containers:
         Option<Box<crate::checker::symbol_accessibility::ExternalModuleContainerIndex>>,
@@ -937,7 +937,7 @@ pub struct Checker {
     /// `contextual_infos` popped, or the zero value.
     pub popped_contextual_info: ContextualInfo,
     pub inference_context_infos: Vec<InferenceContextInfo>,
-    pub awaited_type_stack: Vec<(TypeId, Time)>,
+    pub awaited_type_stack: Vec<TypeId>,
     pub reverse_mapped_source_stack: Vec<TypeId>,
     pub reverse_mapped_target_stack: Vec<TypeId>,
     /// The start of the first computation on these stacks.
@@ -987,6 +987,7 @@ pub struct Checker {
     pub flow_skip: crate::checker::flow_skip::FlowSkip,
     pub infer_memo: crate::checker::infer_memo::InferMemo,
     pub managed_memo: crate::checker::managed_memo::ManagedMemo,
+    pub tag_memo: crate::checker::tag_memo::TagMemo,
     /// PERF: not in Go. Counts the merges (`merge_symbol` and
     /// `record_merged_symbol`), so a memo of a merged symbol or of the flags
     /// a merge adds knows when to read them again (`MatchingReferenceMemo`,
@@ -1197,6 +1198,7 @@ impl Checker {
             flow_skip: Default::default(),
             infer_memo: Default::default(),
             managed_memo: Default::default(),
+            tag_memo: Default::default(),
             merge_version: 0,
             merges_at_start,
             weak_bits_off,

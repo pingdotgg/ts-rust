@@ -460,6 +460,8 @@ impl Pass {
         while let Some((i, _)) = self.next(me) {
             let file = self.files[i];
             with_checker_at(me, |checker| {
+                #[cfg(debug_assertions)]
+                checker.ask_random(file, &self.files);
                 checker.begin_file(file);
                 // The types of all other files are there. So another worker
                 // gives no other answer: only a new store does.
