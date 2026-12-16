@@ -161,6 +161,14 @@ impl Directory {
         raw::load32_acquire(self.pages.get(), number as usize * 4)
     }
 
+    /// Has no thread made a larger directory than that of this thread?
+    #[inline]
+    fn is_newest(&self) -> bool {
+        self.shared.get().is_none_or(|shared| {
+            (shared.newest.load(Ordering::Acquire) >> 32) as u32 == self.pages.get()
+        })
+    }
+
     /// The page with a number that this thread has no place for.
     #[cold]
     #[inline(never)]
@@ -189,7 +197,10 @@ impl Directory {
         let number = index >> PAGE_SHIFT;
         if number < self.len.get() {
             let page = self.page(number);
-            if page != NIL {
+            // A page goes to the newest directory last. So a page that is only
+            // in an older one is not there for all threads yet, and they would
+            // not find a value in it. The lock waits for its maker.
+            if page != NIL && self.is_newest() {
                 return page;
             }
         }
