@@ -672,9 +672,10 @@ impl Checker {
         {
             return;
         }
-        // An error without a file is in the result of the job, too.
         let is_foreign = file.is_some() && file != self.checking_file;
-        let special = if CYCLE_CODES.contains(&code) {
+        // Each checker of Go that needs a missing global type has the error. A
+        // job that is lost must not have it, when nobody else needs the type.
+        let special = if file.is_nil() || CYCLE_CODES.contains(&code) {
             Some(Reach::Job)
         } else {
             job.special
