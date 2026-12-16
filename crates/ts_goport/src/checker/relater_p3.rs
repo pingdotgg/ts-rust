@@ -936,63 +936,63 @@ impl Checker {
         is_plain_template.then(|| t.text_ends())
     }
 
-    /// True when Go `isTypeRelatedTo(source, target)` is false for the
-    /// template literal type `target` because the start or the end text of
-    /// the string or template literal `source` differs.
-    // PERF: a mapped type over template keys asks this for each pair of a key
-    // and an index signature (Sentry: 7.8 M pairs, 99.9% rejected). Go makes
-    // no type for such a pair, so no relater is needed. Upstream does the
-    // same test (#65734), but it also drops the counts below.
+    // isDefinitelyNotRelatedToTemplateLiteral reports whether source cannot be related to the
+    // template literal type target, using only the literal text spans of both types. It must
+    // return true only when isTypeMatchedByTemplateLiteralType(source, target) would return false
+    // and no other branch of the relation could succeed.
+    // PORT: Go compares the bytes of the texts, so this reads the Go bytes of
+    // the port forms (see `scanner_util::GO_STRING_MARKER`).
+    // Go: checker/relater.go:2393 isDefinitelyNotRelatedToTemplateLiteral
     #[inline(never)]
-    pub fn template_literal_rejects(
-        &mut self,
+    pub fn is_definitely_not_related_to_template_literal(
+        &self,
         source: TypeId,
         target: TypeId,
         kind: RelationKind,
     ) -> bool {
-        let is_template = source.flags().intersects(TypeFlags::TEMPLATE_LITERAL);
-        if self.tracer.is_some() || is_template && kind == RelationKind::Comparable {
+        let flags = source.flags();
+        if flags.intersects(TypeFlags::STRING_LITERAL) {
+            let value = self.string_literal_go_bytes(source);
+            // PERF: a mapped type over template keys asks this for each pair
+            // of a key and an index signature (Sentry: 7.8 M pairs, 99.9%
+            // rejected), and this test rejects most of them.
+            if misses_text_ends(text_ends(&value, &value), target) {
+                return true;
+            }
+            let (target_start, target_end) = template_literal_end_texts(target);
+            if !literal_part_ends_match(&value, &value, true, &target_start, &target_end) {
+                return true;
+            }
+            // Each non-empty middle text span of the target must occur, in order, in the
+            // remaining source text.
+            let mut middle = &value[target_start.len()..value.len() - target_end.len()];
+            let texts = target.texts();
+            for &delim in &texts[1..texts.len() - 1] {
+                let delim = go_bytes_of(delim, target.go_plain());
+                if !delim.is_empty() {
+                    let Some(d) = memmem::find(middle, &delim) else {
+                        return true;
+                    };
+                    middle = &middle[d + delim.len()..];
+                }
+            }
             return false;
         }
-        let Some(ends) = self.literal_text_ends(source) else {
-            return false;
-        };
-        (misses_text_ends(ends, target) || self.template_literal_match_fails_early(source, target))
-            && self.count_template_failure(source, target, kind)
-    }
-
-    /// Counts what Go counts for a new failure of the string or template
-    /// literal `source` against the template literal type `target`: one
-    /// relation result, and one instantiation (which gives `source` back)
-    /// for a template. False when Go would reach a limit: such a pair takes
-    /// Go's path. Fast mode does not keep Go's counts.
-    #[inline]
-    pub(crate) fn count_template_failure(
-        &mut self,
-        source: TypeId,
-        target: TypeId,
-        kind: RelationKind,
-    ) -> bool {
-        if self.is_fast() {
-            return true;
+        if flags.intersects(TypeFlags::TEMPLATE_LITERAL) {
+            if kind == RelationKind::Comparable {
+                return self.template_literal_types_definitely_unrelated(source, target);
+            }
+            // Only reject concrete sources; placeholders that are type variables or other
+            // instantiable types can relate through other paths.
+            let is_concrete = || {
+                source.types().into_iter().all(|t| {
+                    t.flags().intersects(TypeFlags::PRIMITIVE)
+                        && !t.flags().intersects(TypeFlags::INSTANTIABLE)
+                })
+            };
+            return self.template_literal_match_fails_early(source, target) && is_concrete();
         }
-        let is_template = source.flags().intersects(TypeFlags::TEMPLATE_LITERAL);
-        let mut relation = self.relation_of(kind).borrow_mut();
-        if relation.size() >= 15_000_000
-            || is_template
-                && (self.instantiation_stack.len() == 100
-                    || self.instantiation_count >= 5_000_000
-                    || self.find_active_mapper(self.report_unreliable_mapper) != -1)
-        {
-            return false;
-        }
-        let is_new = relation.fail_template(source, target);
-        drop(relation);
-        if is_new && is_template {
-            self.total_instantiation_count += 1;
-            self.instantiation_count += 1;
-        }
-        true
+        false
     }
 
     /// The Go bytes of the value of the string literal type `t`.
@@ -1716,7 +1716,7 @@ impl Checker {
         )
     }
 
-    // Go: checker/relater.go:2634 isRelatedToEx
+    // Go: checker/relater.go:2705 isRelatedToEx
     #[allow(clippy::too_many_arguments)]
     pub fn is_related_to_ex(
         &mut self,
@@ -1769,6 +1769,29 @@ impl Checker {
                     original_source,
                     original_target,
                     original_source,
+                    original_target,
+                    head_message,
+                );
+            }
+            return Ternary::FALSE;
+        }
+        if original_target
+            .flags()
+            .intersects(TypeFlags::TEMPLATE_LITERAL)
+            && kind != RelationKind::Identity
+            && self.is_definitely_not_related_to_template_literal(
+                original_source,
+                original_target,
+                kind,
+            )
+        {
+            if report_errors {
+                let source = self.get_normalized_type(original_source, false /*writing*/);
+                self.report_error_results(
+                    r,
+                    original_source,
+                    original_target,
+                    source,
                     original_target,
                     head_message,
                 );
@@ -2363,16 +2386,16 @@ type T9 = Uppercase<string>;
         });
     }
 
-    /// The counts that a rejected template literal adds to.
+    /// The counts that a comparison of two template literals adds to.
     fn counts(c: &Checker) -> (i32, u32) {
         let relation = c.assignable_relation.borrow();
         (relation.size(), c.total_instantiation_count)
     }
 
-    /// A key adds to the counts once for each index info that it misses, also
+    /// A key adds nothing to the counts for an index info that it misses, also
     /// when it is a fresh literal.
     #[test]
-    fn missed_index_infos_are_counted_once() {
+    fn missed_index_infos_are_not_counted() {
         let source = r#"
 type M = { [P in `${"a" | "b" | "c"}${number}${"1" | "2" | "3" | "4"}`]: 1 };
 type S = "d1";
@@ -2385,25 +2408,19 @@ type U = `a${number}4`;
             let (string, template) = (types[1], types[2]);
             let fresh = c.get_fresh_type_of_literal_type(string);
             assert_ne!(fresh, string);
-            let (size, count) = counts(c);
-            for (key, results, instantiations) in [
-                (fresh, 12, 0),
-                (string, 12, 0),
-                (template, 24, 12),
-                (template, 24, 12),
-            ] {
+            let before = counts(c);
+            for key in [fresh, string, template, template] {
                 assert!(c.find_applicable_index_info(infos, key).is_nil());
-                assert_eq!(counts(c), (size + results, count + instantiations));
+                assert_eq!(counts(c), before);
             }
             assert!(c.find_applicable_index_info(infos, types[3]).is_some());
         });
     }
 
-    /// `template_literal_rejects` is false for each pair that Go relates, and
-    /// a new pair adds what Go counts: one relation result, and one
-    /// instantiation when the source is a template.
+    /// `is_definitely_not_related_to_template_literal` is false for each pair
+    /// that matches, and a comparison that it answers counts nothing.
     #[test]
-    fn rejected_templates_are_unrelated_and_counted() {
+    fn rejected_templates_are_unrelated_and_not_counted() {
         let source = r#"
 type T1 = `a${number}`;
 type T2 = `b.${string}`;
@@ -2418,37 +2435,40 @@ type T7 = `${number}b`;
 type T8 = `abcdef${number}ghijkl`;
 type T9 = `abcdeX${number}ghijkl`;
 type T10 = `abcdef${string}kl`;
+type S4 = "a-é-b";
+type S5 = "a-b";
+type S6 = "aé-b";
+type T11 = `a${string}é${string}b`;
+type T12 = `a${string}-${string}-${string}b`;
+type T13 = `${string}-${string}${string}`;
 "#;
         with_alias_types(source, |c, types| {
             let (template, target, string) = (types[0], types[1], types[2]);
-            let (size, count) = counts(c);
-            for _ in 0..2 {
-                assert!(!c.is_type_assignable_to(template, target));
-                assert_eq!(counts(c), (size + 1, count + 1));
-            }
-            assert!(!c.is_type_assignable_to(string, target));
-            assert_eq!(counts(c), (size + 2, count + 1));
-            // A relater finds these results.
+            let before = counts(c);
             let relation = Rc::clone(&c.assignable_relation);
-            for _ in 0..2 {
-                assert!(!c.check_type_related_to(template, target, &relation, Node::NIL));
-                assert!(!c.is_type_assignable_to(template, target));
-                assert_eq!(counts(c), (size + 2, count + 1));
+            for source in [template, string] {
+                assert!(!c.is_type_assignable_to(source, target));
+                assert!(!c.check_type_related_to(source, target, &relation, Node::NIL));
             }
+            assert_eq!(counts(c), before);
 
             let mut rejected = 0;
-            for kind in [RelationKind::Assignable, RelationKind::Comparable] {
-                for &s in types {
-                    for &t in types {
-                        if s == t || !t.flags().intersects(TypeFlags::TEMPLATE_LITERAL) {
-                            continue;
-                        }
-                        let relation = Rc::clone(c.relation_of(kind));
-                        let related = c.check_type_related_to(s, t, &relation, Node::NIL);
-                        let rejects = c.template_literal_rejects(s, t, kind);
-                        assert!(!(related && rejects), "{}", c.type_to_string_exported(t));
-                        rejected += i32::from(rejects);
+            for &s in types {
+                for &t in types {
+                    if s == t || !t.flags().intersects(TypeFlags::TEMPLATE_LITERAL) {
+                        continue;
                     }
+                    let kind = RelationKind::Assignable;
+                    let rejects = c.is_definitely_not_related_to_template_literal(s, t, kind);
+                    let comparer = TypeComparer::Assignable;
+                    let matches = c.is_type_matched_by_template_literal_type(s, t, comparer);
+                    assert!(!(matches && rejects), "{}", c.type_to_string_exported(t));
+                    // Each string that it does not reject has all texts.
+                    if s.flags().intersects(TypeFlags::STRING_LITERAL) && !rejects {
+                        let any_text = c.infer_types_from_template_literal_type(s, t, comparer);
+                        assert!(!any_text.is_empty(), "{}", c.type_to_string_exported(t));
+                    }
+                    rejected += i32::from(rejects);
                 }
             }
             assert!(rejected > 100, "{rejected}");

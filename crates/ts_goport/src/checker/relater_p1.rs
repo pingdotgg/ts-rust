@@ -340,15 +340,7 @@ pub struct Relation {
     /// Plain keys with an id of 2^28 or more.
     plain_wide: FlatMap<PlainRelationKey, RelationComparisonResult>,
     generic: Table<FlatMap<CacheHashKey, RelationComparisonResult>>,
-    /// The results of a string or template literal type and the template
-    /// literal types of 64 ids, by source id and target id / 64.
-    // PERF: Sentry has 1.4 M failed pairs of this kind, more than half of its
-    // assignable results. Each was a cache miss in `plain`. The templates of
-    // a mapped type have ids side by side.
-    templates: FlatMap<(u32, u32), TemplateResults>,
-    /// The number of `TemplateResults::failed` bits.
-    failed_templates: usize,
-    /// In a store, instead of `plain`, `plain_wide` and `templates`.
+    /// In a store, instead of `plain` and `plain_wide`.
     store: StoreOnly<Arc<StoreResults>>,
     /// The results that `Checker::managed_attributes` did not make again. In a
     /// store all results of this checker (`StoreResults::count`).
@@ -394,23 +386,6 @@ struct StoreResults {
     size: AtomicUsize,
 }
 
-/// A bit for each target.
-#[derive(Clone, Copy, Debug, Default)]
-struct TemplateResults {
-    /// The pair failed with no relater, and `plain` does not have it.
-    failed: u64,
-    /// A relater compared the pair, so `plain` can have it.
-    compared: u64,
-}
-
-fn template_key(source: TypeId, target: TypeId) -> PlainRelationKey {
-    PlainRelationKey {
-        source: source.id(),
-        target: target.id(),
-        intersection_state: 0,
-    }
-}
-
 impl Relation {
     /// `shared`: a relation of a store.
     #[must_use]
@@ -433,50 +408,6 @@ impl Relation {
             generic: self.generic.share(),
             store: self.store.clone(),
             ..Self::default()
-        }
-    }
-
-    #[inline]
-    fn template_results(&mut self, source: TypeId, target: TypeId) -> (&mut TemplateResults, u64) {
-        let word = (source.id(), target.id() / 64);
-        (self.templates.at(word), 1 << (target.id() % 64))
-    }
-
-    /// Stores that `source` failed against the template literal type
-    /// `target` with no relater. False when the relation has a result.
-    pub fn fail_template(&mut self, source: TypeId, target: TypeId) -> bool {
-        let (results, bit) = self.template_results(source, target);
-        if results.failed & bit != 0 {
-            return false;
-        }
-        if results.compared & bit == 0 {
-            results.failed |= bit;
-            self.failed_templates += 1;
-            return true;
-        }
-        let key = template_key(source, target);
-        let is_new = self.get_plain(key) == RelationComparisonResult::NONE;
-        if is_new {
-            self.set_plain(key, RelationComparisonResult::FAILED);
-        }
-        is_new
-    }
-
-    /// A relater compares this pair now, so its result goes to `plain`.
-    pub fn compare_template(&mut self, source: TypeId, target: TypeId) {
-        // Fast mode does not use `fail_template`.
-        if self.store.is_some() {
-            return;
-        }
-        let (results, bit) = self.template_results(source, target);
-        results.compared |= bit;
-        if results.failed & bit != 0 {
-            results.failed &= !bit;
-            self.failed_templates -= 1;
-            self.set_plain(
-                template_key(source, target),
-                RelationComparisonResult::FAILED,
-            );
         }
     }
 
@@ -606,7 +537,7 @@ impl Relation {
             return store.size(self.counted);
         }
         let plain = self.plain.used + self.plain_wide.len();
-        (plain + self.generic.own().len() + self.failed_templates + self.counted) as i32
+        (plain + self.generic.own().len() + self.counted) as i32
     }
 
     /// `size` with the results of this checker only.
@@ -773,7 +704,7 @@ impl Checker {
         self.is_type_comparable_to(type1, type2) || self.is_type_comparable_to(type2, type1)
     }
 
-    // Go: checker/relater.go:169 isTypeRelatedTo
+    // Go: checker/relater.go:170 isTypeRelatedTo
     #[inline]
     pub fn is_type_related_to(
         &mut self,
@@ -804,9 +735,11 @@ impl Checker {
             return true;
         }
         let is_identity = kind == RelationKind::Identity;
+        // PERF: the first test of a relater for such a target. No rule of
+        // `is_simple_type_related_to` relates a literal to it.
         if target.flags().intersects(TypeFlags::TEMPLATE_LITERAL)
             && !is_identity
-            && self.template_literal_rejects(source, target, kind)
+            && self.is_definitely_not_related_to_template_literal(source, target, kind)
         {
             return false;
         }
@@ -839,12 +772,9 @@ impl Checker {
                 self.get_relation_key(source, target, IntersectionState::NONE, is_identity, false);
             let related = self.related(kind, id);
             if related != RelationComparisonResult::NONE {
-                if self.has_frames() {
-                    // Go computes the relation of two marker types here, so
-                    // its variances get the flags. Another thread that needs
-                    // the same variances can be faster.
-                    self.reliability_flags |= related & RelationComparisonResult::REPORTS_MASK;
-                }
+                // Propagate the reliability flags recorded with the cached result so that variance measurement
+                // doesn't lose `Unmeasurable`/`Unreliable` when a probe is answered from the cache.
+                self.reliability_flags |= related & RelationComparisonResult::REPORTS_MASK;
                 return related.intersects(RelationComparisonResult::SUCCEEDED);
             }
         }
