@@ -26,7 +26,8 @@
 //!   compiler does not find it: an owner must live longer than its handles. A
 //!   debug build fills freed memory with `FREED`, and `Node::kind` stops there;
 //! - `Slots::set` and `List::push` check the place that they write. Only
-//!   debug builds check a place that is read;
+//!   debug builds check a place that is read. `List::push` after `List::clear`
+//!   writes over an element, so no slice of the list may be in use;
 //! - no thread writes a field while another one reads or writes it, but for
 //!   the fields that say so. That is the next rule.
 //!
@@ -604,13 +605,19 @@ fn free_chunk(page: u32, n: u32) {
 /// Gives the memory of all pages in `FREE` back to the system
 /// (`alloc::trim`).
 #[cfg(target_pointer_width = "64")]
-pub(crate) fn trim() {
+pub(crate) fn trim(busy: &dyn Fn() -> bool) -> bool {
     if let Ok(free) = FREE.lock() {
         for &(page, n) in free.iter() {
-            region::release(page_address(page), n as usize * PAGE, false);
+            for part in crate::alloc::parts(page_address(page), n as usize * PAGE) {
+                if busy() {
+                    return false;
+                }
+                region::release(part.start, part.len(), false);
+            }
         }
         KEPT.store(0, Ordering::Relaxed);
     }
+    true
 }
 
 /// The region grows by this many pages (32 MiB). Windows counts them as
@@ -982,7 +989,8 @@ pub mod raw {
         // bytes of a `T` (`PLAIN`), and `offset` is a multiple of the
         // alignment. `List::build` wrote them before it returned the handle.
         // They do not change while the owner lives: `List::push` writes only
-        // after the end. The handles tie the slice to themselves (`Deref`),
+        // after the end, or in a list that nothing reads any more
+        // (`List::clear`). The handles tie the slice to themselves (`Deref`),
         // and the memory stays mapped after the owner is gone, so a handle
         // that is kept too long reads other data (as in Go, a wrong program,
         // which the owners prevent: a file, a checker or a program frees its

@@ -79,9 +79,12 @@ and "Types" sections and follow them. This file adds the Effect rules.
   nil and `[]` change the compare after a round trip (the override lists and
   `skipLeadingPath`), the port keeps them apart as Go
   (`etscore::Origin`, `etscore::SlicePtr`).
-- A name that is exported two times (`export const a = 1` with
-  `export { a }`) is an alias of itself. Go does not end there
-  (`ResolveAliasedSymbol`). The port stops at that symbol.
+- Names that are exported two times can be aliases in a circle: `export
+  const a = 1` with `export { a }`, or two names that change places in
+  `export { a as b, b as a }`. Go does not end there (`ResolveAliasedSymbol`).
+  The port stops after 100 steps, at one of these names.
+- `allOfMapToForEach` with `pipe(effects, Effect.all, Effect.all)`: Go panics,
+  the port does not.
 - `leakingRequirements` names one service. When a requirement is `any`, Go
   names another one from run to run, because it goes over a map. The port
   names the first one.

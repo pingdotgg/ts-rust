@@ -27,6 +27,7 @@
 //! `type_order` gives an order that depends only on the types.
 
 use crate::checker::costs::{INSTANTIATION_LIMIT, is_time_to_count};
+use crate::checker::relater_p2::{OrderQuestion, OrderTest};
 use crate::checker::store_stats::Stats;
 use crate::diagnostics::Message;
 use crate::prelude::*;
@@ -274,6 +275,9 @@ pub struct Doubt {
     has_own: bool,
     /// It does not answer one (`ExpandingFlags::unsure`).
     has_unsure: bool,
+    /// This is a test of variances with one answer for all questions
+    /// (`Checker::begin_order_test`). A limit ends it.
+    is_test: bool,
     /// The results of this run since the first open question. They are no
     /// facts yet.
     results: FxHashMap<RelationKey, RelationComparisonResult>,
@@ -287,7 +291,18 @@ impl Relater {
             .as_deref_mut()
             .filter(|_| self.questions != questions)
     }
+
+    /// The comparison has reached a limit. True when it is a test, which has no
+    /// result then. Else the caller has to say what the limit decides.
+    pub fn fails_test(&mut self) -> bool {
+        let is_test = self.doubt.as_ref().is_some_and(|doubt| doubt.is_test);
+        self.overflow |= is_test;
+        is_test
+    }
 }
+
+/// How many comparisons a test of variances makes at most.
+const TEST_SIZE: i32 = 20_000;
 
 impl Doubt {
     /// The order of this job answers all questions of this comparison.
@@ -661,6 +676,40 @@ impl Checker {
             }
         }
         self.unsettled = Some(unsettled);
+    }
+
+    /// A comparison for variances begins (`OrderTest`).
+    pub(super) fn begin_order_test(&mut self, r: &mut Relater, order: OrderTest) {
+        if order != OrderTest::OfJob {
+            r.relation_count = TEST_SIZE;
+            r.doubt = Some(Box::new(Doubt {
+                is_second: true,
+                relates_more: order == OrderTest::Most,
+                has_own: true,
+                is_test: true,
+                results: std::mem::take(&mut self.open_variances.results),
+                ..Doubt::default()
+            }));
+        }
+    }
+
+    /// The comparison `r` for variances has ended, and it has a doubt.
+    pub(super) fn end_order_test(&mut self, r: &mut Relater, order: OrderTest) {
+        let Some(doubt) = r.doubt.take() else {
+            return;
+        };
+        if order != OrderTest::OfJob {
+            self.open_variances.results = doubt.results;
+            self.open_variances.has_failed |= std::mem::take(&mut r.overflow);
+        } else if let Some(open) = self.variance_stack.last() {
+            // The variances are not known before `settle_variances`.
+            self.depends_on(open.time);
+            self.open_variances.questions.push(OrderQuestion {
+                symbol: open.symbol,
+                time: open.time,
+                is_open: doubt.has_unsure,
+            });
+        }
     }
 
     /// Only the files that were checked before decide the comparison that the

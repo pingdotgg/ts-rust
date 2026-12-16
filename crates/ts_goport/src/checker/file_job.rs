@@ -38,6 +38,7 @@ use crate::gostd::context;
 use crate::prelude::*;
 use goport_cell::index_map::Entry;
 use goport_cell::list::Word;
+use goport_cell::once::OnceLock;
 use goport_cell::store_only::StoreOnly;
 use std::cell::Cell;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -231,6 +232,9 @@ enum Undo {
     Helpers(Node, ExternalEmitHelpers, ExternalEmitHelpers),
     /// A new relation error in the file.
     RelationError(Node),
+    /// The signature of a function has got more from the context. It had these
+    /// type parameters and this `this` before (`FileJob::late_signatures`).
+    Signature(SignatureId, List<TypeId>, SymbolId),
 }
 
 /// A check that runs once for each symbol or node.
@@ -268,8 +272,10 @@ pub(crate) enum Once {
 }
 
 /// The nodes that a thread found in the files of other jobs, by the index of
-/// the file. The job of the file checks them.
-pub(crate) struct ForeignNodes(Vec<Option<Mutex<NodesOfFile>>>);
+/// the file. The job of the file checks them. `None`: the file is not checked.
+// PERF: most files have none, so their memory comes with the first one. To
+// write it for all files took 1 ms for VS Code, before the first check.
+pub(crate) struct ForeignNodes(Vec<Option<OnceLock<Box<Mutex<NodesOfFile>>>>>);
 
 #[derive(Default)]
 struct NodesOfFile {
@@ -286,30 +292,31 @@ struct NodesOfFile {
 }
 
 impl ForeignNodes {
-    /// With the nodes that the start found. A file that is not checked has
-    /// no list.
-    pub fn new(program: &'static GoProgram, start: &FileJob) -> Self {
-        let mut nodes = Vec::new();
-        for file in program.source_files().map(|file| file.root) {
-            if crate::program::skip_type_checking(file, false) {
-                continue;
-            }
+    /// With the nodes that the start found.
+    pub fn new(start: &FileJob) -> Self {
+        let files = crate::program::checked_files();
+        let mut nodes = Self(Vec::new());
+        for &file in &files {
             let index = file.file_index();
-            if nodes.len() <= index {
-                nodes.resize_with(index + 1, || None);
+            if nodes.0.len() <= index {
+                nodes.0.resize_with(index + 1, || None);
             }
-            let found = start.files.find(file);
-            let found = found.map(|links| links.deferred_nodes.clone());
-            nodes[index] = Some(Mutex::new(NodesOfFile {
-                nodes: found.unwrap_or_default(),
-                ..NodesOfFile::default()
-            }));
+            nodes.0[index] = Some(OnceLock::new());
         }
-        Self(nodes)
+        for file in files {
+            if let Some(links) = start.files.find(file)
+                && !links.deferred_nodes.is_empty()
+                && let Some(mut found) = nodes.of(file)
+            {
+                found.nodes = links.deferred_nodes.clone();
+            }
+        }
+        nodes
     }
 
     fn of(&self, file: Node) -> Option<std::sync::MutexGuard<'_, NodesOfFile>> {
         let nodes = self.0.get(file.file_index())?.as_ref()?;
+        let nodes = nodes.get_or_init(Box::default);
         Some(nodes.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
@@ -328,7 +335,7 @@ impl ForeignNodes {
     /// check of their file. The check of the file of the error does not find
     /// them again.
     pub fn errors(&self) -> Vec<Diagnostic> {
-        let files = self.0.iter().flatten();
+        let files = self.0.iter().flatten().filter_map(OnceLock::get);
         files
             .flat_map(|found| {
                 let found = found.lock().unwrap_or_else(PoisonError::into_inner);
@@ -341,7 +348,7 @@ impl ForeignNodes {
     /// and the member.
     pub fn hidden_uses(&self) -> Vec<(usize, Node)> {
         let mut hidden = Vec::new();
-        for found in self.0.iter().flatten() {
+        for found in self.0.iter().flatten().filter_map(OnceLock::get) {
             let found = found.lock().unwrap_or_else(PoisonError::into_inner);
             let uses = found.uses.iter();
             let uses = uses.filter(|(member, _)| found.unused.contains(member));
@@ -431,6 +438,19 @@ impl FileJob {
         self.log.len() as u32
     }
 
+    /// The signatures that have got more from a context since `changes` was
+    /// `mark`, with the type parameters and the `this` that they had before.
+    pub(super) fn late_signatures(&self, mark: u32) -> Vec<(SignatureId, List<TypeId>, SymbolId)> {
+        let changes = self.log.iter().skip(mark as usize);
+        let late = changes.filter_map(|change| match *change {
+            Undo::Signature(signature, type_parameters, this) => {
+                Some((signature, type_parameters, this))
+            }
+            _ => None,
+        });
+        late.collect()
+    }
+
     /// No computation runs, so nothing is taken back any more.
     pub(super) fn keep_changes(&mut self) {
         self.log.clear();
@@ -473,6 +493,8 @@ impl FileJob {
                 Undo::RelationError(file) => {
                     self.relation_errors.entry(file).or_default().pop();
                 }
+                // `Checker::undo_changes` has done it.
+                Undo::Signature(..) => {}
             }
         }
         let public = (kept..errors).filter(|&at| self.reach.get(at) == Some(&Reach::All));
@@ -937,6 +959,16 @@ impl Checker {
         if self.has_frames() {
             self.job.log.push(undo);
         }
+    }
+
+    /// `signature` gets type parameters or a `this` from the context of its
+    /// function. It can be older than the running computation.
+    pub(super) fn change_signature(&mut self, signature: SignatureId) {
+        self.log_change(Undo::Signature(
+            signature,
+            signature.type_parameters(),
+            signature.this_parameter(),
+        ));
     }
 
     // Go: checker/checker.go:14243 addDeferredDiagnostic

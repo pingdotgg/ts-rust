@@ -160,6 +160,8 @@ struct LocalState {
     pause: Cell<Pause>,
     /// Whether the client sent more than its burst (`set_stream_check`).
     stream: RefCell<Option<Box<dyn Fn() -> bool>>>,
+    /// Whether `drop_garbage` trims (`trim_later`).
+    trim: Cell<bool>,
 }
 
 /// The state of `drop_after_pause` on one thread.
@@ -200,6 +202,7 @@ thread_local! {
         garbage: RefCell::new(None),
         pause: Cell::new(Pause::None),
         stream: RefCell::new(None),
+        trim: Cell::new(false),
     };
 }
 
@@ -427,10 +430,18 @@ pub fn garbage_len() -> usize {
     LOCAL.with(|l| l.garbage.borrow().as_ref().map_or(0, VecDeque::len))
 }
 
+/// Makes `drop_garbage` give the free memory of the process back to the
+/// system, when no value is left (`alloc::trim`). For a time without work.
+pub fn trim_later() {
+    LOCAL.with(|l| l.trim.set(true));
+}
+
 /// Drops the values of `drop_later`, oldest first, until none is left or
 /// `busy()` is true (a message waits). While more than `GARBAGE_LIMIT`
 /// values wait, it drops them even when busy. It ends the message of a
-/// release that `drop_after_pause` kept: later releases drop at once.
+/// release that `drop_after_pause` kept: later releases drop at once. A
+/// trim (`trim_later`) also ends when a message waits, and starts again
+/// after that message.
 pub fn drop_garbage(busy: impl Fn() -> bool) {
     LOCAL.with(|l| {
         if l.pause.get() == Pause::Kept {
@@ -448,10 +459,11 @@ pub fn drop_garbage(busy: impl Fn() -> bool) {
             garbage.pop_front()
         });
         let Some(value) = value else {
-            return;
+            break;
         };
         drop(value);
     }
+    LOCAL.with(|l| l.trim.set(l.trim.get() && !goport_cell::alloc::trim(&busy)));
 }
 
 /// Installs the function that timer threads call when a `LocalTimer` of this

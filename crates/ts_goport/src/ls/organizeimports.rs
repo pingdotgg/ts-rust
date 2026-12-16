@@ -1256,8 +1256,7 @@ fn get_categorized_exports(export_group: &[Node]) -> CategorizedExports {
 /// Go `node.Text()` of an import attribute value or an export module
 /// specifier. The parser allows any expression there, and Go panics for a
 /// kind with no text, so the request answers Go's InternalError.
-// PORT: `Node::text` gives "" for such a kind. Go's text is `%T` of the node
-// data.
+// PORT: `Node::text` gives "" for such a kind.
 fn go_node_text(node: Node) -> &'static str {
     match node.kind() {
         SyntaxKind::Identifier
@@ -1277,8 +1276,8 @@ fn go_node_text(node: Node) -> &'static str {
         | SyntaxKind::JsDocLinkCode
         | SyntaxKind::JsDocLinkPlain => node.text(),
         kind => crate::core::go_panic(format!(
-            "Unhandled case in Node.Text: *ast.{}",
-            crate::ast::go_data_name(kind)
+            "Unhandled case in Node.Text: {}",
+            crate::gostd::debug::kind_string(kind)
         )),
     }
 }

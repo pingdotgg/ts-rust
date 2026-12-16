@@ -129,12 +129,12 @@ pub fn new_parse_cache(options: RefCountCacheOptions) -> Rc<ParseCache> {
             set_source_file_hash(&file, fh.hash());
             // Go: binder.BindSourceFile(file) (ts#63952). PORT: not here, see
             // `acquire_bound`. A file is bound when a program binds its files
-            // together (`program::bind_all`), or when the auto-import alias
-            // resolver reads it. A bind here would give the symbol ids of
-            // classes with private names in parse order, not in the order of
-            // the program files. There is one dispatch thread, so the Go race
-            // (two programs binding one shared file at once) does not exist
-            // here.
+            // together (`program::bind_all`), or when an update of a program
+            // (`reuse_program`) or the auto-import alias resolver reads it. A
+            // bind here would give the symbol ids of classes with private
+            // names in parse order, not in the order of the program files.
+            // There is one dispatch thread, so the Go race (two programs
+            // binding one shared file at once) does not exist here.
             file
         },
     )

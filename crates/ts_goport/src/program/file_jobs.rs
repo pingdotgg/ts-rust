@@ -79,7 +79,9 @@ impl<R> FileJobs<R> {
         let result = (!skip).then(|| with_lookups(|| (self.work)(file)));
         let (failed, globals) = with_worker_checker(|checker| {
             let failed = checker.has_sign();
-            (failed && !skip, checker.get_global_diagnostics())
+            // Go does not run the deferred checks in an emit.
+            let globals = checker.job.diagnostics.get_global_diagnostics();
+            (failed && !skip, globals)
         });
         let mut state = self.lock();
         state.results[at] = result;

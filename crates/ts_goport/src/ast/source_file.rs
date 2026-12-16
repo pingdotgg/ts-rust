@@ -59,7 +59,8 @@ pub struct CommentDirective {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SourceFileMetaData {
     pub package_json_type: String,
-    pub package_json_directory: String,
+    /// The files of a directory share it.
+    pub package_json_directory: Arc<str>,
     pub implied_node_format: ModuleKind,
 }
 
