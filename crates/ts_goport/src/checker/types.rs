@@ -284,13 +284,6 @@ heap_struct! {
         name: Name = 8; // Resolved name associated with the type of the node
     ] {}
 
-    // Links for assertion expressions
-
-    // Go: checker/types.go:476 AssertionLinks
-    pub struct AssertionLinks: (12) {
-        expr_type, set_expr_type: TypeId = 8; // Assertion expression type
-    }
-
     // Signature specific links
 
     // Go: checker/types.go:498 SignatureLinks

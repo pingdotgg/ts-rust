@@ -300,7 +300,7 @@ impl Checker {
             }
             return self.get_regular_type_of_literal_type(expr_type);
         }
-        self.assertion_links(node).set_expr_type(expr_type);
+        self.job.asserted_types.insert(node, expr_type);
         self.check_node_deferred(node);
         self.get_type_from_type_node(type_node)
     }
@@ -308,7 +308,11 @@ impl Checker {
     // Go: checker/checker.go:12551 checkAssertionDeferred
     pub fn check_assertion_deferred(&mut self, node: Node) {
         let type_node = node.type_();
-        let links_expr_type = self.find_assertion_links(node).expr_type();
+        let links_expr_type = match self.job.asserted_types.get(&node) {
+            Some(&expr_type) => expr_type,
+            // In a store another job has checked what is around the node.
+            None => self.check_expression(node.expression()),
+        };
         let base = self.get_base_type_of_literal_type(links_expr_type);
         let expr_type = self.get_regular_type_of_object_literal(base);
         let target_type = self.get_type_from_type_node(type_node);

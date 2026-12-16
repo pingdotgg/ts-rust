@@ -80,7 +80,6 @@ link_records! {
     NodeLinks = 20,
     TypeNodeLinks = 21,
     SignatureLinks = 22,
-    AssertionLinks = 23,
     ArrayLiteralLinks = 24,
     SwitchStatementLinks = 25,
     JsxElementLinks = 26,
@@ -591,7 +590,6 @@ node_records! {
     type_node_links, find_type_node_links: TypeNodeLinks;
     /// Not `resolvedSignature`: see `linked_signature`.
     signature_links, find_signature_links: SignatureLinks;
-    assertion_links, find_assertion_links: AssertionLinks;
     array_literal_links, find_array_literal_links: ArrayLiteralLinks;
     switch_statement_links, find_switch_statement_links: SwitchStatementLinks;
     jsx_element_links, find_jsx_element_links: JsxElementLinks;
