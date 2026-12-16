@@ -907,9 +907,9 @@ process (bin/tsgo.rs `unblock_go_signals`, `go_runtime_start`).
 - Emit (`emitter/`, `transformers/`, `printer/`, `bin/goport_emit.rs`)
   transforms each file on its checker's thread with no checker borrowed
   (`program::run_on_checker_threads_for_files`); the emit resolver borrows
-  the checker itself. The files of one checker go in file order, JS
-  transforms first, so each checker gets the same calls in the same order
-  with and without the emit pool. Each file has one emit context, which
+  the checker itself. The files of one checker go in reverse file order, as
+  in Go (ts#64922), JS transforms first, so each checker gets the same calls
+  in the same order with and without the emit pool. Each file has one emit context, which
   owns the memory of its nodes (`ast::heaps::NodeMemory`). A file that is
   done clears its memory and gives it to the next file
   (`program_emit::SpareMemory`).
@@ -934,10 +934,8 @@ process (bin/tsgo.rs `unblock_go_signals`, `go_runtime_start`).
   runs both parts of a file in one emit context;
   `printer::emit_context::ParseEmitNodes`). Its d.ts print waits for the
   JS part.
-- A panic in the declaration transforms goes on after the JS part is
-  written, as in Go. A panic in the JS print comes after the checker ran
-  the declaration transforms, which Go does not run then
-  (`program_emit::start_emit_files_with_pool` says what differs).
+- After a panic in the transforms of a file, Go writes no output of it.
+  Here a JS part that ran alone on the pool is written.
 - The pool is off with `--singleThreaded`, `--generateTrace`, an emit
   called on a checker thread and `GOPORT_EMIT_THREADS=0` (the variable
   sets the thread count, also when no core is spare). The language server

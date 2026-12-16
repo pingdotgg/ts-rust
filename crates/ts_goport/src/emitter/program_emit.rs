@@ -148,12 +148,11 @@ pub struct SourceMapEmitResult {
     pub generated_file: String,
 }
 
-// Go: compiler/program.go:1903 Program.Emit
-// PORT: Go queues one emit per file on a work group and locks the checker of
-// the file only for each resolver call. Here the transforms of a file run on
-// the thread of its checker, and the prints on the emit pool when it is on
-// (`start_emit_files_with_pool`). The results combine in file order. Go
-// `ctx.Err()` checks are not ported: the port has no context here.
+// Go: compiler/program.go:2062 Program.Emit (ts#64922)
+// PORT: the transforms of a file run on the thread of its checker, and the
+// prints on the emit pool when it is on (`start_emit_files_with_pool`). The
+// results combine in file order. Go `ctx.Err()` checks are not ported: the
+// port has no context here.
 pub fn emit(options: EmitOptions) -> EmitResult {
     emit_with(options, |emit_file| emit_file())
 }
@@ -201,14 +200,22 @@ fn emit_results_with(
             return results;
         }
     }
-    let pooled = start_emit_files_with_pool(&source_files, |_| target.clone(), wrap)
-        .map(PendingPoolEmit::wait);
-    match pooled {
+    // Go transforms the files of a checker in reverse program order, with one
+    // thread too: its work group runs the task that came last first
+    // (core/workgroup.go:86). The order decides which types a checker makes
+    // first, and so the text of some declarations.
+    let mut queued = source_files;
+    queued.reverse();
+    let pooled =
+        start_emit_files_with_pool(&queued, |_| target.clone(), wrap).map(PendingPoolEmit::wait);
+    let mut results = match pooled {
         Some(results) => results,
-        None => run_emit_jobs(source_files, move |source_file| {
+        None => run_emit_jobs(&queued, move |source_file| {
             wrap(&|| emit_source_file(&new_emit_host(source_file), source_file, &target))
         }),
-    }
+    };
+    results.reverse();
+    results
 }
 
 /// PORT: not in Go. The API emit (`handle_emit`) writes the outputs after
@@ -550,23 +557,15 @@ fn trace_emit() -> Option<crate::tracing::Pop> {
 }
 
 /// Runs `job(file)` for each file on the file's checker thread and returns
-/// the results in file order. Each checker thread runs its jobs in the
-/// order they are sent (FIFO).
+/// the results in the order of `files`. Each checker thread runs its jobs in
+/// the order they are sent (FIFO).
 fn run_emit_jobs(
-    files: Vec<Node>,
+    files: &[Node],
     job: impl Fn(Node) -> EmitResult + Send + Sync + 'static,
 ) -> Vec<EmitResult> {
-    // Go `core.singleThreadedWorkGroup` runs the queued emits
-    // last-queued-first (core/workgroup.go:67). With one checker thread the
-    // jobs run in the order they are sent, so send them reversed.
-    let last_queued_first = single_threaded();
-    let mut queued = files;
-    if last_queued_first {
-        queued.reverse();
-    }
-    // There a Go panic ends the process, so the files that are queued after it
-    // write nothing. On the parallel group it depends on the run what they
-    // write.
+    // With one thread a Go panic ends the process, so the files after it write
+    // nothing. On the parallel group it depends on the run what they write.
+    let one_thread = single_threaded();
     let panicked = AtomicBool::new(false);
     let job = move |file| {
         if panicked.load(Ordering::Relaxed) {
@@ -574,23 +573,18 @@ fn run_emit_jobs(
         }
         catch_unwind(AssertUnwindSafe(|| job(file))).unwrap_or_else(|payload| {
             panicked.store(
-                last_queued_first && payload.is::<crate::core::GoPanic>(),
+                one_thread && payload.is::<crate::core::GoPanic>(),
                 Ordering::Relaxed,
             );
             resume_unwind(payload)
         })
     };
-    let mut results = wait_emit_jobs(|| run_on_checker_threads_for_files(&queued, job));
-    if last_queued_first {
-        results.reverse();
-    }
-    results
+    wait_emit_jobs(|| run_on_checker_threads_for_files(files, job))
 }
 
 /// Runs `wait`, a wait for emit jobs, and returns its result. Go
 /// `Program.Emit` queues each file's emit on
-/// `core.NewWorkGroup(p.SingleThreaded())` (compiler/program.go:1926,
-/// :1929). On a parallel group the emit is a `sync.WaitGroup.Go`
+/// `core.NewWorkGroup` (compiler/program.go:2088). On a parallel group the emit is a `sync.WaitGroup.Go`
 /// goroutine, so a Go panic in it ends the process with
 /// ` [recovered, repanicked]`, and no `recover` of the caller sees it (Go
 /// N' fed0bf24149f: the d.ts signature after a failed write,
@@ -667,18 +661,17 @@ struct JsPart {
 /// None, before any work, when the pool is off (`emit_pool_enabled`) or
 /// brings nothing: the caller then runs every file on its checker thread.
 ///
-/// Each checker thread gets its files in file order and runs the transforms
-/// of a file, JS first, so each checker gets the same calls in the same order
-/// with and without the pool. Then a pool job prints and writes the outputs
-/// in Go's order (`FilePrint`).
+/// Each checker thread gets its files in the order of `files` and runs the
+/// transforms of a file, JS first, so each checker gets the same calls in the
+/// same order with and without the pool. Then a pool job prints and writes the
+/// outputs in Go's order (`FilePrint`).
 ///
 /// It always ends: a JS part waits for nothing, and it runs when another job
 /// waits for it. The d.ts transforms of a split file wait for its JS
 /// transforms, and the d.ts print for the JS part.
 ///
-/// One case is different from Go: a panic in the JS print comes after the
-/// checker calls of the d.ts transforms. They can add to the caches of the
-/// checker and make types. The writes and the result are the same.
+/// One case is different from Go: the JS part of a split file is written also
+/// when its d.ts transforms panic.
 #[cfg(not(target_family = "wasm"))]
 fn start_emit_files_with_pool(
     files: &[Node],
@@ -804,13 +797,13 @@ enum Transformed {
     Js(Node),
     /// `Emitter::run_declaration_transformers`
     Declarations(Node, Vec<Diagnostic>),
-    /// The transforms panicked. The panic goes on after the outputs before it
-    /// are written, as in Go.
+    /// The transforms panicked. The panic goes on in the print job, and the
+    /// file prints no output, as in Go.
     Panicked(Box<dyn Any + Send>),
 }
 
-/// The transforms of a file, on its checker thread: Go `emitter.emit` without
-/// its prints. For a split file, `target` is that of its d.ts part.
+/// The transforms of a file, on its checker thread: Go `emitter.transform`.
+/// For a split file, `target` is that of its d.ts part.
 fn transform_file(
     source_file: Node,
     target: &EmitterOptions,
@@ -858,9 +851,14 @@ impl FilePrint {
     fn print(self) -> Emitter {
         let Self {
             mut emitter,
-            outputs,
+            mut outputs,
             tables,
         } = self;
+        let panic = |output: &mut Transformed| matches!(output, Transformed::Panicked(_));
+        if let Some(Transformed::Panicked(payload)) = outputs.pop_if(panic) {
+            let _js = emitter.finish();
+            resume_unwind(payload);
+        }
         let emit_context = EmitContext::from_print_tables(tables);
         for output in outputs {
             match output {
@@ -872,10 +870,7 @@ impl FilePrint {
                     count_emit(|counts| counts.declaration_prints += 1);
                     emitter.print_declaration_file(source_file, diags, &emit_context);
                 }
-                Transformed::Panicked(payload) => {
-                    let _js = emitter.finish();
-                    resume_unwind(payload);
-                }
+                Transformed::Panicked(_) => unreachable!("a panic is the last output"),
             }
         }
         emitter.spare_memory.end_emit_context(&emit_context);

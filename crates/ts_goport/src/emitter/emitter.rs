@@ -113,11 +113,11 @@ impl Emitter {
         self.finish()
     }
 
-    // Go: compiler/emitter.go:46 emitter.emit
-    /// `on_js_transformed` runs between the transforms and the print of the
-    /// JS output.
-    // PORT: Go `emitJSFile` (emitter.go:187) and `emitDeclarationFile`
-    // (emitter.go:225) are in three parts here: `emits_js`, the transforms and
+    // Go: compiler/emitter.go:49 emitter.transform, :61 emitter.print (ts#64922)
+    /// The transforms of both outputs, then their prints. `on_js_transformed`
+    /// runs after the transforms of the JS output.
+    // PORT: Go `emitJSFile` (emitter.go:203) and `emitDeclarationFile`
+    // (emitter.go:243) are in three parts here: `emits_js`, the transforms and
     // `print_js_file` (the same for the declarations). `program_emit` runs the
     // prints on another thread.
     #[must_use]
@@ -126,30 +126,42 @@ impl Emitter {
         host: &Rc<EmitHost>,
         on_js_transformed: impl FnOnce(&EmitContext),
     ) -> EmitResult {
-        let _trace = trace("emit", "path", true, &|| {
-            source_file_info(self.source_file).path().to_string()
-        });
-        // ts#64649 (emitter.go:50-53): one emit context and one emit resolver
+        // ts#64649 (emitter.go:53): one emit context and one emit resolver
         // for both outputs, so the d.ts part sees what the JS transforms
         // wrote in the context.
         let emit_context = self.spare_memory.new_emit_context();
+        let source_file = self.source_file;
+        let trace_file = |name| {
+            trace(name, "path", true, &|| {
+                source_file_info(source_file).path().to_string()
+            })
+        };
+        let trace_transform = trace_file("emit");
         let emit_resolver = host.new_emit_resolver(emit_context.clone());
-        if self.emits_js() {
+        let js = self.emits_js().then(|| {
             let _trace = trace("emitJsFileOrBundle", "jsFilePath", true, &|| {
                 self.paths.js_file_path().to_string()
             });
             let source_file = self.run_script_transformers(host, &emit_resolver);
             on_js_transformed(&emit_context);
-            self.print_js_file(source_file, &emit_context);
-        }
-        if self.emits_declarations() {
+            source_file
+        });
+        let declarations = self.emits_declarations().then(|| {
             let _trace = trace(
                 "emitDeclarationFileOrBundle",
                 "declarationFilePath",
                 true,
                 &|| self.paths.declaration_file_path().to_string(),
             );
-            let (source_file, diags) = self.run_declaration_transformers(host, &emit_resolver);
+            self.run_declaration_transformers(host, &emit_resolver)
+        });
+        drop(trace_transform);
+
+        let _trace = trace_file("emitPrint");
+        if let Some(source_file) = js {
+            self.print_js_file(source_file, &emit_context);
+        }
+        if let Some((source_file, diags)) = declarations {
             self.print_declaration_file(source_file, diags, &emit_context);
         }
         let spare_memory = self.spare_memory.clone();
@@ -158,7 +170,7 @@ impl Emitter {
         result
     }
 
-    /// The end of Go `emitter.emit`.
+    /// The end of Go `emitter.print`.
     #[must_use]
     pub fn finish(mut self) -> EmitResult {
         self.add_js_part();
