@@ -490,7 +490,6 @@ impl Checker {
         self.first_file_decides.set(false);
         self.has_open_order.set(false);
         self.cycle_decides = false;
-        self.meets_cycle.set(false);
         self.job.hides_errors = false;
         self.unsettled = None;
     }
@@ -589,7 +588,6 @@ impl Checker {
     #[inline(never)]
     pub fn cycle_decides(&mut self) {
         self.cycle_decides = true;
-        self.meets_cycle.set(true);
         self.never_final();
     }
 
