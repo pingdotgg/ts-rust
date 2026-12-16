@@ -161,9 +161,10 @@ impl Budget {
         }
     }
 
-    /// While a check pays, `largest` can have its work before `spent` has it.
     fn paid(&self) -> u64 {
         let spent = self.spent.load(Ordering::Acquire);
+        // Another check can have become the largest one since this load, and
+        // then it is larger than `spent`.
         spent.saturating_sub(self.largest.load(Ordering::Relaxed))
     }
 
