@@ -347,6 +347,7 @@ impl Checker {
             let construct_signatures = self.instantiate_signatures(&constructs, d.mapper());
             let target_index_infos = self.get_index_infos_of_type(d.target());
             let index_infos = self.instantiate_index_infos(&target_index_infos, d.mapper());
+            self.check_index_infos(t, &index_infos);
             let signatures = self.join_signatures(&call_signatures, &construct_signatures);
             self.write_type_members_ex(
                 resolved,
@@ -367,6 +368,7 @@ impl Checker {
             let new_symbol = members.get(INTERNAL_SYMBOL_NAME_NEW);
             let construct_signatures = self.get_signatures_of_symbol(new_symbol);
             let index_infos = self.get_index_infos_of_symbol(symbol);
+            self.check_index_infos(t, &index_infos);
             self.write_type_members(
                 resolved,
                 members,
