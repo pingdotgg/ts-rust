@@ -147,6 +147,53 @@ child_test! {
 }
 
 // Go: bulkcache_test.go:121 TestBulkCacheInvalidation/large number of changes outside node_modules (test)
+/// Go: bulkcache_test.go:119 TestBulkCacheInvalidation/large all-created batch reloads cached file (the body of the table)
+fn all_created_batch_reloads_cached_file(event_count: usize, event_uri: &str) {
+    const HELPER_PATH: &str = "/project/src/helper.ts";
+    let (session, utils) = projecttestutil::setup(base_files());
+
+    open(&session, INDEX_URI, INDEX);
+    let p = program(&session, INDEX_URI);
+    assert_eq!(text(&p, HELPER_PATH), r#"export const helper = "test";"#);
+
+    utils
+        .fs()
+        .write_file(HELPER_PATH, r#"export const helper = "updated";"#)
+        .unwrap();
+
+    let mut file_events =
+        generate_file_events(event_count, "file:///project/generated/file%d.ts", CREATED);
+    file_events.push(Some(lsproto::FileEvent {
+        uri: uri(event_uri),
+        type_: CREATED,
+    }));
+    session.did_change_watched_files(&bg(), &file_events);
+
+    let p = program(&session, INDEX_URI);
+    assert_eq!(text(&p, HELPER_PATH), r#"export const helper = "updated";"#);
+}
+
+child_test! {
+    // Go: bulkcache_test.go:126 TestBulkCacheInvalidation/large all-created batch reloads cached file/single parent directory
+    fn all_created_batch_single_parent_directory() {
+        all_created_batch_reloads_cached_file(0, "file:///project/src");
+    }
+}
+
+child_test! {
+    // Go: bulkcache_test.go:127 TestBulkCacheInvalidation/large all-created batch reloads cached file/excessive exact file
+    fn all_created_batch_excessive_exact_file() {
+        all_created_batch_reloads_cached_file(1001, "file:///project/src/helper.ts");
+    }
+}
+
+child_test! {
+    // Go: bulkcache_test.go:128 TestBulkCacheInvalidation/large all-created batch reloads cached file/excessive parent directory
+    fn all_created_batch_excessive_parent_directory() {
+        all_created_batch_reloads_cached_file(1001, "file:///project/src");
+    }
+}
+
 fn outside_node_modules_changes(
     file_events: Vec<Option<lsproto::FileEvent>>,
     expect_config_reload: bool,

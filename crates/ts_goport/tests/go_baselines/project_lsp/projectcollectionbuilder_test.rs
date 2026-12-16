@@ -617,8 +617,12 @@ child_test! {
     // deletes it again. A project tree request for a closed file
     // (willRenameFiles, `lsp/server.go` handleWillRenameFilesWorker) has no
     // cleanup, so the spec project stays and the answer has the test files.
+    // Since ts#64936 the level ends at a clean loaded project that has the
+    // file (projectcollectionbuilder.go:1244), so the request makes the spec
+    // project only when the build project is not clean.
     fn solution_search_creates_every_project_of_the_level() {
         const HELPER_URI: &str = "file:///user/username/projects/myproject/src/helper.ts";
+        const OLD: &str = "/user/username/projects/myproject/src/old.ts";
         let files = files(&[
             (
                 "/user/username/projects/myproject/tsconfig.json",
@@ -640,12 +644,13 @@ child_test! {
                 "/user/username/projects/myproject/src/helper.ts",
                 "export const bar = 2;",
             ),
+            (OLD, "export const old = 0;"),
             (
                 "/user/username/projects/myproject/src/main.test.ts",
                 "import { foo } from './main';\nfoo;",
             ),
         ]);
-        let (session, _) = projecttestutil::setup(files.clone());
+        let (session, utils) = projecttestutil::setup(files.clone());
         let content = file_text(&files, MAIN);
 
         // The open creates both projects; the cleanup keeps only the default one.
@@ -656,7 +661,15 @@ child_test! {
         assert!(!has_configured_project(&session, &cfg("tsconfig.spec.json")));
         assert_eq!(projects_len(&session), 1);
 
-        // The search for a closed file visits every project of the level.
+        // The search for a closed file ends at the loaded build project.
+        let services =
+            session.get_language_services_for_documents_loading_project_tree(&bg(), &[uri(HELPER_URI)]);
+        assert_eq!(services.len(), 1);
+        assert_eq!(projects_len(&session), 1);
+
+        // With a changed build project it visits every project of the level.
+        utils.fs().remove(OLD).unwrap();
+        watch(&session, &[(DELETED, &format!("file://{OLD}"))]);
         let services =
             session.get_language_services_for_documents_loading_project_tree(&bg(), &[uri(HELPER_URI)]);
         assert_eq!(services.len(), 2);

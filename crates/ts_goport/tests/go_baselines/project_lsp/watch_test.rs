@@ -39,6 +39,69 @@ fn get_path_components_for_watching_test() {
         components("/home/andrew/project"),
         ["/home/andrew", "project"]
     );
+    assert_eq!(components("/Users"), ["/Users"]);
+    assert_eq!(components("/Users/andrew"), ["/Users/andrew"]);
+    assert_eq!(
+        components("/Users/andrew/project"),
+        ["/Users/andrew", "project"]
+    );
+}
+
+// Go: watch_test.go:29 TestResolutionLookupWatcherOmitsMacOSHomeDirectories
+#[test]
+fn resolution_lookup_watcher_omits_mac_os_home_directories() {
+    for case_sensitive in [true, false] {
+        let users_directory = if case_sensitive { "/Users" } else { "/users" };
+
+        let files = [
+            "package.json",
+            "andrew/package.json",
+            "andrew/project/package.json",
+            "andrew/other/package.json",
+        ]
+        .map(|name| format!("{users_directory}/{name}"));
+
+        let result = lookup_globs(
+            [
+                &format!("{users_directory}/andrew/project"),
+                "/lib",
+                "/dev/null",
+            ],
+            &files.each_ref().map(String::as_str),
+            case_sensitive,
+        );
+
+        assert_eq!(
+            result.patterns_inside_workspace,
+            [format!("{users_directory}/andrew/project/**/*")]
+        );
+        assert_eq!(
+            result.directories_outside_workspace,
+            [format!("{users_directory}/andrew/other")]
+        );
+        assert_eq!(
+            result.ignored,
+            [
+                users_directory.to_string(),
+                format!("{users_directory}/andrew")
+            ]
+            .into_iter()
+            .collect()
+        );
+        let watcher = new_recursive_directory_watcher(
+            &result.directories_outside_workspace[0],
+            lsproto::WatchKind::CREATE,
+            true,
+        );
+        let base_uri = watcher
+            .glob_pattern
+            .relative_pattern
+            .expect("relative pattern")
+            .base_uri
+            .uri
+            .expect("base URI");
+        assert_eq!(base_uri.0, format!("file://{users_directory}/andrew/other"));
+    }
 }
 
 // Go: watch_test.go:26 TestNilWatchedFilesClone
