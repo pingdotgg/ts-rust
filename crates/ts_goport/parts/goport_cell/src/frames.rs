@@ -431,6 +431,22 @@ impl<P: Copy + PartialEq> Frames<P> {
         stress::pause_at(stress::Place::Begin);
     }
 
+    /// A computation starts that makes no unfinished state, so it is not in
+    /// `running`. Gives what the one around it has read, for `end_light`.
+    #[inline(always)]
+    #[must_use]
+    pub fn begin_light(&self) -> Time {
+        stress::pause_at(stress::Place::Begin);
+        self.low.replace(self.first_low)
+    }
+
+    /// The computation around it goes on, and depends on what this one has
+    /// read.
+    #[inline(always)]
+    pub fn end_light(&self, outer: Time) {
+        self.low.set(self.low.get().min(outer));
+    }
+
     /// `begin` or `begin_place`, after `running` has grown.
     #[cold]
     #[inline(never)]
