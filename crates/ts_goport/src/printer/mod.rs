@@ -24,6 +24,7 @@ pub mod utilities;
 
 pub use change_tracker_writer::*;
 pub use emit_context::*;
+pub use factory::create_entity_name_from_expression;
 pub use helpers::*;
 pub use name_generator::*;
 pub use printer_p1::*;

@@ -1735,7 +1735,6 @@ impl SnippetPrinter {
             .assign_positions_to_node(node, self.factory());
         let synthetic_file = create_synthetic_source_file(
             self.factory(),
-            node_with_pos,
             &text,
             source_file_info(source_file).parse_options(),
         );
