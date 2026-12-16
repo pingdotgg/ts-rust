@@ -835,6 +835,8 @@ pub struct Checker {
     /// most 100, Go's limit, and always 100 without that rule.
     pub deepest_instantiation: usize,
     pub conditional_constraint_depth: u32,
+    /// Not in Go: the calls of `is_generic_key_type_nested` that run now.
+    pub(crate) generic_mapped_depth: u32,
     /// Not in Go: how many constants `evaluate_entity` evaluates now, each one
     /// for the one before.
     pub constant_depth: u32,
@@ -1115,6 +1117,7 @@ impl Checker {
             instantiation_stack: Vec::new(),
             deepest_instantiation: 100,
             conditional_constraint_depth: 0,
+            generic_mapped_depth: 0,
             constant_depth: 0,
             const_type_variable_memo: Default::default(),
             inline_level: 0,
