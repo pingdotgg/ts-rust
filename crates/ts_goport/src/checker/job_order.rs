@@ -58,9 +58,11 @@ pub struct JobOrder {
     /// The imports in whose values the order decides
     /// (`Checker::order_is_open`).
     pub open_imports: RefCell<FxHashSet<Node>>,
-    /// The check ends after so many instantiations, when this is not 0
+    /// The check ends when it has made so many types, and this is not 0
     /// (`Checker::is_too_long`).
-    pub most_instantiations: u32,
+    pub most_types: u32,
+    /// It has. All that is found from then on is wrong, and nobody reads it.
+    pub has_ended: bool,
     /// How many times `Checker::nesting` did not know it.
     open_levels: Cell<u32>,
     /// PERF: what `Checker::contains_part` has found.
@@ -319,16 +321,17 @@ impl Checker {
         }
     }
 
-    /// Ends a check that has made `JobOrder::most_instantiations`. A cold
-    /// place that counts them asks.
+    /// Ends a check that has made `JobOrder::most_types`. The instantiations
+    /// ask for it.
     pub fn is_too_long(&mut self) -> bool {
-        let most = self.job_order.most_instantiations;
-        if most == 0 || self.total_instantiation_count < most {
+        let most = self.job_order.most_types;
+        if most == 0 || self.type_count < most {
             return false;
         }
         if let Some(is_stopped) = &self.is_stopped {
             is_stopped.store(true, Ordering::Relaxed);
         }
+        self.job_order.has_ended = true;
         // Each instantiation from now on asks for the limit.
         self.deepest_instantiation = 0;
         true
