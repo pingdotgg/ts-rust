@@ -84,17 +84,6 @@ pub enum Topic {
     BoundType,
 }
 
-impl Topic {
-    /// The answer is about the program, a file or a declaration. It has no type
-    /// and no symbol.
-    fn is_of_program(self) -> bool {
-        matches!(
-            self,
-            Topic::PackageName | Topic::ModuleName | Topic::Version | Topic::TagOfDeclaration
-        )
-    }
-}
-
 /// A symbol, type, signature or node, and what it is asked for or in: another
 /// one, or a small number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -120,6 +109,8 @@ pub type LinkTable = FxHashMap<LinkKey, u32>;
 /// shares it.
 #[derive(Default)]
 pub struct EffectLinks {
+    /// The answers about the program, its files and its declarations.
+    pub program: LinkTable,
     pub table: LinkTable,
     pub type_at_location: LinkStore<TypeId>,
     pub reference_symbol: LinkStore<SymbolId>,
@@ -130,9 +121,19 @@ pub struct EffectLinks {
 }
 
 impl EffectLinks {
-    /// Keeps only what is the same for each file of the program.
+    /// The answers of the kind of `topic`.
+    pub fn table_of(&mut self, topic: Topic) -> &mut LinkTable {
+        match topic {
+            Topic::PackageName | Topic::ModuleName | Topic::Version | Topic::TagOfDeclaration => {
+                &mut self.program
+            }
+            _ => &mut self.table,
+        }
+    }
+
+    /// Keeps only what is the same for each file that is checked.
     pub fn forget_file(&mut self) {
-        self.table.retain(|key, _| key.topic.is_of_program());
+        self.table.clear();
         self.type_at_location = LinkStore::default();
         self.reference_symbol = LinkStore::default();
         self.effect_context = LinkStore::default();
@@ -148,11 +149,11 @@ impl TypeParser<'_> {
     /// Go `Cached(&tp.links.X, key, compute)`: the answer that is kept, or the
     /// one of `compute`, which is kept then. `compute` may use the type parser.
     pub fn kept(&mut self, key: LinkKey, compute: &mut dyn FnMut(&mut Self) -> u32) -> u32 {
-        if let Some(&kept) = self.links().table.get(&key) {
+        if let Some(&kept) = self.links().table_of(key.topic).get(&key) {
             return kept;
         }
         let answer = compute(self);
-        self.links().table.insert(key, answer);
+        self.links().table_of(key.topic).insert(key, answer);
         answer
     }
 
