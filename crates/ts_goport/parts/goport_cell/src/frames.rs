@@ -156,6 +156,8 @@ struct Running {
     older: u32,
     /// The mark that `begin` got.
     mark: u32,
+    /// The count that `begin` got.
+    count: u32,
     /// The code of its place, or 0 (`begin_place`).
     code: u64,
 }
@@ -304,21 +306,28 @@ impl<P: Copy + PartialEq> Frames<P> {
         self.notes.borrow_mut().push((self.time, note));
     }
 
-    /// A new part of the notes begins. The ones since the last `mark` stay, with
-    /// a `mark` behind them, when `keeps` says so. Else they go away.
-    pub fn mark_notes(&self, mark: u32, keeps: impl FnOnce(&[(Time, u32)]) -> bool) {
+    /// A new part of the notes has begun at `time`, with a `mark`. The ones of
+    /// the part before it stay when `keeps` says so. Else they go away, and so
+    /// does their mark.
+    pub fn mark_notes(&self, mark: u32, time: Time, keeps: impl FnOnce(&[(Time, u32)]) -> bool) {
         let mut notes = self.notes.borrow_mut();
         let last = notes.iter().rposition(|&(_, note)| note == mark);
-        let first = last.map_or(0, |at| at + 1);
-        let Some(&(time, _)) = notes[first..].last() else {
-            return;
-        };
-        if keeps(&notes[first..]) {
-            // For the computation that has the last note. A later one has begun
-            // after the new part, or the caller does not know when it began.
-            notes.push((time, mark));
-        } else {
-            notes.truncate(first);
+        if !keeps(&notes[last.map_or(0, |at| at + 1)..]) {
+            notes.truncate(last.unwrap_or(0));
+        }
+        notes.push((time, mark));
+    }
+
+    /// The marks of the running computation go away (`mark_notes`).
+    pub fn drop_marks(&self, mark: u32) {
+        let (start, mut notes) = (self.start(), self.notes.borrow_mut());
+        // PERF: the computations around this one can have many notes.
+        let mut at = notes.len();
+        while at > 0 && notes[at - 1].0 >= start {
+            at -= 1;
+            if notes[at].1 == mark {
+                notes.remove(at);
+            }
         }
     }
 
@@ -330,14 +339,10 @@ impl<P: Copy + PartialEq> Frames<P> {
         notes.last().is_some_and(|&(time, _)| time >= self.start())
     }
 
-    /// True when the running computation has this note and no other.
-    #[must_use]
-    pub fn has_only_note(&self, note: u32) -> bool {
-        match self.notes.borrow().as_slice() {
-            [.., (time, _), _] if *time >= self.start() => false,
-            [.., (_, last)] => *last == note && self.has_notes(),
-            [] => false,
-        }
+    /// Looks at the notes of the running computation, oldest first.
+    pub fn read_notes<T>(&self, read: impl FnOnce(&[(Time, u32)]) -> T) -> T {
+        let (notes, start) = (self.notes.borrow(), self.start());
+        read(&notes[notes.partition_point(|&(time, _)| time < start)..])
     }
 
     /// The notes of the running computation, oldest first. Then it has none.
@@ -456,15 +461,15 @@ impl<P: Copy + PartialEq> Frames<P> {
     // PERF: this file has a path without a call for what happens a million
     // times, so it saves no registers. What is rare is a call at the end.
     #[inline(always)]
-    pub fn begin(&mut self, mark: u32) {
+    pub fn begin(&mut self, mark: u32, count: u32) {
         if self.running.len() == self.running.capacity() {
-            return self.begin_with_room(0, mark);
+            return self.begin_with_room(0, mark, count);
         }
-        self.begin_with(0, mark);
+        self.begin_with(0, mark, count);
     }
 
     #[inline(always)]
-    fn begin_with(&mut self, code: u64, mark: u32) {
+    fn begin_with(&mut self, code: u64, mark: u32, count: u32) {
         self.time += 1;
         assert!(self.time < NOTED, "too many computations");
         self.running.push(Running {
@@ -472,6 +477,7 @@ impl<P: Copy + PartialEq> Frames<P> {
             outer: Cell::new(self.low.replace(self.first_low)),
             older: self.privates.len() as u32,
             mark,
+            count,
             code,
         });
         stress::pause_at(stress::Place::Begin);
@@ -496,12 +502,12 @@ impl<P: Copy + PartialEq> Frames<P> {
     /// `begin` or `begin_place`, after `running` has grown.
     #[cold]
     #[inline(never)]
-    fn begin_with_room(&mut self, code: u64, mark: u32) {
+    fn begin_with_room(&mut self, code: u64, mark: u32, count: u32) {
         self.running.reserve(64);
         if code == 0 {
-            self.begin(mark);
+            self.begin(mark, count);
         } else {
-            self.begin_place(code, mark);
+            self.begin_place(code, mark, count);
         }
     }
 
@@ -514,14 +520,14 @@ impl<P: Copy + PartialEq> Frames<P> {
     ///
     /// See `begin`.
     #[inline(always)]
-    pub fn begin_place(&mut self, code: u64, mark: u32) {
+    pub fn begin_place(&mut self, code: u64, mark: u32, count: u32) {
         if self.running.len() == self.running.capacity() {
-            return self.begin_with_room(code, mark);
+            return self.begin_with_room(code, mark, count);
         }
         let running = &mut self.marks[place_mark(code)];
         *running += 1;
         let may_run = *running > 1;
-        self.begin_with(code, mark);
+        self.begin_with(code, mark, count);
         if may_run {
             self.join_same_place(code);
         }
@@ -591,6 +597,16 @@ impl<P: Copy + PartialEq> Frames<P> {
     #[must_use]
     pub fn start(&self) -> Time {
         self.running.last().expect("a computation runs").start
+    }
+
+    /// The count that the running computation got when it began.
+    ///
+    /// # Panics
+    ///
+    /// See `start`.
+    #[must_use]
+    pub fn count(&self) -> u32 {
+        self.running.last().expect("a computation runs").count
     }
 
     /// The running computation ends, and it has read nothing that is
@@ -735,7 +751,7 @@ impl<P: Copy + PartialEq> Frames<P> {
     /// Gives what `end_trial` needs.
     #[must_use]
     pub fn begin_trial(&mut self, mark: u32) -> Vec<(Time, Time)> {
-        self.begin(mark);
+        self.begin(mark, 0);
         std::mem::take(&mut self.changes)
     }
 
@@ -865,7 +881,7 @@ impl<P: Copy + PartialEq> Frames<P> {
             mixed: std::mem::replace(&mut self.mixed, NONE),
             first_low: std::mem::replace(&mut self.first_low, first_low),
         };
-        self.begin(STATEMENT);
+        self.begin(STATEMENT, 0);
         statement
     }
 
@@ -1005,6 +1021,7 @@ impl<P: Copy + PartialEq> Frames<P> {
             outer: Cell::new(FINAL),
             older: 0,
             mark: 0,
+            count: 0,
             code: 0,
         };
         self.take(&all, FINAL)
