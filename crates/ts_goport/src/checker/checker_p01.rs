@@ -9,7 +9,7 @@
 //! `crate::flags` and are not repeated here.
 
 use crate::checker::job_order::JobOrder;
-use crate::checker::member_layout::MemberLayouts;
+use crate::checker::member_layout::{MemberLayouts, ResolvingObjectType};
 use crate::checker::shared_rules::{RulesOfMode, SharedRules, Unsettled};
 use crate::checker::tables::ObjectIds;
 use crate::checker::worker::{Start, Tables};
@@ -209,8 +209,6 @@ impl FlatKey for CachedSignatureKey {
 // PORT: Go package vars become lazily computed statics. Read with
 // `*SIGNATURE_KEY_ERASED`.
 pub static SIGNATURE_KEY_ERASED: LazyLock<CacheHashKey> = LazyLock::new(|| text_key("-"));
-// Go: checker/checker.go:181 SignatureKeyCanonical
-pub static SIGNATURE_KEY_CANONICAL: LazyLock<CacheHashKey> = LazyLock::new(|| text_key("*"));
 // Go: checker/checker.go:182 SignatureKeyBase
 pub static SIGNATURE_KEY_BASE: LazyLock<CacheHashKey> = LazyLock::new(|| text_key("#"));
 // Go: checker/checker.go:183 SignatureKeyInner
@@ -872,6 +870,8 @@ pub struct Checker {
     /// Not in Go: in a store, the types whose members are in work, and what
     /// gets their members (`start_type_members`). The innermost is last.
     pub open_members: Vec<(TypeId, ResolvedMembers)>,
+    /// Go `resolvingObjectTypeStack`: only the types with bases.
+    pub resolving_object_types: Vec<ResolvingObjectType>,
     pub resolving_explicit_type_of_symbol: FxHashMap<SymbolId, Time>,
     pub symbol_table_alias_cache: FxHashMap<SymbolTableID, Vec<SymbolId>>,
     pub class_expression_name_tables: FxHashMap<Node, SymbolTable>,
@@ -903,9 +903,9 @@ pub struct Checker {
     pub cached_arguments_referenced: FxHashMap<Node, bool>,
     /// PERF: `get_property_of_type_ex`'s filters of the member
     /// names of the 4 types above (`augment_lookups_miss`). A type's filter
-    /// is built when its members are set (`augment_members_set`), dropped
-    /// at the base types reset (`drop_augment_filter_of`), and built again
-    /// after each module augmentation merge (`rebuild_augment_filters`).
+    /// is built when its members are set (`augment_members_set`) and dropped
+    /// at the base types reset (`drop_augment_filter_of`). A later merge adds
+    /// no names to these members (`merge_can_follow`).
     pub augment_filters: AugmentFilters,
     pub contextual_binding_patterns: Vec<(Node, Time)>,
     pub type_resolutions: Vec<TypeResolution>,
@@ -1140,6 +1140,7 @@ impl Checker {
             applicable_index_infos: FlatMap::default(),
             members_in_progress: 0,
             open_members: Vec::new(),
+            resolving_object_types: Vec::new(),
             resolving_explicit_type_of_symbol: FxHashMap::default(),
             symbol_table_alias_cache: FxHashMap::default(),
             class_expression_name_tables: FxHashMap::default(),

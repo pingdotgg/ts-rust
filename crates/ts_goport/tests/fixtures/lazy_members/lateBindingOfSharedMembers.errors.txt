@@ -1,3 +1,4 @@
+again.d.ts(1,29): error TS2687: All declarations of 'x' must have identical modifiers.
 lateBindingOfSharedMembers.ts(13,64): error TS2687: All declarations of '[kb]' must have identical modifiers.
 lateBindingOfSharedMembers.ts(13,64): error TS2717: Subsequent property declarations must have the same type.  Property '[kb]' must be of type 'T', but here has type 'T | undefined'.
 lateBindingOfSharedMembers.ts(14,61): error TS2687: All declarations of '[kb]' must have identical modifiers.
@@ -7,11 +8,22 @@ lateBindingOfSharedMembers.ts(15,64): error TS2717: Subsequent property declarat
 lateBindingOfSharedMembers.ts(16,53): error TS2428: All declarations of 'Pattern' must have identical type parameters.
 lateBindingOfSharedMembers.ts(16,66): error TS2687: All declarations of '[kb]' must have identical modifiers.
 lateBindingOfSharedMembers.ts(16,66): error TS2717: Subsequent property declarations must have the same type.  Property '[kb]' must be of type 'T', but here has type 'T | undefined'.
-lateBindingOfSharedMembers.ts(20,33): error TS2741: Property 'x' is missing in type '{ c: string; }' but required in type 'Typed<number>'.
-lateBindingOfSharedMembers.ts(21,7): error TS2741: Property 'x' is missing in type '{ c: string; }' but required in type 'Two<string, string>'.
-lateBindingOfSharedMembers.ts(22,7): error TS2741: Property 'x' is missing in type '{ c: string; }' but required in type 'Again<string>'.
-lateBindingOfSharedMembers.ts(23,7): error TS2741: Property 'x' is missing in type '{ c: string; }' but required in type 'Pattern<string, string>'.
+lateBindingOfSharedMembers.ts(19,36): error TS2322: Type 'Two<string, string>' is not assignable to type '{ x: string; }'.
+  Property 'x' is optional in type 'Two<string, string>' but required in type '{ x: string; }'.
+lateBindingOfSharedMembers.ts(19,41): error TS2322: Type 'Again<string>' is not assignable to type '{ x: string; }'.
+  Property 'x' is optional in type 'Again<string>' but required in type '{ x: string; }'.
+lateBindingOfSharedMembers.ts(19,48): error TS2322: Type 'Pattern<string, string>' is not assignable to type '{ x: string; }'.
+  Property 'x' is optional in type 'Pattern<string, string>' but required in type '{ x: string; }'.
 lateBindingOfSharedMembers.ts(24,36): error TS2322: Type 'Two<string>' is not assignable to type '{ x: string; }'.
   Property 'x' is optional in type 'Two<string>' but required in type '{ x: string; }'.
 lateBindingOfSharedMembers.ts(24,45): error TS2322: Type 'Pattern<string, string>' is not assignable to type '{ x: string; }'.
   Property 'x' is optional in type 'Pattern<string, string>' but required in type '{ x: string; }'.
+patternAugmentation.d.ts(2,53): error TS2428: All declarations of 'Pattern' must have identical type parameters.
+patternAugmentation.d.ts(2,66): error TS2717: Subsequent property declarations must have the same type.  Property '[ka]' must be of type 'T', but here has type 'T'.
+two.d.ts(1,27): error TS2687: All declarations of 'x' must have identical modifiers.
+twoAugmentation.d.ts(2,52): error TS2428: All declarations of 'Two' must have identical type parameters.
+twoAugmentation.d.ts(2,61): error TS2717: Subsequent property declarations must have the same type.  Property '[ka]' must be of type 'T', but here has type 'T'.
+typed.d.ts(2,29): error TS2300: Duplicate identifier 'x'.
+typed.d.ts(2,29): error TS2687: All declarations of 'x' must have identical modifiers.
+typed.d.ts(2,35): error TS2300: Duplicate identifier 'x'.
+typedValueAugmentation.d.ts(2,16): error TS2671: Cannot augment module './typedValue' because it resolves to a non-module entity.

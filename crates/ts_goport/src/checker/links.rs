@@ -669,30 +669,7 @@ impl Checker {
     /// Go `valueSymbolLinks.Get` of a symbol that this checker made just now.
     #[inline]
     pub(crate) fn new_value_symbol_links(&self, symbol: SymbolId) -> ValueSymbolLinks {
-        self.new_value_symbol_links_with_id(symbol, self.take_symbol_id())
-    }
-
-    /// `new_value_symbol_links` with an id that `take_symbol_id` gave.
-    #[inline]
-    pub(crate) fn new_value_symbol_links_with_id(
-        &self,
-        symbol: SymbolId,
-        id: u32,
-    ) -> ValueSymbolLinks {
-        self.links.own_value(symbol, id)
-    }
-
-    /// The id that the next new symbol gets. For a symbol that is made later
-    /// than in Go: call this where Go makes it.
-    #[inline]
-    pub(crate) fn take_symbol_id(&self) -> u32 {
-        self.links.ids.next_id()
-    }
-
-    /// `take_symbol_id` for `n` symbols (`SymbolIdGenerator::next_ids`).
-    #[inline]
-    pub(crate) fn take_symbol_ids(&self, n: u32, add: impl FnMut(u32, u32)) {
-        self.links.ids.next_ids(n, add);
+        self.links.own_value(symbol, self.links.ids.next_id())
     }
 
     /// Notes that `symbol` is a new symbol of this checker.

@@ -1,9 +1,13 @@
+first.d.ts(1,19): error TS2687: All declarations of 'b' must have identical modifiers.
+first.d.ts(2,19): error TS2687: All declarations of 'b' must have identical modifiers.
+first.d.ts(3,19): error TS2687: All declarations of 'b' must have identical modifiers.
 lateBindingAfterResolve.ts(2,19): error TS2687: All declarations of '[k1]' must have identical modifiers.
 lateBindingAfterResolve.ts(2,19): error TS2717: Subsequent property declarations must have the same type.  Property '[k1]' must be of type 'T', but here has type 'T | undefined'.
 lateBindingAfterResolve.ts(4,19): error TS2687: All declarations of '[N.k2]' must have identical modifiers.
 lateBindingAfterResolve.ts(4,19): error TS2717: Subsequent property declarations must have the same type.  Property '[N.k2]' must be of type 'T', but here has type 'T | undefined'.
 lateBindingAfterResolve.ts(6,19): error TS2687: All declarations of '[k3]' must have identical modifiers.
 lateBindingAfterResolve.ts(6,19): error TS2717: Subsequent property declarations must have the same type.  Property '[k3]' must be of type 'T', but here has type 'T | undefined'.
-lateBindingAfterResolve.ts(11,7): error TS2741: Property 'b' is missing in type '{ c: string; }' but required in type 'G1<string>'.
-lateBindingAfterResolve.ts(12,7): error TS2741: Property 'b' is missing in type '{ c: string; }' but required in type 'G2<string>'.
-lateBindingAfterResolve.ts(13,7): error TS2741: Property 'b' is missing in type '{ c: string; }' but required in type 'G3<string>'.
+lateBindingAfterResolve.ts(8,7): error TS2322: Type 'G1<string>' is not assignable to type '{ b: string; }'.
+  Property 'b' is optional in type 'G1<string>' but required in type '{ b: string; }'.
+lateBindingAfterResolve.ts(9,7): error TS2322: Type 'G2<string>' is not assignable to type '{ b: string; }'.
+  Property 'b' is optional in type 'G2<string>' but required in type '{ b: string; }'.

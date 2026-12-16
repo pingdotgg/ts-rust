@@ -665,9 +665,10 @@ impl Checker {
         // We only call this for union target types when we're attempting to do excess property checking - in those cases, we want to get _all possible props_
         // from the target union, across all members
         let numeric_names_only = self.is_tuple_type(source) && self.is_tuple_type(target);
-        // Go reads the list again here, and looks up each property of `source`
-        // again below. They are others only when a table was replaced since
-        // the walk: the compare of a property can resolve base types.
+        self.get_properties_of_type(target);
+        // Go looks up each property of `source` again below. It is another one
+        // only when a table was replaced since the walk: the compare of a
+        // property can resolve base types.
         if self.changes() != seen {
             target_props = self.lazy_properties_of_type(target);
             let properties = target_props.declared().enumerate();
@@ -1071,23 +1072,24 @@ impl Checker {
         {
             return Ternary::FALSE;
         }
-        let source_props = self.lazy_properties_of_object_type(source);
-        let target_props = self.lazy_properties_of_object_type(target);
+        let source_props = self.get_properties_of_object_type(source);
+        let target_props = self.get_properties_of_object_type(target);
         // Go `excludeProperties`.
         let is_excluded =
             |name: Name| !excluded_properties.is_empty() && excluded_properties.contains(&name);
-        let count = |props: Properties| {
+        let count = |props: List<SymbolId>| {
             if excluded_properties.is_empty() {
                 return props.len();
             }
-            props.names().filter(|&name| !is_excluded(name)).count()
+            let names = props.into_iter().map(SymbolId::name);
+            names.filter(|&name| !is_excluded(name)).count()
         };
         if count(source_props) != count(target_props) {
             return Ternary::FALSE;
         }
         let mut result = Ternary::TRUE;
-        for (i, declared) in source_props.declared().enumerate() {
-            let name = declared.name();
+        for source_prop in source_props {
+            let name = source_prop.name();
             if is_excluded(name) {
                 continue;
             }
@@ -1095,7 +1097,6 @@ impl Checker {
             if target_prop.is_nil() {
                 return Ternary::FALSE;
             }
-            let source_prop = self.property_at(source_props, i, declared);
             let related = self.compare_properties(
                 source_prop,
                 target_prop,

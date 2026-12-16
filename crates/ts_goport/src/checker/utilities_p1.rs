@@ -1383,7 +1383,7 @@ impl Checker {
             ResolvedMembers::of(t1.bits()),
             ResolvedMembers::of(t2.bits()),
         );
-        let (p1, p2) = (t1.layout_properties(), t2.layout_properties());
+        let (p1, p2) = (t1.properties(), t2.properties());
         let c = p1.len().cmp(&p2.len()) as i32;
         if c != 0 {
             return c;

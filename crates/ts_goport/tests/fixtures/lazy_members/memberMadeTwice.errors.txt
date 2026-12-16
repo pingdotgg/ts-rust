@@ -1,0 +1,7 @@
+memberMadeTwice.ts(3,73): error TS2411: Property 'd' of type 'A' is not assignable to 'string' index type 'A extends Base<infer U> ? U : never'.
+memberMadeTwice.ts(4,11): error TS2589: Type instantiation is excessively deep and possibly infinite.
+memberMadeTwice.ts(4,43): error TS2411: Property 'own' of type 'number' is not assignable to 'string' index type 'Derived'.
+memberMadeTwice.ts(6,7): error TS2322: Type 'Derived' is not assignable to type 'string'.
+memberMadeTwice.ts(10,11): error TS5114: Instantiations of type 'MemberOf' appear infinitely circular.
+memberMadeTwice.ts(12,7): error TS2322: Type 'string' is not assignable to type 'number'.
+memberMadeTwice.ts(13,7): error TS2322: Type 'string' is not assignable to type 'number'.

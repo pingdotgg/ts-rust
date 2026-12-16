@@ -138,18 +138,6 @@ impl Checker {
         SymbolId::NIL
     }
 
-    /// `get_property_of_object_type` as declared (`Properties::declared`).
-    pub fn get_declared_property_of_object_type(&mut self, t: TypeId, name: Name) -> SymbolId {
-        if t.flags().intersects(TypeFlags::OBJECT) {
-            let resolved = self.resolve_structured_type_members(t);
-            let symbol = resolved.layout_members().get(name);
-            if symbol.is_some() && self.symbol_is_value(symbol) {
-                return symbol;
-            }
-        }
-        SymbolId::NIL
-    }
-
     // Go: checker/checker.go:21855 getPropertyOfUnionOrIntersectionType
     // PORT: `name` is a `&str` or a `Name` (`TableKey`).
     pub fn get_property_of_union_or_intersection_type<'a>(
@@ -189,7 +177,7 @@ impl Checker {
     // constituents, in which case the isPartial flag is set when the containing type is union type. We need
     // these partial properties when identifying discriminant properties, but otherwise they are filtered out
     // and do not appear to be present in the union type.
-    // Go: checker/checker.go:21869 getUnionOrIntersectionProperty
+    // Go: checker/checker.go:22147 getUnionOrIntersectionProperty
     // PORT: `name` is a `&str` or a `Name` (`TableKey`).
     pub fn get_union_or_intersection_property<'a>(
         &mut self,
@@ -229,8 +217,7 @@ impl Checker {
                 return prop;
             }
             // Complete non-augmented properties are also valid for augmented
-            // lookup. Share the entry instead of retaining it in both tables
-            // (ts#64789; Go at the pin fills both).
+            // lookup. Share the entry instead of retaining it in both tables.
             let prop = find(not_augmented);
             if prop.is_some() && !prop.check_flags().intersects(CheckFlags::PARTIAL) {
                 return prop;
@@ -255,7 +242,6 @@ impl Checker {
                 return prop;
             }
         }
-        let count = not_augmented.len();
         let frame = if self.has_frames() {
             self.begin_fact(slot(
                 key.unwrap_or_else(|| Name::from(name)),
@@ -274,21 +260,6 @@ impl Checker {
             return prop;
         }
         let name = Name::from(name);
-        if skip_object_function_property_augment
-            && (self.has_frames() || self.property_cache_table(t, true).len() != count)
-        {
-            // Go at the pin keeps the property of a nested lookup of the
-            // same name for augmented lookups, also when `prop` replaces
-            // it here.
-            let nested = self.get(slot(name, true));
-            if nested.is_some()
-                && nested != prop
-                && !nested.check_flags().intersects(CheckFlags::PARTIAL)
-                && self.get(slot(name, false)).is_nil()
-            {
-                let _ = self.set(slot(name, false), nested);
-            }
-        }
         self.finish(
             frame,
             slot(name, skip_object_function_property_augment),
@@ -319,7 +290,7 @@ impl Checker {
         table
     }
 
-    // Go: checker/checker.go:21893 createUnionOrIntersectionProperty
+    // Go: checker/checker.go:22174 createUnionOrIntersectionProperty
     // PORT: `name` is a `TableKey`, so a `Name` key looks up each constituent
     // by id and names the new symbol without an intern.
     pub fn create_union_or_intersection_property(
@@ -352,8 +323,8 @@ impl Checker {
         let mut merged_instantiations = false;
         // PERF: Go `getApplicableIndexInfoForName(t, name)` tests
         // `isLateBoundName(name)` and makes or finds the string literal type
-        // of `name` for each constituent that lacks the property. Here the
-        // first such constituent does it, and later constituents use the type.
+        // of `name` for each constituent that has index infos and lacks the
+        // property. Here the first such constituent does it.
         let mut name_literal_type = TypeId::NIL;
         for current in containing_type.types() {
             let t = self.get_apparent_type(current);
@@ -429,10 +400,14 @@ impl Checker {
                 } else if is_union {
                     let mut index_info = IndexInfoId::NIL;
                     if name_literal_type.is_some() || !is_late_bound_name(name.text()) {
-                        if name_literal_type.is_nil() {
-                            name_literal_type = self.get_string_literal_type(name);
+                        let index_infos = self.get_index_infos_of_type(t);
+                        if !index_infos.is_empty() {
+                            if name_literal_type.is_nil() {
+                                name_literal_type = self.get_string_literal_type(name);
+                            }
+                            index_info =
+                                self.find_applicable_index_info(index_infos, name_literal_type);
                         }
-                        index_info = self.get_applicable_index_info(t, name_literal_type);
                     }
                     if index_info.is_some() {
                         prop_flags =

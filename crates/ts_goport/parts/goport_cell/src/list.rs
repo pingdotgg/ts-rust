@@ -883,15 +883,14 @@ impl<T: Word + Scalar> Slots<T> {
         T::from_bits(raw::load32_acquire(self.0.0, self.offset(i)))
     }
 
-    /// Sets element `i`.
+    /// Sets element `i`, also when it is set.
     ///
     /// # Panics
     ///
-    /// When it is set, or when there is none.
+    /// When there is none.
     #[inline]
     pub fn set(self, i: usize, value: T) {
-        let is_free = i < self.0.len() && self.get(i).to_bits() == heap::NIL;
-        assert!(is_free, "a slot is set twice, or there is none");
+        assert!(i < self.0.len(), "no slot {i} in {}", self.0.len());
         T::store(self.0.0, self.offset(i), value);
     }
 

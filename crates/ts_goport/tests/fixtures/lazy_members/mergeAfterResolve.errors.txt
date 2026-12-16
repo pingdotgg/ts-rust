@@ -1,13 +1,12 @@
+foo.d.ts(1,38): error TS2687: All declarations of 'changed' must have identical modifiers.
 mergeAfterResolve.ts(3,45): error TS2687: All declarations of 'changed' must have identical modifiers.
 mergeAfterResolve.ts(3,45): error TS2717: Subsequent property declarations must have the same type.  Property 'changed' must be of type 'T', but here has type 'T | undefined'.
 mergeAfterResolve.ts(3,58): error TS2386: Overload signatures must all be optional or required.
-mergeAfterResolve.ts(4,7): error TS2739: Type '{ looked: string; }' is missing the following properties from type 'Foo<string>': changed, other
+mergeAfterResolve.ts(6,7): error TS2322: Type 'Foo<string>' is not assignable to type '{ changed: string; }'.
+  Property 'changed' is optional in type 'Foo<string>' but required in type '{ changed: string; }'.
 mergeAfterResolve.ts(7,7): error TS2322: Type 'Foo<string>' is not assignable to type '{ other(): string; }'.
   Types of property 'other' are incompatible.
     Type '{ (): string; (): string; (): string; } | undefined' is not assignable to type '() => string'.
       Type 'undefined' is not assignable to type '() => string'.
-mergeAfterResolve.ts(8,7): error TS2322: Type '{ looked: string; changed: string; other(): string; other(): string; other(): string; }' is not assignable to type 'never'.
-mergeAfterResolve.ts(9,7): error TS2322: Type 'Required<Foo<string>>' is not assignable to type '{ looked: string; changed: string; other(): string; }'.
-  Types of property 'other' are incompatible.
-    Type '{ (): string; (): string; (): string; } | undefined' is not assignable to type '() => string'.
-      Type 'undefined' is not assignable to type '() => string'.
+mergeAfterResolve.ts(8,7): error TS2322: Type '{ looked: string; changed?: string; other?(): string; other?(): string; other?(): string; }' is not assignable to type 'never'.
+second.d.ts(2,16): error TS2671: Cannot augment module './bar' because it resolves to a non-module entity.

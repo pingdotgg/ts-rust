@@ -1046,10 +1046,11 @@ fn write_type_descriptor(
 }
 
 // Go: checker/tracer.go:329 Display
-// Compute display text for types where it's valuable for trace analysis.
-// TypeScript only does this for Anonymous|Literal types, but we extend to
-// unions, intersections, and template literals since they often lack
-// firstDeclaration and the display text helps identify them.
+// Compute display text only for Anonymous|Literal types, matching TypeScript.
+// Printing a type is not free: it resolves parts of the type that checking
+// never needed, which creates new types. For unions, intersections, and
+// template literals built from deferred conditional types, that work is
+// unbounded in practice and has exhausted memory on real code.
 // Incomplete types during tracing can cause panics, which we intentionally
 // suppress (returning ""), matching TypeScript's try/catch around typeToString.
 // PORT: Go `recover()` is `catch_unwind`. An unported path reached here
@@ -1060,14 +1061,7 @@ fn display(
     flags: TypeFlags,
     object_flags: ObjectFlags,
 ) -> String {
-    if object_flags.intersects(ObjectFlags::ANONYMOUS)
-        || flags.intersects(
-            TypeFlags::LITERAL
-                | TypeFlags::TEMPLATE_LITERAL
-                | TypeFlags::UNION
-                | TypeFlags::INTERSECTION,
-        )
-    {
+    if object_flags.intersects(ObjectFlags::ANONYMOUS) || flags.intersects(TypeFlags::LITERAL) {
         let text = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             checker.type_to_string_exported(t)
         }))

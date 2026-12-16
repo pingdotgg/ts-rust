@@ -2241,8 +2241,8 @@ impl Checker {
         target: TypeId,
         is_comparing_jsx_attributes: bool,
     ) -> bool {
-        for name in self.lazy_properties_of_type(source).names() {
-            if self.is_known_property(target, name, is_comparing_jsx_attributes) {
+        for prop in self.get_properties_of_type(source) {
+            if self.is_known_property(target, prop.name(), is_comparing_jsx_attributes) {
                 return true;
             }
         }
@@ -2426,7 +2426,7 @@ impl Checker {
             // An object literal is made after the types of its properties.
             TypeKind::Object if t.has_given_members() => {
                 let given = ResolvedMembers::of(t.bits());
-                for property in given.layout_properties().declared() {
+                for property in given.properties().declared() {
                     give(self.given_type_of_property(property));
                 }
                 for info in given.index_infos() {

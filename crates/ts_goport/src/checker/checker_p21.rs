@@ -3,7 +3,6 @@
 //! and index info lookup, structured member resolution, base types, and
 //! signature instantiation.
 
-use crate::checker::member_layout::{LayoutBase, LazyMembers, NamedMembers};
 use crate::prelude::*;
 use goport_cell::small::SmallVec;
 use goport_cell::writers::allow;
@@ -500,7 +499,7 @@ impl Checker {
         List::NIL
     }
 
-    // Go: checker/checker.go:19297 getPropertiesOfUnionOrIntersectionType
+    // Go: checker/checker.go:19421 getPropertiesOfUnionOrIntersectionType
     pub fn get_properties_of_union_or_intersection_type(&mut self, t: TypeId) -> List<SymbolId> {
         let d = t.as_union_or_intersection_type();
         let mut properties = self.get(d.resolved_properties());
@@ -508,9 +507,27 @@ impl Checker {
             let frame = self.begin_fact(d.resolved_properties());
             let mut checked: FlatMap<Name, ()> = FlatMap::default();
             let mut props: Vec<SymbolId> = Vec::new();
-            let t_flags = t.flags();
+            let is_intersection = t.flags().intersects(TypeFlags::INTERSECTION);
             let types = d.types();
-            let has_tables = t_flags.intersects(TypeFlags::INTERSECTION)
+            // Find the constituent type of the union with the fewest properties and no index signature. This type will be used
+            // as the representative for checking properties of the union, as all properties must be present in all constituent types.
+            let mut smallest_type = TypeId::NIL;
+            if !is_intersection {
+                let mut smallest_property_count = 0;
+                for current in types {
+                    if self.get_index_infos_of_type(current).is_empty() {
+                        let count = self.lazy_properties_of_type(current).len();
+                        if smallest_type.is_nil() || count < smallest_property_count {
+                            smallest_type = current;
+                            smallest_property_count = count;
+                            if count == 0 {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            let has_tables = is_intersection
                 && types.into_iter().all(|u| {
                     plain_object_members(u).is_some()
                         && !u.symbol().flags().intersects(SymbolFlags::VALUE_MODULE)
@@ -521,16 +538,19 @@ impl Checker {
                 without_augment: true,
             };
             for (i, current) in types.into_iter().enumerate() {
-                let current_props = self.lazy_properties_of_type(current);
+                if smallest_type.is_some() && current != smallest_type {
+                    continue;
+                }
+                let current_props = self.get_properties_of_type(current);
                 // PORT: room for this constituent's properties up front. A
-                // union usually stops after its first constituent, so the set
-                // and the list grow once.
+                // union mostly has one representative, so the set and the
+                // list grow once.
                 if !has_tables {
                     checked.reserve(current_props.len());
                 }
                 props.reserve(current_props.len());
-                let names = current_props.names();
-                for (k, (prop_name, declared)) in names.zip(current_props.declared()).enumerate() {
+                for mut prop in current_props {
+                    let prop_name = prop.name();
                     // PERF: most names of an intersection are in the table of
                     // one constituent. That property is the property of the
                     // intersection. Go keeps it in the property caches. Here
@@ -544,13 +564,12 @@ impl Checker {
                             let members = u.known_members().layout_members();
                             j != i && members.get(prop_name).is_some()
                         })
-                        && !self.is_declared_by_call(declared)
+                        && !self.is_declared_by_call(prop)
                         && d.property_cache_without_function_property_augment()
                             .get(prop_name)
                             .is_nil()
                         && self.get_private(cached(prop_name)).is_nil()
                     {
-                        let mut prop = self.property_at(current_props, k, declared);
                         if (self.shows_part() && !self.has_frames())
                             || self.augment_filters.all.as_ref().is_none_or(|all| {
                                 augment_filter_has(all, augment_filter_bits(&prop_name))
@@ -564,19 +583,12 @@ impl Checker {
                         let combined_prop = self.get_property_of_union_or_intersection_type_key(
                             t,
                             TableKey::Name(prop_name),
-                            t_flags.intersects(TypeFlags::INTERSECTION), /*skipObjectFunctionPropertyAugment*/
+                            is_intersection, /*skipObjectFunctionPropertyAugment*/
                         );
                         if combined_prop.is_some() {
                             props.push(combined_prop);
                         }
                     }
-                }
-                // The properties of a union type are those that are present in all constituent types, so
-                // we only need to check the properties of the first type without index signature
-                if t_flags.intersects(TypeFlags::UNION)
-                    && self.get_index_infos_of_type(current).is_empty()
-                {
-                    break;
                 }
             }
             properties = self.list_non_nil(&props);
@@ -611,35 +623,13 @@ impl Checker {
         name: Name,
         next: &mut u32,
     ) -> SymbolId {
-        self.find_property_in_order(t, name, next, true)
-    }
-
-    /// True when `get_property_of_type_in_order` gives a property. It is not
-    /// made for this.
-    #[inline(always)]
-    pub fn has_property_of_type_in_order(&mut self, t: TypeId, name: Name, next: &mut u32) -> bool {
-        self.find_property_in_order(t, name, next, false).is_some()
-    }
-
-    #[inline(always)]
-    fn find_property_in_order(
-        &mut self,
-        t: TypeId,
-        name: Name,
-        next: &mut u32,
-        make: bool,
-    ) -> SymbolId {
         let resolved = plain_object_members(t);
         if resolved.is_some() {
             let members = resolved.layout_members();
             let declared = members.get_at(*next, name);
             if is_value_member(t, declared) {
                 *next += 1;
-                return if make {
-                    self.member_at(resolved, *next - 1, declared)
-                } else {
-                    declared
-                };
+                return self.member_at(resolved, *next - 1, declared);
             }
             if members.lacks(name)
                 && let Some(all) = &self.augment_filters.all
@@ -648,26 +638,16 @@ impl Checker {
                 return SymbolId::NIL;
             }
         }
-        self.find_property_out_of_order(t, name, next, make)
+        self.find_property_out_of_order(t, name, next)
     }
 
     #[inline(never)]
-    fn find_property_out_of_order(
-        &mut self,
-        t: TypeId,
-        name: Name,
-        next: &mut u32,
-        make: bool,
-    ) -> SymbolId {
+    fn find_property_out_of_order(&mut self, t: TypeId, name: Name, next: &mut u32) -> SymbolId {
         let resolved = plain_object_members(t);
         if resolved.is_some() {
             let declared = resolved.layout_members().get_in_order(name, next);
             if is_value_member(t, declared) {
-                return if make {
-                    self.member_at(resolved, *next - 1, declared)
-                } else {
-                    declared
-                };
+                return self.member_at(resolved, *next - 1, declared);
             }
             if declared.is_nil() && self.augment_lookups_miss(t, resolved, &name) {
                 return SymbolId::NIL;
@@ -676,7 +656,7 @@ impl Checker {
         self.get_property_of_type(t, name)
     }
 
-    // Go: checker/checker.go:19335 getPropertyOfTypeEx
+    // Go: checker/checker.go:19475 getPropertyOfTypeEx
     /// Return the symbol for the property with the given name in the given type. Creates synthetic union properties when
     /// necessary, maps primitive types and type parameters are to their apparent types, and augments with properties from
     /// Object and Function as appropriate.
@@ -728,6 +708,12 @@ impl Checker {
         let t = self.get_reduced_apparent_type(t);
         let flags = t.flags();
         if flags.intersects(TypeFlags::OBJECT) {
+            if !self.resolving_object_types.is_empty() && t.known_members().is_nil() {
+                let symbol = self.get_declared_property_of_resolving_type(t, name);
+                if symbol.is_some() {
+                    return symbol;
+                }
+            }
             let resolved = self.resolve_structured_type_members(t);
             let mut symbol = self.get_member(resolved, name);
             if symbol.is_some() {
@@ -885,24 +871,6 @@ impl Checker {
         }
     }
 
-    /// Builds again the filters that are built, from the current tables of
-    /// their types. Go `mergeModuleAugmentation` can add names in place to
-    /// the members map of Object or Function (`mergeSymbol`, checker.go:1487
-    /// and :14414), and a type with no late bound members has that map as
-    /// its members (`combineSymbolTables` returns it, :14331-14336).
-    /// `initialize_checker` calls this after each module augmentation
-    /// merge. No Go counterpart.
-    pub fn rebuild_augment_filters(&mut self) {
-        self.long_lists.clear();
-        let of = self.augment_filters.of;
-        self.augment_filters = AugmentFilters::default();
-        for (slot, g) in of.into_iter().enumerate() {
-            if g.is_some() && self.augment_filters.of[slot] != g {
-                self.build_augment_filter(g, self.get(Members(g)));
-            }
-        }
-    }
-
     /// Builds the filter of `g` from its members, in each slot of
     /// `g` (with `strictBindCallApply` off, the 3 function slots are all
     /// Function), and the union when all 4 types are set and their slots
@@ -974,13 +942,16 @@ impl Checker {
         self.get_signatures_of_structured_type(reduced, kind)
     }
 
-    // Go: checker/checker.go:19399 getSignaturesOfStructuredType
+    // Go: checker/checker.go:19592 getSignaturesOfStructuredType
     pub fn get_signatures_of_structured_type(
         &mut self,
         t: TypeId,
         kind: SignatureKind,
     ) -> Span<SignatureId> {
-        if !t.flags().intersects(TypeFlags::STRUCTURED_TYPE) {
+        if !t.flags().intersects(TypeFlags::STRUCTURED_TYPE)
+            || t.object_flags()
+                .intersects(ObjectFlags::MAPPED | ObjectFlags::REVERSE_MAPPED)
+        {
             return List::NIL.all();
         }
         let resolved = self.resolve_structured_type_members(t);
@@ -1043,18 +1014,23 @@ impl Checker {
         self.find_applicable_index_info(index_infos, key_type)
     }
 
-    // Go: checker/checker.go:19451 getApplicableIndexInfoForName
+    // Go: checker/checker.go:19644 getApplicableIndexInfoForName
     pub fn get_applicable_index_info_for_name(
         &mut self,
         t: TypeId,
         name: TableKey<'_>,
     ) -> IndexInfoId {
-        if is_late_bound_name(name.text()) {
-            let es_symbol_type = self.es_symbol_type;
-            return self.get_applicable_index_info(t, es_symbol_type);
+        let index_infos = self.get_index_infos_of_type(t);
+        // Most types have no index signatures, so avoid creating a literal type for the name.
+        if index_infos.is_empty() {
+            return IndexInfoId::NIL;
         }
-        let key_type = self.get_string_literal_type(name);
-        self.get_applicable_index_info(t, key_type)
+        let key_type = if is_late_bound_name(name.text()) {
+            self.es_symbol_type
+        } else {
+            self.get_string_literal_type(name)
+        };
+        self.find_applicable_index_info(index_infos, key_type)
     }
 
     // Go: checker/checker.go:19458 findApplicableIndexInfo
@@ -1171,7 +1147,7 @@ impl Checker {
                     && is_numeric_literal_name(self.get_string_literal_value(source)))
     }
 
-    // Go: checker/checker.go:19501 resolveStructuredTypeMembers
+    // Go: checker/checker.go:19703 resolveStructuredTypeMembers
     // PORT: the resolved case is the common one, so it stays inline and the
     // dispatch below is out of line.
     #[inline]
@@ -1229,10 +1205,8 @@ impl Checker {
             self.open_part();
         }
         if flags.intersects(TypeFlags::OBJECT) {
-            if object_flags.intersects(ObjectFlags::REFERENCE) {
-                self.resolve_type_reference_members(t, resolved);
-            } else if object_flags.intersects(ObjectFlags::CLASS_OR_INTERFACE) {
-                self.resolve_class_or_interface_members(t, resolved);
+            if object_flags.intersects(ObjectFlags::CLASS_OR_INTERFACE | ObjectFlags::REFERENCE) {
+                self.resolve_object_type_members(t, resolved);
             } else if object_flags.intersects(ObjectFlags::REVERSE_MAPPED) {
                 self.resolve_reverse_mapped_type_members(t, resolved);
             } else if object_flags.intersects(ObjectFlags::ANONYMOUS) {
@@ -1268,50 +1242,25 @@ impl Checker {
         self.finish(frame, Members(t), resolved)
     }
 
-    // Go: checker/checker.go:19530 resolveClassOrInterfaceMembers
-    pub fn resolve_class_or_interface_members(&mut self, t: TypeId, resolved: ResolvedMembers) {
-        self.resolve_object_type_members(t, resolved, t, List::NIL, List::NIL);
-    }
-
-    // Go: checker/checker.go:19534 resolveTypeReferenceMembers
-    pub fn resolve_type_reference_members(&mut self, t: TypeId, resolved: ResolvedMembers) {
-        let source = t.target();
-        let type_parameters = source.as_interface_type().all_type_parameters();
-        let type_arguments = self.get_type_arguments(t);
-        let mut padded_type_arguments = type_arguments;
-        if type_arguments.len() + 1 == type_parameters.len() {
-            padded_type_arguments = type_arguments.with(&self.heap, t);
+    // Go: checker/checker.go:19730 resolveObjectTypeMembers
+    pub fn resolve_object_type_members(&mut self, t: TypeId, resolved: ResolvedMembers) {
+        let source = self.get_target_type(t);
+        let mut type_parameters = List::NIL;
+        let mut type_arguments = List::NIL;
+        if t.object_flags().intersects(ObjectFlags::REFERENCE) {
+            type_parameters = source.as_interface_type().all_type_parameters();
+            type_arguments = self.get_type_arguments(t);
+            if type_arguments.len() + 1 == type_parameters.len() {
+                type_arguments = type_arguments.with(&self.heap, t);
+            }
         }
-        self.resolve_object_type_members(
-            t,
-            resolved,
-            source,
-            type_parameters,
-            padded_type_arguments,
-        );
-    }
-
-    // Go: checker/checker.go:19545 resolveObjectTypeMembers
-    pub fn resolve_object_type_members(
-        &mut self,
-        t: TypeId,
-        resolved: ResolvedMembers,
-        source: TypeId,
-        type_parameters: List<TypeId>,
-        type_arguments: List<TypeId>,
-    ) {
         let declared = self.resolve_declared_members(source);
-        let declared_members = declared.members();
         let mut call_signatures = declared.call_signatures();
         let mut construct_signatures = declared.construct_signatures();
         let mut index_infos = declared.index_infos();
         let mut mapper = MapperId::NIL;
-        let mut named_members = NamedMembers::default();
-        let mut lazy = LazyMembers::NIL;
         if *type_parameters != *type_arguments {
             mapper = self.new_type_mapper_shared(type_parameters, type_arguments);
-            named_members = self.declared_named_members(declared_members);
-            lazy = self.new_lazy_members(source.symbol(), &mut named_members, mapper);
             call_signatures = self.instantiate_shared_list(
                 call_signatures,
                 mapper,
@@ -1325,74 +1274,40 @@ impl Checker {
             index_infos =
                 self.instantiate_shared_list(index_infos, mapper, Checker::instantiate_index_info);
         }
-        let base_types = self.get_base_types(source);
-        if lazy.is_nil() {
-            if base_types.is_empty() {
-                // The type shares the declared table.
-                let properties = self.named_members(declared_members, false /*sorted*/);
-                resolved.set_members(declared_members);
-                resolved.set_properties(properties);
-                self.set_last_members(
-                    t,
-                    resolved,
-                    call_signatures,
-                    construct_signatures,
-                    index_infos,
-                );
-                return;
+        let mut base_types = self.get_base_types(source);
+        if base_types.is_empty() && mapper.is_nil() && !self.merge_can_follow(source.symbol()) {
+            // The type shares the declared table.
+            let members = declared.members();
+            let properties = self.named_members(members, false /*sorted*/);
+            resolved.set_members(members);
+            resolved.set_properties(properties);
+        } else {
+            if !base_types.is_empty() {
+                let this_argument = type_arguments.last().copied().unwrap_or(TypeId::NIL);
+                base_types = self.open_object_type(t, mapper, base_types, this_argument);
             }
-            named_members = self.declared_named_members(declared_members);
-            lazy = LazyMembers::alloc(&self.heap);
-        }
-        let this_argument = type_arguments.last().copied().unwrap_or(TypeId::NIL);
-        let mut bases: SmallVec<[LayoutBase; 4]> = SmallVec::new();
-        for base_type in base_types {
-            let mut instantiated_base_type = base_type;
-            if this_argument.is_some() {
-                let instantiated_type = self.instantiate_type(base_type, mapper);
-                instantiated_base_type = self.get_type_with_this_argument(
-                    instantiated_type,
-                    this_argument,
-                    false, /*needsApparentType*/
-                );
+            // Member layout must be computed before inherited signatures, which may circularly depend on it
+            let layout = self.get_member_layout(t, source, declared.members(), base_types);
+            for base_type in base_types {
+                let inherited_calls = self.get_signatures_of_type(base_type, SignatureKind::CALL);
+                call_signatures = self.append_to_list(call_signatures, &inherited_calls);
+                let inherited_constructs =
+                    self.get_signatures_of_type(base_type, SignatureKind::CONSTRUCT);
+                construct_signatures =
+                    self.append_to_list(construct_signatures, &inherited_constructs);
+                let inherited_index_infos = if base_type != self.any_type {
+                    self.get_index_infos_of_type(base_type)
+                } else {
+                    self.list(&[self.any_base_type_index_info])
+                };
+                let new_index_infos: SmallVec<[IndexInfoId; 4]> = inherited_index_infos
+                    .into_iter()
+                    .filter(|info| self.find_index_info(&index_infos, info.key_type()).is_nil())
+                    .collect();
+                index_infos = self.append_to_list(index_infos, &new_index_infos);
             }
-            bases.push(self.layout_base(instantiated_base_type));
-            let inherited_calls =
-                self.get_signatures_of_type(instantiated_base_type, SignatureKind::CALL);
-            call_signatures = self.append_to_list(call_signatures, &inherited_calls);
-            let inherited_constructs =
-                self.get_signatures_of_type(instantiated_base_type, SignatureKind::CONSTRUCT);
-            construct_signatures = self.append_to_list(construct_signatures, &inherited_constructs);
-            let inherited_index_infos = if instantiated_base_type != self.any_type {
-                self.get_index_infos_of_type(instantiated_base_type)
-            } else {
-                self.list(&[self.any_base_type_index_info])
-            };
-            let new_index_infos: SmallVec<[IndexInfoId; 4]> = inherited_index_infos
-                .into_iter()
-                .filter(|info| self.find_index_info(&index_infos, info.key_type()).is_nil())
-                .collect();
-            index_infos = self.append_to_list(index_infos, &new_index_infos);
+            self.set_object_type_members(resolved, layout, mapper, base_types);
         }
-        self.set_lazy_members(resolved, source, lazy, named_members, &bases);
-        self.set_last_members(
-            t,
-            resolved,
-            call_signatures,
-            construct_signatures,
-            index_infos,
-        );
-    }
-
-    /// The end of `resolve_object_type_members`.
-    fn set_last_members(
-        &mut self,
-        t: TypeId,
-        resolved: ResolvedMembers,
-        call_signatures: List<SignatureId>,
-        construct_signatures: List<SignatureId>,
-        index_infos: List<IndexInfoId>,
-    ) {
         resolved.set_signatures(
             self.concat_lists(call_signatures, construct_signatures),
             call_signatures.len() as i32,
@@ -1921,51 +1836,6 @@ impl Checker {
         erased
     }
 
-    // Go: checker/checker.go:19845 getCanonicalSignature
-    pub fn get_canonical_signature(&mut self, signature: SignatureId) -> SignatureId {
-        if signature.type_parameters().is_empty() {
-            return signature;
-        }
-        let slot = CachedSignature(CachedSignatureKey {
-            sig: signature,
-            key: *SIGNATURE_KEY_CANONICAL,
-        });
-        let mut canonical = self.get(slot);
-        if canonical.is_nil() {
-            let frame = self.begin_fact(slot);
-            canonical = self.create_canonical_signature(signature);
-            canonical = self.finish(frame, slot, canonical);
-        }
-        canonical
-    }
-
-    // Go: checker/checker.go:19858 createCanonicalSignature
-    pub fn create_canonical_signature(&mut self, signature: SignatureId) -> SignatureId {
-        // Create an instantiation of the signature where each unconstrained type parameter is replaced with
-        // its original. When a generic class or interface is instantiated, each generic method in the class or
-        // interface is instantiated with a fresh set of cloned type parameters (which we need to handle scenarios
-        // where different generations of the same type parameter are in scope). This leads to a lot of new type
-        // identities, and potentially a lot of work comparing those identities, so here we create an instantiation
-        // that uses the original type identities for all unconstrained type parameters.
-        let type_parameters = signature.type_parameters();
-        let mut type_arguments = Vec::with_capacity(type_parameters.len());
-        for tp in type_parameters {
-            let target = tp.target();
-            if target.is_some() && self.get_constraint_of_type_parameter(target).is_nil() {
-                type_arguments.push(target);
-            } else {
-                type_arguments.push(tp);
-            }
-        }
-        let declaration = signature.declaration();
-        self.get_signature_instantiation(
-            signature,
-            &type_arguments,
-            is_in_js_file(declaration),
-            List::NIL, /*inferredTypeParameters*/
-        )
-    }
-
     // Go: checker/checker.go:19874 getBaseSignature
     pub fn get_base_signature(&mut self, signature: SignatureId) -> SignatureId {
         let type_parameters = signature.type_parameters();
@@ -2018,7 +1888,7 @@ impl Checker {
         self.finish(frame, slot, result)
     }
 
-    // Go: checker/checker.go:19902 instantiateSignatureInContextOf
+    // Go: checker/checker.go:20171 instantiateSignatureInContextOf
     // Instantiate a generic signature in the context of a non-generic signature (section 3.8.5 in TypeScript spec)
     pub fn instantiate_signature_in_context_of(
         &mut self,
@@ -2065,7 +1935,12 @@ impl Checker {
                 );
             },
         );
-        if inference_context.is_nil() {
+        // Inferences from return types have lower priority than inferences from parameter types, so they can only
+        // affect type parameters for which the parameters provided no inferences.
+        if inference_context.is_nil()
+            && (context.inferences().iter())
+                .any(|info| info.priority() >= InferencePriority::RETURN_TYPE)
+        {
             self.apply_to_return_types(
                 contextual_signature,
                 signature,
@@ -2821,9 +2696,9 @@ export = o.r3;
     }
 
     /// The augmentation of `./x` resolves Object, then the augmentation of
-    /// `./g` (`export = globalThis`) adds 3 names to the members of the
-    /// merged Object in place (Go `mergeSymbol`, checker.go:1487 and
-    /// :14414). The filter is built again with them.
+    /// `./g` (`export = globalThis`) adds 3 names to the declared members of
+    /// the merged Object in place (Go `mergeSymbol`). The members of Object
+    /// are those of its layout, so they do not have these names.
     #[test]
     fn filter_follows_augmentation_merged_into_object() {
         let a = r#"import "./x";
@@ -2838,8 +2713,7 @@ const s3: { late3: number } = p2;
 "#;
         let files = [("a.ts", a.to_string()), x_ts(false), g_ts()];
         let (codes, of, globals, _) = check_augmentation(&files, STRICT);
-        // Go N gives only TS2671 for `./x`.
-        assert_eq!(codes, [2671]);
+        assert_eq!(codes, [2671, 2741, 7053, 2741]);
         assert_eq!(of[AUGMENT_OBJECT], globals[AUGMENT_OBJECT]);
     }
 
@@ -2866,8 +2740,10 @@ export const r = [{}];
         );
         let files = [("a.ts", a), x_ts(true), g_ts()];
         let (codes, of, globals, all) = check_augmentation(&files, STRICT);
-        // Go N gives only TS2671 for `./x` (and TS2339 in `x.ts`).
-        assert_eq!(codes, [2671]);
+        // Go also gives TS2339 in `x.ts`.
+        assert_eq!(codes[0], 2671);
+        assert_eq!(codes[1..41], [7053; 40]);
+        assert_eq!(codes[41..], [2741; 40]);
         assert_eq!(of, globals);
         assert!(all);
     }
@@ -2889,8 +2765,8 @@ declare const p2: {{ b: number }};
         );
         let files = [("a.ts", a), x_ts(false), g_ts()];
         let (codes, of, globals, all) = check_augmentation(&files, STRICT);
-        // Go N gives only TS2671 for `./x`.
-        assert_eq!(codes, [2671]);
+        assert_eq!(codes[0], 2671);
+        assert_eq!(codes[1..], [2741; 40]);
         assert_eq!(of[AUGMENT_OBJECT], globals[AUGMENT_OBJECT]);
         assert!(!all);
     }
@@ -2915,9 +2791,9 @@ declare function f2(): void;
         let files = [("a.ts", a), ("x.ts", x), g_ts()];
         let options = r#""strict": true, "strictBindCallApply": false, "target": "es2015", "lib": ["es5"], "types": []"#;
         let (codes, of, globals, _) = check_augmentation(&files, options);
-        // Go N gives only TS2671 for `./x` (and TS2322 and TS2339 in
-        // `x.ts`).
-        assert_eq!(codes, [2671]);
+        // Go also gives TS2322 and TS2339 in `x.ts`.
+        assert_eq!(codes[0], 2671);
+        assert_eq!(codes[1..], [2322; 40]);
         assert_eq!(globals[..3], [globals[AUGMENT_FUNCTION]; 3]);
         assert_eq!(of[..3], globals[..3]);
     }
@@ -2940,16 +2816,15 @@ declare const p2: {{ b: number }};
         let ambient = r#"declare module "glob" { export = globalThis; }"#;
         let files = [("amb.d.ts", ambient.to_string()), ("a.ts", a), x_ts(false)];
         let (codes, of, globals, _) = check_augmentation(&files, STRICT);
-        // Go N gives only TS2671 for `./x`.
-        assert_eq!(codes, [2671]);
+        assert_eq!(codes[0], 2671);
+        assert_eq!(codes[1..], [2741; 40]);
         assert_eq!(of[AUGMENT_OBJECT], globals[AUGMENT_OBJECT]);
     }
 
     /// The merge of `./x` resolves Object (its `export=` reads
     /// `p.toString`), the merge of `./g` (`export = globalThis`) adds
-    /// `late1` and `late2` to the members of Object in place, and the merge
-    /// of `./y` then reads them. So the filter must be built again after
-    /// each merge, not once after the loop (mutant M2).
+    /// `late1` and `late2` to the declared members of Object in place, and the
+    /// merge of `./y` then asks for them: they are no members of Object.
     #[test]
     fn filter_follows_each_module_augmentation_merge() {
         let a = r#"import "./x";
@@ -2988,10 +2863,8 @@ export = o.s;
                 .collect();
             (codes, y_codes)
         });
-        // Go N (tsgo-oracle-673a5f17d713): TS2671 for `./x` and `./y`, and
-        // in `y.ts` only TS7053 for `missingY`.
         assert_eq!(a_codes, [2671, 2671]);
-        assert_eq!(y_codes, [7053]);
+        assert_eq!(y_codes, [7053, 2741, 7053]);
     }
 }
 

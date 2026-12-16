@@ -907,7 +907,7 @@ impl Checker {
         strings_only: bool,
         cb: &mut dyn FnMut(&mut Checker, TypeId),
     ) {
-        for prop in self.lazy_properties_of_type(t).declared() {
+        for prop in self.get_properties_of_type(t) {
             let key_type = self.get_literal_type_from_property(prop, include, false);
             cb(self, key_type);
         }
