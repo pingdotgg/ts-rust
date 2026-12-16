@@ -234,6 +234,9 @@ impl Checker {
         self.aliases_in_exports.clear();
         self.applicable_index_infos.clear();
         self.popped_contextual_info = Default::default();
+        // It keeps the texts of types. Who prints a type asks for the types of
+        // its parts, and what comes after that can depend on it.
+        self.type_to_string_nodebuilder = None;
     }
 
     /// The running computation needs something that each job must find itself:
