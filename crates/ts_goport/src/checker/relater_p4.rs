@@ -679,6 +679,8 @@ impl Checker {
                     if entry.intersects(RelationComparisonResult::FAILED) {
                         self.failed_at(&mut rb, entry.failure_depth());
                     }
+                    drop(rb);
+                    self.note_ask_of_known(source, target);
                 }
                 self.reliability_flags |= entry
                     & (RelationComparisonResult::REPORTS_UNMEASURABLE

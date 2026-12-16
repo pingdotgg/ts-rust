@@ -124,9 +124,9 @@ impl CircleTests {
     }
 }
 
-/// The work of this thread has ended with a panic. `IN_WORK` is for all stores of
-/// the process, and `tsc -b` has more than one: the next one must not wait for
-/// this thread, and not test types that are gone.
+/// The work of this thread has ended in the middle: a panic, or a job that leaves.
+/// `IN_WORK` is for all stores of the process, and `tsc -b` has more than one: the
+/// next one must not wait for this thread, and not test types that are gone.
 #[cold]
 pub(crate) fn forget_work() {
     let me = thread::current().id();

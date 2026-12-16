@@ -63,6 +63,7 @@ use super::file_jobs::FileJobs;
 use super::file_queue::FileQueue;
 use super::*;
 use crate::checker::file_job::{CYCLE_CODES, ForeignNodes, Others};
+use crate::checker::frames::JobEnds;
 use crate::checker::store_stats::Stats;
 use crate::emitter::program_emit::PrintedFile;
 use crate::frontend::compiler::ImportGraph;
@@ -420,31 +421,34 @@ impl Pass {
 
     /// The work of checker `me`, on its thread: checks files while there are any.
     pub(super) fn run(&self, me: usize, check: Check) {
-        if cfg!(debug_assertions) {
-            let run = std::panic::AssertUnwindSafe(|| self.run_jobs(me, check));
-            if let Err(panic) = std::panic::catch_unwind(run) {
-                let mut state = self.lock();
-                // The first one is the reason. The others have waited for it.
-                state.panic.get_or_insert(panic);
-                self.stop(&mut state);
-                goport_cell::shared::give_up();
-                crate::checker::variances_in_work::forget_work();
-            }
-            return;
-        }
         // The second check of the program prints the panic when it has it too.
         // For who looks for faults: a debug build, `GOPORT_STORE_STATS=1`, or
         // `GOPORT_TRACE=1`.
-        if let Err(panic) = crate::core::go_recover(|| self.run_jobs(me, check)) {
-            drop(panic);
+        let jobs = || self.run_jobs(me, check);
+        let ended = if cfg!(debug_assertions) {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(jobs))
+        } else {
+            crate::core::go_recover(jobs)
+        };
+        let Err(panic) = ended else {
+            return;
+        };
+        crate::checker::variances_in_work::forget_work();
+        let mut state = self.lock();
+        // A job that leaves is not in the middle of a step.
+        if !panic.is::<JobEnds>() {
+            if cfg!(debug_assertions) {
+                // The first one is the reason. The others have waited for it.
+                state.panic.get_or_insert(panic);
+            }
             goport_cell::shared::give_up();
-            crate::checker::variances_in_work::forget_work();
             Stats::add_redo(|| format!("checker {me} has a panic"));
-            self.stop(&mut self.lock());
         }
+        self.stop(&mut state);
     }
 
     fn run_jobs(&self, me: usize, check: Check) {
+        crate::gostd::stack::begin_depth();
         let more = 1..crate::fast_mode::store_workers();
         let mut more = with_checker_at(me, |checker| {
             checker.is_stopped = Some(OfThreads::clone(&self.stopped));
@@ -733,15 +737,22 @@ impl Pass {
             alone.job_order.most_types = most_types;
             // The check can end early. A checker that has ended checks nothing.
             let has_ended = || self.is_stopped() || is_stopped.load(Ordering::Relaxed);
-            let (found, _) = with_lookups(|| {
-                for &import in &imports {
-                    check(&mut alone, self.files[import]);
-                    if has_ended() {
-                        return None;
+            let run = std::panic::AssertUnwindSafe(|| {
+                with_lookups(|| {
+                    for &import in &imports {
+                        check(&mut alone, self.files[import]);
+                        if has_ended() {
+                            return None;
+                        }
                     }
-                }
-                Some(AsGo::new(&mut alone, file, check))
+                    Some(AsGo::new(&mut alone, file, check))
+                })
             });
+            let found = match std::panic::catch_unwind(run) {
+                Ok((found, _)) => found,
+                Err(panic) if panic.is::<JobEnds>() => None,
+                Err(panic) => std::panic::resume_unwind(panic),
+            };
             // The start of `alone`, which shares nothing, has ended this for the
             // thread.
             goport_cell::writers::begin();
