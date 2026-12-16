@@ -283,9 +283,8 @@ impl Checker {
         resolved = self.get(table);
         if resolved.is_some() && self.is_unfinished(table) {
             // The type of a late name asks for the table that shall have it.
-            // Who starts with the type gets another answer. The file alone
-            // does not tell where Go starts: it checks a small file beside the
-            // file that it imports.
+            // Who starts with the type gets another answer. No silent sign, as
+            // in `get_enum_member_value`.
             self.reach_limit();
         }
         if resolved.is_nil() {

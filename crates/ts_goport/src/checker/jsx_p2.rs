@@ -2,7 +2,6 @@
 
 use crate::prelude::*;
 use goport_cell::atom::Known;
-use goport_cell::writers::allow;
 
 impl Checker {
     // Go: checker/jsx.go:925 getEffectiveFirstArgumentForJsxSignature
@@ -818,7 +817,7 @@ impl Checker {
             }
             let mut first_jsx_tag_in_file = Node::NIL;
             file.for_each_child(|child| visit(child, &mut first_jsx_tag_in_file));
-            allow(|| links.set_first_jsx_tag_in_file(first_jsx_tag_in_file));
+            links.set_first_jsx_tag_in_file(first_jsx_tag_in_file);
             canonical_error_tag = first_jsx_tag_in_file;
         }
         let (module_reference, specifier) = self.get_jsx_runtime_import_specifier(file);

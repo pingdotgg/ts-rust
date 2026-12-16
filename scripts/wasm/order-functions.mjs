@@ -1,14 +1,14 @@
 #!/usr/bin/env node
-// Orders the functions of the wasm module so that gzip and brotli compress
-// it better. scripts/wasm/build.sh runs it around wasm-opt:
-//   strip, wasm-opt, order, wasm-opt --reorder-functions-by-name --strip-debug
+// Makes gzip and brotli compress the wasm module better. It changes the order
+// of the functions and the numbers of their locals, not what they do.
+// scripts/wasm/build.sh runs it around wasm-opt: strip, wasm-opt, order.
 //
 // usage: node scripts/wasm/order-functions.mjs strip <linked.wasm> <out.wasm>
 //        node scripts/wasm/order-functions.mjs order <opt.wasm> <out.wasm>
 //
 // strip  Drops the custom sections. wasm-opt's choices depend on the names of
 //        the functions, so it must not see them.
-// order  Names each function with its position in the new order.
+// order  Numbers the locals (`numberLocals`), then orders the functions.
 //
 // Why the order matters: gzip only sees 32 KB back, and brotli pays more bits
 // for a far match. lld spreads similar functions (the copies of a generic
@@ -19,20 +19,77 @@
 // 2. Then always the function that gains most from the 32 KB before it.
 // At 938f21432 this saves 67 KB gzip and 21 KB brotli against lld's order, and
 // 29 KB gzip and 5 KB brotli against an order by the path in the name.
+//
+// The script writes the module itself. After another read and write by
+// wasm-opt (--reorder-functions-by-name) it is 18 KB larger.
 import fs from 'node:fs';
 
-// The position of each function in the new order, as a name. Zero-padded
-// positions sort as strings in the same order. Imports keep theirs: wasm-opt
-// writes them first anyway.
-function positions(m) {
-  const uses = countUses(m).slice(m.imports);
-  const byUse = uses.map((_, f) => f).sort((a, b) => uses[b] - uses[a] || a - b);
-  const names = Array.from({ length: m.imports }, (_, i) => i);
-  similarOrder(m.bodies, byUse.slice(0, Math.max(0, 128 - m.imports))).forEach((f, position) => {
-    names[m.imports + f] = m.imports + position;
+// Gives the module other numbers for its locals and a new order.
+function order(m) {
+  m.functions.forEach(numberLocals);
+  const uses = new Array(m.imports + m.functions.length).fill(0);
+  visitFunctionUses(m, (_, index) => uses[index]++);
+  const byUse = m.functions.map((_, f) => f).sort((a, b) => uses[m.imports + b] - uses[m.imports + a] || a - b);
+  const first = byUse.slice(0, Math.max(0, 128 - m.imports));
+  const newOrder = similarOrder(m.functions.map((f) => f.bytes), first);
+
+  const index = uses.map((_, i) => i);
+  newOrder.forEach((f, position) => (index[m.imports + f] = m.imports + position));
+  const edits = new Map(m.sections.concat(m.functions).map((part) => [part, []]));
+  visitFunctionUses(m, (part, i, at, end) => edits.get(part).push([at, end, index[i]]));
+  for (const [part, list] of edits) part.bytes = edited(part.bytes, list);
+  m.functions = newOrder.map((f) => m.functions[f]);
+}
+
+// --- the numbers of the locals ---
+
+// The first number after the parameters.
+const FIRST_LOCAL = 8;
+
+// Gives the locals that do the same work in many functions the same number, so
+// that the same code has the same bytes. wasm-opt starts after the parameters
+// of a function, so its numbers move with the count of the parameters. Here:
+//   8    the copy of the stack pointer. No other local gets this number.
+//   9..  the other locals, the most used first: i32, then i64, f32 and f64.
+// The numbers from the parameters to 8 are locals that nothing uses. They need
+// no bytes: a function has the count of its locals, not a list. This saves
+// 13 KB gzip and 14 KB brotli. A run in Node takes 1% more instructions,
+// because its compilers see more locals.
+// Two other ways were not better: numbers that fit the code around each use,
+// and a search for the longest matches in the 32 KB before the function (less
+// gzip bytes, but more brotli bytes).
+function numberLocals(f) {
+  const own = f.locals.map((type) => ({ type, uses: 0, first: 0, number: 0 }));
+  const places = [];
+  let stackPointer;
+  scanCode(reader(f.bytes, f.code), {
+    local(op, index, at, end) {
+      const local = own[index - f.params];
+      if (!local) return;
+      if (local.uses++ === 0) local.first = at;
+      // local.tee <local>, global.set 0
+      if (op === 0x22 && f.bytes[end] === 0x24 && f.bytes[end + 1] === 0) stackPointer ??= local;
+      places.push([at, end, local]);
+    },
   });
-  const width = String(names.length).length;
-  return names.map((position) => String(position).padStart(width, '0'));
+  const used = own.filter((local) => local.uses > 0);
+  used.sort(
+    (a, b) => (b === stackPointer) - (a === stackPointer) || b.type - a.type || b.uses - a.uses || a.first - b.first,
+  );
+  // The declaration: runs of locals of one type. A number that is left out
+  // counts as a local of the type of the next one.
+  const runs = [];
+  let end = f.params;
+  for (const local of used) {
+    local.number = Math.max(end, local === stackPointer ? FIRST_LOCAL : FIRST_LOCAL + 1);
+    if (runs.at(-1)?.type !== local.type) runs.push({ type: local.type, count: 0 });
+    runs.at(-1).count += local.number + 1 - end;
+    end = local.number + 1;
+  }
+  const declaration = Buffer.concat([leb(runs.length), ...runs.flatMap((run) => [leb(run.count), leb(run.type)])]);
+  const edits = places.map(([at, end, local]) => [at - f.code, end - f.code, local.number]);
+  f.bytes = Buffer.concat([declaration, edited(f.bytes.subarray(f.code), edits)]);
+  f.code = declaration.length;
 }
 
 // --- the order ---
@@ -235,128 +292,161 @@ function log2(x) {
 
 // --- wasm reading and writing ---
 
-// The sections, the function import count and the code bodies of a module.
+// The parts of a module: its sections without the custom ones (the code
+// section has no bytes here), its functions and the count of its function
+// imports. A function has its bytes, the place in them where its locals end
+// and its code begins, the number of its type, the count of its parameters and
+// the types of its other locals.
 function parseModule(b) {
   if (b.readUInt32LE(0) !== 0x6d736100) throw new Error('not a wasm module');
-  const r = reader(b, 8);
   const sections = [];
-  let imports = 0;
-  let bodies = [];
-  while (r.p < b.length) {
-    const start = r.p;
+  for (const r = reader(b, 8); r.p < b.length; ) {
     const id = b[r.p++];
-    const end = r.u() + r.p;
-    const s = { id, start, body: r.p, end, name: id === 0 ? r.name() : '' };
-    if (id === 2) {
-      for (let n = r.u(); n > 0; n--) {
-        r.name();
-        r.name();
-        const kind = b[r.p++];
-        if (kind === 0) {
-          r.u();
-          imports++;
-        } else if (kind === 1) {
-          r.p++; // reftype
-          if (r.u() & 1) r.u();
-          r.u();
-        } else if (kind === 2) {
-          if (r.u() & 1) r.u();
-          r.u();
-        } else if (kind === 3) {
-          r.p += 2;
-        } else {
-          throw new Error(`unknown import kind ${kind}`);
-        }
-      }
-    } else if (id === 10) {
-      bodies = [];
-      for (let n = r.u(); n > 0; n--) {
-        const len = r.u();
-        bodies.push(b.subarray(r.p, r.p + len));
-        r.p += len;
-      }
-    }
-    sections.push(s);
-    r.p = end;
+    const length = r.u();
+    if (id !== 0) sections.push({ id, bytes: b.subarray(r.p, r.p + length) });
+    r.p += length;
   }
-  return { b, sections, imports, bodies };
+  const open = (id) => reader(sections.find((s) => s.id === id)?.bytes ?? Buffer.from([0]), 0);
+
+  let imports = 0;
+  const r = open(2);
+  for (let n = r.u(); n > 0; n--) {
+    r.name();
+    r.name();
+    const kind = r.b[r.p++];
+    if (kind === 0) {
+      r.u();
+      imports++;
+    } else if (kind === 1) {
+      r.p++; // reftype
+      if (r.u() & 1) r.u();
+      r.u();
+    } else if (kind === 2) {
+      if (r.u() & 1) r.u();
+      r.u();
+    } else if (kind === 3) {
+      r.p += 2;
+    } else {
+      throw new Error(`unknown import kind ${kind}`);
+    }
+  }
+
+  const types = open(1);
+  const params = list(types, () => {
+    if (types.b[types.p++] !== 0x60) throw new Error('a type is not a function type');
+    const count = types.u();
+    types.p += count;
+    const results = types.u();
+    types.p += results;
+    return count;
+  });
+  const typeOf = open(3);
+  const functionTypes = list(typeOf, () => typeOf.u());
+  const code = open(10);
+  const functions = list(code, (i) => {
+    const length = code.u();
+    const bytes = code.b.subarray(code.p, code.p + length);
+    code.p += length;
+    const r = reader(bytes, 0);
+    const locals = list(r, () => new Array(r.u()).fill(bytes[r.p++])).flat();
+    return { bytes, code: r.p, type: functionTypes[i], params: params[functionTypes[i]], locals };
+  });
+  return { sections, imports, functions };
 }
 
-// The module without its custom sections. With `names` (one for each function,
-// by index) it gets a name section.
-function writeModule(m, names) {
-  const parts = [m.b.subarray(0, 8)];
-  for (const s of m.sections) if (s.id !== 0) parts.push(m.b.subarray(s.start, s.end));
-  if (!names) return Buffer.concat(parts);
-  const sub = Buffer.concat([leb(names.length), ...names.flatMap((name, i) => [leb(i), str(name)])]);
-  const body = Buffer.concat([str('name'), Buffer.from([1]), leb(sub.length), sub]);
-  parts.push(Buffer.from([0]), leb(body.length), body);
+// The module as a file, without custom sections.
+function moduleBytes(m) {
+  const functions = (item) => Buffer.concat([leb(m.functions.length), ...m.functions.flatMap(item)]);
+  const parts = [Buffer.from([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0])];
+  for (const { id, bytes } of m.sections) {
+    const content =
+      id === 3 ? functions((f) => [leb(f.type)]) : id === 10 ? functions((f) => [leb(f.bytes.length), f.bytes]) : bytes;
+    parts.push(Buffer.from([id]), leb(content.length), content);
+  }
   return Buffer.concat(parts);
 }
 
-// The uses of each function index: calls, ref.func, table entries, exports
-// and the start function. Each use is a LEB128 of the index.
-function countUses(m) {
-  const uses = new Array(m.imports + m.bodies.length).fill(0);
-  const use = (i) => uses[i]++;
-  const b = m.b;
+// `bytes` with other LEB128 numbers at the places of `edits`: [start, end,
+// number], in order.
+function edited(bytes, edits) {
+  const parts = [];
+  let done = 0;
+  for (const [start, end, number] of edits) {
+    parts.push(bytes.subarray(done, start), leb(number));
+    done = end;
+  }
+  parts.push(bytes.subarray(done));
+  return Buffer.concat(parts);
+}
+
+// Calls visit(part, index, start, end) for each use of a function: calls,
+// ref.func, table entries, exports and the start function. `part` is the
+// section or the function with the use, and the index is at start..end in its
+// bytes.
+function visitFunctionUses(m, visit) {
   for (const s of m.sections) {
-    const r = reader(b, s.body);
+    const b = s.bytes;
+    const r = reader(b, 0);
+    const use = (index, start, end) => visit(s, index, start, end);
+    const index = () => {
+      const start = r.p;
+      use(r.u(), start, r.p);
+    };
     if (s.id === 6) {
       for (let n = r.u(); n > 0; n--) {
         r.p += 2; // valtype, mutability
-        scanCode(r, use);
+        scanCode(r, { use });
       }
     } else if (s.id === 7) {
       for (let n = r.u(); n > 0; n--) {
         r.name();
-        const kind = b[r.p++];
-        const index = r.u();
-        if (kind === 0) use(index);
+        if (b[r.p++] === 0) index();
+        else r.u();
       }
     } else if (s.id === 8) {
-      use(r.u());
+      index();
     } else if (s.id === 9) {
       for (let n = r.u(); n > 0; n--) {
         const flags = r.u();
         if ((flags & 3) === 2) r.u(); // table index
-        if (!(flags & 1)) scanCode(r, use); // offset
+        if (!(flags & 1)) scanCode(r, { use }); // offset
         if (flags & 3) r.p++; // elemkind or reftype
         for (let k = r.u(); k > 0; k--) {
-          if (flags & 4) scanCode(r, use);
-          else use(r.u());
+          if (flags & 4) scanCode(r, { use });
+          else index();
         }
       }
     }
   }
-  for (const body of m.bodies) {
-    const r = reader(body, 0);
-    for (let n = r.u(); n > 0; n--) {
-      r.u();
-      r.p++; // valtype
-    }
-    scanCode(r, use);
-    if (r.p !== body.length) throw new Error('a function body does not end at its last end');
+  for (const f of m.functions) {
+    const r = reader(f.bytes, f.code);
+    scanCode(r, { use: (index, start, end) => visit(f, index, start, end) });
+    if (r.p !== f.bytes.length) throw new Error('a function body does not end at its last end');
   }
-  return uses;
 }
 
-// Reads instructions up to the `end` of the current block and calls
-// use(index) for each function index (call, ref.func). Knows the opcodes of
-// the features that build.sh enables, and fails on any other opcode.
-function scanCode(r, use) {
+// Reads instructions up to the `end` of the current block. Calls use(index,
+// start, end) for each function index (call, ref.func) and local(opcode,
+// index, start, end) for each local; the index is at start..end. Knows the
+// opcodes of the features that build.sh enables, and fails on any other.
+function scanCode(r, { use, local }) {
   const b = r.b;
   let depth = 0;
   for (;;) {
     const op = b[r.p++];
+    const start = r.p;
     if (op === 0x0b) {
       if (depth-- === 0) return;
     } else if (op >= 0x02 && op <= 0x04) {
       r.u(); // block type
       depth++;
     } else if (op === 0x10 || op === 0xd2) {
-      use(r.u());
-    } else if (op === 0x0c || op === 0x0d || (op >= 0x20 && op <= 0x26) || (op >= 0x3f && op <= 0x42) || op === 0xd0) {
+      const index = r.u();
+      use?.(index, start, r.p);
+    } else if (op >= 0x20 && op <= 0x22) {
+      const index = r.u();
+      local?.(op, index, start, r.p);
+    } else if (op === 0x0c || op === 0x0d || (op >= 0x23 && op <= 0x26) || (op >= 0x3f && op <= 0x42) || op === 0xd0) {
       r.u();
     } else if (op === 0x11) {
       r.u();
@@ -364,7 +454,8 @@ function scanCode(r, use) {
     } else if (op === 0x0e) {
       for (let n = r.u() + 1; n > 0; n--) r.u();
     } else if (op === 0x1c) {
-      r.p += r.u();
+      const types = r.u();
+      r.p += types;
     } else if (op >= 0x28 && op <= 0x3e) {
       if (r.u() & 0x40) r.u(); // align, then a memory index
       r.u(); // offset
@@ -406,6 +497,11 @@ function reader(b, p) {
   };
 }
 
+// The items of a list: its length, and then `item(i)` reads each one.
+function list(r, item) {
+  return Array.from({ length: r.u() }, (_, i) => item(i));
+}
+
 function leb(x) {
   const out = [];
   do {
@@ -416,10 +512,6 @@ function leb(x) {
   return Buffer.from(out);
 }
 
-function str(s) {
-  return Buffer.concat([leb(Buffer.byteLength(s)), Buffer.from(s)]);
-}
-
 // --- the command ---
 
 const [mode, input, output] = process.argv.slice(2);
@@ -428,4 +520,5 @@ if (!output || (mode !== 'strip' && mode !== 'order')) {
   process.exit(2);
 }
 const wasm = parseModule(fs.readFileSync(input));
-fs.writeFileSync(output, writeModule(wasm, mode === 'order' ? positions(wasm) : undefined));
+if (mode === 'order') order(wasm);
+fs.writeFileSync(output, moduleBytes(wasm));

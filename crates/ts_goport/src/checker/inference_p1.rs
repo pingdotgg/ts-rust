@@ -1,7 +1,7 @@
 use crate::checker::infer_memo::{InferenceAction, InferenceCall};
 use crate::checker::inference_p2::NormalizedSlot;
 use crate::prelude::*;
-use smallvec::SmallVec;
+use goport_cell::small::{SmallVec, smallvec};
 
 // PORT: Go `*InferenceState` is pooled on the checker
 // (`Checker::freeinference_state: Option<Rc<RefCell<InferenceState>>>`).
@@ -1391,7 +1391,7 @@ impl Checker {
             };
             // PERF: the flags and the unmatched list below are temporaries,
             // so they live on the stack up to 16 and 8 entries.
-            let mut matched: SmallVec<[bool; 16]> = smallvec::smallvec![false; sources.len()];
+            let mut matched: SmallVec<[bool; 16]> = smallvec![false; sources.len()];
             let mut inference_circularity = false;
             let mut unsure = false;
             // First infer to types that are not naked type variables. For each source type we

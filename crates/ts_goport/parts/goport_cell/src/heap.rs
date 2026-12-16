@@ -27,11 +27,25 @@
 //!   debug build fills freed memory with `FREED`, and `Node::kind` stops there;
 //! - `Slots::set` and `List::push` check the place that they write. Only
 //!   debug builds check a place that is read;
-//! - each field access is one atomic operation of the field's size, so two
-//!   threads never race. `Relaxed` is a plain `mov` or `ldr`. Only a field
-//!   that never changes after its handle is known is read plain
-//!   (`raw::constant8`, `raw::elements`). wasm has one thread: there each
-//!   access is plain.
+//! - no thread writes a field while another one reads or writes it, but for
+//!   the fields that say so. That is the next rule.
+//!
+//! Who can write a field, and when: an object is complete before another
+//! thread can find it (a slot, a table or the end of a parse or a bind makes it
+//! public). After that only these change, with atomic operations:
+//! - a slot (a field in brackets in `heap_struct!`, `fact.rs`);
+//! - a word of bits (`bits`, `heap_bits!`, `raw::or32`);
+//! - a field with the word `shared`.
+//!
+//! Every other field is a plain number, so LLVM can keep it in a register,
+//! read it once for two uses and move the read out of a loop. A write that
+//! breaks the rule is a data race: undefined behavior, and the compiler does
+//! not find it. These do:
+//! - a debug build of a store stops at a plain write to a public object, also
+//!   with one thread (`writers.rs`);
+//! - the thread sanitizer (`-Zsanitizer=thread -Zbuild-std`) reports each two
+//!   accesses that have no order. It counts a compare-and-swap that fails as a
+//!   write, which it is not.
 //!
 //! Handle 0 is Go `nil`. It reads as zeros: all flags 0, all handles nil.
 //! `EMPTY` is the empty list and the empty string that is not nil.
@@ -739,60 +753,126 @@ pub(crate) fn discard(h: u32, bytes: usize) {
 #[doc(hidden)]
 pub mod raw {
     use super::{AtomicU8, AtomicU16, AtomicU32, AtomicU64, EMPTY, Ordering, address};
+    use crate::writers;
+
+    /// The number in a field. Any bytes are a value of it, and the atomic form
+    /// has the same bytes.
+    pub trait Int: Copy + 'static {
+        #[must_use]
+        fn load(h: u32, offset: usize) -> Self;
+        #[cfg_attr(debug_assertions, track_caller)]
+        fn store(h: u32, offset: usize, value: Self);
+        #[must_use]
+        fn load_shared(h: u32, offset: usize) -> Self;
+        fn store_shared(h: u32, offset: usize, value: Self);
+    }
+
+    /// The place of a field.
+    #[inline(always)]
+    fn field<T>(h: u32, offset: usize) -> *mut T {
+        debug_assert!(
+            offset.is_multiple_of(size_of::<T>()) && u32::try_from(offset).is_ok(),
+            "no field has the offset {offset}"
+        );
+        std::ptr::with_exposed_provenance_mut(address(h) + offset)
+    }
+
+    /// The read of all fields that are not shared.
+    #[inline(always)]
+    fn read<T: Int>(h: u32, offset: usize) -> T {
+        // SAFETY: the address is mapped (the module doc), and aligned: an
+        // object starts at a multiple of 8 bytes, and each caller passes a
+        // multiple of the field size (`heap_struct!` checks it). No other
+        // thread writes the field now: its last write is before another
+        // thread can find the object. All callers together keep this rule
+        // (the module doc says what finds a wrong one).
+        #[allow(unsafe_code)]
+        unsafe {
+            field::<T>(h, offset).read()
+        }
+    }
+
+    /// The write of all fields that are not shared.
+    #[inline(always)]
+    #[cfg_attr(debug_assertions, track_caller)]
+    fn write<T: Int>(h: u32, offset: usize, value: T) {
+        debug_assert!(h > EMPTY, "write to a nil object");
+        writers::check(h);
+        // SAFETY: as in `read`. No other thread can find the object yet, or a
+        // lock keeps the other threads away.
+        #[allow(unsafe_code)]
+        unsafe {
+            field::<T>(h, offset).write(value);
+        }
+    }
 
     macro_rules! access {
-        ($atomic:ty, $int:ty, $at:ident, $load:ident, $store:ident) => {
+        ($($int:ident, $atomic:ident: $at:ident, $load:ident, $store:ident, $load_shared:ident,
+            $store_shared:ident;)*) => {$(
+            /// A field that other threads can write now.
             #[inline(always)]
             fn $at(h: u32, offset: usize) -> &'static $atomic {
-                debug_assert!(
-                    offset.is_multiple_of(size_of::<$int>()) && u32::try_from(offset).is_ok(),
-                    "no field has the offset {offset}"
-                );
-                // SAFETY: the module doc. The address is aligned: an object
-                // is at a multiple of 8 bytes, and each caller passes a
-                // multiple of the field size (`heap_struct!` checks it).
+                // SAFETY: as in `read`, and an atomic access races with no
+                // other atomic one.
                 #[allow(unsafe_code)]
                 unsafe {
-                    &*std::ptr::with_exposed_provenance::<$atomic>(address(h) + offset)
+                    &*field::<$atomic>(h, offset)
                 }
             }
             #[inline(always)]
             #[must_use]
             pub fn $load(h: u32, offset: usize) -> $int {
-                let field = $at(h, offset);
-                if cfg!(target_arch = "wasm32") {
-                    // PERF: the compiler joins two plain reads of a field.
-                    // SAFETY: as in `$at`, and wasm has only one thread.
-                    #[allow(unsafe_code)]
-                    unsafe {
-                        field.as_ptr().read()
-                    }
-                } else {
-                    field.load(Ordering::Relaxed)
-                }
+                read(h, offset)
             }
             #[inline(always)]
             #[cfg_attr(debug_assertions, track_caller)]
             pub fn $store(h: u32, offset: usize, value: $int) {
+                write(h, offset, value);
+            }
+            /// The value of a shared field: one that some thread wrote. It
+            /// tells nothing about other fields.
+            // PERF: wasm has one thread. LLVM would make the atomic read a
+            // plain one there, but only after its optimizer has run.
+            #[inline(always)]
+            #[must_use]
+            pub fn $load_shared(h: u32, offset: usize) -> $int {
+                if cfg!(target_family = "wasm") {
+                    return read(h, offset);
+                }
+                $at(h, offset).load(Ordering::Relaxed)
+            }
+            #[inline(always)]
+            pub fn $store_shared(h: u32, offset: usize, value: $int) {
                 debug_assert!(h > EMPTY, "write to a nil object");
-                crate::writers::check(h);
-                let field = $at(h, offset);
-                if cfg!(target_arch = "wasm32") {
-                    // SAFETY: as in `$load`.
-                    #[allow(unsafe_code)]
-                    unsafe {
-                        field.as_ptr().write(value);
-                    }
-                } else {
-                    field.store(value, Ordering::Relaxed);
+                $at(h, offset).store(value, Ordering::Relaxed);
+            }
+            impl Int for $int {
+                #[inline(always)]
+                fn load(h: u32, offset: usize) -> Self {
+                    read(h, offset)
+                }
+                #[inline(always)]
+                #[cfg_attr(debug_assertions, track_caller)]
+                fn store(h: u32, offset: usize, value: Self) {
+                    write(h, offset, value);
+                }
+                #[inline(always)]
+                fn load_shared(h: u32, offset: usize) -> Self {
+                    $load_shared(h, offset)
+                }
+                #[inline(always)]
+                fn store_shared(h: u32, offset: usize, value: Self) {
+                    $store_shared(h, offset, value);
                 }
             }
-        };
+        )*};
     }
-    access!(AtomicU8, u8, at8, load8, store8);
-    access!(AtomicU16, u16, at16, load16, store16);
-    access!(AtomicU32, u32, at32, load32, store32);
-    access!(AtomicU64, u64, at64, load64, store64);
+    access! {
+        u8, AtomicU8: at8, load8, store8, load8_shared, store8_shared;
+        u16, AtomicU16: at16, load16, store16, load16_shared, store16_shared;
+        u32, AtomicU32: at32, load32, store32, load32_shared, store32_shared;
+        u64, AtomicU64: at64, load64, store64, load64_shared, store64_shared;
+    }
 
     /// The value of a byte that is written before its handle is known and
     /// never again: the kind of an object.
@@ -968,6 +1048,15 @@ fn chunk_end(chunk: u32) -> u32 {
     chunk + raw::load32(chunk, 4) * PAGE_UNITS
 }
 
+/// Tells `writers` the pages of `chunk` and of the chunks before it. A
+/// release build has no check.
+fn each_chunk(mut chunk: u32, tell: fn(u32, u32)) {
+    while cfg!(debug_assertions) && chunk != NIL {
+        tell(chunk / PAGE_UNITS, raw::load32(chunk, 4));
+        chunk = raw::load32(chunk, 0);
+    }
+}
+
 /// Writes `word` to the units from `from` to `to`.
 fn write_all(from: u32, to: u32, word: u64) {
     // Also the objects that were public.
@@ -1115,11 +1204,13 @@ impl Bump {
 
     /// Other threads can find each object from now on (`writers`).
     pub fn give_to_all(&self) {
-        let mut chunk = self.chunks.get();
-        while chunk != NIL {
-            crate::writers::give(chunk / PAGE_UNITS, raw::load32(chunk, 4));
-            chunk = raw::load32(chunk, 0);
-        }
+        each_chunk(self.chunks.get(), crate::writers::give);
+    }
+
+    /// This thread has the memory of another one from now on (`writers`).
+    pub fn give_to_thread(&self) {
+        each_chunk(self.chunks.get(), crate::writers::take);
+        each_chunk(self.spare.get(), crate::writers::take);
     }
 
     /// Removes a chunk of at least `need` pages from `spare`.
@@ -1368,7 +1459,7 @@ impl Drop for Pages {
                 #[allow(unsafe_code)]
                 unsafe {
                     block.write_bytes(0, layout.size());
-                    std::alloc::dealloc(block, layout);
+                    crate::alloc::free_now(block, layout);
                 }
             }
             #[cfg(target_pointer_width = "64")]

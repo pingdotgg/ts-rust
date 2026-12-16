@@ -55,7 +55,11 @@ impl Checker {
         if !is_alone {
             return walk(self);
         }
-        let kept = self.job.flow_types.get().and_then(|kept| kept.get(&reference));
+        let kept = self
+            .job
+            .flow_types
+            .get()
+            .and_then(|kept| kept.get(&reference));
         if let Some(&kept) = kept
             && kept.declared_type == declared_type
             && kept.initial_type == initial_type

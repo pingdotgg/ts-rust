@@ -4,7 +4,7 @@ use crate::frontend::tspath::file_extension_is_one_of;
 use crate::gostd::slices::go_ptr_slice_grow;
 use crate::prelude::*;
 use goport_cell::known;
-use smallvec::SmallVec;
+use goport_cell::small::SmallVec;
 
 // Go: ast/utilities.go:1913 GetSuperContainer
 pub fn get_super_container(node: Node, stop_on_functions: bool) -> Node {

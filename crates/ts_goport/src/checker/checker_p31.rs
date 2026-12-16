@@ -4,7 +4,6 @@
 //! metadata), external emit helpers, and the promised type of a promise.
 
 use crate::prelude::*;
-use goport_cell::writers::allow;
 
 impl Checker {
     // Go: checker/checker.go:28590 distributeObjectOverIndexType
@@ -1336,7 +1335,7 @@ impl Checker {
     pub fn mark_alias_symbol_as_referenced(&mut self, symbol: SymbolId) {
         if !self.is_alias_marked(symbol) {
             let links = self.alias_symbol_links(symbol);
-            allow(|| links.set_referenced(true));
+            links.set_referenced(true);
             if self.has_frames() && self.job.emits() {
                 self.job
                     .outputs()

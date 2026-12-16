@@ -115,6 +115,7 @@ dependencies = [
  "hashbrown",
  "libc",
  "rustc-hash",
+ "smallvec",
 ]
 
 [[package]]
@@ -131,7 +132,6 @@ dependencies = [
  "rustix",
  "same-file",
  "signal-hook",
- "smallvec",
  "xxhash-rust",
 ]
 
@@ -627,7 +627,6 @@ dependencies = [
  "rustix",
  "same-file",
  "signal-hook",
- "smallvec",
  "xxhash-rust",
 ]
 

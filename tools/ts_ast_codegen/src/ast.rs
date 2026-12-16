@@ -126,7 +126,7 @@ const TAIL: [&str; 25] = [
 
 /// Fields that the port writes after a node is made: those of the binder, and
 /// those that the reparser of `JSDoc` and the transformers of Go write.
-const SETTERS: [&str; 24] = [
+const SETTERS: [&str; 23] = [
     "modifiers",
     "Symbol",
     "LocalSymbol",
@@ -136,7 +136,6 @@ const SETTERS: [&str; 24] = [
     "EndFlowNode",
     "ReturnFlowNode",
     "FallthroughFlowNode",
-    "facts",
     "Expression",
     "Type",
     "Initializer",
@@ -703,6 +702,11 @@ use SyntaxKind as K;
                 .unwrap();
                 ("row", format!("&{row}"))
             };
+            // Threads write this field at any time: `ast/facts.rs` has the
+            // access.
+            if *name == "facts" {
+                continue;
+            }
             writeln!(
                 methods,
                 "    #[inline]\n    pub fn {getter}(self) -> {ty} {{\n        self.{from}{load}({place}){nodes}\n    }}"
