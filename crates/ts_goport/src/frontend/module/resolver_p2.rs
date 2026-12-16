@@ -1528,7 +1528,7 @@ impl DefaultResolver {
     // Go: module/resolver.go:1991 getParsedPatternsForPaths
     pub fn get_parsed_patterns_for_paths(
         &self,
-        compiler_options: &Rc<CompilerOptions>,
+        compiler_options: &Arc<CompilerOptions>,
     ) -> Rc<ParsedPatterns> {
         self.caches.parsed_patterns_for_paths.get(compiler_options)
     }
@@ -1722,7 +1722,7 @@ pub fn resolve_config(
 ) -> ResolvedModule {
     let resolver = new_resolver(ResolverOptions {
         host: Some(host),
-        compiler_options: Some(Rc::new(CompilerOptions {
+        compiler_options: Some(Arc::new(CompilerOptions {
             module_resolution: ModuleResolutionKind::NODE_NEXT,
             ..Default::default()
         })),

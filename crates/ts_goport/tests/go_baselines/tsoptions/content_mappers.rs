@@ -93,7 +93,7 @@ fn get_content_mapper_for_file_name_uses_host_case_sensitivity() {
 fn get_output_file_names_excludes_mapper_owned_outputs() {
     let mapper = mapper("", &[".vue"]);
     let mut command_line = new_parsed_command_line(
-        Rc::new(CompilerOptions {
+        Arc::new(CompilerOptions {
             out_dir: "/dist".to_string(),
             declaration: Tristate::True,
             declaration_map: Tristate::True,
@@ -149,7 +149,7 @@ fn content_mapper_extension_rewrites_preserve_longest_extension() {
         ],
     );
     let mut command_line = new_parsed_command_line(
-        Rc::new(CompilerOptions {
+        Arc::new(CompilerOptions {
             declaration: Tristate::True,
             out_dir: "/dist".to_string(),
             ..Default::default()
@@ -200,7 +200,7 @@ fn content_mapper_extension_rewrites_are_cached() {
     let mapper =
         mapper_with_output_extensions(&[".astro", ".y.z"], &[(".astro", ".js"), (".y.z", ".mjs")]);
     let mut command_line = new_parsed_command_line(
-        Rc::new(CompilerOptions::default()),
+        Arc::new(CompilerOptions::default()),
         Vec::new(),
         None,
         ComparePathsOptions {

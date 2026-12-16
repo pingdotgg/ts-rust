@@ -355,7 +355,7 @@ pub struct Request {
 
 // Go: contentmapper/host.go:201 ProjectSpec
 // ProjectSpec describes the project configuration visible to its content mappers.
-// PORT: Go `*core.CompilerOptions` is `Option<Rc<CompilerOptions>>` (nil is
+// PORT: Go `*core.CompilerOptions` is `Option<Arc<CompilerOptions>>` (nil is
 // `None`); the host keys projects by its pointer, as Go does.
 #[derive(Clone, Default)]
 pub struct ProjectSpec {
@@ -364,7 +364,7 @@ pub struct ProjectSpec {
     // Mappers are the resolved content mapper entries configured for the project.
     pub mappers: Vec<Rc<Mapper>>,
     // CompilerOptions are the project's effective compiler options.
-    pub compiler_options: Option<Rc<CompilerOptions>>,
+    pub compiler_options: Option<Arc<CompilerOptions>>,
 }
 
 // Go: contentmapper/host.go:210 OptionPathSegment
@@ -549,7 +549,7 @@ impl dyn Host {
             .project(ProjectSpec {
                 config_file_name: String::new(),
                 mappers: vec![mapper.clone()],
-                compiler_options: Some(Rc::new(CompilerOptions::default())),
+                compiler_options: Some(Arc::new(CompilerOptions::default())),
             })
             .expect("runtime error: invalid memory address or nil pointer dereference");
         let result = project.transform(mapper, request);
