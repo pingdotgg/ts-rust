@@ -345,10 +345,11 @@ impl<'a> Parser<'a> {
         // initial indent is start+4 to account for leading `/** `
         // + 1 because \n is one character before the first character in the line and,
         // if there is no \n before start, -1 is one index before the first character in the string
-        let last_newline = self.source_text[..start as usize]
+        // PORT: `go_len` counts an invalid byte once, as Go.
+        let line_start = self.source_text[..start as usize]
             .rfind('\n')
-            .map_or(-1, |i| i as i32);
-        let initial_indent = start + 4 - (last_newline + 1);
+            .map_or(0, |i| i + 1);
+        let initial_indent = 4 + go_len(&self.source_text[line_start..start as usize]) as i32;
         // -2 for trailing `*/`
         // PORT: see `jsdoc_text_cut`. A text that ends in the kept bytes of
         // a split char is a new string, with one invalid byte unit for each

@@ -107,7 +107,9 @@ impl Node {
     #[inline(always)]
     #[must_use]
     pub fn kind(self) -> SyntaxKind {
-        SyntaxKind::load(self.bits(), 0)
+        let kind = SyntaxKind::load(self.bits(), 0);
+        debug_assert!(kind.0 != heap::FREED as u16, "a read of a freed node");
+        kind
     }
 
     /// `None` for nil.
@@ -125,7 +127,9 @@ impl Node {
 
     #[inline(always)]
     pub(super) fn class_byte(self) -> u8 {
-        raw::load8(self.bits(), CLASS)
+        let class = raw::load8(self.bits(), CLASS);
+        debug_assert!(usize::from(class) < CLASSES, "a read of a freed node");
+        class
     }
 
     /// The class, for the tables.
@@ -202,11 +206,11 @@ static NODE_IDS: Ids = Ids::new();
 
 thread_local! {
     /// The ids for nodes that mostly link to a symbol, to a signature, and to
-    /// a type.
-    // PERF: the links of a checker are in one table for each of the three
+    /// a type, and for literals.
+    // PERF: the links of a checker are in one table for each of the four
     // (`checker/links.rs`). With one block for all nodes, each table would
     // have memory for each id.
-    static ID_BLOCKS: [IdBlock; 3] = const { [const { IdBlock::new((0, 0)) }; 3] };
+    static ID_BLOCKS: [IdBlock; 4] = const { [const { IdBlock::new((0, 0)) }; 4] };
 }
 
 /// The number of the block for a node of this kind.
@@ -215,10 +219,9 @@ fn id_block(kind: SyntaxKind) -> usize {
     match kind {
         SyntaxKind::Identifier | SyntaxKind::PropertyAccessExpression => 0,
         SyntaxKind::CallExpression | SyntaxKind::NewExpression | SyntaxKind::Decorator => 1,
-        // The table of signatures has the types of literals too.
         SyntaxKind::StringLiteral
         | SyntaxKind::NoSubstitutionTemplateLiteral
-        | SyntaxKind::NumericLiteral => 1,
+        | SyntaxKind::NumericLiteral => 3,
         _ if is_function_like_kind(kind) => 1,
         _ => 2,
     }
@@ -990,7 +993,8 @@ pub fn is_declaration_node(node: Node) -> bool {
 }
 
 /// Go `node.FunctionLikeData() != nil`.
-pub(super) fn has_function_like_data(node: Node) -> bool {
+#[must_use]
+pub fn has_function_like_data(node: Node) -> bool {
     FULL_SIGNATURE[node.class()] != 0
 }
 

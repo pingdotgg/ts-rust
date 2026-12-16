@@ -160,7 +160,9 @@ unsafe fn open<T>(message: Message) -> T {
 /// Sends messages. A clone sends to the same receiver.
 pub struct Sender<T> {
     core: Arc<Core>,
-    message: PhantomData<T>,
+    /// A sender takes a `T`. With `PhantomData<T>` a `Sender<&'static str>` would be a
+    /// `Sender<&'a str>` too, and the receiver would get a text that is gone.
+    message: PhantomData<fn(T)>,
 }
 
 /// The sender of a channel with a bound.
@@ -325,6 +327,11 @@ mod tests {
     use super::*;
     use std::thread;
 
+    /// Compiles only when the compiler checks how long a message lives: see `Sender::message`.
+    fn _longer(sender: Sender<&str>) -> Sender<&'static str> {
+        sender
+    }
+
     #[test]
     fn messages_arrive_in_order_and_ends_are_seen() {
         let (send, receive) = channel::<String>();
@@ -395,7 +402,7 @@ mod tests {
                 send.send(value).unwrap();
             }
         });
-        assert!(receive.recv_timeout(Duration::from_secs(60)).is_ok());
+        assert!(receive.recv_timeout(Duration::from_mins(1)).is_ok());
         late.join().unwrap();
         send.send(value.clone()).unwrap();
         send.send(value.clone()).unwrap();
