@@ -1207,15 +1207,15 @@ impl Bump {
     ///
     /// When `mark` is of another `Bump`.
     pub fn rewind(&self, mark: Mark) {
+        // No current chunk and no old blocks until the end: after the panic
+        // below, the freed memory must not be in use.
+        let (next, end) = (self.next.take(), self.end.take());
+        for first in &self.old_blocks {
+            first.set(NIL);
+        }
         // The part of a chunk that can have objects. Only the current chunk
         // knows where they end.
-        let used_end = |end: u32| {
-            if end == self.end.get() {
-                self.next.get()
-            } else {
-                end
-            }
-        };
+        let used_end = |of: u32| if of == end { next } else { of };
         while self.chunks.get() != mark.chunks {
             let chunk = self.chunks.get();
             assert!(chunk != NIL, "the mark is of another `Bump`");
@@ -1224,13 +1224,15 @@ impl Bump {
             raw::store32(chunk, 0, self.spare.get());
             self.spare.set(chunk);
         }
+        // The mark of a dropped `Bump` can have the number of this chunk.
+        let mut chunk = mark.chunks;
+        while chunk_end(chunk) != mark.end || chunk > mark.next {
+            assert!(chunk != NIL, "the mark is of another `Bump`");
+            chunk = raw::load32(chunk, 0);
+        }
         wipe(mark.next, used_end(mark.end));
         self.next.set(mark.next);
         self.end.set(mark.end);
-        // They can be in the freed memory.
-        for first in &self.old_blocks {
-            first.set(NIL);
-        }
     }
 
     /// A block of `8 << size` bytes for a map. It is not zero: it can be the
