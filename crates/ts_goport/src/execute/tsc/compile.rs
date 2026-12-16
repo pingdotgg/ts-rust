@@ -433,6 +433,11 @@ impl System for OsSystem {
         self.cwd.clone()
     }
     // Go: cmd/tsc/sys.go:55 WriteOutputIsTTY
+    #[cfg(windows)]
+    fn write_output_is_tty(&self) -> bool {
+        goport_cell::windows::is_console()
+    }
+    #[cfg(not(windows))]
     fn write_output_is_tty(&self) -> bool {
         use std::io::IsTerminal;
         std::io::stdout().is_terminal()
@@ -441,10 +446,9 @@ impl System for OsSystem {
     // Go `term.GetSize(int(os.Stdout.Fd()))` is the TIOCGWINSZ ioctl on
     // stdout, and gives width 0 on error (golang.org/x/term v0.44.0
     // term_unix.go:59 getSize).
+    // On Windows it is `GetConsoleScreenBufferInfo` (term_windows.go).
     // PORT: `rustix::termios::tcgetwinsize` makes the same ioctl, so this
-    // crate needs no unsafe code. Off unix (Go: the Windows console call in
-    // term_windows.go) the port has no size call and gives 0, as Go does on
-    // an error.
+    // crate needs no unsafe code. wasm has no terminal.
     #[cfg(unix)]
     fn get_width_of_terminal(&self) -> i32 {
         match rustix::termios::tcgetwinsize(std::io::stdout()) {
@@ -452,7 +456,11 @@ impl System for OsSystem {
             Err(_) => 0,
         }
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    fn get_width_of_terminal(&self) -> i32 {
+        goport_cell::windows::console_width()
+    }
+    #[cfg(not(any(unix, windows)))]
     fn get_width_of_terminal(&self) -> i32 {
         0
     }

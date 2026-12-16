@@ -736,6 +736,9 @@ impl Checker {
                 return Ternary::MAYBE;
             }
         }
+        if self.has_frames() && self.count_work(1) {
+            return Ternary::FALSE;
+        }
         #[cfg(debug_assertions)]
         if intersection_state == IntersectionState::NONE {
             self.note_call(Related(kind, id), Call::Related(source, target, kind));
@@ -1682,7 +1685,10 @@ impl Checker {
                 let mut guard = r.borrow_mut();
                 let rb = &mut *guard;
                 self.is_deeply_nested_relater_type(target, &rb.target_stack, &mut rb.target_ids, 10)
-                    && self.is_nested_conditional(&rb.target_stack)
+                    && {
+                        let flags = self.nested_conditional(&rb.target_stack);
+                        self.ends_expansion(rb, flags)
+                    }
             };
             if nested {
                 self.depends_on(r.borrow().maybe_keys[0].1);
@@ -2001,7 +2007,10 @@ impl Checker {
                 let mut guard = r.borrow_mut();
                 let rb = &mut *guard;
                 self.is_deeply_nested_relater_type(source, &rb.source_stack, &mut rb.source_ids, 10)
-                    && self.is_nested_conditional(&rb.source_stack)
+                    && {
+                        let flags = self.nested_conditional(&rb.source_stack);
+                        self.ends_expansion(rb, flags)
+                    }
             };
             if nested {
                 self.depends_on(r.borrow().maybe_keys[0].1);

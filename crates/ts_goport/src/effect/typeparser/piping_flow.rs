@@ -543,16 +543,13 @@ fn type_arguments_of_call(source: Node, callee: Node) -> NodeList {
 
 // Go: typeparser/piping_flow.go getTypeArgumentsForResolvedSignature
 /// What the type parameters of the resolved `signature` stand for.
-pub(crate) fn type_arguments_of_signature(
-    c: &mut Checker,
-    signature: SignatureId,
-) -> Frees<Vec<TypeId>> {
+pub(crate) fn type_arguments_of_signature(c: &mut Checker, signature: SignatureId) -> Vec<TypeId> {
     let mut parameters = signature.type_parameters();
     if signature.target().is_some() {
         parameters = signature.target().type_parameters();
     }
     if signature.mapper().is_nil() || parameters.is_empty() {
-        return frees(Vec::new());
+        return Vec::new();
     }
     c.instantiate_types(&parameters, signature.mapper())
 }

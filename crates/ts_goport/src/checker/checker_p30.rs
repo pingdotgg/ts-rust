@@ -22,6 +22,10 @@ const TESTED_LEVEL: usize = 10;
 /// The depth of a base constraint whose chain was cut.
 const CUT: usize = 100;
 
+/// PERF: how many times a job looks in vain for a base constraint that others
+/// can have (`Checker::try_constraint_of_start`).
+const MOST_VAIN_TRIALS: u32 = 100;
+
 /// Go `t.AsConstrainedType()` is not nil.
 #[inline]
 fn has_base_constraint(t: TypeId) -> bool {
@@ -95,6 +99,7 @@ impl Checker {
                     let declarations = prop.declarations();
                     self.add_deprecated_suggestion(deprecated_node, &declarations, &prop_name);
                 }
+                let mut is_open = false;
                 if access_expression.is_some() {
                     let object_symbol = object_type.symbol();
                     let is_self_type_access =
@@ -118,18 +123,23 @@ impl Checker {
                         );
                         return TypeId::NIL;
                     }
-                    if access_flags.intersects(AccessFlags::CACHE_SYMBOL) {
-                        self.link_property(access_node, prop);
-                    }
+                    let caches = access_flags.intersects(AccessFlags::CACHE_SYMBOL);
                     if self.is_this_property_access_in_constructor(access_expression, prop) {
+                        if caches {
+                            self.link_property(access_node, prop);
+                        }
                         return self.auto_type;
                     }
+                    is_open = caches && self.link_before_type(access_node, prop);
                 }
                 let prop_type = if access_flags.intersects(AccessFlags::WRITING) {
                     self.get_write_type_of_symbol(prop)
                 } else {
                     self.get_type_of_symbol(prop)
                 };
+                if is_open {
+                    self.link_after_type();
+                }
                 if access_expression.is_some()
                     && get_assignment_target_kind(access_expression) != AssignmentKind::DEFINITE
                 {
@@ -972,6 +982,10 @@ impl Checker {
         if !has_base_constraint(t) {
             return t;
         }
+        if self.job_order.trial_fails {
+            self.never_final();
+            return self.no_constraint_type;
+        }
         let level = chain.stack.len();
         if let Some((index, own)) = self.job_order.constraints.find(t) {
             // The note does not say what its value has read.
@@ -1098,11 +1112,16 @@ impl Checker {
         }
         let mut known = self.get(t.resolved_base_constraint());
         // PERF: a trial in a trial would make each level cost twice.
-        if known.is_nil() && self.has_frames() && !self.job_order.tries_constraint {
+        if known.is_nil()
+            && self.has_frames()
+            && !self.job_order.tries_constraint
+            && self.job_order.vain_trials < MOST_VAIN_TRIALS
+        {
             known = self.try_constraint_of_start(t);
         }
         if known != constraint {
             self.never_final();
+            self.job_order.trial_fails = self.job_order.tries_constraint;
         }
     }
 
@@ -1119,9 +1138,11 @@ impl Checker {
             (constraint, !c.has_read_unfinished())
         });
         self.job_order.tries_constraint = false;
+        self.job_order.trial_fails = false;
         self.job_order.constraints = constraints;
         self.job_order.has_own_constraints = has_own;
         if !is_final {
+            self.job_order.vain_trials += 1;
             return TypeId::NIL;
         }
         // Before the value: other threads read both.

@@ -2,10 +2,12 @@
 
 use crate::cmd::tsgo::prelude::*;
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 use crate::cmd::tsgo::isprocessalive_other::{PROCESS_ALIVE_SUPPORTED, is_process_alive};
 #[cfg(unix)]
 use crate::cmd::tsgo::isprocessalive_unix::{PROCESS_ALIVE_SUPPORTED, is_process_alive};
+#[cfg(windows)]
+use crate::cmd::tsgo::isprocessalive_windows::{PROCESS_ALIVE_SUPPORTED, is_process_alive};
 use crate::cmd::tsgo::main::{ErrorHandling, must_getwd, new_flag_set, notify_context};
 use crate::execute::tsc::compile::{Writer, spawn_process};
 use crate::execute::tsc::stdio;

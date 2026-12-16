@@ -139,9 +139,13 @@ every object.
   `Span<T>` is a part of one. `self.list(&vec)` makes one. `a.same(b)`
   compares the identity (Go `core.Same`), `*a == *b` the elements.
 - Symbols (`core/symbols.rs`): `SymbolId` is Go `*ast.Symbol`. `SymbolTable`
-  is a Go map that keeps the insertion order. `Name` is an interned text, so
-  a compare of two names compares handles. `Known::new("then")` is the
-  constant name of a text that is in `known_names.in`.
+  is Go `*ast.SymbolMap` (ts#64979): a walk has the insertion order, a symbol
+  that replaces another one keeps its place, and `delete` leaves no gap. It
+  stores the names, so it needs no name proxy. Members of classes, interfaces
+  and references have this order (ts#65093). `get_named_members` sorts those of
+  other types. `Name` is an interned text, so a compare of two names compares
+  handles. `Known::new("then")` is the constant name of a text that is in
+  `known_names.in`.
 - Memory: the heap of the checker (`self.heap`) owns what the checker makes,
   and frees it with the checker.
 - Order: `t.id()` and `sig.id()` are the Go ids (creation order in the
@@ -1033,8 +1037,8 @@ process (bin/tsgo.rs `unblock_go_signals`, `go_runtime_start`).
 
 ### Panic frames of a stripped tsc
 
-release.yml strips the Linux and macOS tsc and keeps the unstripped tsc as
-the `unstripped-tsc-<platform>` artifact (90 days). The tsc has no DWARF, so
+release.yml strips the tsc and keeps the unstripped tsc as the
+`unstripped-tsc-<platform>` artifact (90 days). The tsc has no DWARF, so
 its frame names come only from the symbol table.
 
 The API and IPC panic answers (`panic: <value>`, then the stack), the LSP log
@@ -1073,14 +1077,15 @@ grep -oE '0x[0-9a-f]+ - <unknown>' trace.txt | while read -r a _; do printf '%#x
 functions, but LLVM does not demangle the legacy Rust names of a stable
 build (`$u7b$`, `::h<hash>`). `addr2line` (binutils) does.
 
+On Windows use the unstripped tsc.exe of the same release: the trace has no id.
+`llvm-nm -C tsc.exe` gives the address in the file, and
+`llvm-symbolizer --obj=tsc.exe` names each address minus the offset minus 1.
+
 Not tested:
 
 - macOS: check the id with `dwarfdump --uuid tsc`. Then use the same lookup
   with `llvm-nm -C` and `llvm-symbolizer`, or `atos -o tsc -l <0x100000000 +
   offset>`.
-- Windows: the names are in `tsc.pdb`, and release.yml does not keep it. To
-  name Windows frames, the release must keep the PDB, and the trace must
-  print its id (the CodeView GUID and age), which the port does not read.
 
 ## Style
 
