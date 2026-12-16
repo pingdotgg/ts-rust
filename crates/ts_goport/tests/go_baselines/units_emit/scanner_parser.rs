@@ -72,7 +72,44 @@ fn test_scan_source_keyword() {
     assert_eq!(s.token_value(), "sourceValue");
 }
 
-// Go: parser/parser_test.go:158 TestHeritageClauseElementKinds
+// Go: scanner/scanner_test.go:174 TestRegExpLiteralReplacementCharacterInClassRange
+// https://github.com/microsoft/TypeScript/issues/65076
+// PORT: here an invalid byte is a unit of the Go string form, not U+FFFD.
+#[test]
+fn test_reg_exp_literal_replacement_character_in_class_range() {
+    for (name, text) in [
+        (
+            "range ending in literal U+FFFD",
+            "export const r = /[\\uFFF9-\u{FFFD}]/;",
+        ),
+        (
+            "range ending in literal U+FFFD with u flag",
+            "export const r = /[\\uFFF9-\u{FFFD}]/u;",
+        ),
+        ("escaped U+FFFD range end", r"export const r = /[￹-�]/;"),
+        ("lone literal U+FFFD", "export const r = /\u{FFFD}/;"),
+        (
+            "range starting with literal U+FFFD",
+            "export const r = /[\u{FFFD}-\\uFFFF]/;",
+        ),
+    ] {
+        let mut s = new_scanner();
+        let codes = Rc::new(RefCell::new(Vec::new()));
+        let reported = codes.clone();
+        s.set_on_error(Some(Box::new(move |message, _, _, _| {
+            reported.borrow_mut().push(message.code());
+        })));
+        s.set_text(text);
+        while s.scan() != SyntaxKind::EndOfFile {
+            s.re_scan_slash_token(true);
+        }
+        assert_eq!(*codes.borrow(), [], "{name}");
+    }
+}
+
+// Go: parser/parser_test.go:159 TestIncompleteDottedHeritageClauseElementKinds
+// (the last two declarations). The others are of Go
+// `TestHeritageClauseElementKinds`, which ts#65813 removed.
 #[test]
 fn test_heritage_clause_element_kinds() {
     let source_text = r#"
@@ -584,6 +621,85 @@ fn test_js_doc_augments_heritage() {
         });
     }
     t.finish();
+}
+
+// Go: parser/parser_test.go:263 TestCommonJSModuleIndicator
+#[test]
+fn test_common_js_module_indicator() {
+    for (file_name, source, expected) in [
+        ("/a.js", r#"const x = require("x");"#, true),
+        ("/a.js", "module.exports = {};", true),
+        ("/a.js", "exports.x = 1;", true),
+        ("/a.js", "module.exports.x = 1;", true),
+        (
+            "/a.js",
+            r#"Object.defineProperty(exports, "x", { value: 1 });"#,
+            true,
+        ),
+        ("/a.js", "function f() { exports.x = 1; }", true),
+        ("/a.js", "var x = 1; foo(x);", false),
+        (
+            "/a.js",
+            r#"/** @type {{ [require("x")]: number }} */ var x;"#,
+            true,
+        ),
+        (
+            "/a.js",
+            r#"/** @param {number} [x=require("x")] */ function f(x) {}"#,
+            false,
+        ),
+        (
+            "/a.js",
+            "/**\n * @type {{ [require('x')]: () => void }}\n * @type {() => void}\n */\nfunction f() {}",
+            false,
+        ),
+        (
+            "/a.js",
+            "/**\n * @type {{ [require('x')]: number }}\n * @type {number}\n */\nthis.x = 1;",
+            false,
+        ),
+        (
+            "/a.js",
+            "/**\n * @template {{ [require('x')]: number }} T\n * @typedef\n */\nfunction f() {}",
+            false,
+        ),
+        ("/a.js", "exports.x = 1; export {};", false),
+        ("/a.js", r#"export const y = require("x");"#, false),
+        (
+            "/a.js",
+            "/** @satisfies {any} */ module.exports = exports;",
+            true,
+        ),
+        (
+            "/a.js",
+            "await / import.meta / 1;\nawait / require('x') / 1;",
+            false,
+        ),
+        ("/a.js", "await / 1 ; export {}; / ; require('x');", true),
+        ("/a.cjs", "exports.x = 1;", true),
+        ("/a.cjs", "await / 1 ; export {}; / ; require('x');", true),
+        ("/a.mjs", r#"await /require("x")/;"#, false),
+        ("/a.ts", r#"exports.x = 1; const y = require("x");"#, false),
+    ] {
+        let mut opts = SourceFileParseOptions {
+            file_name: file_name.to_string(),
+            path: Path::from(file_name),
+            ..Default::default()
+        };
+        opts.external_module_indicator_options.force =
+            file_name.ends_with(".cjs") || file_name.ends_with(".mjs");
+        let kind = if file_name.ends_with(".ts") {
+            ScriptKind::TS
+        } else {
+            ScriptKind::JS
+        };
+        let file = parse_source_file(&opts, FileText::Shared(source.into()), kind);
+        assert_eq!(
+            file.common_js_module_indicator().is_some(),
+            expected,
+            "{file_name} {source}"
+        );
+    }
 }
 
 /// A TS file with one lazy JSDoc comment (on `f`) and one that the parser

@@ -225,7 +225,7 @@ fn get_import_meta_if_necessary(source_file: Node) -> Node {
 }
 
 // Go: ast/parseoptions.go:108 findChildNode
-fn find_child_node(root: Node, check: fn(Node) -> bool) -> Node {
+pub(super) fn find_child_node(root: Node, check: fn(Node) -> bool) -> Node {
     fn visit(node: Node, check: fn(Node) -> bool, result: &mut Node) -> bool {
         if check(node) {
             *result = node;

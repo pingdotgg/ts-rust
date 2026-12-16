@@ -5,19 +5,6 @@ use crate::prelude::*;
 use goport_cell::known;
 
 impl Binder<'_> {
-    // Go: ast/utilities.go:4306 IsImplicitlyExportedJSDocDeclaration
-    // PORT: the CommonJS indicator of the file is in the binder until the bind
-    // ends, so this has its own copy of the test. The parent of a top level
-    // declaration is the file that the binder binds.
-    pub(super) fn is_implicitly_exported_js_doc_declaration(&self, node: Node) -> bool {
-        node.parent() == self.file
-            && self.is_external_or_common_js_module()
-            && (is_js_type_alias_declaration(node)
-                // A reparsed ModuleDeclaration synthesized from a JSDoc @typedef/@callback
-                // dotted name should also be treated as implicitly exported in modules.
-                || is_module_declaration(node) && node.flags().intersects(NodeFlags::REPARSED))
-    }
-
     /// The test of Go `bindFunctionExpression`, `bindPropertyOrMethodOrAccessor`
     /// and `bindFunctionDeclaration` for an async function.
     fn note_async_function(&mut self, node: Node) {
@@ -41,25 +28,33 @@ impl Binder<'_> {
         self.bind_anonymous_declaration(node, SymbolFlags::FUNCTION, binding_name);
     }
 
-    // Go: binder/binder.go:927 bindCallExpression
+    // Go: binder/binder.go:937 bindCallExpression
     pub(super) fn bind_call_expression(&mut self, node: Node) {
         // We're only inspecting call expressions to detect CommonJS modules, so we can skip
         // this check if we've already seen the module indicator
-        if self.file_bind.common_js_module_indicator.is_nil()
+        if !self.seen_common_js_module_indicator
             && is_require_call(node, false /*requireStringLiteralLikeArgument*/)
         {
-            self.set_common_js_module_indicator(node);
+            self.set_common_js_module_indicator();
         }
     }
 
-    // Go: binder/binder.go:935 setCommonJSModuleIndicator
-    fn set_common_js_module_indicator(&mut self, node: Node) -> bool {
+    // Go: binder/binder.go:948 setCommonJSModuleIndicator
+    /// Reports whether the file is a CommonJS module, which the parser has
+    /// already determined. The file symbol is created at the first CommonJS
+    /// construct in the walk, rather than up front, to preserve symbol
+    /// creation order.
+    fn set_common_js_module_indicator(&mut self) -> bool {
         let external_module_indicator = self.info.external_module_indicator;
-        if external_module_indicator.is_some() && external_module_indicator != self.file {
+        if self.info.common_js_module_indicator.is_nil() {
+            go_assert!(
+                external_module_indicator.is_some() && external_module_indicator != self.file,
+                "parser missed a CommonJS module indicator"
+            );
             return false;
         }
-        if self.file_bind.common_js_module_indicator.is_nil() {
-            self.file_bind.common_js_module_indicator = node;
+        if !self.seen_common_js_module_indicator {
+            self.seen_common_js_module_indicator = true;
             if external_module_indicator.is_nil() {
                 self.bind_source_file_as_external_module();
             }
@@ -67,8 +62,11 @@ impl Binder<'_> {
         true
     }
 
-    // Go: binder/binder.go:948 bindClassLikeDeclaration
+    // Go: binder/binder.go:968 bindClassLikeDeclaration
     pub(super) fn bind_class_like_declaration(&mut self, node: Node) {
+        if !node.flags().intersects(NodeFlags::AMBIENT) {
+            self.check_strict_mode_eval_or_arguments(node, node.name());
+        }
         if is_class_declaration(node) {
             self.bind_block_scoped_declaration(
                 node,
@@ -166,9 +164,9 @@ impl Binder<'_> {
         assignment_symbol.set_declarations(assignment_symbol.declarations().push(&self.heap, node));
     }
 
-    // Go: binder/binder.go:1018 bindModuleExportsAssignment
+    // Go: binder/binder.go:1041 bindModuleExportsAssignment
     pub(super) fn bind_module_exports_assignment(&mut self, node: Node) {
-        if self.set_common_js_module_indicator(node) {
+        if self.set_common_js_module_indicator() {
             let flags = if expression_is_alias(node.right()) {
                 SymbolFlags::ALIAS
             } else {
@@ -226,14 +224,10 @@ impl Binder<'_> {
         }
     }
 
-    // Go: binder/binder.go:1058 bindDeferredExpandoAssignment
+    // Go: binder/binder.go:1081 bindDeferredExpandoAssignment
     fn bind_deferred_expando_assignment(&mut self, node: Node) {
         let parent = get_parent_of_property_assignment(node);
-        let mut symbol = self.lookup_entity(parent, self.block_scope_container);
-        if symbol.is_nil() {
-            symbol = self.lookup_entity(parent, self.container);
-        }
-        symbol = get_initializer_symbol(symbol);
+        let symbol = get_initializer_symbol(self.lookup_entity(parent, self.block_scope_container));
         if symbol.is_some() {
             self.file_bind.has_expando_assignments = true;
             if has_dynamic_name(node) {
@@ -260,9 +254,9 @@ impl Binder<'_> {
         }
     }
 
-    // Go: binder/binder.go:1088 bindExportsOrObjectDefineProperty
+    // Go: binder/binder.go:1108 bindExportsOrObjectDefineProperty
     pub(super) fn bind_exports_or_object_define_property(&mut self, node: Node) {
-        if self.set_common_js_module_indicator(node) {
+        if self.set_common_js_module_indicator() {
             let flags = if is_binary_expression(node) && expression_is_alias(node.right()) {
                 SymbolFlags::ALIAS
             } else {
@@ -566,7 +560,7 @@ impl Binder<'_> {
     // Go: binder/binder.go:1274 lookupEntity
     fn lookup_entity(&self, node: Node, container: Node) -> SymbolId {
         if is_identifier(node) {
-            return lookup_name(node.text_name(), container);
+            return self.lookup_name(node.text_name(), container);
         }
         let table = if node.expression().kind() == SyntaxKind::ThisKeyword {
             self.get_this_class_and_symbol_table().1
@@ -578,6 +572,33 @@ impl Binder<'_> {
             if name.is_some() {
                 return table.get(name.text());
             }
+        }
+        SymbolId::NIL
+    }
+
+    // Go: binder/binder.go:1314 lookupName
+    /// Looks in the scopes from `container` up to the container of the
+    /// binder.
+    fn lookup_name(&self, name: Name, mut container: Node) -> SymbolId {
+        while container.is_some() {
+            let local = container.locals().get(name);
+            if local.is_some()
+                && local
+                    .flags()
+                    .intersects(SymbolFlags::VALUE | SymbolFlags::EXPORT_VALUE | SymbolFlags::ALIAS)
+            {
+                let export_symbol = local.export_symbol();
+                return if export_symbol.is_some() {
+                    export_symbol
+                } else {
+                    local
+                };
+            }
+            let symbol = container.symbol().exports().get(name);
+            if symbol.is_some() || container == self.container {
+                return symbol;
+            }
+            container = container.parent();
         }
         SymbolId::NIL
     }
@@ -736,13 +757,13 @@ impl Binder<'_> {
         }
     }
 
-    // Go: binder/binder.go:1465 getStrictModeEvalOrArgumentsMessage
+    // Go: binder/binder.go:1492 getStrictModeEvalOrArgumentsMessage
     fn get_strict_mode_eval_or_arguments_message(
         &self,
         node: Node,
     ) -> &'static crate::diagnostics::Message {
         // Provide specialized messages to help the user understand why we think they're in strict mode
-        if get_containing_class(node).is_some() {
+        if is_class_like(node) || get_containing_class(node).is_some() {
             return diag::Code_contained_in_a_class_is_evaluated_in_JavaScript_s_strict_mode_which_does_not_allow_this_use_of_0_For_more_information_see_https_Colon_Slash_Slashdeveloper_mozilla_org_Slashen_US_Slashdocs_SlashWeb_SlashJavaScript_SlashReference_SlashStrict_mode;
         }
         if self.info.external_module_indicator.is_some() {
@@ -759,20 +780,6 @@ fn get_infer_type_container(node: Node) -> Node {
         is_conditional_type_node(parent) && parent.extends_type() == n
     });
     extends_type.parent()
-}
-
-// Go: binder/binder.go:1294 lookupName
-fn lookup_name(name: Name, container: Node) -> SymbolId {
-    let local = container.locals().get(name);
-    if local.is_some() {
-        let export_symbol = local.export_symbol();
-        return if export_symbol.is_some() {
-            export_symbol
-        } else {
-            local
-        };
-    }
-    container.symbol().exports().get(name)
 }
 
 // Go: binder/binder.go:1353 isUseStrictPrologueDirective
@@ -951,7 +958,12 @@ impl Binder<'_> {
                     );
                 }
             }
-            if self.file_bind.common_js_module_indicator.is_some() {
+            go_assert!(
+                self.seen_common_js_module_indicator
+                    == self.info.common_js_module_indicator.is_some(),
+                "binder missed a CommonJS module indicator"
+            );
+            if self.seen_common_js_module_indicator {
                 self.declare_common_js_variable("module");
                 self.declare_common_js_variable("exports");
             }

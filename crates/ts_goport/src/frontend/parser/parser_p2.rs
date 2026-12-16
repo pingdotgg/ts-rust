@@ -2088,17 +2088,28 @@ impl<'a> Parser<'a> {
         }
     }
 
-    // Go: parser/parser.go:2725 parseTypeOperatorOrHigher
+    // Go: parser/parser.go:2814 parseTypeOperatorOrHigher
     pub fn parse_type_operator_or_higher(&mut self) -> Node {
         let operator = self.token;
-        match operator {
-            SyntaxKind::KeyOfKeyword | SyntaxKind::UniqueKeyword | SyntaxKind::ReadonlyKeyword => {
-                return self.parse_type_operator(operator);
-            }
-            SyntaxKind::InferKeyword => {
-                return self.parse_infer_type();
-            }
-            _ => {}
+        // Go: parser/parser.go:2806 isContextualTypePrefixKeyword
+        let is_contextual_type_prefix_keyword = matches!(
+            operator,
+            SyntaxKind::KeyOfKeyword
+                | SyntaxKind::UniqueKeyword
+                | SyntaxKind::ReadonlyKeyword
+                | SyntaxKind::InferKeyword
+        );
+        // A dot after a contextual type prefix starts a qualified name.
+        // PERF: the text after the keyword answers most look-aheads.
+        if is_contextual_type_prefix_keyword
+            && !(matches!(self.scanner.peek()[0], 0 | b'.')
+                && self.look_ahead(Parser::next_token_is_dot))
+        {
+            return if operator == SyntaxKind::InferKeyword {
+                self.parse_infer_type()
+            } else {
+                self.parse_type_operator(operator)
+            };
         }
         self.do_in_context(
             NodeFlags::DISALLOW_CONDITIONAL_TYPES_CONTEXT,

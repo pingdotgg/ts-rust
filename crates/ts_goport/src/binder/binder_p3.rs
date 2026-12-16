@@ -561,6 +561,7 @@ impl Binder<'_> {
             true_target: self.current_true_target,
             false_target: self.current_false_target,
             pre_right_label: FlowNodeId::NIL,
+            nullish: None,
             top_level: None,
         };
         if is_top_level_logical_expression(node) {
@@ -571,9 +572,41 @@ impl Binder<'_> {
             self.has_flow_effects = false;
         }
         logical.pre_right_label = self.create_branch_label();
+        if matches!(
+            operator,
+            SyntaxKind::QuestionQuestionToken | SyntaxKind::QuestionQuestionEqualsToken
+        ) {
+            self.start_nullish_coalescing_left(node, &mut logical);
+        }
         (self.current_true_target, self.current_false_target) = logical.left_targets(operator);
         frame.logical = Some(logical);
         frame
+    }
+
+    // Go: binder/binder.go:2335 bindNullishCoalescingLeft
+    // A left operand of ?? or ??= that is falsy but not nullish makes the whole expression falsy without
+    // evaluating the right operand, so we add a path from such a left operand to the false target.
+    /// The part before the bind of `left`. `end_logical_like_expression` has
+    /// the other one.
+    fn start_nullish_coalescing_left(&mut self, node: Node, logical: &mut LogicalFrame) {
+        let parent = walk_up_parenthesized_expressions(node.parent());
+        let falsy_target =
+            if is_optional_chain_root(parent) && skip_parentheses(parent.expression()) == node {
+                // In (a ?? b)?.c, a falsy, non-nullish a continues the chain
+                logical.true_target
+            } else if logical.false_target == self.current_nullish_target {
+                // In (a ?? b) ?? c, a falsy, non-nullish a makes the left operand of the outer ?? falsy and non-nullish
+                self.current_falsy_target
+            } else {
+                logical.false_target
+            };
+        logical.nullish = Some(NullishFrame {
+            save_nullish_target: self.current_nullish_target,
+            save_falsy_target: self.current_falsy_target,
+            falsy_target,
+        });
+        self.current_nullish_target = logical.pre_right_label;
+        self.current_falsy_target = falsy_target;
     }
 
     /// `bind_binary_expression_flow` from the end of the bind of `left` on.
@@ -605,7 +638,7 @@ impl Binder<'_> {
         }
     }
 
-    // Go: binder/binder.go:2280 bindLogicalLikeExpression
+    // Go: binder/binder.go:2311 bindLogicalLikeExpression
     /// The part after the bind of `left`, and the end of Go
     /// `bindBinaryExpressionFlow` for a top-level logical expression.
     fn end_logical_like_expression(
@@ -622,12 +655,35 @@ impl Binder<'_> {
         self.current_true_target = logical.save_true_target;
         self.current_false_target = logical.save_false_target;
         let (left_true_target, left_false_target) = logical.left_targets(operator);
-        self.bind_condition_flows(node.left(), left_true_target, left_false_target);
-        self.current_flow = self.finish_flow_label(logical.pre_right_label);
+        let left = node.left();
+        self.bind_condition_flows(left, left_true_target, left_false_target);
+        // PORT: Go calls `finishFlowLabel` a second time for a logical left
+        // operand of ??. Here a call can give the label back.
+        let pre_right_flow = self.finish_flow_label(logical.pre_right_label);
+        if let Some(nullish) = &logical.nullish {
+            self.current_nullish_target = nullish.save_nullish_target;
+            self.current_falsy_target = nullish.save_falsy_target;
+            let falsy_target = nullish.falsy_target;
+            if is_logical_assignment_expression(left) || is_logical_expression(left) {
+                // Conservatively assume that any falsy outcome of a logical left operand may be non-nullish
+                self.add_antecedent(falsy_target, pre_right_flow);
+            } else if falsy_target != true_target {
+                // When the targets are the same, the true condition of a non-nullish left operand already applies
+                self.add_antecedent(
+                    falsy_target,
+                    self.create_flow_condition(
+                        FlowFlags::FALSE_CONDITION | FlowFlags::NON_NULLISH,
+                        self.current_flow,
+                        left,
+                    ),
+                );
+            }
+        }
+        self.current_flow = pre_right_flow;
         self.bind(node.operator_token());
         if is_logical_or_coalescing_assignment_operator(operator) {
             self.do_with_conditional_branches(Self::bind, node.right(), true_target, false_target);
-            self.bind_assignment_target_flow(node.left());
+            self.bind_assignment_target_flow(left);
             self.add_condition_antecedents(node, true_target, false_target);
         } else {
             self.bind_condition(node.right(), true_target, false_target);
@@ -913,9 +969,18 @@ struct LogicalFrame {
     true_target: FlowNodeId,
     false_target: FlowNodeId,
     pre_right_label: FlowNodeId,
+    /// Of a ?? or ??=.
+    nullish: Option<NullishFrame>,
     /// `saveCurrentFlow` and `saveHasFlowEffects` of a top-level logical
     /// expression.
     top_level: Option<(FlowNodeId, bool)>,
+}
+
+/// The state of Go `bindNullishCoalescingLeft`.
+struct NullishFrame {
+    save_nullish_target: FlowNodeId,
+    save_falsy_target: FlowNodeId,
+    falsy_target: FlowNodeId,
 }
 
 impl LogicalFrame {

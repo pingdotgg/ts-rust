@@ -350,7 +350,7 @@ impl<'a> Parser<'a> {
         Node::NIL
     }
 
-    // Go: parser/parser.go:5782 parseDecoratedExpression
+    // Go: parser/parser.go:5937 parseDecoratedExpression
     pub fn parse_decorated_expression(&mut self) -> Node {
         let pos = self.node_pos();
         let jsdoc = self.jsdoc_scanner_info();
@@ -369,8 +369,7 @@ impl<'a> Parser<'a> {
         }
         let error_pos = self.node_pos();
         self.parse_error_at(error_pos, error_pos, diag::Expression_expected, args![]);
-        let node = self.factory.new_missing_declaration(modifiers);
-        self.finish_node(node, pos)
+        self.create_missing_identifier()
     }
 
     // Go: parser/parser.go:5793 unparseExpressionWithTypeArguments

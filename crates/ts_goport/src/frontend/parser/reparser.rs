@@ -20,6 +20,8 @@ impl<'a> Parser<'a> {
     // Go: parser/reparser.go:19 finishMutatedNode
     fn finish_mutated_node(&mut self, node: Node) {
         self.override_parent_in_immediate_children(node);
+        // Wrapping an assignment's right side can make it a CommonJS export assignment.
+        self.check_common_js_module_indicator(node);
     }
 
     // Go: parser/reparser.go:26 addDeepCloneReparse
@@ -505,7 +507,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    // Go: parser/reparser.go:346 reparseHosted
+    // Go: parser/reparser.go:348 reparseHosted
     fn reparse_hosted(&mut self, tag: Node, parent: Node, js_doc: Node) {
         let mut parent = parent;
         match tag.kind() {
@@ -855,10 +857,7 @@ impl<'a> Parser<'a> {
                             && source.type_argument_list().is_some()
                             && target.expression().kind() != SyntaxKind::NullKeyword
                             && (!is_entity_name_expression(target.expression())
-                                || has_same_property_access_name(
-                                    target.expression(),
-                                    source.expression(),
-                                ))
+                                || is_same_entity_name(target.expression(), source.type_name()))
                         {
                             self.set_reparsed_type_arguments(target, source.type_argument_list());
                         }
@@ -967,6 +966,19 @@ impl<'a> Parser<'a> {
         self.reparsed_clones.push(result);
         result
     }
+}
+
+// Go: parser/reparser.go:612 isSameEntityName
+/// True when an entity name expression, such as a.b, spells the same name as
+/// an entity name.
+fn is_same_entity_name(expression: Node, name: Node) -> bool {
+    if is_identifier(expression) && is_identifier(name) {
+        return expression.text() == name.text();
+    }
+    is_property_access_expression(expression)
+        && is_qualified_name(name)
+        && expression.name().text() == name.right().text()
+        && is_same_entity_name(expression.expression(), name.left())
 }
 
 // Go: parser/reparser.go:627 findMatchingParameter

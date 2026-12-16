@@ -620,7 +620,7 @@ impl<'a> Parser<'a> {
         self.parse_binary_expression_rest(precedence, left_operand, pos)
     }
 
-    // Go: parser.go:4642 parseBinaryExpressionRest
+    // Go: parser.go:4740 parseBinaryExpressionRest
     pub fn parse_binary_expression_rest(
         &mut self,
         precedence: OperatorPrecedence,
@@ -660,6 +660,15 @@ impl<'a> Parser<'a> {
             if !should_consume_binary_operator(operator, new_precedence, precedence) {
                 break;
             }
+            if self.has_preceding_line_break()
+                && self
+                    .scanner
+                    .token_flags()
+                    .intersects(TokenFlags::UNICODE_ESCAPE | TokenFlags::EXTENDED_UNICODE_ESCAPE)
+                && node_is_present(left_operand)
+            {
+                break;
+            }
             if operator == SyntaxKind::InKeyword && self.in_disallow_in_context() {
                 break;
             }
@@ -677,10 +686,27 @@ impl<'a> Parser<'a> {
                     // are binary operators, we want to stop parsing when $$ would bind before ## after erasing the
                     // assertion. See https://github.com/microsoft/TypeScript/issues/63527.
                     let mut last_precedence = OperatorPrecedence::HIGHEST;
-                    if is_binary_expression(last_operand) {
-                        last_precedence =
-                            get_binary_operator_precedence(last_operand.operator_token().kind());
-                    }
+                    // Unary expressions cannot be exposed on the left of '**', but update expressions can.
+                    let unary_operator = match last_operand.kind() {
+                        SyntaxKind::BinaryExpression => {
+                            last_precedence = get_binary_operator_precedence(
+                                last_operand.operator_token().kind(),
+                            );
+                            SyntaxKind::Unknown
+                        }
+                        SyntaxKind::PrefixUnaryExpression => match last_operand.operator() {
+                            SyntaxKind::PlusPlusToken | SyntaxKind::MinusMinusToken => {
+                                SyntaxKind::Unknown
+                            }
+                            op => op,
+                        },
+                        SyntaxKind::DeleteExpression => SyntaxKind::DeleteKeyword,
+                        SyntaxKind::TypeOfExpression => SyntaxKind::TypeOfKeyword,
+                        SyntaxKind::VoidExpression => SyntaxKind::VoidKeyword,
+                        SyntaxKind::AwaitExpression => SyntaxKind::AwaitKeyword,
+                        SyntaxKind::TypeAssertionExpression => SyntaxKind::LessThanToken,
+                        _ => SyntaxKind::Unknown,
+                    };
                     if operator == SyntaxKind::SatisfiesKeyword {
                         let type_node = self.parse_type();
                         left_operand = self.make_satisfies_expression(left_operand, type_node);
@@ -691,6 +717,14 @@ impl<'a> Parser<'a> {
                     // Stop if the next operator would bind before the last operator when the assertion is erased.
                     let next_operator = self.re_scan_greater_than_token();
                     let next_precedence = get_binary_operator_precedence(next_operator);
+                    if next_operator == SyntaxKind::AsteriskAsteriskToken
+                        && unary_operator != SyntaxKind::Unknown
+                    {
+                        self.report_invalid_exponentiation_left_operand(
+                            last_operand,
+                            unary_operator,
+                        );
+                    }
                     if should_consume_binary_operator(
                         next_operator,
                         next_precedence,
@@ -724,7 +758,7 @@ impl<'a> Parser<'a> {
         self.check_js_syntax(node)
     }
 
-    // Go: parser.go:4721 makeBinaryExpression
+    // Go: parser.go:4842 makeBinaryExpression
     pub fn make_binary_expression(
         &mut self,
         left: Node,
@@ -739,10 +773,11 @@ impl<'a> Parser<'a> {
             operator_token,
             right,
         );
-        self.finish_node(node, pos)
+        self.finish_node(node, pos);
+        self.check_common_js_module_indicator(node)
     }
 
-    // Go: parser.go:4725 parseUnaryExpressionOrHigher
+    // Go: parser.go:4846 parseUnaryExpressionOrHigher
     pub fn parse_unary_expression_or_higher(&mut self) -> Node {
         // ES7 UpdateExpression:
         //      1) LeftHandSideExpression[?Yield]
@@ -788,26 +823,39 @@ impl<'a> Parser<'a> {
         let unary_operator = self.token;
         let simple_unary_expression = self.parse_simple_unary_expression();
         if self.token == SyntaxKind::AsteriskAsteriskToken {
-            let pos = skip_trivia(self.source_text, simple_unary_expression.pos());
-            let end = simple_unary_expression.end();
-            if simple_unary_expression.kind() == SyntaxKind::TypeAssertionExpression {
-                self.parse_error_at(
-                    pos,
-                    end,
-                    diag::A_type_assertion_expression_is_not_allowed_in_the_left_hand_side_of_an_exponentiation_expression_Consider_enclosing_the_expression_in_parentheses,
-                    args![],
-                );
-            } else {
-                debug_assert!(is_keyword_or_punctuation(unary_operator));
-                self.parse_error_at(
-                    pos,
-                    end,
-                    diag::An_unary_expression_with_the_0_operator_is_not_allowed_in_the_left_hand_side_of_an_exponentiation_expression_Consider_enclosing_the_expression_in_parentheses,
-                    args![token_to_string(unary_operator)],
-                );
-            }
+            self.report_invalid_exponentiation_left_operand(
+                simple_unary_expression,
+                unary_operator,
+            );
         }
         simple_unary_expression
+    }
+
+    // Go: parser.go:4878 reportInvalidExponentiationLeftOperand
+    #[cold]
+    fn report_invalid_exponentiation_left_operand(
+        &mut self,
+        expression: Node,
+        unary_operator: SyntaxKind,
+    ) {
+        let pos = skip_trivia(self.source_text, expression.pos());
+        let end = expression.end();
+        if expression.kind() == SyntaxKind::TypeAssertionExpression {
+            self.parse_error_at(
+                pos,
+                end,
+                diag::A_type_assertion_expression_is_not_allowed_in_the_left_hand_side_of_an_exponentiation_expression_Consider_enclosing_the_expression_in_parentheses,
+                args![],
+            );
+        } else {
+            debug_assert!(is_keyword_or_punctuation(unary_operator));
+            self.parse_error_at(
+                pos,
+                end,
+                diag::An_unary_expression_with_the_0_operator_is_not_allowed_in_the_left_hand_side_of_an_exponentiation_expression_Consider_enclosing_the_expression_in_parentheses,
+                args![token_to_string(unary_operator)],
+            );
+        }
     }
 
     // Go: parser.go:4764 isUpdateExpression
@@ -1267,15 +1315,15 @@ impl<'a> Parser<'a> {
         expression
     }
 
-    // Go: parser.go:5038 parseJsxTagName
+    // Go: parser.go:5163 parseJsxTagName
     pub fn parse_jsx_tag_name(&mut self) -> Node {
         let pos = self.node_pos();
         self.scan_jsx_identifier();
         let is_this = self.token == SyntaxKind::ThisKeyword;
-        let tag_name = self.parse_identifier_name_error_on_unicode_escape_sequence();
+        let tag_name = self.parse_jsx_identifier_name();
         if self.parse_optional(SyntaxKind::ColonToken) {
             self.scan_jsx_identifier();
-            let name = self.parse_identifier_name_error_on_unicode_escape_sequence();
+            let name = self.parse_jsx_identifier_name();
             let node = self.factory.new_jsx_namespaced_name(tag_name, name);
             return self.finish_node(node, pos);
         }
@@ -1284,6 +1332,18 @@ impl<'a> Parser<'a> {
             return self.finish_node(result, pos);
         }
         tag_name
+    }
+
+    // Go: parser.go:5179 parseJsxIdentifierName
+    fn parse_jsx_identifier_name(&mut self) -> Node {
+        if self.token == SyntaxKind::PrivateIdentifier {
+            // '#' is not a valid JSX identifier character. Consume the private identifier and produce a missing
+            // identifier, as parseRightSideOfDot does for `<a.#b />`.
+            self.parse_error_at_current_token(diag::Identifier_expected, args![]);
+            self.next_token();
+            return self.create_missing_identifier();
+        }
+        self.parse_identifier_name_error_on_unicode_escape_sequence()
     }
 
     // Go: parser.go:5054 parseJsxAttributes
@@ -1318,14 +1378,14 @@ impl<'a> Parser<'a> {
         self.finish_node(node, pos)
     }
 
-    // Go: parser.go:5076 parseJsxAttributeName
+    // Go: parser.go:5212 parseJsxAttributeName
     pub fn parse_jsx_attribute_name(&mut self) -> Node {
         let pos = self.node_pos();
         self.scan_jsx_identifier();
-        let attr_name = self.parse_identifier_name_error_on_unicode_escape_sequence();
+        let attr_name = self.parse_jsx_identifier_name();
         if self.parse_optional(SyntaxKind::ColonToken) {
             self.scan_jsx_identifier();
-            let name = self.parse_identifier_name_error_on_unicode_escape_sequence();
+            let name = self.parse_jsx_identifier_name();
             let node = self.factory.new_jsx_namespaced_name(attr_name, name);
             return self.finish_node(node, pos);
         }
@@ -1580,7 +1640,7 @@ impl<'a> Parser<'a> {
         self.parse_identifier_name()
     }
 
-    // Go: parser.go:5274 parseSuperExpression
+    // Go: parser.go:5420 parseSuperExpression
     pub fn parse_super_expression(&mut self) -> Node {
         let pos = self.node_pos();
         let mut expression = self.parse_keyword_expression();
@@ -1588,6 +1648,31 @@ impl<'a> Parser<'a> {
             let start_pos = self.node_pos();
             let type_arguments = self.try_parse_type_arguments_in_expression();
             if type_arguments.is_some() {
+                if self.is_template_start_of_tagged_template() {
+                    // A template following `super<...>` parses as a tagged template whose tag is a recovered
+                    // `super.` property access. End the property access at `super` with a missing identifier
+                    // at `startPos`, and place the type arguments on the tagged template so they stay inside
+                    // the AST with non-overlapping ranges. Only the missing member access is reported, as for
+                    // `super` followed by a template without type arguments.
+                    self.parse_error_at_current_token(
+                        diag::X_super_must_be_followed_by_an_argument_list_or_member_access,
+                        args![],
+                    );
+                    let name = self.create_missing_identifier_at(start_pos);
+                    let access = self.factory.new_property_access_expression(
+                        expression,
+                        Node::NIL, /*questionDotToken*/
+                        name,
+                        NodeFlags::NONE,
+                    );
+                    self.finish_node_with_end(access, pos, start_pos);
+                    return self.parse_tagged_template_rest(
+                        pos,
+                        access,
+                        Node::NIL, /*questionDotToken*/
+                        type_arguments,
+                    );
+                }
                 let end = self.node_pos();
                 self.parse_error_at(
                     start_pos,
@@ -1595,12 +1680,10 @@ impl<'a> Parser<'a> {
                     diag::X_super_may_not_use_type_arguments,
                     args![],
                 );
-                if !self.is_template_start_of_tagged_template() {
-                    let node = self
-                        .factory
-                        .new_expression_with_type_arguments(expression, type_arguments);
-                    expression = self.finish_node(node, pos);
-                }
+                let node = self
+                    .factory
+                    .new_expression_with_type_arguments(expression, type_arguments);
+                expression = self.finish_node(node, pos);
             }
         }
         if self.token == SyntaxKind::OpenParenToken
@@ -1971,7 +2054,7 @@ impl<'a> Parser<'a> {
         self.finish_node(node, pos)
     }
 
-    // Go: parser.go:5507 parseCallExpressionRest
+    // Go: parser.go:5662 parseCallExpressionRest
     pub fn parse_call_expression_rest(&mut self, pos: i32, mut expression: Node) -> Node {
         loop {
             expression = self
@@ -2018,7 +2101,8 @@ impl<'a> Parser<'a> {
                     },
                 );
                 let node = self.finish_node_with_id(node, pos);
-                expression = self.check_js_syntax(node);
+                self.check_js_syntax(node);
+                expression = self.check_common_js_module_indicator(node);
                 self.unparse_expression_with_type_arguments(inner, type_arguments, expression);
                 continue;
             }

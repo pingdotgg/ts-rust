@@ -38,6 +38,10 @@ pub struct Binder<'a> {
     pub(super) current_return_target: FlowNodeId,
     pub(super) current_true_target: FlowNodeId,
     pub(super) current_false_target: FlowNodeId,
+    /// Target of a nullish left operand of the ?? or ??= whose left operand is being bound
+    pub(super) current_nullish_target: FlowNodeId,
+    /// Target of a falsy, non-nullish left operand of that ?? or ??=
+    pub(super) current_falsy_target: FlowNodeId,
     pub(super) current_exception_target: FlowNodeId,
     pub(super) pre_switch_case_flow: FlowNodeId,
     /// The labels around the current node, the innermost last.
@@ -55,6 +59,7 @@ pub struct Binder<'a> {
     /// The labels that `finish_flow_label` gave back.
     free_labels: Vec<FlowNodeId>,
     pub(super) expando_assignments: Vec<ExpandoAssignmentInfo>,
+    pub(super) seen_common_js_module_indicator: bool,
     /// The binder fields of Go `ast.SourceFile`.
     pub(super) file_bind: FileBindData,
     /// The stack of `bind_binary_expression_flow`.
@@ -212,6 +217,8 @@ impl<'a> Binder<'a> {
             current_return_target: FlowNodeId::NIL,
             current_true_target: FlowNodeId::NIL,
             current_false_target: FlowNodeId::NIL,
+            current_nullish_target: FlowNodeId::NIL,
+            current_falsy_target: FlowNodeId::NIL,
             current_exception_target: FlowNodeId::NIL,
             pre_switch_case_flow: FlowNodeId::NIL,
             active_labels: Vec::new(),
@@ -226,6 +233,7 @@ impl<'a> Binder<'a> {
             flow_count: Cell::new(0),
             free_labels: Vec::new(),
             expando_assignments: Vec::new(),
+            seen_common_js_module_indicator: false,
             file_bind: FileBindData::default(),
             binary_frames: Vec::new(),
             searched_blocks: SearchedBlocks::default(),
@@ -283,11 +291,12 @@ impl<'a> Binder<'a> {
         exports
     }
 
-    /// Go `ast.IsExternalOrCommonJSModule(b.file)`, with the indicator that
-    /// the binder set.
+    // Go: binder/binder.go:964 isExternalOrCommonJSModule
+    /// Like `ast::is_external_or_common_js_module`, but a CommonJS file only
+    /// counts as a module once the walk has reached its first CommonJS
+    /// construct.
     pub(super) fn is_external_or_common_js_module(&self) -> bool {
-        self.info.external_module_indicator.is_some()
-            || self.file_bind.common_js_module_indicator.is_some()
+        self.info.external_module_indicator.is_some() || self.seen_common_js_module_indicator
     }
 }
 
@@ -757,7 +766,7 @@ impl Binder<'_> {
         let container = self.container;
         let has_export_modifier = get_combined_modifier_flags(node)
             .intersects(ModifierFlags::EXPORT)
-            || self.is_implicitly_exported_js_doc_declaration(node);
+            || is_implicitly_exported_js_doc_declaration(node);
         if symbol_flags.intersects(SymbolFlags::ALIAS) {
             if node.kind() == SyntaxKind::ExportSpecifier
                 || (node.kind() == SyntaxKind::ImportEqualsDeclaration && has_export_modifier)
@@ -965,7 +974,7 @@ impl Binder<'_> {
         FlowNodeId::new_reduce_label(&self.heap, data, antecedent)
     }
 
-    // Go: binder/binder.go:479 createFlowCondition
+    // Go: binder/binder.go:483 createFlowCondition
     pub(super) fn create_flow_condition(
         &self,
         flags: FlowFlags,
@@ -979,6 +988,14 @@ impl Binder<'_> {
             if flags.intersects(FlowFlags::TRUE_CONDITION) {
                 return antecedent;
             }
+            return self.unreachable_flow;
+        }
+        if flags.intersects(FlowFlags::NON_NULLISH)
+            && matches!(
+                skip_parentheses(expression).kind(),
+                SyntaxKind::TrueKeyword | SyntaxKind::NullKeyword
+            )
+        {
             return self.unreachable_flow;
         }
         if (expression.kind() == SyntaxKind::TrueKeyword

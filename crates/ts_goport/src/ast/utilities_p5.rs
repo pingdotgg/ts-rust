@@ -665,17 +665,16 @@ pub fn try_get_import_from_module_specifier(node: Node) -> Node {
     }
 }
 
-// Go: ast/utilities.go:4306 IsImplicitlyExportedJSDocDeclaration
+// Go: ast/utilities.go:4292 IsImplicitlyExportedJSDocDeclaration
+// PERF: Go tests the file first. The node answers it without a read of the
+// file, and nearly always with false.
 pub fn is_implicitly_exported_js_doc_declaration(node: Node) -> bool {
-    if !is_source_file(node.parent()) || !is_external_or_common_js_module(node.parent()) {
-        return false;
-    }
-    if is_js_type_alias_declaration(node) {
-        return true;
-    }
-    // A reparsed ModuleDeclaration synthesized from a JSDoc @typedef/@callback
-    // dotted name should also be treated as implicitly exported in modules.
-    is_module_declaration(node) && node.flags().intersects(NodeFlags::REPARSED)
+    (is_js_type_alias_declaration(node)
+        // A reparsed ModuleDeclaration synthesized from a JSDoc @typedef/@callback
+        // dotted name should also be treated as implicitly exported in modules.
+        || is_module_declaration(node) && node.flags().intersects(NodeFlags::REPARSED))
+        && is_source_file(node.parent())
+        && is_external_or_common_js_module(node.parent())
 }
 
 // Go: ast/utilities.go:4318 HasContextSensitiveParameters
