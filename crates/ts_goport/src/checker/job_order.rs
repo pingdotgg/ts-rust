@@ -163,7 +163,9 @@ impl Budget {
 
     fn paid(&self) -> u64 {
         let spent = self.spent.load(Ordering::Acquire);
-        spent - self.largest.load(Ordering::Relaxed)
+        // Another check can have become the largest one since this load, and
+        // then it is larger than `spent`.
+        spent.saturating_sub(self.largest.load(Ordering::Relaxed))
     }
 
     #[must_use]
