@@ -16,6 +16,7 @@
 //! - a use of a private member in another file counts only when Go checks
 //!   that file first, with the same checker (`ForeignNodes::hidden_uses`).
 
+use crate::checker::store_stats::Stats;
 use crate::prelude::*;
 use goport_cell::index_map::Entry;
 use goport_cell::list::Word;
@@ -52,6 +53,8 @@ pub struct FileJob {
     pub backwards: bool,
     /// The flow loops with a trail that the job has met (`flow_order.rs`).
     met_loops: FxIndexSet<FlowLoopKey>,
+    /// The check of the file must begin again (`Ended::AllLost`).
+    pub(super) is_lost: bool,
 }
 
 /// The step that takes back one change of a job.
@@ -228,6 +231,33 @@ impl Checker {
         }
         let errors = self.start_errors.iter();
         self.job = FileJob::with_errors(errors.filter(|error| error.file == file));
+    }
+
+    /// The job of `file` is lost. It begins again, and finds the values of the
+    /// other threads.
+    #[cold]
+    pub(super) fn begin_file_again(&mut self, file: Node) {
+        Stats::add(|stats| &stats.lost_files, 1);
+        let mut old = std::mem::take(&mut self.job);
+        self.end_file();
+        self.begin_file(file);
+        self.job.backwards = old.backwards;
+        // As for a lost statement (`FileJob::log`).
+        self.job.renamed_binding_elements_in_types = old.renamed_binding_elements_in_types;
+        if let Some(links) = old.files.remove(&file) {
+            let mine = self.source_file_links(file);
+            mine.deferred_nodes = links.deferred_nodes;
+            mine.identifier_check_nodes = links.identifier_check_nodes;
+        }
+        self.was_canceled = false;
+        self.limit_decides.set(false);
+        self.first_file_decides = false;
+        self.cycle_decides = false;
+        let foreign = self.foreign_nodes.get();
+        if let Some(mut found) = foreign.and_then(|foreign| foreign.of(file)) {
+            found.has_ended = false;
+            found.unused.clear();
+        }
     }
 
     /// The job ends. Nothing that only this job can know stays in the checker.

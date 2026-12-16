@@ -421,10 +421,11 @@ fact_maps! {
     /// Go `flowLoopCache`.
     FlowLoopType(FlowLoopKey) -> TypeId, flow_loop_types: FxHashMap<FlowLoopKey, TypeId>,
         |key| fold_mul(key.ref_key.lo, object_code(Kind::FlowLoopType, key.flow_node.bits()));
-    /// Only in a store: see `flow_order.rs`. Three words: if the loop has
-    /// grown, the type that the first walk has found, and if that was
-    /// incomplete. Then three for each step of that walk: the flow node, its
-    /// type, and if that was incomplete.
+    /// Only in a store: see `flow_order.rs`. If the loop has grown, the type
+    /// that the first walk has found, and if that was incomplete. The number
+    /// of values that only the first walk needs, and two words for each. Then
+    /// three words for each step of that walk: the flow node, its type, and if
+    /// that was incomplete.
     FlowLoopTrail(FlowLoopKey) -> List<u32>, flow_loop_trails: FxHashMap<FlowLoopKey, List<u32>>,
         |key| fold_mul(key.ref_key.lo, object_code(Kind::FlowLoopTrail, key.flow_node.bits()));
     /// Go `contextFreeTypes`.
@@ -1711,18 +1712,19 @@ impl Checker {
     }
 
     /// Runs `run` to see its result. It leaves nothing, as a lost computation.
+    /// Also true when it has changed older state, as a cycle does.
     #[cold]
-    pub(super) fn try_out<R>(&mut self, run: impl FnOnce(&mut Self) -> R) -> R {
+    pub(super) fn try_out<R>(&mut self, run: impl FnOnce(&mut Self) -> R) -> (R, bool) {
         let older = self.older_state();
         let changes = self.frames.values.begin_trial(self.job.changes());
         let result = run(self);
         let start = self.frames.values.start();
         self.close_inference_contexts(start);
-        let mark = self.frames.values.end_trial(changes);
+        let (mark, has_changed) = self.frames.values.end_trial(changes);
         self.job.undo(mark);
         self.lose_memos(start);
         self.set_back(older);
-        result
+        (result, has_changed)
     }
 
     /// All that `changes_older` is for, and the counts of the statement.
@@ -1831,6 +1833,11 @@ impl Checker {
                 lost
             }
             Ended::Lost => true,
+            Ended::AllLost => {
+                self.lose_memos(0);
+                self.job.is_lost = self.checking_file.is_some();
+                !self.job.is_lost
+            }
         };
         if lost {
             self.lose_memos(start);

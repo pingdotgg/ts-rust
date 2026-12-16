@@ -172,6 +172,11 @@ pub enum Ended<P> {
     Group(Group<P>),
     /// The errors of the statement can be wrong. It must run again.
     Lost,
+    /// The statement has used a value that a statement before it has made, and
+    /// another thread has another one now. No private value is left, also none
+    /// from before. So all statements must run again, in their order: what the
+    /// first one computes can depend on it.
+    AllLost,
 }
 
 /// The state of the frames of one thread.
@@ -661,14 +666,16 @@ impl<P: Copy + PartialEq> Frames<P> {
         std::mem::take(&mut self.changes)
     }
 
-    /// As `lose_running`, for `begin_trial`.
+    /// As `lose_running`, for `begin_trial`. Also true when the trial has
+    /// changed older state.
     ///
     /// # Panics
     ///
     /// See `start`.
-    pub fn end_trial(&mut self, changes: Vec<(Time, Time)>) -> u32 {
+    pub fn end_trial(&mut self, changes: Vec<(Time, Time)>) -> (u32, bool) {
+        let has_changed = self.has_changed_older(self.start());
         self.changes = changes;
-        self.lose_running()
+        (self.lose_running(), has_changed)
     }
 
     /// The commit of `group` has failed, and its head has a value of another
@@ -867,9 +874,12 @@ impl<P: Copy + PartialEq> Frames<P> {
             self.lose();
             return Ended::Final;
         }
+        if mixed < older {
+            self.drop_from(0);
+            return Ended::AllLost;
+        }
         if is_lost {
-            // Before `older`: a statement before this one has made it.
-            self.drop_from(if mixed < older { 0 } else { older });
+            self.drop_from(older);
             return Ended::Lost;
         }
         // A computation that stopped at a limit is never final, and so is each

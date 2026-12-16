@@ -24,7 +24,7 @@
 //!
 //! Without a store nothing here runs.
 
-use crate::checker::checker_p01::FlowLoopKey;
+use crate::checker::checker_p01::{FlowLoopKey, TypeResolution, TypeSystemEntity};
 use crate::checker::flow_p1::{FlowState, FlowType, SharedFlow};
 use crate::checker::frames::{FlowLoopTrail, FlowLoopType, Frame};
 use crate::prelude::*;
@@ -64,6 +64,19 @@ pub struct MetLoops {
     is_foreign: bool,
     /// This job has walked one of them before.
     is_later: bool,
+}
+
+/// The place in a trail that has the number of its needs.
+const NEEDS: usize = 3;
+
+fn words_of(resolution: &TypeResolution) -> [u32; 2] {
+    let object = match resolution.target {
+        TypeSystemEntity::Node(node) => node.to_bits(),
+        TypeSystemEntity::Symbol(symbol) => symbol.to_bits(),
+        TypeSystemEntity::Type(t) => t.to_bits(),
+        TypeSystemEntity::Signature(signature) => signature.to_bits(),
+    };
+    [resolution.property_name.0 as u32, object]
 }
 
 /// What the antecedents of a loop give.
@@ -126,6 +139,12 @@ impl Checker {
                 let is_new = self.is_new_loop(key);
                 f.loops.is_foreign |= is_new;
                 f.loops.is_later |= !is_new;
+                if self.is_in_need(trail) {
+                    if is_new {
+                        self.first_decides();
+                    }
+                    self.never_final();
+                }
                 is_new
             }
             order => order == LoopOrder::First,
@@ -145,7 +164,7 @@ impl Checker {
         trail: List<u32>,
         found: FlowType,
     ) -> Option<FlowType> {
-        let &[has_grown, t, incomplete, ..] = &*trail.all() else {
+        let &[has_grown, t, incomplete, _, ..] = &*trail.all() else {
             return None;
         };
         let first = FlowType {
@@ -162,7 +181,8 @@ impl Checker {
     /// Goes on as the walk that has made `trail`.
     fn follow_trail(&mut self, trail: List<u32>) {
         let low = self.low();
-        let mut words = trail.into_iter().skip(3);
+        let notes = NEEDS + 1 + 2 * trail.all()[NEEDS] as usize;
+        let mut words = trail.into_iter().skip(notes);
         while let (Some(flow), Some(t), Some(incomplete)) =
             (words.next(), words.next(), words.next())
         {
@@ -216,18 +236,24 @@ impl Checker {
             self.compare_loop_orders(f, found, &walk);
         }
         if is_read || inside.has_trail {
-            let trail = if inside.is_later {
-                self.try_order(f, LoopOrder::First, |c, f| {
-                    let first = c.shared_flows.len();
-                    let found = walk(c, f);
-                    c.trail_since(first, found, has_grown)
+            let (trail, needs) = if inside.is_later {
+                self.with_needs(|c| {
+                    let trial = c.try_order(f, LoopOrder::First, |c, f| {
+                        let first = c.shared_flows.len();
+                        let found = walk(c, f);
+                        c.trail_since(first, found, has_grown)
+                    });
+                    trial.0
                 })
             } else {
-                self.trail_since(first, found, has_grown)
+                (self.trail_since(first, found, has_grown), Vec::new())
             };
-            if let Some(trail) = trail {
-                let trail = self.list(&trail);
+            if trail.len() > NEEDS + 1 || trail[2] != 0 || !needs.is_empty() {
+                let trail = self.trail_with(trail, &needs);
                 let _ = self.set(FlowLoopTrail(key), trail);
+                if self.is_in_need(trail) {
+                    self.never_final();
+                }
             }
         }
         let losses = self.losses();
@@ -253,11 +279,12 @@ impl Checker {
     /// The `FlowLoopTrail` of a walk that has found `found` and has noted what
     /// is there since `first`. When the loop has not grown, the complete types
     /// are the same in each walk.
-    fn trail_since(&self, first: usize, found: FlowType, has_grown: bool) -> Option<Vec<u32>> {
+    fn trail_since(&self, first: usize, found: FlowType, has_grown: bool) -> Vec<u32> {
         let mut trail = vec![
             u32::from(has_grown),
             found.t.to_bits(),
             u32::from(found.incomplete),
+            0,
         ];
         for noted in &self.shared_flows[first..] {
             let FlowType { t, incomplete } = noted.flow_type;
@@ -265,7 +292,58 @@ impl Checker {
                 trail.extend([noted.flow.to_bits(), t.to_bits(), u32::from(incomplete)]);
             }
         }
-        (trail.len() > 3 || found.incomplete).then_some(trail)
+        trail
+    }
+
+    fn trail_with(&self, mut trail: Vec<u32>, needs: &[[u32; 2]]) -> List<u32> {
+        trail[NEEDS] = needs.len() as u32;
+        trail.splice(NEEDS + 1..NEEDS + 1, needs.iter().flatten().copied());
+        self.list(&trail)
+    }
+
+    /// Runs a trial. Gives its result, and the values of the resolution stack
+    /// that it has asked for and that are not known now.
+    fn with_needs<R>(&mut self, trial: impl FnOnce(&mut Self) -> R) -> (R, Vec<[u32; 2]>) {
+        let around = self.resolution_log.replace(Vec::new());
+        let result = trial(self);
+        let log = std::mem::replace(&mut self.resolution_log, around).unwrap_or_default();
+        let mut needs: Vec<_> = (log.iter())
+            .filter(|&asked| !self.type_resolution_has_property(asked))
+            .map(words_of)
+            .collect();
+        needs.sort_unstable();
+        needs.dedup();
+        if let Some(around) = &mut self.resolution_log {
+            around.extend(log);
+        }
+        (result, needs)
+    }
+
+    /// For `push_type_resolution`.
+    #[cold]
+    pub(super) fn log_resolution(
+        &mut self,
+        target: TypeSystemEntity,
+        property_name: TypeSystemPropertyName,
+    ) {
+        if let Some(log) = &mut self.resolution_log {
+            log.push(TypeResolution {
+                time: 0,
+                target,
+                property_name,
+                result: true,
+            });
+        }
+    }
+
+    /// The first walk of the loop of `trail` needs a value that is computed
+    /// now. So in that order Go finds a cycle here, which gives the value the
+    /// type `any`.
+    fn is_in_need(&self, trail: List<u32>) -> bool {
+        let words = trail.all();
+        let needs = words[NEEDS + 1..].chunks_exact(2).take(words[NEEDS] as usize);
+        let mut needs = needs.map(|need| [need[0], need[1]]);
+        needs.any(|need| (self.type_resolutions.iter()).any(|open| words_of(open) == need))
     }
 
     /// `walk` has given `found` for `f`. When Go can have another answer in
@@ -282,13 +360,14 @@ impl Checker {
         }
     }
 
-    /// Runs `walk` in another order. It leaves nothing.
+    /// Runs `walk` in another order. It leaves nothing. Also true when it has
+    /// found a cycle.
     fn try_order<R>(
         &mut self,
         f: &FlowState,
         order: LoopOrder,
         walk: impl FnOnce(&mut Checker, &mut FlowState) -> R,
-    ) -> R {
+    ) -> (R, bool) {
         self.try_out(|c| {
             let first = c.shared_flows.len();
             let mut f = f.clone();
@@ -307,10 +386,14 @@ impl Checker {
         found: FlowType,
         walk: &dyn Fn(&mut Checker, &mut FlowState) -> FlowType,
     ) {
-        let is_same = [LoopOrder::First, LoopOrder::Later]
-            .iter()
-            .all(|&order| self.try_order(f, order, |c, f| walk(c, f).t) == found.t);
-        if !is_same {
+        // Also an error or a cycle can be there in one order only.
+        let [first, later] = [LoopOrder::First, LoopOrder::Later].map(|order| {
+            self.try_order(f, order, |c, f| {
+                let errors = c.job.errors;
+                (walk(c, f).t, c.job.errors - errors)
+            })
+        });
+        if first != later || first.0.0 != found.t {
             if f.loops.is_foreign {
                 self.first_decides();
             }

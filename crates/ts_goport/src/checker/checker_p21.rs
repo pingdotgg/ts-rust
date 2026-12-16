@@ -209,6 +209,9 @@ impl Checker {
         target: TypeSystemEntity,
         property_name: TypeSystemPropertyName,
     ) -> bool {
+        if self.resolution_log.is_some() {
+            self.log_resolution(target, property_name);
+        }
         let resolution_cycle_start_index =
             self.find_resolution_cycle_start_index(target, property_name);
         if resolution_cycle_start_index >= 0 {

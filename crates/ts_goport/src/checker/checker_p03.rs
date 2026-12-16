@@ -203,7 +203,22 @@ impl Checker {
     }
 
     // Go: checker/checker.go:2263 checkSourceFile
+    // PORT: in a store the check can be lost (`FileJob::is_lost`).
     pub fn check_source_file(&mut self, ctx: &Context, source_file: Node, check_unused: bool) {
+        for round in 0.. {
+            self.check_source_file_once(ctx, source_file, check_unused);
+            if !self.job.is_lost {
+                return;
+            }
+            // A fault, as in `run_statement`.
+            if round == 10 {
+                return self.reach_limit();
+            }
+            self.begin_file_again(source_file);
+        }
+    }
+
+    fn check_source_file_once(&mut self, ctx: &Context, source_file: Node, check_unused: bool) {
         self.ctx = Some(ctx.clone());
         let save_checking_file = std::mem::replace(&mut self.checking_file, source_file);
         // Go `defer tr.Push(...)()` inside the block: the event ends when the
@@ -222,7 +237,11 @@ impl Checker {
             self.effect_relation_errors.remove(&source_file);
             // Grammar checking
             self.check_grammar_source_file(source_file);
-            self.job.renamed_binding_elements_in_types = Vec::new();
+            // PORT: the job of a store has a list of its own, and keeps it when
+            // the check begins again.
+            if !self.has_frames() {
+                self.job.renamed_binding_elements_in_types = Vec::new();
+            }
             self.check_source_elements(source_file.statements());
             self.check_deferred_nodes(source_file);
             if is_external_or_common_js_module(source_file) {
@@ -639,6 +658,10 @@ impl Checker {
             }
             self.check_deferred_node(node);
             i += 1;
+        }
+        if self.job.is_lost {
+            // The next round needs them.
+            return;
         }
         // Go (#4825) replaces the set so its storage is freed.
         self.source_file_links(context).deferred_nodes = Default::default();
