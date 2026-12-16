@@ -5,7 +5,7 @@
 //! `self.mapper_map(m, t)`.
 
 use crate::prelude::*;
-use goport_cell::list::{List, Word};
+use goport_cell::list::{Grow, List, Word};
 
 // TypeMapperKind
 
@@ -40,8 +40,14 @@ pub enum MapperData {
     Simple,
     /// Go `ArrayTypeMapper`: `a` list of sources, `b` list of targets.
     Array,
+    /// Go `ArrayTypeMapper` of `fillMissingTypeArguments`: `a` list of
+    /// sources, `b` list of the targets so far. The others are the error type.
+    Defaults,
     /// Go `ArrayToSingleTypeMapper`: `a` list of sources, `b` target.
     ArrayToSingle,
+    /// Go `ArrayToSingleTypeMapper` of `newBackreferenceMapper`: the sources
+    /// are the type parameters of the context `a` from number `b` on.
+    Backreference,
     /// Go `DeferredTypeMapper`: `a` list of sources, `b` the index of the
     /// targets in `Checker::deferred_mapper_targets`.
     Deferred,
@@ -57,7 +63,7 @@ pub enum MapperData {
 }
 
 goport_cell::scalar_enum!(
-    MapperData: Base Simple Array ArrayToSingle Deferred Function Merged Composite; Inference
+    MapperData: Base Simple Array Defaults ArrayToSingle Backreference Deferred Function Merged Composite; Inference
 );
 
 goport_cell::heap_struct! {
@@ -99,7 +105,10 @@ impl MapperId {
     pub fn sources(self) -> List<TypeId> {
         debug_assert!(matches!(
             self.data(),
-            MapperData::Array | MapperData::ArrayToSingle | MapperData::Deferred
+            MapperData::Array
+                | MapperData::Defaults
+                | MapperData::ArrayToSingle
+                | MapperData::Deferred
         ));
         List::from_bits(self.a())
     }
@@ -108,8 +117,17 @@ impl MapperId {
     #[inline(always)]
     #[must_use]
     pub fn targets(self) -> List<TypeId> {
-        debug_assert_eq!(self.data(), MapperData::Array);
+        debug_assert!(matches!(
+            self.data(),
+            MapperData::Array | MapperData::Defaults
+        ));
         List::from_bits(self.b())
+    }
+
+    /// The new targets of a mapper of `new_defaults_type_mapper`.
+    pub fn set_default_targets(self, targets: Grow<TypeId>) {
+        debug_assert_eq!(self.data(), MapperData::Defaults);
+        self.set_b(targets.bits());
     }
 
     /// Go `m1` of a `MergedTypeMapper` or a `CompositeTypeMapper`.
@@ -139,7 +157,7 @@ impl MapperId {
     pub fn kind(self) -> TypeMapperKind {
         match self.data() {
             MapperData::Simple => TypeMapperKind::Simple,
-            MapperData::Array => TypeMapperKind::Array,
+            MapperData::Array | MapperData::Defaults => TypeMapperKind::Array,
             MapperData::Merged => TypeMapperKind::Merged,
             // Go: TypeMapperBase.Kind for every other mapper.
             _ => TypeMapperKind::Unknown,
@@ -198,9 +216,21 @@ impl Checker {
                     None => t,
                 }
             }
+            MapperData::Defaults => match m.sources().iter().position(|&s| s == t) {
+                Some(i) => m.targets().get(i).copied().unwrap_or(self.error_type),
+                None => t,
+            },
             MapperData::ArrayToSingle => {
                 if m.sources().contains(&t) {
                     return m.target();
+                }
+                t
+            }
+            MapperData::Backreference => {
+                let context = self.inference_context(InferenceContextId(m.a()));
+                let mut forward = context.inferences[m.b() as usize..].iter();
+                if forward.any(|i| i.type_parameter == t) {
+                    return self.unknown_type;
                 }
                 t
             }
@@ -326,18 +356,13 @@ impl Checker {
     // Maps forward-references to later types parameters to the empty object type.
     // This is used during inference when instantiating type parameter defaults.
     // Go: checker/mapper.go:144 newBackreferenceMapper
+    // PERF: Go makes a list of the type parameters for each default.
     pub fn new_backreference_mapper(
         &mut self,
         context: InferenceContextId,
         index: i32,
     ) -> MapperId {
-        let type_parameters: Vec<TypeId> = self.inference_context(context).inferences
-            [index as usize..]
-            .iter()
-            .map(|i| i.type_parameter)
-            .collect();
-        let unknown_type = self.unknown_type;
-        self.new_array_to_single_type_mapper(&type_parameters, unknown_type)
+        self.alloc_type_mapper(MapperData::Backreference, context.0, index as u32)
     }
 
     // Go: checker/mapper.go:169 newSimpleTypeMapper
@@ -362,6 +387,16 @@ impl Checker {
     ) -> MapperId {
         // Go: checker/mapper.go:213 (*ArrayTypeMapper).MapsThisOnly
         self.alloc_list_mapper(MapperData::Array, sources, targets.bits())
+    }
+
+    /// The mapper of `fill_missing_type_arguments`.
+    pub fn new_defaults_type_mapper(
+        &mut self,
+        sources: &[TypeId],
+        targets: Grow<TypeId>,
+    ) -> MapperId {
+        let sources = self.list(sources);
+        self.alloc_list_mapper(MapperData::Defaults, sources, targets.bits())
     }
 
     // Go: checker/mapper.go:225 newArrayToSingleTypeMapper
@@ -417,29 +452,26 @@ impl Checker {
         fixing: bool,
         t: TypeId,
     ) -> TypeId {
-        let count = self.inference_context(n).inferences.len();
-        for i in 0..count {
-            let inference = &self.inference_context(n).inferences[i];
-            if t == inference.type_parameter {
-                let fix = fixing && !inference.is_fixed;
-                // The inferred type can change until the inference is fixed.
-                lazy::touch();
-                if fix {
-                    // Before we commit to a particular inference (and thus lock out any further inferences),
-                    // we infer from any intra-expression inference sites we have collected.
-                    self.infer_from_intra_expression_sites(n);
-                    // PORT: Go clearCachedInferences(m.n.inferences), inlined
-                    // over the context's inference list.
-                    for info in self.inference_context_mut(n).inferences.iter_mut() {
-                        if !info.is_fixed {
-                            info.inferred_type = TypeId::NIL;
-                        }
-                    }
-                    self.inference_context_mut(n).inferences[i].is_fixed = true;
+        let inferences = &self.inference_context(n).inferences;
+        let Some(i) = inferences.iter().position(|i| i.type_parameter == t) else {
+            return t;
+        };
+        let fix = fixing && !inferences[i].is_fixed;
+        // The inferred type can change until the inference is fixed.
+        lazy::touch();
+        if fix {
+            // Before we commit to a particular inference (and thus lock out any further inferences),
+            // we infer from any intra-expression inference sites we have collected.
+            self.infer_from_intra_expression_sites(n);
+            // PORT: Go clearCachedInferences(m.n.inferences), inlined
+            // over the context's inference list.
+            for info in self.inference_context_mut(n).inferences.iter_mut() {
+                if !info.is_fixed {
+                    info.inferred_type = TypeId::NIL;
                 }
-                return self.get_inferred_type(n, i as i32);
             }
+            self.inference_context_mut(n).inferences[i].is_fixed = true;
         }
-        t
+        self.get_inferred_type(n, i as i32)
     }
 }

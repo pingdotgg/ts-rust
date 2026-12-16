@@ -1462,18 +1462,17 @@ impl Checker {
         }
         let num_type_arguments = type_arguments.len();
         if is_java_script_implicit_any || num_type_arguments < num_type_parameters {
-            let mut result = frees(vec![TypeId::NIL; num_type_parameters]);
             // PORT: Go `copy` copies min(len(dst), len(src)) elements.
             let copied = num_type_arguments.min(num_type_parameters);
-            result[..copied].copy_from_slice(&type_arguments[..copied]);
-            // Map invalid forward references in default types to the error type
-            for i in num_type_arguments..num_type_parameters {
-                result[i] = self.error_type;
-            }
+            let mut result: Grow<TypeId> = Grow::new(&self.heap, &type_arguments[..copied]);
+            // PORT: Go makes a mapper for each default. All of them share two
+            // lists and see each new argument, so one is enough. It maps
+            // invalid forward references in default types to the error type.
+            let mapper = self.new_defaults_type_mapper(type_parameters, result);
             let base_default_type =
                 self.get_default_type_argument_type(is_java_script_implicit_any);
-            for i in num_type_arguments..num_type_parameters {
-                let mut default_type = self.get_default_from_type_parameter(type_parameters[i]);
+            for &type_parameter in &type_parameters[copied..] {
+                let mut default_type = self.get_default_from_type_parameter(type_parameter);
 
                 if is_java_script_implicit_any
                     && default_type.is_some()
@@ -1483,17 +1482,15 @@ impl Checker {
                     default_type = self.any_type;
                 }
 
-                if default_type.is_some() {
-                    // PORT: Go's mapper shares the `result` backing array, so a
-                    // mapper kept by a lazily resolved instantiation sees later
-                    // writes. `new_type_mapper` copies the targets here.
-                    let m = self.new_type_mapper(type_parameters, &result);
-                    result[i] = self.instantiate_type(default_type, m);
+                let argument = if default_type.is_some() {
+                    self.instantiate_type(default_type, mapper)
                 } else {
-                    result[i] = base_default_type;
-                }
+                    base_default_type
+                };
+                result = result.push(&self.heap, argument);
+                mapper.set_default_targets(result);
             }
-            return result;
+            return frees(result.to_vec());
         }
         frees(type_arguments.to_vec())
     }
