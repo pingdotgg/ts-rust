@@ -254,8 +254,19 @@ changed=$(git -C "$tree" diff --name-only "$from" -- crates/ts_goport/tests UPST
 rc=0
 map=()
 if ((${#maps[@]})); then
-  # compare-tests.py takes one map, and a header only as its first line.
-  grep -hv '^oldSuite' "${maps[@]}" > "$out/name-map.tsv" || true
+  # compare-tests.py takes one map, and a header only as its first line. A new name of one map can be an old name of
+  # a map after it: then the test has the name of the last one.
+  python3 - "${maps[@]}" > "$out/name-map.tsv" << 'PY'
+import sys
+maps = [[line.rstrip('\n').split('\t') for line in open(name) if not line.startswith('oldSuite') and line.strip()]
+        for name in sys.argv[1:]]
+for i, rows in enumerate(maps):
+    for row in rows:
+        for later in maps[i + 1:]:
+            for old_suite, old_name, suite, name, why in (r[:5] for r in later if r[:2] == row[2:4]):
+                row[2:5] = [suite, name, f'{row[4]}; {why}']
+        print('\t'.join(row))
+PY
   map=(--name-map "$out/name-map.tsv")
 fi
 python3 "$main/scripts/goport/compare-tests.py" "$base" "$out/results.json" "${map[@]}" --out "$out/compare.json" || rc=$?
