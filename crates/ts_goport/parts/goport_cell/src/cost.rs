@@ -15,16 +15,13 @@ use crate::store_only::HAS_STORE;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
+/// The most costs of a process.
+const LEN: u32 = 1 << 22;
 const CHUNK: usize = 1 << 12;
-const CHUNKS: usize = 1 << 10;
-const LEN: u32 = (CHUNK * CHUNKS) as u32;
+const CHUNKS: usize = LEN as usize / CHUNK;
 
 /// The words from here to `BUSY` are costs. The heap gives no such handle.
-pub(crate) const FIRST: u32 = if HAS_STORE {
-    BUSY - LEN
-} else {
-    BUSY
-};
+pub(crate) const FIRST: u32 = if HAS_STORE { BUSY - LEN } else { BUSY };
 
 /// The largest number that is a value and no cost.
 pub const MAX_VALUE: u32 = FIRST - 1;
@@ -118,6 +115,9 @@ mod tests {
         assert_eq!(CostId::of(id.word()), Some(id));
         assert_eq!((value_of(id.word()), value_of(9)), (9, 9));
         assert_eq!((id.get().steps, id.get().parts[0].get().steps), (50, 100));
-        assert_eq!([CostId::of(NIL), CostId::of(BUSY), CostId::of(9)], [None; 3]);
+        assert_eq!(
+            [CostId::of(NIL), CostId::of(BUSY), CostId::of(9)],
+            [None; 3]
+        );
     }
 }
