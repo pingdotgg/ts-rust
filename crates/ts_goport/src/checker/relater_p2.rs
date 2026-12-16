@@ -297,7 +297,7 @@ impl Checker {
         true
     }
 
-    // Go: checker/relater.go:967 getUnmatchedProperty
+    // Go: checker/relater.go:989 getUnmatchedProperty
     pub fn get_unmatched_property(
         &mut self,
         source: TypeId,
@@ -305,13 +305,30 @@ impl Checker {
         require_optional_properties: bool,
         match_discriminant_properties: bool,
     ) -> SymbolId {
-        self.get_unmatched_properties_worker(
+        let unmatched = self.get_unmatched_properties_worker(
             source,
             target,
             require_optional_properties,
             match_discriminant_properties,
             None,
-        )
+        );
+        if unmatched.is_some() && self.is_type_only_star_export(target, unmatched) {
+            return SymbolId::NIL;
+        }
+        unmatched
+    }
+
+    /// Go `getUnmatchedPropertiesWorker` ends its walk at the first property
+    /// that `source` does not have, and returns what `target` finds for its
+    /// name. A module finds nothing for a name of an `export type *`. So the
+    /// result is nil there: no property is unmatched.
+    pub fn is_type_only_star_export(&self, target: TypeId, property: SymbolId) -> bool {
+        let module = target.symbol();
+        module.is_some()
+            && module.flags().intersects(SymbolFlags::VALUE_MODULE)
+            && self
+                .type_only_export_star(module, property.name().into())
+                .is_some()
     }
 
     // Go: checker/relater.go:971 getUnmatchedProperties

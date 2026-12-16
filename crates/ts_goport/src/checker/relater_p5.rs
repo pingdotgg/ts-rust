@@ -624,12 +624,21 @@ impl Checker {
         let seen = self.changes();
         let mut target_props = self.lazy_properties_of_type(target);
         let mut pairs = goport_cell::small::SmallVec::new();
-        let unmatched_property = self.pair_properties(
+        let mut unmatched_property = self.pair_properties(
             source,
             target_props,
             require_optional_properties,
             &mut pairs,
         );
+        if unmatched_property.is_some() && self.is_type_only_star_export(target, unmatched_property)
+        {
+            unmatched_property = SymbolId::NIL;
+            // The walk ended before the last property.
+            let properties = target_props.declared().enumerate();
+            pairs = properties
+                .map(|(i, property)| (i as u32, property, SymbolId::NIL))
+                .collect();
+        }
         if unmatched_property.is_some() {
             if report_errors && self.should_report_unmatched_property_error(source, target) {
                 self.report_unmatched_property(
