@@ -1434,7 +1434,7 @@ fn sorted(paths: &FxHashSet<Path>) -> Vec<&str> {
 /// The fields of a resolved module, for `debug_check_answer`.
 fn describe(module: &ResolvedModule) -> String {
     format!(
-        "{} {} {} {} {} {:?} {} {} {:?}",
+        "{} {} {} {} {} {:?} {} {} {} {:?}",
         module.resolved_file_name,
         module.original_path,
         module.extension,
@@ -1443,6 +1443,7 @@ fn describe(module: &ResolvedModule) -> String {
         module.package_id,
         module.is_external_library_import,
         module.alternate_result,
+        module.unclaimed_content_mapper_file,
         module.resolution_diagnostics,
     )
 }

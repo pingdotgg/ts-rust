@@ -729,7 +729,7 @@ impl ParsedCommandLine {
         })
     }
 
-    // Go: tsoptions/parsedcommandline.go:306 (*ParsedCommandLine).WildcardDirectoryGlobs
+    // Go: tsoptions/parsedcommandline.go:295 (*ParsedCommandLine).WildcardDirectoryGlobs
     // PORT: Go returns nil when `WildcardDirectories` is a nil map. The Rust
     // map is empty there, which gives an empty list; the caller only tests
     // the length and the members. Go builds the list in map order, which
@@ -746,7 +746,7 @@ impl ParsedCommandLine {
                 } else {
                     &file_glob
                 };
-                if let Ok(parsed) = glob_parse(&format!("{}/{}", normalize_path(dir), pattern)) {
+                if let Ok(parsed) = glob_parse(&combine_paths(dir, &[pattern])) {
                     globs.push(parsed);
                 }
             }
