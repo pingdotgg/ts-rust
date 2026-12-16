@@ -634,7 +634,7 @@ pub(crate) struct VersionTables {
     /// `go_split` by file index, with the place of the file in the program
     /// (`place_in_go`).
     places_in_go: OnceLock<Vec<(usize, usize)>>,
-    /// As `places_in_go`, for Go with the most checkers (`line_before`).
+    /// As `places_in_go`, for Go with more checkers (`line_before`).
     places_in_lines: OnceLock<Vec<(usize, usize)>>,
     /// Go `Program.declarationDiagnosticCache`.
     declaration_diagnostic_cache: Mutex<DeclarationDiagnostics>,
@@ -2811,18 +2811,29 @@ fn places_with(tables: &VersionTables, checkers: &[usize]) -> Vec<(usize, usize)
     places
 }
 
-/// Fast mode: the files that Go checks before `file` with the same checker when
-/// it has the most checkers that it can have. In a program for which Go has one
-/// answer, no other file can change what it says about `file`.
+/// Fast mode: how many files a checker of Go has at most in a line
+/// (`line_before`), about, in a program with so many files that 16 checkers have
+/// more.
+const FILES_IN_LINE: usize = 16;
+
+/// Fast mode: the files that one checker of Go checks before `file` when Go has
+/// many checkers: 16, or more in a large program. Then a checker has few files,
+/// and they belong together. In a program for which Go gives one answer with
+/// each number of checkers, no other file can change what it says about `file`.
 fn line_before(file: Node) -> Vec<Node> {
     with_tables(|tables| {
-        let places = || places_with(tables, tables.go_split.most_checkers());
-        let places = tables.places_in_lines.get_or_init(places);
+        let is_checked = |file: Node| !skip_type_checking(file, false);
+        let places = tables.places_in_lines.get_or_init(|| {
+            let files = tables.source_files.iter();
+            let count = files.filter(|&&file| is_checked(file)).count();
+            let count = (count / FILES_IN_LINE).clamp(16, 256);
+            places_with(tables, &tables.go_split.split(count))
+        });
         let (checker, at) = places[file.file_index()];
         let before = tables.source_files[..at].iter().copied();
         before
             .filter(|other| places[other.file_index()].0 == checker)
-            .filter(|&other| !skip_type_checking(other, false))
+            .filter(|&other| is_checked(other))
             .collect()
     })
 }

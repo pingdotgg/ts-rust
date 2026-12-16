@@ -1089,7 +1089,6 @@ pub(super) struct GoSplit {
     /// The number of checkers of Go.
     checker_count: OnceLock<usize>,
     checkers: OnceLock<Vec<usize>>,
-    most_checkers: OnceLock<Vec<usize>>,
 }
 
 impl GoSplit {
@@ -1111,13 +1110,8 @@ impl GoSplit {
         self.checkers.get_or_init(|| self.split(*count))
     }
 
-    /// As `checkers`, for Go with the most checkers that it can have. So a
-    /// checker has only files that belong together.
-    pub fn most_checkers(&self) -> &[usize] {
-        self.most_checkers.get_or_init(|| self.split(256))
-    }
-
-    fn split(&self, count: usize) -> Vec<usize> {
+    /// As `checkers`, for Go with `--checkers count`.
+    pub fn split(&self, count: usize) -> Vec<usize> {
         let (inputs, imports) = self.inputs.get().expect("a program in fast mode");
         let count = super::limit_checkers(count as i64, inputs.files.len());
         match imports {
