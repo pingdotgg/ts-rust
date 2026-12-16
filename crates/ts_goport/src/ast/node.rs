@@ -1085,9 +1085,10 @@ pub(super) mod tests {
 
     /// Go `(*Node)(nil).SubtreeFacts()` dereferences nil.
     #[test]
-    #[should_panic(expected = "nil node dereference")]
     fn subtree_facts_of_nil_is_a_nil_dereference() {
-        let _ = Node::NIL.subtree_facts();
+        let payload = std::panic::catch_unwind(|| Node::NIL.subtree_facts()).expect_err("a panic");
+        let panic = payload.downcast::<crate::core::GoPanic>().ok();
+        assert_eq!(panic.expect("a panic of Go").fault_address, Some(0x0));
     }
 
     /// Go caches `SubtreeFacts()` only in nodes of a `CompositeBase` type

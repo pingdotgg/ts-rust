@@ -158,10 +158,32 @@ macro_rules! scalar_newtype {
     )*};
 }
 
-/// Makes `Scalar` for a `u8` enum with these variants, in the order of their
-/// numbers. A number that no variant has is the first one.
+/// Makes `Scalar` for a `u8` enum. `(Kind: A B; C)` names the variants in the
+/// order of their numbers, the last one after the `;`: for a field that is
+/// written before the handle is known and never again. `(Kind, [..])` is for
+/// a field that can change; a number that no variant has is the first one.
 #[macro_export]
 macro_rules! scalar_enum {
+    ($ty:ident: $($variant:ident)*; $last:ident) => {
+        // SAFETY: as for `u8`, and not `PLAIN`.
+        unsafe impl $crate::list::Scalar for $ty {
+            const SIZE: usize = 1;
+            // PERF: the tests of the caller become tests of the number.
+            #[inline(always)]
+            fn load(h: u32, offset: usize) -> Self {
+                const { assert!([$(Self::$variant),*].len() == Self::$last as usize) };
+                let n = $crate::heap::raw::constant8(h, offset);
+                $(if n == Self::$variant as u8 {
+                    return Self::$variant;
+                })*
+                Self::$last
+            }
+            #[inline(always)]
+            fn store(h: u32, offset: usize, value: Self) {
+                <u8 as $crate::list::Scalar>::store(h, offset, value as u8);
+            }
+        }
+    };
     ($ty:ty, $all:expr) => {
         // SAFETY: as for `u8`, and not `PLAIN`.
         unsafe impl $crate::list::Scalar for $ty {

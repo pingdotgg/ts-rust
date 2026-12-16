@@ -30,18 +30,7 @@ pub enum TransformationKind {
     EffectFnUntraced,
 }
 
-scalar_enum!(
-    TransformationKind,
-    [
-        TransformationKind::Pipe,
-        TransformationKind::Pipeable,
-        TransformationKind::DataFirst,
-        TransformationKind::DataLast,
-        TransformationKind::Call,
-        TransformationKind::EffectFn,
-        TransformationKind::EffectFnUntraced,
-    ]
-);
+scalar_enum!(TransformationKind: Pipe Pipeable DataFirst DataLast Call EffectFn; EffectFnUntraced);
 
 heap_struct! {
     /// Go `PipingFlowTransformation`: one step of a flow.

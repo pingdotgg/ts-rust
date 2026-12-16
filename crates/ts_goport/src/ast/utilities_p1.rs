@@ -503,6 +503,10 @@ pub fn is_property_name(node: Node) -> bool {
 // Go: ast/utilities.go:341 IsIdentifierName
 pub fn is_identifier_name(node: Node) -> bool {
     let parent = node.parent();
+    if parent.is_nil() {
+        // Go stops: a node that a transformer made has no parent.
+        crate::core::go_nil_dereference_at(0x0);
+    }
     match parent.kind() {
         SyntaxKind::PropertyDeclaration
         | SyntaxKind::PropertySignature

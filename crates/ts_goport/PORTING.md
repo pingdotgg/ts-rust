@@ -31,7 +31,7 @@ the most literal port and add a `// PORT:` comment that explains the choice.
   `debug::*`): the check stays on in release builds and fails with Go's
   "panic: Debug failure. ..." text and exit 2. A check that only the port
   has stays `debug_assert!`. Older ports keep `debug_assert!` at some Go
-  `debug.Assert` sites (47 checker, 15 ls, 3 compiler, 5 parser
+  `debug.Assert` sites (46 checker, 15 ls, 3 compiler, 5 parser
   (`parser_p3.rs`, `parser_p4.rs`) and 2 class fields transform
   (`class_fields.rs`, `class_fields_p2.rs`, Go `debug.AssertNever`) sites,
   state notes `sweepN3-go-assert-2026-10-01` and
@@ -616,6 +616,10 @@ exit 2, as Go does. With `--singleThreaded` Go emits on the caller's
 goroutine: no suffix, and the API answers the request with the panic.
 `tsc -b` also adds the suffix for its builder goroutine
 (`BuildTask::keep_go_panic`).
+The checkers of a program also run on work groups
+(compiler/checkerpool.go:370, :453, :480), so a Go panic in a check gets the
+suffix where the loading thread waits for the checkers
+(`program::resume_work_group_panic`).
 
 A Go nil dereference is a SIGSEGV that the runtime turns into a panic,
 so Go prints a second line, `[signal SIGSEGV: segmentation violation
