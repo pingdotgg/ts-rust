@@ -368,11 +368,11 @@ impl Checker {
     // Go: checker/symbolaccessibility.go:253 buildExternalModuleContainerIndex (ts#64469)
     pub fn build_external_module_container_index(&mut self) {
         let files = source_files();
-        self.external_module_containers = Some(frees(Box::new(ExternalModuleContainerIndex {
+        self.external_module_containers = Some(Box::new(ExternalModuleContainerIndex {
             complete: false,
             containers_by_target: FxHashMap::default(),
             module_order: FxHashMap::with_capacity_and_hasher(files.len(), Default::default()),
-        })));
+        }));
         for file in files {
             if !is_external_module(file) {
                 continue;
@@ -1415,7 +1415,7 @@ pub fn is_property_or_method_declaration_symbol(symbol: SymbolId) -> bool {
 // The external modules that export each resolved symbol, in program order.
 pub struct ExternalModuleContainerIndex {
     pub complete: bool,
-    pub containers_by_target: FxHashMap<SymbolId, Frees<Vec<SymbolId>>>,
+    pub containers_by_target: FxHashMap<SymbolId, Vec<SymbolId>>,
     pub module_order: FxHashMap<SymbolId, usize>,
 }
 

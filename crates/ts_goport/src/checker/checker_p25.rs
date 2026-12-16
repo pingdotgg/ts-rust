@@ -843,7 +843,7 @@ impl Checker {
     }
 
     // Go: checker/checker.go:23293 instantiateTypes
-    pub fn instantiate_types(&mut self, types: &[TypeId], m: MapperId) -> Frees<Vec<TypeId>> {
+    pub fn instantiate_types(&mut self, types: &[TypeId], m: MapperId) -> Vec<TypeId> {
         self.instantiate_list(types, m, Checker::instantiate_type)
     }
 
@@ -869,7 +869,7 @@ impl Checker {
         &mut self,
         signatures: &[SignatureId],
         m: MapperId,
-    ) -> Frees<Vec<SignatureId>> {
+    ) -> Vec<SignatureId> {
         self.instantiate_list(signatures, m, Checker::instantiate_signature)
     }
 
@@ -878,7 +878,7 @@ impl Checker {
         &mut self,
         index_infos: &[IndexInfoId],
         m: MapperId,
-    ) -> Frees<Vec<IndexInfoId>> {
+    ) -> Vec<IndexInfoId> {
         self.instantiate_list(index_infos, m, Checker::instantiate_index_info)
     }
 
@@ -890,11 +890,11 @@ impl Checker {
         values: &[T],
         m: MapperId,
         instantiator: fn(&mut Checker, T, MapperId) -> T,
-    ) -> Frees<Vec<T>> {
+    ) -> Vec<T> {
         for (i, &value) in values.iter().enumerate() {
             let mapped = instantiator(self, value, m);
             if mapped != value {
-                let mut result: Frees<Vec<T>> = frees(Vec::with_capacity(values.len()));
+                let mut result: Vec<T> = Vec::with_capacity(values.len());
                 result.extend_from_slice(&values[..i]);
                 result.push(mapped);
                 for j in i + 1..values.len() {
@@ -903,7 +903,7 @@ impl Checker {
                 return result;
             }
         }
-        frees(values.to_vec())
+        values.to_vec()
     }
 
     /// Go `instantiateList` for callers that only test `core.Same` on the
@@ -913,11 +913,11 @@ impl Checker {
         values: &[T],
         m: MapperId,
         instantiator: fn(&mut Checker, T, MapperId) -> T,
-    ) -> Option<Frees<Vec<T>>> {
+    ) -> Option<Vec<T>> {
         for (i, &value) in values.iter().enumerate() {
             let mapped = instantiator(self, value, m);
             if mapped != value {
-                let mut result: Frees<Vec<T>> = frees(Vec::with_capacity(values.len()));
+                let mut result: Vec<T> = Vec::with_capacity(values.len());
                 result.extend_from_slice(&values[..i]);
                 result.push(mapped);
                 for &rest in &values[i + 1..] {

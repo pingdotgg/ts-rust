@@ -219,8 +219,8 @@ impl Checker {
         target: TypeId,
         require_optional_properties: bool,
         match_discriminant_properties: bool,
-    ) -> Frees<Vec<SymbolId>> {
-        let mut props: Frees<Vec<SymbolId>> = frees(Vec::new());
+    ) -> Vec<SymbolId> {
+        let mut props: Vec<SymbolId> = Vec::new();
         self.get_unmatched_properties_worker(
             source,
             target,

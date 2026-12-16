@@ -507,7 +507,7 @@ impl Checker {
         if let Some(place) = self.member_layouts.named.get(declared, version) {
             return self.member_layouts.named_members[place as usize];
         }
-        let mut named = frees(Vec::with_capacity(declared.slots()));
+        let mut named = Vec::with_capacity(declared.slots());
         for (id, symbol) in declared {
             if self.is_named_member(symbol, &id) {
                 named.push(symbol);

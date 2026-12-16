@@ -318,7 +318,7 @@ pub struct InferenceContext {
     /// Inferences made for each type parameter
     // PERF: a boxed slice, 8 bytes less than a `Vec`. The list
     // never changes its length after the context is made.
-    pub inferences: Frees<Box<[InferenceInfo]>>,
+    pub inferences: Box<[InferenceInfo]>,
     /// Generic signature for which inferences are made (if any)
     pub signature: SignatureId,
     /// Inference flags
@@ -330,7 +330,7 @@ pub struct InferenceContext {
     /// Mapper that doesn't fix inferences
     pub non_fixing_mapper: MapperId,
     /// The other Go fields, or `None` while all of them are Go zero values.
-    pub rare: Option<Frees<Box<InferenceContextRare>>>,
+    pub rare: Option<Box<InferenceContextRare>>,
 }
 
 // 32-bit targets (wasm32) have smaller pointers and do not check this.
@@ -420,7 +420,7 @@ pub struct InferenceInfo {
     /// Go `candidates` and `contraCandidates` when they hold more than one
     /// candidate, else `None`. Written only through `push_candidate`,
     /// `clear_candidates` and a copy (`clone_inference_info`, `Clone`).
-    pub(super) candidate_lists: Option<Frees<Box<InferenceCandidates>>>,
+    pub(super) candidate_lists: Option<Box<InferenceCandidates>>,
     /// The one candidate while `candidate_lists` is `None` (NIL when there
     /// is none). `first_is_contra` tells its list.
     pub(super) first_candidate: TypeId,
@@ -445,9 +445,9 @@ const _: () = assert!(std::mem::size_of::<InferenceInfo>() == 32);
 #[derive(Clone, Debug, Default)]
 pub struct InferenceCandidates {
     /// Candidates in covariant positions in decreasing depth order
-    pub candidates: Frees<Vec<TypeId>>,
+    pub candidates: Vec<TypeId>,
     /// Candidates in contravariant positions
-    pub contra_candidates: Frees<Vec<TypeId>>,
+    pub contra_candidates: Vec<TypeId>,
 }
 
 impl InferenceInfo {
@@ -504,7 +504,7 @@ impl InferenceInfo {
     /// Moves the inline candidate into a new box.
     #[cold]
     fn spill_first_candidate(&mut self) {
-        let mut lists = Frees::<Box<InferenceCandidates>>::default();
+        let mut lists = Box::<InferenceCandidates>::default();
         let first = std::mem::take(&mut self.first_candidate);
         if self.first_is_contra {
             lists.contra_candidates.push(first);
@@ -933,7 +933,7 @@ pub struct Checker {
     pub links: crate::checker::links::Links,
     // ts#64469, Go N' checker.go:701. Go nil is `None`.
     pub external_module_containers:
-        Option<Frees<Box<crate::checker::symbol_accessibility::ExternalModuleContainerIndex>>>,
+        Option<Box<crate::checker::symbol_accessibility::ExternalModuleContainerIndex>>,
     pub pattern_for_type: FxHashMap<TypeId, Node>,
     pub context_free_types: LazyMap<Node, TypeId>,
     pub any_type: TypeId,
@@ -1252,22 +1252,6 @@ impl Checker {
     pub fn inference_context_mut(&mut self, c: InferenceContextId) -> &mut InferenceContext {
         debug_assert!(c.is_some(), "nil inference context dereference");
         &mut self.inference_contexts[c.index()]
-    }
-
-    /// Frees the large tables that a drop of the checker leaves in the wasm
-    /// module: those in an `Rc`, whose drop does nothing there
-    /// (scripts/wasm/std.patch).
-    #[cfg(target_family = "wasm")]
-    pub(crate) fn free_shared_tables(&mut self) {
-        for relation in [
-            &self.subtype_relation,
-            &self.strict_subtype_relation,
-            &self.assignable_relation,
-            &self.comparable_relation,
-            &self.identity_relation,
-        ] {
-            relation.take();
-        }
     }
 }
 

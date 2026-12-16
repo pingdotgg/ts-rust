@@ -18,7 +18,6 @@ pub mod channel;
 #[cfg(target_os = "linux")]
 mod exit;
 pub mod fact;
-pub mod frees;
 pub mod heap;
 pub mod ids;
 pub mod index;

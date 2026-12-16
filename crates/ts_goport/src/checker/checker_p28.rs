@@ -1827,13 +1827,13 @@ fn types_not_in_named_unions(
 /// call with more than 2^16 types is not kept.
 pub(crate) struct UnionCalls {
     /// A power of two of slots.
-    slots: Frees<Box<[KeptUnionCall]>>,
+    slots: Box<[KeptUnionCall]>,
     /// A hash shifted right by this amount is a slot index.
     shift: u32,
     /// Calls kept since the table last grew or was cleared.
     added: usize,
     /// The types and alias type arguments of the kept calls, end to end.
-    types: Frees<Vec<TypeId>>,
+    types: Vec<TypeId>,
     /// Moves at each step of `get_union_type_worker` that makes its call
     /// unsafe to keep.
     pub(crate) mark: u32,
@@ -1853,10 +1853,10 @@ impl UnionCalls {
 
     fn with_slots(len: usize) -> Self {
         Self {
-            slots: frees(vec![KeptUnionCall::default(); len].into_boxed_slice()),
+            slots: vec![KeptUnionCall::default(); len].into_boxed_slice(),
             shift: 64 - len.trailing_zeros(),
             added: 0,
-            types: frees(Vec::new()),
+            types: Vec::new(),
             mark: 0,
             origins: 0,
         }
@@ -1919,7 +1919,7 @@ impl UnionCalls {
     fn grow(&mut self) {
         let len = self.slots.len() * 4;
         let new = vec![KeptUnionCall::default(); len].into_boxed_slice();
-        let old = std::mem::replace(&mut self.slots, frees(new));
+        let old = std::mem::replace(&mut self.slots, new);
         self.shift = 64 - len.trailing_zeros();
         self.added = 0;
         for kept in old.iter().filter(|kept| kept.types != 0) {
@@ -1938,7 +1938,7 @@ impl UnionCalls {
             kept.start = types.len() as u32;
             types.extend_from_slice(&self.types[start..end]);
         }
-        self.types = frees(types);
+        self.types = types;
     }
 
     #[cold]

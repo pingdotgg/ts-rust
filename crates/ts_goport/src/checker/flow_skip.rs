@@ -143,7 +143,7 @@ impl std::fmt::Debug for FlowSkip {
 enum FileState {
     /// Not indexed yet: the steps of its long walks.
     Counting(u32),
-    Built(Frees<Box<FileIndex>>),
+    Built(Box<FileIndex>),
 }
 
 // ──────────────────────────────────────────────────────────────────────
@@ -889,39 +889,38 @@ struct Extras {
 }
 
 struct ClassState {
-    next: List<u32>,
-    state: List<u8>,
+    next: Vec<u32>,
+    state: Vec<u8>,
     extras: FxHashMap<u32, Extras>,
 }
 
 /// A list of a `FileIndex`. They are large, and there is one index for each
 /// long file.
-type List<T> = Frees<Vec<T>>;
 
 struct FileIndex {
-    flows: List<FlowNodeId>,
+    flows: Vec<FlowNodeId>,
     /// The place of each flow node in `flows`.
     numbers: HMap<FlowNodeId, u32>,
-    parent: List<u32>,
-    root_kind: List<u8>,
-    nest: List<u32>,
-    steps: List<u32>,
-    tin: List<u32>,
-    stop: List<u32>,
+    parent: Vec<u32>,
+    root_kind: Vec<u8>,
+    nest: Vec<u32>,
+    steps: Vec<u32>,
+    tin: Vec<u32>,
+    stop: Vec<u32>,
     /// The root of each reached node's tree.
-    root_of: List<u32>,
-    cand_of: List<u32>,
-    cands: List<Cand>,
-    res_pool: List<(Node, u8)>,
-    alias_pool: List<Alias>,
+    root_of: Vec<u32>,
+    cand_of: Vec<u32>,
+    cands: Vec<Cand>,
+    res_pool: Vec<(Node, u8)>,
+    alias_pool: Vec<Alias>,
     /// Mentions: `(key, tin)` and `(key, tout)` of each mentioning node,
     /// sorted; `mention_range[key]` is the part of both lists with `key`.
-    mention_in: List<u32>,
-    mention_out: List<u32>,
+    mention_in: Vec<u32>,
+    mention_out: Vec<u32>,
     mention_range: FxHashMap<u64, (u32, u32)>,
     /// Chain sites sorted by key, then tin: key, tin, tout, root.
-    chain_sites: List<(u64, u32, u32, Node)>,
-    classes: List<Option<Frees<Box<ClassState>>>>,
+    chain_sites: Vec<(u64, u32, u32, Node)>,
+    classes: Vec<Option<Box<ClassState>>>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -947,16 +946,16 @@ fn static_flow_count(file: u32) -> Option<u32> {
 }
 
 /// The flow nodes that the nodes of `file` name, and all their antecedents.
-fn flow_nodes_of(file: u32) -> (List<FlowNodeId>, HMap<FlowNodeId, u32>) {
+fn flow_nodes_of(file: u32) -> (Vec<FlowNodeId>, HMap<FlowNodeId, u32>) {
     fn add(flow: FlowNodeId, flows: &mut Vec<FlowNodeId>, numbers: &mut HMap<FlowNodeId, u32>) {
         if flow.is_some() && !numbers.contains(flow) {
             numbers.insert(flow, flows.len() as u32);
             flows.push(flow);
         }
     }
-    let (mut flows, mut numbers) = (frees(Vec::new()), HMap::new());
+    let (mut flows, mut numbers) = (Vec::new(), HMap::new());
     let source = static_go_file(file as usize).expect("a counted file is static");
-    let mut nodes = frees(vec![source.root]);
+    let mut nodes = vec![source.root];
     while let Some(node) = nodes.pop() {
         for flow in [
             node.flow_node(),
@@ -1033,11 +1032,11 @@ impl FileIndex {
     fn build(file: u32, strict: bool) -> FileIndex {
         let (flows, numbers) = flow_nodes_of(file);
         let n = flows.len();
-        let mut parent = frees(vec![NONE; n]);
-        let mut root_kind = frees(vec![0u8; n]);
-        let mut nest_self = frees(vec![0u32; n]);
-        let mut cand_of = frees(vec![NONE; n]);
-        let mut cands: List<Cand> = frees(Vec::new());
+        let mut parent = vec![NONE; n];
+        let mut root_kind = vec![0u8; n];
+        let mut nest_self = vec![0u32; n];
+        let mut cand_of = vec![NONE; n];
+        let mut cands: Vec<Cand> = Vec::new();
         for (i, &flow) in flows.iter().enumerate() {
             match next_of(flow) {
                 Ok((next, nest)) => {
@@ -1062,7 +1061,7 @@ impl FileIndex {
         // Children lists (CSR), then a DFS from the roots. Nodes on a cycle
         // (a loop label whose only antecedent is a back edge) stay
         // unreached: no skip there.
-        let mut child_start = frees(vec![0u32; n + 1]);
+        let mut child_start = vec![0u32; n + 1];
         for &p in &parent {
             if p != NONE {
                 child_start[p as usize + 1] += 1;
@@ -1072,7 +1071,7 @@ impl FileIndex {
             child_start[i + 1] += child_start[i];
         }
         let mut fill = child_start.clone();
-        let mut children = frees(vec![0u32; child_start[n] as usize]);
+        let mut children = vec![0u32; child_start[n] as usize];
         for (i, &p) in parent.iter().enumerate() {
             if p != NONE {
                 children[fill[p as usize] as usize] = i as u32;
@@ -1080,14 +1079,14 @@ impl FileIndex {
             }
         }
         drop(fill);
-        let mut tin = frees(vec![NONE; n]);
-        let mut tout = frees(vec![NONE; n]);
-        let mut nest = frees(vec![0u32; n]);
-        let mut steps = frees(vec![0u32; n]);
-        let mut stop = frees(vec![NONE; n]);
-        let mut root_of = frees(vec![NONE; n]);
+        let mut tin = vec![NONE; n];
+        let mut tout = vec![NONE; n];
+        let mut nest = vec![0u32; n];
+        let mut steps = vec![0u32; n];
+        let mut stop = vec![NONE; n];
+        let mut root_of = vec![NONE; n];
         let mut counter = 0u32;
-        let mut stack: List<(u32, u32)> = frees(Vec::new());
+        let mut stack: Vec<(u32, u32)> = Vec::new();
         for r in 0..n {
             if root_kind[r] == 0 {
                 continue;
@@ -1123,11 +1122,11 @@ impl FileIndex {
         drop(children);
         drop(child_start);
         // Events of the reached candidates.
-        let mut res_pool = frees(Vec::new());
-        let mut alias_pool = frees(Vec::new());
-        let mut mention_in = frees(Vec::new());
-        let mut mention_out = frees(Vec::new());
-        let mut chain_sites = frees(Vec::new());
+        let mut res_pool = Vec::new();
+        let mut alias_pool = Vec::new();
+        let mut mention_in = Vec::new();
+        let mut mention_out = Vec::new();
+        let mut chain_sites = Vec::new();
         let mut scan = Scan {
             strict,
             out: Vec::new(),
@@ -1196,8 +1195,8 @@ impl FileIndex {
             mention_range.insert(key, (start as u32, end as u32));
             start = end;
         }
-        let mention_in = frees(mention_in.iter().map(|e| e.1).collect());
-        let mention_out = frees(mention_out.iter().map(|e| e.1).collect());
+        let mention_in = mention_in.iter().map(|e| e.1).collect();
+        let mention_out = mention_out.iter().map(|e| e.1).collect();
         stable_sort_by(&mut chain_sites, |a, b| (a.0, a.1).cmp(&(b.0, b.1)));
         FileIndex {
             flows,
@@ -1217,7 +1216,7 @@ impl FileIndex {
             mention_out,
             mention_range,
             chain_sites,
-            classes: frees((0..CLASSES).map(|_| None).collect()),
+            classes: (0..CLASSES).map(|_| None).collect(),
         }
     }
 
@@ -1235,11 +1234,11 @@ impl FileIndex {
     fn class_state(&mut self, class: Class) -> &mut ClassState {
         let slot = &mut self.classes[class.index()];
         slot.get_or_insert_with(|| {
-            frees(Box::new(ClassState {
+            Box::new(ClassState {
                 next: self.stop.clone(),
-                state: frees(vec![S_UNKNOWN; self.cands.len()]),
+                state: vec![S_UNKNOWN; self.cands.len()],
                 extras: FxHashMap::default(),
-            }))
+            })
         })
     }
 }
@@ -1460,8 +1459,7 @@ impl Checker {
     fn flow_skip_build(&mut self, file: u32) {
         let index = FileIndex::build(file, self.strict_null_checks);
         let fs = &mut self.flow_skip;
-        fs.files
-            .insert(file, FileState::Built(frees(Box::new(index))));
+        fs.files.insert(file, FileState::Built(Box::new(index)));
         fs.has_index = true;
         fs.plain_file = None;
     }

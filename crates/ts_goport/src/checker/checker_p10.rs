@@ -1301,10 +1301,10 @@ impl Checker {
         type_argument_nodes: &[Node],
         report_errors: bool,
         head_message: Option<&'static crate::diagnostics::Message>,
-    ) -> Option<Frees<Vec<TypeId>>> {
+    ) -> Option<Vec<TypeId>> {
         let is_java_script = is_in_js_file(signature.declaration());
         let type_parameters = signature.type_parameters();
-        let mut mapped: Frees<Vec<TypeId>> = frees(Vec::with_capacity(type_argument_nodes.len()));
+        let mut mapped: Vec<TypeId> = Vec::with_capacity(type_argument_nodes.len());
         for &n in type_argument_nodes {
             mapped.push(self.get_type_from_type_node(n));
         }

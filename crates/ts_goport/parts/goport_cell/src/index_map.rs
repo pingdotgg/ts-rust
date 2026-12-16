@@ -27,10 +27,8 @@
 // The small wrappers of the shared code: see `IndexMap::find`.
 #![allow(clippy::inline_always)]
 
-use crate::alloc::free_now;
-use crate::frees::{Frees, frees};
 use rustc_hash::FxBuildHasher;
-use std::alloc::{Layout, alloc, handle_alloc_error, realloc};
+use std::alloc::{Layout, alloc, dealloc, handle_alloc_error, realloc};
 use std::borrow::Borrow;
 use std::fmt;
 use std::hash::{BuildHasher, Hash};
@@ -66,7 +64,7 @@ struct Core {
     cap: u32,
     /// `hash << 32 | index + 1`. 0 is an empty slot. The length is 0 or a
     /// power of two.
-    slots: Frees<Vec<u64>>,
+    slots: Vec<u64>,
 }
 
 /// The first number of entries.
@@ -108,7 +106,7 @@ impl Core {
             ptr: NonNull::<u128>::dangling().cast(),
             len: 0,
             cap: 0,
-            slots: frees(Vec::new()),
+            slots: Vec::new(),
         }
     }
 
@@ -142,7 +140,7 @@ impl Core {
         }
         let slots = (need as usize * 4).div_ceil(3).next_power_of_two();
         if slots > self.slots.len() {
-            let old = std::mem::replace(&mut self.slots, frees(vec![0; slots.max(8)]));
+            let old = std::mem::replace(&mut self.slots, vec![0; slots.max(8)]);
             for &s in &old {
                 if s != 0 {
                     self.put(s);
@@ -173,7 +171,7 @@ impl Core {
         let old = Self::array(self.cap, elem);
         if old.size() != 0 {
             // SAFETY: as in `set_cap`.
-            unsafe { free_now(self.ptr.as_ptr(), old) }
+            unsafe { dealloc(self.ptr.as_ptr(), old) }
         }
         self.cap = 0;
     }

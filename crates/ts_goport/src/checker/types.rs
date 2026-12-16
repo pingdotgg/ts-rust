@@ -512,7 +512,7 @@ pub const LANGUAGE_FEATURE_MINIMUM_TARGET: LanguageFeatureMinimumTargetMap =
 // PERF: a `Vec` that doubles copies every entry and keeps up to half its room
 // unused (typebox: buffers of 512 and 256 MiB).
 pub struct ChunkedArena<T> {
-    chunks: Frees<Vec<Frees<Vec<T>>>>,
+    chunks: Vec<Vec<T>>,
 }
 
 const ARENA_CHUNK_SHIFT: usize = 10;
@@ -523,7 +523,7 @@ impl<T> ChunkedArena<T> {
     /// An arena that holds only the nil entry.
     pub fn with_nil(nil: T) -> Self {
         ChunkedArena {
-            chunks: frees(vec![frees(vec![nil])]),
+            chunks: vec![vec![nil]],
         }
     }
 
@@ -541,7 +541,7 @@ impl<T> ChunkedArena<T> {
         if self.chunks[last].len() < ARENA_CHUNK_LEN {
             self.chunks[last].push(value);
         } else {
-            let mut chunk = frees(Vec::with_capacity(ARENA_CHUNK_LEN));
+            let mut chunk = Vec::with_capacity(ARENA_CHUNK_LEN);
             chunk.push(value);
             self.chunks.push(chunk);
         }

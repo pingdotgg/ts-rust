@@ -488,7 +488,7 @@ impl Checker {
         type_parameters: &[TypeId],
         min_type_argument_count: i32,
         is_java_script_implicit_any: bool,
-    ) -> Frees<Vec<TypeId>> {
+    ) -> Vec<TypeId> {
         self.fill_missing_type_arguments(
             type_arguments,
             type_parameters,

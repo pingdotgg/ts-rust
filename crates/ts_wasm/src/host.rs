@@ -21,7 +21,6 @@
 use std::sync::OnceLock;
 use std::time::{Duration, SystemTime};
 
-use ts_goport::alloc::give_back;
 use ts_goport::frontend::vfs::{
     Common, DirEntry, DirEntryInfo, Entries, FileInfo, FileMode, Fs, FsError, IoFs,
 };
@@ -226,9 +225,7 @@ fn write(op: Op, path: &str, data: &str) -> Result<(), FsError> {
     let mut request = bytes(path);
     request.push(0);
     request.extend_from_slice(&go_string_bytes(data));
-    let result = call(op, &request);
-    give_back(request);
-    result
+    call(op, &request)
         .map(drop)
         .map_err(|text| host_error("open", path, text))
 }

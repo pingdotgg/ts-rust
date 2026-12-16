@@ -394,7 +394,7 @@ impl Checker {
         let d = t.as_union_or_intersection_type();
         if d.resolved_properties().is_nil() {
             let mut checked: FlatMap<Name, ()> = FlatMap::default();
-            let mut props: Frees<Vec<SymbolId>> = frees(Vec::new());
+            let mut props: Vec<SymbolId> = Vec::new();
             let t_flags = t.flags();
             let types = d.types();
             let has_tables = t_flags.intersects(TypeFlags::INTERSECTION)

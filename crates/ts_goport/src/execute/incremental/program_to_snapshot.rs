@@ -554,7 +554,7 @@ fn add_referenced_files_from_import_literal(
 #[derive(Default)]
 struct ReferencedFileSet {
     /// What Go adds to the set, in order. A path can repeat.
-    candidates: Frees<Vec<Path>>,
+    candidates: Vec<Path>,
     /// The files that `add_file` added.
     files: FxHashSet<Node>,
     /// True when a candidate comes from a file name (`add_paths`), so it can
