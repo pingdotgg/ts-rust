@@ -422,7 +422,9 @@ impl NodeFactory {
         if is_variable_declaration_list(node) {
             let Some(first_declaration) = node.declarations().nodes().first() else {
                 // `for (const of b)`: Go reads the first of no declarations.
-                crate::go_panic!("runtime error: index out of range [0] with length 0")
+                crate::core::go_panic(
+                    "runtime error: index out of range [0] with length 0".to_string(),
+                )
             };
             let updated_declaration = self.update_variable_declaration(
                 first_declaration,

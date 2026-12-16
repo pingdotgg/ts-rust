@@ -1181,10 +1181,10 @@ impl Checker {
             for (i, &target_signature) in target_signatures.iter().enumerate() {
                 let Some(&source_signature) = source_signatures.get(i) else {
                     // Members of a circular type that are not resolved yet.
-                    crate::go_panic!(
+                    crate::core::go_panic_fmt(format_args!(
                         "runtime error: index out of range [{i}] with length {}",
                         source_signatures.len()
-                    );
+                    ));
                 };
                 let related = self.signature_related_to(
                     r,

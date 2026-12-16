@@ -1248,7 +1248,9 @@ impl Checker {
                     && !result.is_syntactically_string
                 {
                     if member.name().kind() == SyntaxKind::ComputedPropertyName {
-                        crate::go_panic!("Unhandled case in Node.Text: KindComputedPropertyName");
+                        crate::core::go_panic(
+                            "Unhandled case in Node.Text: KindComputedPropertyName".to_string(),
+                        );
                     }
                     let member_name =
                         format!("{}.{}", member.parent().name().text(), member.name().text());

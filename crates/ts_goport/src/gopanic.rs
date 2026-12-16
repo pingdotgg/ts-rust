@@ -103,12 +103,22 @@ pub fn go_panic(message: String) -> ! {
     })
 }
 
-/// `go_panic` with the arguments of `panic!`, for a Go `panic("...")`. The
-/// text is made only when the site panics.
+/// `go_panic` with the arguments of `panic!`, for a Go `panic("...")` that no
+/// known program reaches. A site that a program reaches calls `go_panic`: on
+/// wasm this macro is a plain `panic!` (a trap), so that the module does not
+/// have these texts.
+#[cfg(not(target_family = "wasm"))]
 #[macro_export]
 macro_rules! go_panic {
     ($($arg:tt)+) => {
         $crate::core::go_panic_fmt(format_args!($($arg)+))
+    };
+}
+#[cfg(target_family = "wasm")]
+#[macro_export]
+macro_rules! go_panic {
+    ($($arg:tt)+) => {
+        panic!($($arg)+)
     };
 }
 

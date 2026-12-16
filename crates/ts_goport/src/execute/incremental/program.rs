@@ -781,7 +781,7 @@ impl Program {
             };
         let text = match marshal_build_info(&build_info) {
             Ok(text) => frees(text),
-            Err(err) => crate::go_panic!("Failed to marshal build info: {err}"),
+            Err(err) => panic!("Failed to marshal build info: {err}"),
         };
         let err = if let Some(write_file) = &options.write_file {
             write_file(

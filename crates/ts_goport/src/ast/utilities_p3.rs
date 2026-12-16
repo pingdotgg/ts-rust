@@ -1262,7 +1262,7 @@ pub fn get_first_identifier(node: Node) -> Node {
         }
         _ => {}
     }
-    crate::go_panic!("Unhandled case in GetFirstIdentifier")
+    crate::core::go_panic("Unhandled case in GetFirstIdentifier".to_string())
 }
 
 // Go: ast/utilities.go:2648 GetNamespaceDeclarationNode
