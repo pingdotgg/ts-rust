@@ -1104,10 +1104,17 @@ impl Checker {
             if self.has_frames() {
                 self.sees_open_variances(symbol);
             }
-        } else if self.has_frames()
-            && let Some(first) = self.find_variance_links(symbol).first().ready()
-        {
-            self.sees_variances_after(symbol, first);
+        } else if self.has_frames() {
+            let first = self.find_variance_links(symbol).first();
+            // The note of a group that is not final yet is in this thread.
+            let first = if slot.ready().is_some() {
+                first.ready()
+            } else {
+                Some(self.get(first)).filter(|it| it.is_some())
+            };
+            if let Some(first) = first {
+                self.sees_variances_after(symbol, first);
+            }
         }
         variances
     }
@@ -1237,7 +1244,7 @@ impl Checker {
             return;
         }
         let same_as_first = self.find_variance_links(symbol).same_as_first();
-        let is_right = first == symbol || same_as_first.ready().is_some();
+        let is_right = first == symbol || self.get(same_as_first) != 0;
         if !is_right {
             self.never_final();
         }
