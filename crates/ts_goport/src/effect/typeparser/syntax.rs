@@ -44,6 +44,18 @@ pub fn unwrap_expression(mut node: Node) -> Node {
     node
 }
 
+/// The call that `node` is, maybe in parentheses. Nil for another node.
+/// `new f(x)` has `arguments()` and an `expression()` too, but it is no call.
+#[must_use]
+pub fn call_in(node: Node) -> Node {
+    let node = skip_parentheses(node);
+    if node.kind() == SyntaxKind::CallExpression {
+        node
+    } else {
+        Node::NIL
+    }
+}
+
 /// Reads a node of a list that can be too short.
 pub trait NodeAt {
     /// Nil when there is no such node.
@@ -102,9 +114,8 @@ impl TypeParser<'_> {
     /// The call `Effect.member(x)` with one argument and no type arguments,
     /// maybe in parentheses. Nil for another node.
     pub fn effect_call(&mut self, node: Node, member: &ExportMember) -> Node {
-        let call = skip_parentheses(node);
-        let found = call.kind() == SyntaxKind::CallExpression
-            && call.arguments().len() == 1
+        let call = call_in(node);
+        let found = call.arguments().len() == 1
             && call.type_arguments().is_empty()
             && self.is_effect_api(call.expression(), member);
         if found { call } else { Node::NIL }

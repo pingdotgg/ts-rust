@@ -96,9 +96,7 @@ fn has_finite_method_check(tp: &mut TypeParser<'_>, name: Node) -> bool {
 
 fn has_finite_predicate(tp: &mut TypeParser<'_>, arguments: &[Node]) -> bool {
     arguments.iter().any(|&argument| {
-        let argument = skip_parentheses(argument);
-        argument.kind() == SyntaxKind::CallExpression
-            && (tp.is_schema_api(argument.expression(), member!("isFinite"))
-                || tp.is_schema_api(argument.expression(), member!("isInt")))
+        let callee = call_in(argument).expression();
+        tp.is_schema_api(callee, member!("isFinite")) || tp.is_schema_api(callee, member!("isInt"))
     })
 }

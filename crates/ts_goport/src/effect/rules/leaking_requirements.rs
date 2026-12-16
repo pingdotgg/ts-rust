@@ -128,12 +128,5 @@ fn leaked_requirements(tp: &mut TypeParser<'_>, shape: TypeId, at: Node) -> Vec<
 
 /// The declaration of the service allows that others leak it.
 fn is_leakable(c: &mut Checker, t: TypeId) -> bool {
-    let mut symbol = t.symbol();
-    if symbol.is_some() && symbol.flags().intersects(SymbolFlags::ALIAS) {
-        let resolved = c.get_aliased_symbol(symbol);
-        if resolved.is_some() {
-            symbol = resolved;
-        }
-    }
-    declaration_mentions(symbol, "@effect-leakable-service")
+    declaration_mentions(aliased_symbol(c, t.symbol()), "@effect-leakable-service")
 }

@@ -69,7 +69,7 @@ pub fn all_of_map_to_for_each(tp: &mut TypeParser<'_>, node: Node) -> Option<Nod
 /// The call `xs.map(f)` when `node` is one, `xs` is an array and `f` gives an
 /// effect.
 fn mapped_effects(tp: &mut TypeParser<'_>, node: Node) -> Option<Node> {
-    let map = skip_parentheses(node);
+    let map = call_in(node);
     let args = map.arguments();
     let receiver = module_of(map.expression());
     if args.len() != 1
