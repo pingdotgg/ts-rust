@@ -1437,6 +1437,9 @@ pub struct Relater {
     /// Not in Go: only the files that were checked before decide what this
     /// comparison finds (`Checker::settle_doubt`).
     pub doubt: Option<Box<Doubt>>,
+    /// Not in Go, for a store: what the members of the target depend on, when
+    /// they are not final (`Checker::is_weak_target`).
+    pub low_of_target: Option<Time>,
     /// Not in Go: how many open questions this comparison has met. A part of it
     /// that has met none ends in the same way in each order.
     pub questions: u32,
@@ -1595,6 +1598,7 @@ impl Checker {
             // The next user sets them first.
             flags_before: _,
             doubt,
+            low_of_target,
             questions: _,
             knows_failure,
             knows_deep_failure,
@@ -1620,6 +1624,7 @@ impl Checker {
             *texts = FxHashMap::default();
         }
         debug_assert!(doubt.is_none());
+        *low_of_target = None;
         *knows_failure = false;
         *knows_deep_failure = false;
     }
@@ -1869,7 +1874,7 @@ impl Checker {
                 && target
                     .flags()
                     .intersects(TypeFlags::OBJECT | TypeFlags::INTERSECTION)
-                && self.is_weak_type(target)
+                && self.is_weak_target(r, target)
                 && (!self.lazy_properties_of_type(source).is_empty()
                     || self.type_has_call_or_construct_signatures(source));
             let is_comparing_jsx_attributes = source

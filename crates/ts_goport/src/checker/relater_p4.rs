@@ -756,6 +756,9 @@ impl Checker {
                 self.end(frame);
                 return Ternary::MAYBE;
             }
+            if let Some(low) = rb.low_of_target.take() {
+                self.depends_on(low);
+            }
             let maybe_start = rb.maybe_keys.len() as i32;
             rb.push_maybe_key(id, self.now());
             let save_expanding_flags = rb.expanding_flags;
