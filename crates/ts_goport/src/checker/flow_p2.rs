@@ -1256,13 +1256,8 @@ pub struct MatchingReferenceMemo {
 }
 
 // Go: checker/flow.go:1651 nonDottedNameCacheKey
-// PORT: Go package var `CacheHashKey(xxh3.HashString128("?"))`, computed through
-// `KeyBuilder` like `SIGNATURE_KEY_*` in checker_p01. Read with `*NON_DOTTED_NAME_CACHE_KEY`.
-pub static NON_DOTTED_NAME_CACHE_KEY: LazyLock<CacheHashKey> = LazyLock::new(|| {
-    let mut b = KeyBuilder::default();
-    b.write_string("?");
-    b.hash()
-});
+// PORT: Go package var. Read with `*NON_DOTTED_NAME_CACHE_KEY`.
+pub static NON_DOTTED_NAME_CACHE_KEY: LazyLock<CacheHashKey> = LazyLock::new(|| text_key("?"));
 
 impl Checker {
     // Return the flow cache key for a "dotted name" (i.e. a sequence of identifiers

@@ -118,7 +118,7 @@ impl ResolutionState<'_> {
         if is_resolved(&resolved) {
             let resolved = resolved.unwrap();
             if !extension_is_ts(&resolved.extension) {
-                panic!("expected a TypeScript file extension");
+                crate::core::go_panic("expected a TypeScript file extension".to_string());
             }
             resolved_type_reference_directive.resolved_file_name = resolved.path.clone();
             resolved_type_reference_directive.primary = primary;

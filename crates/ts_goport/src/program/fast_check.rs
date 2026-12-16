@@ -863,7 +863,7 @@ impl Pass {
             }
             if let Some(panic) = state.panic.take() {
                 drop(state);
-                std::panic::resume_unwind(panic);
+                super::resume_work_group_panic(panic);
             }
             if state.stopped {
                 return None;

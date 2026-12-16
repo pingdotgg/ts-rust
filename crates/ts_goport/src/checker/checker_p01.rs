@@ -190,28 +190,18 @@ impl FlatKey for CachedSignatureKey {
     }
 }
 
-// PORT: Go `CacheHashKey(xxh3.HashString128(s))`. A streaming xxh3 hash of
-// the same bytes equals the one-shot hash, so this goes through the Go
-// `keyBuilder` port (`KeyBuilder`) that owns the hashing.
-fn signature_key_of(s: &str) -> CacheHashKey {
-    let mut b = KeyBuilder::default();
-    b.write_string(s);
-    b.hash()
-}
-
 // Go: checker/checker.go:180 SignatureKeyErased
 // PORT: Go package vars become lazily computed statics. Read with
 // `*SIGNATURE_KEY_ERASED`.
-pub static SIGNATURE_KEY_ERASED: LazyLock<CacheHashKey> = LazyLock::new(|| signature_key_of("-"));
+pub static SIGNATURE_KEY_ERASED: LazyLock<CacheHashKey> = LazyLock::new(|| text_key("-"));
 // Go: checker/checker.go:181 SignatureKeyCanonical
-pub static SIGNATURE_KEY_CANONICAL: LazyLock<CacheHashKey> =
-    LazyLock::new(|| signature_key_of("*"));
+pub static SIGNATURE_KEY_CANONICAL: LazyLock<CacheHashKey> = LazyLock::new(|| text_key("*"));
 // Go: checker/checker.go:182 SignatureKeyBase
-pub static SIGNATURE_KEY_BASE: LazyLock<CacheHashKey> = LazyLock::new(|| signature_key_of("#"));
+pub static SIGNATURE_KEY_BASE: LazyLock<CacheHashKey> = LazyLock::new(|| text_key("#"));
 // Go: checker/checker.go:183 SignatureKeyInner
-pub static SIGNATURE_KEY_INNER: LazyLock<CacheHashKey> = LazyLock::new(|| signature_key_of("<"));
+pub static SIGNATURE_KEY_INNER: LazyLock<CacheHashKey> = LazyLock::new(|| text_key("<"));
 // Go: checker/checker.go:184 SignatureKeyOuter
-pub static SIGNATURE_KEY_OUTER: LazyLock<CacheHashKey> = LazyLock::new(|| signature_key_of(">"));
+pub static SIGNATURE_KEY_OUTER: LazyLock<CacheHashKey> = LazyLock::new(|| text_key(">"));
 
 // StringMappingKey
 
@@ -760,8 +750,6 @@ impl ActiveMapperCache {
     }
 }
 
-// PORT: perf. The nil id is the empty-slot marker; `FlatMap` keeps that key
-// in its side slot.
 impl FlatKey for TypeId {
     #[inline]
     fn flat_hash(&self) -> u64 {
@@ -769,7 +757,7 @@ impl FlatKey for TypeId {
     }
 }
 
-/// `Checker::string_literal_types`. The empty name is the empty-slot marker.
+/// For `Checker::string_literal_types`.
 impl FlatKey for Name {
     #[inline]
     fn flat_hash(&self) -> u64 {
@@ -881,6 +869,8 @@ pub struct Checker {
     pub globals: SymbolTable,
     pub evaluate: Evaluator,
     pub string_literal_types: FlatMap<Name, TypeId>,
+    /// The types of long texts (`get_type_of_literal_text`), by `text_key`.
+    pub long_string_literal_types: CacheKeyMap<TypeId>,
     pub number_literal_types: FxHashMap<NumberKey, TypeId>,
     pub nan_type: TypeId,
     pub bigint_literal_types: FxHashMap<PseudoBigIntKey, TypeId>,
@@ -1429,6 +1419,7 @@ impl Checker {
             globals: SymbolTable::NIL,
             evaluate: nil_evaluator(),
             string_literal_types: FlatMap::default(),
+            long_string_literal_types: CacheKeyMap::default(),
             number_literal_types: FxHashMap::default(),
             nan_type: TypeId::NIL,
             bigint_literal_types: FxHashMap::default(),
