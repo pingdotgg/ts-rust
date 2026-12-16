@@ -1765,7 +1765,12 @@ impl Checker {
             }
             let statement = self.frames.values.begin_statement(is_last);
             run(self);
-            if self.end_quiet_statement(&statement) || !self.end_statement(statement) {
+            if self.end_quiet_statement(&statement)
+                || !self.end_statement(statement)
+                // Nobody asks for its errors any more.
+                || is_last
+                || self.is_canceled()
+            {
                 Stats::add_rounds(round);
                 return;
             }
@@ -1974,7 +1979,7 @@ impl Checker {
     pub(crate) fn lose(&mut self) {
         if self.has_frames() {
             debug_assert!(
-                !crate::fast_mode::is_one_thread(),
+                !crate::fast_mode::is_one_thread() || self.limit_decides.get(),
                 "two answers in one thread"
             );
             Stats::add(|stats| &stats.other_answers, 1);
@@ -2276,6 +2281,13 @@ impl Checker {
     #[inline]
     pub(crate) fn set_unfinished<S: Slot>(&mut self, slot: S, value: S::Value) {
         self.set_mark(slot, value, false);
+    }
+
+    /// As `set`, for a value that is right for this job only. Others compute
+    /// the fact again. Only for a store.
+    pub(crate) fn set_for_job<S: Slot>(&mut self, slot: S, value: S::Value) {
+        let values = &mut self.frames.values;
+        values.put_for_job(slot.code(), slot.place(), value.to_bits());
     }
 
     /// As `set_unfinished`, when Go gives another answer to who reads the

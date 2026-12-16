@@ -1,0 +1,12 @@
+# The packs of the libs, the messages and the tables in the wasm module
+# (src/lib.rs). A crate of its own, because it has another opt-level there: see
+# the workspace's Cargo.toml.
+[package]
+name = "goport_packed"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true

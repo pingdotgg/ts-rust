@@ -59,6 +59,7 @@ pub fn tag_handler(tp: &mut TypeParser<'_>, node: Node, tagged: Tagged) -> Optio
             tested = unwrap_expression(tested.expression());
         }
         if !tp.is_name_of(tested, symbol)
+            || !tp.has_tag(branch.tag_subject)
             || !tags.contains(&tag)
             || branches.iter().any(|other| other.tag == tag)
             || !tp.is_effect_expression(branch.result)
@@ -74,7 +75,8 @@ pub fn tag_handler(tp: &mut TypeParser<'_>, node: Node, tagged: Tagged) -> Optio
     }
     let fail = unwrap_expression(returning.dispatch.fallback);
     let refailed = unwrap_expression(fail.arguments().at(0));
-    let refails = fail.arguments().len() == 1
+    let refails = fail.kind() == SyntaxKind::CallExpression
+        && fail.arguments().len() == 1
         && tp.is_effect_api(fail.expression(), member!("fail"))
         && tp.is_name_of(refailed, symbol);
     refails.then(|| TagHandler {

@@ -231,6 +231,11 @@ pub const LANG_NO_INDEX: &[u8] = &[
     0x0a, 0x00, 0x80, 0x00, 0x00,
 ];
 
+pub const ALT_LANG_ISO3: &[u8] = b"\
+---\x00cor\x00hbs\x01heb\x02kin\x03spa\x04yid\x05\xff\xff\xff\xff";
+
+pub const ALT_REGION_ISO3: &[u8] = b"SCGQUUSGSCOMPRKCYMSPMSRBATFMYTATN";
+
 pub const ALIAS_MAP: &[(u16, u16)] = &[
     (0x82, 0x88),
     (0x187, 0x1ae),
@@ -620,6 +625,8 @@ pub const FROM_M49: &[u16] = &[
 ];
 
 /// Go `variantIndex` (a map), sorted by key.
+pub const M49_INDEX: &[u16] = &[0, 59, 108, 143, 181, 220, 259, 291, 333];
+
 pub const VARIANT_INDEX: &[(&str, u8)] = &[
     ("1606nict", 0x0),
     ("1694acad", 0x1),

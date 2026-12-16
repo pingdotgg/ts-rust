@@ -39,11 +39,10 @@ struct Pair {
     extends_type: TypeId,
     /// The tag of the member, as a regular type.
     tag: TypeId,
-    /// The instantiations before the comparison, and their greatest depth.
+    /// The instantiations, and their greatest depth. In the default mode
+    /// without the ones of the comparison: it is made there.
     count: u32,
     depth: usize,
-    /// The instantiations of the comparison when `extends_type` is new.
-    count_of_new: Option<u32>,
     /// `lazy::changes`. Not in a store: there it has read final values only.
     changes: u64,
     /// The pair before it did the same.
@@ -93,12 +92,6 @@ pub struct TagLoop {
     test: Option<TagTest>,
     /// The extends type is made for the tag of this loop.
     has_extends_type: bool,
-}
-
-impl ObjectFlags {
-    /// Not in Go, only in fast mode. The instantiations of a comparison with
-    /// this type reference are counted. Who compares it again adds none.
-    const IS_COUNTED: ObjectFlags = ObjectFlags(1 << 31);
 }
 
 /// `T extends I<..> ? X : never`. PERF: most conditional types end here.
@@ -196,7 +189,6 @@ impl Checker {
         if extends_type.is_nil() {
             return result;
         }
-        let is_new = self.count_comparison(extends_type);
         let whole = self.tag_work() - work;
         let work = whole - comparison;
         if result != self.never_type
@@ -215,7 +207,7 @@ impl Checker {
                 work.members != 0
                     || work.touches != slots + u64::from(new_types)
                     || lazy::changes() != changes
-                    || !crate::fast_mode::enabled()
+                    || !self.is_fast()
                         && new_types != 0
                         && (new_types != 1
                             || extends_type.number() != self.type_ids.id(self.type_count))
@@ -226,17 +218,12 @@ impl Checker {
         let Some(tag) = self.decides(tags, t, extends_type) else {
             return result;
         };
-        let count_of_new = last.and_then(|last| last.count_of_new);
+        let is_fast = self.is_fast();
         let mut pair = Pair {
             extends_type,
             tag,
-            count: work.instantiations,
+            count: if is_fast { whole } else { work }.instantiations,
             depth: deepest - stack,
-            count_of_new: if is_new {
-                count_of_new.max(Some(comparison.instantiations))
-            } else {
-                count_of_new
-            },
             changes: if self.has_frames() { 0 } else { changes },
             repeats: false,
         };
@@ -291,8 +278,20 @@ impl Checker {
                 .any(|t| t.flags().intersects(TypeFlags::VOID))
             && self.get_permissive_instantiation(t) == t
             && self.get_permissive_instantiation(extends_type) == extends_type
-            && !self.get_members_of_symbol(symbol).is_empty())
+            && !self.get_members_of_symbol(symbol).is_empty()
+            && !(self.is_fast() && self.resolves_with_tag(extends_type)))
         .then_some(tag)
+    }
+
+    /// Go resolves the members of `extends_type` before it compares
+    /// (relater.go:679 isWeakType): it instantiates the base types and the types
+    /// of the index signatures. That can count, nest, and report errors.
+    fn resolves_with_tag(&mut self, extends_type: TypeId) -> bool {
+        !self.get_index_infos_of_type(extends_type).is_empty()
+            || self
+                .get_base_types(extends_type.target())
+                .into_iter()
+                .any(|t| self.could_contain_type_variables(t))
     }
 
     /// Does what Go does for the member `t`, whose last pair is `pair`, when the
@@ -303,10 +302,9 @@ impl Checker {
         };
         let tag = tags.type_arguments[test.parameter];
         let depth = self.instantiation_stack.len() + pair.depth;
-        let count = self.instantiation_count + pair.count + pair.count_of_new.unwrap_or(0);
         if self.get_regular_type_of_literal_type(tag) == pair.tag
             || depth >= 100
-            || count >= 5_000_000
+            || self.instantiation_count + pair.count >= 5_000_000
             || !self.has_frames() && lazy::changes() != pair.changes
         {
             return false;
@@ -316,31 +314,20 @@ impl Checker {
             self.with_tag(tags.root.extends_type(), test, tag);
         }
         let extends_type = self.with_tag(pair.extends_type, test, tag);
-        if crate::fast_mode::enabled() {
-            if !extends_type
-                .object_flags()
-                .intersects(ObjectFlags::IS_COUNTED)
-            {
-                let Some(count) = pair.count_of_new else {
-                    return false;
-                };
-                self.add_instantiations(count);
-                self.count_comparison(extends_type);
-            }
+        self.add_instantiations(pair.count);
+        if !tags.root.infer_type_parameters().is_empty() {
+            // `get_inferred_type`. The comparison can fill them again.
+            self.clear_active_mapper_caches();
+        }
+        if self.is_fast() {
             self.relation_of(RelationKind::Assignable)
                 .borrow_mut()
                 .add_skipped(1);
-            self.add_instantiations(pair.count);
         } else {
-            self.add_instantiations(pair.count);
             let permissive_check = self.get_permissive_instantiation(t);
             let permissive_extends = self.get_permissive_instantiation(extends_type);
             let is_related = self.is_type_assignable_to(permissive_check, permissive_extends);
             debug_assert!(!is_related);
-        }
-        if !tags.root.infer_type_parameters().is_empty() {
-            // `get_inferred_type`
-            self.clear_active_mapper_caches();
         }
         // Nothing that keeps an answer (`Checker::effects`) counts this again.
         lazy::touch();
@@ -355,18 +342,6 @@ impl Checker {
             members: self.symbol_count + self.signature_count,
             touches: lazy::touches(),
         }
-    }
-
-    /// The instantiations of a comparison with `extends_type` are counted now.
-    /// True when they were not.
-    fn count_comparison(&self, extends_type: TypeId) -> bool {
-        let is_new = !extends_type
-            .object_flags()
-            .intersects(ObjectFlags::IS_COUNTED);
-        if is_new && crate::fast_mode::enabled() {
-            extends_type.add_object_flags(ObjectFlags::IS_COUNTED, self.has_frames());
-        }
-        is_new
     }
 
     /// The type reference `t` with another tag.
