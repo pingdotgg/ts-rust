@@ -534,19 +534,15 @@ impl Checker {
         if let Some(&t) = self.string_literal_types.get(&value) {
             return t;
         }
-        // A long text can have a type without a name.
-        let key = (value.len() > LONG_TEXT).then(|| text_key(&value));
-        let known = key.and_then(|key| self.long_string_literal_types.get(&key));
-        let t = known.copied().unwrap_or_else(|| {
+        let t = if value.len() > LONG_TEXT {
+            self.get_long_string_literal_type(value.as_str(), Some(value))
+        } else {
             self.new_literal_type(
                 TypeFlags::STRING_LITERAL,
                 Some(LiteralValue::String(value)),
                 TypeId::NIL,
             )
-        });
-        if let Some(key) = key {
-            self.long_string_literal_types.insert(key, t);
-        }
+        };
         self.string_literal_types.insert(value, t);
         t
     }
@@ -559,17 +555,24 @@ impl Checker {
     #[inline]
     pub fn get_type_of_literal_text(&mut self, text: &str) -> TypeId {
         if text.len() > LONG_TEXT {
-            return self.get_long_string_literal_type(text);
+            return self.get_long_string_literal_type(text, None);
         }
         self.get_string_literal_type(text)
     }
 
-    fn get_long_string_literal_type(&mut self, text: &str) -> TypeId {
+    /// The type of a text over `LONG_TEXT`. A new type copies the text only
+    /// when there is no `name` for it.
+    fn get_long_string_literal_type(&mut self, text: &str, name: Option<Name>) -> TypeId {
         let key = text_key(text);
         if let Some(&t) = self.long_string_literal_types.get(&key) {
             return t;
         }
-        let t = self.new_long_string_literal_type(self.heap.str(text), TypeId::NIL);
+        let t = if let Some(name) = name {
+            let value = Some(LiteralValue::String(name));
+            self.new_literal_type(TypeFlags::STRING_LITERAL, value, TypeId::NIL)
+        } else {
+            self.new_long_string_literal_type(self.heap.str(text), TypeId::NIL)
+        };
         self.long_string_literal_types.insert(key, t);
         t
     }
