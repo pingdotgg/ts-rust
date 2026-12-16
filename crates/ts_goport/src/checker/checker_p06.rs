@@ -1126,10 +1126,10 @@ pub(crate) fn is_misplaced_alias(alias: Node) -> bool {
         _ => return false,
     };
     !is_place_of_module_element(statement)
-        || is_module_block(statement.parent())
-            && module_name.is_some()
-            && is_string_literal(module_name)
-            && misplaced_module_error(statement, module_name).is_some()
+        || module_name.is_some()
+            && (!is_string_literal(module_name)
+                || is_module_block(statement.parent())
+                    && misplaced_module_error(statement, module_name).is_some())
 }
 
 // Go: checker/checker.go:5548 hasTypeJsonImportAttribute
