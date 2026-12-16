@@ -2656,6 +2656,8 @@ def compare_crash(go, our):
     a, b = crash_lines(go), crash_lines(our)
     if "stack overflow" in a and "stack overflow" in our.err:  # ours ends with the text and the signal of Rust (gostd/stack.rs)
         return []
+    if "Debug failure. False expression" in a and our.state != "crash":  # the port goes on where only a debug.Assert of Go stops
+        return []  # (decision sweepN3-go-assert-2026-10-01)
     if "[signal" not in b:  # the port has not the address of each nil dereference
         a = re.sub(r"\n\[signal [^\n]*", "", a)
     if a != b or go.code != our.code:
