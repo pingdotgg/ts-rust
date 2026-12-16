@@ -908,9 +908,9 @@ pub struct Checker {
     pub cached_arguments_referenced: FxHashMap<Node, bool>,
     /// PERF: `get_property_of_type_ex`'s filters of the member
     /// names of the 4 types above (`augment_lookups_miss`). A type's filter
-    /// is built when its members are set (`augment_members_set`), dropped
-    /// at the base types reset (`drop_augment_filter_of`), and built again
-    /// after each module augmentation merge (`rebuild_augment_filters`).
+    /// is built when its members are set (`augment_members_set`) and dropped
+    /// at the base types reset (`drop_augment_filter_of`). A later merge adds
+    /// no names to these members (`merge_can_follow`).
     pub augment_filters: AugmentFilters,
     pub contextual_binding_patterns: Vec<(Node, Time)>,
     pub type_resolutions: Vec<TypeResolution>,

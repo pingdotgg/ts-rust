@@ -848,24 +848,6 @@ impl Checker {
         }
     }
 
-    /// Builds again the filters that are built, from the current tables of
-    /// their types. Go `mergeModuleAugmentation` can add names in place to
-    /// the members map of Object or Function (`mergeSymbol`, checker.go:1487
-    /// and :14414), and a type with no late bound members has that map as
-    /// its members (`combineSymbolTables` returns it, :14331-14336).
-    /// `initialize_checker` calls this after each module augmentation
-    /// merge. No Go counterpart.
-    pub fn rebuild_augment_filters(&mut self) {
-        self.long_lists.clear();
-        let of = self.augment_filters.of;
-        self.augment_filters = AugmentFilters::default();
-        for (slot, g) in of.into_iter().enumerate() {
-            if g.is_some() && self.augment_filters.of[slot] != g {
-                self.build_augment_filter(g, self.get(Members(g)));
-            }
-        }
-    }
-
     /// Builds the filter of `g` from its members, in each slot of
     /// `g` (with `strictBindCallApply` off, the 3 function slots are all
     /// Function), and the union when all 4 types are set and their slots
