@@ -612,6 +612,22 @@ impl std::ops::Deref for Checker {
     fn deref(&self) -> &Fixed {
         &self.fixed
     }
+
+    /// Frees the large tables that a drop of the checker leaves in the wasm
+    /// module: those in an `Rc`, whose drop does nothing there
+    /// (scripts/wasm/std.patch).
+    #[cfg(target_family = "wasm")]
+    pub(crate) fn free_shared_tables(&mut self) {
+        for relation in [
+            &self.subtype_relation,
+            &self.strict_subtype_relation,
+            &self.assignable_relation,
+            &self.comparable_relation,
+            &self.identity_relation,
+        ] {
+            relation.take();
+        }
+    }
 }
 
 impl Fixed {

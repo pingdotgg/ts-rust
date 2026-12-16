@@ -184,17 +184,10 @@ impl ToProgramSnapshot<'_> {
             let implied_node_format = get_source_file_meta_data(&file_path).implied_node_format;
             let affects_global_scope = file_affects_global_scope(file);
             let mut signature = String::new();
-            // PORT: Go stores the `newReferences` pointer and still reads it
-            // below. `Arc` shares the set in the same way, without a copy.
             let ReferencedFiles {
                 set: new_references,
                 same_as_old,
             } = references.wait();
-            if let Some(new_references) = &new_references {
-                self.snapshot
-                    .referenced_map
-                    .store_references(file_path.clone(), Arc::clone(new_references));
-            }
             if let Some(old_snapshot) = old_snapshot {
                 if let Some(old_file_info) = old_snapshot.file_infos.get(&file_path) {
                     signature = old_file_info.signature.clone();
@@ -266,6 +259,12 @@ impl ToProgramSnapshot<'_> {
                 self.snapshot
                     .add_file_to_affected_files_pending_emit(file_path.clone(), emit_kind);
                 signature = version.clone();
+            }
+            // PORT: Go stores the pointer before it reads `newReferences`.
+            if let Some(new_references) = new_references {
+                self.snapshot
+                    .referenced_map
+                    .store_references(file_path.clone(), new_references);
             }
             self.snapshot.file_infos.insert(
                 file_path,
@@ -555,7 +554,7 @@ fn add_referenced_files_from_import_literal(
 #[derive(Default)]
 struct ReferencedFileSet {
     /// What Go adds to the set, in order. A path can repeat.
-    candidates: Vec<Path>,
+    candidates: Frees<Vec<Path>>,
     /// The files that `add_file` added.
     files: FxHashSet<Node>,
     /// True when a candidate comes from a file name (`add_paths`), so it can
@@ -580,7 +579,7 @@ impl ReferencedFileSet {
     /// The set: None when it is empty (Go stores no set then). `old` is the
     /// file's set in the old snapshot; when the new set is the same
     /// (`same_as`), `old` itself is the result.
-    fn finish(self, old: Option<Arc<FxIndexSet<Path>>>) -> ReferencedFiles {
+    fn finish(mut self, old: Option<Arc<FxIndexSet<Path>>>) -> ReferencedFiles {
         if let Some(old) = &old
             && self.same_as(old)
         {
@@ -589,7 +588,7 @@ impl ReferencedFileSet {
                 same_as_old: true,
             };
         }
-        let paths: FxIndexSet<Path> = self.candidates.into_iter().collect();
+        let paths: FxIndexSet<Path> = self.candidates.drain(..).collect();
         let set = (!paths.is_empty()).then(|| Arc::new(paths));
         let same_as_old = set == old;
         ReferencedFiles { set, same_as_old }

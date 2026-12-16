@@ -26,8 +26,8 @@
 
 use crate::checker::utilities_p1::get_sort_order_flags;
 use crate::prelude::*;
+use goport_cell::small::SmallVec;
 use goport_cell::writers::allow;
-use smallvec::SmallVec;
 use std::cell::{Cell, RefCell};
 
 /// What the compares of the types and symbols of a checker met.

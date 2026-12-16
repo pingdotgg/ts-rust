@@ -38,7 +38,8 @@ In `hashbrown`:
 - `src/raw/shared.rs` (new): the shared code. Its head tells how it works.
 - `src/alloc.rs`: the marker `Shared`. A map with it runs the shared code. A map with `Global` (the
   default) has its own copy, as upstream: `FlatMap` and the maps of tests. `src/lib.rs` exports
-  `Shared`.
+  `Shared`. On wasm, both free a table with the `free` of C: the global allocator of the module that
+  npm/wasm ships frees nothing.
 - `Cargo.toml`: the features `nightly` and `allocator-api2` do not work: their `Allocator` trait has
   no place for the marker. So `allocator-api2` is no default feature.
 - `src/raw.rs`, `src/map.rs`, `src/set.rs`: each operation has an early branch to the shared code.

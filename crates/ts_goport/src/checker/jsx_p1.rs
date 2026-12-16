@@ -556,7 +556,7 @@ impl Checker {
                     ) {
                         // arity mismatch
                         let children_target_type_string = self.type_to_string(children_target_type);
-                        let diag = self.error(
+                        let diag = self.error_diagnostic(
                             containing_element.opening_element().tag_name(),
                             diag::This_JSX_tag_s_0_prop_expects_a_single_child_of_type_1_but_multiple_children_were_provided,
                             args![children_prop_name, children_target_type_string],
@@ -606,7 +606,7 @@ impl Checker {
                     ) {
                         // arity mismatch
                         let children_target_type_string = self.type_to_string(children_target_type);
-                        let diag = self.error(
+                        let diag = self.error_diagnostic(
                             containing_element.opening_element().tag_name(),
                             diag::This_JSX_tag_s_0_prop_expects_type_1_which_requires_multiple_children_but_only_a_single_child_was_provided,
                             args![children_prop_name, children_target_type_string],

@@ -13,6 +13,7 @@
 // As in `heap.rs`.
 #![allow(clippy::inline_always, clippy::cast_possible_truncation)]
 
+use crate::frees::{Frees, frees};
 use crate::list::Word;
 use std::marker::PhantomData;
 
@@ -40,8 +41,8 @@ const FIRST_LEN: usize = 8;
 // PERF: writes each page once. A page that is first read gets the zero page of
 // the kernel. Its first write then makes a copy and interrupts every core that
 // runs the process.
-fn zeros<T: Clone + Default>(n: usize) -> Vec<T> {
-    let mut slots = vec![T::default(); n];
+fn zeros<T: Clone + Default>(n: usize) -> Frees<Vec<T>> {
+    let mut slots = frees(vec![T::default(); n]);
     for slot in std::hint::black_box(&mut slots)
         .iter_mut()
         .step_by(4096 / size_of::<T>())
@@ -57,7 +58,7 @@ fn zeros<T: Clone + Default>(n: usize) -> Vec<T> {
 #[derive(Clone, Default)]
 pub struct Map32 {
     /// `key << 32 | value`. 0 is an empty slot. Empty or a power of two.
-    slots: Vec<u64>,
+    slots: Frees<Vec<u64>>,
     len: u32,
 }
 
@@ -65,7 +66,7 @@ impl Map32 {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            slots: Vec::new(),
+            slots: frees(Vec::new()),
             len: 0,
         }
     }
@@ -138,7 +139,7 @@ impl Map32 {
     fn grow(&mut self) {
         let n = (self.slots.len() * 2).max(FIRST_LEN);
         let old = std::mem::replace(&mut self.slots, zeros(n));
-        for s in old {
+        for &s in &old {
             if s != 0 {
                 let i = self.slot((s >> 32) as u32);
                 self.slots[i] = s;
@@ -202,8 +203,8 @@ impl Map32 {
 #[derive(Clone, Default)]
 pub struct Map64 {
     /// Empty (0) or the key. Empty or a power of two long.
-    keys: Vec<u64>,
-    values: Vec<u32>,
+    keys: Frees<Vec<u64>>,
+    values: Frees<Vec<u32>>,
     len: u32,
 }
 
@@ -211,8 +212,8 @@ impl Map64 {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            keys: Vec::new(),
-            values: Vec::new(),
+            keys: frees(Vec::new()),
+            values: frees(Vec::new()),
             len: 0,
         }
     }
@@ -280,7 +281,7 @@ impl Map64 {
         let n = (self.keys.len() * 2).max(FIRST_LEN);
         let keys = std::mem::replace(&mut self.keys, zeros(n));
         let values = std::mem::replace(&mut self.values, zeros(n));
-        for (key, value) in keys.into_iter().zip(values) {
+        for (&key, &value) in keys.iter().zip(&values) {
             if key != 0 {
                 let i = self.slot(key);
                 self.keys[i] = key;
@@ -313,7 +314,7 @@ impl Map64 {
 #[derive(Clone, Default)]
 pub struct HashIndex {
     /// `hash << 32 | handle`. 0 is an empty slot.
-    slots: Vec<u64>,
+    slots: Frees<Vec<u64>>,
     len: u32,
 }
 
@@ -321,7 +322,7 @@ impl HashIndex {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            slots: Vec::new(),
+            slots: frees(Vec::new()),
             len: 0,
         }
     }
@@ -377,7 +378,7 @@ impl HashIndex {
         if (self.len as usize + 1) * 4 > self.slots.len() * 3 {
             let n = (self.slots.len() * 2).max(FIRST_LEN);
             let old = std::mem::replace(&mut self.slots, zeros(n));
-            for s in old {
+            for &s in &old {
                 if s != 0 {
                     self.put(s);
                 }
