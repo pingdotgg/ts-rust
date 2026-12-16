@@ -14,6 +14,9 @@ pub(crate) struct OpenVariances {
     /// The marker types that this checker has made for variances that are not
     /// final.
     pub(super) markers: Vec<OpenMarker>,
+    /// The places in the variance stack of the types whose known variances
+    /// are computed again (`Checker::marker_matters`).
+    again: Vec<usize>,
     test: VarianceTest,
     /// A computation of variances has asked if a type is a marker, and the
     /// answer depends on what the checker did before.
@@ -988,20 +991,6 @@ impl Checker {
         type_parameters: &[TypeId],
     ) -> List<VarianceFlags> {
         let slot = self.variance_links(symbol).variances();
-        // PERF: in fast mode a checker takes the variances that another checker
-        // of the program computed. They are the same in each checker: Go
-        // restarts a circular computation from its smallest symbol for that
-        // (see below). The checkers of a store have one slot.
-        let shared = self.is_fast()
-            && !self.has_frames()
-            && self.tracer.is_none()
-            && !symbol.declarations().is_empty();
-        if shared
-            && self.get(slot).is_nil()
-            && let Some(variances) = self.shared_variances(symbol)
-        {
-            let _ = self.set_final(slot, variances);
-        }
         if self.get(slot).is_nil() {
             // No `begin_fact`: a circular computation that starts again is no
             // part of this one. Its value is the first one, and it stays.
@@ -1057,10 +1046,7 @@ impl Checker {
                     self.compute_variances(symbol, type_parameters, |c| !c.get(slot).is_empty());
                 // Store the results unless a restarted computation has already stored them.
                 if self.get(slot).is_empty() {
-                    // Another checker can have been faster. Its variances fit
-                    // to those that this computation took from it.
-                    let faster = shared.then(|| self.shared_variances(symbol)).flatten();
-                    computed = Some(faster.unwrap_or_else(|| self.list_non_nil(&variances)));
+                    computed = Some(self.list_non_nil(&variances));
                 }
             }
             if self.has_frames() {
@@ -1107,16 +1093,6 @@ impl Checker {
                 args.push(("variances", formatted.into()));
             }
             drop(trace);
-            if shared {
-                self.variance_group.push(VarianceStackEntry {
-                    time: FINAL,
-                    symbol,
-                    type_parameters: Vec::new(),
-                });
-                if self.variance_stack.len() == self.variance_start {
-                    self.share_variances();
-                }
-            }
         }
         let variances = self.get(slot);
         if variances.is_empty() {
@@ -1246,11 +1222,11 @@ impl Checker {
         if self.open_variances.test != VarianceTest::None {
             return;
         }
-        let is_known = |it: &VarianceStackEntry| {
+        let is_known = |(place, it): (usize, &VarianceStackEntry)| {
             let variances = self.find_variance_links(it.symbol).variances();
-            variances.ready().is_some()
+            variances.ready().is_some() && !self.open_variances.again.contains(&place)
         };
-        if self.variance_stack.iter().any(is_known) {
+        if self.variance_stack.iter().enumerate().any(is_known) {
             // Another thread was faster. This computation has begun without
             // its variances, so now it would read old and new ones.
             self.never_final();
@@ -1390,35 +1366,6 @@ impl Checker {
         result
     }
 
-    /// Fast mode: the variances of `symbol` that a checker has shared.
-    fn shared_variances(&self, symbol: SymbolId) -> Option<List<VarianceFlags>> {
-        let declaration = symbol.declarations()[0];
-        crate::program::with_shared_variances(|all| {
-            let variances = all.get(&declaration)?;
-            Some(self.list_non_nil(variances))
-        })
-    }
-
-    /// Fast mode: shares the variances of `variance_group`.
-    ///
-    /// In one step: the variances of types that refer to each other are
-    /// right only together. A checker that takes some of them and computes the
-    /// others can get other values, because no circularity starts it again.
-    fn share_variances(&mut self) {
-        let mut found = Vec::new();
-        for VarianceStackEntry { symbol, .. } in std::mem::take(&mut self.variance_group) {
-            let variances = self.get_final(self.find_variance_links(symbol).variances());
-            if !variances.is_empty() {
-                found.push((symbol.declarations()[0], variances.to_vec()));
-            }
-        }
-        crate::program::with_shared_variances(|all| {
-            for (declaration, variances) in found {
-                all.entry(declaration).or_insert(variances);
-            }
-        });
-    }
-
     // PORT: Go returns -1 when the symbol is not on the stack; that is `None`.
     // Go: checker/relater.go:1437 getVarianceStackIndex
     pub fn get_variance_stack_index(&self, symbol: SymbolId) -> Option<usize> {
@@ -1522,12 +1469,14 @@ impl Checker {
             t.as_interface_type().type_parameters().to_vec()
         };
         let mut is_final = false;
+        self.open_variances.again.push(self.variance_stack.len());
         let is_same = self.try_variances(VarianceTest::None, |c| {
             let start = c.now();
             let new = c.compute_variances(symbol, &type_parameters, |_| false);
             is_final = c.low() == start;
             new[..] == variances[..] && !c.open_variances.reads_marker
         });
+        self.open_variances.again.pop();
         if is_final {
             let _ = self.set_final(links.marker(), if is_same { 1 } else { 2 });
         }

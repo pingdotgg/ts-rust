@@ -23,6 +23,10 @@ impl Checker {
     // `enter_check_expression` and `exit_check_expression`, which the binary
     // frames (`check_binary_like_expression`) also run for an operand.
     pub fn check_expression_ex(&mut self, node: Node, check_mode: CheckMode) -> TypeId {
+        // PERF: the type of a variable can need the check of many files.
+        if self.job_order.has_ended {
+            return self.error_type;
+        }
         let saved = self.enter_check_expression(node);
         let uninstantiated_type = self.check_expression_worker(node, check_mode);
         self.exit_check_expression(node, uninstantiated_type, check_mode, saved)
@@ -43,8 +47,7 @@ impl Checker {
         let trace = trace.unwrap_or_default();
         let save_current_node = self.current_node;
         self.current_node = node;
-        self.instantiation_count = 0;
-        self.infer_memo.checked_expressions += 1;
+        self.begin_count();
         EnteredExpression {
             _trace: trace,
             save_current_node,
@@ -460,6 +463,7 @@ impl Checker {
                 symbol,
                 Node::NIL, /*nodeForCheckWriteOnly*/
                 false,     /*isSelfTypeAccess*/
+                node,
             );
         }
         self.any_type
@@ -757,12 +761,13 @@ impl Checker {
     /// Go `t.AsMappedType().nameType == nil` in checkArrayLiteral
     /// (checker.go:8228). Go means "no `as` clause", but it reads the name type
     /// that is made from the clause when somebody asks for it.
-    fn has_no_as_clause(&self, t: TypeId) -> bool {
-        let mapped = t.as_mapped_type();
-        if self.shared_rules.as_clause {
-            return mapped.declaration().name_type().is_nil();
+    fn has_no_name_type(&self, t: TypeId) -> bool {
+        let is_nil = self.get(t.as_mapped_type().mapped_name_type()).is_nil();
+        if !is_nil && self.shared_rules.known {
+            // Another job can have asked.
+            self.first_decides();
         }
-        self.get(mapped.mapped_name_type()).is_nil()
+        is_nil
     }
 
     // Go: checker/checker.go:8219 checkArrayLiteral
@@ -779,7 +784,7 @@ impl Checker {
             || contextual_type.is_some()
                 && self.some_type(contextual_type, &mut |c: &mut Checker, t: TypeId| {
                     c.is_tuple_like_type(t)
-                        || c.is_generic_mapped_type(t) && c.has_no_as_clause(t) && {
+                        || c.is_generic_mapped_type(t) && c.has_no_name_type(t) && {
                             let target = t.as_mapped_type().target();
                             let base = if target.is_some() { target } else { t };
                             c.get_homomorphic_type_variable(base).is_some()

@@ -16,19 +16,23 @@
 //! A computation knows its work from its notes (`goport_cell::frames`): each
 //! `PERIOD`th instantiation leaves one with the running computation, and so
 //! does the read of a value with a cost. Go begins again at 0 for each
-//! expression, also for one inside of a computation. So the notes before it go
-//! away, and the cost of a value is the work after the last expression in it.
+//! expression, also for one inside of a computation, as a literal type. What
+//! the computation has done before that counts for who asks for the value, and
+//! he goes on with the work after it, or with his own count when Go knows the
+//! value already: the larger one counts. So a cost has its work in order, with
+//! a `RESTART` at each such place. When there are fewer than `MANY` steps
+//! before it, they go away: the sum can be too small by these once.
 //! A small value has no cost. So the sum is a little too small when an
 //! expression reads many small values that other threads have made.
 
 use crate::checker::frames::Slot;
 use crate::checker::store_stats::Stats;
 use crate::prelude::*;
-use goport_cell::cost::{CostId, value_of};
+use goport_cell::cost::{CostId, MANY, RESTART, total_of, value_of};
+use goport_cell::frames::Time;
 use goport_cell::list::Word;
 
-// PERF: with 256, t3-server has 49,000 values with a cost, and one read of 150
-// finds one.
+/// The instantiations of one note.
 const PERIOD: u32 = 256;
 
 /// Go stops an expression here (checker.go:22608).
@@ -41,10 +45,21 @@ pub fn is_time_to_count(count: u32) -> bool {
     count % PERIOD == INSTANTIATION_LIMIT % PERIOD
 }
 
-/// The note of `PERIOD` instantiations. All others are the word of a `CostId`.
-const TICK: u32 = 0;
+/// The note of `PERIOD` instantiations. A note is a part of a `Cost`.
+const TICK: u32 = PERIOD;
+
+/// A value that took fewer instantiations has no cost.
+// PERF: with 512, one worker needs 0.8% more instructions.
+const SMALL: u32 = 2048;
+
+/// See `Checker::pay`.
+const END: u32 = u32::MAX;
 
 const RECENT: usize = 64;
+
+fn total_of_notes(notes: &[(Time, u32)]) -> u32 {
+    total_of(notes.iter().map(|&(_, note)| note))
+}
 
 /// What the check of one file knows about costs.
 pub(super) struct Costs {
@@ -53,10 +68,11 @@ pub(super) struct Costs {
     /// Costs of slots in `known`, each at the place of its number.
     // PERF: a file reads most costs many times.
     recent: [u32; RECENT],
-    /// The expression that all notes are of (`Checker::expression`), and what
-    /// it has paid for the values of other files.
-    expression: (u32, u32),
-    paid: u32,
+    /// The expression that the last notes are of (`checked_expressions`), and
+    /// what it has paid for the values of other files. Less than 0 when Go has
+    /// begun at 0 again in one of these.
+    expression: u32,
+    paid: i64,
     /// `total_instantiation_count` at the last `TICK`.
     ticked: u32,
     /// `Checker::cost_reads`.
@@ -68,7 +84,7 @@ impl Default for Costs {
         Self {
             known: FxHashSet::default(),
             recent: [0; RECENT],
-            expression: (0, 0),
+            expression: 0,
             paid: 0,
             ticked: 0,
             reads: 0,
@@ -89,6 +105,47 @@ impl Costs {
 }
 
 impl Checker {
+    /// Go counts the instantiations of a new expression or statement.
+    #[inline(always)]
+    pub(super) fn begin_count(&mut self) {
+        self.instantiation_count = 0;
+        self.infer_memo.checked_expressions += 1;
+        self.frames.count_start = self.frames.values.now();
+        self.frames.costs.get_mut().paid = 0;
+    }
+
+    /// The instantiations since `begin_count`, also those that other files have
+    /// done.
+    #[inline(always)]
+    pub(super) fn count(&mut self) -> u32 {
+        let paid = self.frames.costs.get_mut().paid;
+        (i64::from(self.instantiation_count) + paid) as u32
+    }
+
+    /// Comes first when the computation of a fact ends.
+    #[inline(always)]
+    pub(super) fn end_count(&mut self) {
+        if self.frames.count_start >= self.frames.values.start() {
+            self.end_inner_count();
+        }
+    }
+
+    /// The computation has checked an expression, so Go has begun at 0 there.
+    /// But when Go knows the fact already, it goes on with the count from
+    /// before. Which of the two depends on the other files of its checker. So
+    /// the larger one counts, as in `pay`.
+    #[inline(never)]
+    fn end_inner_count(&mut self) {
+        if self.frames.values.has_notes() {
+            self.end_old_notes();
+        }
+        let own = i64::from(self.instantiation_count);
+        let before = i64::from(self.frames.values.count());
+        let costs = self.frames.costs.get_mut();
+        costs.expression = self.infer_memo.checked_expressions;
+        costs.paid = costs.paid.max(before - own);
+    }
+
     /// It is time to count.
     #[cold]
     pub(super) fn note_instantiations(&mut self) {
@@ -125,33 +182,30 @@ impl Checker {
     /// After `note`.
     fn test_count(&self) {
         let paid = self.frames.costs.borrow().paid;
-        let count = self.instantiation_count.saturating_add(paid);
-        Stats::add_instantiations(count);
-        if count >= INSTANTIATION_LIMIT {
+        self.test_limit(i64::from(self.instantiation_count) + paid);
+    }
+
+    fn test_limit(&self, count: i64) {
+        Stats::add_instantiations(u32::try_from(count).unwrap_or(u32::MAX));
+        if count >= i64::from(INSTANTIATION_LIMIT) {
             self.reach_limit();
         }
     }
 
-    /// A number for the expression whose instantiations Go counts now. It
-    /// changes when Go sets `instantiationCount` to 0.
-    fn expression(&self) -> (u32, u32) {
-        let start = (self.total_instantiation_count).wrapping_sub(self.instantiation_count);
-        (start, self.infer_memo.checked_expressions)
-    }
-
-    /// The notes of an expression that has ended go away.
-    fn drop_old_notes(&self) {
+    /// The notes of an expression that has ended are not of this one.
+    fn end_old_notes(&self) {
         let costs = &mut *self.frames.costs.borrow_mut();
-        let expression = self.expression();
+        let expression = self.infer_memo.checked_expressions;
         if costs.expression != expression {
             costs.expression = expression;
-            costs.paid = 0;
-            self.frames.values.drop_notes();
+            (self.frames.values).mark_notes(RESTART, self.frames.count_start, |notes| {
+                total_of_notes(notes) == MANY
+            });
         }
     }
 
     fn note(&self, note: u32) {
-        self.drop_old_notes();
+        self.end_old_notes();
         self.frames.values.note(note);
     }
 
@@ -194,21 +248,36 @@ impl Checker {
             return;
         }
         *recent = id.word();
-        let mut steps = 0;
-        let mut parts = Vec::new();
-        let mut next = Some(id);
-        while let Some(id) = next {
-            let cost = id.get();
-            if costs.known.insert(cost.slot) {
-                steps += cost.steps;
-                parts.extend_from_slice(&cost.parts);
+        let own = i64::from(self.instantiation_count);
+        let (mut count, mut most) = (own + costs.paid, 0);
+        // The next part is the last one. `END`: the ones of a cost end here,
+        // and `before` has the count that it began with.
+        let (mut parts, mut before) = (Vec::new(), Vec::new());
+        let mut next = id.word();
+        loop {
+            if let Some(id) = CostId::of(next) {
+                let cost = id.get();
+                if costs.known.insert(cost.slot) {
+                    before.push(count);
+                    parts.push(END);
+                    parts.extend(cost.parts.iter().rev());
+                }
+            } else if next == RESTART {
+                count = 0;
+            } else if next == END {
+                // As in `end_inner_count`.
+                count = count.max(before.pop().unwrap_or(0));
+            } else {
+                count += i64::from(next);
+                most = most.max(count);
             }
-            next = parts.pop();
+            let Some(part) = parts.pop() else { break };
+            next = part;
         }
-        if counts && steps > 0 {
-            costs.paid = costs.paid.saturating_add(steps);
+        if counts {
+            costs.paid = count - own;
             drop(costs);
-            self.test_count();
+            self.test_limit(most);
         }
     }
 
@@ -216,10 +285,23 @@ impl Checker {
     /// value when it took many instantiations, or has read a value with a cost.
     #[inline]
     pub(super) fn end_cost<S: Slot>(&mut self, slot: S, value: S::Value) -> Option<CostId> {
-        if !self.frames.values.has_notes() || value.to_bits() == 0 || !slot.keeps_cost(self) {
+        if !self.frames.values.has_notes() {
             return None;
         }
-        self.make_cost(slot.code(), value.to_bits())
+        let mut cost = None;
+        if value.to_bits() != 0 && slot.keeps_cost(self) {
+            cost = self.make_cost(slot.code(), value.to_bits());
+        }
+        if cost.is_none() {
+            self.end_marks();
+        }
+        cost
+    }
+
+    /// The notes of a computation without a cost go to the one around it. Its
+    /// marks do not: for that one the count goes on (`end_inner_count`).
+    pub(super) fn end_marks(&self) {
+        self.frames.values.drop_marks(RESTART);
     }
 
     #[cold]
@@ -229,21 +311,26 @@ impl Checker {
             // No other file gets the value.
             return None;
         }
-        self.drop_old_notes();
-        // One `TICK` says little: the value can have taken one step. So it
-        // stays with the computation around this one.
-        if !self.frames.values.has_notes() || self.frames.values.has_only_note(TICK) {
+        if self.frames.values.read_notes(total_of_notes) < SMALL {
+            // The notes stay with the computation around this one.
             return None;
         }
-        let mut notes = self.frames.values.take_notes();
-        let all = notes.len();
-        notes.retain(|&note| note != TICK);
-        let ticks = (all - notes.len()) as u32;
-        notes.sort_unstable();
-        notes.dedup();
-        let parts = notes.into_iter().filter_map(CostId::of).collect();
+        let mut parts: Vec<u32> = Vec::new();
+        let mut known = FxHashSet::default();
+        for note in self.frames.values.take_notes() {
+            if note == TICK {
+                match parts.last_mut() {
+                    Some(steps) if *steps != RESTART && CostId::of(*steps).is_none() => {
+                        *steps += TICK;
+                    }
+                    _ => parts.push(TICK),
+                }
+            } else if note == RESTART || known.insert(note) {
+                parts.push(note);
+            }
+        }
         Stats::add(|stats| &stats.costs, 1);
-        CostId::new(value, slot, ticks * PERIOD, parts)
+        CostId::new(value, slot, parts)
     }
 
     /// The computation has ended. The one around it has read the value.

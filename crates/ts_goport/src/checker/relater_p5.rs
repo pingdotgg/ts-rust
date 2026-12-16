@@ -1742,10 +1742,14 @@ impl Checker {
             let synthetic_param = self.clone_type_parameter(source);
             let mapper = self.new_simple_type_mapper(source, synthetic_param);
             let constraint = self.instantiate_type(target, mapper);
-            synthetic_param
-                .as_type_parameter()
-                .type_parameter_constraint()
-                .init(constraint);
+            // The keys of the instantiation have the new type, so no other
+            // thread can look one up.
+            goport_cell::writers::allow(|| {
+                synthetic_param
+                    .as_type_parameter()
+                    .type_parameter_constraint()
+                    .init(constraint);
+            });
             if self.has_non_circular_base_constraint(synthetic_param) {
                 let target_constraint_string = self.type_to_string_exported(target);
                 let declaration = source_symbol.declarations()[0];

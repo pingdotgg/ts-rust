@@ -4,7 +4,8 @@
 //! value of another thread did not do its steps, so it must add them, once.
 //! A value that took many steps has a [`Cost`]: the steps of its own
 //! computation, and the other values with a cost that it has read. So a reader
-//! can add each part once.
+//! can add each part once. They are in their order, with a mark where Go begins
+//! to count at 0 again.
 //!
 //! The fact of such a value has the number of the cost as its word. These
 //! numbers are next to `BUSY`, larger than all handles. So the fast path of a
@@ -12,6 +13,7 @@
 
 use crate::fact::{BUSY, NIL};
 use crate::store_only::HAS_STORE;
+use rustc_hash::FxHashSet;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
@@ -33,9 +35,63 @@ pub struct Cost {
     /// The slot of the value. Two threads can compute it at the same time, and
     /// then it has two costs. A reader adds one of them.
     pub slot: u64,
-    /// The steps of the computation, without those of `parts`.
-    pub steps: u32,
-    pub parts: Box<[CostId]>,
+    /// What the computation has done, in its order: a number of steps, the word
+    /// of a `CostId`, or `RESTART`.
+    pub parts: Box<[u32]>,
+    /// `total_of(parts)`.
+    total: u32,
+}
+
+/// Go begins to count at 0 here.
+pub const RESTART: u32 = 0;
+
+/// `total_of` does not count further.
+pub const MANY: u32 = 1 << 16;
+
+/// `total_of` looks at this number of costs. When there are more, it says
+/// `MANY`.
+const WALK: usize = 16;
+
+/// The steps of all these parts of a cost, or `MANY` when there are more.
+// PERF: the walk, which counts a part of two parts once, is only for a sum that
+// goes over the limit here.
+#[must_use]
+pub fn total_of(parts: impl Iterator<Item = u32> + Clone) -> u32 {
+    let (mut sum, mut costs) = (0_u32, 0);
+    for part in parts.clone() {
+        let mut total = part;
+        if let Some(id) = CostId::of(part) {
+            total = id.get().total;
+            costs += 1;
+        }
+        if total >= MANY {
+            return MANY;
+        }
+        sum = sum.saturating_add(total);
+    }
+    if sum < MANY || costs < 2 {
+        return sum.min(MANY);
+    }
+    let mut known = FxHashSet::default();
+    let mut open: Vec<u32> = parts.collect();
+    sum = 0;
+    while let Some(part) = open.pop() {
+        if let Some(id) = CostId::of(part) {
+            let cost = id.get();
+            if known.insert(cost.slot) {
+                if known.len() > WALK {
+                    return MANY;
+                }
+                open.extend_from_slice(&cost.parts);
+            }
+        } else {
+            sum += part;
+            if sum >= MANY {
+                return MANY;
+            }
+        }
+    }
+    sum
 }
 
 /// The number of a cost. It is a word that a fact can have.
@@ -53,8 +109,9 @@ impl CostId {
     ///
     /// When `value` is nil.
     #[must_use]
-    pub fn new(value: u32, slot: u64, steps: u32, parts: Vec<CostId>) -> Option<Self> {
+    pub fn new(value: u32, slot: u64, parts: Vec<u32>) -> Option<Self> {
         assert!(value != NIL && value < FIRST, "only a value has a cost");
+        let total = total_of(parts.iter().copied());
         let number = NEXT.fetch_add(1, Relaxed);
         if number >= LEN {
             NEXT.store(LEN, Relaxed);
@@ -65,8 +122,8 @@ impl CostId {
         let cost = Cost {
             value,
             slot,
-            steps,
             parts: parts.into(),
+            total,
         };
         chunk[at % CHUNK].set(cost).expect("each number comes once");
         Some(Self(FIRST + number))
@@ -91,6 +148,7 @@ impl CostId {
     /// # Panics
     ///
     /// Never: only `new` makes a number.
+    #[inline]
     #[must_use]
     pub fn get(self) -> &'static Cost {
         let at = self.number();
@@ -112,11 +170,16 @@ mod tests {
 
     #[test]
     fn a_fact_with_a_cost_has_its_value() {
-        let part = CostId::new(7, 1, 100, Vec::new()).unwrap();
-        let id = CostId::new(9, 2, 50, vec![part]).unwrap();
+        let part = CostId::new(7, 1, vec![100]).unwrap();
+        let id = CostId::new(9, 2, vec![50, part.word(), RESTART, 1]).unwrap();
         assert_eq!(CostId::of(id.word()), Some(id));
         assert_eq!((value_of(id.word()), value_of(9)), (9, 9));
-        assert_eq!((id.get().steps, id.get().parts[0].get().steps), (50, 100));
+        assert_eq!((id.get().total, part.get().total), (151, 100));
+        let many = [id.word(), part.word(), MANY - 151];
+        assert_eq!(total_of(many[..2].iter().copied()), 251, "at most");
+        assert_eq!(total_of(many.iter().copied()), MANY);
+        let fewer = [many[0], many[1], MANY - 152];
+        assert_eq!(total_of(fewer.into_iter()), MANY - 1);
         assert_eq!(
             [CostId::of(NIL), CostId::of(BUSY), CostId::of(9)],
             [None; 3]

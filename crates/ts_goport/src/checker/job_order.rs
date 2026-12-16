@@ -1,0 +1,748 @@
+//! The order of the types in the check of one file. Not in Go.
+//!
+//! Go reads which of two types is newer, and whether a value is known yet. In
+//! a store (`checker/worker.rs`) other threads make types and values at any
+//! time. So such an answer has to be the one of a checker that has only the
+//! file of this job, or the imports that decide and then this file
+//! (`fast_check::Pass::check_alone`).
+//!
+//! What another thread does cannot change an answer here, because of this:
+//! - **A type of this job** (`Checker::is_of_this_job`) is one that this thread
+//!   has made since the job began. A computation that this job skips, because
+//!   its value is known, has made all types that it needs. So nobody had needed
+//!   the type before the step at which this job made it, and that is the step
+//!   at which the check of only this file makes it. The order of two such
+//!   types is the order of these steps.
+//! - **A type of another job** has no order for this one, but it can contain
+//!   the other type (`Checker::is_made_from`). Then it is newer in each check.
+//! - **A slot that is empty** says that no job has asked, so this one has not
+//!   asked, too. A slot that has a value can have it from another job, also the
+//!   slot of a type of this job. Where that decides, it is a sign
+//!   (`Checker::first_decides`).
+//!
+//! An answer that needed the order of this job is never final
+//! (`Checker::never_final`): the next file has another order.
+
+use std::cell::Cell;
+use std::sync::atomic::Ordering;
+
+use goport_cell::small::SmallVec;
+
+use crate::prelude::*;
+use crate::program::goes_before;
+
+/// What the rules know about the job that runs. A new job starts with nothing.
+#[derive(Default)]
+pub struct JobOrder {
+    /// The file of the job.
+    pub file: Node,
+    /// For `SharedRules::alone`: the imports that Go checks before this file,
+    /// and that can decide an answer.
+    pub imports: RefCell<Vec<Node>>,
+    /// Rule `known`: the conditional types that are the restrictive form of a
+    /// type, when this job has asked for that form.
+    restrictive: Notes<()>,
+    /// Rule `known`: the types whose alias can be another one, if this job has
+    /// asked for the type of a member before (`Checker::type_with_alias`).
+    aliases: Notes<()>,
+    /// Rule `depth`: the base constraints that this job has asked for
+    /// (`Checker::base_constraint_in_chain`).
+    pub constraints: Notes<ConstraintOfJob>,
+    /// One of `constraints` has `needs_order`.
+    pub has_own_constraints: bool,
+    /// `Checker::try_constraint_of_start` runs.
+    pub tries_constraint: bool,
+    /// Where the order of the types of other jobs decides, this check takes them
+    /// as nested (`Checker::order_is_open`).
+    pub in_other_order: bool,
+    /// The imports in whose values the order decides
+    /// (`Checker::order_is_open`).
+    pub open_imports: RefCell<FxHashSet<Node>>,
+    /// The check ends when it has made so many types, and this is not 0
+    /// (`Checker::is_too_long`).
+    pub most_types: u32,
+    /// It has. All that is found from then on is wrong, and nobody reads it.
+    pub has_ended: bool,
+    /// How many times `Checker::nesting` did not know it.
+    open_levels: Cell<u32>,
+    /// PERF: what `Checker::contains_part` has found.
+    contained: RefCell<FxHashMap<(TypeId, TypeId), bool>>,
+    /// PERF: what `Checker::size_of_type` has counted.
+    sizes: RefCell<FxHashMap<TypeId, u32>>,
+}
+
+/// What a check of only the file of this job has as base constraint of a type.
+#[derive(Clone, Copy, Default)]
+pub struct ConstraintOfJob {
+    pub constraint: TypeId,
+    /// How many levels are below it.
+    pub depth: u8,
+    /// Where the chains of this job began decides it.
+    pub needs_order: bool,
+}
+
+impl JobOrder {
+    fn goes_on_too_often(&self) -> bool {
+        self.open_levels.update(|count| count + 1);
+        self.open_levels.get() > MOST_OPEN_LEVELS
+    }
+
+    /// All computations since `start` are lost, and what they have noted, too.
+    pub fn lose(&mut self, start: Time) {
+        self.restrictive.lose(start);
+        self.aliases.lose(start);
+        self.constraints.lose(start);
+    }
+}
+
+/// What the job knows about types, in the order in which it noted them.
+#[derive(Default)]
+pub struct Notes<T>(FxIndexMap<TypeId, (T, Time)>);
+
+impl<T: Copy> Notes<T> {
+    #[inline]
+    pub fn get(&self, t: TypeId) -> Option<T> {
+        if self.0.is_empty() {
+            return None;
+        }
+        self.0.get(&t).map(|&(value, _)| value)
+    }
+
+    /// The note of `t`, and how many notes are older than it.
+    #[inline]
+    pub fn find(&self, t: TypeId) -> Option<(usize, T)> {
+        if self.0.is_empty() {
+            return None;
+        }
+        let index = self.0.get_index_of(&t)?;
+        let (_, &(value, _)) = self.0.get_index(index)?;
+        Some((index, value))
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// `now`: `Checker::now`. False when `t` had a note.
+    pub fn insert(&mut self, t: TypeId, value: T, now: Time) -> bool {
+        self.0.insert(t, (value, now)).is_none()
+    }
+
+    fn lose(&mut self, start: Time) {
+        let notes = self.0.values().rev();
+        let lost = notes.take_while(|&&(_, made)| made >= start).count();
+        self.0.truncate(self.0.len() - lost);
+    }
+}
+
+/// How deep the types of a stack are nested (`Checker::nesting`).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Nesting {
+    No,
+    /// `No` in the order of this job.
+    NoHere,
+    /// The files that were checked before decide.
+    Unsure,
+    /// `Unsure` for so many levels that this ends here.
+    Cut,
+    /// `Yes` in the order of this job.
+    YesHere,
+    Yes,
+}
+
+impl Nesting {
+    fn is_open(self) -> bool {
+        matches!(self, Nesting::Unsure | Nesting::Cut)
+    }
+}
+
+/// How many levels `Checker::nesting` goes on when it is not known, before it
+/// looks if the types are growing.
+const MORE_LEVELS: usize = 6;
+
+/// The most levels for which an inference goes on. It looks at each pair of types
+/// one time.
+const MORE_LEVELS_OF_INFERENCE: usize = 40;
+
+/// PERF: how many times a job can go on when it is not known. Each level can
+/// have many comparisons: a file of ten lines took 49 seconds. The files of the
+/// benchmark projects have less than 5,000.
+const MOST_OPEN_LEVELS: u32 = 8_000;
+
+/// How many types a walk through the parts of a type looks at.
+const BUDGET: u32 = 200;
+
+/// Which orders of two types `Checker::is_newer` knows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Order {
+    /// What is the same in each order of the files.
+    Any,
+    /// Also that of the types that this job has made.
+    OfJob,
+}
+
+/// Is `t` the type of a conditional type node? Its instantiations are made
+/// from it, so it is older than all of them.
+fn is_declared_conditional(t: TypeId) -> bool {
+    t.flags().intersects(TypeFlags::CONDITIONAL) && t.mapper().is_nil()
+}
+
+impl Checker {
+    /// The job of `file` begins.
+    pub fn begin_order(&mut self, file: Node) {
+        self.job_order = JobOrder {
+            file,
+            ..JobOrder::default()
+        };
+        self.type_ids.start_job(self.type_count);
+        for kind in RelationKind::ALL {
+            let mut relation = self.relation_of(kind).borrow_mut();
+            relation.start_job(file.file_index());
+        }
+    }
+
+    /// Did this job make `t`? See the head of this file.
+    #[inline]
+    pub fn is_of_this_job(&self, t: TypeId) -> bool {
+        self.type_ids.is_of_job(t.number())
+    }
+
+    #[inline]
+    fn is_of_start(&self, t: TypeId) -> bool {
+        t.number() <= self.start_type_count
+    }
+
+    // ── The imports ───────────────────────────────────────────────────
+
+    /// True when one checker of Go checks `file` before the file of this job.
+    pub fn is_checked_before(&self, file: Node) -> bool {
+        let own = self.job_order.file;
+        // PERF: the first test needs no split of Go.
+        own.is_some()
+            && self.compare_nodes(file, own) < 0
+            && !skip_type_checking(file, false)
+            && goes_before(file, own)
+    }
+
+    /// The import that can have made `t` first, or nil. When one checker of Go
+    /// has both files, it checks the import before the importer, so `t` has
+    /// the order of the import.
+    fn import_with(&self, t: TypeId) -> Node {
+        let import = self.last_import_of(t);
+        if import.is_some() && goes_before(import, self.job_order.file) {
+            import
+        } else {
+            Node::NIL
+        }
+    }
+
+    /// The last import with a declaration of a name in `t`, or nil. Only a file
+    /// that comes after the declarations of all names in `t` can make `t`. So
+    /// there is none when this file has one of them.
+    fn last_import_of(&self, t: TypeId) -> Node {
+        if !self.shared_rules.imports || self.is_of_start(t) {
+            return Node::NIL;
+        }
+        let mut last = Node::NIL;
+        self.last_file_of(t, &mut last, &mut BUDGET.clone());
+        let own = self.job_order.file;
+        let is_before = last.is_some() && own.is_some() && self.compare_nodes(last, own) < 0;
+        if is_before { last } else { Node::NIL }
+    }
+
+    /// Sets `last` to the last checked file with a declaration of a name in `t`.
+    fn last_file_of(&self, t: TypeId, last: &mut Node, budget: &mut u32) {
+        if *budget == 0 {
+            return;
+        }
+        *budget -= 1;
+        let symbol = t.symbol();
+        if symbol.is_some()
+            && let Some(&declaration) = symbol.declarations().first()
+        {
+            let file = get_source_file_of_node(declaration);
+            if file != *last
+                && (last.is_nil() || self.compare_nodes(*last, file) < 0)
+                && !skip_type_checking(file, false)
+            {
+                *last = file;
+            }
+        }
+        self.for_each_part(t, &mut |part| self.last_file_of(part, last, budget));
+    }
+
+    /// The import with a declaration that is in evaluation now, such as the
+    /// initializer of a variable without a type, or nil. Go has its type from
+    /// the check of the import. So the order of this job does not count.
+    pub fn import_in_evaluation(&self) -> Node {
+        let imports = self.type_resolutions.iter().map(|resolution| {
+            let declaration = match resolution.target {
+                TypeSystemEntity::Node(node) => node,
+                TypeSystemEntity::Symbol(symbol) => symbol.value_declaration(),
+                TypeSystemEntity::Signature(signature) => signature.declaration(),
+                TypeSystemEntity::Type(_) => Node::NIL,
+            };
+            if declaration.is_some() {
+                get_source_file_of_node(declaration)
+            } else {
+                Node::NIL
+            }
+        });
+        let mut last = self.job_order.file;
+        for file in imports {
+            // PERF: most entries are of one file.
+            if file.is_some() && file != last {
+                if self.is_checked_before(file) {
+                    return file;
+                }
+                last = file;
+            }
+        }
+        Node::NIL
+    }
+
+    /// For `SharedRules::alone`: an import that can have made one of `types`
+    /// first decides here.
+    pub fn note_imports_of(&self, types: &[TypeId]) {
+        let types = types.iter().map(|&t| self.import_with(t));
+        let imports = types.chain([self.import_in_evaluation()]);
+        let mut noted = self.job_order.imports.borrow_mut();
+        noted.extend(imports.filter(|import| import.is_some()));
+    }
+
+    /// An import can have given `t` another value than this job. So this one is
+    /// only for this job. Both are of an order of Go.
+    pub fn import_decides(&self, t: TypeId) {
+        if self.import_with(t).is_some() {
+            if self.shared_rules.alone {
+                self.note_imports_of(&[t]);
+            }
+            self.never_final();
+        }
+    }
+
+    /// Ends a check that has made `JobOrder::most_types`. The instantiations
+    /// ask for it.
+    pub fn is_too_long(&mut self) -> bool {
+        let most = self.job_order.most_types;
+        if most == 0 || self.type_count < most {
+            return false;
+        }
+        if let Some(is_stopped) = &self.is_stopped {
+            is_stopped.store(true, Ordering::Relaxed);
+        }
+        self.job_order.has_ended = true;
+        // Each instantiation from now on asks for the limit.
+        self.deepest_instantiation = 0;
+        true
+    }
+
+    // ── The order of two types ────────────────────────────────────────
+
+    /// Is `t` newer than `last` or the same (relater.go:783)? `None` when that
+    /// depends on the files that were checked before.
+    fn is_newer(&self, t: TypeId, last: TypeId, order: Order) -> Option<bool> {
+        if t == last {
+            return Some(true);
+        }
+        let is_later = t.number() > last.number();
+        match (self.is_of_start(t), self.is_of_start(last)) {
+            (false, false) => {}
+            // The start makes its types in one order, and before all others.
+            (true, true) => return Some(is_later),
+            (is_start, _) => return Some(!is_start),
+        }
+        // An import that made the older one first does not change the order.
+        if order != Order::Any
+            && self.is_of_this_job(t)
+            && self.is_of_this_job(last)
+            && self.import_with(if is_later { t } else { last }).is_nil()
+        {
+            Some(is_later)
+        } else if is_declared_conditional(last) || self.contains_part(t, last) {
+            Some(true)
+        } else if self.contains_part(last, t) {
+            Some(false)
+        } else {
+            None
+        }
+    }
+
+    /// False when `t` is older than `last` in each order.
+    pub fn can_be_newer(&self, t: TypeId, last: TypeId) -> bool {
+        self.is_newer(t, last, Order::Any) != Some(false)
+    }
+
+    /// `is_made_from` for a pair of types on a stack.
+    fn contains_part(&self, t: TypeId, part: TypeId) -> bool {
+        if let Some(&found) = self.job_order.contained.borrow().get(&(t, part)) {
+            return found;
+        }
+        let found = self.is_made_from(t, part, &mut BUDGET.clone());
+        let mut contained = self.job_order.contained.borrow_mut();
+        contained.insert((t, part), found);
+        found
+    }
+
+    /// Is `part` in `t` (`for_each_part`)? Then it is older in each order.
+    /// `budget` is how many types this looks at.
+    fn is_made_from(&self, t: TypeId, part: TypeId, budget: &mut u32) -> bool {
+        // A type of the start has only such parts, and an older type of this
+        // thread cannot have a newer part.
+        if self.is_of_start(t)
+            || *budget == 0
+            || t.number() <= part.number() && self.is_of_this_job(t) && self.is_of_this_job(part)
+        {
+            return false;
+        }
+        *budget -= 1;
+        let mut found = false;
+        self.for_each_part(t, &mut |p| {
+            found = found || p == part || self.is_made_from(p, part, budget);
+        });
+        found
+    }
+
+    /// Do the last of the types in `same` get larger and larger? That is a
+    /// recursion that does not end: `F<T>` that has an `F<G<T>>`, or an
+    /// `F<[...T, K]>`. Some generic types can take turns in it.
+    fn is_growing(&self, same: &[TypeId]) -> bool {
+        let known = &mut *self.job_order.sizes.borrow_mut();
+        let sizes: Vec<u32> = (same.iter().rev().take(MORE_LEVELS + 3))
+            .map(|&t| self.size_of_type(t, 0, known))
+            .collect();
+        (1..=3).any(|turns| {
+            sizes.len() >= MORE_LEVELS + turns
+                && (0..MORE_LEVELS).all(|i| sizes[i] > sizes[i + turns])
+        })
+    }
+
+    /// How many levels of parts `t` has (`for_each_part`), and elements of the
+    /// tuples in them. `known`: the types that have been counted.
+    fn size_of_type(&self, t: TypeId, above: u32, known: &mut FxHashMap<TypeId, u32>) -> u32 {
+        if let Some(&size) = known.get(&t) {
+            return size;
+        }
+        if self.is_of_start(t) || above > 200 || known.len() > 100_000 {
+            return 0;
+        }
+        let (mut size, mut parts) = (0, 0);
+        self.for_each_part(t, &mut |part| {
+            parts += 1;
+            size = size.max(1 + self.size_of_type(part, above + 1, known));
+        });
+        if self.is_tuple_type(t) {
+            size += parts;
+        }
+        known.insert(t, size);
+        size
+    }
+
+    // ── Go `isDeeplyNestedType` ───────────────────────────────────────
+
+    /// The types up to this number count in `isDeeplyNestedType` also when they
+    /// are older than the one before them. With the rule `nesting` all do, and
+    /// `nesting` looks at the order.
+    #[inline(always)]
+    pub fn counted_number(&self) -> u32 {
+        if self.shared_rules.nesting {
+            u32::MAX
+        } else {
+            0
+        }
+    }
+
+    /// What the last type of `stack` adds to `flags`, for `side`: `SOURCE` or
+    /// `TARGET`. `is_nested` is what Go `isDeeplyNestedType` says. With the
+    /// rule `nesting` it is what Go says when each type is newer than the one
+    /// before it (`counted_number`).
+    #[inline(always)]
+    pub fn nested(
+        &mut self,
+        flags: ExpandingFlags,
+        side: ExpandingFlags,
+        stack: &[TypeId],
+        max_depth: usize,
+        is_nested: bool,
+    ) -> ExpandingFlags {
+        if is_nested || self.shared_rules.creators {
+            return self.nested_in_each_order(flags, side, stack, max_depth, is_nested);
+        }
+        ExpandingFlags::NONE
+    }
+
+    #[inline(never)]
+    fn nested_in_each_order(
+        &mut self,
+        flags: ExpandingFlags,
+        side: ExpandingFlags,
+        stack: &[TypeId],
+        max_depth: usize,
+        is_nested: bool,
+    ) -> ExpandingFlags {
+        if stack.len() < max_depth || flags.intersects(side) {
+            return ExpandingFlags::NONE;
+        }
+        let t = stack[stack.len() - 1];
+        let nesting = match is_nested {
+            true if !self.shared_rules.nesting => Nesting::Yes,
+            true => self.nesting(t, stack, max_depth),
+            false => Nesting::No,
+        };
+        match nesting {
+            Nesting::Yes => side,
+            Nesting::YesHere => side | side.only_here(),
+            Nesting::NoHere => side.only_here(),
+            Nesting::Cut => side | ExpandingFlags::CUT,
+            Nesting::Unsure if self.job_order.in_other_order => side | side.only_here(),
+            Nesting::Unsure => side.unsure(),
+            // Go keeps only what the first creator of a type reference was
+            // (`FROM_TYPE_NODE`, relater.go:849 and 856).
+            Nesting::No
+                if self.shared_rules.creators
+                    && !flags.intersects(side.unsure())
+                    && self.is_nested_with_other_creators(t, stack, max_depth) =>
+            {
+                if self.job_order.in_other_order {
+                    side | side.only_here()
+                } else {
+                    side.unsure()
+                }
+            }
+            Nesting::No => ExpandingFlags::NONE,
+        }
+    }
+
+    /// The end of the test for 10 levels of one conditional type
+    /// (relater.go:3576 and 3757). It is rare, so a level that depends on the
+    /// files that were checked before is a sign at once.
+    #[cold]
+    #[inline(never)]
+    pub fn is_nested_conditional(&mut self, stack: &[TypeId]) -> bool {
+        if !self.shared_rules.nesting {
+            return true;
+        }
+        match self.nesting(stack[stack.len() - 1], stack, 10) {
+            Nesting::No => false,
+            Nesting::Yes => true,
+            nesting @ (Nesting::NoHere | Nesting::YesHere) => {
+                self.never_final();
+                nesting == Nesting::YesHere
+            }
+            Nesting::Unsure => {
+                self.order_is_open();
+                self.job_order.in_other_order
+            }
+            Nesting::Cut => {
+                self.first_decides();
+                true
+            }
+        }
+    }
+
+    /// Go `isDeeplyNestedType` (relater.go:766). It counts a type of `stack`
+    /// with the recursion identity of `t` when it is not older than the one
+    /// before it.
+    #[inline(never)]
+    fn nesting(&mut self, t: TypeId, stack: &[TypeId], max_depth: usize) -> Nesting {
+        let target = self.get_recursion_identity_target(t);
+        if target.flags().intersects(TypeFlags::INTERSECTION) {
+            let parts = target.types().into_iter();
+            let nestings = parts.map(|t| self.nesting(t, stack, max_depth));
+            return nestings.max().unwrap_or(Nesting::No);
+        }
+        let identity = self.get_recursion_identity_from_target(target);
+        let mut same: SmallVec<[TypeId; 16]> = SmallVec::new();
+        for &t in stack {
+            if self.has_matching_recursion_identity(t, identity) {
+                same.push(t);
+            }
+        }
+        if same.len() < max_depth {
+            return Nesting::No;
+        }
+        let mut nesting = self.count_levels(&same, max_depth, Order::Any);
+        if !nesting.is_open() {
+            return nesting;
+        }
+        let own_counts = !self.shared_rules.values || self.import_in_evaluation().is_nil();
+        if own_counts {
+            nesting = match self.count_levels(&same, max_depth, Order::OfJob) {
+                Nesting::No => return Nesting::NoHere,
+                Nesting::Yes => return Nesting::YesHere,
+                nesting => nesting,
+            };
+        }
+        if self.shared_rules.alone {
+            // All types are of this checker.
+            self.note_imports_of(&same);
+            let newer = same.windows(2).filter(|t| t[1].number() >= t[0].number());
+            nesting = if 1 + newer.count() >= max_depth {
+                Nesting::Yes
+            } else {
+                Nesting::No
+            };
+        } else if nesting == Nesting::Unsure && self.job_order.goes_on_too_often() {
+            nesting = Nesting::Cut;
+        }
+        nesting
+    }
+
+    /// `nesting` for all orders of the types in `same` that other files can
+    /// have made first.
+    ///
+    /// `lowest` is Go's count in the order with the fewest, `highest` in the
+    /// order with the most.
+    fn count_levels(&self, same: &[TypeId], max_depth: usize, order: Order) -> Nesting {
+        let (mut lowest, mut highest) = (1, 1);
+        // A type that is newer than one some steps before it: one of the steps
+        // between them goes up.
+        let mut counted = 0;
+        for i in 1..same.len() {
+            highest += usize::from(self.is_newer(same[i], same[i - 1], order) != Some(false));
+            if (counted..i).any(|j| self.is_newer(same[i], same[j], order) == Some(true)) {
+                lowest += 1;
+                counted = i;
+            }
+        }
+        if highest < max_depth {
+            Nesting::No
+        } else if lowest >= max_depth {
+            Nesting::Yes
+        } else if highest < max_depth + MORE_LEVELS {
+            Nesting::Unsure
+        } else if self.is_growing(same) {
+            // Each order cuts this at some level, and nothing until here
+            // depends on the level.
+            Nesting::Yes
+        } else if max_depth == 2 && highest < max_depth + MORE_LEVELS_OF_INFERENCE {
+            Nesting::Unsure
+        } else {
+            Nesting::Cut
+        }
+    }
+
+    // ── Is it known? ──────────────────────────────────────────────────
+
+    /// Rule `known`: this job asks for the restrictive form of a type, which is
+    /// `form` (checker.go:25064). From now on Go gives it no distributive
+    /// constraint (17707), but it keeps one that this job has asked for before.
+    #[inline]
+    pub fn ask_restrictive_form(&mut self, form: TypeId) {
+        if self.shared_rules.known
+            && form.flags().intersects(TypeFlags::CONDITIONAL)
+            && form.as_conditional_type().root().is_distributive()
+        {
+            let now = self.now();
+            if self.job_order.restrictive.insert(form, (), now) {
+                self.test_restrictive_form(form);
+            }
+        }
+    }
+
+    /// What others compared with the constraint of `form` is known here. That is
+    /// a sign when it is another answer without the constraint.
+    fn test_restrictive_form(&mut self, form: TypeId) {
+        let conditional = form.as_conditional_type();
+        let constraint = self.get(conditional.resolved_constraint_of_distributive());
+        if constraint.is_nil() || constraint == self.no_constraint_type {
+            return;
+        }
+        let known = self.get(form.resolved_base_constraint());
+        if form.needs_constraint()
+            || known.is_some() && {
+                let default = self.get_default_constraint_of_conditional_type(form);
+                self.try_base_constraint(default) != self.base_constraint_or_nil(known)
+            }
+        {
+            self.first_decides();
+        }
+    }
+
+    /// The constraint of the distributive conditional type `t` decides a
+    /// result. A job that asks for `t` as a restrictive form has another one
+    /// (`test_restrictive_form`).
+    #[inline(never)]
+    pub fn need_distributive_constraint(&mut self, t: TypeId) {
+        if self.shared_rules.known && !t.needs_constraint() {
+            t.put_needs_constraint(true, self.has_frames());
+        }
+    }
+
+    /// Has this job asked for the restrictive form of a type, and it was `t`?
+    #[inline]
+    pub fn is_restrictive_in_job(&self, t: TypeId) -> bool {
+        self.job_order.restrictive.get(t).is_some()
+    }
+
+    /// The check of the file has ended. Another job can have made a constraint
+    /// since `ask_restrictive_form`.
+    pub fn end_restrictive_forms(&mut self) {
+        for (form, _) in std::mem::take(&mut self.job_order.restrictive.0) {
+            self.test_restrictive_form(form);
+        }
+    }
+
+    /// The type of a member that Go gets from the member `declaration` of a
+    /// generic type, which has the type `t`. Only the alias of `t` has a type
+    /// variable, such as `A<T>` of `type A<T> = 1 | 2`.
+    ///
+    /// Go instantiates the type when it is not known yet, and else it keeps the
+    /// member with its type (checker.go:21205). It is known when the check of
+    /// the declaration is done. In all other cases this file can have asked for
+    /// it before or not. That shows only in a text (`read_alias`).
+    #[cold]
+    #[inline(never)]
+    pub fn type_with_alias(&mut self, t: TypeId, mapper: MapperId, declaration: Node) -> TypeId {
+        if self.shared_rules.known {
+            self.never_final();
+            let is_known = declaration.is_some() && {
+                let file = get_source_file_of_node(declaration);
+                if file == self.job_order.file {
+                    declaration.pos() < self.current_node.pos()
+                } else {
+                    self.is_checked_before(file)
+                }
+            };
+            if is_known {
+                return t;
+            }
+        }
+        let instantiated = self.instantiate_type(t, mapper);
+        if self.shared_rules.known && instantiated != t {
+            let now = self.now();
+            self.job_order.aliases.insert(instantiated, (), now);
+        }
+        instantiated
+    }
+
+    /// A text has the alias of `t`.
+    #[inline]
+    pub fn read_alias(&self, t: TypeId) {
+        if self.job_order.aliases.get(t).is_some() {
+            self.first_decides();
+        }
+    }
+
+    // ── The ids of symbols ────────────────────────────────────────────
+
+    /// Go compares the ids in the names of two unique symbols, with these types
+    /// (utilities.go:385). They are in the order in which the checkers asked
+    /// for the symbols: Go counts the symbols of all checkers together. So are
+    /// the numbers of the types. An import can have asked before this file.
+    /// None when other files decide.
+    pub fn compare_unique_symbols(&self, t1: TypeId, t2: TypeId) -> Option<i32> {
+        let types = [t1, t2];
+        let imports = types.map(|t| self.last_import_of(t));
+        let has_import = imports.iter().any(|import| import.is_some());
+        if self.shared_rules.alone {
+            let imports = imports.into_iter().filter(|import| import.is_some());
+            self.job_order.imports.borrow_mut().extend(imports);
+        } else if has_import || !types.iter().all(|&t| self.is_of_this_job(t)) {
+            self.first_decides();
+            return None;
+        }
+        self.never_final();
+        Some(t1.number().cmp(&t2.number()) as i32)
+    }
+}

@@ -231,7 +231,13 @@ mod tests {
             let &[f, a, b, not_b, ..] = types else {
                 panic!("the source has four types");
             };
-            c.frames.turn_on();
+            // With frames a failed comparison keeps how deep it failed, and only a
+            // relation of a store has the place for it.
+            let turn_on = |c: &mut Checker| {
+                c.frames.turn_on();
+                c.assignable_relation.replace(Relation::new(true));
+            };
+            turn_on(c);
             let signature = c.get_signatures_of_type(f, SignatureKind::CALL)[0];
             let parameters = signature.type_parameters();
             let new_context = |c: &mut Checker| {
@@ -277,7 +283,7 @@ mod tests {
                     scope.spawn(move || {
                         let _program = crate::core::enter_program(Some(program));
                         let mut c = Checker::new(index);
-                        c.frames.turn_on();
+                        turn_on(&mut c);
                         barrier.wait();
                         assert_eq!(read(&mut c, context), [a, b, b, a, a, b, b, a]);
                     });

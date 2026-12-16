@@ -11,15 +11,22 @@ pub enum Place {
     Commit,
     /// It has taken all facts of the group, and none has its value yet.
     Taken,
-    /// The facts have their values, and the flags of the group are not set.
+    /// One fact of the group has its value, and others have none.
     Values,
+    /// A thread has a value for one fact, and publishes it next.
+    Publish,
     /// A new object is in a table, and its maker goes on.
     Insert,
+    /// The job of a file starts.
+    Job,
 }
 
-/// Pauses in all threads from now on. 0: none.
+/// Pauses in all threads from now on. A seed of 0: none. `level` 0 is for a
+/// large program. Each level more makes a pause two times as likely, so 6 to
+/// 10 is for a program of some lines.
 #[cfg(feature = "stress")]
-pub fn set_pauses(seed: u64) {
+pub fn set_pauses(seed: u64, level: u32) {
+    pauses::LEVEL.store(level.min(11), std::sync::atomic::Ordering::Relaxed);
     pauses::SEED.store(seed, std::sync::atomic::Ordering::Relaxed);
 }
 
@@ -52,15 +59,21 @@ pub fn pause_at(_: Place) {}
 mod pauses {
     use super::Place;
     use std::cell::Cell;
-    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
     use std::time::{Duration, Instant};
 
     pub static SEED: AtomicU64 = AtomicU64::new(0);
+    pub static LEVEL: AtomicU32 = AtomicU32::new(0);
     pub static LOSSES: AtomicU64 = AtomicU64::new(0);
     static THREADS: AtomicU64 = AtomicU64::new(0);
 
+    /// So many pauses has a thread at most. So a high level does not take
+    /// minutes in a program that computes much.
+    const MOST: u32 = 5_000;
+
     thread_local! {
         static RANDOM: Cell<u64> = const { Cell::new(0) };
+        static PAUSES: Cell<u32> = const { Cell::new(0) };
     }
 
     /// splitmix64
@@ -92,18 +105,20 @@ mod pauses {
         if SEED.load(Relaxed) == 0 {
             return;
         }
-        // Computations and objects are many, groups are few.
+        let level = LEVEL.load(Relaxed);
+        // Computations and objects are many, groups and jobs are few.
         let chance = match place {
-            Place::Begin | Place::Insert => 2048,
-            Place::Commit | Place::Taken | Place::Values => 16,
+            Place::Begin | Place::Insert | Place::Publish => 2048 >> level,
+            Place::Commit | Place::Taken | Place::Values | Place::Job => 16 >> level.min(3),
         };
         let number = number();
-        if !number.is_multiple_of(chance) {
+        if !number.is_multiple_of(chance) || PAUSES.get() == MOST {
             return;
         }
+        PAUSES.set(PAUSES.get() + 1);
         // Mostly short. A long one lets others end whole computations.
         match (number >> 32) % 16 {
-            0 => std::thread::sleep(Duration::from_micros(200)),
+            0 => std::thread::sleep(Duration::from_micros(200 << (level / 3))),
             1..=4 => std::thread::yield_now(),
             turns => {
                 let end = Instant::now() + Duration::from_micros(turns * 2);

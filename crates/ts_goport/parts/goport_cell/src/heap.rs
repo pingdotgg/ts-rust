@@ -874,21 +874,6 @@ pub mod raw {
         u64, AtomicU64: at64, load64, store64, load64_shared, store64_shared;
     }
 
-    /// The value of a byte that is written before its handle is known and
-    /// never again: the kind of an object.
-    // PERF: a compiler puts a plain read into the instruction that uses it
-    // (`cmpb $2, mem`). It does not do that with an atomic one.
-    #[inline(always)]
-    #[must_use]
-    pub fn constant8(h: u32, offset: usize) -> u8 {
-        // SAFETY: the module doc. The only write is before the handle is
-        // known, so no write runs at the same time (as in `elements`).
-        #[allow(unsafe_code)]
-        unsafe {
-            std::ptr::with_exposed_provenance::<u8>(address(h) + offset).read()
-        }
-    }
-
     /// The value of a field that another thread can publish (`publish32`):
     /// when it is not 0, everything it refers to is visible.
     #[inline(always)]

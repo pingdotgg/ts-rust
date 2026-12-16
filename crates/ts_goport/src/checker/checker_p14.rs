@@ -306,6 +306,12 @@ impl Checker {
         if self.has_frames() && check_mode.intersects(early) {
             self.job.early_assertion_types.insert(node, expr_type);
         } else {
+            if check_mode.intersects(CheckMode::FORCE_TUPLE) {
+                // The text of an error about an argument checks its elements again
+                // and makes tuples of the arrays. Who reads the signature of the
+                // call does not see that.
+                self.only_for_job();
+            }
             self.job.assertion_types.insert(node, expr_type);
             self.job.early_assertion_types.remove(&node);
         }
@@ -947,7 +953,7 @@ impl Checker {
                 let text = self.get_property_name_from_type(expr_type);
                 let prop = self.get_property_of_type(object_literal_type, &text);
                 if prop.is_some() {
-                    self.mark_property_as_referenced(prop, property, right_is_this);
+                    self.mark_property_as_referenced(prop, property, right_is_this, property);
                     self.check_property_accessibility(
                         property,
                         false, /*isSuper*/
