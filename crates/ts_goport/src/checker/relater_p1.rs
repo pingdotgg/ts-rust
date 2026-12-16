@@ -2087,7 +2087,7 @@ impl Checker {
         false
     }
 
-    // Go: checker/relater.go:679 isWeakType
+    // Go: checker/relater.go:701 isWeakType
     // A type is 'weak' if it is an object type with at least one optional property
     // and no required properties, call/construct signatures or index signatures
     pub fn is_weak_type(&mut self, t: TypeId) -> bool {
@@ -2105,6 +2105,11 @@ impl Checker {
             if resolved.weak_known() && !self.weak_bits_off {
                 return resolved.is_weak();
             }
+            // Of the object types, only a mapped type can have another type as
+            // its apparent type.
+            if t.object_flags().intersects(ObjectFlags::MAPPED) {
+                return self.is_weak_mapped_type(t, resolved);
+            }
             return self.is_weak_resolved_object_type_stored(resolved);
         }
         if t.flags().intersects(TypeFlags::SUBSTITUTION) {
@@ -2116,6 +2121,21 @@ impl Checker {
         false
     }
 
+    /// `is_weak_type` of a mapped type. Go reads the properties of the apparent
+    /// type, and the first question for that type can make types. No answer is
+    /// kept: the apparent type is a fact of its own.
+    #[inline(never)]
+    fn is_weak_mapped_type(&mut self, t: TypeId, resolved: ResolvedMembers) -> bool {
+        if !resolved.signatures().is_empty() || !resolved.index_infos().is_empty() {
+            return false;
+        }
+        let properties = self.lazy_properties_of_type(t);
+        !properties.is_empty()
+            && properties
+                .declared()
+                .all(|p| p.flags().intersects(SymbolFlags::OPTIONAL))
+    }
+
     /// `is_weak_type` of the target of a comparison. Go does this first, and not
     /// when it knows the result of the comparison (`is_type_related_to`). So a
     /// circle that starts here is lost for who knows the result, and then the
@@ -2124,7 +2144,8 @@ impl Checker {
     pub fn is_weak_target(&mut self, r: &RefCell<Relater>, target: TypeId) -> bool {
         if !self.has_frames()
             || !target.flags().intersects(TypeFlags::OBJECT)
-            || target.known_members().is_some()
+            || (target.known_members().is_some()
+                && !target.object_flags().intersects(ObjectFlags::MAPPED))
         {
             return self.is_weak_type(target);
         }
