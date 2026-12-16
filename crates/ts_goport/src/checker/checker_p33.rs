@@ -5,7 +5,6 @@
 
 use crate::jsnum::Number;
 use crate::prelude::*;
-use goport_cell::writers::allow;
 use smallvec::{SmallVec, smallvec};
 
 impl Checker {
@@ -330,10 +329,8 @@ impl Checker {
                 last = i as i32;
             }
         }
-        allow(|| {
-            links.set_first_spread(first + 2);
-            links.set_last_spread(last + 2);
-        });
+        links.set_first_spread(first + 2);
+        links.set_last_spread(last + 2);
         (first, last)
     }
 
