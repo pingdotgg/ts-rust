@@ -3492,7 +3492,11 @@ impl<'s> PrefetchWorker<'s> {
                     let names = roots.take();
                     self.begin_work(&mut queue);
                     drop(queue);
-                    shared.queue_roots(&names);
+                    // After a panic the loading thread asks for these files itself.
+                    // It needs a worker that still runs.
+                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        shared.queue_roots(&names);
+                    }));
                     queue = lock(&shared.queue);
                     continue;
                 }
