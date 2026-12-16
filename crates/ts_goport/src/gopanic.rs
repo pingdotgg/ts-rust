@@ -32,8 +32,61 @@ pub fn unported_report() -> Vec<(&'static str, u64)> {
 macro_rules! unported {
     ($go_name:expr) => {{
         $crate::core::record_unported($go_name);
-        panic!("unported Go code: {}", $go_name)
+        ::std::panic!("unported Go code: {}", $go_name)
     }};
+}
+
+/// `panic!` in the crates of the port: Go `panic(text)`, for a state that Go
+/// does not expect either. The payload is that of `std::panic!`. When it ends
+/// `tsgo`, the run ends as Go's: `panic: <text>` and `EXIT_GO_PANIC`. A check
+/// that Go does not have is `std::panic!` or `assert!`: `EXIT_UNPORTED`.
+// SIZE: the wasm module has no text of a panic.
+#[macro_export]
+macro_rules! panic {
+    ($($text:tt)*) => {{
+        #[cfg(not(target_family = "wasm"))]
+        $crate::core::go_text_panic(format_args!($($text)*));
+        #[cfg(target_family = "wasm")]
+        ::std::panic!($($text)*)
+    }};
+}
+
+thread_local! {
+    /// The place of the last `panic!` of the port on this thread.
+    static GO_TEXT_SITE: std::cell::Cell<Option<&'static std::panic::Location<'static>>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// `print_go_text` printed the last panic.
+static ENDS_AS_GO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The `panic!` of the port.
+#[cold]
+#[inline(never)]
+#[track_caller]
+pub fn go_text_panic(text: std::fmt::Arguments<'_>) -> ! {
+    GO_TEXT_SITE.set(Some(std::panic::Location::caller()));
+    match text.as_str() {
+        Some(text) => std::panic::panic_any(text),
+        None => std::panic::panic_any(text.to_string()),
+    }
+}
+
+/// For the panic hook of `tsgo`: prints the panic at `site` as
+/// `print_go_panic` does, when it is a `panic!` of the port.
+// PORT: without ` [recovered, repanicked]`, as the panic only starts here.
+pub fn print_go_text(site: &std::panic::Location<'_>, text: &str) -> bool {
+    let location = GO_TEXT_SITE.get().filter(|at| *at == site);
+    ENDS_AS_GO.store(location.is_some(), std::sync::atomic::Ordering::Relaxed);
+    location.is_some_and(|location| {
+        print_go_panic(&GoPanic {
+            message: text.to_string(),
+            repanicked: false,
+            recovered_before: Vec::new(),
+            fault_address: None,
+            location,
+        })
+    })
 }
 
 /// The panic payload of `go_panic`.
@@ -101,6 +154,34 @@ pub fn go_panic(message: String) -> ! {
         fault_address: None,
         location: std::panic::Location::caller(),
     })
+}
+
+/// `go_panic` with the arguments of `panic!`, for a Go `panic("...")` that no
+/// known program reaches. A site that a program reaches calls `go_panic_fmt`:
+/// on wasm this macro is a plain `panic!` (a trap), so that the module does
+/// not have these texts.
+#[cfg(not(target_family = "wasm"))]
+#[macro_export]
+macro_rules! go_panic {
+    ($($arg:tt)+) => {
+        $crate::core::go_panic_fmt(format_args!($($arg)+))
+    };
+}
+#[cfg(target_family = "wasm")]
+#[macro_export]
+macro_rules! go_panic {
+    ($($arg:tt)+) => {
+        panic!($($arg)+)
+    };
+}
+
+/// `go_panic` with `format_args!`: the text is made only when the site panics,
+/// and not in the code of the caller.
+#[cold]
+#[inline(never)]
+#[track_caller]
+pub fn go_panic_fmt(message: std::fmt::Arguments<'_>) -> ! {
+    go_panic(message.to_string())
 }
 
 /// Go `if r := recover(); r != nil { ...; panic(r) }`: raises a caught
@@ -509,10 +590,11 @@ fn go_site_line(location: &std::panic::Location<'_>) -> String {
 /// ` [recovered, repanicked]` for a value raised again after a recover.
 /// With a `fault_address`, the signal line of Go `dopanic_m` follows
 /// (`go_signal_line`). The port site takes the place of the goroutine
-/// trace. False for any other payload.
+/// trace. For any other payload: true when the panic hook printed it so
+/// (`print_go_text`).
 pub fn print_go_panic(payload: &(dyn std::any::Any + Send)) -> bool {
     let Some(panic) = payload.downcast_ref::<GoPanic>() else {
-        return false;
+        return ENDS_AS_GO.load(std::sync::atomic::Ordering::Relaxed);
     };
     let signal = panic.fault_address.map(go_signal_line).unwrap_or_default();
     let text = format!(

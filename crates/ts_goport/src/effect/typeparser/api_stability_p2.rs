@@ -243,7 +243,8 @@ impl ApiStabilitySession {
         let mut surface = ApiStabilitySurface::default();
         if let Some(&published) = tp.links().table.get(&key) {
             surface.start = self.tags.len() as u32;
-            self.tags.extend_from_slice(&List::from_bits(published));
+            self.tags
+                .extend_from_slice(&List::<u32>::from_bits(published));
             surface.end = self.tags.len() as u32;
             self.store(key, surface);
             return surface;
@@ -409,7 +410,7 @@ impl ApiStabilitySession {
                     continue;
                 }
                 let own = own_declaration(tp, key);
-                let mut published: List<u32> = List::NIL;
+                let mut published = Grow::<u32>::NIL;
                 for is_own in [false, true] {
                     for &tag in &self.tags[surface.start as usize..surface.end as usize] {
                         if (tp.tag(tag).declaration == own) == is_own {
@@ -418,7 +419,7 @@ impl ApiStabilitySession {
                     }
                 }
                 let table = &mut tp.links().table;
-                table.insert(key, published.to_bits());
+                table.insert(key, published.bits());
             }
         }
     }

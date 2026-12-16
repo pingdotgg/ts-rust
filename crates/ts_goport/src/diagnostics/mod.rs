@@ -475,7 +475,7 @@ const fn category_bits(category: Category) -> u32 {
         Category::Error => 1,
         Category::Suggestion => 2,
         Category::Message => 3,
-        _ => panic!("a message has a named category"),
+        _ => std::panic!("a message has a named category"),
     }
 }
 

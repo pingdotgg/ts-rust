@@ -309,7 +309,7 @@ impl FlowNodeId {
     /// Go `flow.Antecedents`: a list in the order of the Go linked list.
     #[inline(always)]
     #[must_use]
-    pub fn antecedents(self) -> List<Self> {
+    pub fn antecedents(self) -> Grow<Self> {
         if !self.flags().intersects(FlowFlags::LABEL) {
             return List::NIL;
         }
@@ -318,7 +318,7 @@ impl FlowNodeId {
 
     /// Go `label.Antecedents = antecedents`.
     #[inline(always)]
-    pub fn set_antecedents(self, antecedents: List<Self>) {
+    pub fn set_antecedents(self, antecedents: Grow<Self>) {
         debug_assert!(self.flags().intersects(FlowFlags::LABEL), "not a label");
         Scalar::store(self.bits(), ANTECEDENTS, antecedents);
     }
@@ -357,7 +357,7 @@ pub struct FlowReduceLabelData {
     /// Target label.
     pub target: FlowNodeId,
     /// Temporary antecedent list.
-    pub antecedents: List<FlowNodeId>,
+    pub antecedents: Grow<FlowNodeId>,
 }
 
 impl FlowNodeId {

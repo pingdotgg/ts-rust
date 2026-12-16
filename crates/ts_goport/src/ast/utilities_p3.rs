@@ -179,7 +179,10 @@ pub fn get_import_attributes(node: Node) -> Node {
         }
         _ => {}
     }
-    panic!("Unhandled case in getImportAttributes: {:?}", node.kind())
+    panic!(
+        "Unhandled case in getImportAttributes: Kind{:?}",
+        node.kind()
+    )
 }
 
 // Go: ast/utilities.go:2033 getImportTypeNodeLiteral
@@ -846,10 +849,16 @@ struct ModuleInstanceWalk<'a> {
     searched: &'a mut SearchedBlocks,
 }
 
-/// The blocks of a file that getModuleInstanceStateForAliasTarget searched: how often, and from the search
-/// `SEARCHES_BEFORE_INDEX` on their statements by name.
+/// What the GetModuleInstanceState calls for the modules of one file share.
 #[derive(Default)]
-pub struct SearchedBlocks(FxHashMap<Node, (u32, FxHashMap<Name, NamedStatements>)>);
+pub struct SearchedBlocks {
+    // The blocks that getModuleInstanceStateForAliasTarget searched: how often, and from the search
+    // `SEARCHES_BEFORE_INDEX` on their statements by name.
+    blocks: FxHashMap<Node, (u32, FxHashMap<Name, NamedStatements>)>,
+    // The nodes of the last call, and those of all calls before `count_node_ids`.
+    visited: FxHashMap<Node, ModuleInstanceState>,
+    numbered: FxHashSet<Node>,
+}
 
 // The statements of a block that have one name, in block order.
 type NamedStatements = SmallVec<[Node; 4]>;
@@ -859,10 +868,20 @@ type NamedStatements = SmallVec<[Node; 4]>;
 const SEARCHES_BEFORE_INDEX: u32 = 8;
 
 impl SearchedBlocks {
+    /// Counts the nodes that got their Go id in the last call: getModuleInstanceStateCached asks for the id of
+    /// each node (`give_node_ids`).
+    pub fn count_node_ids(&mut self) {
+        let SearchedBlocks {
+            visited, numbered, ..
+        } = self;
+        let new = visited.keys().filter(|&&node| numbered.insert(node));
+        give_node_ids(new.count() as u32);
+    }
+
     // The statements of `block` for which `node_has_name(statement, id)` is true.
     // PERF: Go tests each statement in each search, which is quadratic.
     fn statements_named(&mut self, block: Node, id: Node) -> NamedStatements {
-        let (searches, index) = self.0.entry(block).or_default();
+        let (searches, index) = self.blocks.entry(block).or_default();
         *searches += 1;
         if *searches < SEARCHES_BEFORE_INDEX {
             return block
@@ -984,6 +1003,7 @@ pub fn get_module_instance_state_in(
     };
     let state = get_module_instance_state_unexported(node, Ancestors::NIL, &mut walk);
     let mut slots = walk.slots;
+    searched.visited = walk.visited;
     if slots.capacity() <= MAX_KEPT_WALK_SLOTS {
         slots.clear();
         WALK_SLOTS.set(slots);
@@ -1222,6 +1242,10 @@ pub fn is_const_type_reference(node: Node) -> bool {
 
 // Go: ast/utilities.go:2606 IsGlobalSourceFile
 pub fn is_global_source_file(node: Node) -> bool {
+    if node.is_nil() {
+        // Go loads `node.Kind`.
+        crate::core::go_nil_dereference_at(0x0);
+    }
     node.kind() == SyntaxKind::SourceFile && !is_external_or_common_js_module(node)
 }
 
@@ -1259,7 +1283,7 @@ pub fn get_first_identifier(node: Node) -> Node {
         }
         _ => {}
     }
-    panic!("Unhandled case in GetFirstIdentifier")
+    crate::core::go_panic_fmt(format_args!("Unhandled case in GetFirstIdentifier"))
 }
 
 // Go: ast/utilities.go:2648 GetNamespaceDeclarationNode

@@ -452,7 +452,7 @@ impl JsxTransformer<'_> {
             }
         } else {
             panic!(
-                "unhandled node kind passed to getTagName: {:?}",
+                "unhandled node kind passed to getTagName: Kind{:?}",
                 node.kind()
             )
         }
@@ -687,7 +687,7 @@ impl JsxTransformer<'_> {
             return self.visit(node);
         }
         panic!(
-            "Unhandled node kind found in jsx initializer: {:?}",
+            "Unhandled node kind found in jsx initializer: Kind{:?}",
             node.kind()
         )
     }
