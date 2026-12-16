@@ -6,11 +6,10 @@
 //! PORT: a flow, a step and a parsed call are objects in the heap of the
 //! checker (Go: pointers and slices). A copy is a handle.
 
-use crate::checker::type_objects::scalar_enum;
 use crate::effect::typeparser::*;
 use crate::prelude::*;
-use goport_cell::heap_struct;
 use goport_cell::list::Word;
+use goport_cell::{heap_struct, scalar_enum};
 
 /// Go `TransformationKind`: how a step is written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -31,18 +30,7 @@ pub enum TransformationKind {
     EffectFnUntraced,
 }
 
-scalar_enum!(
-    TransformationKind,
-    [
-        TransformationKind::Pipe,
-        TransformationKind::Pipeable,
-        TransformationKind::DataFirst,
-        TransformationKind::DataLast,
-        TransformationKind::Call,
-        TransformationKind::EffectFn,
-        TransformationKind::EffectFnUntraced,
-    ]
-);
+scalar_enum!(TransformationKind: Pipe Pipeable DataFirst DataLast Call EffectFn; EffectFnUntraced);
 
 heap_struct! {
     /// Go `PipingFlowTransformation`: one step of a flow.
