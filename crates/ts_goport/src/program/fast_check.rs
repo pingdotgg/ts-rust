@@ -838,6 +838,16 @@ impl Pass {
         let mut results: Vec<_> = results.map(|r| r.take().unwrap_or_default()).collect();
         let mut errors = std::mem::take(&mut state.later_errors);
         let foreign = state.foreign.take();
+        let others = foreign.iter().flat_map(|foreign| foreign.errors());
+        errors.extend(others.filter_map(|error| {
+            let file = self.place_of(&error)?;
+            Some(LaterError {
+                job: file,
+                file,
+                is_public: true,
+                error,
+            })
+        }));
         let limits = std::mem::take(&mut state.limits);
         let mut again = if self.order_shows(&state) {
             std::mem::take(&mut state.cycles)
@@ -889,16 +899,6 @@ impl Pass {
             error.is_public &= !results[error.file].is_as_go;
         }
         errors.retain(|error| error.is_public || self.goes_before(error.job, error.file));
-        let others = foreign.iter().flat_map(|foreign| foreign.errors());
-        errors.extend(others.filter_map(|error| {
-            let file = self.place_of(&error)?;
-            Some(LaterError {
-                job: file,
-                file,
-                is_public: true,
-                error,
-            })
-        }));
         let mut used = Vec::new();
         for (user, member) in foreign.iter().flat_map(|foreign| foreign.hidden_uses()) {
             let error = unused_member_error(member);
