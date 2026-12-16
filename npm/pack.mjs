@@ -17,8 +17,9 @@
 //     "npm:@tsc-rs/typescript@<v>"), npm/typescript-readme.md. It is Go's main package (bin `tsc`,
 //     Go's lib/getExePath.js unchanged) with two changes. Go's getExePath.js and the VS Code
 //     extension's resolveTsdkPathToExe take the name of the platform package from package.json
-//     `name`: `@tsc-rs/typescript-<os>-<arch>`. (Up to typescript 7.1.0-beta its scope was always
-//     `@typescript`.) So its optionalDependencies alias the platform packages under these names:
+//     `name`: `@tsc-rs/typescript-<os>-<arch>`. Up to 2fcf9bb83 (November 9, 2026) the scope was
+//     always `@typescript`, and the stable extension 1.0.2 is older than that. So the
+//     optionalDependencies alias each platform package under both names:
 //     "npm:@tsc-rs/<os>-<arch>@<v>". Its lib/version.cjs exports the TypeScript version (see
 //     versionCjs below).
 // Both have their own --package-version. The tsc keeps reporting the TypeScript version
@@ -96,8 +97,8 @@ const platforms = args.exe.map(value => {
         nodeArch,
         exe,
         packageName: asTypescript ? goName : `@tsc-rs/${nodeOs}-${nodeArch}`,
-        // The name the main package depends on, which its getExePath.js looks for.
-        dependencyName: asTypescript ? goName : dropIn ? `${name}-${nodeOs}-${nodeArch}` : `@tsc-rs/${nodeOs}-${nodeArch}`,
+        // The names the main package depends on. Its getExePath.js looks for the first one.
+        dependencyNames: asTypescript ? [goName] : dropIn ? [`${name}-${nodeOs}-${nodeArch}`, goName] : [`@tsc-rs/${nodeOs}-${nodeArch}`],
     };
 });
 
@@ -187,7 +188,7 @@ const mainPackage = {
     ...(asTypescript ? {} : { tscVersion: version }),
     // PORT: the drop-in aliases the port's platform packages under Go's names.
     optionalDependencies: Object.fromEntries(
-        platforms.map(p => [p.dependencyName, dropIn ? `npm:${p.packageName}@${packageVersion}` : packageVersion]),
+        platforms.flatMap(p => p.dependencyNames.map(n => [n, dropIn ? `npm:${p.packageName}@${packageVersion}` : packageVersion])),
     ),
 };
 // Go copies the whole input but node_modules and dist; its filter sees the path from the repo. The

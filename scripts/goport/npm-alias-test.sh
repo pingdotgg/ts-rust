@@ -24,7 +24,8 @@
 #   - import("typescript/sync") gives the API class.
 #   - tsc -p on a tiny project: exit 2 with TS2322 for bad.ts, and the emit of ok.ts.
 #   - VS Code's resolver (resolveTsdkPathToExe, the JS copy below) on node_modules/typescript/lib
-#     finds lib/tsc of @tsc-rs/linux-x64, with the npm version as the version it shows.
+#     finds lib/tsc of @tsc-rs/linux-x64, with the npm version as the version it shows: the resolver
+#     at the pin and the one of the stable extension 1.0.2 (they look for different names).
 #   - that tsc, started as VS Code starts it (--lsp --stdio), answers an LSP initialize request and
 #     stops after shutdown and exit. (Its exit code is 1, with "context canceled" on stderr, as
 #     Go's tsc at the pin does.)
@@ -79,12 +80,13 @@ meta=$(tar -xOzf "${main_tgz[0]}" package/package.json)
 field() { node -p 'const p = JSON.parse(process.argv[1]); process.argv[2].split(".").reduce((v, k) => v?.[k], p) ?? ""' "$meta" "$1"; }
 version=$(field version) tsc_version=$(field tscVersion)
 want="Version $tsc_version"
-# The platform tarballs, from the aliases: "@tsc-rs/typescript-linux-x64": "npm:@tsc-rs/linux-x64@<v>".
+# The platform tarballs, from the aliases: "@tsc-rs/typescript-linux-x64": "npm:@tsc-rs/linux-x64@<v>"
+# (each platform has two aliases).
 mapfile -t platforms < <(node -e '
   for (const spec of Object.values(JSON.parse(process.argv[1]).optionalDependencies ?? {})) {
     const m = spec.match(/^npm:@tsc-rs\/([a-z0-9]+-[a-z0-9]+)@/);
     if (m) console.log(m[1]);
-  }' "$meta")
+  }' "$meta" | sort -u)
 publish=()
 for p in "${platforms[@]}"; do
   [[ -f $pkg/tsc-rs-$p-$version.tgz ]] && publish+=("$pkg/tsc-rs-$p-$version.tgz")
@@ -147,7 +149,8 @@ info() { sed 's/^/info /'; }
 # packages/vscode-typescript at the pin 37bcb0e907ba: src/util.ts (resolveTsdkPathToExe, realpathUri
 # and packagedExeBaseNames), src/tsdkPackage.ts (resolvePackageExecutable). node:fs replaces
 # vscode.workspace.fs; the tsdk path is absolute, so workspaceResolve is path.resolve. Prints the
-# ExeInfo as JSON.
+# ExeInfo as JSON. With the argument 1.0.2 it is the resolver of that version of the extension
+# (b37cbdc68, the stable one on 2026-12-16): the scope is always @typescript.
 cat > "$work/tools/resolve-tsdk.mjs" << 'EOF'
 import fs from "node:fs";
 import module from "node:module";
@@ -184,7 +187,7 @@ function resolveTsdkPathToExe(tsdkPath) {
             const expectedBinName = baseName === "typescript" || baseName === "pr-build" ? "tsc" : "tsgo";
             if (!Object.prototype.hasOwnProperty.call(bin, expectedBinName)) continue;
             const exeName = `${expectedBinName}${process.platform === "win32" ? ".exe" : ""}`;
-            const platformPackage = `${scope}/${baseName}-${process.platform}-${process.arch}`;
+            const platformPackage = `${process.argv[3] === "1.0.2" ? "@typescript" : scope}/${baseName}-${process.platform}-${process.arch}`;
             const exePath = resolvePackageExecutable(packageJsonPath, platformPackage, exeName);
             fs.statSync(exePath);
             return { path: exePath, version: typeof packageJson.version === "string" ? packageJson.version : "unknown" };
@@ -313,6 +316,11 @@ checks() {
     [[ -f $d/tiny/out/ok.d.ts ]]
   r=$?
   check "$tag tsc -p tiny: exit 2, TS2322 in bad.ts, ok.js and ok.d.ts" $r "exit $r: $v"
+  v=$(node "$work/tools/resolve-tsdk.mjs" "$nm/typescript/lib" 1.0.2 2>&1)
+  exe=$(node -p 'JSON.parse(process.argv[1])?.path ?? ""' "$v" 2> /dev/null)
+  [[ $exe == */@typescript/typescript-linux-x64/lib/tsc || $exe == */@tsc-rs/linux-x64/*lib/tsc ]] && [[ $("$exe" --version 2>&1) == "$want" ]]
+  r=$?
+  check "$tag the resolver of the extension 1.0.2 finds our tsc under @typescript/typescript-linux-x64" $r "$v"
   v=$(node "$work/tools/resolve-tsdk.mjs" "$nm/typescript/lib" 2>&1)
   exe=$(node -p 'JSON.parse(process.argv[1])?.path ?? ""' "$v" 2> /dev/null)
   lib_pkg=$(node -p 'const p = require(process.argv[1]); p.name + "@" + p.version' "$(realpath -m "$exe/../../package.json")" 2> /dev/null)
@@ -404,7 +412,7 @@ if (cd "$d" && npm install --os=darwin --cpu=arm64 --no-audit --no-fund --regist
   check "npm --os=darwin --cpu=arm64: no linux-x64$( ((darwin)) && echo ", @tsc-rs/typescript-darwin-arm64 is @tsc-rs/darwin-arm64")" $r \
     "$(ls "$d/node_modules/@tsc-rs" 2>&1)"
   node -e 'const l = require(process.argv[1]).packages;
-    for (const [k, v] of Object.entries(l)) if (k.includes("@tsc-rs/")) console.log(k, v.resolved?.replace(/^.*\//, ""), v.optional ? "optional" : "")' \
+    for (const [k, v] of Object.entries(l)) if (/@(tsc-rs|typescript)\//.test(k)) console.log(k, v.resolved?.replace(/^.*\//, ""), v.optional ? "optional" : "")' \
     "$d/package-lock.json" | info
 else
   check "npm --os=darwin --cpu=arm64 install" 1 "$(tail -5 "$work/npm-darwin-arm64.log")"

@@ -69,15 +69,17 @@ overrides). It is Go's main package (bin `tsc`, Go's `lib/getExePath.js` unchang
 Go's `exports`), with the port's metadata, its postinstall, `npm/typescript-readme.md` and two
 changes:
 
-- Its `optionalDependencies` alias the tsc-rs platform packages:
-  `"@tsc-rs/typescript-linux-x64": "npm:@tsc-rs/linux-x64@<v>"`. Go's `getExePath.js` and the
+- Its `optionalDependencies` alias each tsc-rs platform package under two names:
+  `"@tsc-rs/typescript-linux-x64": "npm:@tsc-rs/linux-x64@<v>"` and
+  `"@typescript/typescript-linux-x64": "npm:@tsc-rs/linux-x64@<v>"`. Go's `getExePath.js` and the
   VS Code extension's resolver (`resolveTsdkPathToExe` in microsoft/TypeScript
   `packages/vscode-typescript/src/util.ts`) take the scope and the name of the platform package
   from package.json `name`, here `@tsc-rs/typescript-<platform>-<arch>`, and look for it from the
-  package dir. So they find the tsc-rs tsc under any install name. npm, pnpm and bun install only
-  the alias of the current platform. Up to typescript 7.1.0-beta the scope was always
-  `@typescript`, so tsc-rs 0.8.0 and older have the aliases `@typescript/typescript-<os>-<arch>`.
-  The VS Code extension of November 9, 2026 and later does not find the tsc of these versions.
+  package dir. Before 2fcf9bb83 (November 9, 2026) the scope was always `@typescript`. The stable
+  extension 1.0.2 is older than that, so it needs the second name. A newer extension does not find
+  the tsc of tsc-rs 0.8.0 and older, which have only the second name. Remove the second name when
+  the old extension is gone: npm installs one more copy of the platform package for it (pnpm and
+  bun link the same files). npm, pnpm and bun install only the aliases of the current platform.
 - `lib/version.cjs` exports `tscVersion` as `version` (Go's exports package.json `version`), so
   `require("typescript").version` is the TypeScript version that tools compare. package.json
   `version` stays the npm version, which the VS Code extension shows.

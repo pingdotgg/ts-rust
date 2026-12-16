@@ -121,8 +121,9 @@ The rules, options and `@effect-diagnostics` comments are a port of
 - macOS arm64 (Apple silicon) and x64 (Intel)
 - Windows x64 and arm64
 
-npm and pnpm install only the platform package of your platform: `@tsc-rs/<os>-<arch>`, under
-the name `@tsc-rs/typescript-<os>-<arch>`. tsc-rs and @tsc-rs/typescript use the same platform
+npm, pnpm and bun install only the platform package of your platform: `@tsc-rs/<os>-<arch>`, under
+the names `@tsc-rs/typescript-<os>-<arch>` and `@typescript/typescript-<os>-<arch>`. The versions of
+the VS Code extension look for one or the other. tsc-rs and @tsc-rs/typescript use the same platform
 packages.
 
 ## License
