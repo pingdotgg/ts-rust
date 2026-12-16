@@ -152,8 +152,12 @@ impl Checker {
         {
             // Deferred type reference or instantiation expression
             t.node()
+        } else if let Some(&declaration) = t.symbol().declarations().first() {
+            declaration
         } else {
-            t.symbol().declarations()[0]
+            // A symbol that the checker made. Go stops here too, and a trace
+            // goes on (`tracing::display`).
+            crate::core::go_panic("runtime error: index out of range [0] with length 0".to_string())
         };
         let links = self.type_node_links(declaration);
         let mut outer_type_parameters = links.outer_type_parameters();
