@@ -302,6 +302,8 @@ pub struct Doubt {
     /// The results of this run since the first open question. They are no
     /// facts yet.
     results: FxHashMap<RelationKey, RelationComparisonResult>,
+    /// The ones of `results` that only this job can know.
+    for_job: FxHashSet<RelationKey>,
 }
 
 impl Relater {
@@ -335,6 +337,12 @@ impl Doubt {
     #[inline(never)]
     fn keep(&mut self, key: RelationKey, result: RelationComparisonResult) {
         self.results.insert(key, result);
+    }
+
+    /// `keep` for a comparison that reports errors.
+    pub fn keep_for_job(&mut self, key: RelationKey, result: RelationComparisonResult) {
+        self.keep(key, result);
+        self.for_job.insert(key);
     }
 }
 
@@ -623,7 +631,7 @@ impl Checker {
                 error_chain: r.error_chain.take(),
                 related_info: std::mem::take(&mut r.related_info),
             };
-            (doubt.results, error)
+            (doubt.results, doubt.for_job, error)
         };
         let flags = self.reliability_flags;
         // Without a doubt all results of the first run are known already, and
@@ -633,7 +641,7 @@ impl Checker {
         if !is_own && r.borrow().doubt.as_ref().is_some_and(|it| it.has_own) {
             self.never_final();
         }
-        let (first, error, reports) = {
+        let (first, for_job, error, reports) = {
             let rb = &mut *r.borrow_mut();
             self.reliability_flags = rb.flags_before;
             let size = self.relation_of(rb.kind).borrow().size();
@@ -644,8 +652,8 @@ impl Checker {
                 has_own: is_own,
                 ..Doubt::default()
             };
-            let (first, error) = take(rb, Some(Box::new(other)));
-            (first, error, rb.error_node.is_some())
+            let (first, for_job, error) = take(rb, Some(Box::new(other)));
+            (first, for_job, error, rb.error_node.is_some())
         };
         let other_answer = self.is_related_to_ex(
             r,
@@ -657,7 +665,7 @@ impl Checker {
             IntersectionState::NONE,
         );
         let rb = &mut *r.borrow_mut();
-        let (second, other_error) = take(rb, None);
+        let (second, also_for_job, other_error) = take(rb, None);
         if (answer == Ternary::FALSE) != (other_answer == Ternary::FALSE)
             || self.reliability_flags != flags
             || !is_same_error(&error, &other_error)
@@ -676,7 +684,7 @@ impl Checker {
         if is_own {
             for (key, result) in first {
                 let slot = Related(rb.kind, key);
-                if second.get(&key) == Some(&result) {
+                if second.get(&key) == Some(&result) && !for_job.contains(&key) {
                     let _ = self.set(slot, result);
                 } else {
                     self.set_for_job(slot, result);
@@ -691,7 +699,12 @@ impl Checker {
             fewest = first.get(&key).copied().unwrap_or(fewest);
             most = second.get(&key).copied().unwrap_or(most);
             if fewest == most {
-                let _ = self.set(Related(rb.kind, key), fewest);
+                let slot = Related(rb.kind, key);
+                if for_job.contains(&key) || also_for_job.contains(&key) {
+                    self.set_for_job(slot, fewest);
+                } else {
+                    let _ = self.set(slot, fewest);
+                }
             } else if (fewest | most).intersects(RelationComparisonResult::SUCCEEDED) {
                 unsettled.insert((rb.kind, key), [fewest, most]);
             }
