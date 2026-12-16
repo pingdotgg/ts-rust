@@ -455,7 +455,8 @@ export function get() {{ return options; }}
 }
 
 /// The text of a program without `--fast`. With it the text is the same in the
-/// other order of the files and in random orders, with 1 and 4 threads.
+/// order of the program, in the other order and in random orders of the files,
+/// with 1 and 4 threads.
 fn text_in_each_order(name: &str, files: &[(&str, &str)], root: &str) -> String {
     let files: Vec<(String, String)> = files
         .iter()
@@ -476,13 +477,13 @@ fn text_in_each_order(name: &str, files: &[(&str, &str)], root: &str) -> String 
     ];
     let text = stdout(&tsgo(&dir, &args[..args.len() - 1], &[]));
     assert_eq!(stdout(&tsgo(&dir, &args, &[])), text, "{name}");
-    for order in ["rev", "1", "2", "3", "4"] {
+    for order in ["", "rev", "1", "2", "3", "4"] {
         for threads in ["1", "4"] {
-            let vars = [
-                ("GOPORT_STORE_ORDER", order),
-                ("GOPORT_STORE_THREADS", threads),
-            ];
-            let label = format!("{name}: order {order}, {threads} threads");
+            let mut vars = vec![("GOPORT_STORE_THREADS", threads)];
+            if !order.is_empty() {
+                vars.push(("GOPORT_STORE_ORDER", order));
+            }
+            let label = format!("{name}: order {order:?}, {threads} threads");
             assert_eq!(stdout(&tsgo(&dir, &args, &vars)), text, "{label}");
         }
     }
@@ -506,6 +507,35 @@ fn an_error_of_a_circle_shows_as_in_go() {
     let text = text_in_each_order("circle_error", &files, "a.ts");
     assert_eq!(text.matches(": error TS").count(), 3, "{text}");
     assert!(!text.contains("b.ts(4,"), "{text}");
+}
+
+/// The check of the type in `f0` closes a circle, and nothing in the value of
+/// `f0` tells it. `m1.ts` is the first file. `S` and the type of `f0` must not be
+/// known to the others then: they lose the errors of the circle.
+#[test]
+fn a_circle_in_the_check_of_a_type_loses_no_error() {
+    let files = [
+        (
+            "m0.ts",
+            "import * as m1 from './m1';\nimport * as m2 from './m2';\nexport type t2 = keyof m2.i1;\nexport class k0 { static S = m1.f0(null); }\n",
+        ),
+        (
+            "m1.ts",
+            "import * as m0 from './m0';\nimport * as m3 from './m3';\nexport import f0 = m3.f0;\nexport class k0 extends m0.k0 { static readonly S = 'x'; static [m0.k0.S] = {}; }\n",
+        ),
+        (
+            "m2.ts",
+            "import * as m0 from './m0';\nimport * as m1 from './m1';\nexport type t2 = m0.t2;\nexport interface i1 { [m1.k0.S]: 1 }\n",
+        ),
+        (
+            "m3.ts",
+            "import * as m2 from './m2';\nexport function f0(a: null) { return null! as { y?: m2.t2 }; }\n",
+        ),
+    ];
+    let text = text_in_each_order("circle_in_check", &files, "m3.ts");
+    for error in ["m0.ts(3,13): error TS2456", "m0.ts(4,26): error TS7022"] {
+        assert!(text.contains(error), "{text}");
+    }
 }
 
 /// `index.ts` gives `ApiModules` a second symbol. Go adds the member with the

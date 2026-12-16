@@ -112,13 +112,16 @@ impl<'a, T: Word> FactIn<'a, T> {
         (value.wrapping_sub(1) < cost::FIRST - 1).then(|| T::from_bits(value))
     }
 
-    /// True when `ready` gives nothing, but not because the fact is nil. A
+    /// True when `ready` has given nothing, but not because the fact is nil. A
     /// thread commits a group with this fact, and other facts of the group can
     /// have their values already. Or the value has a cost.
+    ///
+    /// Also when the commit has ended since `ready`: this is a second look, so
+    /// who asks `ready` first and gets false here knows that the fact was nil.
     #[inline(always)]
     #[must_use]
     pub fn is_held(self) -> bool {
-        self.load() > cost::MAX_VALUE
+        self.load() != NIL
     }
 
     /// The cost of the value, when it took many steps.
@@ -385,7 +388,8 @@ pub fn commit(group: &mut [Write<'_>], fill: impl FnOnce()) -> bool {
     true
 }
 
-/// Waits for a short step of another thread, until `ready` gives a value.
+/// Waits for a short step of another thread, until `ready` gives a value. It
+/// panics when that can never come (`shared::give_up`).
 pub fn wait_for<T>(mut ready: impl FnMut() -> Option<T>) -> T {
     let mut turn = 0;
     loop {

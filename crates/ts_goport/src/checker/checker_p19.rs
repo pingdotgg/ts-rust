@@ -779,6 +779,7 @@ impl Checker {
         if constraint == self.no_constraint_type {
             return TypeId::NIL;
         }
+        self.ask_distributive_constraint(t);
         constraint
     }
 
@@ -2013,6 +2014,21 @@ impl Checker {
         TypeId::NIL
     }
 
+    /// Does `t`, the type of a binding pattern, get an error when it is widened?
+    /// Its flags do not tell that for the types of its properties.
+    fn has_widening_part(&mut self, t: TypeId) -> bool {
+        let flags = t.object_flags();
+        flags.intersects(ObjectFlags::CONTAINS_WIDENING_TYPE)
+            || flags.intersects(ObjectFlags::OBJECT_LITERAL)
+                && self
+                    .get_properties_of_object_type(t)
+                    .into_iter()
+                    .any(|property| {
+                        let t = self.get_type_of_symbol(property);
+                        self.has_widening_part(t)
+                    })
+    }
+
     // Return the type of a binding element parent. We check SymbolLinks first to see if a type has been
     // assigned by contextual typing.
     // Go: checker/checker.go:18127 getTypeForBindingElementParent
@@ -2029,14 +2045,21 @@ impl Checker {
             && is_parameter_typed_by_context(node)
             && self.get(ContextChecked(node.parent())) != NodeCheckFlags::NONE
             && !self.is_unfinished(ContextChecked(node.parent()));
-        // Rule `known`: the type of the symbol is widened, so an element with a
-        // default can get an error from it that the type of the initializer
-        // does not give. Go reads it when somebody has asked for it before.
-        let is_open = self.shared_rules.known
+        // Rule `known`: Go reads the type of the symbol when somebody has asked
+        // for it before. That type is widened. So an element with a default can
+        // get an error from it that the type of the initializer does not give,
+        // and an error about the default itself is lost.
+        let (mut is_wider, mut can_widen) = (false, false);
+        if self.shared_rules.known
             && check_mode == CheckMode::NORMAL
             && node.type_().is_nil()
             && !is_parameter_typed_by_context(node)
-            && has_default_in_part(node.name());
+        {
+            is_wider = node.initializer().is_some() && has_default_in_part(node.name());
+            can_widen =
+                self.no_implicit_any && !self.strict_null_checks && has_default(node.name());
+        }
+        let is_open = is_wider || can_widen;
         if is_open {
             self.never_final();
         }
@@ -2048,11 +2071,12 @@ impl Checker {
                 if resolved_type.is_some()
                     && !(self.strict_null_checks && is_optional_declaration(node))
                 {
-                    if is_open
-                        && resolved_type
-                            != self.get_type_for_variable_like_declaration(node, false, check_mode)
-                    {
-                        self.first_decides();
+                    if is_open {
+                        let own =
+                            self.get_type_for_variable_like_declaration(node, false, check_mode);
+                        if own != resolved_type && (is_wider || self.has_widening_part(own)) {
+                            self.first_decides();
+                        }
                     }
                     return resolved_type;
                 }
@@ -2070,13 +2094,6 @@ impl Checker {
 /// only those with a name and not those of an inner pattern (`padObjectLiteralType`,
 /// checker.go:17231).
 fn has_default_in_part(pattern: Node) -> bool {
-    fn has_default(pattern: Node) -> bool {
-        is_binding_pattern(pattern)
-            && pattern.elements().iter().any(|element| {
-                is_binding_element(element)
-                    && (element.initializer().is_some() || has_default(element.name()))
-            })
-    }
     is_binding_pattern(pattern)
         && pattern.elements().iter().any(|element| {
             is_binding_element(element)
@@ -2084,6 +2101,15 @@ fn has_default_in_part(pattern: Node) -> bool {
                     || element.initializer().is_some()
                         && element.property_name().is_some()
                         && is_computed_property_name(element.property_name()))
+        })
+}
+
+/// Does an element of `pattern`, or of a pattern in it, have a default?
+fn has_default(pattern: Node) -> bool {
+    is_binding_pattern(pattern)
+        && pattern.elements().iter().any(|element| {
+            is_binding_element(element)
+                && (element.initializer().is_some() || has_default(element.name()))
         })
 }
 

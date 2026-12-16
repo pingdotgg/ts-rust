@@ -4034,9 +4034,7 @@ fn get_declaration_diagnostics_for_file(source_file: Node) -> Vec<Diagnostic> {
         return known;
     }
 
-    let host = new_emit_host(source_file);
-    let work =
-        || run_as_statement(|_| get_declaration_diagnostics_worker(host.clone(), source_file));
+    let work = || make_declaration_diagnostics(source_file);
     let (diagnostics, lookups) = with_lookups(|| {
         file_jobs::answer_in_job(source_file, work, |a, b| fast_check::is_equal(a, b))
     });
@@ -4046,6 +4044,12 @@ fn get_declaration_diagnostics_for_file(source_file: Node) -> Vec<Diagnostic> {
         let entry = cache.entry(source_file).or_insert((diagnostics, lookups));
         entry.0.clone()
     })
+}
+
+/// Go `getDeclarationDiagnostics` on the checker of this thread.
+fn make_declaration_diagnostics(file: Node) -> Vec<Diagnostic> {
+    let host = new_emit_host(file);
+    run_as_statement(|_| get_declaration_diagnostics_worker(host.clone(), file))
 }
 
 /// Runs `f` with Go `Program.declarationDiagnosticCache`, locked.

@@ -558,7 +558,8 @@ heap_struct! {
     pub(crate) struct SymbolRare: (16) {
         members, set_members: SymbolTable = 0;
         /// In the place of element 0 of a `List<Node>`: `SymbolId::rare`.
-        value_declaration, set_value_declaration: Node = List::<Node>::FIRST;
+        /// `shared`: two workers can merge a late member into one symbol.
+        value_declaration, set_value_declaration: Node = List::<Node>::FIRST, shared;
         exports, set_exports: SymbolTable = 8;
         export_symbol, set_export_symbol: SymbolId = 12;
     }

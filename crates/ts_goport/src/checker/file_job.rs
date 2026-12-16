@@ -41,6 +41,7 @@ use goport_cell::list::Word;
 use goport_cell::once::OnceLock;
 use goport_cell::store_only::StoreOnly;
 use std::cell::Cell;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// What the check of a file makes, and what it has checked.
@@ -114,6 +115,8 @@ pub struct FileJob {
     has_first_place: bool,
     /// `Checker::end_check` was called.
     has_ended: bool,
+    /// The next use of a name is in a text (`Checker::resolve_printed_name`).
+    pub(super) prints_name: bool,
     outputs: StoreOnly<Outputs>,
 }
 
@@ -127,6 +130,8 @@ pub(crate) struct Outputs {
     /// Go. They do not run. When there is one, the outputs of the file can
     /// depend on what is checked before (`file_jobs::answer_in_job`).
     pub others: Others,
+    /// The types that the outputs of a file without a check have asked for.
+    questions: Vec<Question>,
     /// A print has lost the values of the check (`Ended::AllLost`).
     pub(super) is_check_lost: bool,
     pub(super) visible: Visible,
@@ -147,6 +152,14 @@ impl Drop for Others {
             .filter(|other| other.has_frames())
             .for_each(keep_heap);
     }
+}
+
+/// A type that an output needs.
+#[derive(Clone, Copy)]
+pub(super) enum Question {
+    Declaration(Node),
+    ReturnType(Node),
+    Expression(Node),
 }
 
 /// What an emit knows about the declarations. An export of another file can
@@ -277,10 +290,20 @@ pub(crate) enum Once {
 }
 
 /// The nodes that a thread found in the files of other jobs, by the index of
-/// the file. The job of the file checks them. `None`: the file is not checked.
-// PERF: most files have none, so their memory comes with the first one. To
-// write it for all files took 1 ms for VS Code, before the first check.
-pub(crate) struct ForeignNodes(Vec<Option<OnceLock<Box<Mutex<NodesOfFile>>>>>);
+/// the file. The job of the file checks them.
+pub(crate) struct ForeignNodes {
+    /// `None`: the program does not check the file.
+    // PERF: most files have none, so their memory comes with the first one. To
+    // write it for all files took 1 ms for VS Code, before the first check.
+    files: Vec<Option<OnceLock<Box<Mutex<NodesOfFile>>>>>,
+    /// True for each of `files` that the running pass does not check, as the
+    /// ones that an incremental check leaves out.
+    without_job: Vec<AtomicBool>,
+    /// The questions that the first file of a checker of Go answers for its
+    /// other files, too: the files that have asked, each with the answer that
+    /// it gave (`Checker::asks_first`).
+    questions: Mutex<FxHashMap<(TypeId, TypeId), Vec<(Node, u32)>>>,
+}
 
 #[derive(Default)]
 struct NodesOfFile {
@@ -300,14 +323,19 @@ impl ForeignNodes {
     /// With the nodes that the start found.
     pub fn new(start: &FileJob) -> Self {
         let files = crate::program::checked_files();
-        let mut nodes = Self(Vec::new());
+        let mut nodes = Vec::new();
         for &file in &files {
             let index = file.file_index();
-            if nodes.0.len() <= index {
-                nodes.0.resize_with(index + 1, || None);
+            if nodes.len() <= index {
+                nodes.resize_with(index + 1, || None);
             }
-            nodes.0[index] = Some(OnceLock::new());
+            nodes[index] = Some(OnceLock::new());
         }
+        let nodes = Self {
+            without_job: nodes.iter().map(|_| AtomicBool::new(false)).collect(),
+            files: nodes,
+            questions: Mutex::default(),
+        };
         for file in files {
             if let Some(links) = start.files.find(file)
                 && !links.deferred_nodes.is_empty()
@@ -319,8 +347,21 @@ impl ForeignNodes {
         nodes
     }
 
+    /// A pass starts that checks the files with a `has_job` of true. Each of its
+    /// workers calls this before its first job.
+    pub fn begin_pass(&self, has_job: impl Fn(usize) -> bool) {
+        for (file, without_job) in self.without_job.iter().enumerate() {
+            without_job.store(!has_job(file), Ordering::Relaxed);
+        }
+    }
+
+    fn has_job(&self, file: Node) -> bool {
+        let without_job = self.without_job.get(file.file_index());
+        without_job.is_none_or(|without_job| !without_job.load(Ordering::Relaxed))
+    }
+
     fn of(&self, file: Node) -> Option<std::sync::MutexGuard<'_, NodesOfFile>> {
-        let nodes = self.0.get(file.file_index())?.as_ref()?;
+        let nodes = self.files.get(file.file_index())?.as_ref()?;
         let nodes = nodes.get_or_init(Box::default);
         Some(nodes.lock().unwrap_or_else(PoisonError::into_inner))
     }
@@ -340,7 +381,7 @@ impl ForeignNodes {
     /// check of their file. The check of the file of the error does not find
     /// them again.
     pub fn errors(&self) -> Vec<Diagnostic> {
-        let files = self.0.iter().flatten().filter_map(OnceLock::get);
+        let files = self.files.iter().flatten().filter_map(OnceLock::get);
         files
             .flat_map(|found| {
                 let found = found.lock().unwrap_or_else(PoisonError::into_inner);
@@ -350,14 +391,17 @@ impl ForeignNodes {
     }
 
     /// The unused private members that another file uses: the index of that file,
-    /// and the member.
+    /// and each declaration of the member.
     pub fn hidden_uses(&self) -> Vec<(usize, Node)> {
         let mut hidden = Vec::new();
-        for found in self.0.iter().flatten().filter_map(OnceLock::get) {
+        for found in self.files.iter().flatten().filter_map(OnceLock::get) {
             let found = found.lock().unwrap_or_else(PoisonError::into_inner);
             let uses = found.uses.iter();
-            let uses = uses.filter(|(member, _)| found.unused.contains(member));
-            hidden.extend(uses.map(|&(member, user)| (user, member.value_declaration())));
+            for &(member, user) in uses.filter(|(member, _)| found.unused.contains(member)) {
+                // Go reports each declaration of a member.
+                let declarations = member.declarations().into_iter();
+                hidden.extend(declarations.map(|declaration| (user, declaration)));
+            }
         }
         hidden
     }
@@ -578,6 +622,41 @@ impl Checker {
         self.job.special = Some(Reach::Job);
     }
 
+    /// An output asks for a type. A job without a check keeps the question for
+    /// `ask_backwards`.
+    pub(super) fn note_question(&mut self, question: Question) {
+        if self.has_frames() && !self.has_checked_file() {
+            self.job.outputs().questions.push(question);
+        }
+    }
+
+    /// As `begin_file`, for the outputs of the file of `first`, which is not
+    /// checked. It finds the types that `first` has asked for, from the last to
+    /// the first.
+    // Not the check of the file: Go does not run it then, and it could have no
+    // end.
+    pub(crate) fn ask_backwards(&mut self, file: Node, first: &mut FileJob) {
+        self.begin_file_backwards(file, first);
+        let questions = std::mem::take(&mut first.outputs().questions);
+        for question in questions.into_iter().rev() {
+            self.run_statement(|c| match question {
+                Question::Declaration(declaration) => {
+                    let symbol = c.get_symbol_of_declaration(declaration);
+                    if symbol.is_some() {
+                        c.get_type_of_symbol(symbol);
+                    }
+                }
+                Question::ReturnType(declaration) => {
+                    let signature = c.get_signature_from_declaration(declaration);
+                    c.get_return_type_of_signature(signature);
+                }
+                Question::Expression(expression) => {
+                    c.get_regular_type_of_expression(expression);
+                }
+            });
+        }
+    }
+
     /// As `begin_file`, for a check of the file of `first` in which the types of
     /// other jobs are nested where only their order decides
     /// (`fast_check::check_in_other_order`).
@@ -752,10 +831,27 @@ impl Checker {
     /// (`report_to_reader`). The check of that file does not count the use.
     pub(crate) fn is_use_of_reader(&self, symbol: SymbolId) -> bool {
         self.job.special == Some(Reach::Later)
-            && symbol
-                .declarations()
-                .first()
-                .is_some_and(|&it| get_source_file_of_node(it) != self.checking_file)
+            && self.reference_kinds(symbol).is_empty()
+            && self.is_foreign_name(symbol)
+    }
+
+    pub(crate) fn is_foreign_name(&self, symbol: SymbolId) -> bool {
+        let declarations = symbol.declarations();
+        let first = declarations.first();
+        first.is_some_and(|&it| get_source_file_of_node(it) != self.checking_file)
+    }
+
+    /// `resolve` looks for a name of a node that a text or an output copies. When
+    /// it is a name of another file, the check of that file does not count the
+    /// use, because it does not make this text.
+    pub(crate) fn resolve_printed_name(
+        &mut self,
+        resolve: impl FnOnce(&mut Self) -> SymbolId,
+    ) -> SymbolId {
+        self.job.prints_name = self.has_frames();
+        let symbol = resolve(self);
+        self.job.prints_name = false;
+        symbol
     }
 
     /// Runs `check` for a parameter or a part of its pattern. Without a body the
@@ -771,6 +867,33 @@ impl Checker {
         } else {
             check(self)
         }
+    }
+
+    /// Runs `report` for the type of `declaration`. When the check of its file
+    /// does not ask for this type, only who uses the declaration finds the error.
+    pub(crate) fn report_declaration(&mut self, declaration: Node, report: impl FnOnce(&mut Self)) {
+        if self.has_frames() && self.only_readers_ask(declaration) {
+            self.report_to_reader(report);
+        } else {
+            report(self);
+        }
+    }
+
+    /// The check of a file asks for the type of the member that a parameter
+    /// property declares. That is not the one of the parameter when the member
+    /// has another declaration before this one. For a binding pattern it asks
+    /// only for the types of the parts, and it leaves out a parameter with an
+    /// initializer in a function without a body (checker.go:6038 to 6072).
+    fn only_readers_ask(&mut self, declaration: Node) -> bool {
+        if is_parameter_property_declaration(declaration, declaration.parent())
+            && (self.get_symbol_of_declaration(declaration)).value_declaration() != declaration
+        {
+            return true;
+        }
+        is_binding_pattern(declaration.name())
+            || declaration.initializer().is_some()
+                && is_part_of_parameter_declaration(declaration)
+                && node_is_missing(get_containing_function(declaration).body())
     }
 
     /// Runs a trial (`try_out`): Go does not always do this work here. So no
@@ -897,6 +1020,50 @@ impl Checker {
         }
     }
 
+    /// `source` and `target` are identical in one direction only, because one
+    /// of them is the type of `[]` (relater.go:3857). Go keeps one result for
+    /// both directions, so the file that asks first decides it.
+    pub(crate) fn asks_one_direction(&mut self, source: TypeId, target: TypeId) {
+        self.never_final();
+        let is_ordered = source.bits() < target.bits();
+        let types = if is_ordered {
+            (source, target)
+        } else {
+            (target, source)
+        };
+        self.asks_first(types, source.bits());
+    }
+
+    /// This job gives `answer` to a question about `types`. In Go the file that
+    /// asks first answers it for all files of its checker. When two of them
+    /// have another answer, the program is checked as Go does. True when any
+    /// two files have.
+    pub(crate) fn asks_first(&mut self, types: (TypeId, TypeId), answer: u32) -> bool {
+        let file = self.job_order.file;
+        let Some(foreign) = self.foreign_nodes.get() else {
+            return false;
+        };
+        if file.is_nil() || self.job.is_lost {
+            return false;
+        }
+        let mut questions = (foreign.questions.lock()).unwrap_or_else(PoisonError::into_inner);
+        let asked = questions.entry(types).or_default();
+        let others = asked.iter().filter(|&&(_, first)| first != answer);
+        let (mut differs, mut decides) = (false, false);
+        for &(other, _) in others {
+            differs = true;
+            decides |= goes_before(other, file) || goes_before(file, other);
+        }
+        if asked.iter().all(|&(other, _)| other != file) {
+            asked.push((file, answer));
+        }
+        drop(questions);
+        if decides {
+            self.stop_workers("the first of two files answers a question for both");
+        }
+        differs
+    }
+
     /// Adds an error that Go has one time for each name: the first one. The mark
     /// of the name goes out with the error. So who takes the fact from another
     /// job, and checks the name again with another type, is silent.
@@ -1019,17 +1186,27 @@ impl Checker {
         let (public, others): (Vec<_>, Vec<_>) = callbacks
             .into_iter()
             .partition(|callback| callback.reach == Reach::All);
-        for callback in public.into_iter().chain(others) {
+        let mut callbacks = public.into_iter().chain(others);
+        while let Some(callback) = callbacks.next() {
             self.job.callback = Some(callback.reach);
             self.run_statement(|c| {
                 c.job.reported.clear();
                 (callback.run)(c);
             });
+            if self.job.is_lost {
+                // The next round needs them (`begin_lost_job`).
+                let rest = std::iter::once(callback).chain(callbacks);
+                self.job.deferred_diagnostic_callbacks = rest.collect();
+                break;
+            }
             for at in std::mem::take(&mut self.job.reported) {
                 self.job.reach[at] = Reach::All;
             }
         }
         self.job.callback = None;
+        if self.job.is_lost {
+            return;
+        }
         // The errors that these callbacks added are lost, as in Go.
         if !self.job.deferred_diagnostic_callbacks.is_empty() {
             self.job.hides_errors = true;
@@ -1085,8 +1262,10 @@ impl Checker {
         if file == self.checking_file {
             return false;
         }
-        if self.can_know_loop() || self.finds_alone() {
-            // As for an error (`wait_to_share`).
+        if (self.can_know_loop() || self.finds_alone()) && foreign.has_job(file) {
+            // As for an error (`wait_to_share`). PERF: nobody looks for the
+            // errors of a file without a job, and one such node keeps the type
+            // of a whole function private.
             self.only_for_job();
         } else if let Some(mut found) = foreign.of(file)
             && found.nodes.insert(node)
@@ -1112,18 +1291,23 @@ impl Checker {
     }
 
     /// Leaves the use of the private `member` at `node` to the job of its class.
-    /// False when that is the file of `node`, or without a store.
+    /// False when that is this job or the file of `node`, or without a store.
     pub(crate) fn leave_use(&self, member: SymbolId, node: Node) -> bool {
         let Some(foreign) = self.foreign_nodes.get() else {
             return false;
         };
         let user = get_source_file_of_node(node);
         let file = get_source_file_of_node(member.value_declaration());
-        if user == file {
+        if user == file || self.checking_file == file {
             return false;
         }
-        if let Some(mut found) = foreign.of(file) {
+        if self.compiler_options.no_unused_locals.is_true()
+            && self.reference_kinds(member).is_empty()
+            && let Some(mut found) = foreign.of(file)
+        {
             found.uses.insert((member, user.file_index()));
+            // The check of the class counts a use that it finds itself.
+            self.only_for_job();
         }
         true
     }
