@@ -44,7 +44,8 @@ pub struct JobOrder {
     /// their distributive constraint before: Go keeps that one.
     restrictive: Notes<bool>,
     /// The restrictive forms that only a lost computation has asked for. The next
-    /// one can find what it has made, and then it does not ask.
+    /// one can find what it has made, and then it does not ask. Not the ones that
+    /// keep their constraint (`distributive`).
     lost_forms: Vec<TypeId>,
     /// Rule `known`: the conditional types whose distributive constraint this
     /// job has asked for. The ones without a constraint are not here. True when
@@ -121,7 +122,9 @@ impl JobOrder {
 
     /// All computations since `start` are lost, and what they have noted, too.
     pub fn lose(&mut self, start: Time) {
-        self.lost_forms.extend(self.restrictive.since(start));
+        let lost = self.restrictive.since(start);
+        let changes = lost.filter(|&form| self.distributive.get(form) != Some(true));
+        self.lost_forms.extend(changes);
         self.restrictive.lose(start);
         self.distributive.lose(start);
         self.aliases.lose(start);
