@@ -9,28 +9,34 @@ impl TypeParser<'_> {
     // Go: typeparser/could_be_strict_effect.go NodeCouldBeStrictEffect
     pub fn node_could_be_strict_effect(&mut self, node: Node) -> bool {
         let declared = match node.kind() {
-            SyntaxKind::CallExpression => {
-                let checker = &mut *self.checker;
-                let returned = go_recover(|| {
-                    let signature = checker.get_resolved_signature_exported(node);
-                    if signature.is_nil() {
-                        return TypeId::NIL;
-                    }
-                    checker.get_return_type_of_signature_exported(signature)
-                });
-                return could_be_effect(returned.unwrap_or(TypeId::NIL), 0);
-            }
+            SyntaxKind::CallExpression => self.ask_checker(|c| {
+                let signature = c.get_resolved_signature_exported(node);
+                if signature.is_nil() {
+                    return TypeId::NIL;
+                }
+                c.get_return_type_of_signature_exported(signature)
+            }),
             SyntaxKind::Identifier | SyntaxKind::PropertyAccessExpression => {
                 let symbol = self.reference_symbol_at_node(node);
                 if symbol.is_nil() {
                     return true;
                 }
-                let checker = &mut *self.checker;
-                go_recover(|| checker.get_type_of_symbol_exported(symbol))
+                self.ask_checker(|c| c.get_type_of_symbol_exported(symbol))
             }
             _ => return true,
         };
-        could_be_effect(declared.unwrap_or(TypeId::NIL), 0)
+        could_be_effect(declared, 0)
+    }
+
+    /// The type that the checker gives, or nil when it has a panic.
+    // The panic leaves the computations of a store open. So there it ends the
+    // pass (`Pass::run`), and the program is checked again without a store.
+    pub(super) fn ask_checker(&mut self, question: impl FnOnce(&mut Checker) -> TypeId) -> TypeId {
+        let checker = &mut *self.checker;
+        if checker.has_frames() {
+            return question(checker);
+        }
+        go_recover(|| question(checker)).unwrap_or(TypeId::NIL)
     }
 }
 

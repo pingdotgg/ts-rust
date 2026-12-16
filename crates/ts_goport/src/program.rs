@@ -2784,7 +2784,6 @@ pub(crate) fn uses_store() -> bool {
         && !options.diagnostics.is_true()
         && !options.extended_diagnostics.is_true()
         && crate::tracing::get().is_none()
-        && crate::effect::rulerunner::enabled_options(options).is_none()
 }
 
 /// PORT: not in Go. Ends the checkers of the current program and makes new
@@ -3246,7 +3245,7 @@ impl PendingCheckerGroup {
     /// position (see `for_each_checker_group_do`).
     fn wait(self) -> Vec<Vec<Diagnostic>> {
         if let Some((pass, cb)) = self.pass {
-            return pass.wait().unwrap_or_else(|| {
+            return pass.wait(cb).unwrap_or_else(|| {
                 restart_checkers();
                 for_each_checker_group_do(&self.files, cb)
             });

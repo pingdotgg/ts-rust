@@ -219,7 +219,7 @@ impl Checker {
                 )
             });
             // Effect-TS/tsgo patch 002: clear any stale relation errors before type checking.
-            self.effect_relation_errors.remove(&source_file);
+            self.job.relation_errors.remove(&source_file);
             // Grammar checking
             self.check_grammar_source_file(source_file);
             self.job.renamed_binding_elements_in_types = Vec::new();
@@ -902,6 +902,7 @@ impl Checker {
                     } else {
                         self.marker_super_type_for_check
                     };
+                    let markers = self.open_variances.markers.len();
                     let source = self.create_marker_type(symbol, type_parameter, source_marker);
                     let target_marker = if modifiers == ModifierFlags::OUT {
                         self.marker_super_type_for_check
@@ -917,6 +918,7 @@ impl Checker {
                         node,
                         Some(diag::Type_0_is_not_assignable_to_type_1_as_implied_by_variance_annotation),
                     );
+                    self.open_variances.markers.truncate(markers);
                     self.variance_type_parameter = type_parameter;
                 }
             }
