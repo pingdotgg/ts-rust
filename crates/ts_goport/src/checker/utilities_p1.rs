@@ -883,32 +883,31 @@ impl Checker {
             if t1.object_flags().intersects(ObjectFlags::REFERENCE)
                 && t2.object_flags().intersects(ObjectFlags::REFERENCE)
             {
-                let (r1, r2) = (t1, t2);
-                if r1.target().object_flags().intersects(ObjectFlags::TUPLE)
-                    && r2.target().object_flags().intersects(ObjectFlags::TUPLE)
+                if t1.target().object_flags().intersects(ObjectFlags::TUPLE)
+                    && t2.target().object_flags().intersects(ObjectFlags::TUPLE)
                 {
                     // Tuple types have no associated symbol, instead we order by tuple element information.
                     let c = compare_tuple_types(
-                        r1.target().as_tuple_type(),
-                        r2.target().as_tuple_type(),
+                        t1.target().as_tuple_type(),
+                        t2.target().as_tuple_type(),
                     );
                     if c != 0 {
                         return c;
                     }
                 }
                 // Here we know we have references to instantiations of the same type because we have matching targets.
-                if r1.node().is_nil() && r2.node().is_nil() {
+                if t1.node().is_nil() && t2.node().is_nil() {
                     // Non-deferred type references with the same target are sorted by their type argument lists.
                     let c = self.compare_type_lists(
-                        &self.get(r1.resolved_type_arguments()),
-                        &self.get(r2.resolved_type_arguments()),
+                        &self.get(t1.resolved_type_arguments()),
+                        &self.get(t2.resolved_type_arguments()),
                     );
                     if c != 0 {
                         return c;
                     }
                 } else {
                     // Deferred type references with the same target are ordered by the source location of the reference.
-                    let c = self.compare_nodes(r1.node(), r2.node());
+                    let c = self.compare_nodes(t1.node(), t2.node());
                     if c != 0 {
                         return c;
                     }
@@ -1242,6 +1241,11 @@ impl Checker {
                 let c = self.compare_mapper_parts(t1.mapper(), t2.mapper());
                 if c != 0 {
                     return c;
+                }
+                // A generic class is its own target. Two of them have one symbol
+                // when two files made the type of a class before one was final.
+                if t1.target() == t1 && t2.target() == t2 {
+                    return 0;
                 }
                 // Go instantiates the members of a union in their order.
                 self.compare_type_parts(t1.target(), t2.target())
