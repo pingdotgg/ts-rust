@@ -647,6 +647,19 @@ pub(super) fn fill_include_diagnostics(p: &NewProgram) {
     with_go(|go| go.fill_include_diagnostics(p));
 }
 
+/// See `NewProgram::get_content_mapper_module_format_diagnostic`, for a file of the current
+/// program. The thread that loaded the program asks for the syntactic diagnostics.
+pub(super) fn content_mapper_module_format_diagnostic(file: &SourceFile) -> Option<Diagnostic> {
+    if file.content_mapper().is_empty() {
+        return None;
+    }
+    let id = prog().id;
+    let frontend = FRONTENDS.with(|frontends| frontends.borrow().get(&id).cloned());
+    frontend
+        .expect("the program of a content-mapped file is on this thread")
+        .get_content_mapper_module_format_diagnostic(file)
+}
+
 // Go: compiler/program.go:146 FileExists (the Go frontend program)
 // PORT: the loading thread asks the program host (with its cache). Another
 // thread (a checker worker) cannot read that cache. It asks the program's

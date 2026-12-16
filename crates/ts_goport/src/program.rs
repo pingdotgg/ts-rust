@@ -2011,20 +2011,22 @@ pub fn get_redirect_for_resolution(file: Node) -> Option<Arc<ResolvedProjectRefe
 // Go: compiler/projectreferencefilemapper.go:90 getCompilerOptionsForFile
 // Go: module/resolver.go:325 GetCompilerOptionsWithRedirect
 // Go: compiler/program.go:1776 GetSourceFileMetaData
-// Runs `f` with the file name, the options of the project reference that owns
+// Runs `f` with the name that gives the module format (Go
+// `getModuleFormatFileName`), the options of the project reference that owns
 // the file (else the root options) and the metadata of the file. The per-file
 // mode queries below use it for each import, so no value is copied.
 fn with_file_options_and_meta<R>(
     file: Node,
     f: impl FnOnce(&str, &CompilerOptions, &SourceFileMetaData) -> R,
 ) -> R {
-    let info = source_file_info(file);
+    use crate::frontend::core_ext::HasFileName as _;
+    let info = source_file(file);
     with_go(|go| {
         let options = go
             .get_redirect_for_resolution(info.path())
             .map_or(prog().options, |redirect| redirect.compiler_options());
         f(
-            info.file_name(),
+            info.module_format_file_name(),
             options,
             go.get_source_file_meta_data(info.path()),
         )
@@ -2395,7 +2397,7 @@ pub fn get_source_file_meta_data(path: &Path) -> SourceFileMetaData {
     with_go(|go| go.get_source_file_meta_data(path).clone())
 }
 
-// Go: compiler/program.go:1780 GetEmitModuleFormatOfFile
+// Go: compiler/program.go:1939 GetEmitModuleFormatOfFile (ts#65432)
 pub fn get_emit_module_format_of_file(source_file: Node) -> ModuleKind {
     // Go: ls/autoimport/aliasresolver.go:103 GetEmitModuleFormatOfFile
     if state().alias_resolver {
@@ -2414,7 +2416,7 @@ pub fn get_emit_module_format_of_file(source_file: Node) -> ModuleKind {
     with_file_options_and_meta(source_file, get_emit_module_format_of_file_worker)
 }
 
-// Go: compiler/program.go:1784 GetEmitSyntaxForUsageLocation
+// Go: compiler/program.go:1943 GetEmitSyntaxForUsageLocation (ts#65432)
 pub fn get_emit_syntax_for_usage_location(source_file: Node, location: Node) -> ResolutionMode {
     // Go: ls/autoimport/aliasresolver.go:108 GetEmitSyntaxForUsageLocation
     if state().alias_resolver {
@@ -2425,7 +2427,7 @@ pub fn get_emit_syntax_for_usage_location(source_file: Node, location: Node) -> 
     })
 }
 
-// Go: compiler/program.go:1788 GetImpliedNodeFormatForEmit
+// Go: compiler/program.go:1947 GetImpliedNodeFormatForEmit (ts#65432)
 pub fn get_implied_node_format_for_emit(source_file: Node) -> ResolutionMode {
     // Go: ls/autoimport/aliasresolver.go:113 GetImpliedNodeFormatForEmit
     if state().alias_resolver {
@@ -2436,7 +2438,7 @@ pub fn get_implied_node_format_for_emit(source_file: Node) -> ResolutionMode {
     })
 }
 
-// Go: compiler/program.go:1792 GetModeForUsageLocation
+// Go: compiler/program.go:1951 GetModeForUsageLocation (ts#65432)
 pub fn get_mode_for_usage_location(source_file: Node, location: Node) -> ResolutionMode {
     // Go: ls/autoimport/aliasresolver.go:118 GetModeForUsageLocation
     if state().alias_resolver {
@@ -2447,7 +2449,7 @@ pub fn get_mode_for_usage_location(source_file: Node, location: Node) -> Resolut
     })
 }
 
-// Go: compiler/program.go:1813 GetDefaultResolutionModeForFile
+// Go: compiler/program.go:1972 GetDefaultResolutionModeForFile (ts#65432)
 pub fn get_default_resolution_mode_for_file(source_file: Node) -> ResolutionMode {
     // Go: ls/autoimport/aliasresolver.go:98 GetDefaultResolutionModeForFile
     if state().alias_resolver {
@@ -3638,7 +3640,7 @@ fn collect_checker_diagnostics_from_files(
     for_each_checker_group_do(source_files, collect)
 }
 
-// Go: compiler/program.go:772 GetSyntacticDiagnostics
+// Go: compiler/program.go:864 GetSyntacticDiagnostics (ts#65432)
 pub fn get_syntactic_diagnostics(source_file: Node) -> Vec<Diagnostic> {
     let options = &prog().options;
     // PERF: mostly no file has one. This test reads less of each file.
@@ -3657,6 +3659,9 @@ pub fn get_syntactic_diagnostics(source_file: Node) -> Vec<Diagnostic> {
             .chain(info.js_diagnostics.iter())
             .cloned()
             .collect();
+        diags.extend(go_frontend::content_mapper_module_format_diagnostic(
+            &crate::ast::source_file(file),
+        ));
         // For JS files that won't be checked by the checker (no checkJs/ts-check), we need
         // program-level syntactic checks that require compiler options. This mirrors Strada's
         // getJSSyntacticDiagnosticsForFile in program.ts.
@@ -3668,9 +3673,10 @@ pub fn get_syntactic_diagnostics(source_file: Node) -> Vec<Diagnostic> {
 }
 
 /// True when `get_syntactic_diagnostics` of `file`, a file of the current
-/// program, is not empty. The parse gives every list but the one of
-/// `get_additional_js_syntactic_diagnostics` (a decorated parameter of an
-/// unchecked JS file). That list can only be non-empty when the parse made
+/// program, is not empty. The parse gives every list but the error of a
+/// content-mapped file (`content_mapper_module_format_diagnostic`) and the
+/// list of `get_additional_js_syntactic_diagnostics` (a decorated parameter
+/// of an unchecked JS file). That list can only be non-empty when the parse made
 /// a decorated parameter (`SourceFile::has_decorated_parameter`), so
 /// only such a file is walked. The walk reads the subtree facts of each
 /// top-level statement, which computes the facts of the whole file.
@@ -3684,6 +3690,7 @@ pub fn get_syntactic_diagnostics(source_file: Node) -> Vec<Diagnostic> {
 fn has_syntactic_diagnostics(file: &SourceFile, options: &CompilerOptions) -> bool {
     !file.diagnostics.is_empty()
         || !file.js_diagnostics.is_empty()
+        || go_frontend::content_mapper_module_format_diagnostic(file).is_some()
         || file.has_decorated_parameter
             && matches!(file.script_kind, ScriptKind::JS | ScriptKind::JSX)
             && !is_check_js_enabled_for_file(file.root, options)

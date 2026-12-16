@@ -942,6 +942,56 @@ impl NewProgram {
         None
     }
 
+    // Go: program.go:880 (*Program).getContentMapperModuleFormatDiagnostic (ts#65432)
+    /// The error of a content-mapped file whose virtual extension has another module format
+    /// than its declaration output. The declaration path depends on all files of the program,
+    /// so the load does not report this.
+    pub fn get_content_mapper_module_format_diagnostic(
+        &self,
+        file: &SourceFile,
+    ) -> Option<Diagnostic> {
+        if file.is_content_mapper_failure_stub()
+            || file.is_content_mapper_supplemental()
+            || is_json_source_file(file.root)
+        {
+            return None;
+        }
+        let mapper = self.get_content_mapper(file)?;
+        let redirect = self.get_redirect_for_resolution(file);
+        let (options, host): (&CompilerOptions, &dyn OutputPathsHost) = match &redirect {
+            Some(config) => (config.compiler_options(), &**config),
+            None => (self.options(), self),
+        };
+        let declaration_path =
+            get_output_declaration_file_name_worker(file.file_name(), options, host);
+        let virtual_file_name = file.virtual_file_name();
+        let format = |file_name: &str| {
+            let mut package_json_type = String::new();
+            if !self.opts.skip_module_resolution
+                && let Some(scope) = self
+                    .resolver_ref()
+                    .get_package_scope_for_path(&get_directory_path(file_name))
+                && let Some(contents) = scope.get_contents()
+            {
+                (package_json_type, _) = contents.header_fields.type_.get_value();
+            }
+            get_implied_node_format_for_file(file_name, &package_json_type)
+        };
+        if format(virtual_file_name) == format(&declaration_path) {
+            return None;
+        }
+        Some(new_diagnostic(
+            file.root,
+            TextRange::new(0, 0),
+            diag::The_content_mapper_0_returned_virtual_extension_1_whose_module_format_does_not_match_declaration_output_2,
+            args![
+                mapper.diagnostic_name(),
+                try_get_extension_from_path(virtual_file_name),
+                get_base_file_name(&declaration_path)
+            ],
+        ))
+    }
+
     // Go: program.go:609 (*Program).ContentMapperExtensionForFileName (tsgo#4712, ts#65047)
     pub fn content_mapper_extension_for_file_name(&self, file_name: &str) -> String {
         self.opts

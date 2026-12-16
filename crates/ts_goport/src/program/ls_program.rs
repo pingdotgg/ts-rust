@@ -1547,7 +1547,7 @@ fn collect_checker_diagnostics_from_files(
     diagnostics
 }
 
-// Go: compiler/program.go:772 GetSyntacticDiagnostics
+// Go: compiler/program.go:864 GetSyntacticDiagnostics (ts#65432)
 pub fn get_syntactic_diagnostics(
     p: &NewProgram,
     ctx: &Context,
@@ -1568,6 +1568,9 @@ pub fn get_syntactic_diagnostics(
                 .chain(info.js_diagnostics.iter())
                 .cloned()
                 .collect();
+            diags.extend(
+                p.get_content_mapper_module_format_diagnostic(&crate::ast::source_file(file)),
+            );
             // For JS files that won't be checked by the checker (no checkJs/ts-check), we need
             // program-level syntactic checks that require compiler options. This mirrors Strada's
             // getJSSyntacticDiagnosticsForFile in program.ts.

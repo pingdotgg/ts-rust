@@ -1808,11 +1808,11 @@ impl FileLoader {
                     continue;
                 }
 
-                // Go `getModeForUsageLocation(file.FileName(), meta, entry,
+                // Go `getModeForUsageLocation(getModuleFormatFileName(file), meta, entry,
                 // optionsForFile)`. The emit format of the file is found once.
                 let mode = mode_for_import_usage(
                     import_usage(entry),
-                    file.file_name(),
+                    file.module_format_file_name(),
                     &meta,
                     Some(&options_for_file),
                     &mut file_emit_mode,
@@ -2236,7 +2236,7 @@ pub fn get_inferred_library_name_resolve_from(
     )
 }
 
-// Go: fileloader.go:1038 getModeForTypeReferenceDirectiveInFile
+// Go: fileloader.go:1050 getModeForTypeReferenceDirectiveInFile (ts#65432)
 pub fn get_mode_for_type_reference_directive_in_file(
     ref_: &FileReference,
     file: &SourceFile,
@@ -2246,7 +2246,7 @@ pub fn get_mode_for_type_reference_directive_in_file(
     if ref_.resolution_mode != RESOLUTION_MODE_NONE {
         ref_.resolution_mode
     } else {
-        get_default_resolution_mode_for_file(file.file_name(), meta, options)
+        get_default_resolution_mode_for_file(file.module_format_file_name(), meta, options)
     }
 }
 

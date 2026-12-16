@@ -39,6 +39,12 @@ pub fn resolve_config_file_name_of_project_reference(path: &str) -> String {
 pub trait HasFileName {
     fn file_name(&self) -> &str;
     fn path(&self) -> &Path;
+    // Go: compiler/fileloader.go:1058 getModuleFormatFileName (ts#65432)
+    /// The name whose extension gives the module format: for a file of a content mapper, the
+    /// virtual name.
+    fn module_format_file_name(&self) -> &str {
+        self.file_name()
+    }
 }
 
 impl HasFileName for HasFileNameImpl {
@@ -56,6 +62,12 @@ impl HasFileName for SourceFile {
     }
     fn path(&self) -> &Path {
         &self.parse_options.path
+    }
+    fn module_format_file_name(&self) -> &str {
+        match self.virtual_file_name() {
+            "" => self.file_name(),
+            virtual_file_name => virtual_file_name,
+        }
     }
 }
 

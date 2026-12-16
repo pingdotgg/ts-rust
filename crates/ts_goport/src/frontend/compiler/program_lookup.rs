@@ -805,36 +805,36 @@ impl NewProgram {
             .unwrap_or_default()
     }
 
-    // Go: program.go:1780 (*Program).GetEmitModuleFormatOfFile
+    // Go: program.go:1939 (*Program).GetEmitModuleFormatOfFile (ts#65432)
     pub fn get_emit_module_format_of_file(&self, source_file: &dyn HasFileName) -> ModuleKind {
         get_emit_module_format_of_file_worker(
-            source_file.file_name(),
+            source_file.module_format_file_name(),
             &self.mapper().get_compiler_options_for_file(source_file),
             &self.get_source_file_meta_data(source_file.path()),
         )
     }
 
-    // Go: program.go:1784 (*Program).GetEmitSyntaxForUsageLocation
+    // Go: program.go:1943 (*Program).GetEmitSyntaxForUsageLocation (ts#65432)
     pub fn get_emit_syntax_for_usage_location(
         &self,
         source_file: &dyn HasFileName,
         location: Node,
     ) -> ResolutionMode {
         super::file_loader::get_emit_syntax_for_usage_location_worker(
-            source_file.file_name(),
+            source_file.module_format_file_name(),
             &self.get_source_file_meta_data(source_file.path()),
             location,
             &self.mapper().get_compiler_options_for_file(source_file),
         )
     }
 
-    // Go: program.go:1788 (*Program).GetImpliedNodeFormatForEmit
+    // Go: program.go:1947 (*Program).GetImpliedNodeFormatForEmit (ts#65432)
     pub fn get_implied_node_format_for_emit(
         &self,
         source_file: &dyn HasFileName,
     ) -> ResolutionMode {
         get_implied_node_format_for_emit_worker(
-            source_file.file_name(),
+            source_file.module_format_file_name(),
             self.mapper()
                 .get_compiler_options_for_file(source_file)
                 .get_emit_module_kind(),
@@ -842,14 +842,14 @@ impl NewProgram {
         )
     }
 
-    // Go: program.go:1792 (*Program).GetModeForUsageLocation
+    // Go: program.go:1951 (*Program).GetModeForUsageLocation (ts#65432)
     pub fn get_mode_for_usage_location(
         &self,
         source_file: &dyn HasFileName,
         location: Node,
     ) -> ResolutionMode {
         super::file_loader::get_mode_for_usage_location(
-            source_file.file_name(),
+            source_file.module_format_file_name(),
             &self.get_source_file_meta_data(source_file.path()),
             location,
             Some(&self.mapper().get_compiler_options_for_file(source_file)),
@@ -876,13 +876,13 @@ impl NewProgram {
         panic!("resolution index out of range")
     }
 
-    // Go: program.go:1813 (*Program).GetDefaultResolutionModeForFile
+    // Go: program.go:1972 (*Program).GetDefaultResolutionModeForFile (ts#65432)
     pub fn get_default_resolution_mode_for_file(
         &self,
         source_file: &dyn HasFileName,
     ) -> ResolutionMode {
         super::file_loader::get_default_resolution_mode_for_file(
-            source_file.file_name(),
+            source_file.module_format_file_name(),
             &self.get_source_file_meta_data(source_file.path()),
             &self.mapper().get_compiler_options_for_file(source_file),
         )
