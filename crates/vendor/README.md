@@ -32,6 +32,8 @@ In `rustc-hash`:
 
 - `src/lib.rs`: `FxHashMap` and `FxHashSet` are maps of `hashbrown` with the marker `Shared`, not
   maps of `std`. `Cargo.toml`: the dependency on `hashbrown`.
+- `src/lib.rs`, only for 32-bit targets (the wasm module): `finish` rotates by 20 bits, not by 15.
+  With many keys that are places in memory, a program ran up to 9 times longer.
 
 In `hashbrown`:
 

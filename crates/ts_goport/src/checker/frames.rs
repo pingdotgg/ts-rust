@@ -2386,6 +2386,10 @@ impl Checker {
         if value.to_bits() == 0 {
             let code = slot.code();
             let word = self.frames.values.get(code);
+            if let Some(circle) = self.frames.values.take_circle(code) {
+                self.note_first(code, code);
+                circle.for_each(|member| self.note_first(member, code));
+            }
             // A mark of a computation that asks for the newest type resolution.
             // When the resolution is first, it asks for that computation, meets
             // itself, and that is an error. So each job has to find out itself.
@@ -2395,6 +2399,10 @@ impl Checker {
             let time = resolution.map_or(0, |resolution| resolution.time);
             if let Some(mark) = self.frames.values.mark_before(code, time) {
                 self.close_cycle(mark);
+                self.note_first(code, code);
+                if let Some(resolution) = resolution {
+                    self.note_first((resolution.target, resolution.property_name), code);
+                }
             }
             return S::Value::from_bits(self.read_word(word));
         }

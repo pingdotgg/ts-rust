@@ -445,11 +445,6 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/checker.go:17475 hasNonCircularBaseConstraint
-    pub fn has_non_circular_base_constraint(&mut self, t: TypeId) -> bool {
-        self.get_resolved_base_constraint(t) != self.circular_constraint_type
-    }
-
     // This is a worker function. Use getConstraintOfTypeParameter which guards against circular constraints
     // Go: checker/checker.go:17480 getConstraintFromTypeParameter
     pub fn get_constraint_from_type_parameter(&mut self, t: TypeId) -> TypeId {
@@ -923,7 +918,7 @@ impl Checker {
                         if self.has_frames() && self.low() == 0 {
                             // A circle of imports: who asks first decides
                             // which names are found, and finds its errors.
-                            self.reach_limit();
+                            self.first_decides();
                         }
                         if base_symbol.is_nil()
                             || !base_symbol.flags().intersects(SymbolFlags::INTERFACE)
