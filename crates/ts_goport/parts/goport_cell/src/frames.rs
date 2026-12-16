@@ -369,6 +369,20 @@ impl<P: Copy + PartialEq> Frames<P> {
         }
     }
 
+    /// A cycle that began at `time` is closed. All computations since then are
+    /// a part of it, also one that runs a statement inside of the cycle: who
+    /// takes its value does not run the statement, and does not find the cycle.
+    #[cold]
+    pub fn close_cycle(&mut self, time: Time) {
+        self.depends_on(0);
+        for at in (1..self.running.len()).rev() {
+            if self.running[at - 1].start < time {
+                break;
+            }
+            self.running[at].outer = 0;
+        }
+    }
+
     /// The running computation has read what a loop has found so far. The path
     /// that leads back to the loop is walked since `time`.
     #[inline]
