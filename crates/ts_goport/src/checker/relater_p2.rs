@@ -18,6 +18,43 @@ pub(crate) struct OpenVariances {
     /// A computation of variances has asked if a type is a marker, and the
     /// answer depends on what the checker did before.
     reads_marker: bool,
+    /// For the next comparison: it is one of `compute_variances`.
+    pub(super) order: Option<OrderTest>,
+    /// The questions about the order of the types in these comparisons.
+    pub(super) questions: Vec<OrderQuestion>,
+    /// What the comparisons of a test have found that depends on a question.
+    pub(super) results: FxHashMap<RelationKey, RelationComparisonResult>,
+    /// A comparison of a test has reached a limit, so the test has no result.
+    pub(super) has_failed: bool,
+    /// The ends of the order gave no proof: each comparison has to say itself if
+    /// the order matters (`Checker::settle_doubt`).
+    settles_each: bool,
+}
+
+/// How a comparison for variances answers a question about the order of the types
+/// (`ExpandingFlags::has_question`).
+///
+/// PERF: the answers are not settled for each comparison
+/// (`Checker::settle_doubt`). The comparisons of a circle of types are made in
+/// some rounds (`Checker::settle_variances`), and it is enough when two of these
+/// rounds take the two ends of the order (playwright: 190 to 170 ms).
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum OrderTest {
+    /// As this job, and it is noted (`OpenVariances::questions`).
+    OfJob,
+    /// Each time so that more types are related.
+    Most,
+    /// Each time so that less types are related.
+    Fewest,
+}
+
+/// The variances of `symbol` depend on the order of the types.
+#[derive(Clone, Copy)]
+pub(crate) struct OrderQuestion {
+    pub(super) symbol: SymbolId,
+    pub(super) time: Time,
+    /// This job does not have the answer.
+    pub(super) is_open: bool,
 }
 
 impl OpenVariances {
@@ -25,6 +62,7 @@ impl OpenVariances {
     #[inline]
     pub(super) fn lose(&mut self, start: Time) {
         self.markers.retain(|it| it.time < start);
+        self.questions.retain(|it| it.time < start);
     }
 }
 
@@ -1039,8 +1077,9 @@ impl Checker {
                     let _ = self.set(slot, self.list_non_nil(&[]));
                 }
             } else {
-                let variances =
-                    self.compute_variances(symbol, type_parameters, |c| !c.get(slot).is_empty());
+                let order = Some(OrderTest::OfJob).filter(|_| !self.open_variances.settles_each);
+                let is_done = |c: &Self| !c.get(slot).is_empty();
+                let variances = self.compute_variances(symbol, type_parameters, order, is_done);
                 // Store the results unless a restarted computation has already stored them.
                 if self.get(slot).is_empty() {
                     computed = Some(self.list_non_nil(&variances));
@@ -1053,6 +1092,11 @@ impl Checker {
                     type_parameters: type_parameters.to_vec(),
                 });
                 let low = self.low();
+                let is_last = self.variance_stack.is_empty();
+                if low == 0 && is_last && self.open_variances.questions.iter().any(|it| it.is_open)
+                {
+                    return self.settle_each_variance(frame, symbol, type_parameters);
+                }
                 // They depend on no variances outside of this computation.
                 if low != 0
                     && low != FINAL
@@ -1064,16 +1108,22 @@ impl Checker {
                     let group = self.variance_group.split_off(group_start);
                     if self.open_variances.test != VarianceTest::None {
                         self.never_final();
-                    } else if let Some(group) = self.group_of_variances(symbol, group) {
-                        frame = self.settle_variances(frame, symbol, &group);
+                    } else if let Some((group, question)) = self.group_of_variances(symbol, group) {
+                        frame = match self.settle_variances(frame, symbol, &group, question) {
+                            Ok(frame) => frame,
+                            Err(frame) => {
+                                return self.settle_each_variance(frame, symbol, type_parameters);
+                            }
+                        };
                         computed = Some(self.get(slot));
                         if low < start {
                             self.depends_on(low);
                         }
                     }
                 }
-                if self.variance_stack.is_empty() {
+                if is_last {
                     self.variance_group.clear();
+                    self.open_variances.questions.clear();
                 }
             }
             if let Some(variances) = computed {
@@ -1106,12 +1156,29 @@ impl Checker {
         variances
     }
 
+    /// `get_variances_worker` again, and each comparison says itself if the
+    /// order of the types matters. `frame` has made the variances before.
+    #[cold]
+    fn settle_each_variance(
+        &mut self,
+        frame: Frame,
+        symbol: SymbolId,
+        type_parameters: &[TypeId],
+    ) -> List<VarianceFlags> {
+        self.forget(frame);
+        let outer = std::mem::replace(&mut self.open_variances.settles_each, true);
+        let variances = self.get_variances_worker(symbol, type_parameters);
+        self.open_variances.settles_each = outer;
+        variances
+    }
+
     /// The part of `get_variances_worker` that compares. It stops early when
     /// `is_done`.
     fn compute_variances(
         &mut self,
         symbol: SymbolId,
         type_parameters: &[TypeId],
+        order: Option<OrderTest>,
         is_done: impl Fn(&Self) -> bool,
     ) -> Vec<VarianceFlags> {
         let save_resolution_start = self.resolution_start;
@@ -1146,11 +1213,17 @@ impl Checker {
                 let marker_sub_type = self.marker_sub_type;
                 let type_with_super = self.create_marker_type(symbol, tp, marker_super_type);
                 let type_with_sub = self.create_marker_type(symbol, tp, marker_sub_type);
-                variance = (if self.is_type_assignable_to(type_with_sub, type_with_super) {
+                let mut is_assignable = |c: &mut Self, source, target| {
+                    c.open_variances.order = order.filter(|_| c.has_frames());
+                    let is_assignable = c.is_type_assignable_to(source, target);
+                    c.open_variances.order = None;
+                    is_assignable
+                };
+                variance = (if is_assignable(self, type_with_sub, type_with_super) {
                     VarianceFlags::COVARIANT
                 } else {
                     VarianceFlags::default()
-                }) | (if self.is_type_assignable_to(type_with_super, type_with_sub) {
+                }) | (if is_assignable(self, type_with_super, type_with_sub) {
                     VarianceFlags::CONTRAVARIANT
                 } else {
                     VarianceFlags::default()
@@ -1162,7 +1235,7 @@ impl Checker {
                 if variance == VarianceFlags::BIVARIANT && {
                     let marker_other_type = self.marker_other_type;
                     let type_with_other = self.create_marker_type(symbol, tp, marker_other_type);
-                    self.is_type_assignable_to(type_with_other, type_with_super)
+                    is_assignable(self, type_with_other, type_with_super)
                 } {
                     variance = VarianceFlags::INDEPENDENT;
                 }
@@ -1248,11 +1321,15 @@ impl Checker {
 
     /// The types of a computation of variances that go out together, when there
     /// is a question about them. `first` was asked first, so it is the first.
+    /// With them, if there is one about the order of the types.
     fn group_of_variances(
         &mut self,
         first: SymbolId,
         mut group: Vec<VarianceStackEntry>,
-    ) -> Option<Vec<VarianceStackEntry>> {
+    ) -> Option<(Vec<VarianceStackEntry>, bool)> {
+        let questions = (self.open_variances.questions)
+            .extract_if(.., |it| group.iter().any(|entry| entry.symbol == it.symbol));
+        let has_question = questions.count() > 0;
         let mut seen = FxHashSet::default();
         group.retain(|it| {
             let is_open = (self.find_variance_links(it.symbol).variances().ready()).is_none();
@@ -1261,7 +1338,8 @@ impl Checker {
         // Another thread can have been faster.
         let at = group.iter().position(|it| it.symbol == first)?;
         group.swap(0, at);
-        (group.len() > 1 || self.open_variances.reads_marker).then_some(group)
+        (group.len() > 1 || self.open_variances.reads_marker || has_question)
+            .then_some((group, has_question))
     }
 
     /// Before the variances of a circle of types go out. `frame` has computed
@@ -1273,12 +1351,16 @@ impl Checker {
     /// read. So for a few circles the variances depend on which type is asked
     /// first (d3 `TransitionLike`, fastify, http2 of Node). They go out, too,
     /// but `VarianceLinks::first` says for whom they are right.
+    ///
+    /// `has_question`: the order of the types decides something in them. When
+    /// they can be other ones in another order, this fails and gives `frame` back.
     fn settle_variances(
         &mut self,
         frame: Frame,
         mut first: SymbolId,
         group: &[VarianceStackEntry],
-    ) -> Frame {
+        has_question: bool,
+    ) -> Result<Frame, Frame> {
         let mut seen = FxHashSet::default();
         let reads_marker = std::mem::take(&mut self.open_variances.reads_marker);
         let slot = |c: &Self, it: &VarianceStackEntry| c.find_variance_links(it.symbol).variances();
@@ -1288,7 +1370,7 @@ impl Checker {
         // With all types open, each gets the largest variances that it can
         // have. When these are also right for the group itself, no order gives
         // others.
-        let is_right = |c: &mut Self, i: usize, all_open: bool| {
+        let is_right = |c: &mut Self, i: usize, all_open: bool, order: Option<OrderTest>| {
             for (it, &variances) in group.iter().zip(&found) {
                 let slot = slot(c, it);
                 if all_open {
@@ -1297,20 +1379,40 @@ impl Checker {
                     let _ = c.set(slot, variances);
                 }
             }
-            c.compute_variances(group[i].symbol, &group[i].type_parameters, |_| false)[..]
+            let VarianceStackEntry { symbol, type_parameters, .. } = &group[i];
+            c.compute_variances(*symbol, type_parameters, order, |_| false)[..]
                 == found[i][..]
         };
         // True when Go gives these variances after it was asked for `first`.
         let is_same = |c: &mut Self, first: &VarianceStackEntry| {
+            let outer = std::mem::replace(&mut c.open_variances.settles_each, true);
             let _ = c.get_variances_worker(first.symbol, &first.type_parameters);
-            group.iter().zip(&found).all(|(it, variances)| {
+            let is_same = group.iter().zip(&found).all(|(it, variances)| {
                 c.get_variances_worker(it.symbol, &it.type_parameters)[..] == variances[..]
-            })
+            });
+            c.open_variances.settles_each = outer;
+            is_same
         };
-        let is_proved = [true, false].iter().all(|&all_open| {
-            (0..group.len())
-                .all(|i| self.try_variances(VarianceTest::None, |c| is_right(c, i, all_open)))
-        });
+        let prove = |c: &mut Self, orders: [Option<OrderTest>; 2]| {
+            let is_proved = [true, false].into_iter().zip(orders).all(|(all_open, order)| {
+                c.open_variances.results.clear();
+                (0..group.len()).all(|i| {
+                    c.try_variances(VarianceTest::None, |c| is_right(c, i, all_open, order))
+                })
+            });
+            c.open_variances.results.clear();
+            is_proved & !std::mem::take(&mut c.open_variances.has_failed)
+        };
+        // The ends of the order of the types fit to these two rounds: in the
+        // first one more types are related than in all others.
+        let ends = [Some(OrderTest::Most), Some(OrderTest::Fewest)];
+        let mut is_proved = prove(self, ends);
+        if !is_proved {
+            if has_question {
+                return Err(self.begin());
+            }
+            is_proved = prove(self, [None; 2]);
+        }
         let mut right_after = vec![is_proved; group.len()];
         // Few groups need this. A large one takes too long: 20 ms for 17 types
         // of a table library, 200 ms for 27 of a server.
@@ -1345,7 +1447,7 @@ impl Checker {
                 }
             }
         }
-        frame
+        Ok(frame)
     }
 
     /// Runs a test and forgets all that it did.
@@ -1353,11 +1455,13 @@ impl Checker {
         let outer = std::mem::replace(&mut self.open_variances.test, kind);
         let reads_marker = std::mem::take(&mut self.open_variances.reads_marker);
         let group_len = self.variance_group.len();
+        let questions = self.open_variances.questions.len();
         let frame = self.begin();
         self.depends_on(self.now());
         let result = test(self);
         self.forget(frame);
         self.variance_group.truncate(group_len);
+        self.open_variances.questions.truncate(questions);
         self.open_variances.reads_marker = reads_marker;
         self.open_variances.test = outer;
         result
@@ -1468,7 +1572,7 @@ impl Checker {
         let mut is_final = false;
         let is_same = self.try_variances(VarianceTest::None, |c| {
             let start = c.now();
-            let new = c.compute_variances(symbol, &type_parameters, |_| false);
+            let new = c.compute_variances(symbol, &type_parameters, None, |_| false);
             is_final = c.low() == start;
             new[..] == variances[..] && !c.open_variances.reads_marker
         });

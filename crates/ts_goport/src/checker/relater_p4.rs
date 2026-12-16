@@ -672,7 +672,7 @@ impl Checker {
                 // compares itself.
                 if self.has_frames() {
                     let mut rb = r.borrow_mut();
-                    if rb.relation_count <= 0 {
+                    if rb.relation_count <= 0 && !rb.fails_test() {
                         self.reach_limit();
                     }
                     rb.relation_count -= 1;
@@ -703,7 +703,9 @@ impl Checker {
             let mut rb = r.borrow_mut();
             if rb.relation_count <= 0 {
                 rb.overflow = true;
-                self.reach_limit();
+                if !rb.fails_test() {
+                    self.reach_limit();
+                }
                 return Ternary::FALSE;
             }
             // If source and target are already being compared, consider them related with assumptions
@@ -752,7 +754,9 @@ impl Checker {
                 // We stop relating if we reach 100 levels of nesting. This is a backstop to catch infinite recursion
                 // that wasn't caught by isDeeplyNestedType. It will also stop relating types that truly are over 100
                 // levels deep, but those are exceedingly rare.
-                self.reach_silent_limit();
+                if !rb.fails_test() {
+                    self.reach_silent_limit();
+                }
                 self.end(frame);
                 return Ternary::MAYBE;
             }
@@ -812,7 +816,7 @@ impl Checker {
         // the function returns.
         let mut _trace: Option<crate::tracing::Pop> = None;
         let result = if expanding_flags.contains(ExpandingFlags::BOTH) {
-            if expanding_flags.intersects(ExpandingFlags::CUT) {
+            if expanding_flags.intersects(ExpandingFlags::CUT) && !r.borrow_mut().fails_test() {
                 self.first_decides();
             }
             if let Some(tr) = self.tracer {
@@ -932,7 +936,7 @@ impl Checker {
     fn failed_at(&self, rb: &mut Relater, depth: usize) {
         let level = rb.source_stack.len().max(rb.target_stack.len()) + depth.max(1);
         rb.deepest_failure = rb.deepest_failure.max(level);
-        if level > 100 {
+        if level > 100 && !rb.fails_test() {
             self.reach_silent_limit();
         }
     }

@@ -1300,6 +1300,7 @@ impl Checker {
     ) -> bool {
         let mut error_node = error_node;
         let r = self.get_relater();
+        let order = self.open_variances.order.take();
         {
             let kind = self.relation_kind(relation);
             let relation_size = relation.borrow().size();
@@ -1308,6 +1309,9 @@ impl Checker {
             rb.error_node = error_node;
             rb.relation_count = (16_000_000 - relation_size) / 8;
             rb.flags_before = self.reliability_flags;
+            if let Some(order) = order {
+                self.begin_order_test(&mut rb, order);
+            }
         }
         let result = self.is_related_to_ex(
             &r,
@@ -1328,7 +1332,11 @@ impl Checker {
         };
         let (mut overflow, mut has_error_chain, has_doubt) = ends(&r);
         if has_doubt {
-            self.settle_doubt(&r, source, target, head_message, result);
+            if let Some(order) = order {
+                self.end_order_test(&mut r.borrow_mut(), order);
+            } else {
+                self.settle_doubt(&r, source, target, head_message, result);
+            }
             (overflow, has_error_chain, _) = ends(&r);
         }
         if overflow {
