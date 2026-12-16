@@ -1215,7 +1215,7 @@ impl Checker {
                 qualifier,
                 type_parameter_nodes,
             );
-            for index_type in index_types.into_iter().rev() {
+            for &index_type in index_types.iter().rev() {
                 node = f.new_indexed_access_type_node(node, index_type);
             }
             return node;

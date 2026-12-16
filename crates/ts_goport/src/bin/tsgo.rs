@@ -147,6 +147,9 @@ fn main() -> MainResult {
     }
     #[cfg(not(unix))]
     let _ = signals;
+    // No signals there (wasm).
+    #[cfg(not(any(unix, windows)))]
+    let _ = cancel;
     #[cfg(windows)]
     {
         drop(work);
