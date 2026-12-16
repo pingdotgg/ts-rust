@@ -224,12 +224,13 @@ impl MemberLayout {
         SymbolTable::from_bits(self.bits())
     }
 
-    /// The number of the base type that member `i` is from. None for a
-    /// declared member.
+    /// The number of the base type that member `i` is from, and the number of
+    /// the member among those from that base. None for a declared member.
     #[inline]
-    fn base_of(self, i: usize) -> Option<usize> {
+    fn base_of(self, i: usize) -> Option<(usize, usize)> {
         let starts = self.base_starts();
-        starts.iter().rposition(|&start| start as usize <= i)
+        let base = starts.iter().rposition(|&start| start as usize <= i)?;
+        Some((base, i - starts[base] as usize))
     }
 }
 
@@ -462,7 +463,10 @@ impl Checker {
                 let source = TypeId::from_bits(layout.key()[0]);
                 self.instantiate_member(source, symbol, lazy.mapper())
             }
-            Some(base) => self.get_property_of_type(lazy.base_types()[base], symbol.name()),
+            Some((base, place)) => {
+                let name = layout.members().name_at(i);
+                self.inherited_member(lazy.base_types()[base], name, symbol, place as u32)
+            }
         };
         if member.is_nil() {
             return member;
@@ -475,6 +479,36 @@ impl Checker {
         }
         slots.set(i, member);
         member
+    }
+
+    /// `get_property_of_type(t, name)` for a base `t` of a type whose layout
+    /// has `symbol` with this name. The layout of `t` has it at `place`, or
+    /// later when the type declares members that `t` has too.
+    // PERF: a type that makes an inherited member asks each base in the chain.
+    #[inline(always)]
+    fn inherited_member(
+        &mut self,
+        t: TypeId,
+        name: Name,
+        symbol: SymbolId,
+        place: u32,
+    ) -> SymbolId {
+        if t.object_flags()
+            .intersects(ObjectFlags::CLASS_OR_INTERFACE | ObjectFlags::REFERENCE)
+            && t.flags().intersects(TypeFlags::OBJECT)
+            && !t.symbol().flags().intersects(SymbolFlags::VALUE_MODULE)
+        {
+            let resolved = t.known_members();
+            if resolved.is_some() {
+                let members = resolved.layout_members();
+                for i in place..place + 4 {
+                    if members.get_at(i, name) == symbol {
+                        return self.member_at(resolved, i, symbol);
+                    }
+                }
+            }
+        }
+        self.get_property_of_type(t, name)
     }
 
     /// The slots of `lazy`, made when there are none.
