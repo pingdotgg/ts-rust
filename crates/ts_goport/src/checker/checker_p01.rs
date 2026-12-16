@@ -318,6 +318,8 @@ pub struct FlowLoopInfo {
     pub time: Time,
     pub key: FlowLoopKey,
     pub types: Vec<TypeId>,
+    /// PORT: not in Go. A walk has read `types`.
+    pub is_read: std::cell::Cell<bool>,
 }
 
 // Go: checker/checker.go:364 intrinsicTypeKinds

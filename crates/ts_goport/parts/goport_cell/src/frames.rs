@@ -187,6 +187,8 @@ pub struct Frames<P> {
     /// `time` when a cache got its last value that is not final.
     cached: Cell<Time>,
     running: Vec<Running>,
+    /// How many computations were lost.
+    losses: u32,
     /// See `changes_older`: when a change was, and when its state was made.
     /// Both numbers grow. An older change of younger state says nothing more.
     changes: Vec<(Time, Time)>,
@@ -233,6 +235,7 @@ impl<P: Copy + PartialEq> Frames<P> {
             time: if on { 0 } else { FINAL },
             cached: Cell::new(0),
             running: Vec::new(),
+            losses: 0,
             changes: Vec::new(),
             marks: [0; MARKS],
             privates: Vec::new(),
@@ -550,7 +553,14 @@ impl<P: Copy + PartialEq> Frames<P> {
         self.drop_from(group.older as usize);
     }
 
+    /// Moves when a computation is lost.
+    #[must_use]
+    pub fn losses(&self) -> u32 {
+        self.losses
+    }
+
     fn leave_nothing(&mut self, start: Time, older: usize) {
+        self.losses += 1;
         self.drop_from(older);
         // What was lost inside of it does not matter any more.
         if self.lost >= start {

@@ -46,6 +46,8 @@ pub struct FileJob {
     /// Each list of statements is checked from its end
     /// (`Pass::is_same_backwards`).
     pub backwards: bool,
+    /// The flow loops with a trail that the job has met (`flow_order.rs`).
+    met_loops: FxIndexSet<FlowLoopKey>,
 }
 
 /// The step that takes back one change of a job.
@@ -61,6 +63,7 @@ enum Undo {
     Callback,
     UnreachableNode,
     Check,
+    MetLoop,
     /// The requested and the missing helpers of the file.
     Helpers(Node, ExternalEmitHelpers, ExternalEmitHelpers),
 }
@@ -198,6 +201,7 @@ impl FileJob {
                     nodes.truncate(nodes.len() - 1);
                 }
                 Undo::Check => self.checked.truncate(self.checked.len() - 1),
+                Undo::MetLoop => self.met_loops.truncate(self.met_loops.len() - 1),
                 Undo::Helpers(file, requested, missing) => {
                     let links = self.files.entry(file).or_default();
                     links.requested_external_emit_helpers = requested;
@@ -332,6 +336,15 @@ impl Checker {
     pub(crate) fn add_callback(&mut self, callback: Rc<dyn Fn(&mut Checker)>) {
         self.job.deferred_diagnostic_callbacks.push(callback);
         self.log_change(Undo::Callback);
+    }
+
+    /// True when the job meets the loop for the first time (`flow_order.rs`).
+    pub(super) fn is_new_loop(&mut self, key: FlowLoopKey) -> bool {
+        let is_new = self.job.met_loops.insert(key);
+        if is_new {
+            self.log_change(Undo::MetLoop);
+        }
+        is_new
     }
 
     pub(crate) fn add_unreachable_node(&mut self, node: Node) {

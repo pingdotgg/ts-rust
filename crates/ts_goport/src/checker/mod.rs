@@ -41,6 +41,7 @@ pub mod exports;
 pub mod extras;
 pub mod file_job;
 pub mod flat_map;
+pub mod flow_order;
 pub mod flow_p1;
 pub mod flow_p2;
 pub mod flow_p3;

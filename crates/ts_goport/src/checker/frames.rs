@@ -266,7 +266,7 @@ slot_kinds! {
     // Maps.
     Instantiation CachedType CachedSignature Intersection SubtypeReduction UnionOfUnion
     NarrowedType AssignmentReduced ReverseMapped ReverseHomomorphicMapped PropertiesType
-    IterationTypesOf FlowLoopType ContextFreeType DiscriminatedContextualType
+    IterationTypesOf FlowLoopType FlowLoopTrail ContextFreeType DiscriminatedContextualType
     InstantiationExpressionType ModuleImportAttributes EnumRelation Merged Related UnionProperty
     // Flags of a type.
     Members ReducedIntersection GenericKind UnknownLikeUnion
@@ -289,12 +289,9 @@ macro_rules! fact_maps {
         impl Maps {
             /// `shared`: for all checkers of a store.
             fn new(shared: bool) -> Self {
-                let mut maps = Self {
+                Self {
                     $($map: Table::new(shared),)*
-                };
-                // It is for the loops that this checker walks now.
-                maps.flow_loop_types = Table::default();
-                maps
+                }
             }
 
             /// For another checker of the store.
@@ -402,6 +399,12 @@ fact_maps! {
     /// Go `flowLoopCache`.
     FlowLoopType(FlowLoopKey) -> TypeId, flow_loop_types: FxHashMap<FlowLoopKey, TypeId>,
         |key| fold_mul(key.ref_key.lo, object_code(Kind::FlowLoopType, key.flow_node.bits()));
+    /// Only in a store: see `flow_order.rs`. Three words: if the loop has
+    /// grown, the type that the first walk has found, and if that was
+    /// incomplete. Then three for each step of that walk: the flow node, its
+    /// type, and if that was incomplete.
+    FlowLoopTrail(FlowLoopKey) -> List<u32>, flow_loop_trails: FxHashMap<FlowLoopKey, List<u32>>,
+        |key| fold_mul(key.ref_key.lo, object_code(Kind::FlowLoopTrail, key.flow_node.bits()));
     /// Go `contextFreeTypes`.
     ContextFreeType(Node) -> TypeId, context_free_types: FxHashMap<Node, TypeId>,
         |node| object_code(Kind::ContextFreeType, node.bits());
@@ -1048,9 +1051,6 @@ impl Frames {
         if self.has_own_kinds {
             self.values.drop_own();
         }
-        // Only this checker has them, and a loop can have another type when
-        // the job of another file asks for it in another order.
-        self.maps.flow_loop_types = Table::default();
     }
 
     /// At least the length of Go `flowLoopCache` and `unionOfUnionTypes`, for
@@ -1567,6 +1567,24 @@ impl Checker {
         }
     }
 
+    /// Runs `run` to see its result. It leaves nothing, as a lost computation.
+    #[cold]
+    pub(super) fn try_out<R>(&mut self, run: impl FnOnce(&mut Self) -> R) -> R {
+        std::mem::forget(self.begin());
+        let result = run(self);
+        let start = self.frames.values.start();
+        self.close_inference_contexts(start);
+        let mark = self.frames.values.lose_running();
+        self.job.undo(mark);
+        self.lose_memos(start);
+        result
+    }
+
+    /// Moves when a computation is lost.
+    pub(super) fn losses(&self) -> u32 {
+        self.frames.values.losses()
+    }
+
     /// Runs a statement: code of which only its errors are used. What it has
     /// read says nothing about the code around it. When it is lost, its errors
     /// can be wrong. It then runs again, and finds the values of the other
@@ -1665,7 +1683,7 @@ impl Checker {
 
     /// The oldest unfinished state that the running computation has read.
     #[inline(always)]
-    fn low(&self) -> Time {
+    pub(super) fn low(&self) -> Time {
         self.frames.values.low()
     }
 

@@ -717,6 +717,7 @@ impl Checker {
             // effects of a larger step.
             Place::Field(_)
             | Place::FlowLoopType(_)
+            | Place::FlowLoopTrail(_)
             | Place::ContextChecked(_)
             | Place::EnumValues(_)
             | Place::AssignmentsMarked(_)
