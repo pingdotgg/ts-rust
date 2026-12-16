@@ -5,8 +5,8 @@
 //! its own asks `count` questions about declarations that the check of another
 //! file can reach. A question starts at the type of a declaration and goes on
 //! to the type of a member, a return type, a constraint. What it makes final is
-//! there for all jobs, and its errors are dropped. So the output must be the
-//! same as without questions.
+//! there for all jobs, with its errors. So the output must be the same as
+//! without questions.
 //!
 //! `GOPORT_STORE_ASK=<seed>:<count>:<number>` asks only this question, and says
 //! what it asks.
@@ -63,20 +63,17 @@ fn add_reachable(node: Node, found: &mut Vec<Node>) {
 }
 
 impl Checker {
-    /// Before the job of `next`, one of `files`.
-    pub(crate) fn ask_random(&self, next: Node, files: &[Node]) {
+    /// Before the job of `next`, one of `files`. Gives back the job of the
+    /// questions: its public errors are for the files.
+    pub(crate) fn ask_random(&self, next: Node, files: &[Node]) -> Option<FileJob> {
         static NUMBER: AtomicU64 = AtomicU64::new(0);
-        let Some((seed, count, only)) = settings() else {
-            return;
-        };
+        let (seed, count, only) = settings()?;
         // Its job is one of a file that has no nodes for later and no errors.
         let all = crate::program::source_files();
         let is_declaration =
             |file: &&Node| with_source_file_info(**file, |i| i.is_declaration_file);
         let library = all.iter().find(|file| !files.contains(file));
-        let Some(&library) = library.or_else(|| all.iter().find(is_declaration)) else {
-            return;
-        };
+        let library = *library.or_else(|| all.iter().find(is_declaration))?;
         let mut other = Box::new(self.worker());
         other.begin_file(library);
         other.checking_file = library;
@@ -95,9 +92,12 @@ impl Checker {
                 c.ask(file, files, &mut random, only.is_some());
             });
         }
+        other.produce_deferred_diagnostics();
+        let job = std::mem::take(&mut other.job);
         other.end_file();
         // Its heap holds objects that the others use.
         std::mem::forget(other);
+        Some(job)
     }
 
     fn ask(&mut self, file: Node, files: &[Node], random: &mut Random, says: bool) {

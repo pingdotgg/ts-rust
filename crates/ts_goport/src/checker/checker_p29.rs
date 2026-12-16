@@ -723,7 +723,7 @@ impl Checker {
             return false;
         }
         if self.shared_rules.empty {
-            return self.has_no_members(t);
+            return self.is_empty_so_far(t) || self.has_no_members(t);
         }
         let resolved = self.get(Members(t));
         let empty = resolved.is_some() && self.is_empty_resolved_type(t, resolved)
@@ -736,6 +736,31 @@ impl Checker {
             self.managed_memo.note_other();
         }
         empty
+    }
+
+    /// In a store: are the members of `t` in work, and has it none so far? Go
+    /// calls such a type empty, but who asks after the end gets its members.
+    fn is_empty_so_far(&self, t: TypeId) -> bool {
+        let mut open = self.open_members.iter();
+        let is_empty = open
+            .rfind(|members| members.0 == t)
+            .is_some_and(|&(_, so_far)| self.is_empty_resolved_type(t, so_far));
+        if is_empty {
+            self.never_final();
+        }
+        is_empty
+    }
+
+    /// In a store: `t` has these index signatures. When the type of one of them
+    /// has an intersection with `t`, somebody asked for it before the members
+    /// of `t`. Go leaves `t` out for who asks for the members first
+    /// (`is_empty_so_far`), and then all others get that type.
+    pub(crate) fn check_index_infos(&mut self, t: TypeId, index_infos: &[IndexInfoId]) {
+        if self.has_frames()
+            && (index_infos.iter()).any(|info| has_intersection_with(info.value_type(), t, 4))
+        {
+            self.first_decides();
+        }
     }
 
     /// Rule `empty`: is the anonymous type `t` empty, resolved or not?
@@ -1379,6 +1404,20 @@ impl Checker {
                     .iter()
                     .any(|&t| self.is_key_type_included(t, include))
     }
+}
+
+/// Is `part` a member of an intersection that `t` is made of?
+fn has_intersection_with(t: TypeId, part: TypeId, depth: u32) -> bool {
+    let flags = t.flags();
+    if flags.intersects(TypeFlags::INDEX | TypeFlags::STRING_MAPPING) {
+        return depth != 0 && has_intersection_with(t.target(), part, depth - 1);
+    }
+    if !flags.intersects(TypeFlags::UNION_OR_INTERSECTION | TypeFlags::TEMPLATE_LITERAL) {
+        return false;
+    }
+    let types = t.types();
+    flags.intersects(TypeFlags::INTERSECTION) && types.contains(&part)
+        || depth != 0 && (types.iter()).any(|&u| has_intersection_with(u, part, depth - 1))
 }
 
 // Go: checker/checker.go:27401 isInvalidComputedPropertyName

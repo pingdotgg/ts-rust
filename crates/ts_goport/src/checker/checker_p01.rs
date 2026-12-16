@@ -309,6 +309,8 @@ pub struct FlowLoopInfo {
     pub time: Time,
     pub key: FlowLoopKey,
     pub types: Vec<TypeId>,
+    /// PORT: not in Go. A walk has read `types`.
+    pub is_read: std::cell::Cell<bool>,
 }
 
 // Go: checker/checker.go:364 intrinsicTypeKinds
@@ -833,6 +835,8 @@ pub struct Checker {
     /// most 100, Go's limit, and always 100 without that rule.
     pub deepest_instantiation: usize,
     pub conditional_constraint_depth: u32,
+    /// Not in Go: the calls of `is_generic_key_type_nested` that run now.
+    pub(crate) generic_mapped_depth: u32,
     /// Not in Go: how many constants `evaluate_entity` evaluates now, each one
     /// for the one before.
     pub constant_depth: u32,
@@ -899,6 +903,8 @@ pub struct Checker {
     pub augment_filters: AugmentFilters,
     pub contextual_binding_patterns: Vec<(Node, Time)>,
     pub type_resolutions: Vec<TypeResolution>,
+    /// Notes what `push_type_resolution` is asked for (`flow_order.rs`).
+    pub(super) resolution_log: Option<Vec<TypeResolution>>,
     /// Shared rule `depth`: the lowest entry of `type_resolutions` that a
     /// cycle of base constraints came back to.
     pub(crate) constraint_cycle: usize,
@@ -1111,6 +1117,7 @@ impl Checker {
             instantiation_stack: Vec::new(),
             deepest_instantiation: 100,
             conditional_constraint_depth: 0,
+            generic_mapped_depth: 0,
             constant_depth: 0,
             const_type_variable_memo: Default::default(),
             inline_level: 0,
@@ -1146,6 +1153,7 @@ impl Checker {
             augment_filters,
             contextual_binding_patterns: Vec::new(),
             type_resolutions: Vec::new(),
+            resolution_log: None,
             constraint_cycle: usize::MAX,
             resolution_start: 0,
             variance_stack: Vec::new(),

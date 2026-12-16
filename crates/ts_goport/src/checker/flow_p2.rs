@@ -4,9 +4,11 @@
 //! PORT: Go `*FlowState` is `&mut FlowState` (see `FlowState`), so flow
 //! functions take `f: &mut FlowState`.
 
+use crate::checker::flow_order::FoundLoop;
 use crate::prelude::*;
 use goport_cell::once::LazyLock;
 use std::borrow::Cow;
+use std::cell::Cell;
 
 impl Checker {
     // Go: checker/flow.go:966 getInstanceType
@@ -589,7 +591,17 @@ impl Checker {
         };
         // If we have previously computed the control flow type for the reference at
         // this flow loop junction, return the cached type.
-        let cached = self.get(FlowLoopType(key));
+        let mut cached = self.get(FlowLoopType(key));
+        if cached.is_some() && self.has_frames() {
+            // PORT: another thread can find it while this one is in the loop.
+            // Go would not have it here.
+            if self.flow_loop_stack.iter().any(|info| info.key == key) {
+                cached = self.get_result(FlowLoopType(key));
+            }
+            if cached.is_some() {
+                return self.meet_loop(f, key, cached);
+            }
+        }
         if cached.is_some() {
             return FlowType {
                 t: cached,
@@ -608,26 +620,34 @@ impl Checker {
             .flow_loop_stack
             .iter()
             .find(|loop_info| loop_info.key == key && !loop_info.types.is_empty())
-            .map(|loop_info| (loop_info.time, loop_info.types.clone()));
+            .map(|loop_info| {
+                loop_info.is_read.set(true);
+                (loop_info.time, loop_info.types.clone())
+            });
         if let Some((time, loop_types)) = in_process {
             self.reads_loop(time);
             let union =
                 self.get_union_or_evolving_array_type(f, &loop_types, UnionReduction::LITERAL);
             return self.new_flow_type(union, true /*incomplete*/);
         }
-        let frame = self.begin();
-        let result = self.get_type_at_flow_loop_antecedents(f, flow, key);
-        self.end(frame);
-        result
+        if self.has_frames() {
+            return self.walk_loop_in_store(f, flow, key);
+        }
+        let found = self.get_type_at_flow_loop_antecedents(f, flow, key);
+        if !found.flow_type.incomplete && !found.is_known {
+            let _ = self.set(FlowLoopType(key), found.flow_type.t);
+        }
+        found.flow_type
     }
 
     /// The part of Go `getTypeAtFlowLoopLabel` that computes the type.
-    fn get_type_at_flow_loop_antecedents(
+    pub(super) fn get_type_at_flow_loop_antecedents(
         &mut self,
         f: &mut FlowState,
         flow: FlowNodeId,
         key: FlowLoopKey,
-    ) -> FlowType {
+    ) -> FoundLoop {
+        let (mut is_read, mut has_grown) = (false, false);
         // Add the flow loop junction and reference to the in-process stack and analyze
         // each antecedent code path.
         let mut antecedent_types: Vec<TypeId> = Vec::with_capacity(4);
@@ -657,26 +677,34 @@ impl Checker {
                     time,
                     key,
                     types: antecedent_types.clone(),
+                    is_read: Cell::new(false),
                 });
                 // PORT: Go sets `c.flowTypeCache = nil`; the map field is taken and
                 // restored instead.
                 let save_flow_type_cache = std::mem::take(&mut self.flow_type_cache);
                 flow_type = self.get_type_at_flow_node(f, antecedent);
                 self.flow_type_cache = save_flow_type_cache;
-                self.flow_loop_stack.pop();
+                let loop_info = self.flow_loop_stack.pop();
+                is_read |= loop_info.is_some_and(|loop_info| loop_info.is_read.get());
                 self.ends_loop(time);
                 // If we see a value appear in the cache it is a sign that control flow analysis
                 // was restarted and completed by checkExpressionCached. We can simply pick up
                 // the resulting type and bail out.
-                let cached = self.get(FlowLoopType(key));
+                let cached = self.get_result(FlowLoopType(key));
                 if cached.is_some() {
-                    return FlowType {
-                        t: cached,
-                        incomplete: false,
+                    return FoundLoop {
+                        flow_type: FlowType {
+                            t: cached,
+                            incomplete: false,
+                        },
+                        is_known: true,
+                        is_read,
+                        has_grown: is_read,
                     };
                 }
             }
             if !antecedent_types.contains(&flow_type.t) {
+                has_grown |= is_read;
                 antecedent_types.push(flow_type.t);
             }
             // If an antecedent type is not a subset of the declared type, we need to perform
@@ -704,12 +732,11 @@ impl Checker {
                 UnionReduction::LITERAL
             },
         );
-        if first_antecedent_type.incomplete {
-            return self.new_flow_type(result, true /*incomplete*/);
-        }
-        FlowType {
-            t: self.set_loop_type(key, result),
-            incomplete: false,
+        FoundLoop {
+            flow_type: self.new_flow_type(result, first_antecedent_type.incomplete),
+            is_known: false,
+            is_read,
+            has_grown,
         }
     }
 
@@ -1585,8 +1612,7 @@ impl Checker {
             SyntaxKind::PropertyAccessExpression | SyntaxKind::ElementAccessExpression => {
                 // The resolvedSymbol property is initialized by checkPropertyAccess or checkElementAccess before we get here.
                 if self.is_constant_reference(node.expression()) {
-                    // The one of the check that asks (`link_property`).
-                    let symbol = self.get_own(NodeSymbol(node));
+                    let symbol = self.linked_property(node);
                     if symbol.is_some() {
                         return self.is_readonly_symbol(symbol);
                     }

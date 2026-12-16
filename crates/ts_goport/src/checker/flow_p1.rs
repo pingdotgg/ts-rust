@@ -2,6 +2,7 @@
 //! (`getTypeAtFlowNode`) and the narrowing functions up to
 //! `getNarrowedTypeWorker`.
 
+use crate::checker::flow_order::MetLoops;
 use crate::prelude::*;
 use goport_cell::once::LazyLock;
 
@@ -35,8 +36,6 @@ impl Checker {
 pub struct SharedFlow {
     /// The oldest unfinished state that the type depends on.
     pub low: Time,
-    /// The time when the walk has found it.
-    pub made: Time,
     pub flow: FlowNodeId,
     pub flow_type: FlowType,
 }
@@ -66,9 +65,9 @@ pub struct FlowState {
     /// something about the reference that `flow_skip.rs` does not skip.
     pub steps: i32,
     pub shared_flow_start: i32,
-    /// PORT: not in Go. A shared node gave the type of an open loop.
-    reads_partial: bool,
     pub reduce_labels: Vec<FlowReduceLabelData>,
+    /// PORT: not in Go. Only with a store.
+    pub loops: MetLoops,
 }
 
 impl FlowState {
@@ -90,8 +89,8 @@ impl Default for FlowState {
             depth: 0,
             steps: 0,
             shared_flow_start: 0,
-            reads_partial: false,
             reduce_labels: Vec::new(),
+            loops: MetLoops::default(),
         }
     }
 }
@@ -204,11 +203,10 @@ impl Checker {
             shared_flow_start: self.shared_flows.len() as i32,
             ..FlowState::default()
         };
-        let evolved_type = self.get_type_at_flow_node(&mut f, flow_node).t;
+        let found = self.get_type_at_flow_node(&mut f, flow_node);
         self.shared_flows.truncate(f.shared_flow_start as usize);
-        if f.reads_partial && self.has_frames() {
-            self.check_partial_type(&f, flow_node, evolved_type);
-        }
+        self.check_loop_order(&f, found, |c, f| c.get_type_at_flow_node(f, flow_node));
+        let evolved_type = found.t;
         if f.steps >= crate::checker::flow_skip::MIN_STEPS as i32 && evolved_type == declared_type {
             self.flow_skip_count(flow_node, f.steps as u32);
         }
@@ -232,14 +230,13 @@ impl Checker {
                 // We cache results of flow type resolution for shared nodes that were previously visited in
                 // the same getFlowTypeOfReference invocation. A node is considered shared when it is the
                 // antecedent of more than one node.
+                f.loops.meet_shared_node();
                 let start = f.shared_flow_start as usize;
                 for i in start..self.shared_flows.len() {
                     if self.shared_flows[i].flow == flow {
                         self.depends_on(self.shared_flows[i].low);
                         f.depth = depth;
-                        let found = self.shared_flows[i].flow_type;
-                        f.reads_partial |= found.incomplete;
-                        return found;
+                        return self.shared_flows[i].flow_type;
                     }
                 }
                 shared_flow = flow;
@@ -336,43 +333,13 @@ impl Checker {
             if shared_flow.is_some() {
                 // Record visited node and the associated type in the cache.
                 self.shared_flows.push(SharedFlow {
-                    low: self.low_for_cache(),
-                    made: self.now(),
+                    low: self.low(),
                     flow: shared_flow,
                     flow_type: t,
                 });
             }
             f.depth = depth;
             return t;
-        }
-    }
-
-    /// The walk of `f` has met a shared node while a loop was open, and again
-    /// after it. Go takes the first type both times, and that one can lack
-    /// types of the loop. So the result depends on the reference that asks
-    /// first. In Go that is one of the check of the file itself, which goes
-    /// from top to bottom. A job of another file asks for one inside. When the
-    /// complete loop gives another type, only Go's order knows which one is
-    /// right, so the program is checked again as Go does.
-    #[cold]
-    #[inline(never)]
-    fn check_partial_type(&mut self, f: &FlowState, flow: FlowNodeId, found: TypeId) {
-        let is_open = |open: &FlowLoopInfo| open.key.ref_key == f.ref_key;
-        if get_source_file_of_node(f.reference) == self.checking_file
-            || self.flow_loop_stack.iter().any(is_open)
-        {
-            return;
-        }
-        let start = self.shared_flows.len();
-        let mut again = FlowState {
-            shared_flow_start: start as i32,
-            depth: 0,
-            ..f.clone()
-        };
-        let complete = self.get_type_at_flow_node(&mut again, flow).t;
-        self.shared_flows.truncate(start);
-        if complete != found {
-            self.reach_limit();
         }
     }
 
@@ -806,7 +773,10 @@ impl Checker {
                     // When narrowing a reference to a const variable, non-assigned parameter, or readonly property, we inline
                     // up to five levels of aliased conditional expressions that are themselves declared as const variables.
                     let reference = f.reference;
-                    if !self.is_matching_reference(f.reference, expr) && self.inline_level < 5 {
+                    if self.inline_level >= 5 {
+                        // Another job can come here with fewer levels.
+                        self.never_final();
+                    } else if !self.is_matching_reference(f.reference, expr) {
                         let symbol = self.get_resolved_symbol(expr);
                         if self.is_constant_variable(symbol) {
                             let declaration = symbol.value_declaration();

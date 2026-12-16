@@ -751,6 +751,7 @@ impl Checker {
             Place::Field(_)
             | Place::Report(_)
             | Place::FlowLoopType(_)
+            | Place::FlowLoopTrail(_)
             | Place::ContextChecked(_)
             | Place::EnumValues(_)
             | Place::AssignmentsMarked(_)

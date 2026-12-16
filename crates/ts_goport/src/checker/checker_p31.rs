@@ -216,6 +216,14 @@ impl Checker {
         {
             return TypeId::NIL;
         }
+        // PERF: no reference to a target with members has one, and that is
+        // nearly each target. So a store needs no entry for the reference.
+        if self.has_frames() {
+            let bases = self.get(target.as_interface_type().resolved_base_types());
+            if bases.is_some() && (bases.len() != 1 || !target.symbol().members().is_empty()) {
+                return TypeId::NIL;
+            }
+        }
         let slot = CachedType(CachedTypeKey {
             kind: CachedTypeKind::EQUIVALENT_BASE_TYPE,
             type_id: t,
@@ -1480,6 +1488,22 @@ impl Checker {
         //  }
         if self.is_type_any(t) {
             return TypeId::NIL;
+        }
+        // PERF: most types are primitive or a `Promise` with known arguments,
+        // and need no computation. So a store needs no entry for them.
+        if self.has_frames() {
+            if t.flags()
+                .intersects(TypeFlags::PRIMITIVE | TypeFlags::NEVER)
+            {
+                return TypeId::NIL;
+            }
+            let global_promise_type = self.get_global_promise_type();
+            if self.is_reference_to_type(t, global_promise_type) {
+                let arguments = self.get(t.as_type_reference().resolved_type_arguments());
+                if arguments.is_some() {
+                    return arguments[0];
+                }
+            }
         }
         let slot = CachedType(CachedTypeKey {
             kind: CachedTypeKind::PROMISED_TYPE_OF_PROMISE,

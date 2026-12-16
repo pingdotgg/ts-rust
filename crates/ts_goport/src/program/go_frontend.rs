@@ -116,7 +116,7 @@ impl ProjectReferences {
         let mut copy = |parsed: &Rc<ParsedCommandLine>| {
             let copy = copies.entry(Rc::as_ptr(parsed)).or_insert_with(|| {
                 Arc::new(ResolvedProjectReference::new(
-                    (**parsed.compiler_options()).clone(),
+                    parsed.compiler_options().clone(),
                     parsed.common_source_directory_unchecked(),
                     parsed.common_source_directory_read.clone(),
                 ))
@@ -606,7 +606,7 @@ impl SymlinkSeed {
                 )),
                 current_directory: self.current_directory,
             })),
-            compiler_options: Some(Rc::new(self.options)),
+            compiler_options: Some(Arc::new(self.options)),
             typings_location: self.typings_location,
             project_name: self.project_name,
             extra_extensions: Vec::new(),
@@ -812,14 +812,13 @@ fn build_program(
     previous: Option<&'static GoProgram>,
 ) -> &'static GoProgram {
     let one_program = matches!(entry, Entry::Only { .. });
+    let checks_as_go = || {
+        crate::effect::rulerunner::depends_on_split(np.options()) || !super::has_files_to_share(np)
+    };
     // PERF (serialgap1): the checker split of a one-program process runs
     // beside the rest of the load and the bind (`start_checker_associations`).
     if one_program {
-        let is_split = || {
-            crate::effect::rulerunner::depends_on_split(np.options())
-                || !super::has_files_to_share(np)
-        };
-        if crate::fast_mode::enabled() && is_split() {
+        if crate::fast_mode::enabled() && checks_as_go() {
             crate::fast_mode::turn_off();
         }
         super::ls_program::start_checker_associations(np);
@@ -857,7 +856,7 @@ fn build_program(
         tables: TablesSlot::new(tables_of(np, previous), one_program),
     };
     assert!(program.state.set(program_state).is_ok());
-    if !one_program && crate::fast_mode::store() && !super::has_files_to_share(np) {
+    if !one_program && crate::fast_mode::store() && checks_as_go() {
         crate::fast_mode::check_as_go(program);
     }
     program

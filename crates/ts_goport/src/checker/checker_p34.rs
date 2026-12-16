@@ -859,12 +859,20 @@ impl Checker {
         awaited_type
     }
 
+    /// A nil result is an error, but only when the caller gives a node. So it is
+    /// never final, and each file asks for itself. A union around it hides it:
+    /// the awaited type of `T | Bad` is `T`, and who finds that one in its slot
+    /// reports nothing. So there the first place that asks decides.
+    fn has_no_awaited_type(&mut self) {
+        let mut around = self.awaited_type_stack.iter();
+        if around.any(|t| t.flags().intersects(TypeFlags::UNION)) {
+            self.first_decides();
+        } else {
+            self.never_final();
+        }
+    }
+
     /// The part of Go `getAwaitedTypeNoAliasEx` after the cache.
-    ///
-    /// Each nil result here is an error, but only when the caller gives a node.
-    /// A union around it hides it: the awaited type of `T | Bad` is `T`, and who
-    /// finds that one in its slot reports nothing. So it is never final, and
-    /// each file asks for itself.
     fn compute_awaited_type_no_alias(
         &mut self,
         t: TypeId,
@@ -875,7 +883,7 @@ impl Checker {
         // For a union, get a union of the awaited types of each constituent.
         if t.flags().intersects(TypeFlags::UNION) {
             if self.awaited_type_stack.contains(&t) {
-                self.never_final();
+                self.has_no_awaited_type();
                 if error_node.is_some() {
                     self.error(
                         error_node,
@@ -904,7 +912,7 @@ impl Checker {
         );
         if promised_type.is_some() {
             if t == promised_type || self.awaited_type_stack.contains(&promised_type) {
-                self.never_final();
+                self.has_no_awaited_type();
                 // Verify that we don't have a bad actor in the form of a promise whose
                 // promised type is the same as the promise type, or a mutually recursive
                 // promise. If so, we return undefined as we cannot guess the shape. If this
@@ -975,7 +983,7 @@ impl Checker {
         // function, they would need to wrap it in some other value. If they want it to
         // be treated as a promise, they can cast to <any>.
         if self.is_thenable_type(t) {
-            self.never_final();
+            self.has_no_awaited_type();
             if error_node.is_some() {
                 let mut diagnostic: Option<Diagnostic> = None;
                 if this_type_for_error.is_some() {
