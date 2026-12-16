@@ -48,9 +48,11 @@ Results: diffs.jsonl has one line for each difference. raw/<id>.ts is the progra
 reduction, both as one file in the format of TypeScript's test cases (// @option: value, // @filename: name) with the mode
 in the first line. `check` runs such files again, so a directory of them is a regression test.
 A difference is `new` when the main compiler gives Go's answer, `old` when main has the difference too.
+When Go crashes, ours must crash with the same panic lines and exit code, and with one thread the output before the crash
+must be equal. The name of such a difference is `go crash`, the panic and the line of Go's source.
 Counted apart, not as a difference: programs for which Go gives two answers (up to 60 runs when no switch explains the
-difference), or stops with a panic, or needs more than 20 seconds, and in the fast modes those where the answer of Go itself
-depends on the number of checkers.
+difference), or crashes, or needs more than 20 seconds, and in the fast modes those where the answer of Go itself depends on
+the number of checkers.
 """
 import argparse
 import bisect
@@ -2451,7 +2453,7 @@ def encode(text):
 
 class Answer:
     """What one tsc did."""
-    __slots__ = ("code", "out", "err", "files", "cpu", "wall", "rss", "state")
+    __slots__ = ("code", "out", "err", "files", "cpu", "wall", "rss", "state", "single")
 
 
 DIAG = re.compile(r"^(?:(.+?)\((\d+),(\d+)\): )?(error|warning|message) TS(\d+): (.*)$")
@@ -2499,6 +2501,7 @@ class Lab:
             os.ftruncate(fd, 0)
             os.lseek(fd, 0, 0)
         a, start = Answer(), time.monotonic()
+        a.single = "--singleThreaded" in args
         p = subprocess.Popen([self.bins[which], *(args if "-b" in args else ["-p", ".", *args])], cwd=self.dir, stdin=subprocess.DEVNULL, stdout=self.outs[0],
                              stderr=self.outs[1], env={**self.env, **(env or {})}, start_new_session=True)
         pidfd = os.pidfd_open(p.pid)
@@ -2631,8 +2634,48 @@ def crash_text(a):
     return re.sub(r"0x[0-9a-f]+|\d+", "0", m[0][:120]) if m else f"exit {a.code}"
 
 
+def go_site(err):
+    """The line of Go's source where a crash began. A stack overflow has no such line."""
+    trace = err.partition("\ngoroutine ")[2].partition("\n\ngoroutine ")[0]
+    frames = re.findall(r"^(\S[^\n]*)\n\t(\S+?):(\d+)", trace, re.M) if "stack overflow" not in err else []
+    last = max((i for i, f in enumerate(frames) if f[0].startswith("panic(")), default=-1)
+    return next((f"{f.split('/internal/')[-1]}:{n}" for name, f, n in frames[last + 1:] if not re.match(r"runtime|\S*/internal/debug\.", name)), "")
+
+
+def crash_lines(a):
+    """What a crash prints before the stack: the panic values, and the signal line when it is there."""
+    m = re.search(r"^(?:panic: |fatal error: )[\s\S]*?(?=\n\n|\ngoroutine |\Z)", a.err, re.M)
+    return re.sub(r"pc=0x[0-9a-f]+", "pc=", m[0]) if m else f"exit {a.code}: {a.err[:400]}" if a.state == "crash" else f"no crash, exit {a.code}"
+
+
+def compare_crash(go, our):
+    """Go crashed. Ours must crash with the same lines and exit code. With one thread the output before it is equal too:
+    with more threads the crash comes at another moment in each run."""
+    text = crash_text(go).partition(" [recovered")[0]
+    key = f"go crash {text} {go_site(go.err)}".rstrip()
+    a, b = crash_lines(go), crash_lines(our)
+    if "stack overflow" in a and "stack overflow" in our.err:  # ours ends with the text and the signal of Rust (gostd/stack.rs)
+        return []
+    if "[signal" not in b:  # the port has not the address of each nil dereference
+        a = re.sub(r"\n\[signal [^\n]*", "", a)
+    if a != b or go.code != our.code:
+        return [(key, "", f"exit code: go {go.code}, ours {our.code}\n  go:   {a[:500]}\n  ours: {b[:500]}")]
+    if not go.single:
+        return []
+    out = []
+    if go.out != our.out:
+        out.append((key + " (stdout)", "", f"go: {go.out[:600]!r}\n  ours: {our.out[:600]!r}"))
+    files = [n for n in sorted({*go.files, *our.files}) if GENERATED.sub(b"", go.files.get(n, b"-")) != GENERATED.sub(b"", our.files.get(n, b"-"))
+             and not n.endswith(".map") and "/trace/" not in n]
+    if files:
+        out.append((key + " (files)", files[0], "\n  ".join(f"{n}: go {len(go.files.get(n, b''))} bytes, ours {len(our.files.get(n, b''))} bytes" for n in files[:8])))
+    return out
+
+
 def compare(go, our):
     """The differences between two answers: [(key, file, detail)]. The same key means the same kind of difference."""
+    if go.state == "crash":
+        return compare_crash(go, our)
     if our.state != "ok":
         return [(f"{our.state}: {crash_text(our) if our.state == 'crash' else ''}", "", (our.err or our.out)[:1500])]
     out = []
@@ -2751,6 +2794,7 @@ class Reducer:
         self.broken = bool(parser_errors(go))  # a program without syntax errors stays so
         self.valid = not diagnostics(go.out)[0]  # and valid code stays valid
         self.keys = {short(k) for k in keys}
+        self.state = go.state  # a crash of Go stays one
         self.with_main = with_main  # main gives Go's answer, and it must stay so
         self.end, self.tests = time.time() + seconds, 0
         self.hang = any(k.startswith("hang") for k in keys)
@@ -2765,7 +2809,7 @@ class Reducer:
         self.tests += 1
         self.lab.write(program)
         go = self.lab.ask("go", program, mode, self.seed, 10)
-        if go.state != "ok":
+        if go.state != self.state:
             return False
         limit = min(20, max(3, 30 * go.wall)) if self.hang else 60
         if self.valid and diagnostics(go.out)[0]:
@@ -3327,6 +3371,10 @@ class Fuzz:
             st[f"go {go.state}"] += 1
             if go.state == "crash" and st["go crash"] <= 5:
                 self.save(program, mode, seed, [("go " + crash_text(go), "", go.err[:1500])], "go-crash", go)
+            if go.state == "crash" and mode != "order":
+                our = lab.ask("ours", program, mode, seed)
+                if found := compare(go, our):
+                    self.difference(program, mode, seed, go, our, found)
             return None
         for at, _ in diagnostics(go.out)[0]:
             self.codes[at[3]] += 1
@@ -3367,7 +3415,7 @@ class Fuzz:
         moving, cause = set(), ""
         for n in range(60):
             again = lab.ask("go", program, mode)
-            moving |= {short(k) for k, _, _ in compare(go, again)} if again.state == "ok" else {short(k) for k, _, _ in found}
+            moving |= {short(k) for k, _, _ in compare(go, again)} if again.state == go.state else {short(k) for k, _, _ in found}
             if n >= 3 and moving >= {short(k) for k, _, _ in found}:
                 break
             if n == 3 and our.state == "ok":
