@@ -14,7 +14,7 @@ use super::build_info::*;
 use super::build_info_to_snapshot::build_info_to_snapshot;
 use super::checker_access::*;
 use super::emit_files::{
-    StartedEmit, emit_files, finish_emit_files, fs_error_text, start_emit_files,
+    StartedEmit, emit_files, finish_emit_files, fs_error_text, plan_affected_emit, start_emit_files,
 };
 use super::hash::FileInfo;
 use super::incremental::{BuildInfoReader, Host, marshal_build_info};
@@ -501,11 +501,23 @@ impl Program {
             self.started.borrow().emit.is_none(),
             "start_emit: the emit already started"
         );
+        // In a store the jobs of the check make the outputs, and `emit` writes
+        // them. So only an emit without a check starts here.
+        let with_store = crate::program::uses_store();
+        if with_store
+            && (self.started.borrow().check.is_some()
+                || self.options().no_emit.is_true()
+                || self.options().list_files_only.is_true()
+                || self.options().no_emit_on_error.is_true())
+        {
+            return;
+        }
         // The file rules read every program file: the checkers check
         // meanwhile (when a check started).
-        if !early_emit_options_allow()
-            || !self.snapshot.borrow().can_use_incremental_state()
-            || !check_cannot_see_outputs()
+        if !with_store
+            && (!early_emit_options_allow()
+                || !self.snapshot.borrow().can_use_incremental_state()
+                || !check_cannot_see_outputs())
         {
             return;
         }
@@ -515,6 +527,11 @@ impl Program {
             get_program_diagnostics();
             let global_diagnostics = get_global_diagnostics();
             self.started.borrow_mut().global_diagnostics = Some(global_diagnostics);
+        }
+        if with_store {
+            plan_affected_emit(self);
+            crate::program::start_planned_emit();
+            return;
         }
         let emit = start_emit_files(self, options);
         self.started.borrow_mut().emit = Some(emit);
@@ -682,6 +699,7 @@ impl Program {
             }
             return Some(vec![file]);
         }
+        plan_affected_emit(self);
         let snapshot = self.snapshot.borrow();
         Some(
             source_files()
