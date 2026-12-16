@@ -500,7 +500,9 @@ impl Pass {
                 }
             });
         }
-        if let Some(emit) = &self.emit {
+        // Not after a stop: this checker can have ended its last check early, and
+        // then it panics (`check_not_canceled`).
+        if let Some(emit) = self.emit.as_ref().filter(|_| !self.is_stopped()) {
             emit.run_rest(me, |file| self.position[file.file_index()].is_some());
         }
         with_checker_at(me, |checker| checker.is_stopped = None);
