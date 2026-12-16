@@ -414,26 +414,24 @@ impl Checker {
     ) {
         // get symbol of the first identifier of the entityName
         let first_identifier = get_first_identifier(access_expression);
-        let name = self.resolve_name(
-            enclosing_declaration,
-            first_identifier.text_name(),
-            SymbolFlags::VALUE | SymbolFlags::EXPORT_VALUE,
-            None, /*nameNotFoundMessage*/
-            true, /*isUse*/
-            false,
-        );
+        let mut resolve = |location| {
+            self.resolve_printed_name(|c| {
+                c.resolve_name(
+                    location,
+                    first_identifier.text_name(),
+                    SymbolFlags::VALUE | SymbolFlags::EXPORT_VALUE,
+                    None, /*nameNotFoundMessage*/
+                    true, /*isUse*/
+                    false,
+                )
+            })
+        };
+        let name = resolve(enclosing_declaration);
         if name.is_some() {
             tracker_track_symbol(self, b, name, enclosing_declaration, SymbolFlags::VALUE);
         } else {
             // Name does not resolve at target location, track symbol at dest location (should be inaccessible)
-            let fallback = self.resolve_name(
-                first_identifier,
-                first_identifier.text(),
-                SymbolFlags::VALUE | SymbolFlags::EXPORT_VALUE,
-                None, /*nameNotFoundMessage*/
-                true, /*isUse*/
-                false,
-            );
+            let fallback = resolve(first_identifier);
             if fallback.is_some() {
                 tracker_track_symbol(self, b, fallback, enclosing_declaration, SymbolFlags::VALUE);
             }

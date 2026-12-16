@@ -1575,12 +1575,20 @@ impl Checker {
     pub fn check_function_expression_or_object_literal_method_deferred(&mut self, node: Node) {
         // In a store the job of another file can have given the function its
         // contextual types. The errors in the signature are for this job. When
-        // the call around the function fails before that, Go does not check it.
+        // the call around the function fails before that, Go does not check it,
+        // and also not when its type has no call signature (`{ m?() {} }`).
         if self.has_frames()
             && self.get(ContextChecked(node)) != NodeCheckFlags::NONE
             && self.first_check(Once::Signature, node)
         {
-            self.check_signature_declaration(node);
+            let symbol = self.get_symbol_of_declaration(node);
+            let t = self.get_type_of_symbol(symbol);
+            if !self
+                .get_signatures_of_type(t, SignatureKind::CALL)
+                .is_empty()
+            {
+                self.check_signature_declaration(node);
+            }
         }
         let function_flags = get_function_flags(node);
         let return_type = self.get_return_type_from_annotation(node);

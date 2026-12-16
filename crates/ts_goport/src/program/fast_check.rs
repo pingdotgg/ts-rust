@@ -225,6 +225,15 @@ pub(super) fn check_backwards(checker: &mut Checker, file: Node, check: Check) -
     with_lookups(|| check(other, file)).0
 }
 
+/// As `check_backwards`, for a file without a check: only the types that the
+/// outputs of `checker` need.
+pub(super) fn ask_backwards(checker: &mut Checker, file: Node) {
+    let mut other = Box::new(checker.worker());
+    other.is_stopped.clone_from(&checker.is_stopped);
+    with_lookups(|| other.ask_backwards(file, &mut checker.job));
+    checker.job.outputs().others.0.push(other);
+}
+
 /// Checks `file` in the job of `checker` with another order of the types of other
 /// jobs (`Checker::order_is_open`).
 fn check_in_other_order(checker: &mut Checker, file: Node, check: Check) -> Vec<Diagnostic> {
@@ -429,7 +438,11 @@ impl Pass {
         let more = 1..crate::fast_mode::store_workers();
         let mut more = with_checker_at(me, |checker| {
             checker.is_stopped = Some(OfThreads::clone(&self.stopped));
-            self.lock().foreign = checker.foreign_nodes.get().cloned();
+            let foreign = checker.foreign_nodes.get().cloned();
+            if let Some(foreign) = &foreign {
+                foreign.begin_pass(|file| self.position.get(file).copied().flatten().is_some());
+            }
+            self.lock().foreign = foreign;
             let more = more.map(|_| {
                 let mut other = Box::new(checker.worker());
                 other.is_stopped.clone_from(&checker.is_stopped);
