@@ -680,7 +680,7 @@ impl Checker {
         if self.is_of_this_file(type1) && self.is_of_this_file(type2) {
             return type1.number().cmp(&type2.number()) as i32;
         }
-        self.first_decides();
+        self.give_sign();
         self.compare_symbol_parts(symbol1, symbol2)
     }
 

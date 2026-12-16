@@ -8,7 +8,7 @@
 //! `TypeFacts`, `IterationUse`, `IterationTypeKind`) are generated in
 //! `crate::flags` and are not repeated here.
 
-use crate::checker::shared_rules::{ImportDefault, Instantiation, SharedRules};
+use crate::checker::shared_rules::{Doubt, ImportDefault, Instantiation, SharedRules};
 use crate::diagnostics::Message;
 use crate::gostd::Context;
 use crate::jsnum::{Number, PseudoBigInt};
@@ -1255,6 +1255,11 @@ pub struct Checker {
     pub checks_again: bool,
     /// The check of a file ends at the first sign (`first_decides`).
     pub stops_at_sign: bool,
+    /// The values that `note_doubt` noted in this file.
+    pub doubts: std::cell::RefCell<Vec<Doubt>>,
+    /// How many values are in evaluation, with the one that `note_doubt` noted
+    /// last. 0 when it is done.
+    pub doubt_level: std::cell::Cell<usize>,
     /// The files that decide the first sign of this file. The second check of
     /// this file comes after the check of those that are before it.
     pub deciding_imports: std::cell::RefCell<Vec<Node>>,
@@ -1698,6 +1703,8 @@ impl Checker {
             file_in_check: Node::NIL,
             checks_again: false,
             stops_at_sign: false,
+            doubts: std::cell::RefCell::default(),
+            doubt_level: std::cell::Cell::new(0),
             deciding_imports: std::cell::RefCell::default(),
             uses: Vec::new(),
             leaves_order: std::cell::Cell::new(false),

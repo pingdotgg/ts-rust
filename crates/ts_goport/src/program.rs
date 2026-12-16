@@ -3244,7 +3244,7 @@ impl PendingCheckerGroup {
     /// position (see `for_each_checker_group_do`).
     fn wait(self) -> Vec<Vec<Diagnostic>> {
         if let Some((pass, cb)) = self.pass {
-            return pass.wait(cb).unwrap_or_else(|| {
+            return pass.wait(cb, || run_pass(&pass, cb)).unwrap_or_else(|| {
                 restart_checkers();
                 for_each_checker_group_do(&self.files, cb)
             });
@@ -3270,11 +3270,7 @@ fn start_checker_group_do(
     {
         let pass = OfThreads::new(fast_check::Pass::new(Arc::clone(&files), &split));
         with_pool(|pool| pool.pass = Some(pass.clone()));
-        for index in 0..count {
-            let pass = pass.clone();
-            // The result comes from `Pass::wait`.
-            drop(send_thread_job(index, move || pass.run(index, cb)));
-        }
+        run_pass(&pass, cb);
         return PendingCheckerGroup {
             pass: Some((pass, cb)),
             files,
@@ -3309,6 +3305,15 @@ fn start_checker_group_do(
         pass: None,
         files,
         receivers,
+    }
+}
+
+/// Starts `Pass::run` for each checker.
+fn run_pass(pass: &OfThreads<fast_check::Pass>, cb: fast_check::Check) {
+    for index in 0..checker_count() {
+        let pass = pass.clone();
+        // The result comes from `Pass::wait`.
+        drop(send_thread_job(index, move || pass.run(index, cb)));
     }
 }
 

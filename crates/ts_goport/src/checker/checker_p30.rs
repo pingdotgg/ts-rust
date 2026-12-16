@@ -1033,9 +1033,11 @@ impl Checker {
         }
         let depth = (chain.deepest - level).min(CUT);
         chain.deepest = chain.deepest.max(deepest);
-        if known.is_some() && depth == CUT && constraint != known {
-            // The other file made results of the other value.
-            self.order_decides(&[&[t]]);
+        if level == 0 && depth >= TESTED_LEVEL && self.shared_rules.depth {
+            // A chain that comes to `t` at a deeper level can cut it. So this
+            // value is not sure for a declaration of an import.
+            self.reliability_flags |= RelationComparisonResult::READS_ORDER;
+            self.note_doubt();
         }
         if t.resolved_base_constraint() == known {
             if self.shared_rules.depth && (known.is_some() || depth == CUT) {

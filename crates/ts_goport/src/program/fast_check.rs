@@ -31,10 +31,11 @@
 //! the first file.
 
 use std::cmp::Reverse;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::Condvar;
 
 use super::*;
+use crate::checker::shared_rules::Doubt;
 use crate::gostd::slices::stable_sort_by;
 
 /// Checks one file with a checker.
@@ -247,6 +248,32 @@ impl Job {
     }
 }
 
+/// A declaration of file `file` whose type is not sure (`Checker::note_doubt`).
+struct OpenDoubt {
+    doubt: Doubt,
+    file: usize,
+    /// The type that `checker` found.
+    found: u64,
+    checker: usize,
+    /// The checker is still in use. It does not check `file`, whose check must
+    /// find its own type.
+    in_use: bool,
+    /// The files that the checker has checked since.
+    files: Vec<usize>,
+}
+
+/// The checker of a thread that is in use.
+#[derive(Default)]
+struct InUse {
+    is_used: bool,
+    /// The files that have their result from it.
+    checked: Vec<Node>,
+    /// It checks no other file, but can go on with `line`.
+    ends: bool,
+    /// The files that it has checked when these are a second check.
+    line: Vec<usize>,
+}
+
 /// What a checker does after the check of a file.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Next {
@@ -290,6 +317,11 @@ struct State {
     /// The files of the second check that each checker does now or has done
     /// last (`Job::line`). It can go on with a file whose line begins so.
     lines: Vec<Vec<usize>>,
+    /// The checkers in use, between two runs of the pass.
+    in_use: Vec<InUse>,
+    doubts: Vec<OpenDoubt>,
+    /// `Job::imports` of each file that has a result from a second check.
+    imports: FxHashMap<usize, Vec<usize>>,
     /// The pass ends without a result.
     stopped: bool,
     panic: Option<Box<dyn std::any::Any + Send>>,
@@ -346,6 +378,9 @@ impl Pass {
                 first: Vec::new(),
                 again: Vec::new(),
                 lines: vec![Vec::new(); split.queues.len()],
+                in_use: split.queues.iter().map(|_| InUse::default()).collect(),
+                doubts: Vec::new(),
+                imports: FxHashMap::default(),
                 stopped: false,
                 panic: None,
             }),
@@ -399,7 +434,12 @@ impl Pass {
             return Some(job);
         }
         let errors = &state.other_errors[me];
-        let can_check = |i: &usize| !errors.iter().any(|other| other.hides(*i));
+        let doubts = state.doubts.iter();
+        let doubts = doubts.filter(|doubt| doubt.in_use && doubt.checker == me);
+        let can_check = |i: &usize| {
+            !errors.iter().any(|other| other.hides(*i))
+                && !doubts.clone().any(|doubt| doubt.file == *i)
+        };
         let first = state.first.iter().find_map(|i| {
             let find = |from: usize| Some((from, state.queues[from].iter().position(|j| j == i)?));
             can_check(i).then(|| (0..state.queues.len()).find_map(find))?
@@ -440,43 +480,44 @@ impl Pass {
     pub(super) fn run(&self, me: usize, check: Check) {
         let mut mine = Vec::new();
         let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            // The files that the checker in use has checked, and whether it
-            // can check another one.
-            let mut checked = Vec::new();
-            let mut ends = false;
-            // The line of the checker when it does a second check.
-            let mut line: Vec<usize> = Vec::new();
-            let mut is_new = true;
+            let mut used = std::mem::take(&mut self.lock().in_use[me]);
             while let Some(job) = self.next(me, false).or_else(|| {
                 self.check_declarations(std::mem::take(&mut mine));
                 self.next(me, true)
             }) {
                 let i = job.file;
                 let files = job.line().unwrap_or_default();
-                let goes_on = !line.is_empty() && files.starts_with(&line);
-                let renews = job.renews || ends || crate::fast_mode::splits_alone();
-                if !is_new && !goes_on && renews {
-                    renew_checker(me, &checked);
-                    self.lock().other_errors[me].clear();
-                    checked.clear();
-                    line.clear();
-                    is_new = true;
+                let goes_on = !used.line.is_empty() && files.starts_with(&used.line);
+                let renews = job.renews || used.ends || crate::fast_mode::splits_alone();
+                if used.is_used && !goes_on && renews {
+                    renew_checker(me, &used.checked);
+                    used = InUse::default();
+                    let mut state = self.lock();
+                    state.other_errors[me].clear();
+                    let doubts = state.doubts.iter_mut();
+                    for doubt in doubts.filter(|doubt| doubt.checker == me) {
+                        doubt.in_use = false;
+                    }
                 }
                 let next = with_checker_at(me, |checker| {
                     checker.checks_again = job.imports.is_some();
-                    for &import in files[line.len()..].iter().filter(|&&file| file != i) {
+                    let done = used.line.len();
+                    for &import in files[done..].iter().filter(|&&file| file != i) {
                         check(checker, self.files[import]);
                     }
-                    self.check_file(me, checker, i, check, is_new || goes_on)
+                    self.check_file(me, checker, &job, check, !used.is_used || goes_on)
                 });
-                is_new = false;
-                line = files;
-                ends = next != Next::Go;
+                used.is_used = true;
+                used.line = files;
+                used.ends = next != Next::Go;
                 if next != Next::Again {
-                    checked.push(self.files[i]);
-                    mine.push(self.files[i]);
+                    used.checked.push(self.files[i]);
+                    if self.declarations && !self.is_in_doubt(me) {
+                        mine.push(self.files[i]);
+                    }
                 }
             }
+            self.lock().in_use[me] = used;
         }));
         if let Err(panic) = run {
             let mut state = self.lock();
@@ -501,10 +542,11 @@ impl Pass {
         &self,
         me: usize,
         checker: &mut Checker,
-        i: usize,
+        job: &Job,
         check: Check,
         is_new: bool,
     ) -> Next {
+        let i = job.file;
         let file = self.files[i];
         let seen = checker.diagnostics.all().len();
         let globals = checker.get_global_diagnostics().len();
@@ -512,6 +554,7 @@ impl Pass {
         checker.limit_decides = false;
         checker.first_file_decides.set(false);
         checker.cycle_decides = false;
+        checker.doubts.borrow_mut().clear();
         checker.stops_at_sign = !checker.checks_again;
         let diagnostics = check(checker, file);
         checker.stops_at_sign = false;
@@ -581,9 +624,32 @@ impl Pass {
                 .expect("checker pool not made");
             checkers[file.file_index()].store(me, Ordering::Relaxed);
         });
+        let mut doubts = Vec::new();
+        for doubt in checker.doubts.take() {
+            let file = get_source_file_of_node(doubt.declaration);
+            if let Some(file) = self.position[file.file_index()] {
+                let found = checker.type_in_doubt(&doubt);
+                doubts.push(OpenDoubt {
+                    doubt,
+                    file,
+                    found,
+                    checker: me,
+                    in_use: true,
+                    files: Vec::new(),
+                });
+            }
+        }
         let mut state = self.lock();
         state.has_errors |= !checked.diagnostics.is_empty();
         state.used.extend(used);
+        state.doubts.extend(doubts);
+        let doubts = state.doubts.iter_mut();
+        for doubt in doubts.filter(|doubt| doubt.in_use && doubt.checker == me) {
+            doubt.files.push(i);
+        }
+        if let Some(imports) = &job.imports {
+            state.imports.insert(i, imports.clone());
+        }
         for other in errors {
             let result = &state.results[other.file];
             if result
@@ -618,29 +684,100 @@ impl Pass {
         if ends { Next::End } else { Next::Go }
     }
 
+    /// Has checker `me` a type that is not sure?
+    fn is_in_doubt(&self, me: usize) -> bool {
+        let state = self.lock();
+        let mut doubts = state.doubts.iter();
+        doubts.any(|doubt| doubt.in_use && doubt.checker == me)
+    }
+
+    /// Compares each type that was not sure with the one that the checker of
+    /// its file has. The jobs for the files whose check took another type.
+    fn settle(&self, doubts: &[OpenDoubt], lines: &FxHashMap<usize, Vec<usize>>) -> Vec<Job> {
+        let types: Vec<_> = doubts
+            .iter()
+            .map(|&OpenDoubt { doubt, file, .. }| {
+                let file = self.files[file];
+                send_type_checker_job_for_file(file, move |checker| checker.type_in_doubt(&doubt))
+            })
+            .collect();
+        let mut imports: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for (doubt, own) in doubts.iter().zip(types) {
+            if own.wait() == doubt.found {
+                continue;
+            }
+            for &file in &doubt.files {
+                let imports = imports.entry(file).or_default();
+                imports.extend(lines.get(&doubt.file).into_iter().flatten());
+                imports.push(doubt.file);
+            }
+        }
+        let jobs = imports.into_iter().map(|(file, mut imports)| {
+            imports.retain(|&import| import < file);
+            imports.sort_unstable();
+            imports.dedup();
+            Job {
+                file,
+                renews: true,
+                imports: Some(imports),
+            }
+        });
+        jobs.collect()
+    }
+
     fn stop(&self, state: &mut State) {
         state.stopped = true;
         state.has_errors = true;
         self.changed.notify_all();
     }
 
-    /// Waits for the check. The diagnostics of each file, or None when the
-    /// program has to be checked again.
-    pub(super) fn wait(&self, check: Check) -> Option<Vec<Vec<Diagnostic>>> {
-        let mut state = self.lock();
-        while state.open > 0 && !state.stopped {
-            state = self
-                .changed
-                .wait(state)
-                .unwrap_or_else(PoisonError::into_inner);
-        }
-        if let Some(panic) = state.panic.take() {
+    /// Waits for the check. `run_again` starts `run` for all checkers. The
+    /// diagnostics of each file, or None when the program has to be checked
+    /// again.
+    pub(super) fn wait(&self, check: Check, run_again: impl Fn()) -> Option<Vec<Vec<Diagnostic>>> {
+        let mut state = loop {
+            let mut state = self.lock();
+            while state.open > 0 && !state.stopped {
+                state = self
+                    .changed
+                    .wait(state)
+                    .unwrap_or_else(PoisonError::into_inner);
+            }
+            if let Some(panic) = state.panic.take() {
+                drop(state);
+                std::panic::resume_unwind(panic);
+            }
+            if state.stopped {
+                return None;
+            }
+            let mut doubts = std::mem::take(&mut state.doubts);
+            if doubts.is_empty() {
+                break state;
+            }
+            let lines = state.imports.clone();
             drop(state);
-            std::panic::resume_unwind(panic);
-        }
-        if state.stopped {
-            return None;
-        }
+            let jobs = self.settle(&doubts, &lines);
+            let is_again = |file: usize| jobs.iter().any(|job| job.file == file);
+            // The other types are settled. The new check of a file can find
+            // another type for its declarations.
+            doubts.retain_mut(|doubt| {
+                doubt.files.retain(|&file| !is_again(file));
+                is_again(doubt.file) && !doubt.files.is_empty()
+            });
+            let mut state = self.lock();
+            state.doubts = doubts;
+            if jobs.is_empty() {
+                break state;
+            }
+            state.later_errors.retain(|other| !is_again(other.by));
+            for job in &jobs {
+                state.results[job.file] = None;
+            }
+            state.open = jobs.len();
+            state.again = jobs;
+            drop(state);
+            run_again();
+        };
         let results = state.results.iter_mut();
         let mut results: Vec<_> = results.map(|r| r.take().unwrap_or_default()).collect();
         let mut errors = std::mem::take(&mut state.later_errors);

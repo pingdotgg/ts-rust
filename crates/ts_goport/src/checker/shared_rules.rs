@@ -211,6 +211,15 @@ pub struct ImportDefault {
     without: bool,
 }
 
+/// A variable or a function of an import whose type is not sure
+/// (`Checker::note_doubt`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Doubt {
+    pub declaration: Node,
+    /// Its return type.
+    pub is_function: bool,
+}
+
 /// True when the word `default` is in the text of `file`, so that its code
 /// can read the `default` of a module.
 fn names_default(file: Node) -> bool {
@@ -366,11 +375,125 @@ impl Checker {
             t.set_resolved_base_constraint(constraint);
             t.set_base_constraint_depth(depth);
         }
+        self.forget_relations_of_file();
+    }
+
+    /// Drops the results that needed the order of this file.
+    fn forget_relations_of_file(&mut self) {
         for (kind, key) in std::mem::take(&mut self.relations_of_file) {
             let mut relation = self.relation_of(kind).borrow_mut();
             relation.set(key, RelationComparisonResult::NONE);
         }
         self.infer_memo.start_file();
+    }
+
+    /// The first check of this file evaluates a variable or a function of an
+    /// import, and another order can give it another type. This file sees only
+    /// that type, and in Go it comes from the check of the import. So this is no
+    /// sign: it notes the declaration, and at the end `Pass::settle` compares
+    /// the type with the one that the check of its own file gave.
+    pub fn note_doubt(&self) -> bool {
+        if !self.stops_at_sign || !self.shared_rules.creators {
+            return false;
+        }
+        let Some(resolution) = self.type_resolutions.last() else {
+            return false;
+        };
+        let (declaration, is_function) = match (resolution.target, resolution.property_name) {
+            (TypeSystemEntity::Symbol(symbol), TypeSystemPropertyName::TYPE) => {
+                let declaration = symbol.value_declaration();
+                let is_declared = declaration.is_some()
+                    && self.get_merged_symbol(declaration.symbol()) == symbol;
+                (if is_declared { declaration } else { Node::NIL }, false)
+            }
+            (TypeSystemEntity::Signature(signature), TypeSystemPropertyName::RESOLVED_RETURN_TYPE) => {
+                (signature.declaration(), true)
+            }
+            _ => return false,
+        };
+        if declaration.is_nil() {
+            return false;
+        }
+        let file = get_source_file_of_node(declaration);
+        if file == self.file_in_check
+            || self.compare_nodes(file, self.file_in_check) > 0
+            || skip_type_checking(file, false)
+        {
+            return false;
+        }
+        let doubt = Doubt {
+            declaration,
+            is_function,
+        };
+        let mut doubts = self.doubts.borrow_mut();
+        if !doubts.contains(&doubt) {
+            doubts.push(doubt);
+        }
+        self.doubt_level.set(self.type_resolutions.len());
+        true
+    }
+
+    /// The value of `note_doubt` is there. What its evaluation compared was not
+    /// in the order of this file.
+    #[cold]
+    #[inline(never)]
+    pub fn end_doubt(&mut self) {
+        self.doubt_level.set(0);
+        self.forget_relations_of_file();
+    }
+
+    /// The type of `doubt` as a number that is the same in each checker.
+    pub fn type_in_doubt(&mut self, doubt: &Doubt) -> u64 {
+        let t = if doubt.is_function {
+            let signature = self.get_signature_from_declaration(doubt.declaration);
+            self.get_return_type_of_signature(signature)
+        } else {
+            let symbol = self.get_symbol_of_declaration(doubt.declaration);
+            self.get_type_of_symbol(symbol)
+        };
+        self.fingerprint(t, &mut FxHashMap::default())
+    }
+
+    /// A number for what the constructors of `t` and its parts got
+    /// (`for_each_part`).
+    fn fingerprint(&self, t: TypeId, known: &mut FxHashMap<TypeId, u64>) -> u64 {
+        use std::hash::{Hash, Hasher};
+        if let Some(&number) = known.get(&t) {
+            return number;
+        }
+        let mut hasher = rustc_hash::FxHasher::default();
+        if t.number() <= self.start_type_count {
+            t.number().hash(&mut hasher);
+        } else {
+            (t.kind() as u8, t.flags().0).hash(&mut hasher);
+            let symbol = t.symbol();
+            if symbol.is_some() {
+                symbol.name().hash(&mut hasher);
+                if let Some(&declaration) = symbol.declarations().first() {
+                    let file = get_source_file_of_node(declaration);
+                    (file.file_index(), declaration.pos()).hash(&mut hasher);
+                }
+            }
+            if t.kind() == TypeKind::Literal {
+                let value = t.literal_value();
+                value.map(|value| value_to_string(&value)).hash(&mut hasher);
+            }
+            // The order of the parts of a union is not a part of its content.
+            let is_set = t.flags().intersects(TypeFlags::UNION_OR_INTERSECTION);
+            let mut parts = Vec::new();
+            self.for_each_part(t, &mut |part| parts.push(part));
+            let mut numbers: Vec<u64> = parts
+                .into_iter()
+                .map(|part| self.fingerprint(part, known))
+                .collect();
+            if is_set {
+                numbers.sort_unstable();
+            }
+            numbers.hash(&mut hasher);
+        }
+        let number = hasher.finish();
+        known.insert(t, number);
+        number
     }
 
     /// Stores the result of a comparison (relater.go:3183 and 3206).
@@ -437,6 +560,15 @@ impl Checker {
     #[cold]
     #[inline(never)]
     pub fn first_decides(&self) {
+        if !self.note_doubt() {
+            self.give_sign();
+        }
+    }
+
+    /// `first_decides` when the type of a declaration does not tell the answer.
+    #[cold]
+    #[inline(never)]
+    pub fn give_sign(&self) {
         if self.shared_rules.creators && !self.first_file_decides.replace(true) {
             // The value of a declaration has the order of its own file.
             let mut imports = self.deciding_imports.borrow_mut();
@@ -742,7 +874,7 @@ impl Checker {
             self.deciding_imports.borrow_mut().extend(imports.clone());
         }
         if imports.next().is_some() {
-            self.first_decides();
+            self.give_sign();
         }
     }
 
@@ -750,6 +882,9 @@ impl Checker {
     /// The imports that can have made them are checked before the second check
     /// of this file.
     pub fn order_decides(&self, stacks: &[&[TypeId]]) {
+        if self.note_doubt() {
+            return;
+        }
         if !self.first_file_decides.get() {
             let types = stacks.iter().copied().flatten();
             let imports = types.map(|&t| self.import_with(t));

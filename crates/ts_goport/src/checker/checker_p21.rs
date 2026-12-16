@@ -267,6 +267,9 @@ impl Checker {
             .type_resolutions
             .pop()
             .expect("popTypeResolution on empty stack");
+        if self.doubt_level.get() > self.type_resolutions.len() {
+            self.end_doubt();
+        }
         last.result
     }
 
