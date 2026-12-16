@@ -1006,7 +1006,7 @@ impl Pass {
             let line = |it: &(usize, First)| place_in_line(self.files[it.0]).0;
             for asked in asked.chunk_by(|a, b| line(a) == line(b)) {
                 let others = asked.iter().filter(|it| it.1.answer != asked[0].1.answer);
-                late.extend(others.map(|it| it.0));
+                late.extend(others.filter(|it| it.1.is_needed).map(|it| it.0));
             }
         }
         Some(late)

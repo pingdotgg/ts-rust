@@ -62,6 +62,11 @@ pub fn get_immediately_invoked_function_expression(fn_: Node) -> Node {
             prev = parent;
             parent = parent.parent();
         }
+        if parent.is_nil() {
+            // Go stops: the reuse of a type node copies an accessor without a type two times
+            // (`ExistingNodeTreeVisitor`), and the copy of a function in its body has no parent.
+            crate::core::go_nil_dereference_at(0x0);
+        }
         if is_call_expression(parent) && parent.expression() == prev {
             return parent;
         }
@@ -1251,6 +1256,11 @@ pub fn is_global_source_file(node: Node) -> bool {
 
 // Go: ast/utilities.go:2618 GetDeclarationOfKind
 pub fn get_declaration_of_kind(symbol: SymbolId, kind: SyntaxKind) -> Node {
+    if symbol.is_nil() {
+        // Go reads `symbol.data`: an accessor of a type that the declaration
+        // emit copied has no symbol.
+        crate::core::go_nil_dereference_at(0x10);
+    }
     for &declaration in &symbol.declarations() {
         if declaration.kind() == kind {
             return declaration;

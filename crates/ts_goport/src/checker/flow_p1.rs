@@ -1396,6 +1396,7 @@ impl Checker {
     ) -> TypeId {
         let strict_subtype_relation = self.strict_subtype_relation.clone();
         self.map_type(t, &mut |c, t| {
+            let implied_type = implied_type.go_read(0x0);
             if c.is_type_related_to(t, implied_type, &strict_subtype_relation) {
                 if c.has_type_facts(t, facts) {
                     return t;
@@ -1608,7 +1609,7 @@ impl Checker {
         }
         let right = expr.right();
         let right_type = self.get_type_of_expression(right);
-        let global_object_type = self.global_object_type;
+        let global_object_type = self.global_object_type.go_read(0x0);
         if !self.is_type_derived_from(right_type, global_object_type) {
             return t;
         }
@@ -1627,7 +1628,7 @@ impl Checker {
             let predicate_t = predicate.type_();
             return self.get_narrowed_type(t, predicate_t, assume_true, true /*checkDerived*/);
         }
-        let global_function_type = self.global_function_type;
+        let global_function_type = self.global_function_type.go_read(0x0);
         if !self.is_type_derived_from(right_type, global_function_type) {
             return t;
         }
