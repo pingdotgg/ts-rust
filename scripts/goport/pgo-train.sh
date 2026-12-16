@@ -26,9 +26,10 @@
 # No project of the speed comparison (scripts/bench-apps) is in the set.
 #
 # The runs are what users run. Each project: a check with the default threads, with
-# --singleThreaded and with --fast; the ones marked emit also `tsc -p <config>` with --outDir.
+# --singleThreaded and with --fast; the ones marked emit also `tsc -p <config>` with --outDir, and
+# as a library for older projects builds: CommonJS for ES2019, with declarations and source maps, without a check (cjs).
 # Then build mode on two of them (a full build, then one with nothing to do). `profile` adds a
-# watch run and two editor sessions (pgo-sessions.py).
+# watch run and four editor sessions (pgo-sessions.py).
 # Output, emit and build info go to <dir>/out, so the runs only read the projects.
 # Exit codes 1 and 2 are expected (some inputs have diagnostics). Any other exit code stops the
 # script: a run killed by a signal writes no profile, and a release trained on part of the set
@@ -89,7 +90,7 @@ projects() {
     src tsconfig.build.json emit \
     fflate@0.8.3
   project umami https://github.com/umami-software/umami.git ec0ff50388c264ed8ce46f00967e92f7e71476ae \
-    . tsconfig.json check \
+    . tsconfig.json emit \
     bcryptjs@3.0.3 chalk@5.6.2 chart.js@4.5.1 @clickhouse/client@1.23.1 colord@2.10.0 \
     date-fns@4.4.0 date-fns-tz@3.2.0 detect-browser@5.3.0 @dicebear/collection@9.4.3 \
     @dicebear/core@9.4.3 dotenv@17.4.2 esbuild@0.28.2 immer@11.1.18 ipaddr.js@2.5.0 isbot@5.2.2 \
@@ -172,7 +173,9 @@ run_set() {
     one "$name" st -p "$config" --noEmit --pretty false --singleThreaded --tsBuildInfoFile "$o/st.tsbuildinfo"
     one "$name" fast -p "$config" --noEmit --pretty false --fast --tsBuildInfoFile "$o/fast.tsbuildinfo"
     if [[ $runs == emit ]]; then
-      one "$name" emit -p "$config" --pretty false --outDir "$o/emit" --tsBuildInfoFile "$o/emit.tsbuildinfo"
+      one "$name" emit -p "$config" --pretty false --noEmit false --outDir "$o/emit" --tsBuildInfoFile "$o/emit.tsbuildinfo"
+      one "$name" cjs -p "$config" --pretty false --noEmit false --outDir "$o/cjs" --tsBuildInfoFile "$o/cjs.tsbuildinfo" \
+        --noCheck --module commonjs --moduleResolution bundler --target es2019 --declaration --declarationMap --sourceMap
     fi
     echo "train $name $runs $((SECONDS - s))s"
   }

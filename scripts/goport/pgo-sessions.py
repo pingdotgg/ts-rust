@@ -8,12 +8,14 @@ PGO_PROFILE_DIR: each process writes its profile to a file of its own there.
 
 watch: `tsc --watch` on a copy of the hono sources. After the first build it gets three file changes, one at a time. Not on
        Windows: Ctrl+Break ends the tsc there before it writes its profile.
-lsp:   `tsc --lsp --stdio` on query-core and hono with the long session of ls_edit_bench.py: typing, errors with a quick
-       fix, imports in two files, and the request burst of VS Code after each edit. Each run sends the same messages.
+lsp:   `tsc --lsp --stdio` on query-core and hono, two sessions for each. The long session of ls_edit_bench.py: typing, errors
+       with a quick fix, imports in two files, and the request burst of VS Code after each edit. Then `look`: the user
+       reads two files and asks for what a name is and where it is. Each run sends the same messages.
 Exits 1 when a run ends early or an answer is missing.
 """
 
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -64,6 +66,27 @@ def watch(train, out, tsc):
     signal.alarm(0)
 
 
+def look(project):
+    """The rounds of a session without edits: opens two files, and moves the cursor to 60 names in each."""
+    plan, rounds = bench.Plan(project), []
+
+    def ask(doc, methods, **params):
+        return [[f"textDocument/{m}", {"textDocument": {"uri": doc.uri}, **params}] for m in methods.split()]
+
+    for doc in (plan.main, plan.dep):
+        of_file = ask(doc, "diagnostic documentSymbol foldingRange semanticTokens/full codeLens")
+        rounds.append(([doc.open()], of_file + ask(doc, "formatting", options={"tabSize": 2, "insertSpaces": True})))
+        names = [name.start() + 1 for name in re.finditer(r"[A-Za-z_]\w{3,}", doc.text)]
+        for n, offset in enumerate(names[:: len(names) // 60 or 1]):
+            at = {"position": doc.pos(offset)}
+            rounds.append(([], ask(doc, "hover definition documentHighlight signatureHelp", **at)))
+            if n % 3 == 0:
+                rounds.append(([], ask(doc, "completion typeDefinition", **at)))
+            if n % 10 == 0:
+                rounds.append(([], ask(doc, "references implementation", **at) + ask(doc, "rename", **at, newName="other")))
+    return [*rounds, ([], [["workspace/symbol", {"query": "create"}]])]
+
+
 def lsp(train, out, tsc):
     # The home dir of the server: a fixed path, so that two trainings of one source give the same counts.
     home = f"{out}/lsp-home"
@@ -72,10 +95,11 @@ def lsp(train, out, tsc):
     args = types.SimpleNamespace(cpus=cpus, rss_cap_mib=12288, timeout=600.0)
     for project, root, edits in SESSIONS:
         bench.PROJECTS[project]["root"] = f"{train}/projects/{root}"
-        rounds, _ = bench.build_plan(project, "long", edits)
-        rec, _ = bench.run_session(args, project, rounds, tsc, 0, env(f"lsp-{project}"))
-        if rec["error"] or rec["exit"] or len(rec["rows"]) != len(rounds):
-            sys.exit(f"pgo-sessions: {project}: {len(rec['rows'])} of {len(rounds)} rounds, exit {rec['exit']}, {rec['error']}")
+        for name, rounds in (("edit", bench.build_plan(project, "long", edits)[0]), ("look", look(project))):
+            rec, _ = bench.run_session(args, project, rounds, tsc, 0, env(f"lsp-{name}-{project}"))
+            if rec["error"] or rec["exit"] or len(rec["rows"]) != len(rounds):
+                done = f"{len(rec['rows'])} of {len(rounds)} rounds, exit {rec['exit']}, {rec['error']}"
+                sys.exit(f"pgo-sessions: {name} {project}: {done}")
 
 
 def main():

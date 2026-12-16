@@ -6,9 +6,8 @@ usage: pgo-merge.py <llvm-profdata> <raw profile dir> <out.profdata> [<out tiers
 The raw dir has one dir for each time that the training set ran. With more than one, a run counts when two of its profiles
 are the same; one of them is taken. Exits 3 when a run has no such pair yet.
 
-Counts: a block that ran less than LOW times gets the count RAN; the rest keeps its count. So a few steps more or less do
-not change the profile. The watch run and the editor sessions are short here, so each of them counts as SHARE of all other
-runs. A block that ran only there gets RAN or more: with RAN alone, the editor was 3 to 15% slower.
+Each run has the same weight. With the counts as they are, the largest project (effect) had half of all counts, and the
+editor and the emit were slower.
 
 Tiers (the file of the LLVM option -forceattrs-csv-path): the smallest set of functions that has HOT of all counts is
 compiled for speed. All others get minsize. HOT = 0.99 makes the tsc 0.24 MB smaller and 1.3% slower.
@@ -17,38 +16,23 @@ compiled for speed. All others get minsize. HOT = 0.99 makes the tsc 0.24 MB sma
 import collections
 import hashlib
 import pathlib
+import re
 import subprocess
 import sys
 
-LOW, RAN = 4096, 256
 HOT = 0.999
-SESSIONS, SHARE = ("watch", "lsp"), 0.02
+COUNTS = 10**12  # of each run, all its blocks together
 # std looks for CPU features, so these functions do not do the same on each machine. They get no counts.
 SKIP = "std_detect"
 
 
-def merge(profdata, files, *args):
-    cmd = [profdata, "merge", "--num-threads=1", *args, *map(str, files)]
-    return subprocess.run(cmd, check=True, stdout=subprocess.PIPE, text=True).stdout
-
-
-def read(profdata, files):
-    """The merged profile as lines of text, and for each function (name, hash) the numbers of the lines with its counts."""
-    lines = merge(profdata, files, "--text", "-o", "-").split("\n")
-    functions = {}
-    for i, line in enumerate(lines):
-        if line == "# Num Counters:":
-            functions[lines[i - 3], lines[i - 1]] = range(i + 3, i + 3 + int(lines[i + 1]))
-    return lines, functions
-
-
-def pick(sets, names, key):
+def pick(sets):
     """One profile of each run."""
     files, missing = [], []
-    for name in names:
+    for name in sorted(f.name for f in sets[0].iterdir()):
         same = collections.defaultdict(list)
         for d in sets:
-            same[key(d / name)].append(d / name)
+            same[hashlib.sha256((d / name).read_bytes()).digest()].append(d / name)
         best = max(same.values(), key=len)
         files.append(best[0])
         if len(sets) > 1 and len(best) == 1:
@@ -61,48 +45,25 @@ def pick(sets, names, key):
 
 def main():
     profdata, raw, out, *tiers = sys.argv[1:]
-    sets = sorted(pathlib.Path(raw).iterdir())
-    names = sorted(f.name for f in sets[0].iterdir())
-    runs = pick(sets, [n for n in names if not n.startswith(SESSIONS)], lambda f: hashlib.sha256(f.read_bytes()).digest())
-    lines, functions = read(profdata, runs)
 
-    def count(lines, functions):
-        return sum(int(lines[i]) for (name, _), at in functions.items() if SKIP not in name for i in at)
+    def llvm(*args):
+        return subprocess.run([profdata, *map(str, args)], check=True, stdout=subprocess.PIPE, text=True).stdout
 
-    added, texts, whole = {}, {}, count(lines, functions)
-    for name in names:
-        if name.startswith(SESSIONS):
-            for d in sets:
-                text, others = texts[d / name] = read(profdata, [d / name])
-                added[d / name] = frozenset(
-                    at[n]
-                    for function, at in functions.items()
-                    if SKIP not in function[0]
-                    for n, i in enumerate(others.get(function, ()))
-                    if text[i] != "0" and lines[at[n]] == "0"
-                )
-    sessions = pick(sets, [n for n in names if n.startswith(SESSIONS)], added.get)
-    added = frozenset().union(*map(added.get, sessions))
-    for f in sessions:
-        text, others = texts[f]
-        scale = SHARE * whole / count(text, others)
-        for function, at in functions.items():
-            for n, i in enumerate(others.get(function, ())):
-                if text[i] != "0":
-                    lines[at[n]] = str(int(lines[at[n]]) + int(int(text[i]) * scale))
-
+    runs = []
+    for f in pick(sorted(pathlib.Path(raw).iterdir())):
+        count = re.search(r"^Total count: (\d+)$", llvm("show", "--detailed-summary", f), re.MULTILINE)
+        runs.append(f"--weighted-input={COUNTS // int(count[1])},{f}")
+    lines = llvm("merge", "--num-threads=1", "--text", "-o", "-", *runs).split("\n")
     total = collections.Counter()
-    for (name, _), at in functions.items():
-        if SKIP not in name:
-            total[name] += sum(int(lines[i]) for i in at)
-        for i in at:
+    for i, line in enumerate(lines):
+        if line == "# Num Counters:":
+            name, counts = lines[i - 3], slice(i + 3, i + 3 + int(lines[i + 1]))
             if SKIP in name:
-                lines[i] = "0"
-            elif int(lines[i]) < LOW:
-                lines[i] = str(RAN if lines[i] != "0" or i in added else 0)
+                lines[counts] = ["0"] * int(lines[i + 1])
+            total[name] += sum(map(int, lines[counts]))
     text = pathlib.Path(out).with_suffix(".txt")
     text.write_text("\n".join(lines))
-    merge(profdata, [text], "-o", out)
+    llvm("merge", "--num-threads=1", "-o", out, text)
     text.unlink()
     if not tiers:
         return
@@ -113,10 +74,10 @@ def main():
         speed.add(name)
         rest -= total[name]
     # The name of a local function has its file in front.
-    size = sorted({name.rsplit(";", 1)[-1] for name, _ in functions if name not in speed})
+    size = sorted({name.rsplit(";", 1)[-1] for name in total if name not in speed})
     with open(tiers[0], "w") as f:
         f.writelines(f"{name},minsize\n{name},optsize\n" for name in size)
-    print(f"pgo-merge: {len(names)} runs, {len(speed)} functions for speed, {len(size)} for size")
+    print(f"pgo-merge: {len(runs)} runs, {len(speed)} functions for speed, {len(size)} for size")
 
 
 if __name__ == "__main__":
