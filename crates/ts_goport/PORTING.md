@@ -585,10 +585,17 @@ execute/tsc/emit.go:65): 0 success, 1 diagnostics with emit skipped, 2
 diagnostics with emit not skipped. Under
 noEmit, a program with no emittable file (no inputs, or only `.d.ts`
 files) exits 2. `goport_build` returns the Go build status, which can also
-be 3 or 4. Unported code, any other panic and a worker-thread failure
+be 3 or 4. Unported code, a failed check of the port (`assert!`,
+`expect`, `std::panic!`) and a worker-thread failure
 exit `execute::tsc::EXIT_UNPORTED` (70, `EX_SOFTWARE`). Go uses 0 to 5 (3
 in cmd/tsc/sys.go:128, 4 in build mode, 5 NotImplemented), so a harness
 must treat a goport exit of 70 as a crash, never as a tsgo status.
+
+`panic!` in the crates of the port is a macro of `gopanic.rs`: Go
+`panic(text)` for a state that Go does not expect either. The guards treat
+it as a port gap, so a server goes on, but a run of `tsgo` that it ends
+gets the end of Go: `panic: <text>` (without the suffix below) and exit
+code 2.
 
 A site where the pinned Go panics on the same input uses
 `core::go_panic(message)`, not `panic!`. It is not a port gap: the guards

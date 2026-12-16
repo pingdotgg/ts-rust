@@ -429,7 +429,7 @@ impl ProjectEntry {
     fn opened(&self) -> &OpenProject {
         match &self.open {
             Some(open) => open,
-            None => panic!("the content mapper project is not open"),
+            None => std::panic!("the content mapper project is not open"),
         }
     }
 }

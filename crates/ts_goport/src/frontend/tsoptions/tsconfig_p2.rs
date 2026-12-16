@@ -692,7 +692,7 @@ pub(crate) fn stringify_json(value: &CompilerOptionsValue, out: &mut String) {
             }
             out.push('}');
         }
-        other => panic!("stringify_json: value kind not made by JSON conversion: {other:?}"),
+        other => std::panic!("stringify_json: value kind not made by JSON conversion: {other:?}"),
     }
 }
 

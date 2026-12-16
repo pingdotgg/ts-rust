@@ -297,9 +297,9 @@ pub fn is_published(file: usize) -> bool {
 #[inline(never)]
 fn no_file(file: usize) -> ! {
     if lock(&DEAD_FILES).contains(&file) {
-        panic!("file version {file} is released");
+        std::panic!("file version {file} is released");
     }
-    panic!("file {file} is not registered");
+    std::panic!("file {file} is not registered");
 }
 
 // ── Pins ──────────────────────────────────────────────────────────────

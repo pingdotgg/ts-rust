@@ -701,7 +701,7 @@ async fn throttled<T>(
         match semaphore.0.try_send(()) {
             Ok(()) => return Poll::Ready(()),
             Err(TrySendError::Full(())) => {}
-            Err(TrySendError::Disconnected(())) => panic!("ata: semaphore closed"),
+            Err(TrySendError::Disconnected(())) => std::panic!("ata: semaphore closed"),
         }
         let new_waiter = Rc::new(SlotWaiter {
             granted: Cell::new(false),
@@ -822,7 +822,7 @@ pub fn block_on<T>(fut: impl Future<Output = T>) -> T {
             return value;
         }
         if !gostd::local::wait_pending() {
-            panic!("ata: a blocking call waits for work that can not finish on this thread");
+            std::panic!("ata: a blocking call waits for work that can not finish on this thread");
         }
         gostd::local::run_pending();
     }

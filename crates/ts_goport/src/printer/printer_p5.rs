@@ -1394,7 +1394,7 @@ impl Printer {
             // PORT: only the branch below sets another kind of source, and it
             // restores the file before it returns.
             let Some(SourceMapSource::File(source)) = &self.source_map_source else {
-                panic!("emitPos: the source map source is not a source file")
+                std::panic!("emitPos: the source map source is not a source file")
             };
             let Some((mapped_source, mapped_pos)) = map_source_position(source.root, pos) else {
                 let (line, column) = {
