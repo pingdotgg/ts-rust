@@ -23,6 +23,20 @@ pub fn set_pauses(seed: u64) {
     pauses::SEED.store(seed, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// One of `count` statements is lost once from now on, in all threads. 0: none.
+#[cfg(feature = "stress")]
+pub fn set_losses(count: u64) {
+    pauses::LOSSES.store(count, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// True when the statement that ends now shall be lost, without a reason. It
+/// runs again and must find the same.
+#[cfg(feature = "stress")]
+#[must_use]
+pub fn loses_statement() -> bool {
+    pauses::loses_statement()
+}
+
 /// Stops this thread for a moment, or not.
 #[cfg(feature = "stress")]
 #[inline(never)]
@@ -42,6 +56,7 @@ mod pauses {
     use std::time::{Duration, Instant};
 
     pub static SEED: AtomicU64 = AtomicU64::new(0);
+    pub static LOSSES: AtomicU64 = AtomicU64::new(0);
     static THREADS: AtomicU64 = AtomicU64::new(0);
 
     thread_local! {
@@ -57,36 +72,45 @@ mod pauses {
         z ^ (z >> 31)
     }
 
-    pub fn pause_at(place: Place) {
-        let seed = SEED.load(Relaxed);
-        if seed == 0 {
-            return;
-        }
+    /// The next random number of this thread.
+    fn number() -> u64 {
         RANDOM.with(|random| {
             if random.get() == 0 {
                 let thread = THREADS.fetch_add(1, Relaxed) + 1;
-                random.set(seed ^ thread.wrapping_mul(0xD134_2543_DE82_EF95));
+                random.set(SEED.load(Relaxed) ^ thread.wrapping_mul(0xD134_2543_DE82_EF95));
             }
-            // Computations and objects are many, groups are few.
-            let chance = match place {
-                Place::Begin | Place::Insert => 2048,
-                Place::Commit | Place::Taken | Place::Values => 16,
-            };
-            let number = next(random);
-            if !number.is_multiple_of(chance) {
-                return;
-            }
-            // Mostly short. A long one lets others end whole computations.
-            match (number >> 32) % 16 {
-                0 => std::thread::sleep(Duration::from_micros(200)),
-                1..=4 => std::thread::yield_now(),
-                turns => {
-                    let end = Instant::now() + Duration::from_micros(turns * 2);
-                    while Instant::now() < end {
-                        std::hint::spin_loop();
-                    }
+            next(random)
+        })
+    }
+
+    pub fn loses_statement() -> bool {
+        let count = LOSSES.load(Relaxed);
+        count != 0 && number().is_multiple_of(count)
+    }
+
+    pub fn pause_at(place: Place) {
+        if SEED.load(Relaxed) == 0 {
+            return;
+        }
+        // Computations and objects are many, groups are few.
+        let chance = match place {
+            Place::Begin | Place::Insert => 2048,
+            Place::Commit | Place::Taken | Place::Values => 16,
+        };
+        let number = number();
+        if !number.is_multiple_of(chance) {
+            return;
+        }
+        // Mostly short. A long one lets others end whole computations.
+        match (number >> 32) % 16 {
+            0 => std::thread::sleep(Duration::from_micros(200)),
+            1..=4 => std::thread::yield_now(),
+            turns => {
+                let end = Instant::now() + Duration::from_micros(turns * 2);
+                while Instant::now() < end {
+                    std::hint::spin_loop();
                 }
             }
-        });
+        }
     }
 }

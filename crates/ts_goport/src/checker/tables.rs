@@ -27,6 +27,33 @@ use std::hash::Hash;
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
+/// A type of `Table::insert` whose key had the first one already, and the place
+/// of the call.
+#[cfg(debug_assertions)]
+pub(crate) type Dropped = (TypeId, TypeId, &'static std::panic::Location<'static>);
+
+#[cfg(debug_assertions)]
+thread_local! {
+    /// For `recheck_facts`: what the key does not decide must be equal.
+    pub(crate) static DROPPED: std::cell::RefCell<Vec<Dropped>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(debug_assertions)]
+#[track_caller]
+fn note_dropped<V: Word>(first: V, value: V) {
+    use std::any::type_name;
+    if first.to_bits() != value.to_bits()
+        && type_name::<V>() == type_name::<TypeId>()
+        && super::recheck::settings().is_some()
+    {
+        // `publish_with_cost` gives the cost of a type.
+        let type_of = |word| CostId::of(word).map_or(word, |id| id.get().value);
+        let [first, value] = [first, value].map(|t| TypeId::from_bits(type_of(t.to_bits())));
+        let place = std::panic::Location::caller();
+        DROPPED.with_borrow_mut(|dropped| dropped.push((first, value, place)));
+    }
+}
+
 // ── Keys ──────────────────────────────────────────────────────────────
 
 /// The key of a table.
@@ -413,10 +440,14 @@ impl<M: Map> Table<M> {
     /// Gives `key` the value. Returns the value that it then has: in the
     /// table of a store the first one, else `value`.
     #[inline]
+    #[cfg_attr(debug_assertions, track_caller)]
     #[must_use = "the key can have another value"]
     pub fn insert(&mut self, heap: &Bump, key: M::Key, value: M::Value) -> M::Value {
         if let Some(shared) = self.shared.get() {
-            return shared.insert(heap, key, value);
+            let first = shared.insert(heap, key, value);
+            #[cfg(debug_assertions)]
+            note_dropped(first, value);
+            return first;
         }
         self.own.put(key, value);
         value

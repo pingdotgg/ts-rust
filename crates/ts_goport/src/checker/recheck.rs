@@ -16,7 +16,9 @@
 //!
 //! `twice` lines compare the value of a slot with one that came later and was
 //! dropped: of another thread, or of a computation that has asked for its own
-//! fact again.
+//! fact again. `insert` lines do that for the types of `Table::insert`, also
+//! what the key does not decide: the order and the origin of a union, an alias.
+//! They need more than one thread.
 //!
 //! A program that reaches a limit is not tested: its store is dropped, because
 //! values of a limit are in it (`shared_rules.rs`).
@@ -26,10 +28,12 @@ use crate::checker::checker_p01::{
 };
 use crate::checker::frames::*;
 use crate::checker::relater_p1::RelationKind;
+use crate::checker::tables::{DROPPED, Dropped};
 use crate::prelude::*;
 use goport_cell::fact::Fact;
 use goport_cell::list::{List, Scalar, Word};
 use std::fmt::Write as _;
+use std::panic::Location;
 use std::sync::{Mutex, OnceLock, PoisonError};
 
 /// The arguments of a computation whose slot has only a hash of them.
@@ -80,6 +84,7 @@ pub(crate) struct Recheck {
     types: Vec<TypeId>,
     signatures: Vec<SignatureId>,
     symbols: Vec<SymbolId>,
+    dropped: Vec<Dropped>,
     /// The program is checked again without this store.
     is_dropped: bool,
     report: Report,
@@ -138,6 +143,7 @@ impl Recheck {
         self.types.extend(other.types);
         self.signatures.extend(other.signatures);
         self.symbols.extend(other.symbols);
+        self.dropped.extend(other.dropped);
         self.is_dropped |= other.is_dropped;
     }
 }
@@ -164,6 +170,7 @@ impl Checker {
             return;
         };
         recheck.symbols = self.links.symbols.take();
+        recheck.dropped = DROPPED.take();
         recheck.is_dropped = self.limit_decides.get() || self.first_file_decides;
         let mut notes = NOTES.lock().unwrap_or_else(PoisonError::into_inner);
         if !is_last {
@@ -178,7 +185,15 @@ impl Checker {
         if r.is_dropped {
             return;
         }
+        // It makes slots empty that other threads have filled.
+        goport_cell::writers::stop();
+        // A second computation that meets a sign of `shared_rules.rs` stops
+        // nothing: the types of all later ones would be errors.
+        let is_stopped = self.is_stopped.take();
         self.end_file();
+        for (first, second, place) in std::mem::take(&mut r.dropped) {
+            self.compare_dropped(r, first, second, place);
+        }
         // First the variances: a relation of their marker types that is
         // computed alone does not know that it is unreliable.
         for symbol in std::mem::take(&mut r.symbols) {
@@ -193,7 +208,25 @@ impl Checker {
         for sig in std::mem::take(&mut r.signatures) {
             self.recheck_signature(r, sig);
         }
+        self.is_stopped = is_stopped;
         r.report.print();
+    }
+
+    fn compare_dropped(&mut self, r: &mut Recheck, a: TypeId, b: TypeId, place: &Location) {
+        if a.kind() == TypeKind::Union && a.flags().intersects(TypeFlags::ENUM_LITERAL) {
+            // Each thread that asks for an enum sets this after the insert.
+            return;
+        }
+        let mut same = Same::new(&r.fields);
+        same.is_exact = true;
+        let is_same = self.alone(|c| c.same_type(&mut same, a, b));
+        let why = same.why;
+        r.report.count("insert", false, true, is_same);
+        if !is_same {
+            let subject = self.alone(|c| c.text_of(Subject::Type(a)));
+            let line = format!("RECHECK insert {place} | {subject} | {why}");
+            r.report.line(&line);
+        }
     }
 
     fn recheck_type(&mut self, r: &mut Recheck, t: TypeId) {
@@ -945,6 +978,9 @@ struct Same<'a> {
     /// The pairs that are compared or were the same.
     pairs: FxHashSet<(u8, u32, u32)>,
     depth: usize,
+    /// The first pair must be equal in all parts, also in those that can
+    /// change only a text.
+    is_exact: bool,
     /// The first difference.
     why: String,
 }
@@ -955,6 +991,7 @@ impl<'a> Same<'a> {
             fields,
             pairs: FxHashSet::default(),
             depth: 0,
+            is_exact: false,
             why: String::new(),
         }
     }
@@ -1108,11 +1145,16 @@ impl Checker {
         if a == b {
             return true;
         }
+        let mut later = LAZY_FLAGS;
+        if same.is_exact {
+            // The rule `creators` knows when these depend on the thread.
+            later |= ObjectFlags::FROM_TYPE_NODE | ObjectFlags::NOT_FROM_TYPE_NODE;
+        }
         let is_same = a.is_some()
             && b.is_some()
             && a.kind() == b.kind()
             && a.flags() == b.flags()
-            && a.object_flags().without(LAZY_FLAGS) == b.object_flags().without(LAZY_FLAGS)
+            && a.object_flags().without(later) == b.object_flags().without(later)
             && self.same_pair(same, (0, a.bits(), b.bits()), |c, same| {
                 c.same_alias(same, a.alias(), b.alias()) && c.same_type_parts(same, a, b)
             });
@@ -1136,7 +1178,56 @@ impl Checker {
         a.symbol() == b.symbol() && self.same_types(same, &a.type_arguments(), &b.type_arguments())
     }
 
+    /// What `same_type_parts` does not look at.
+    fn same_details(&mut self, same: &mut Same, a: TypeId, b: TypeId) -> bool {
+        let parts: &[(&str, bool)] = match a.kind() {
+            TypeKind::Literal => &[
+                ("value", a.literal_value() == b.literal_value()),
+                ("symbol", a.symbol() == b.symbol()),
+            ],
+            TypeKind::Union => &[
+                ("order", self.same_types(same, &a.types(), &b.types())),
+                ("origin", self.same_type(same, a.origin(), b.origin())),
+            ],
+            TypeKind::Tuple => {
+                let labels = |t: TypeId| -> Vec<_> {
+                    let infos = t.element_infos();
+                    infos
+                        .iter()
+                        .map(|info| info.labeled_declaration())
+                        .collect()
+                };
+                let flags = |t: TypeId| -> Vec<_> {
+                    let infos = t.element_infos();
+                    infos.iter().map(|info| info.flags()).collect()
+                };
+                &[
+                    ("flags", flags(a) == flags(b)),
+                    ("labels", labels(a) == labels(b)),
+                    ("readonly", a.readonly() == b.readonly()),
+                    (
+                        "parameters",
+                        a.type_parameters().len() == b.type_parameters().len(),
+                    ),
+                ]
+            }
+            _ => &[],
+        };
+        for (part, _) in parts.iter().filter(|(_, is_same)| !is_same) {
+            let _ = write!(same.why, "{part}: ");
+        }
+        parts.iter().all(|&(_, is_same)| is_same)
+    }
+
     fn same_type_parts(&mut self, same: &mut Same, a: TypeId, b: TypeId) -> bool {
+        if std::mem::take(&mut same.is_exact) {
+            if !self.same_details(same, a, b) {
+                return false;
+            }
+            if a.kind() == TypeKind::Literal {
+                return true;
+            }
+        }
         match a.kind() {
             TypeKind::Nil | TypeKind::Intrinsic => false,
             TypeKind::Literal => {
