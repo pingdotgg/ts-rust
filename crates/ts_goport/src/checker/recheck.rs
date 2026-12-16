@@ -101,7 +101,7 @@ impl Recheck {
 
     /// A slot has its final value.
     pub(crate) fn note_final(&mut self, place: Place, code: u64, in_group: bool) {
-        if !Self::chooses(code) {
+        if !Self::chooses(code) || matches!(place, Place::Report(_)) {
         } else if let Place::Field(_) = place {
             self.fields.insert(code, in_group);
         } else {
@@ -714,8 +714,9 @@ impl Checker {
             Place::Members(slot) => self.recheck_members(r, slot.0, in_group),
             // The walk of a loop ends with its statement. Contextual types of
             // parameters, values of enums, assignments and merged symbols are
-            // effects of a larger step.
+            // effects of a larger step. An error is no fact (`note_final`).
             Place::Field(_)
+            | Place::Report(_)
             | Place::FlowLoopType(_)
             | Place::ContextChecked(_)
             | Place::EnumValues(_)

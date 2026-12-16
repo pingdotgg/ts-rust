@@ -911,9 +911,14 @@ pub struct Checker {
     pub(crate) constraint_cycle: usize,
     pub resolution_start: i32,
     pub variance_stack: Vec<VarianceStackEntry>,
+    /// Where the stack of Go starts: Go takes an empty one when it starts a
+    /// circular computation again.
+    pub variance_start: usize,
     /// Fast mode: the types whose variances the outermost computation of the
-    /// stack has found so far (`share_variances`).
-    pub variance_group: Vec<SymbolId>,
+    /// stack has found so far (`share_variances`, `settle_variances`).
+    pub variance_group: Vec<VarianceStackEntry>,
+    /// In a store: what the variances need beside this stack.
+    pub(crate) open_variances: OpenVariances,
     #[cfg(debug_assertions)]
     pub(crate) recheck: Option<Box<super::recheck::Recheck>>,
     pub call_resolution_stack: Vec<Node>,
@@ -1086,7 +1091,7 @@ impl Checker {
             comparable_relation,
             identity_relation,
         ] = relations.map(|relation| Rc::new(RefCell::new(relation)));
-        let job = FileJob::with_errors(errors.iter());
+        let job = FileJob::with_errors(errors.iter().cloned());
         let merges_at_start = if fixed.globals_complete { 0 } else { u64::MAX };
         let flow_bit = crate::ast::checker_bit(links.number());
         Checker {
@@ -1150,7 +1155,9 @@ impl Checker {
             constraint_cycle: usize::MAX,
             resolution_start: 0,
             variance_stack: Vec::new(),
+            variance_start: 0,
             variance_group: Vec::new(),
+            open_variances: OpenVariances::default(),
             #[cfg(debug_assertions)]
             recheck: None,
             call_resolution_stack: Vec::new(),

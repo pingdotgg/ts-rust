@@ -973,9 +973,18 @@ impl Checker {
         {
             return;
         }
+        self.report_first(|c| c.check_helpers_of_file(source_file, location, helpers));
+    }
+
+    fn check_helpers_of_file(
+        &mut self,
+        source_file: Node,
+        location: Node,
+        helpers: ExternalEmitHelpers,
+    ) {
         let helpers_module = self.resolve_helpers_module(source_file, location);
         // The first place that needs a missing helper has the error. So a fact
-        // with a later place is for this job only, too (`Checker::add_error`).
+        // with a later place is for this job only, too.
         if helpers_module == self.unknown_symbol {
             self.only_for_job();
             return;
@@ -1090,11 +1099,7 @@ impl Checker {
 
     // Go: checker/checker.go:29297 resolveHelpersModule
     pub fn resolve_helpers_module(&mut self, file: Node, error_node: Node) -> SymbolId {
-        if self
-            .source_file_links(file)
-            .external_helpers_module
-            .is_nil()
-        {
+        if self.first_check(Once::HelpersModule, file) {
             let location = get_import_helpers_import_specifier(&source_file_info(file).path());
             let mut helpers_module = self.resolve_external_module(
                 location,

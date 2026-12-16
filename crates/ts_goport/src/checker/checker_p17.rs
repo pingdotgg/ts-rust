@@ -369,7 +369,7 @@ impl Checker {
             error_message = Some(diag::Cannot_find_module_0_or_its_corresponding_type_declarations);
         }
         let ignore_errors = ignore_errors || self.compiler_options.no_check.is_true();
-        let errors = self.job.errors;
+        let changes = self.job.changes();
         let module = self.resolve_external_module_name_worker(
             location,
             module_reference_expression,
@@ -384,8 +384,8 @@ impl Checker {
             && self.serialization_level < MAX_SERIALIZATION_LEVEL
             && self.globals_complete
             // In a store each fact and each run of a statement must find its
-            // errors itself (`Checker::add_error`).
-            && (self.job.errors == errors || !self.has_frames())
+            // errors itself.
+            && self.job.changes() == changes
         {
             self.resolved_specifiers.insert(
                 module_reference_expression,
@@ -1704,6 +1704,13 @@ impl Checker {
         if node.is_nil() {
             return SymbolId::NIL;
         }
+        if self.has_frames() && is_misplaced_alias(node) {
+            return self.report_to_reader(|c| c.find_target_of_alias_declaration(node));
+        }
+        self.find_target_of_alias_declaration(node)
+    }
+
+    fn find_target_of_alias_declaration(&mut self, node: Node) -> SymbolId {
         match node.kind() {
             SyntaxKind::ImportEqualsDeclaration | SyntaxKind::VariableDeclaration => {
                 return self.get_target_of_import_equals_declaration(node);

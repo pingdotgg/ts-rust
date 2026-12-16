@@ -1398,14 +1398,14 @@ impl Checker {
                 _ => panic!("Unhandled case in getTypeArguments"),
             }
         }
-        let resolved;
+        let mut resolved = List::NIL;
         if self.pop_type_resolution() {
-            resolved = if self.get(slot).is_nil() {
-                let resolved = self.instantiate_types(&type_arguments, d.mapper());
-                self.list_non_nil(&resolved)
-            } else {
-                List::NIL
-            };
+            if self.get(slot).is_nil() {
+                // The instantiation can ask for the type arguments of `t`. As
+                // in Go, its answer goes away.
+                let instantiated = self.instantiate_types(&type_arguments, d.mapper());
+                return self.finish(frame, slot, self.list_non_nil(&instantiated));
+            }
         } else {
             resolved = List::build(&self.heap, type_parameter_count, |_| self.error_type);
             if self.get(slot).is_nil() {

@@ -1482,15 +1482,14 @@ impl Checker {
                 self.sees_unfinished(time);
                 return self.any_signature;
             }
-            let cached = self.linked_signature(node);
-            if cached.is_some() && cached != self.resolving_signature {
-                return cached;
-            }
+        }
+        let cached = self.linked_call(node);
+        if candidates_out_array.is_none() && cached.is_some() && cached != self.resolving_signature
+        {
+            return cached;
         }
         let slot = NodeSignature(node);
-        let frame = self.begin();
-        // This computation depends on an outer one for the same node.
-        let cached = self.get(slot);
+        let frame = self.begin_fact(slot);
         let save_resolution_start = self.resolution_start;
         if cached.is_nil() {
             // If we haven't already done so, temporarily reset the resolution stack. This allows us to
@@ -1501,7 +1500,14 @@ impl Checker {
             // the contextual type circularity.
             self.resolution_start = self.type_resolutions.len() as i32;
         }
-        self.set_unfinished(slot, self.resolving_signature);
+        // What the slot gets back in a flow loop. In a store the running
+        // computation is the mark (`linked_call`), and not a value.
+        let mut old = cached;
+        if !self.has_frames() {
+            self.set_unfinished(slot, self.resolving_signature);
+        } else if cached.is_some() {
+            old = self.get(slot);
+        }
         let mut result = self.resolve_signature(node, candidates_out_array, check_mode);
         self.resolution_start = save_resolution_start;
         // When CheckMode.SkipGenericFunctions is set we use resolvingSignature to indicate that call
@@ -1513,7 +1519,7 @@ impl Checker {
             // it's possible that this inner resolution sets the resolvedSignature first.
             // In such a case we ignore the local result and reuse the correct one that was cached.
             let links_resolved = self.get(slot);
-            if links_resolved != self.resolving_signature {
+            if links_resolved.is_some() && links_resolved != self.resolving_signature {
                 result = links_resolved;
             }
             // If signature resolution originated in control flow type analysis (for example to compute the
@@ -1524,10 +1530,10 @@ impl Checker {
             if self.flow_loop_stack.is_empty() || is_known {
                 return self.finish(frame, slot, result);
             }
-            if cached.is_nil() {
+            if old.is_nil() {
                 self.clear(slot);
             } else {
-                self.set_unfinished(slot, cached);
+                self.set_unfinished(slot, old);
             }
         }
         self.end(frame);
