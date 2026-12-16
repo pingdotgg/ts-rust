@@ -41,6 +41,7 @@ use goport_cell::list::Word;
 use goport_cell::once::OnceLock;
 use goport_cell::store_only::StoreOnly;
 use std::cell::Cell;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// What the check of a file makes, and what it has checked.
@@ -114,6 +115,8 @@ pub struct FileJob {
     has_first_place: bool,
     /// `Checker::end_check` was called.
     has_ended: bool,
+    /// The next use of a name is in a text (`Checker::resolve_printed_name`).
+    pub(super) prints_name: bool,
     outputs: StoreOnly<Outputs>,
 }
 
@@ -127,6 +130,8 @@ pub(crate) struct Outputs {
     /// Go. They do not run. When there is one, the outputs of the file can
     /// depend on what is checked before (`file_jobs::answer_in_job`).
     pub others: Others,
+    /// The types that the outputs of a file without a check have asked for.
+    questions: Vec<Question>,
     /// A print has lost the values of the check (`Ended::AllLost`).
     pub(super) is_check_lost: bool,
     pub(super) visible: Visible,
@@ -147,6 +152,14 @@ impl Drop for Others {
             .filter(|other| other.has_frames())
             .for_each(keep_heap);
     }
+}
+
+/// A type that an output needs.
+#[derive(Clone, Copy)]
+pub(super) enum Question {
+    Declaration(Node),
+    ReturnType(Node),
+    Expression(Node),
 }
 
 /// What an emit knows about the declarations. An export of another file can
@@ -277,10 +290,20 @@ pub(crate) enum Once {
 }
 
 /// The nodes that a thread found in the files of other jobs, by the index of
-/// the file. The job of the file checks them. `None`: the file is not checked.
-// PERF: most files have none, so their memory comes with the first one. To
-// write it for all files took 1 ms for VS Code, before the first check.
-pub(crate) struct ForeignNodes(Vec<Option<OnceLock<Box<Mutex<NodesOfFile>>>>>);
+/// the file. The job of the file checks them.
+pub(crate) struct ForeignNodes {
+    /// `None`: the program does not check the file.
+    // PERF: most files have none, so their memory comes with the first one. To
+    // write it for all files took 1 ms for VS Code, before the first check.
+    files: Vec<Option<OnceLock<Box<Mutex<NodesOfFile>>>>>,
+    /// True for each of `files` that the running pass does not check, as the
+    /// ones that an incremental check leaves out.
+    without_job: Vec<AtomicBool>,
+    /// For two types that are identical in one direction only: the files whose
+    /// jobs have asked, each with the source that it asked for first
+    /// (`Checker::asks_one_direction`).
+    directions: Mutex<FxHashMap<(TypeId, TypeId), Vec<(Node, TypeId)>>>,
+}
 
 #[derive(Default)]
 struct NodesOfFile {
@@ -300,14 +323,19 @@ impl ForeignNodes {
     /// With the nodes that the start found.
     pub fn new(start: &FileJob) -> Self {
         let files = crate::program::checked_files();
-        let mut nodes = Self(Vec::new());
+        let mut nodes = Vec::new();
         for &file in &files {
             let index = file.file_index();
-            if nodes.0.len() <= index {
-                nodes.0.resize_with(index + 1, || None);
+            if nodes.len() <= index {
+                nodes.resize_with(index + 1, || None);
             }
-            nodes.0[index] = Some(OnceLock::new());
+            nodes[index] = Some(OnceLock::new());
         }
+        let nodes = Self {
+            without_job: nodes.iter().map(|_| AtomicBool::new(false)).collect(),
+            files: nodes,
+            directions: Mutex::default(),
+        };
         for file in files {
             if let Some(links) = start.files.find(file)
                 && !links.deferred_nodes.is_empty()
@@ -319,8 +347,21 @@ impl ForeignNodes {
         nodes
     }
 
+    /// A pass starts that checks the files with a `has_job` of true. Each of its
+    /// workers calls this before its first job.
+    pub fn begin_pass(&self, has_job: impl Fn(usize) -> bool) {
+        for (file, without_job) in self.without_job.iter().enumerate() {
+            without_job.store(!has_job(file), Ordering::Relaxed);
+        }
+    }
+
+    fn has_job(&self, file: Node) -> bool {
+        let without_job = self.without_job.get(file.file_index());
+        without_job.is_none_or(|without_job| !without_job.load(Ordering::Relaxed))
+    }
+
     fn of(&self, file: Node) -> Option<std::sync::MutexGuard<'_, NodesOfFile>> {
-        let nodes = self.0.get(file.file_index())?.as_ref()?;
+        let nodes = self.files.get(file.file_index())?.as_ref()?;
         let nodes = nodes.get_or_init(Box::default);
         Some(nodes.lock().unwrap_or_else(PoisonError::into_inner))
     }
@@ -340,7 +381,7 @@ impl ForeignNodes {
     /// check of their file. The check of the file of the error does not find
     /// them again.
     pub fn errors(&self) -> Vec<Diagnostic> {
-        let files = self.0.iter().flatten().filter_map(OnceLock::get);
+        let files = self.files.iter().flatten().filter_map(OnceLock::get);
         files
             .flat_map(|found| {
                 let found = found.lock().unwrap_or_else(PoisonError::into_inner);
@@ -353,7 +394,7 @@ impl ForeignNodes {
     /// and the member.
     pub fn hidden_uses(&self) -> Vec<(usize, Node)> {
         let mut hidden = Vec::new();
-        for found in self.0.iter().flatten().filter_map(OnceLock::get) {
+        for found in self.files.iter().flatten().filter_map(OnceLock::get) {
             let found = found.lock().unwrap_or_else(PoisonError::into_inner);
             let uses = found.uses.iter();
             let uses = uses.filter(|(member, _)| found.unused.contains(member));
@@ -578,6 +619,41 @@ impl Checker {
         self.job.special = Some(Reach::Job);
     }
 
+    /// An output asks for a type. A job without a check keeps the question for
+    /// `ask_backwards`.
+    pub(super) fn note_question(&mut self, question: Question) {
+        if self.has_frames() && !self.has_checked_file() {
+            self.job.outputs().questions.push(question);
+        }
+    }
+
+    /// As `begin_file`, for the outputs of the file of `first`, which is not
+    /// checked. It finds the types that `first` has asked for, from the last to
+    /// the first.
+    // Not the check of the file: Go does not run it then, and it could have no
+    // end.
+    pub(crate) fn ask_backwards(&mut self, file: Node, first: &mut FileJob) {
+        self.begin_file_backwards(file, first);
+        let questions = std::mem::take(&mut first.outputs().questions);
+        for question in questions.into_iter().rev() {
+            self.run_statement(|c| match question {
+                Question::Declaration(declaration) => {
+                    let symbol = c.get_symbol_of_declaration(declaration);
+                    if symbol.is_some() {
+                        c.get_type_of_symbol(symbol);
+                    }
+                }
+                Question::ReturnType(declaration) => {
+                    let signature = c.get_signature_from_declaration(declaration);
+                    c.get_return_type_of_signature(signature);
+                }
+                Question::Expression(expression) => {
+                    c.get_regular_type_of_expression(expression);
+                }
+            });
+        }
+    }
+
     /// As `begin_file`, for a check of the file of `first` in which the types of
     /// other jobs are nested where only their order decides
     /// (`fast_check::check_in_other_order`).
@@ -752,10 +828,27 @@ impl Checker {
     /// (`report_to_reader`). The check of that file does not count the use.
     pub(crate) fn is_use_of_reader(&self, symbol: SymbolId) -> bool {
         self.job.special == Some(Reach::Later)
-            && symbol
-                .declarations()
-                .first()
-                .is_some_and(|&it| get_source_file_of_node(it) != self.checking_file)
+            && self.reference_kinds(symbol).is_empty()
+            && self.is_foreign_name(symbol)
+    }
+
+    pub(crate) fn is_foreign_name(&self, symbol: SymbolId) -> bool {
+        let declarations = symbol.declarations();
+        let first = declarations.first();
+        first.is_some_and(|&it| get_source_file_of_node(it) != self.checking_file)
+    }
+
+    /// `resolve` looks for a name of a node that a text or an output copies. When
+    /// it is a name of another file, the check of that file does not count the
+    /// use, because it does not make this text.
+    pub(crate) fn resolve_printed_name(
+        &mut self,
+        resolve: impl FnOnce(&mut Self) -> SymbolId,
+    ) -> SymbolId {
+        self.job.prints_name = self.has_frames();
+        let symbol = resolve(self);
+        self.job.prints_name = false;
+        symbol
     }
 
     /// Runs `check` for a parameter or a part of its pattern. Without a body the
@@ -770,6 +863,24 @@ impl Checker {
             self.report_to_reader(check)
         } else {
             check(self)
+        }
+    }
+
+    /// Runs `report` for the type of `declaration`. The check of a file asks for
+    /// the type of the member that a parameter property declares, not for that
+    /// of the parameter. When the member has another declaration before this one,
+    /// only who uses the parameter finds the error.
+    pub(crate) fn report_declaration(&mut self, declaration: Node, report: impl FnOnce(&mut Self)) {
+        if self.has_frames()
+            && is_parameter_property_declaration(declaration, declaration.parent())
+            && self
+                .get_symbol_of_declaration(declaration)
+                .value_declaration()
+                != declaration
+        {
+            self.report_to_reader(report);
+        } else {
+            report(self);
         }
     }
 
@@ -894,6 +1005,40 @@ impl Checker {
         if is_foreign && self.job.reach[at] != Reach::All {
             self.job.errors += 1;
             self.log_change(Undo::ErrorCount);
+        }
+    }
+
+    /// `source` and `target` are identical in one direction only, because one
+    /// of them is the type of `[]` (relater.go:3857). Go keeps one result for
+    /// both directions, so the file that asks first decides it for all files of
+    /// its checker. That is known only when two of them ask in the same way.
+    pub(crate) fn asks_one_direction(&mut self, source: TypeId, target: TypeId) {
+        self.never_final();
+        let file = self.job_order.file;
+        let Some(foreign) = self.foreign_nodes.get() else {
+            return;
+        };
+        if file.is_nil() || self.job.is_lost {
+            return;
+        }
+        let mut directions = (foreign.directions.lock()).unwrap_or_else(PoisonError::into_inner);
+        let is_ordered = source.bits() < target.bits();
+        let types = if is_ordered {
+            (source, target)
+        } else {
+            (target, source)
+        };
+        let asked = directions.entry(types).or_default();
+        if asked.iter().any(|&(other, _)| other == file) {
+            return;
+        }
+        let first_decides = asked.iter().any(|&(other, first)| {
+            first != source && (goes_before(other, file) || goes_before(file, other))
+        });
+        asked.push((file, source));
+        drop(directions);
+        if first_decides {
+            self.stop_workers("two files compare a type and that of `[]` in both directions");
         }
     }
 
@@ -1085,8 +1230,10 @@ impl Checker {
         if file == self.checking_file {
             return false;
         }
-        if self.can_know_loop() || self.finds_alone() {
-            // As for an error (`wait_to_share`).
+        if (self.can_know_loop() || self.finds_alone()) && foreign.has_job(file) {
+            // As for an error (`wait_to_share`). PERF: nobody looks for the
+            // errors of a file without a job, and one such node keeps the type
+            // of a whole function private.
             self.only_for_job();
         } else if let Some(mut found) = foreign.of(file)
             && found.nodes.insert(node)
@@ -1112,18 +1259,23 @@ impl Checker {
     }
 
     /// Leaves the use of the private `member` at `node` to the job of its class.
-    /// False when that is the file of `node`, or without a store.
+    /// False when that is this job or the file of `node`, or without a store.
     pub(crate) fn leave_use(&self, member: SymbolId, node: Node) -> bool {
         let Some(foreign) = self.foreign_nodes.get() else {
             return false;
         };
         let user = get_source_file_of_node(node);
         let file = get_source_file_of_node(member.value_declaration());
-        if user == file {
+        if user == file || self.checking_file == file {
             return false;
         }
-        if let Some(mut found) = foreign.of(file) {
+        if self.compiler_options.no_unused_locals.is_true()
+            && self.reference_kinds(member).is_empty()
+            && let Some(mut found) = foreign.of(file)
+        {
             found.uses.insert((member, user.file_index()));
+            // The check of the class counts a use that it finds itself.
+            self.only_for_job();
         }
         true
     }
