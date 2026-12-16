@@ -6,9 +6,7 @@
 compile_error!("this copy of hashbrown has no `nightly` and no `allocator-api2` feature");
 
 use core::ptr::NonNull;
-#[cfg(not(target_family = "wasm"))]
-use stdalloc::alloc::dealloc;
-use stdalloc::alloc::{Layout, alloc};
+use stdalloc::alloc::{Layout, alloc, dealloc};
 
 #[derive(Debug)]
 pub struct AllocError;
@@ -35,19 +33,8 @@ unsafe impl Allocator for Global {
             None => Err(AllocError),
         }
     }
-    /// The global allocator of the shipped wasm module frees nothing. A table can be large, so on
-    /// wasm it goes to the `free` of C, which is the same allocator (`goport_cell/src/alloc.rs`).
     #[inline]
     unsafe fn deallocate(&self, ptr: NonNull<u8>, layout: Layout) {
-        #[cfg(target_family = "wasm")]
-        unsafe {
-            unsafe extern "C" {
-                fn free(ptr: *mut u8);
-            }
-            let _ = layout;
-            free(ptr.as_ptr());
-        }
-        #[cfg(not(target_family = "wasm"))]
         unsafe {
             dealloc(ptr.as_ptr(), layout);
         }

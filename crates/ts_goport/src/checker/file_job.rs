@@ -42,7 +42,7 @@ use goport_cell::once::OnceLock;
 use goport_cell::store_only::StoreOnly;
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// What the check of a file makes, and what it has checked.
 #[derive(Default)]
@@ -112,6 +112,9 @@ pub struct FileJob {
     /// A computation that has lost an error in this way is lost itself. When it
     /// runs again, it can report the error: Go keeps the value of the first run.
     pub(crate) has_lost_hidden: bool,
+    /// The files that get an error from a callback of this job with a text that
+    /// only this job knows. The text in Go is the one of their own check.
+    pub(crate) open_texts: Vec<Node>,
     /// `Checker::report_first` has reported an error.
     has_first_place: bool,
     /// `Checker::end_check` was called.
@@ -187,6 +190,7 @@ struct FileLinks {
 impl FileLinks {
     fn get(&mut self, file: Node) -> &mut SourceFileLinks {
         if self.last.0 != file || self.links.is_empty() {
+            debug_assert!(is_parse_tree_node(file), "a file of an emit has an end");
             let place = *self.places.entry(file).or_insert(self.links.len());
             if place == self.links.len() {
                 self.links.push(SourceFileLinks::default());
@@ -304,6 +308,8 @@ pub(crate) struct ForeignNodes {
     /// other files, too: the files that have asked, each with the answer that
     /// it gave (`Checker::asks_first`).
     questions: Mutex<FxHashMap<(TypeId, TypeId), Vec<(Node, u32)>>>,
+    /// The facts with an error, by `Slot::code` (`Checker::read_in_text`).
+    facts_with_error: Mutex<FxHashSet<u64>>,
 }
 
 #[derive(Default)]
@@ -340,6 +346,7 @@ impl ForeignNodes {
             without_job: nodes.iter().map(|_| AtomicBool::new(false)).collect(),
             files: nodes,
             questions: Mutex::default(),
+            facts_with_error: Mutex::default(),
         };
         for file in files {
             if let Some(links) = start.files.find(file)
@@ -350,6 +357,11 @@ impl ForeignNodes {
             }
         }
         nodes
+    }
+
+    fn facts_with_error(&self) -> MutexGuard<'_, FxHashSet<u64>> {
+        let facts = self.facts_with_error.lock();
+        facts.unwrap_or_else(PoisonError::into_inner)
     }
 
     /// A pass starts that checks the files with a `has_job` of true. Each of its
@@ -365,7 +377,7 @@ impl ForeignNodes {
         without_job.is_none_or(|without_job| !without_job.load(Ordering::Relaxed))
     }
 
-    fn of(&self, file: Node) -> Option<std::sync::MutexGuard<'_, NodesOfFile>> {
+    fn of(&self, file: Node) -> Option<MutexGuard<'_, NodesOfFile>> {
         let nodes = self.files.get(file.file_index())?.as_ref()?;
         let nodes = nodes.get_or_init(Box::default);
         Some(nodes.lock().unwrap_or_else(PoisonError::into_inner))
@@ -585,6 +597,22 @@ impl FileJob {
         self.log.push(Undo::Kept(at));
         true
     }
+}
+
+/// Adds `node` to `mine`, and before it the functions around it that are in
+/// `nodes`. Go meets a function before the ones in it. Other jobs can leave the
+/// inner one first (`Checker::finds_alone`), and a check that starts there
+/// resolves the call around it inside of itself.
+fn add_after_outer(mine: &mut FxIndexSet<Node>, nodes: &FxIndexSet<Node>, node: Node) {
+    let mut outer = get_containing_function(node);
+    while outer.is_some() {
+        if nodes.contains(&outer) && !mine.contains(&outer) {
+            add_after_outer(mine, nodes, outer);
+            break;
+        }
+        outer = get_containing_function(outer);
+    }
+    mine.insert(node);
 }
 
 impl Checker {
@@ -993,6 +1021,10 @@ impl Checker {
         {
             return;
         }
+        if let Some(foreign) = self.foreign_nodes.get() {
+            let facts = self.frames.values.running_codes();
+            foreign.facts_with_error().extend(facts);
+        }
         let is_foreign = file.is_some() && file != self.checking_file;
         // Each checker of Go that needs a missing global type has the error. A
         // job that is lost must not have it, when nobody else needs the type.
@@ -1012,7 +1044,11 @@ impl Checker {
             job.reach[at] = job.reach[at].max(reach);
             self.only_for_job();
         } else if in_statement && job.callback == Some(Reach::All) {
-            return job.reported.push(at);
+            job.reported.push(at);
+            if is_foreign && self.has_read_unfinished() {
+                self.job.open_texts.push(file);
+            }
+            return;
         } else if in_statement && is_foreign {
             job.reach[at] = job.reach[at].max(job.callback.unwrap_or_default());
             self.only_for_job();
@@ -1127,6 +1163,47 @@ impl Checker {
         let errors = self.job.relation_errors.entry(file);
         errors.or_default().push(error);
         self.log_change(Undo::RelationError(file));
+    }
+
+    /// The text of an error has read `slot`. When the running fact has this
+    /// error, and the slot has one, too, Go drops that second one if a text is
+    /// the first to ask for the fact. So each job must compute the fact itself.
+    // The slots that a text reads through others are not known here.
+    pub(super) fn read_in_text<S: Slot>(&self, slot: S) {
+        if self.serialization_level > 0
+            && let Some(foreign) = self.foreign_nodes.get()
+            && !self.frames.runs_only_statements()
+            && foreign.facts_with_error().contains(&slot.code())
+        {
+            self.only_for_job();
+        }
+    }
+
+    /// `read_in_text` for the declared types that `t` has its name from.
+    pub(super) fn read_name_in_text(&mut self, t: TypeId) {
+        if self.serialization_level > 0 && self.has_frames() {
+            let alias = t.alias();
+            if alias.is_some() {
+                let links = self.type_alias_links(alias.symbol());
+                self.read_in_text(links.declared_type());
+            }
+            let mut symbol = t.symbol();
+            if symbol.is_some() && symbol.flags().intersects(SymbolFlags::ENUM_MEMBER) {
+                symbol = symbol.parent();
+            }
+            if symbol.is_some() && symbol.flags().intersects(SymbolFlags::TYPE) {
+                let links = self.declared_type_links(symbol);
+                self.read_in_text(links.declared_type());
+            }
+        }
+    }
+
+    /// `read_in_text` for the type of `symbol`.
+    pub(super) fn read_type_in_text(&mut self, symbol: SymbolId) {
+        if self.serialization_level > 0 && self.has_frames() {
+            let links = self.value_symbol_links(symbol);
+            self.read_in_text(links.resolved_type());
+        }
     }
 
     /// The caller drops an error, as Go does. Each job must have the chance to
@@ -1376,7 +1453,9 @@ impl Checker {
         let taken = std::mem::replace(&mut self.job.taken, found.nodes.len());
         let mine = &mut self.source_file_links(file).deferred_nodes;
         let old = mine.len();
-        mine.extend(found.nodes.iter().skip(taken).copied());
+        for &node in found.nodes.iter().skip(taken) {
+            add_after_outer(mine, &found.nodes, node);
+        }
         if mine.len() > old {
             return true;
         }

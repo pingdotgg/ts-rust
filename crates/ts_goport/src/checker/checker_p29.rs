@@ -985,7 +985,7 @@ impl Checker {
             // once the first type is dropped, so a type that keeps every
             // constituent costs no copy.
             let types = t.types();
-            let mut filtered: Option<Frees<Vec<TypeId>>> = None;
+            let mut filtered: Option<Vec<TypeId>> = None;
             for (i, u) in types.into_iter().enumerate() {
                 let keep = f(self, u);
                 if let Some(list) = &mut filtered {
@@ -993,7 +993,7 @@ impl Checker {
                         list.push(u);
                     }
                 } else if !keep {
-                    let mut list = frees(Vec::with_capacity(types.len() - 1));
+                    let mut list = Vec::with_capacity(types.len() - 1);
                     list.extend_from_slice(&types[..i]);
                     filtered = Some(list);
                 }
@@ -1010,8 +1010,7 @@ impl Checker {
                 // Otherwise, if we have exactly one type left in the origin set, return that as the filtered type.
                 // Otherwise, construct a new filtered origin type.
                 let origin_types = origin.types();
-                let mut origin_filtered: Frees<Vec<TypeId>> =
-                    frees(Vec::with_capacity(origin_types.len()));
+                let mut origin_filtered: Vec<TypeId> = Vec::with_capacity(origin_types.len());
                 for u in origin_types {
                     if u.flags().intersects(TypeFlags::UNION) || f(self, u) {
                         origin_filtered.push(u);
@@ -1701,7 +1700,7 @@ impl Checker {
         if index_type.flags().intersects(TypeFlags::UNION)
             && !index_type.flags().intersects(TypeFlags::BOOLEAN)
         {
-            let mut prop_types: Frees<Vec<TypeId>> = frees(Vec::new());
+            let mut prop_types: Vec<TypeId> = Vec::new();
             let mut was_missing_prop = false;
             for t in index_type.types() {
                 let extra = if was_missing_prop {

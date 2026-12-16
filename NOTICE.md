@@ -63,6 +63,15 @@ memchr.
 
 License: [licenses/memfast-LICENSE.txt](licenses/memfast-LICENSE.txt).
 
+## MinGW-w64
+
+Copyright (c) 2009 to 2013 by the mingw-w64 project, and others.
+
+The Windows tsc has parts of the MinGW-w64 runtime linked in, and LLVM's libunwind (Apache License,
+Version 2.0, with the LLVM exception).
+
+License: [licenses/MinGW-w64-LICENSE.txt](licenses/MinGW-w64-LICENSE.txt).
+
 ## hashbrown and rustc-hash
 
 hashbrown: Copyright (c) 2016 Amanieu d'Antras. rustc-hash: by The Rust Project Developers. Both
