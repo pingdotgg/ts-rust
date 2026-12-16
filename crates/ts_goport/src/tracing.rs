@@ -78,13 +78,10 @@ const FIRST_FILE_THREAD_ID: i64 = 1_000_000;
 const FILE_THREAD_ID_HASH_RANGE: u64 = 1_000_000_000;
 
 // Go: tracing/tracing.go:105 traceThreadArgKeys
-const TRACE_THREAD_ARG_KEYS: [&str; 5] = [
-    "path",
-    "fileName",
-    "containingFileName",
-    "jsFilePath",
-    "declarationFilePath",
-];
+// PORT: Go lists `containingFileName`, `jsFilePath` and `declarationFilePath`
+// too. Their values have the type `tspath.RootedFilePath`, and Go takes only a
+// plain `string`, so those events stay on the main thread.
+const TRACE_THREAD_ARG_KEYS: [&str; 2] = ["path", "fileName"];
 
 // flushThreshold is the size at which buffered trace content is flushed to disk
 // via AppendFile. Keeps peak memory bounded for long-running compilations while
