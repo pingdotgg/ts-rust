@@ -99,8 +99,9 @@ fn leaked_requirements(tp: &mut TypeParser<'_>, shape: TypeId, at: Node) -> Vec<
         }
         let mut effect = tp.effect_type(t);
         if effect.is_none()
-            && let &[returned] = &*tp.return_types(t)
+            && let &[signature] = &*tp.checker.get_signatures_of_type(t, SignatureKind::CALL)
         {
+            let returned = tp.checker.get_return_type_of_signature(signature);
             effect = tp.effect_type(returned);
         }
         let Some(effect) = effect.filter(|effect| effect.r.is_some()) else {
