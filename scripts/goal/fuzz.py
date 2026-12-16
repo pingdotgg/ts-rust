@@ -2258,6 +2258,25 @@ def jsx_namespace(rng):
         some(f"interface IntrinsicElements {{ div: {props()}; a: {props()}; 'my-tag': {props()}; span: any; {some('[k: string]: any;', 0.2)} {some('p: {};')} {some('ns: { b: 1 };')} 'ns:b': {{ b?: 1 }} }}", 0.95)) if x)
 
 
+def jsx_factories(rng, files, options):
+    """The factory, its fragment and its module from options and from comments at the top of a file, with a namespace JSX of its own."""
+    space = lambda: "export namespace JSX {\n" + jsx_namespace(rng) + "\n}" if rng.random() < 0.7 else ""
+    for name, values in (("jsxFactory", ["h", "h.x", "React.createElement", "React.h", "no.h"]), ("jsxFragmentFactory", ["Frag", "h.Frag", "null", "no"]), ("reactNamespace", ["h", "no"]), ("jsxImportSource", ["y", "react", "no"])):
+        if rng.random() < 0.25:
+            options[name] = choose(rng, values)
+    body = f"export function x(...a: any[]): any; export const Frag: any; {space()}"
+    files["h.d.ts"] = f"export declare function h(...a: any[]): any;\nexport declare namespace h {{ {body} }}\nexport declare const Frag: {choose(rng, ['any', 'any', 'string', '() => 1', '(p: { children: 1 }) => any'])};\nexport default h;\n{space()}\n"
+    for m in ("jsx-runtime", "jsx-dev-runtime"):
+        files[f"node_modules/y/{m}.d.ts"] = space() + "\n" + "".join(f"export declare const {n}: any;\n" for n in ("jsx", "jsxs", "jsxDEV", "Fragment") if rng.random() < 0.9)
+    if rng.random() < 0.3:
+        files["jsx.d.ts"] += f"declare function h(...a: any[]): any;\ndeclare namespace h {{ {body} }}\n"
+    notes = ["/** @jsx h */", "/** @jsx h.x */", "/** @jsx no */", "/** @jsxFrag Frag */", "/** @jsxFrag h.Frag */", "/** @jsxFrag null */", "/** @jsxRuntime classic */", "/** @jsxRuntime automatic */",
+             "/** @jsxImportSource y */", "/** @jsxImportSource no */", "/* @jsx h */", "// @jsx h", "/** @jsx h @jsxFrag Frag */", "/** @jsx */"]
+    imports = ['import { h } from "./h";', 'import { h, Frag } from "./h";', 'import * as h from "./h";', 'import h from "./h";', 'import type { h } from "./h";', 'import { h as React } from "./h";', 'import { type h, Frag } from "./h";', 'import h = require("./h");']
+    for n in [n for n in files if n.endswith(".tsx") and rng.random() < 0.8]:
+        files[n] = "".join(choose(rng, notes) + "\n" for _ in range(rng.choice([0, 1, 1, 2]))) + (choose(rng, imports) + "\n" if rng.random() < 0.7 else "") + files[n]
+
+
 def jsx_props(rng, generic=True):
     one = lambda: "{ " + " ".join(f"{choose(rng, JSX_NAMES)}{choose(rng, ['', '?', '?'])}: {choose(rng, [t for t in JSX_TYPES if generic or t not in ('T', 'typeof F0')])};" for _ in range(rng.choice([0, 1, 2, 2, 3, 4]))) + " }"
     r = rng.random()
@@ -3392,6 +3411,8 @@ class Fuzz:
                 for m in ("jsx-runtime", "jsx-dev-runtime"):
                     files[f"node_modules/react/{m}.d.ts"] = (space if rng.random() < 0.5 else "").replace("namespace", "export namespace", 1) + "\n" + "".join(f"export declare const {n}: any;\n" for n in names)
                 files["node_modules/react/index.d.ts"] = "export declare const a: any;\n"
+            if rng.random() < 0.4:
+                jsx_factories(rng, files, o)
             for _ in range(2):
                 go = self.semantic(rng, files, dict(o), "jsx")
                 bad = {at[0] for at, _ in diagnostics(go.out)[0]} if go and parser_errors(go) else ()
