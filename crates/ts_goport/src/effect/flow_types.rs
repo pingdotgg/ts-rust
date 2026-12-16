@@ -29,6 +29,7 @@ impl Checker {
     /// (a loop, an inference, a contextual type).
     // An `auto` type is not kept: its parts are the types of expressions, and
     // each check of an expression can make a new one.
+    #[inline(never)]
     pub(crate) fn flow_walk_once(
         &mut self,
         reference: Node,
@@ -43,36 +44,36 @@ impl Checker {
             && self.instantiation_stack.is_empty()
             && declared_type != self.auto_type
             && declared_type != self.auto_array_type;
-        let walk = |c: &mut Self| {
-            c.flow_walk(
-                reference,
-                declared_type,
-                initial_type,
-                flow_container,
-                flow_node,
-            )
-        };
-        if !is_alone {
-            return walk(self);
-        }
-        let kept = self
-            .job
-            .flow_types
-            .get()
-            .and_then(|kept| kept.get(&reference));
-        if let Some(&kept) = kept
-            && kept.declared_type == declared_type
-            && kept.initial_type == initial_type
-            && kept.flow_container == flow_container
+        let kept = self.job.flow_types.get();
+        let kept = kept.and_then(|kept| kept.get(&reference)).copied();
+        let kept = kept.filter(|kept| {
+            is_alone
+                && kept.declared_type == declared_type
+                && kept.initial_type == initial_type
+                && kept.flow_container == flow_container
+        });
+        // A debug build walks again and compares.
+        if let Some(kept) = kept
+            && !cfg!(debug_assertions)
         {
-            debug_assert_eq!(walk(self), kept.flow_type, "a kept flow type");
             self.add_instantiations(kept.instantiations);
             return kept.flow_type;
         }
         let state = |c: &Self| (c.unfinished_reads(), c.job.changes());
         let (before, count) = (state(self), self.total_instantiation_count);
-        let flow_type = walk(self);
-        if state(self) == before
+        let flow_type = self.flow_walk(
+            reference,
+            declared_type,
+            initial_type,
+            flow_container,
+            flow_node,
+        );
+        debug_assert!(
+            kept.is_none_or(|kept| kept.flow_type == flow_type),
+            "a kept flow type"
+        );
+        if is_alone
+            && state(self) == before
             && let Some(flow_types) = self.job.flow_types.get_mut()
         {
             let kept = KeptWalk {
