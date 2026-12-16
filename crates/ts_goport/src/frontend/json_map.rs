@@ -49,6 +49,10 @@ fn write_map<'a>(
 trait StringMap {
     fn is_empty(&self) -> bool;
     fn clear(&mut self);
+    /// The text of the key for the member name `name`.
+    fn read_name(&self, name: String) -> Result<String, JsonError> {
+        Ok(name)
+    }
     /// The value of `key`, and whether the key is new. A new key gets the
     /// zero value.
     fn value(&mut self, key: String) -> (bool, Mut<'_, Json>);
@@ -180,6 +184,7 @@ fn read_go_map(
     while dec.peek_kind() != b'}' {
         let mut key = String::new();
         unmarshal_string_as(dec, &mut key, key_type)?;
+        let key = map.read_name(key)?;
         let first = seen.as_mut().map(|s| s.insert(key.clone()));
         let (new, value) = map.value(key);
         if !allow_dup && !first.unwrap_or(new) {
@@ -286,6 +291,11 @@ pub trait JsonMapKey: Hash + Eq + Clone + Default + 'static {
     const MAP_NAME: &'static str;
     fn text(&self) -> &str;
     fn from_text(text: String) -> Self;
+    /// The Go method `UnmarshalJSONFrom` of the type: the text of the key for
+    /// the member name `name`.
+    fn read_name(name: String) -> Result<String, JsonError> {
+        Ok(name)
+    }
 }
 
 impl<K: JsonMapKey, V: JsonValueType> StringMap for IndexMap<K, V> {
@@ -294,6 +304,9 @@ impl<K: JsonMapKey, V: JsonValueType> StringMap for IndexMap<K, V> {
     }
     fn clear(&mut self) {
         self.clear();
+    }
+    fn read_name(&self, name: String) -> Result<String, JsonError> {
+        K::read_name(name)
     }
     fn value(&mut self, key: String) -> (bool, Mut<'_, Json>) {
         let (new, value) = index_map_value(self, K::from_text(key));

@@ -1,9 +1,8 @@
 //! Go `net/url` subset (go1.27.1 `src/net/url/url.go`,
-//! `src/net/url/encoding_table.go`; go1.27.1 changed only `URL.String` and
-//! added the `Clone` methods, which are not ported): `Parse` for
-//! `lsproto.DocumentUri.FileName`, `PathEscape`, `QueryEscape`,
-//! `PathUnescape` and what they call. Other `net/url` functions are not
-//! ported.
+//! `src/net/url/encoding_table.go`; the `Clone` methods of go1.27.1 are not
+//! ported): `Parse` and `URL.String` for `lsproto.DocumentUri`,
+//! `PathEscape`, `QueryEscape`, `PathUnescape` and what they call. Other
+//! `net/url` functions are not ported.
 //!
 //! PORT: Go strings hold any bytes. A port string is the port form of a Go
 //! string (see `scanner_util::GO_STRING_MARKER`). `unescape` and `escape`
@@ -765,6 +764,84 @@ impl URL {
             }
         }
         escape(&self.fragment, ENCODE_FRAGMENT)
+    }
+
+    // Go: net/url/url.go:798 String
+    /// String reassembles the [URL] into a valid URL string.
+    /// The general form of the result is one of:
+    ///
+    /// - `scheme:opaque?query#fragment`
+    /// - `scheme://userinfo@host/path?query#fragment`
+    ///
+    /// If u.Opaque is non-empty, String uses the first form;
+    /// otherwise it uses the second form.
+    /// Any non-ASCII characters in host are escaped.
+    /// To obtain the path, String uses u.EscapedPath().
+    ///
+    /// In the second form, the following rules apply:
+    /// - if u.Scheme is empty, scheme: is omitted.
+    /// - if u.User is nil, userinfo@ is omitted.
+    /// - if u.Host is empty, host/ is omitted.
+    /// - if u.Scheme and u.Host are empty and u.User is nil,
+    ///   the entire scheme://userinfo@host/ is omitted.
+    /// - if u.Host is non-empty and u.Path begins with a /,
+    ///   the form host/path does not add its own /.
+    /// - if u.RawQuery is empty, ?query is omitted.
+    /// - if u.Fragment is empty, #fragment is omitted.
+    pub fn string(&self) -> String {
+        let mut buf = String::with_capacity(self.path.len() + self.opaque.len() + 16);
+        if !self.scheme.is_empty() {
+            buf += &self.scheme;
+            buf.push(':');
+        }
+        if !self.opaque.is_empty() {
+            buf += &self.opaque;
+        } else {
+            let has_authority = !self.host.is_empty() || self.user.is_some();
+            if (!self.scheme.is_empty() || has_authority) && !(self.omit_host && !has_authority) {
+                if has_authority || !self.path.is_empty() {
+                    buf += "//";
+                }
+                if let Some(user) = &self.user {
+                    buf += &user.string();
+                    buf.push('@');
+                }
+                if !self.host.is_empty() {
+                    buf += &escape(&self.host, ENCODE_HOST);
+                }
+            }
+            let path = self.escaped_path();
+            let mut path = path.as_str();
+            if self.omit_host && !has_authority && path.starts_with("//") {
+                // Escape the first / in a path starting with "//" and no authority
+                // so that re-parsing the URL doesn't turn the path into an authority
+                // (e.g., Path="//host/p" producing "http://host/p").
+                buf += "%2F";
+                path = &path[1..];
+            }
+            if !path.is_empty() && !path.starts_with('/') && !self.host.is_empty() {
+                buf.push('/');
+            }
+            // RFC 3986 §4.2
+            // A path segment that contains a colon character (e.g., "this:that")
+            // cannot be used as the first segment of a relative-path reference, as
+            // it would be mistaken for a scheme name. Such a segment must be
+            // preceded by a dot-segment (e.g., "./this:that") to make a relative-
+            // path reference.
+            if buf.is_empty() && path.split('/').next().is_some_and(|s| s.contains(':')) {
+                buf += "./";
+            }
+            buf += path;
+        }
+        if self.force_query || !self.raw_query.is_empty() {
+            buf.push('?');
+            buf += &self.raw_query;
+        }
+        if !self.fragment.is_empty() {
+            buf.push('#');
+            buf += &self.escaped_fragment();
+        }
+        buf
     }
 }
 
