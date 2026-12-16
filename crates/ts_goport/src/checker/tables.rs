@@ -518,7 +518,7 @@ pub struct ObjectIds {
     /// The ids that the checkers of a store took.
     taken: StoreOnly<Arc<AtomicU32>>,
     /// In a store: the first id of each block that the running job has used
-    /// (`start_job`), in the order of time.
+    /// (`start_job`), in the order of the ids.
     blocks: Vec<u32>,
     /// The last id before the running job.
     before_job: u32,
@@ -579,15 +579,19 @@ impl ObjectIds {
     /// The job of `other` is also the one of this checker, and comes first.
     pub fn join_job(&mut self, other: &ObjectIds) {
         self.before_job = other.before_job;
-        self.blocks.splice(..0, other.blocks.iter().copied());
+        self.blocks.extend_from_slice(&other.blocks);
+        self.blocks.sort_unstable();
     }
 
     /// Has this checker given `id` since the last `start_job`?
     #[must_use]
     pub fn is_of_job(&self, id: u32) -> bool {
-        id > self.before_job
-            && (!self.taken.is_some()
-                || (self.blocks.iter().rev()).any(|&first| id.wrapping_sub(first) < ID_BLOCK))
+        if id <= self.before_job || !self.taken.is_some() {
+            return id > self.before_job;
+        }
+        // PERF: a job that reaches a limit of Go has thousands of blocks.
+        let after = self.blocks.partition_point(|&first| first <= id);
+        after > 0 && id - self.blocks[after - 1] < ID_BLOCK
     }
 }
 
