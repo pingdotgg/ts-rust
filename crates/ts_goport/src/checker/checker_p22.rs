@@ -760,7 +760,6 @@ impl Checker {
         let mut t: TypeId;
         if target.is_some() {
             let target_return_type = self.get_return_type_of_signature(target);
-            self.read_in_text(target.resolved_return_type());
             t = self.instantiate_type(target_return_type, mapper);
         } else if composite.is_some() {
             let mut return_types = Vec::with_capacity(composite.signatures().len());

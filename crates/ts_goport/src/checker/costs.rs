@@ -24,11 +24,19 @@
 //! before it, they go away: the sum can be too small by these once.
 //! A small value has no cost. So the sum is a little too small when an
 //! expression reads many small values that other threads have made.
+//!
+//! # What a computation has found
+//!
+//! A computation that has found an error, or has added a callback, leaves a note,
+//! too (`Checker::note_in_facts`). Then its value has a cost, also when it is
+//! small. So a file meets what the computation has found where it first needs the
+//! value. There a checker of Go makes the value, and can drop some of it
+//! (`Checker::meet_finds`).
 
 use crate::checker::frames::Slot;
 use crate::checker::store_stats::Stats;
 use crate::prelude::*;
-use goport_cell::cost::{CostId, MANY, RESTART, total_of, value_of};
+use goport_cell::cost::{Cost, CostId, FINDS, MANY, RESTART, has_finds, total_of, value_of};
 use goport_cell::frames::Time;
 use goport_cell::list::Word;
 
@@ -55,10 +63,44 @@ const SMALL: u32 = 2048;
 /// See `Checker::pay`.
 const END: u32 = u32::MAX;
 
+/// What the computation of a value has found: errors, callbacks, and errors that
+/// Go drops for each reader. These bits are the last part of its cost.
+pub(super) const FOUND_ERROR: u32 = 1;
+pub(super) const FOUND_CALLBACK: u32 = 2;
+pub(super) const FOUND_DROPPED: u32 = 4;
+
+/// The last part of `cost` when it says what the computation has found, else 0.
+fn finds_of(cost: &Cost) -> u32 {
+    (cost.parts.last().copied())
+        .filter(|&part| part <= FINDS)
+        .unwrap_or(0)
+}
+
+/// The slots of this value, and of the ones that its computation has read, with
+/// `finds_of` their cost.
+fn slots_with_finds(id: CostId) -> Vec<u64> {
+    let (mut slots, mut open) = (Vec::new(), vec![id]);
+    let mut known = FxHashSet::default();
+    while let Some(id) = open.pop() {
+        let cost = id.get();
+        if cost.has_finds && known.insert(cost.slot) {
+            if finds_of(cost) != 0 {
+                slots.push(cost.slot);
+            }
+            open.extend(cost.parts.iter().filter_map(|&part| CostId::of(part)));
+        }
+    }
+    slots
+}
+
 const RECENT: usize = 64;
 
 fn total_of_notes(notes: &[(Time, u32)]) -> u32 {
     total_of(notes.iter().map(|&(_, note)| note))
+}
+
+fn have_finds(notes: &[(Time, u32)]) -> bool {
+    has_finds(notes.iter().map(|&(_, note)| note))
 }
 
 /// What the check of one file knows about costs.
@@ -200,12 +242,12 @@ impl Checker {
         if costs.expression != expression {
             costs.expression = expression;
             (self.frames.values).mark_notes(RESTART, self.frames.count_start, |notes| {
-                total_of_notes(notes) == MANY
+                total_of_notes(notes) == MANY || have_finds(notes)
             });
         }
     }
 
-    fn note(&self, note: u32) {
+    pub(super) fn note(&self, note: u32) {
         self.end_old_notes();
         self.frames.values.note(note);
     }
@@ -215,6 +257,9 @@ impl Checker {
     pub(super) fn read_cost<S: Slot>(&self, slot: S, id: CostId) {
         Stats::add(|stats| &stats.cost_reads, 1);
         self.note(id.word());
+        if id.get().has_finds && self.is_in_text() {
+            self.read_in_text(|| slots_with_finds(id));
+        }
         // Another thread was faster than this one, which has done the work,
         // too.
         let is_own = self.frames.values.place(slot.code()).is_some();
@@ -254,11 +299,17 @@ impl Checker {
         // The next part is the last one. `END`: the ones of a cost end here,
         // and `before` has the count that it began with.
         let (mut parts, mut before) = (Vec::new(), Vec::new());
+        let mut met = Vec::new();
+        let is_in_text = self.is_in_text();
         let mut next = id.word();
         loop {
             if let Some(id) = CostId::of(next) {
                 let cost = id.get();
                 if costs.known.insert(cost.slot) {
+                    let finds = finds_of(cost);
+                    if finds & FOUND_DROPPED != 0 || finds != 0 && is_in_text {
+                        met.push(cost.slot);
+                    }
                     before.push(count);
                     parts.push(END);
                     parts.extend(cost.parts.iter().rev());
@@ -268,7 +319,7 @@ impl Checker {
             } else if next == END {
                 // As in `end_inner_count`.
                 count = count.max(before.pop().unwrap_or(0));
-            } else {
+            } else if next > FINDS {
                 count += i64::from(next);
                 most = most.max(count);
             }
@@ -279,7 +330,13 @@ impl Checker {
             costs.paid = count - own;
             drop(costs);
             self.test_limit(most);
+            self.meet_finds(&met);
         }
+    }
+
+    /// This job has not computed or paid `slot` before. Now it has.
+    pub(super) fn is_new_slot(&self, slot: u64) -> bool {
+        self.frames.costs.borrow_mut().known.insert(slot)
     }
 
     /// The running computation ends with `value`. Gives back the cost of the
@@ -312,7 +369,8 @@ impl Checker {
             // No other file gets the value.
             return None;
         }
-        if self.frames.values.read_notes(total_of_notes) < SMALL {
+        let has_finds = self.frames.values.read_notes(have_finds);
+        if !has_finds && self.frames.values.read_notes(total_of_notes) < SMALL {
             // The notes stay with the computation around this one.
             return None;
         }
@@ -326,9 +384,12 @@ impl Checker {
                     }
                     _ => parts.push(TICK),
                 }
-            } else if note == RESTART || known.insert(note) {
+            } else if note == RESTART || note > FINDS && known.insert(note) {
                 parts.push(note);
             }
+        }
+        if has_finds {
+            parts.extend(self.finds_of_fact(slot));
         }
         Stats::add(|stats| &stats.costs, 1);
         CostId::new(value, slot, parts)

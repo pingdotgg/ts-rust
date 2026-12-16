@@ -2923,21 +2923,27 @@ fn places_with(tables: &VersionTables, checkers: &[usize]) -> Vec<(usize, usize)
 /// more.
 const FILES_IN_LINE: usize = 16;
 
+/// Fast mode: with fewer nodes to check, the lines are the ones of Go. Its
+/// checkers need about 30 ms for each. So the pass and the check of the whole
+/// program (`second_check.rs`) give one answer.
+const NODES_FOR_LINES: usize = 100_000;
+
 /// Fast mode: as `place_in_go`, when Go has many checkers: 16, or more in a large
 /// program. Then a checker has few files, and they belong together. This is its
 /// line. In a program for which Go gives one answer with each number of
-/// checkers, no other file can change what it says about `file`. With
-/// `--checkers` the lines are the ones of that number.
+/// checkers, no other file can change what it says about `file`. In a small
+/// program, and with `--checkers`, the lines are the ones of `place_in_go`.
 fn place_in_line(file: Node) -> (usize, usize) {
     with_tables(|tables| {
         let places = tables.places_in_lines.get_or_init(|| {
-            if options().checkers.is_some() {
+            let files = tables.source_files.iter();
+            let checked = files.filter(|&&file| !skip_type_checking(file, false));
+            let (count, nodes) = checked.fold((0, 0), |(count, nodes), &file| {
+                (count + 1, nodes + source_file_info(file).node_count)
+            });
+            if options().checkers.is_some() || nodes < NODES_FOR_LINES {
                 return places_with(tables, tables.go_split.checkers());
             }
-            let files = tables.source_files.iter();
-            let count = files
-                .filter(|&&file| !skip_type_checking(file, false))
-                .count();
             let count = (count / FILES_IN_LINE).clamp(16, 256);
             places_with(tables, &tables.go_split.split(count))
         });

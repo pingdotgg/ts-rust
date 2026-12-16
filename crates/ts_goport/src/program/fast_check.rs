@@ -689,7 +689,7 @@ impl Pass {
             is_as_go: false,
             lookups,
         };
-        let mut doubts = std::mem::take(&mut checker.job.doubts);
+        let mut doubts = checker.job.doubts.take();
         // Also the errors of the start in this file.
         let found = checker.job.diagnostics.all().iter();
         let cycle_errors = found.filter(|error| CYCLE_CODES.contains(&error.code));
