@@ -180,6 +180,7 @@ function portNotice() {
         ...part("Go license", path.join(repoRoot, "licenses", "Go-LICENSE.txt")),
         ...part("Unicode license", path.join(repoRoot, "licenses", "Unicode-LICENSE.txt")),
         ...part("memfast license", path.join(repoRoot, "licenses", "memfast-LICENSE.txt")),
+        ...part("MinGW-w64 license", path.join(repoRoot, "licenses", "MinGW-w64-LICENSE.txt")),
     ].join("\n");
 }
 function writeLicense(dir) {

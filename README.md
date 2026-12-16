@@ -396,7 +396,8 @@ run with
 ### Develop on Windows
 
 CI builds and tests `x86_64-pc-windows-msvc` (the Windows job of
-[ci.yml](.github/workflows/ci.yml)).
+[ci.yml](.github/workflows/ci.yml)). The shipped tsc.exe is a `gnullvm` build
+(`crates/ts_goport/scripts/build-release.sh` tells why).
 
 - Install Rust with the MSVC toolchain (rustup's default on Windows) and the Visual Studio Build
   Tools (C++ workload).
