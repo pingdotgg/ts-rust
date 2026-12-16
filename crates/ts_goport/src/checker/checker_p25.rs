@@ -193,8 +193,12 @@ impl Checker {
             // parameters that are in scope (and therefore potentially referenced). For type literals that
             // aren't the right hand side of a generic type alias declaration we optimize by reducing the
             // set of type parameters to those that are possibly referenced in the literal.
+            let reads = self.unfinished_reads();
             let mut type_parameters =
                 self.get_outer_type_parameters(declaration, true /*includeThisTypes*/);
+            // A function around the declaration can get type parameters from
+            // its context. Then the list comes with the context.
+            let is_final = reads == self.unfinished_reads();
             if target.alias().type_arguments().is_empty() {
                 if t_object_flags
                     .intersects(ObjectFlags::REFERENCE | ObjectFlags::INSTANTIATION_EXPRESSION_TYPE)
@@ -216,7 +220,11 @@ impl Checker {
             }
             // An empty list is not nil, so the walk runs once per declaration.
             outer_type_parameters = self.list_non_nil(&type_parameters);
-            outer_type_parameters = self.set_final(slot, outer_type_parameters);
+            outer_type_parameters = if is_final {
+                self.set_final(slot, outer_type_parameters)
+            } else {
+                self.set(slot, outer_type_parameters)
+            };
         }
         (slot, outer_type_parameters)
     }
@@ -426,16 +434,24 @@ impl Checker {
                         .flags()
                         .intersects(TypeFlags::UNION | TypeFlags::NEVER)
                 {
+                    let mut tags =
+                        self.tag_loop(root, &type_arguments, distribution_type, for_constraint);
                     result = self.map_type_with_alias(
                         distribution_type,
                         &mut |c: &mut Checker, t: TypeId| -> TypeId {
-                            let prepended = c.prepend_type_mapping(check_type, t, new_mapper);
-                            c.get_conditional_type(
-                                root,
-                                prepended,
-                                for_constraint,
-                                TypeAliasId::NIL,
-                            )
+                            let evaluate = |c: &mut Checker| {
+                                let prepended = c.prepend_type_mapping(check_type, t, new_mapper);
+                                c.get_conditional_type(
+                                    root,
+                                    prepended,
+                                    for_constraint,
+                                    TypeAliasId::NIL,
+                                )
+                            };
+                            match &mut tags {
+                                Some(tags) => c.map_tagged_member(tags, t, evaluate),
+                                None => evaluate(c),
+                            }
                         },
                         alias,
                     );

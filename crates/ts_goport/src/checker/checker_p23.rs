@@ -922,7 +922,7 @@ impl Checker {
         if known.is_some() {
             return known;
         }
-        let frame = self.begin();
+        let frame = self.begin_fact(slot);
         let mapped_type = links.containing_type();
         let pushed = self.push_type_resolution(
             TypeSystemEntity::Symbol(symbol),
