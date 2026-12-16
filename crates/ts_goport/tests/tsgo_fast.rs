@@ -538,6 +538,50 @@ fn a_circle_in_the_check_of_a_type_loses_no_error() {
     }
 }
 
+/// The variances of `Obj` and `Val` depend on which of them is asked first. A
+/// checker of Go with both files has them from the check of `lib.ts`. (Angular
+/// has this in `ast_value.ts`.)
+#[test]
+fn the_first_file_of_a_checker_decides_the_variances_of_a_circle() {
+    let lib = "type Rec<T> = T extends Record<string, any> ? T : never;
+export class Obj<T extends object> {
+    static parse<T extends object>(): Obj<T> { return new Obj<T>(); }
+    object<K extends keyof T & string>(k: K): Obj<Rec<T[K]>> { return new Obj<Rec<T[K]>>(); }
+    value<K extends keyof T & string>(k: K): Val<T[K]> { return new Val<T[K]>(''); }
+}
+export class Val<T> {
+    brand: T = null!;
+    constructor(readonly text: string) {}
+    object(this: T extends object ? this : never): Obj<Rec<T>> { return Obj.parse<Rec<T>>(); }
+    list(): Val<unknown>[] { return ['a'].map((it) => new Val(it)); }
+}
+";
+    let user = "import { Obj } from './lib';
+declare function f(o: Obj<{ a: 1; b: 1 }>): void;
+export const g = (o: Obj<{ a: 1 }>) => f(o);
+";
+    let files = [("lib.ts", lib), ("use.ts", user)].map(|(name, text)| (name.into(), text.into()));
+    let dir = scratch("circle_of_variances", &files);
+    for (checkers, errors) in [("1", 0), ("4", 1)] {
+        let args = [
+            "--noEmit",
+            "--strict",
+            "--checkers",
+            checkers,
+            "use.ts",
+            "--fast",
+        ];
+        let text = stdout(&tsgo(&dir, &args[..args.len() - 1], &[]));
+        assert_eq!(text.matches(": error TS").count(), errors, "{text}");
+        for threads in ["1", "4"] {
+            let fast = tsgo(&dir, &args, &[("GOPORT_STORE_THREADS", threads)]);
+            let label = format!("{checkers} checkers, {threads} threads");
+            assert_eq!(stdout(&fast), text, "{label}");
+        }
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}
+
 /// `index.ts` gives `ApiModules` a second symbol. Go adds the member with the
 /// computed name to the symbol that is asked first. (The packages of
 /// `@reduxjs/toolkit` have this form.)
