@@ -415,7 +415,9 @@ impl Checker {
 
     fn checked_file_index(&self) -> usize {
         let file = self.checking_file;
-        file.is_some().then(|| file.file_index()).unwrap_or_default()
+        file.is_some()
+            .then(|| file.file_index())
+            .unwrap_or_default()
     }
 
     /// The check of a file starts, and it has no sign yet.

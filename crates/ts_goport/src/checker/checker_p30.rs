@@ -1,9 +1,9 @@
 //! Port of typescript-go `internal/checker/checker.go` lines 26861-27804.
 
 use super::checker_p32::as_strs;
+use crate::checker::job_order::ConstraintOfJob;
 use crate::diagnostics::Message;
 use crate::jsnum::Number;
-use crate::checker::job_order::ConstraintOfJob;
 use crate::prelude::*;
 use goport_cell::small::SmallVec;
 
@@ -1013,8 +1013,7 @@ impl Checker {
         let mut constraint = self.base_constraint_from_next(t, chain);
         let depth = chain.deepest - level;
         chain.deepest = chain.deepest.max(deepest);
-        let is_for_job =
-            constraint != known && (chain.needs_order || level > 0 && depth >= CUT);
+        let is_for_job = constraint != known && (chain.needs_order || level > 0 && depth >= CUT);
         chain.needs_order |= needs_order;
         if known.is_nil() && !self.pop_type_resolution() {
             if t.flags().intersects(TypeFlags::TYPE_PARAMETER) {
@@ -1075,13 +1074,7 @@ impl Checker {
     }
 
     /// This job has asked for the base constraint of `t`.
-    fn note_constraint(
-        &mut self,
-        t: TypeId,
-        constraint: TypeId,
-        depth: usize,
-        needs_order: bool,
-    ) {
+    fn note_constraint(&mut self, t: TypeId, constraint: TypeId, depth: usize, needs_order: bool) {
         let note = ConstraintOfJob {
             constraint,
             depth: depth.min(CUT) as u8,

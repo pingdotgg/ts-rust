@@ -475,9 +475,14 @@ impl Pass {
     fn know_order(&self, i: usize, imports: FxHashSet<Node>) -> bool {
         let mut state = self.lock();
         let imports = imports.into_iter();
-        let imports: Vec<usize> = imports.filter_map(|it| self.position[it.file_index()]).collect();
+        let imports: Vec<usize> = imports
+            .filter_map(|it| self.position[it.file_index()])
+            .collect();
         let is_known = |import| state.known_order.contains(import);
-        if imports.iter().any(|import| state.results[*import].is_some() && !is_known(import)) {
+        if imports
+            .iter()
+            .any(|import| state.results[*import].is_some() && !is_known(import))
+        {
             return false;
         }
         if !imports.iter().all(is_known) {
@@ -526,11 +531,7 @@ impl Pass {
         // without the cycle.
         let is_silent = has_cycle && cycle_errors.is_empty();
         let order_shows = is_silent
-            || has_cycle
-                && !is_equal(
-                    &check_backwards(checker, file, check),
-                    &checked.diagnostics,
-                );
+            || has_cycle && !is_equal(&check_backwards(checker, file, check), &checked.diagnostics);
         if has_doubt {
             // The outputs are of the types of one order.
             has_doubt = self.emit.is_some()
@@ -743,7 +744,11 @@ impl Pass {
             send_thread_job(me, move || check_line(me, line, check))
         });
         let results = wait_jobs(jobs.collect());
-        lines.concat().into_iter().zip(results.into_iter().flatten()).collect()
+        lines
+            .concat()
+            .into_iter()
+            .zip(results.into_iter().flatten())
+            .collect()
     }
 
     /// Tests the facts of the checkers after the last file, or when the pass
@@ -849,7 +854,9 @@ impl Pass {
             // The emit asks for the errors again, when all files are checked.
             let is_new = |e: &&LaterError| {
                 let mut own = results[e.file].own.iter();
-                !e.is_public && self.goes_before(e.file, e.job) && !own.any(|own| is_same(own, &e.error))
+                !e.is_public
+                    && self.goes_before(e.file, e.job)
+                    && !own.any(|own| is_same(own, &e.error))
             };
             let changed = errors.iter().find(is_new).map(|error| error.file);
             // The jobs have made outputs, or not, for another result.
@@ -884,7 +891,9 @@ impl Pass {
         }
         self.change_errors(&mut results, errors, &used, check);
         let globals = results.iter_mut();
-        let globals = globals.flat_map(|r| std::mem::take(&mut r.globals)).collect();
+        let globals = globals
+            .flat_map(|r| std::mem::take(&mut r.globals))
+            .collect();
         let results: Vec<_> = results.into_iter().map(|r| r.diagnostics).collect();
         let is_same = |(i, found): &&(usize, Vec<Diagnostic>)| is_equal(found, &results[*i]);
         if let Some(&(i, _)) = limits.iter().find(|found| !is_same(found)) {
@@ -918,7 +927,8 @@ impl Pass {
             let own = std::mem::take(&mut results[i].own);
             let count = own.len() as i32;
             for error in own {
-                let is_used = |(file, other): &(usize, Diagnostic)| *file == i && is_same(other, &error);
+                let is_used =
+                    |(file, other): &(usize, Diagnostic)| *file == i && is_same(other, &error);
                 if !used.iter().any(is_used) {
                     all.add(error);
                 }

@@ -8,8 +8,8 @@
 //! `TypeFacts`, `IterationUse`, `IterationTypeKind`) are generated in
 //! `crate::flags` and are not repeated here.
 
-use crate::checker::member_layout::MemberLayouts;
 use crate::checker::job_order::JobOrder;
+use crate::checker::member_layout::MemberLayouts;
 use crate::checker::shared_rules::{RulesOfMode, SharedRules, Unsettled};
 use crate::checker::tables::ObjectIds;
 use crate::checker::worker::{Start, Tables};

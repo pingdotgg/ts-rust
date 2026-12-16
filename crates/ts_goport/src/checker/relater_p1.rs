@@ -471,9 +471,7 @@ impl Relation {
         }
         match key {
             RelationKey::Plain(key) => self.get_plain(key),
-            RelationKey::Generic(key) => {
-                without_maker(self.generic.get(key).unwrap_or_default())
-            }
+            RelationKey::Generic(key) => without_maker(self.generic.get(key).unwrap_or_default()),
         }
     }
 

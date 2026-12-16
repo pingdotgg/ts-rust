@@ -401,12 +401,7 @@ impl Checker {
 
     /// How many levels of parts `t` has (`for_each_part`), and elements of the
     /// tuples in them. `known`: the types that have been counted.
-    fn size_of_type(
-        &self,
-        t: TypeId,
-        above: u32,
-        known: &mut FxHashMap<TypeId, u32>,
-    ) -> u32 {
+    fn size_of_type(&self, t: TypeId, above: u32, known: &mut FxHashMap<TypeId, u32>) -> u32 {
         if let Some(&size) = known.get(&t) {
             return size;
         }
