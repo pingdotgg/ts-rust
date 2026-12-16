@@ -734,9 +734,10 @@ impl Checker {
     /// variable, such as `A<T>` of `type A<T> = 1 | 2`.
     ///
     /// Go instantiates the type when it is not known yet, and else it keeps the
-    /// member with its type (checker.go:21205). It is known when the check of
-    /// the declaration is done. In all other cases this file can have asked for
-    /// it before or not. That shows only in a text (`read_alias`).
+    /// member with its type (checker.go:21205). It is known when the type node of
+    /// the declaration is checked: Go asks for the type after that
+    /// (`check_variable_like_declaration`). In all other cases this file can have
+    /// asked for it before or not. That shows only in a text (`read_alias`).
     #[cold]
     #[inline(never)]
     pub fn type_with_alias(&mut self, t: TypeId, mapper: MapperId, declaration: Node) -> TypeId {
@@ -745,7 +746,9 @@ impl Checker {
             let is_known = declaration.is_some() && {
                 let file = get_source_file_of_node(declaration);
                 if file == self.job_order.file {
-                    declaration.pos() < self.current_node.pos()
+                    let type_node = declaration.type_();
+                    let now = self.current_node.pos();
+                    declaration.pos() < now && (type_node.is_nil() || type_node.end() <= now)
                 } else {
                     self.is_checked_before(file)
                 }
