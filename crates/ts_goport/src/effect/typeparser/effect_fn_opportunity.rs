@@ -172,7 +172,7 @@ impl TypeParser<'_> {
         }
         let symbol = match node.kind() {
             SyntaxKind::Identifier => self.get_symbol_at_location(node),
-            SyntaxKind::ShorthandPropertyAssignment => {
+            SyntaxKind::ShorthandPropertyAssignment if !skip(node.name()) => {
                 self.checker.get_shorthand_assignment_value_symbol(node)
             }
             _ => SymbolId::NIL,

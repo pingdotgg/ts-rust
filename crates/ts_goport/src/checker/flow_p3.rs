@@ -466,7 +466,7 @@ impl Checker {
             // first, it asks for `symbol`, meets itself, and that is an error.
             // So each job has to find out itself.
             if self.has_frames() && self.type_resolutions.last().is_some_and(|r| r.time > time) {
-                self.never_final();
+                self.close_cycle(time);
             }
             return TypeId::NIL;
         }

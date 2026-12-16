@@ -27,6 +27,7 @@
 //! `type_order` gives an order that depends only on the types.
 
 use crate::checker::costs::{INSTANTIATION_LIMIT, is_time_to_count};
+use crate::checker::relater_p2::{OrderQuestion, OrderTest};
 use crate::checker::store_stats::Stats;
 use crate::diagnostics::Message;
 use crate::prelude::*;
@@ -282,6 +283,9 @@ pub struct Doubt {
     has_own: bool,
     /// It does not answer one (`ExpandingFlags::unsure`).
     has_unsure: bool,
+    /// This is a test of variances with one answer for all questions
+    /// (`Checker::begin_order_test`). A limit ends it.
+    is_test: bool,
     /// The results of this run since the first open question. They are no
     /// facts yet.
     results: FxHashMap<RelationKey, RelationComparisonResult>,
@@ -331,7 +335,18 @@ impl Relater {
             doubt: *self.doubt.take().unwrap_or_default(),
         }
     }
+
+    /// The comparison has reached a limit. True when it is a test, which has no
+    /// result then. Else the caller has to say what the limit decides.
+    pub fn fails_test(&mut self) -> bool {
+        let is_test = self.doubt.as_ref().is_some_and(|doubt| doubt.is_test);
+        self.overflow |= is_test;
+        is_test
+    }
 }
+
+/// How many comparisons a test of variances makes at most.
+const TEST_SIZE: i32 = 20_000;
 
 impl Doubt {
     #[cold]
@@ -485,6 +500,7 @@ impl Checker {
         self.first_file_decides.set(false);
         self.has_open_order.set(false);
         self.cycle_decides = false;
+        self.meets_cycle.set(false);
         self.job.hides_errors = false;
         self.unsettled = None;
     }
@@ -595,6 +611,7 @@ impl Checker {
     #[inline(never)]
     pub fn cycle_decides(&mut self) {
         self.cycle_decides = true;
+        self.meets_cycle.set(true);
         self.never_final();
     }
 
@@ -698,12 +715,11 @@ impl Checker {
                 rb.doubt = None;
                 return;
             }
-            let knows_failure = rb.knows_failure || rb.knows_deep_failure;
             let work = self.job_order.work - rb.work_before;
             (
                 rb.end_run(answer, self.reliability_flags),
                 rb.kind,
-                knows_failure,
+                rb.knows_failure,
                 work,
             )
         };
@@ -791,6 +807,40 @@ impl Checker {
             }
         }
         self.unsettled = Some(unsettled);
+    }
+
+    /// A comparison for variances begins (`OrderTest`).
+    pub(super) fn begin_order_test(&mut self, r: &mut Relater, order: OrderTest) {
+        if order != OrderTest::OfJob {
+            r.relation_count = TEST_SIZE;
+            r.doubt = Some(Box::new(Doubt {
+                is_guess: true,
+                relates_more: order == OrderTest::Most,
+                has_own: true,
+                is_test: true,
+                results: std::mem::take(&mut self.open_variances.results),
+                ..Doubt::default()
+            }));
+        }
+    }
+
+    /// The comparison `r` for variances has ended, and it has a doubt.
+    pub(super) fn end_order_test(&mut self, r: &mut Relater, order: OrderTest) {
+        let Some(doubt) = r.doubt.take() else {
+            return;
+        };
+        if order != OrderTest::OfJob {
+            self.open_variances.results = doubt.results;
+            self.open_variances.has_failed |= std::mem::take(&mut r.overflow);
+        } else if let Some(open) = self.variance_stack.last() {
+            // The variances are not known before `settle_variances`.
+            self.depends_on(open.time);
+            self.open_variances.questions.push(OrderQuestion {
+                symbol: open.symbol,
+                time: open.time,
+                is_open: doubt.has_unsure,
+            });
+        }
     }
 
     /// Only the files that were checked before decide the comparison that the
@@ -970,13 +1020,13 @@ impl Checker {
     /// comparison that is not done yet as related (`Maybe`) if it does not know
     /// that it failed.
     ///
-    /// Go also takes types that are nested too deep as related. When it knows a
-    /// failure from before, it does not look at the types below, which can be
-    /// nested on top of the ones above.
-    ///
     /// So when another job has made the failure, there are two answers:
     /// this job knows it, or it compares the types here. The second run of
     /// `settle_doubt` takes the other answer.
+    ///
+    /// Go also takes types that are nested too deep as related, but it does not
+    /// look at the types below a failure that it knows. Then the second run
+    /// knows no failure at all: this job can have made some from that one.
     #[cold]
     #[inline(never)]
     pub fn known_failure(
@@ -985,22 +1035,22 @@ impl Checker {
         key: RelationKey,
         result: RelationComparisonResult,
     ) -> RelationComparisonResult {
-        let has_text = r.error_node.is_some();
-        let above = r.source_stack.len().min(r.target_stack.len());
-        let is_deep = above > 0 && above + result.failure_depth() >= 3;
-        // PERF: the first test needs no lookup.
-        if !(has_text || is_deep) || !self.relation_of(r.kind).borrow().is_failure_of_other(key) {
+        let is_of_other = || self.relation_of(r.kind).borrow().is_failure_of_other(key);
+        if r.error_node.is_nil() || !(r.knows_deep_failure || is_of_other()) {
             return result;
         }
-        r.knows_failure |= has_text;
-        r.knows_deep_failure |= is_deep;
         match &r.doubt {
             // The other answer relates more types.
             Some(doubt) if doubt.is_guess && doubt.relates_more => {
                 r.questions += 1;
                 doubt.results.get(&key).copied().unwrap_or_default()
             }
-            _ => result,
+            _ => {
+                let above = r.source_stack.len().min(r.target_stack.len());
+                r.knows_deep_failure |= above > 0 && above + result.failure_depth() >= 3;
+                r.knows_failure = true;
+                result
+            }
         }
     }
 

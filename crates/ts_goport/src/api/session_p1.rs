@@ -3820,7 +3820,7 @@ impl Session {
             is_default_library: program.is_source_file_default_library(source_file.path()),
             is_from_external_library: program.is_source_file_from_external_library(&source_file),
             package_json_type: meta_data.package_json_type,
-            package_json_directory: meta_data.package_json_directory,
+            package_json_directory: meta_data.package_json_directory.to_string(),
             implied_node_format: meta_data.implied_node_format.0,
         }))
     }

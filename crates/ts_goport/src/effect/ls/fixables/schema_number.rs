@@ -8,7 +8,8 @@ pub static SCHEMA_NUMBER_FIX: Fixable = Fixable {
     fix_ids: &["schemaNumber_fix"],
     fix: Fix::Nodes(NUMBER_REFERENCES, |ctx, node| {
         let sf = ctx.source_file;
-        let Some((name, finite)) = schema_number(ctx.tp, sf, node) else {
+        let flows = ctx.tp.piping_flows(sf, false);
+        let Some((name, finite)) = schema_number(ctx.tp, flows, node) else {
             return;
         };
         let in_access = name.kind() == SyntaxKind::Identifier

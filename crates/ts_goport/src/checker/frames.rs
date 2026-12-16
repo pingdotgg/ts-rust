@@ -1006,6 +1006,8 @@ impl Slot for Report {
 pub struct Frames {
     pub(super) values: goport_cell::frames::Frames<Place>,
     pub(super) costs: RefCell<Costs>,
+    /// The time of the last `begin_count`.
+    pub(super) count_start: Time,
     /// The inference contexts of the running computations and their starts.
     contexts: Vec<(Time, InferenceContextId)>,
     /// The newest loop that was read (`Checker::reads_loop`).
@@ -1163,6 +1165,7 @@ impl Frames {
         Self {
             values: goport_cell::frames::Frames::new(on),
             costs: RefCell::default(),
+            count_start: 0,
             contexts: Vec::new(),
             read_loop: Cell::new(0),
             has_own_kinds: HAS_STORE && on && (own_kinds().kinds | own_kinds().fields) != 0,
@@ -1252,12 +1255,14 @@ impl Checker {
 
     #[inline(never)]
     fn begin_shared(&mut self) {
-        self.frames.values.begin(self.job.changes());
+        let count = self.count();
+        self.frames.values.begin(self.job.changes(), count);
     }
 
     #[inline(never)]
     fn begin_fact_shared(&mut self, code: u64) {
-        self.frames.values.begin_place(code, self.job.changes());
+        let count = self.count();
+        (self.frames.values).begin_place(code, self.job.changes(), count);
     }
 
     /// As `begin`, for a fact whose computation can ask for the same fact again
@@ -1315,6 +1320,7 @@ impl Checker {
 
     #[inline(never)]
     fn finish_shared<S: Slot>(&mut self, slot: S, value: S::Value) -> S::Value {
+        self.end_count();
         let is_unread = self.frames.values.is_unread();
         if is_unread && value.to_bits() != 0 && self.is_only_for_slot(slot) {
             return match self.publish_to_slot(slot, value) {
@@ -1417,6 +1423,7 @@ impl Checker {
 
     #[inline(never)]
     fn finish_final_shared<S: Slot>(&mut self, slot: S, value: S::Value) -> S::Value {
+        self.end_count();
         let start = self.frames.values.start();
         if self.low() != FINAL {
             self.close_inference_contexts(start);
@@ -1575,6 +1582,7 @@ impl Checker {
 
     #[inline(never)]
     fn end_shared(&mut self) {
+        self.end_count();
         if self.frames.values.is_unread() {
             return self.frames.values.end_unread();
         }
@@ -1583,6 +1591,7 @@ impl Checker {
 
     #[inline(never)]
     fn end_slowly(&mut self) {
+        self.end_marks();
         self.close_inference_contexts(self.frames.values.start());
         if let Some(group) = self.frames.values.end()
             && !self.publish(&group.values)
@@ -1597,9 +1606,10 @@ impl Checker {
     pub(crate) fn forget(&mut self, frame: Frame) {
         std::mem::forget(frame);
         if self.shares() {
+            self.end_count();
             let start = self.frames.values.start();
             let mark = self.frames.values.lose_running();
-            let _ = self.job.undo(mark);
+            let _ = self.undo_changes(mark);
             self.lose_memos(start);
         }
     }
@@ -1636,8 +1646,23 @@ impl Checker {
 
     /// Takes back what a lost computation has changed in the job.
     fn undo_job(&mut self, mark: u32) {
-        Stats::add(|stats| &stats.undone_errors, self.job.undo(mark));
+        let errors = self.undo_changes(mark);
+        Stats::add(|stats| &stats.undone_errors, errors);
         self.forget_printed_types();
+    }
+
+    /// The part of `undo_job` that a trial needs, too. Returns how many errors
+    /// are gone.
+    fn undo_changes(&mut self, mark: u32) -> usize {
+        for (signature, type_parameters, this) in self.job.late_signatures(mark) {
+            // All threads see the signature when its function is checked.
+            let checked = ContextChecked(signature.declaration());
+            if self.get(checked) == NodeCheckFlags::NONE {
+                signature.set_type_parameters(type_parameters);
+                signature.set_this_parameter(this);
+            }
+        }
+        self.job.undo(mark)
     }
 
     /// The values go to their slots in one step, or none of them does because
@@ -1716,11 +1741,10 @@ impl Checker {
     /// No other computation runs.
     #[cfg(debug_assertions)]
     pub(super) fn alone<T>(&mut self, compute: impl FnOnce(&mut Self) -> T) -> T {
-        // As each expression does. Else all of them reach the limit together,
-        // also with the costs that they pay (`Checker::expression`).
-        self.instantiation_count = 0;
-        self.infer_memo.checked_expressions += 1;
         let statement = self.frames.values.begin_statement(false);
+        // As each expression does. Else all of them reach the limit together,
+        // also with the costs that they pay.
+        self.begin_count();
         let result = compute(self);
         let _ = self.end_statement(statement);
         self.frames.drop_private_values();
@@ -1832,7 +1856,7 @@ impl Checker {
         let start = self.frames.values.start();
         self.close_inference_contexts(start);
         let (mark, has_changed) = self.frames.values.end_trial(changes);
-        self.job.undo(mark);
+        self.undo_changes(mark);
         self.lose_memos(start);
         self.set_back(older);
         (result, has_changed)
@@ -1918,8 +1942,7 @@ impl Checker {
             // After the check of a file only `begin_emit` can check it again.
             let is_late = self.checking_file.is_nil() && self.frames.values.is_idle();
             let statement = self.frames.values.begin_statement(is_last || is_late);
-            // `run` begins to count at 0 (`Checker::expression`).
-            self.infer_memo.checked_expressions += 1;
+            self.begin_count();
             run(self);
             let low = self.low();
             #[cfg(feature = "stress")]
@@ -1939,7 +1962,7 @@ impl Checker {
                 return;
             }
             self.undo_job(mark);
-            self.forget_specifiers(lookups);
+            forget_lookups(lookups);
             // The statement counts from 0 again, also what it has paid.
             self.frames.costs.get_mut().forget();
         }
@@ -1949,11 +1972,7 @@ impl Checker {
     /// `lookup_count` was `count`.
     pub(super) fn forget_specifiers(&mut self, count: usize) {
         forget_lookups(count);
-        // It has the specifiers, and would find them without a lookup.
-        self.type_to_string_nodebuilder = None;
-        // When a printed type has asked, the end of its print frees also the
-        // nodes of the next builder, and tells only its own one.
-        pin_print_scope();
+        self.forget_printed_types();
     }
 
     /// `run_statement` in two parts, for the transforms of an emit: they borrow
@@ -1982,7 +2001,7 @@ impl Checker {
         let is_good =
             self.end_quiet_statement(&emit.statement) || !self.end_statement(emit.statement);
         if !is_good {
-            self.job.undo(emit.changes);
+            self.undo_changes(emit.changes);
             self.job.outputs().visible = emit.visible;
             self.forget_specifiers(emit.lookups);
             self.frames.costs.get_mut().forget();
@@ -2172,6 +2191,7 @@ impl Checker {
     /// final, also not one around a statement.
     #[cold]
     pub(crate) fn close_cycle(&self, time: Time) {
+        self.meets_cycle.set(true);
         if self.has_frames() {
             self.frames.values.close_cycle(time);
         }
@@ -2310,7 +2330,7 @@ impl Checker {
             if let Some(resolution) = self.type_resolutions.last()
                 && let Some(mark) = self.frames.values.mark_before(code, resolution.time)
             {
-                self.frames.values.close_cycle(mark);
+                self.close_cycle(mark);
             }
             return S::Value::from_bits(self.read_word(word));
         }

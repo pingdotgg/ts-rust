@@ -11,6 +11,14 @@ fn find_modifier(node: Node) -> Node {
         .unwrap_or(Node::NIL)
 }
 
+/// True where an import or an export declaration can be.
+pub(crate) fn is_place_of_module_element(node: Node) -> bool {
+    matches!(
+        node.parent().kind(),
+        SyntaxKind::SourceFile | SyntaxKind::ModuleBlock | SyntaxKind::ModuleDeclaration
+    )
+}
+
 impl Checker {
     // Go: checker/grammarchecks.go:19 grammarErrorOnFirstToken
     pub fn grammar_error_on_first_token(
@@ -316,10 +324,7 @@ impl Checker {
         node: Node,
         error_message: &'static Message,
     ) -> bool {
-        let parent_kind = node.parent().kind();
-        let is_in_appropriate_context = parent_kind == SyntaxKind::SourceFile
-            || parent_kind == SyntaxKind::ModuleBlock
-            || parent_kind == SyntaxKind::ModuleDeclaration;
+        let is_in_appropriate_context = is_place_of_module_element(node);
         if !is_in_appropriate_context {
             self.grammar_error_on_first_token(node, error_message, args![]);
         }

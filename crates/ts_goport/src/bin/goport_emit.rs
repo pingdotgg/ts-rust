@@ -37,7 +37,7 @@
 //!   `--listEmittedFiles`, `--noEmitOnError`, `--pretty`, ...). An unknown
 //!   option is TS5023 on stdout, exit 1.
 //!
-//! `.tsbuildinfo` is not written (see `perform_incremental_compilation` in
+//! `.tsbuildinfo` is not written (see `perform_compilation` in
 //! `execute::execute_tsc`).
 //!
 //! Exit codes are the tsc ones: 0, 1 when there are diagnostics and the

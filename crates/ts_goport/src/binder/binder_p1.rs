@@ -96,17 +96,6 @@ pub struct BoundFile {
 }
 
 impl BoundFile {
-    /// The SourceFile node.
-    pub fn root(&self) -> Node {
-        self.file.as_ref().map_or(Node::NIL, |file| file.root)
-    }
-
-    /// True when a class of the file has a private name
-    /// (`FileBindData::private_name_classes`).
-    pub fn has_private_names(&self) -> bool {
-        !self.data.private_name_classes.is_empty()
-    }
-
     /// Gives the output to the file. Panics when the file is bound.
     pub fn install(self) {
         let file = self.file.clone().expect("the output is not taken");

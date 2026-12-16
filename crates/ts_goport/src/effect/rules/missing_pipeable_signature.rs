@@ -19,7 +19,7 @@ pub static MISSING_PIPEABLE_SIGNATURE: Rule = Rule {
 };
 
 fn check_export(ctx: &mut RuleContext<'_, '_>, export: SymbolId) {
-    let target = ctx.tp.resolve_aliased_symbol(export);
+    let target = aliased_symbol(ctx.tp.checker, export);
     if target.is_nil() {
         return;
     }

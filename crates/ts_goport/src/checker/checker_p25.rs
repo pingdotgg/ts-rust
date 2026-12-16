@@ -35,19 +35,23 @@ impl Checker {
         } else {
             target.instantiation_parameters().plain()
         };
+        // Set when the list comes with the context of a function around the
+        // declaration. The key of the new type does not have the list, so the
+        // new type comes with the context too.
+        let mut open_list = None;
         if outer_type_parameters.is_nil() {
             let slot;
             (slot, outer_type_parameters) = self.outer_type_parameters_of_declaration(t, target);
-            if !is_reference {
-                // `pad_object_literal_type` copies the flags of an instantiated
-                // type, but not its target. Go stops when it needs the target.
-                if target.is_nil() && outer_type_parameters.is_empty() {
-                    return t;
-                }
-                if self.get_final(slot).is_some() {
-                    let field = target.as_object_type().instantiation_parameters();
-                    outer_type_parameters = field.put(outer_type_parameters, self.has_frames());
-                }
+            // `pad_object_literal_type` copies the flags of an instantiated
+            // type, but not its target. Go stops when it needs the target.
+            if !is_reference && target.is_nil() && outer_type_parameters.is_empty() {
+                return t;
+            }
+            if self.get_final(slot).is_nil() {
+                open_list = Some(slot);
+            } else if !is_reference {
+                let field = target.as_object_type().instantiation_parameters();
+                outer_type_parameters = field.put(outer_type_parameters, self.has_frames());
             }
         }
         if outer_type_parameters.is_empty() {
@@ -125,12 +129,15 @@ impl Checker {
                 Call::ObjectType(target, new_mapper, new_alias),
             );
             let frame = self.begin_fact(Instantiation(key, 0));
+            if let Some(list) = open_list {
+                let _ = self.get(list);
+            }
             result = self.instantiate_mapped_type(target, new_mapper, new_alias);
             self.carry_type_variable_flags(result, &type_arguments);
             let slot = self.end_instantiation(outer, key);
             self.finish(frame, slot, result)
         } else {
-            // No frame: the new type depends on its key only.
+            // No frame: the new type depends on its key and the list only.
             result = if target_object_flags.intersects(ObjectFlags::REFERENCE) {
                 self.create_deferred_type_reference(t.target(), t.node(), new_mapper, new_alias)
             } else {
@@ -138,7 +145,11 @@ impl Checker {
             };
             self.carry_type_variable_flags(result, &type_arguments);
             let slot = self.end_instantiation(outer, key);
-            self.set_final(slot, result)
+            if open_list.is_some() {
+                self.set(slot, result)
+            } else {
+                self.set_final(slot, result)
+            }
         }
     }
 
