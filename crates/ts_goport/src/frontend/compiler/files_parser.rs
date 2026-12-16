@@ -2396,7 +2396,7 @@ impl PrefetchConfig {
 /// directives of the files it parses, as each Go parse task does with the
 /// program resolver.
 struct WorkerResolveConfig {
-    options: CompilerOptions,
+    options: Arc<CompilerOptions>,
     typings_location: String,
     project_name: String,
     /// Go `opts.Config.ContentMapperExtensions()`, the resolver's extra
@@ -2409,7 +2409,7 @@ struct WorkerResolveConfig {
     package_jsons: OfThreads<SharedInfoCache>,
     /// The project references of the files in `redirects`: config name
     /// and options.
-    references: Vec<(String, CompilerOptions)>,
+    references: Vec<(String, Arc<CompilerOptions>)>,
     /// The source and output `.d.ts` files of the project references, by
     /// path: the source file name and the index in `references`. Go
     /// resolves the references of such a file with the reference's
@@ -2465,7 +2465,7 @@ impl WorkerResolveConfig {
                 let index = *index_of.entry(Rc::as_ptr(&resolved)).or_insert_with(|| {
                     references.push((
                         resolved.config_name().to_string(),
-                        (**resolved.compiler_options()).clone(),
+                        resolved.compiler_options().clone(),
                     ));
                     references.len() - 1
                 });
@@ -2473,7 +2473,7 @@ impl WorkerResolveConfig {
             }
         }
         Some(WorkerResolveConfig {
-            options: (**options).clone(),
+            options: options.clone(),
             typings_location: loader.opts.typings_location.clone(),
             project_name: loader.opts.project_name.clone(),
             extra_extensions: loader.content_mapper_extensions.clone(),
@@ -2502,7 +2502,7 @@ impl WorkerResolveConfig {
         }
         let shared: OfThreads<SharedResolutionCache> = OfThreads::default();
         Some(WorkerResolveConfig {
-            options: (**options).clone(),
+            options: options.clone(),
             typings_location: String::new(),
             project_name: String::new(),
             extra_extensions: Vec::new(),
@@ -3608,7 +3608,7 @@ impl<'s> PrefetchWorker<'s> {
 /// on the worker's file system.
 struct WorkerResolver {
     resolver: DefaultResolver,
-    options: Rc<CompilerOptions>,
+    options: Arc<CompilerOptions>,
     /// The project reference redirects of `WorkerResolveConfig::references`,
     /// made on first use.
     redirects: RefCell<Vec<Option<Rc<WorkerRedirect>>>>,
@@ -3618,7 +3618,7 @@ struct WorkerResolver {
 /// parse worker: the reference's config name and options.
 struct WorkerRedirect {
     config_name: String,
-    options: Rc<CompilerOptions>,
+    options: Arc<CompilerOptions>,
     /// `traceResolution` of the reference: `options` does not have it.
     traces: bool,
 }
@@ -3628,7 +3628,7 @@ impl ModuleResolvedProjectReference for WorkerRedirect {
         &self.config_name
     }
 
-    fn compiler_options(&self) -> Option<Rc<CompilerOptions>> {
+    fn compiler_options(&self) -> Option<Arc<CompilerOptions>> {
         Some(self.options.clone())
     }
 }
@@ -3651,10 +3651,10 @@ impl ResolutionHost for WorkerResolutionHost {
 
 /// `options` for a worker resolver: the loader's resolver writes the
 /// traces; a worker makes none.
-fn worker_options(options: &CompilerOptions) -> Rc<CompilerOptions> {
+fn worker_options(options: &CompilerOptions) -> Arc<CompilerOptions> {
     let mut options = options.clone();
     options.trace_resolution = Tristate::Unknown;
-    Rc::new(options)
+    Arc::new(options)
 }
 
 impl WorkerResolver {
