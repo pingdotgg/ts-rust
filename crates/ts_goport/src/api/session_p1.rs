@@ -4363,8 +4363,6 @@ impl Session {
 
     // Go: api/session.go:2532 handleGetSymbolsInScope
     // handleGetSymbolsInScope returns all symbols with the given meaning that are visible at a location.
-    // PORT: Go builds the list from Go maps, so its order is random; the
-    // port's order is stable (`Checker::get_symbols_in_scope`).
     pub fn handle_get_symbols_in_scope(
         &self,
         ctx: &Context,

@@ -199,7 +199,6 @@ impl Checker {
         let index_symbol = self.get_index_symbol(symbol);
         if index_symbol.is_some() {
             let members = self.get_members_of_symbol(symbol);
-            // PORT: Go `maps.Values` order is random; ours is insertion order.
             let sibling_symbols: Vec<SymbolId> = members.values().collect();
             return self.get_index_infos_of_index_symbol(index_symbol, &sibling_symbols);
         }

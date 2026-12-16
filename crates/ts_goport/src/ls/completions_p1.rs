@@ -2229,7 +2229,6 @@ impl GetCompletionDataState<'_> {
         if local_symbol.is_some() {
             local_exports = local_symbol.exports();
         }
-        // PORT: Go map order is random; the table keeps insertion order.
         for (name, symbol) in locals_container.locals() {
             self.symbols.push(symbol);
             if local_exports.get(name).is_some() {

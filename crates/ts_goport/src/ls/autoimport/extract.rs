@@ -5,10 +5,6 @@ use crate::ls::autoimport::prelude::*;
 // PORT: Go keeps `checker *checker.Checker` in the extractors. A Rust
 // struct holds it as `&'c mut Checker` for the extractor's life (an
 // extractor lives for one file or one symbol).
-// PORT: Go map iteration over symbol tables (`file.Symbol.Exports`,
-// `target.Exports`, ...) has random order; the port uses table insertion
-// order. Export order only decides the order of index entries (ties in the
-// completion sort).
 
 use crate::frontend::module;
 use crate::frontend::tspath;

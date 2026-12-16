@@ -670,8 +670,6 @@ pub fn introduces_arguments_exotic_object(node: Node) -> bool {
 
 impl Checker {
     // Go: checker/utilities.go:1769 symbolsToArray
-    // PORT: Go ranges over a map (random order). The port returns the
-    // symbols in table insertion order.
     pub fn symbols_to_array(&self, symbols: SymbolTable) -> Vec<SymbolId> {
         let mut result = Vec::new();
         for (id, symbol) in symbols.iter() {

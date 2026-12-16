@@ -935,8 +935,6 @@ impl Checker {
     // Go: checker/checker.go:24365 getInferTypeParameters
     pub fn get_infer_type_parameters(&mut self, node: Node) -> Vec<TypeId> {
         let mut result = Vec::new();
-        // PORT: Go ranges over the locals map (random order). We use the
-        // symbol table insertion order; the sort below gives Go's order.
         for symbol in node.locals().values() {
             if symbol.flags().intersects(SymbolFlags::TYPE_PARAMETER) {
                 let t = self.get_declared_type_of_symbol(symbol);

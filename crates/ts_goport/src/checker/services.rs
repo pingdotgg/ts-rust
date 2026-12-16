@@ -28,9 +28,6 @@ impl Checker {
     }
 
     // Go: checker/services.go:20 getSymbolsInScope
-    // PORT: Go ranges over Go maps (`for _, symbol := range source`), so the
-    // Go result order is random. The symbol tables keep insertion order, so
-    // this order is stable. Compare results with Go only after sorting.
     pub fn get_symbols_in_scope(
         &mut self,
         mut location: Node,
@@ -273,8 +270,6 @@ impl Checker {
     }
 
     // Go: checker/services.go:209 GetAllPossiblePropertiesOfTypes
-    // PORT: Go returns `maps.Values(props)` (random order). The table keeps
-    // insertion order.
     pub fn get_all_possible_properties_of_types(&mut self, types: &[TypeId]) -> Vec<SymbolId> {
         let union_type = self.get_union_type(types);
         if !union_type.flags().intersects(TypeFlags::UNION) {

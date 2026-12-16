@@ -223,8 +223,6 @@ impl Checker {
     }
 
     // Go: checker/checker.go:14385 mergeSymbolTable
-    // PORT: Go ranges over the map in random order; this iterates `source` in
-    // insertion order.
     pub fn merge_symbol_table(
         &mut self,
         target: SymbolTable,

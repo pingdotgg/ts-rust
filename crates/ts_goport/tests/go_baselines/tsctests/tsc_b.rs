@@ -2811,7 +2811,7 @@ fn type_acquisition() {
     );
 }
 
-// Go: tsc_test.go:4561 TestGenerateTrace
+// Go: tsc_test.go:5260 TestGenerateTrace
 fn generate_trace_inputs() -> Vec<TscInput> {
     vec![
         TscInput {
@@ -2869,7 +2869,179 @@ fn generate_trace_inputs() -> Vec<TscInput> {
             ]),
             ..Default::default()
         },
+        TscInput {
+            // Type ids are creation order. Each part of this project makes the checker create types while it
+            // iterates a symbol table with more than eight entries (whose iteration order varies from run to run):
+            // the infer type parameters of a conditional type in a declaration file, a namespace import whose
+            // members are aliases of namespace imports, and declaration emit of a type no import of main.ts
+            // exports, which resolves the `export =` re-exports of every module.
+            sub_scenario: "generateTrace creates types in a stable order".to_string(),
+            files: generate_trace_stable_order_files(),
+            command_line_args: argv(&[
+                "--generateTrace",
+                "/home/src/workspaces/project/trace",
+                "--singleThreaded",
+            ]),
+            ..Default::default()
+        },
+        TscInput {
+            sub_scenario: "generateTrace creates index signature sibling types in a stable order"
+                .to_string(),
+            files: files! {
+                "/home/src/workspaces/project/tsconfig.json" => dedent(r#"
+				{
+					"compilerOptions": {
+						"strict": true,
+						"skipLibCheck": true,
+						"declaration": true,
+						"emitDeclarationOnly": true,
+						"outDir": "out"
+					},
+					"files": ["main.ts", "ambient.d.ts"]
+				}"#),
+                "/home/src/workspaces/project/ambient.d.ts" => dedent(r"
+				declare const k1: string;
+				declare class C {
+					[k1]: { a: 1 };
+					m1: { p1: 1 };
+					m2: { p2: 2 };
+					m3: { p3: 3 };
+					m4: { p4: 4 };
+					m5: { p5: 5 };
+					m6: { p6: 6 };
+					m7: { p7: 7 };
+					m8: { p8: 8 };
+					m9: { p9: 9 };
+					m10: { p10: 10 };
+				}
+				"),
+                "/home/src/workspaces/project/main.ts" => dedent(r"
+				declare function expand<X>(): { [K in keyof X]: X[K] };
+				export const w = expand<C>();
+				"),
+            },
+            command_line_args: argv(&[
+                "--generateTrace",
+                "/home/src/workspaces/project/trace",
+                "--singleThreaded",
+            ]),
+            ..Default::default()
+        },
+        TscInput {
+            sub_scenario:
+                "generateTrace creates static index signature sibling types in a stable order"
+                    .to_string(),
+            files: files! {
+                "/home/src/workspaces/project/tsconfig.json" => dedent(r#"
+				{
+					"compilerOptions": {
+						"strict": true,
+						"skipLibCheck": true,
+						"declaration": true,
+						"emitDeclarationOnly": true,
+						"outDir": "out"
+					},
+					"files": ["main.ts", "ambient.d.ts"]
+				}"#),
+                "/home/src/workspaces/project/ambient.d.ts" => dedent(r"
+				declare const k1: string;
+				declare class C {
+					static [k1]: { a: 1 };
+					static m1: { p1: 1 };
+					static m2: { p2: 2 };
+					static m3: { p3: 3 };
+					static m4: { p4: 4 };
+					static m5: { p5: 5 };
+					static m6: { p6: 6 };
+					static m7: { p7: 7 };
+					static m8: { p8: 8 };
+					static m9: { p9: 9 };
+					static m10: { p10: 10 };
+				}
+				"),
+                "/home/src/workspaces/project/main.ts" => dedent(r"
+				declare function expand<X>(): { [K in keyof X]: X[K] };
+				export const w = expand<typeof C>();
+				"),
+            },
+            command_line_args: argv(&[
+                "--generateTrace",
+                "/home/src/workspaces/project/trace",
+                "--singleThreaded",
+            ]),
+            ..Default::default()
+        },
     ]
+}
+
+// Go: tsc_test.go:5399 generateTraceStableOrderFiles
+fn generate_trace_stable_order_files() -> FileMap {
+    let mut files = files! {
+        "/home/src/workspaces/project/tsconfig.json" => dedent(r#"
+		{
+			"compilerOptions": {
+				"strict": true,
+				"skipLibCheck": true,
+				"declaration": true,
+				"emitDeclarationOnly": true,
+				"outDir": "out"
+			},
+			"files": ["main.ts", "locales/index.d.ts"]
+		}"#),
+        "/home/src/workspaces/project/fields.d.ts" => dedent(r"
+		export type Fields<T> = T extends { a: infer A; b: infer B; c: infer C; d: infer D; e: infer E; f: infer F; g: infer G; h: infer H; i: infer I; j: infer J; k: infer K; l: infer L } ? [A, B, C, D, E, F, G, H, I, J, K, L] : never;
+		"),
+        "/home/src/workspaces/project/gadget.d.ts" => dedent(r"
+		export interface Gadget {
+			id: number;
+		}
+		"),
+        "/home/src/workspaces/project/widget.d.ts" => dedent(r#"
+		import { Gadget } from "./gadget";
+		export declare function makeWidget(): Gadget;
+		"#),
+        "/home/src/workspaces/project/main.ts" => dedent(r#"
+		import * as parts from "./parts/index";
+		import { Fields } from "./fields";
+		import { makeWidget } from "./widget";
+
+		export const fields: Fields<{ a: 1; b: 2; c: 3; d: 4; e: 5; f: 6; g: 7; h: 8; i: 9; j: 10; k: 11; l: 12 }> = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+		export const allParts = parts;
+		export const widget = makeWidget();
+		"#),
+    };
+    let mut add = |name: &str, text: String| {
+        let path = format!("/home/src/workspaces/project/{name}.d.ts");
+        files.insert(path, MapFile::from(text));
+    };
+    let mut locales_index = String::new();
+    for locale in [
+        "ar", "de", "en", "es", "fr", "he", "it", "ja", "ko", "nl", "pl", "pt",
+    ] {
+        add(
+            &format!("locales/{locale}"),
+            format!(
+                "declare const _default: () => {{ locale: \"{locale}\" }};\nexport = _default;\n"
+            ),
+        );
+        locales_index += &format!("export {{ default as {locale} }} from \"./{locale}\";\n");
+    }
+    let parts = [
+        "alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta", "iota", "kappa",
+        "lambda", "mu",
+    ];
+    let mut parts_index = String::new();
+    for part in parts {
+        add(
+            &format!("parts/{part}"),
+            format!("export declare const {part}: {{ name: \"{part}\" }};\n"),
+        );
+        parts_index += &format!("import * as {part} from \"./{part}\";\n");
+    }
+    parts_index += &format!("export {{ {} }};\n", parts.join(", "));
+    add("locales/index", locales_index);
+    add("parts/index", parts_index);
+    files
 }
 
 #[test]

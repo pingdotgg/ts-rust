@@ -1167,7 +1167,6 @@ pub fn find_own_constructor_references(
 
     let class_exports = class_symbol.exports();
     if class_exports.is_some() {
-        // PORT: Go map order is random; this walks the table in insertion order.
         for member in class_exports.values() {
             let decl = member.value_declaration();
             if decl.is_some() && decl.kind() == SyntaxKind::MethodDeclaration {

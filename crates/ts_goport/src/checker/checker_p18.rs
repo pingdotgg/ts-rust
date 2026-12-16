@@ -715,7 +715,7 @@ impl Checker {
         }
         state.visited_symbols.push(symbol);
         let symbol_exports = symbol.exports();
-        // Go: `symbols := maps.Clone(symbol.Exports)`. Exports is not nil here.
+        // Go: `symbols := symbol.Exports().Clone()`. Exports is not nil here.
         let symbols = symbol_exports.copy(&self.heap);
         // All export * declarations are collected in an __export symbol by the binder
         let export_stars = symbol_exports.get(INTERNAL_SYMBOL_NAME_EXPORT_STAR);
