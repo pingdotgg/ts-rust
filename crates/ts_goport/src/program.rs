@@ -194,9 +194,6 @@ struct CheckerPool {
     split: Option<fast_check::Split>,
     /// Fast mode: the first check pass.
     pass: Option<OfThreads<fast_check::Pass>>,
-    /// Fast mode: a checker had a job before the first check pass (the
-    /// signatures of an incremental build), so the checkers are not equal.
-    worked: bool,
     /// The checkers are workers of a store (`checker/worker.rs`).
     store: StoreOnly<StoreAnswers>,
 }
@@ -2931,7 +2928,6 @@ fn start_checkers(count: usize) -> CheckerPool {
         emit: None,
         split: None,
         pass: None,
-        worked: false,
         store: StoreOnly::new(store, StoreAnswers::default),
     }
 }
@@ -2944,7 +2940,6 @@ fn start_checkers(count: usize) -> CheckerPool {
         checkers: (0..count).map(|_| InlineChecker::Unmade).collect(),
         split: None,
         pass: None,
-        worked: false,
         store: StoreOnly::default(),
     }
 }
@@ -3077,7 +3072,6 @@ fn send_thread_job<R: Send + 'static>(
         let job: Job = Box::new(move || {
             let _ = sender.send(std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)));
         });
-        pool.worked |= pool.split.is_some();
         pool.workers[index]
             .send(job)
             .expect("checker thread stopped");
@@ -3318,23 +3312,8 @@ fn pool_get_global_diagnostics() -> Vec<Diagnostic> {
         });
         return sort_and_deduplicate_diagnostics(found);
     }
-    // PORT: fast mode. The checkers of a new pool are all equal, so one
-    // answers for all, and the check starts before the others are ready.
-    let (is_new, pass) = with_pool(|pool| {
-        let pass = pool.pass.clone().filter(|_| !pool.worked);
-        (pool.split.is_some() && !pool.worked, pass)
-    });
-    if let Some(pass) = pass {
-        return sort_and_deduplicate_diagnostics(pass.globals());
-    }
-    let receivers = (0..if is_new { 1 } else { checker_count() })
-        .map(|index| send_job(index, |checker| checker.get_global_diagnostics()))
-        .collect();
-    if is_new {
-        // The question changes no checker.
-        with_pool(|pool| pool.worked = false);
-    }
-    sort_and_deduplicate_diagnostics(wait_jobs(receivers).into_iter().flatten().collect())
+    let found = for_each_checker_parallel(|_, checker| checker.get_global_diagnostics());
+    sort_and_deduplicate_diagnostics(found.concat())
 }
 
 // Go: compiler/checkerpool.go:476 forEachCheckerGroupDo

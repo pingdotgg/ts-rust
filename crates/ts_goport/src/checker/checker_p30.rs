@@ -952,7 +952,7 @@ impl Checker {
         let known = self.get(t.resolved_base_constraint());
         let level = chain.stack.len();
         if known.is_some() {
-            let own = self.job_order.constraints.get(&t).copied();
+            let own = self.job_order.constraints.get(t);
             let depth = own.unwrap_or_else(|| t.base_constraint_depth());
             let deepest = level + usize::from(depth);
             if deepest < TESTED_LEVEL
@@ -971,7 +971,7 @@ impl Checker {
             if constraint != known {
                 self.first_decides();
             }
-            (self.job_order.constraints).insert(t, depth.min(CUT) as u8);
+            self.note_constraint(t, depth);
             return constraint;
         }
         let frame = self.begin_fact(t.resolved_base_constraint());
@@ -1019,7 +1019,7 @@ impl Checker {
         }
         if self.shared_rules.depth {
             if depth > 0 {
-                (self.job_order.constraints).insert(t, depth.min(CUT) as u8);
+                self.note_constraint(t, depth);
             }
             if depth >= TESTED_LEVEL {
                 // Another chain in an import can have made it.
@@ -1038,6 +1038,13 @@ impl Checker {
         }
         let winner = self.end_known(frame, t.resolved_base_constraint());
         if winner.is_some() { winner } else { constraint }
+    }
+
+    /// This job has made the base constraint of `t`, from `depth` levels.
+    fn note_constraint(&mut self, t: TypeId, depth: usize) {
+        let now = self.now();
+        let depth = depth.min(CUT) as u8;
+        self.job_order.constraints.insert(t, depth, now);
     }
 
     /// The base constraint of `t` from those of the next level, or that there is

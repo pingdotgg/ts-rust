@@ -38,13 +38,47 @@ pub struct JobOrder {
     pub imports: RefCell<Vec<Node>>,
     /// Rule `known`: the conditional types that are the restrictive form of a
     /// type, when this job has asked for that form.
-    restrictive: FxHashSet<TypeId>,
+    restrictive: Notes<()>,
     /// Rule `known`: the types whose alias can be another one, if this job has
     /// asked for the type of a member before (`Checker::type_with_alias`).
-    aliases: FxHashSet<TypeId>,
+    aliases: Notes<()>,
     /// Rule `depth`: the base constraints that this job has made itself, and
     /// how many levels are below them (`Checker::base_constraint_in_chain`).
-    pub constraints: FxHashMap<TypeId, u8>,
+    pub constraints: Notes<u8>,
+}
+
+impl JobOrder {
+    /// All computations since `start` are lost, and what they have noted, too.
+    pub fn lose(&mut self, start: Time) {
+        self.restrictive.lose(start);
+        self.aliases.lose(start);
+        self.constraints.lose(start);
+    }
+}
+
+/// What the job knows about types, in the order in which it noted them.
+#[derive(Default)]
+pub struct Notes<T>(FxIndexMap<TypeId, (T, Time)>);
+
+impl<T: Copy> Notes<T> {
+    #[inline]
+    pub fn get(&self, t: TypeId) -> Option<T> {
+        if self.0.is_empty() {
+            return None;
+        }
+        self.0.get(&t).map(|&(value, _)| value)
+    }
+
+    /// `now`: `Checker::now`. False when `t` had a note.
+    pub fn insert(&mut self, t: TypeId, value: T, now: Time) -> bool {
+        self.0.insert(t, (value, now)).is_none()
+    }
+
+    fn lose(&mut self, start: Time) {
+        let notes = self.0.values().rev();
+        let lost = notes.take_while(|&&(_, made)| made >= start).count();
+        self.0.truncate(self.0.len() - lost);
+    }
 }
 
 /// How deep the types of a stack are nested (`Checker::nesting`).
@@ -494,9 +528,11 @@ impl Checker {
         if self.shared_rules.known
             && form.flags().intersects(TypeFlags::CONDITIONAL)
             && form.as_conditional_type().root().is_distributive()
-            && self.job_order.restrictive.insert(form)
         {
-            self.test_restrictive_form(form);
+            let now = self.now();
+            if self.job_order.restrictive.insert(form, (), now) {
+                self.test_restrictive_form(form);
+            }
         }
     }
 
@@ -515,13 +551,13 @@ impl Checker {
     /// Has this job asked for the restrictive form of a type, and it was `t`?
     #[inline]
     pub fn is_restrictive_in_job(&self, t: TypeId) -> bool {
-        !self.job_order.restrictive.is_empty() && self.job_order.restrictive.contains(&t)
+        self.job_order.restrictive.get(t).is_some()
     }
 
     /// The check of the file has ended. Another job can have made a constraint
     /// since `ask_restrictive_form`.
     pub fn end_restrictive_forms(&mut self) {
-        for form in std::mem::take(&mut self.job_order.restrictive) {
+        for (form, _) in std::mem::take(&mut self.job_order.restrictive.0) {
             self.test_restrictive_form(form);
         }
     }
@@ -553,7 +589,8 @@ impl Checker {
         }
         let instantiated = self.instantiate_type(t, mapper);
         if self.shared_rules.known && instantiated != t {
-            self.job_order.aliases.insert(instantiated);
+            let now = self.now();
+            self.job_order.aliases.insert(instantiated, (), now);
         }
         instantiated
     }
@@ -561,7 +598,7 @@ impl Checker {
     /// A text has the alias of `t`.
     #[inline]
     pub fn read_alias(&self, t: TypeId) {
-        if !self.job_order.aliases.is_empty() && self.job_order.aliases.contains(&t) {
+        if self.job_order.aliases.get(t).is_some() {
             self.first_decides();
         }
     }

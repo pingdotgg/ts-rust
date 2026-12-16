@@ -2,6 +2,7 @@
 //! (`getTypeAtFlowNode`) and the narrowing functions up to
 //! `getNarrowedTypeWorker`.
 
+use crate::checker::flow_order::MetLoops;
 use crate::prelude::*;
 use goport_cell::once::LazyLock;
 
@@ -65,6 +66,8 @@ pub struct FlowState {
     pub steps: i32,
     pub shared_flow_start: i32,
     pub reduce_labels: Vec<FlowReduceLabelData>,
+    /// PORT: not in Go. Only with a store.
+    pub loops: MetLoops,
 }
 
 impl FlowState {
@@ -87,6 +90,7 @@ impl Default for FlowState {
             steps: 0,
             shared_flow_start: 0,
             reduce_labels: Vec::new(),
+            loops: MetLoops::default(),
         }
     }
 }
@@ -199,8 +203,10 @@ impl Checker {
             shared_flow_start: self.shared_flows.len() as i32,
             ..FlowState::default()
         };
-        let evolved_type = self.get_type_at_flow_node(&mut f, flow_node).t;
+        let found = self.get_type_at_flow_node(&mut f, flow_node);
         self.shared_flows.truncate(f.shared_flow_start as usize);
+        self.check_loop_order(&f, found, |c, f| c.get_type_at_flow_node(f, flow_node));
+        let evolved_type = found.t;
         if f.steps >= crate::checker::flow_skip::MIN_STEPS as i32 && evolved_type == declared_type {
             self.flow_skip_count(flow_node, f.steps as u32);
         }
@@ -224,6 +230,7 @@ impl Checker {
                 // We cache results of flow type resolution for shared nodes that were previously visited in
                 // the same getFlowTypeOfReference invocation. A node is considered shared when it is the
                 // antecedent of more than one node.
+                f.loops.meet_shared_node();
                 let start = f.shared_flow_start as usize;
                 for i in start..self.shared_flows.len() {
                     if self.shared_flows[i].flow == flow {
@@ -326,7 +333,7 @@ impl Checker {
             if shared_flow.is_some() {
                 // Record visited node and the associated type in the cache.
                 self.shared_flows.push(SharedFlow {
-                    low: self.low_for_cache(),
+                    low: self.low(),
                     flow: shared_flow,
                     flow_type: t,
                 });
@@ -766,7 +773,10 @@ impl Checker {
                     // When narrowing a reference to a const variable, non-assigned parameter, or readonly property, we inline
                     // up to five levels of aliased conditional expressions that are themselves declared as const variables.
                     let reference = f.reference;
-                    if !self.is_matching_reference(f.reference, expr) && self.inline_level < 5 {
+                    if self.inline_level >= 5 {
+                        // Another job can come here with fewer levels.
+                        self.never_final();
+                    } else if !self.is_matching_reference(f.reference, expr) {
                         let symbol = self.get_resolved_symbol(expr);
                         if self.is_constant_variable(symbol) {
                             let declaration = symbol.value_declaration();

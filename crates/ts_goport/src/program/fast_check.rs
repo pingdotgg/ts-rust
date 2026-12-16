@@ -27,7 +27,7 @@
 //! enters the cycle. So a job with a cycle checks its file again from the last
 //! statement to the first (`check_backwards`). When it finds other errors, or
 //! one of a cycle in a file that has not found it itself, the order decides.
-//! Then all files with a cycle are checked again (`Pass::check_cycles`): each
+//! Then all files with a cycle are checked again (`Pass::check_again`): each
 //! checker of Go is one line of these files, in the order of the program.
 //! Another file does not enter a cycle, so it changes nothing there.
 //!
@@ -112,12 +112,25 @@ pub(super) fn is_equal(a: &[Diagnostic], b: &[Diagnostic]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(a, b)| equal_diagnostics(a, b))
 }
 
+/// True when each error of one list is in the other one.
+fn has_same(a: &[Diagnostic], b: &[Diagnostic]) -> bool {
+    let has_all = |a: &[Diagnostic], b: &[Diagnostic]| {
+        let mut b = b.iter();
+        b.all(|error| a.iter().any(|a| equal_diagnostics(a, error)))
+    };
+    has_all(a, b) && has_all(b, a)
+}
+
 /// The result for a file.
 #[derive(Clone, Default)]
 struct Checked {
     diagnostics: Vec<Diagnostic>,
     /// The errors of the checker in the file, before a comment turns one off.
     own: Vec<Diagnostic>,
+    /// The errors without a file that the checker knows.
+    globals: Vec<Diagnostic>,
+    /// `FileJob::hides_errors`.
+    hides_errors: bool,
     /// The checker was no worker of the store. So it has each error of the
     /// file that Go has, also those of facts that others have.
     is_as_go: bool,
@@ -135,6 +148,7 @@ impl AsGo {
     fn new(checker: &mut Checker, file: Node, check: Check) -> AsGo {
         let seen = checker.job.diagnostics.all().len();
         let diagnostics = check(checker, file);
+        let globals = checker.get_global_diagnostics();
         let found = &mut checker.job.diagnostics;
         let others = found.all()[seen..].iter();
         AsGo {
@@ -142,6 +156,8 @@ impl AsGo {
             checked: Checked {
                 diagnostics,
                 own: found.get_diagnostics_for_file(file),
+                globals,
+                hides_errors: false,
                 is_as_go: true,
             },
         }
@@ -178,8 +194,7 @@ fn check_line(me: usize, line: Vec<InLine>, check: Check) -> Vec<AsGo> {
 pub(super) fn check_backwards(checker: &mut Checker, file: Node, check: Check) -> Vec<Diagnostic> {
     let mut other = Box::new(checker.worker());
     other.is_stopped.clone_from(&checker.is_stopped);
-    other.begin_file_again(file, &checker.job);
-    other.job.backwards = true;
+    other.begin_file_backwards(file, &checker.job);
     let (diagnostics, _) = with_lookups(|| check(&mut other, file));
     checker.job.outputs().others.push(other);
     diagnostics
@@ -240,7 +255,7 @@ struct State {
     /// How many files have no result.
     open: usize,
     has_errors: bool,
-    /// The global diagnostics that the checkers found.
+    /// The errors without a file, after the check.
     globals: Vec<Diagnostic>,
     /// The files with a cycle.
     cycles: Vec<usize>,
@@ -435,7 +450,6 @@ impl Pass {
     /// Checks file `i`.
     fn check_file(&self, me: usize, checker: &mut Checker, i: usize, check: Check) {
         let file = self.files[i];
-        let globals = checker.get_global_diagnostics().len();
         checker.forget_signs();
         let (diagnostics, lookups) = with_lookups(|| check(checker, file));
         checker.end_restrictive_forms();
@@ -448,6 +462,8 @@ impl Pass {
         let mut checked = Checked {
             diagnostics,
             own: checker.job.diagnostics.get_diagnostics_for_file(file),
+            globals: checker.get_global_diagnostics(),
+            hides_errors: checker.job.hides_errors,
             is_as_go: false,
         };
         // Also the errors of the start in this file.
@@ -474,13 +490,17 @@ impl Pass {
         if has_sign {
             match self.check_alone(me, checker, i, check) {
                 Ok(found) if has_limit => {
+                    let mut globals = checker.start_global_diagnostics();
+                    globals.extend_from_slice(&checked.globals);
+                    if !has_same(&globals, &found.globals) {
+                        cause = Some("a limit decides about an error without a file");
+                    }
                     self.lock().limits.push((i, found.diagnostics));
                 }
                 Ok(found) => checked = found,
                 Err(why) => cause = Some(why),
             }
         }
-        let found_globals = checker.get_global_diagnostics();
         #[cfg(debug_assertions)]
         self.recheck(checker, cause.is_some());
         // The later work of the file is for the checker that has its types.
@@ -499,9 +519,6 @@ impl Pass {
         state.order_shows |= order_shows;
         state.cycle_errors.extend(cycle_errors);
         state.lookups.push(lookups);
-        if found_globals.len() > globals {
-            state.globals.extend(found_globals);
-        }
         state.results[i] = Some(checked);
         state.queue.done(i);
         state.open -= 1;
@@ -611,19 +628,23 @@ impl Pass {
         state.order_shows || state.cycle_errors.iter().any(|error| is_missing(&error))
     }
 
-    /// The result of each file of `files`, the files with a cycle, from the
-    /// checkers of Go. Each of them has only the files with a cycle.
-    fn check_cycles(
+    /// The result of each file of `files` from the checkers of Go. Each of them
+    /// has only these files.
+    fn check_again(
         &self,
         mut files: Vec<usize>,
         imports: &FxHashMap<usize, Vec<usize>>,
         check: Check,
     ) -> Vec<(usize, AsGo)> {
+        if files.is_empty() {
+            return Vec::new();
+        }
         let checker = |file: usize| place_in_go(self.files[file]).0;
         files.sort_unstable_by_key(|&file| place_in_go(self.files[file]));
+        files.dedup();
         let lines = files.chunk_by(|&a, &b| checker(a) == checker(b));
         let lines: Vec<&[usize]> = lines.collect();
-        Stats::add_sign(|| format!("{} files with a cycle", lines.concat().len()));
+        Stats::add_sign(|| format!("{} files after the check", lines.concat().len()));
         let workers = checker_count();
         let jobs = lines.iter().enumerate().map(|(at, line)| {
             let line = line.iter().map(|&i| {
@@ -706,12 +727,21 @@ impl Pass {
         let mut errors = std::mem::take(&mut state.later_errors);
         let foreign = state.foreign.take();
         let limits = std::mem::take(&mut state.limits);
-        let cycles = self.order_shows(&state).then(|| std::mem::take(&mut state.cycles));
+        let mut again = if self.order_shows(&state) {
+            std::mem::take(&mut state.cycles)
+        } else {
+            Vec::new()
+        };
+        // In Go the check of the file can lose the error, too.
+        let hidden = |e: &&LaterError| {
+            let result = &results[e.file];
+            let mut own = result.own.iter();
+            e.is_public && result.hides_errors && !own.any(|own| is_same(own, &e.error))
+        };
+        again.extend(errors.iter().filter(hidden).map(|error| error.file));
         let imports = std::mem::take(&mut state.imports);
         drop(state);
-        for (file, AsGo { checked, others }) in
-            cycles.map_or(Vec::new(), |files| self.check_cycles(files, &imports, check))
-        {
+        for (file, AsGo { checked, others }) in self.check_again(again, &imports, check) {
             results[file] = checked;
             errors.retain(|error| error.job != file || error.is_public);
             errors.extend(others.into_iter().filter_map(|error| {
@@ -761,6 +791,8 @@ impl Pass {
             }
         }
         self.change_errors(&mut results, errors, &used, check);
+        let globals = results.iter_mut();
+        let globals = globals.flat_map(|r| std::mem::take(&mut r.globals)).collect();
         let results: Vec<_> = results.into_iter().map(|r| r.diagnostics).collect();
         let is_same = |(i, found): &&(usize, Vec<Diagnostic>)| is_equal(found, &results[*i]);
         if let Some(&(i, _)) = limits.iter().find(|found| !is_same(found)) {
@@ -768,6 +800,7 @@ impl Pass {
             return None;
         }
         lookups.iter().for_each(use_lookups);
+        self.lock().globals = globals;
         Some(results)
     }
 
@@ -828,7 +861,7 @@ impl Pass {
         }
     }
 
-    /// The global diagnostics that the check found. Call it after `wait`.
+    /// The errors without a file that the check found. Call it after `wait`.
     pub(super) fn globals(&self) -> Vec<Diagnostic> {
         self.lock().globals.clone()
     }

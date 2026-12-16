@@ -1014,7 +1014,7 @@ impl Checker {
         if n.expanding_flags.is_unsure() {
             self.first_decides();
         }
-        clear_cached_inferences(n.inferences);
+        self.clear_cached_inferences(n.inferences);
     }
 
     // PORT: perf. Go `isDeeplyNestedType(t, stack, maxDepth)` where `t` is
