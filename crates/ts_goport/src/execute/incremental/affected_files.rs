@@ -170,7 +170,11 @@ impl<'a> AffectedFilesHandler<'a> {
     // Go: incremental/affectedfileshandler.go:69 computeDtsSignature
     // PORT: emit runs `WriteFile` on the file's checker thread, so the
     // signature comes back through a shared cell.
+    // PORT: this print comes before the check, on the checker that checks the
+    // file later. What it leaves there decides which errors the check finds. A
+    // job of a store leaves nothing, so the program has no store from here on.
     fn compute_dts_signature(&self, file: Node) -> String {
+        crate::program::leave_store();
         let done = self.program.begin_nested_emit();
         let signature = Arc::new(Mutex::new(String::new()));
         let hash_with_text = self.snapshot.hash_with_text;
@@ -323,7 +327,7 @@ impl<'a> AffectedFilesHandler<'a> {
             if !dts_walk_fallback_enabled() {
                 return false;
             }
-            let options = self.snapshot.options;
+            let options = options();
             if !options.no_emit.is_true()
                 || options
                     .assume_changes_only_affect_direct_dependencies
@@ -368,12 +372,14 @@ impl<'a> AffectedFilesHandler<'a> {
     /// scope did), and Go's d.ts emit decides, as the version would count as
     /// no change.
     fn uses_version_for_changed_file(&mut self, file: Node) -> bool {
-        if !self.skips_dts_walk() {
-            return false;
-        }
-        let snapshot = self.snapshot;
         let info = self.file_info(&path_of(file));
-        if info.affects_global_scope || info.signature == info.version {
+        info.signature != info.version && self.has_few_importers(file)
+    }
+
+    /// `uses_version_for_changed_file`, for a file whose signature is not its
+    /// version.
+    fn has_few_importers(&mut self, file: Node) -> bool {
+        if !self.skips_dts_walk() || self.affects_global_scope(&path_of(file)) {
             return false;
         }
         let mut importers = 0;
@@ -387,13 +393,11 @@ impl<'a> AffectedFilesHandler<'a> {
             stopped = importers > DTS_WALK_FILE_LIMIT || handler.affects_global_scope(path);
             (true, stopped)
         });
-        // `file` is a changed file, so `pending_emit_covers` skips it.
+        // `file` is a changed file: it gets the kind in any case.
+        let importers = closure.iter().map(|(path, &importer)| (path, importer));
+        let mut importers = importers.filter(|&(_, importer)| importer != file);
         !stopped
-            && pending_emit_covers(
-                snapshot,
-                &mut closure.iter().map(|(path, &file)| (path, file)),
-                get_file_emit_kind(snapshot.options),
-            )
+            && pending_emit_covers(self.snapshot, &mut importers, get_file_emit_kind(options()))
     }
 
     /// PORT: not in Go (t3inc3). True when skipping Go's walk for the changed
@@ -764,6 +768,15 @@ fn global_files_first(snapshot: &Snapshot, changed_files: &mut Vec<Path>, emit_k
         *changed_files = first;
         changed_files.extend(rest);
     }
+}
+
+/// PORT: not in Go. Does the walk over the files that the `changed` ones affect
+/// print a signature (`compute_dts_signature`)? The old program has the
+/// importers, so this needs no checker, and it can be wrong.
+pub(super) fn prints_signatures(old_program: &Program, changed: &[Node]) -> bool {
+    let snapshot = old_program.snapshot.borrow();
+    let mut handler = AffectedFilesHandler::new(old_program, &snapshot);
+    !changed.iter().all(|&file| handler.has_few_importers(file))
 }
 
 // Go: incremental/affectedfileshandler.go:359 collectAllAffectedFiles

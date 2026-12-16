@@ -821,7 +821,9 @@ fn build_program(
         if crate::fast_mode::enabled() && checks_as_go() {
             crate::fast_mode::turn_off();
         }
-        super::ls_program::start_checker_associations(np);
+        if !crate::fast_mode::enabled() {
+            super::ls_program::start_checker_associations(np);
+        }
     }
     let previous = previous.and_then(previous_version);
     let previous = previous.as_ref().map(|(np, tables)| (&**np, &**tables));

@@ -1294,18 +1294,23 @@ impl Checker {
         if candidate.flags().intersects(SymbolFlags::ALIAS) {
             let has_cycle = std::mem::take(&mut self.cycle_decides);
             let alias = self.try_resolve_alias(candidate);
-            if self.cycle_decides {
-                // A lib file asks for all global aliases (`typeof globalThis`).
-                // When Go checks it before this file, the circle starts at the
-                // alias, and there it is no circle.
+            // `try_resolve_alias` gives nil only while the alias is being resolved.
+            let is_in_progress = alias.is_nil();
+            let last = self.type_resolutions.last().map(|last| last.target);
+            if self.cycle_decides
+                || is_in_progress && last != Some(TypeSystemEntity::Symbol(candidate))
+            {
+                // The aliases ask for each other. It is a circle only for who
+                // asks first for the one whose name is missing. A lib file asks
+                // for all global aliases (`typeof globalThis`), and Go can check
+                // it before this file.
                 self.reach_limit();
             }
             self.cycle_decides |= has_cycle;
             if alias.is_some() && alias.flags().intersects(meaning) {
                 return candidate_name;
             }
-            // `try_resolve_alias` gives nil only while the alias is being resolved.
-            *alias_in_progress |= alias.is_nil();
+            *alias_in_progress |= is_in_progress;
         }
         ""
     }

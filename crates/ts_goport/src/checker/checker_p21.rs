@@ -455,7 +455,7 @@ impl Checker {
                 return self.error_type;
             }
             // Check if variable has initializer that circularly references the variable itself
-            if self.no_implicit_any
+            if self.reports_circles()
                 && (!is_parameter_declaration(declaration) || declaration.initializer().is_some())
             {
                 let name = self.symbol_to_string(symbol);
@@ -1211,6 +1211,12 @@ impl Checker {
         if let Some((so_far, time)) = self.members_so_far(t) {
             // Who asks after the end gets more members.
             self.close_cycle(time);
+            let last = self.type_resolutions.last();
+            if last.is_some_and(|last| last.property_name == TypeSystemPropertyName::ALIAS_TARGET) {
+                // The members ask for an alias, and its target asks for them.
+                // It is a circle only for who asks first for the alias.
+                self.reach_limit();
+            }
             return so_far;
         }
         let frame = self.begin_fact(Members(t));

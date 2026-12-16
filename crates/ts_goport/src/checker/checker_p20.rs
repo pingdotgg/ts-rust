@@ -1465,7 +1465,7 @@ impl Checker {
                         diag::X_0_is_referenced_directly_or_indirectly_in_its_own_type_annotation,
                         args![symbol_string],
                     );
-                } else if getter.is_some() && self.no_implicit_any {
+                } else if getter.is_some() && self.reports_circles() {
                     let symbol_string = self.symbol_to_string(symbol);
                     self.error(
                         getter,
