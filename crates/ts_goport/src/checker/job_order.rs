@@ -64,6 +64,9 @@ pub struct JobOrder {
     /// Where the order of the types of other jobs decides, this check takes them
     /// as nested (`Checker::order_is_open`).
     pub in_other_order: bool,
+    /// A comparison took types as nested, and can end in another way in another
+    /// order (`Checker::settle_doubt`).
+    pub is_undecided: bool,
     /// The imports in whose values the order decides
     /// (`Checker::order_is_open`).
     pub open_imports: RefCell<FxHashSet<Node>>,
@@ -506,6 +509,27 @@ impl Checker {
             true => self.nesting(t, stack, max_depth),
             false => Nesting::No,
         };
+        // Go keeps only what the first creator of a type reference was
+        // (`FROM_TYPE_NODE`, relater.go:849 and 856).
+        let is_open = nesting == Nesting::No
+            && self.shared_rules.creators
+            && !flags.intersects(side.unsure())
+            && self.is_nested_with_other_creators(t, stack, max_depth);
+        self.flags_of(if is_open { Nesting::Unsure } else { nesting }, side)
+    }
+
+    /// The end of the test for 10 levels of one conditional type
+    /// (relater.go:3576 and 3757), the last one of `stack`: `BOTH` when it is
+    /// nested too deep.
+    pub fn nested_conditional(&mut self, stack: &[TypeId]) -> ExpandingFlags {
+        if !self.shared_rules.nesting {
+            return ExpandingFlags::BOTH;
+        }
+        let nesting = self.nesting(stack[stack.len() - 1], stack, 10);
+        self.flags_of(nesting, ExpandingFlags::BOTH)
+    }
+
+    fn flags_of(&self, nesting: Nesting, side: ExpandingFlags) -> ExpandingFlags {
         match nesting {
             Nesting::Yes => side,
             Nesting::YesHere => side | side.only_here(),
@@ -513,47 +537,7 @@ impl Checker {
             Nesting::Cut => side | ExpandingFlags::CUT,
             Nesting::Unsure if self.job_order.in_other_order => side | side.only_here(),
             Nesting::Unsure => side.unsure(),
-            // Go keeps only what the first creator of a type reference was
-            // (`FROM_TYPE_NODE`, relater.go:849 and 856).
-            Nesting::No
-                if self.shared_rules.creators
-                    && !flags.intersects(side.unsure())
-                    && self.is_nested_with_other_creators(t, stack, max_depth) =>
-            {
-                if self.job_order.in_other_order {
-                    side | side.only_here()
-                } else {
-                    side.unsure()
-                }
-            }
             Nesting::No => ExpandingFlags::NONE,
-        }
-    }
-
-    /// The end of the test for 10 levels of one conditional type
-    /// (relater.go:3576 and 3757). It is rare, so a level that depends on the
-    /// files that were checked before is a sign at once.
-    #[cold]
-    #[inline(never)]
-    pub fn is_nested_conditional(&mut self, stack: &[TypeId]) -> bool {
-        if !self.shared_rules.nesting {
-            return true;
-        }
-        match self.nesting(stack[stack.len() - 1], stack, 10) {
-            Nesting::No => false,
-            Nesting::Yes => true,
-            nesting @ (Nesting::NoHere | Nesting::YesHere) => {
-                self.never_final();
-                nesting == Nesting::YesHere
-            }
-            Nesting::Unsure => {
-                self.order_is_open();
-                self.job_order.in_other_order
-            }
-            Nesting::Cut => {
-                self.first_decides();
-                true
-            }
         }
     }
 

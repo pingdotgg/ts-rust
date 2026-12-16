@@ -611,6 +611,8 @@ impl Checker {
             Some(most) if self.job_order.work <= most => false,
             Some(_) => {
                 self.job_order.guess.set(Some(0));
+                // No memo keeps what comes now.
+                lazy::touch();
                 true
             }
         }
@@ -619,9 +621,13 @@ impl Checker {
     /// Runs `run` as a check with another order of types would. That is only a
     /// guess, so it leaves nothing. `work` is what `run` took with the answers
     /// of this job. None when it takes much more, or would leave a sign.
-    fn guess<T>(&mut self, work: u32, run: impl FnOnce(&mut Self) -> T) -> Option<T> {
+    pub fn guess<T>(&mut self, work: u32, run: impl FnOnce(&mut Self) -> T) -> Option<T> {
         if !self.has_frames() {
             return Some(run(self));
+        }
+        if self.first_file_decides.get() || self.limit_decides.get() {
+            // PERF: the file is checked again in any case.
+            return None;
         }
         let most = self.job_order.work + (work * MOST_TIMES).max(LEAST_WORK);
         let outer = self.job_order.guess.get();
@@ -753,6 +759,7 @@ impl Checker {
         if !is_settled && is_own {
             self.never_final();
         } else if !is_settled {
+            self.job_order.is_undecided = true;
             self.first_decides();
         }
         if !has_own && !has_unsure {
@@ -813,6 +820,18 @@ impl Checker {
         } else {
             self.open_doubt(r);
         }
+    }
+
+    /// `flags` say if a conditional type is nested too deep
+    /// (`Checker::nested_conditional`). Is it, in this run?
+    pub fn ends_expansion(&mut self, r: &mut Relater, flags: ExpandingFlags) -> bool {
+        let flags = flags.answer(&r.doubt);
+        if flags.intersects(ExpandingFlags::CUT) {
+            self.first_decides();
+        } else if flags.has_question() {
+            self.open_question(r, flags);
+        }
+        flags.contains(ExpandingFlags::BOTH)
     }
 
     /// As `open_doubt`, when the order of this job decides.

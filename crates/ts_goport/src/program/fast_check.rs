@@ -568,7 +568,8 @@ impl Pass {
         let mut cause = None;
         if has_sign {
             let most_types = if has_doubt { MOST_TYPES } else { 0 };
-            let answer = &checked.diagnostics;
+            let is_undecided = checker.job_order.is_undecided;
+            let answer = (!is_undecided).then(|| checked.diagnostics.clone());
             match self.check_alone(me, checker, i, answer, most_types, check) {
                 // Both answers are of some order. This one is the same in each run.
                 Err(ENDS_EARLY) if has_doubt && !self.is_stopped() => {}
@@ -666,7 +667,7 @@ impl Pass {
         me: usize,
         checker: &mut Checker,
         i: usize,
-        answer: &[Diagnostic],
+        mut answer: Option<Vec<Diagnostic>>,
         most_types: u32,
         check: Check,
     ) -> Result<Checked, &'static str> {
@@ -680,7 +681,6 @@ impl Pass {
         }
         let file = self.files[i];
         let mut imports: Vec<usize> = Vec::new();
-        let mut answer = answer.to_vec();
         for round in 1.. {
             let mut alone = Box::new(Checker::of_one_file(me, file));
             let is_stopped = if most_types == 0 {
@@ -690,27 +690,31 @@ impl Pass {
             };
             alone.is_stopped = Some(OfThreads::clone(&is_stopped));
             alone.job_order.most_types = most_types;
+            // The check can end early. A checker that has ended checks nothing.
+            let has_ended = || self.is_stopped() || is_stopped.load(Ordering::Relaxed);
             let (found, _) = with_lookups(|| {
                 for &import in &imports {
                     check(&mut alone, self.files[import]);
+                    if has_ended() {
+                        return None;
+                    }
                 }
-                AsGo::new(&mut alone, file, check)
+                Some(AsGo::new(&mut alone, file, check))
             });
             // The start of `alone`, which shares nothing, has ended this for the
             // thread.
             goport_cell::writers::begin();
-            if self.is_stopped() || is_stopped.load(Ordering::Relaxed) {
-                // The check can have ended early.
+            let Some(found) = found.filter(|_| !has_ended()) else {
                 return Err(ENDS_EARLY);
-            }
+            };
             let known = imports.len();
             let deciding = alone.job_order.imports.take().into_iter();
             imports.extend(deciding.filter_map(|file| self.position[file.file_index()]));
             imports.sort_unstable_by_key(|&import| place_in_go(self.files[import]));
             imports.dedup();
-            let is_same = is_equal(&found.checked.diagnostics, &answer);
+            let is_same = answer.is_some_and(|it| is_equal(&found.checked.diagnostics, &it));
             if imports.len() > known && !is_same && round < 4 {
-                answer = found.checked.diagnostics;
+                answer = Some(found.checked.diagnostics);
                 continue;
             }
             Stats::add_sign(|| {
