@@ -118,10 +118,12 @@ pub struct FileJob {
     /// Nodes that other jobs have left came last here (`take_foreign_nodes`). Go
     /// checks them between the others.
     pub(crate) has_late_nodes: bool,
-    /// Another job has left a node in the body of a function, and no statement of
-    /// this job has met it. In Go the node is earlier in the list when a
-    /// statement asks for the return type of the function first.
-    pub(crate) has_inner_nodes: bool,
+    /// A circle goes through a function in the body of another function of this
+    /// file. Go defers its check when it checks the outer one. That is earlier
+    /// when a statement asks for the return type of the outer one first, and this
+    /// job does not see it when another job has made that type. So the circle can
+    /// start at another place, and `backwards` does not show it.
+    pub(crate) has_inner_cycle: bool,
     /// The files that get an error from a callback of this job with a text that
     /// only this job knows. The text in Go is the one of their own check.
     pub(crate) open_texts: Vec<Node>,
@@ -632,7 +634,7 @@ impl FileJob {
 /// The place of a deferred node in the list of Go: the start of the statement,
 /// the variable, the parameter or the class member that it is in. None in code
 /// that is deferred itself: such a node comes when Go checks that code.
-fn deferred_place(node: Node) -> Option<i32> {
+pub(super) fn deferred_place(node: Node) -> Option<i32> {
     let mut place = None;
     let mut at = node;
     loop {
@@ -1576,16 +1578,10 @@ impl Checker {
             return;
         };
         let mine = &mut self.source_file_links(file).deferred_nodes;
-        let mut others = Vec::new();
-        let mut has_inner_nodes = false;
-        for &node in found.nodes.iter().filter(|&node| !mine.contains(node)) {
-            match deferred_place(node) {
-                Some(place) => others.push((place, node)),
-                None => has_inner_nodes = true,
-            }
-        }
+        let others = found.nodes.iter().filter(|&node| !mine.contains(node));
+        let others = others.filter_map(|&node| Some((deferred_place(node)?, node)));
+        let mut others: Vec<_> = others.collect();
         drop(found);
-        self.job.has_inner_nodes = has_inner_nodes;
         if others.is_empty() {
             return;
         }
@@ -1594,7 +1590,6 @@ impl Checker {
         others.sort_by_key(|&(place, _)| place);
         // From the end. Each one comes after the last own node that is before it
         // in the file: a check can need a later variable early.
-        let mine = &mut self.source_file_links(file).deferred_nodes;
         let own = std::mem::take(mine);
         let mut nodes = Vec::with_capacity(own.len() + others.len());
         for &node in own.iter().rev() {
