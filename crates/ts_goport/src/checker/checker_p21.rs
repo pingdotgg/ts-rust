@@ -9,6 +9,7 @@ use goport_cell::small::SmallVec;
 use goport_cell::writers::allow;
 use std::borrow::Cow;
 
+use super::file_job::deferred_place;
 use super::relater_p3::misses_text_ends;
 
 impl Checker {
@@ -301,7 +302,21 @@ impl Checker {
         };
         if decides {
             self.cycle_decides();
+            let mut cycle = self.type_resolutions[start..].iter();
+            let is_inner = cycle.any(|it| self.is_in_deferred_code(it.target));
+            self.job.has_inner_cycle |= is_inner;
         }
+    }
+
+    fn is_in_deferred_code(&self, target: TypeSystemEntity) -> bool {
+        let node = match target {
+            TypeSystemEntity::Signature(signature) => signature.declaration(),
+            TypeSystemEntity::Symbol(symbol) => symbol.value_declaration(),
+            _ => return false,
+        };
+        node.is_some()
+            && get_source_file_of_node(node) == self.checking_file
+            && deferred_place(node).is_none()
     }
 
     /// The part of Go `pushTypeResolution` for a cycle. Who asks first decides

@@ -1413,7 +1413,10 @@ impl Checker {
         ignore_constraints: bool,
     ) -> (RelationKey, bool) {
         let (mut source, mut target) = (source, target);
-        if is_identity && source.id() > target.id() {
+        // The order of the ids, as in Go, and not of the places in memory: a
+        // generic key names the type parameters by their position, so the order
+        // decides which pairs have one key.
+        if is_identity && source.number() > target.number() {
             std::mem::swap(&mut source, &mut target);
         }
         let (mut source_id, mut target_id) = (source.id(), target.id());

@@ -281,7 +281,8 @@ impl Checker {
         self.never_type
     }
 
-    /// Go `c.getEffectsSignature(flow.Node)` of a call in the flow graph.
+    /// Go `c.getEffectsSignature(flow.Node)` of a call in the flow graph, or nil
+    /// when `get_type_at_flow_call` found that it says nothing.
     // PERF: most calls have none, and each walk asks all calls on its way.
     #[inline]
     pub(crate) fn get_effects_signature_of_flow(&mut self, flow: FlowNodeId) -> SignatureId {

@@ -118,6 +118,12 @@ pub struct FileJob {
     /// Nodes that other jobs have left came last here (`take_foreign_nodes`). Go
     /// checks them between the others.
     pub(crate) has_late_nodes: bool,
+    /// A circle goes through a function in the body of another function of this
+    /// file. Go defers its check when it checks the outer one. That is earlier
+    /// when a statement asks for the return type of the outer one first, and this
+    /// job does not see it when another job has made that type. So the circle can
+    /// start at another place, and `backwards` does not show it.
+    pub(crate) has_inner_cycle: bool,
     /// The files that get an error from a callback of this job with a text that
     /// only this job knows. The text in Go is the one of their own check.
     pub(crate) open_texts: Vec<Node>,
@@ -633,7 +639,7 @@ impl FileJob {
 /// The place of a deferred node in the list of Go: the start of the statement,
 /// the variable, the parameter or the class member that it is in. None in code
 /// that is deferred itself: such a node comes when Go checks that code.
-fn deferred_place(node: Node) -> Option<i32> {
+pub(super) fn deferred_place(node: Node) -> Option<i32> {
     let mut place = None;
     let mut at = node;
     loop {
@@ -952,8 +958,7 @@ impl Checker {
         // its parts, and what comes after that can depend on it. It also has
         // the module specifiers of the texts, and each job must look them up
         // itself (`modulespecifiers::host::Lookups`).
-        self.type_to_string_nodebuilder = None;
-        self.forget_texts();
+        self.forget_node_builder();
     }
 
     /// The running computation needs something that each job must find itself.

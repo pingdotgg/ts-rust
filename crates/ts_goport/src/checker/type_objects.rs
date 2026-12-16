@@ -370,6 +370,9 @@ heap_bits! {
     /// PERF: no Go field. An inference walk to this type was long
     /// (`infer_memo.rs`).
     long_inference, set_long_inference, put_long_inference = 14;
+    /// PERF: no Go field. The target of a call in `InferMemo::actions` of a
+    /// checker.
+    kept_action, set_kept_action, put_kept_action = 15;
 }
 
 heap_struct! {

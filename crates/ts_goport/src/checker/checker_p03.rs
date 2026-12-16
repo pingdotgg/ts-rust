@@ -226,7 +226,8 @@ impl Checker {
                 return self.reach_limit();
             }
             self.begin_lost_file(source_file);
-            self.forget_specifiers(lookups);
+            self.forget_node_builder();
+            self.forget_lookups(lookups);
         }
     }
 

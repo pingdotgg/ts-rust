@@ -266,7 +266,8 @@ impl FlowNodeId {
     }
 
     /// True when the checker with this bit knows that the call at this flow
-    /// node has no effects signature.
+    /// node has no effects signature, or one that says nothing about the
+    /// arguments and returns.
     #[inline(always)]
     #[must_use]
     pub fn has_no_effects(self, checker: FlowFlags) -> bool {
@@ -274,7 +275,7 @@ impl FlowNodeId {
         FlowFlags::load_shared(self.bits(), NOTES).intersects(checker)
     }
 
-    /// The links of the call have the answer too, so this bit can get lost
+    /// A walk finds the answer again without it, so this bit can get lost
     /// when two threads write the flow node.
     pub fn set_has_no_effects(self, checker: FlowFlags) {
         let checkers = FlowFlags::load_shared(self.bits(), NOTES);
