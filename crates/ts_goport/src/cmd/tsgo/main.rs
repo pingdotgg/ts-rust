@@ -75,7 +75,6 @@ fn run_on_big_stack(args: Vec<String>, f: fn(Vec<String>) -> i32) -> i32 {
 // PORT: after Go `Stop(c.ch)`, a later SIGINT or SIGTERM kills the process
 // (the Go runtime default). The signal-hook handler stays installed, so
 // the port ignores such a signal. Every caller returns right after `stop`.
-// On Windows the port does as Go.
 #[cfg(any(unix, windows))]
 pub fn notify_context(parent: &Context) -> (Context, CancelFunc) {
     let (ctx, cancel) = context::with_cancel_cause(parent);
