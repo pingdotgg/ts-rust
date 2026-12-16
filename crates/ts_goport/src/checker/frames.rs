@@ -2180,6 +2180,7 @@ impl Checker {
     /// final, also not one around a statement.
     #[cold]
     pub(crate) fn close_cycle(&self, time: Time) {
+        self.meets_cycle.set(true);
         if self.has_frames() {
             self.frames.values.close_cycle(time);
         }
@@ -2322,7 +2323,7 @@ impl Checker {
             if let Some(resolution) = self.type_resolutions.last()
                 && let Some(mark) = self.frames.values.mark_before(code, resolution.time)
             {
-                self.frames.values.close_cycle(mark);
+                self.close_cycle(mark);
                 self.note_first(code, code);
                 self.note_first((resolution.target, resolution.property_name), code);
             }
