@@ -1308,17 +1308,9 @@ impl Checker {
         let light = self.begin_light();
         let (target, mapper) = (links.target(), links.mapper());
         let t = self.get_type_of_symbol(target);
-        // Fast mode: Go's `instantiateSymbol` keeps a symbol when its type is
-        // known and has no type variable. The checker of the file knows it,
-        // so another checker keeps the type here. It can have an alias with a
-        // type variable: `A<T>` of `type A<T> = 1`.
-        let declaration = target.value_declaration();
-        let is_kept = t.alias().is_some()
-            && declaration.is_some()
-            && self.is_foreign_file_node(declaration)
-            && !self.could_contain_type_variables(t)
-            && !crate::program::skip_type_checking(get_source_file_of_node(declaration), false);
-        let resolved_type = if is_kept {
+        let resolved_type = if self.has_variables_in_alias_only(t)
+            && self.keeps_type_of_member(target.value_declaration())
+        {
             t
         } else {
             self.instantiate_type(t, mapper)
@@ -1326,6 +1318,41 @@ impl Checker {
         let resolved_type = self.set(links.resolved_type(), resolved_type);
         self.end_light(light);
         resolved_type
+    }
+
+    /// True for `A<T>` of `type A<T> = 1 | 2`. An instantiation changes only
+    /// the text of such a type.
+    #[inline]
+    pub(crate) fn has_variables_in_alias_only(&mut self, t: TypeId) -> bool {
+        t.alias().is_some() && !self.could_contain_type_variables(t)
+    }
+
+    /// Go's `instantiateSymbol` keeps a symbol when its type is known and has
+    /// no type variable. So for a type with a variable in its alias only, Go's
+    /// answer depends on what the checker has done before. In fast mode this
+    /// is the answer of a checker that has all files.
+    #[cold]
+    fn keeps_type_of_member(&mut self, declaration: Node) -> bool {
+        if declaration.is_nil()
+            || crate::program::skip_type_checking(get_source_file_of_node(declaration), false)
+        {
+            return false;
+        }
+        // The job of the file itself can find another answer.
+        self.never_final();
+        if self.is_foreign_file_node(declaration) {
+            return true;
+        }
+        // Without a store the caller knows that the type was not known.
+        if !self.has_frames() {
+            return false;
+        }
+        // In a store another thread can have made it known.
+        let is_checked = declaration.pos() < self.current_node.pos();
+        if !is_checked {
+            self.reach_limit();
+        }
+        is_checked
     }
 
     // Go: checker/checker.go:16944 getWriteTypeOfInstantiatedSymbol
