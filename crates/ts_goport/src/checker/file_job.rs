@@ -344,13 +344,19 @@ impl FileJob {
     }
 
     /// The errors that other jobs need, and true for each that its file has in
-    /// any case (`Reach::All`). The others are for a file that comes later.
+    /// any case (`Reach::All`). The others are for a file that comes later. Go
+    /// checks no file twice or backwards, so what only a statement of the other
+    /// checkers has found does not count.
     pub(crate) fn shared_errors(&self) -> impl Iterator<Item = (&Diagnostic, bool)> {
+        let own = self.errors_from(Reach::Later);
         let others = self.outputs.get().into_iter();
-        let others = others.flat_map(|outputs| outputs.others.iter().map(|other| &other.job));
-        (std::iter::once(self).chain(others))
-            .flat_map(|job| job.diagnostics.all().iter().zip(&job.reach))
-            .filter(|&(_, &reach)| reach != Reach::Job)
+        let others = others.flat_map(|outputs| &outputs.others);
+        own.chain(others.flat_map(|other| other.job.errors_from(Reach::All)))
+    }
+
+    fn errors_from(&self, from: Reach) -> impl Iterator<Item = (&Diagnostic, bool)> {
+        (self.diagnostics.all().iter().zip(&self.reach))
+            .filter(move |&(_, &reach)| reach >= from)
             .map(|(error, &reach)| (error, reach == Reach::All))
     }
 
