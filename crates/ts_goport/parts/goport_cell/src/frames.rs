@@ -966,6 +966,15 @@ impl<P: Copy + PartialEq> Frames<P> {
         self.depends_on(0);
     }
 
+    /// The running statement is lost, so it runs again, with each statement in
+    /// it. The values of the ones that have ended can be gone, and code that
+    /// needs them would find other errors now.
+    #[inline]
+    #[must_use]
+    pub fn is_lost(&self) -> bool {
+        self.lost != FINAL
+    }
+
     /// Takes all private values out, when no computation runs. The memos must
     /// be empty, or the caller knows that the values are final.
     pub fn take_all(&mut self) -> Option<Group<P>> {
