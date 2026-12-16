@@ -45,8 +45,8 @@ PGO) in place of the cargo line, and `<out>/bin/tsgo`.
 
 The platform package has no `libc` field, as Go's has none, so npm installs it on glibc and musl
 systems alike. Go's tsc is static and starts on both. The published `tsc-rs` packages are static
-too: build-release.sh builds the Linux tsc as static musl, non-PIE, so it starts on any x64 or
-arm64 Linux, Alpine included.
+too: build-release.sh builds the Linux tsc as static musl, non-PIE. So it starts on any x64 or arm64
+Linux, Alpine included.
 
 ## tsc-rs releases
 
@@ -87,12 +87,13 @@ The release workflow (`.github/workflows/release.yml`) makes a release:
 
 1. Push a tag `v<version>`, for example `git tag v0.1.0 && git push origin v0.1.0`. The npm
    version is the tag without the `v`.
-2. It builds the tsc on Linux x64 and Linux arm64 (static musl, non-PIE: it starts on any Linux of
-   its arch; each builds natively on a Blacksmith runner of that arch), on an arm64 Mac (both
-   macOS tscs), and on Windows x64 and arm64 (Rust's `gnullvm` target: the tsc.exe needs only DLLs
-   of Windows 10), from the same source. Each is a PGO build trained on its own platform (see
-   below). Blacksmith has no arm64 Windows runner, so win32-arm64 builds on GitHub's
-   `windows-11-arm`.
+2. It builds the tsc of each platform from the same source. Each is a PGO build trained on its own
+   platform (see below).
+   - Linux x64 and Linux arm64: static musl, non-PIE. So it starts on any Linux of its arch. Each builds
+     on a Blacksmith runner of that arch.
+   - macOS arm64 and macOS x64: both build on an arm64 Mac.
+   - Windows x64 and Windows arm64: Rust's `msvc` target, with the C runtime linked in.
+     Blacksmith has no arm64 Windows runner, so win32-arm64 builds on GitHub's `windows-11-arm`.
 3. It packs the set with `npm-pack.sh --name tsc-rs --package-version <v> --also linux-arm64=<tsc> --also darwin-arm64=<tsc> --also darwin-x64=<tsc> --also win32-x64=<tsc.exe> --also win32-arm64=<tsc.exe>`,
    and `@tsc-rs/typescript` with the same line and `--name @tsc-rs/typescript` (its platform
    packages must be the same bytes), makes one archive per platform (the tsc, the lib files,
@@ -111,12 +112,14 @@ To make a prerelease the default after a check of `npx tsc-rs@next` on each plat
 `npm dist-tag add tsc-rs@<v> latest`, and the same for `@tsc-rs/typescript` and each platform
 package.
 
-The CI builds are PGO builds of `crates/ts_goport/scripts/build-release.sh`, which trains each platform's tsc on the
-set of `scripts/goport/pgo-train.sh` and builds the standard library from source in the same step. The job fails unless this
-tsc gives the same output as a plain build on that set. The Linux x64 tsc links `crates/ts_goport/scripts/memfast.c` in
-place of musl's memcpy, memmove, memcmp, bcmp and memchr (`memfast.sh`); the plain build keeps musl's. To make the Linux x64
-tsc by hand, use `crates/ts_goport/scripts/build-release.sh <out>/linux-x64` (its header says what it needs: Linux needs
-`sudo` with no password), and pack and test it:
+The CI builds are PGO builds of `crates/ts_goport/scripts/build-release.sh`. The script trains the tsc of each
+platform on the set of `scripts/goport/pgo-train.sh`. In the same step it builds the standard library from
+source. The job fails unless this tsc gives the same output as a plain build on that set. The Linux x64 tsc
+links `crates/ts_goport/scripts/memfast.c` in place of musl's memcpy, memmove, memcmp, bcmp and memchr
+(`memfast.sh`). The plain build keeps musl's.
+
+To make the Linux x64 tsc by hand, use `crates/ts_goport/scripts/build-release.sh <out>/linux-x64`. Its header
+says what it needs: Linux needs `sudo` with no password. Then pack and test it:
 
 ```sh
 GOPORT_PIN=<pin> scripts/goport/npm-pack.sh --name tsc-rs --package-version <v> \
@@ -156,5 +159,5 @@ its trust and leaves the other packages as they are.
 
 The repo is public, so npm adds provenance to each publish by itself.
 
-The packages carry the port's MIT LICENSE and a NOTICE.txt with the notices of all code that the port
-has from others, from `NOTICE.md` and `licenses/` at the repo root.
+The packages carry the port's MIT LICENSE and a NOTICE.txt. `pack.mjs` makes NOTICE.txt from `NOTICE.md` and
+`licenses/` at the repo root. It has the notices of all code that the port has from others.
