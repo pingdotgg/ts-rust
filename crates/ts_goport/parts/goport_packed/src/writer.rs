@@ -1,8 +1,8 @@
-//! Packs texts and tables for the wasm module (`src/packed/text.rs` and
-//! `src/packed/model.rs`).
+//! Writes the packs.
 
-use super::model::{BYTE_SIZE, Chance, Coder, Model, NO_BYTE};
+use super::model::{Chance, Coder, Model};
 use super::text::{END, INTERFACE, SELF, STOP, Texts};
+use super::{BYTE_SIZE, NO_BYTE};
 use std::cmp::Reverse;
 use std::collections::HashMap;
 
@@ -57,33 +57,24 @@ impl Coder for Writer {
         self.lists[list].next().expect("a number for each symbol")
     }
 
-    fn number(
-        &mut self,
-        chances: &mut [Chance],
-        size: usize,
-        zeros: usize,
-        number: usize,
-    ) -> usize {
-        for place in (0..size - zeros).rev() {
-            let chance = &mut chances[((1 << size | number) >> (place + 1)) - 1];
-            let part = chance.of(self.range);
-            let bit = number >> place & 1 == 1;
-            if bit {
-                self.range = part;
-            } else {
-                self.low += u64::from(part);
-                self.range -= part;
-            }
-            while self.range < 1 << 24 {
-                self.next_byte();
-            }
-            chance.learn(bit);
+    fn bit(&mut self, chance: &mut Chance, bit: bool) -> bool {
+        let part = chance.of(self.range);
+        if bit {
+            self.range = part;
+        } else {
+            self.low += u64::from(part);
+            self.range -= part;
         }
-        number
+        while self.range < 1 << 24 {
+            self.next_byte();
+        }
+        chance.learn(bit);
+        bit
     }
 }
 
-/// Packs `bytes` for `packed::unpack_bytes`.
+/// Packs `bytes` for `unpack_bytes`.
+#[must_use]
 pub fn pack_bytes(bytes: &[u8]) -> Vec<u8> {
     let mut writer = Writer::new(Vec::new());
     let mut model = Model::new(BYTE_SIZE);
@@ -95,6 +86,10 @@ pub fn pack_bytes(bytes: &[u8]) -> Vec<u8> {
 
 /// Packs `text` for `Texts::new(_, size)`. It is ASCII. Each text in it ends
 /// with `END`, and `comments` has the two numbers of each `COMMENT` in it.
+///
+/// # Panics
+/// When `size` is too small for the text.
+#[must_use]
 pub fn pack_text(text: &str, comments: Vec<usize>, size: usize) -> Vec<u8> {
     let texts = text.matches(char::from(END)).count();
     let text = mark_interfaces(text);

@@ -1,5 +1,4 @@
-//! The texts in the wasm module: the libs and the messages of the diagnostics
-//! (`parts/goport_util/text_packer.rs` packs them).
+//! The packs of texts: the libs, and the messages of the diagnostics.
 //!
 //! A text is a list of words: a name, what is between two names, or a phrase,
 //! which is two words that often come together. A new word is a list of parts
@@ -8,7 +7,6 @@
 //!
 //! The last byte of a word can be a mark: `COMMENT`, `SELF`, `INTERFACE` or
 //! `END`.
-// PORT: not in Go.
 
 use super::model::{Chance, Coder, Model};
 use std::ops::Range;
@@ -107,6 +105,8 @@ pub struct Texts<C> {
     case_chances: [Chance; 64],
     /// The last case of each part plus 1.
     cases: Vec<u8>,
+    /// The word after the last `INTERFACE`.
+    interface: usize,
     /// More than a comment has.
     spaces: String,
 }
@@ -120,6 +120,7 @@ impl<C: Coder> Texts<C> {
             numbers: Model::new(11),
             case_chances: [Chance::EVEN; 64],
             cases: vec![0; 1 << (size - 1)],
+            interface: 0,
             spaces: " ".repeat(2048),
         }
     }
@@ -127,30 +128,37 @@ impl<C: Coder> Texts<C> {
     /// The next text. It has room for `size` bytes.
     pub fn next(&mut self, size: usize) -> String {
         let mut text = String::with_capacity(size);
-        let mut interface = 0;
-        loop {
-            let word = self.symbol(WORDS);
-            let name = self.levels[WORDS].name(word);
-            let mark = name.as_bytes()[name.len() - 1];
-            if mark > END {
-                text.push_str(name);
-                continue;
-            }
-            text.push_str(&name[..name.len() - 1]);
-            match mark {
-                END => return text,
-                COMMENT => {
-                    self.blanks(&mut text);
-                    continue;
-                }
-                INTERFACE => {
-                    interface = self.symbol(WORDS);
-                    text.push_str("interface ");
-                }
-                _ => {}
-            }
-            text.push_str(self.levels[WORDS].name(interface));
+        while self.word(&mut text) {}
+        text
+    }
+
+    /// Adds the next word to `text`. False at the end of the text.
+    // Not inlined: V8 changes to its optimized code at a call, and the text of
+    // `lib.dom.d.ts` is one long loop.
+    #[inline(never)]
+    fn word(&mut self, text: &mut String) -> bool {
+        let word = self.symbol(WORDS);
+        let name = self.levels[WORDS].name(word);
+        let mark = name.as_bytes()[name.len() - 1];
+        if mark > END {
+            text.push_str(name);
+            return true;
         }
+        text.push_str(&name[..name.len() - 1]);
+        match mark {
+            END => return false,
+            COMMENT => {
+                self.blanks(text);
+                return true;
+            }
+            INTERFACE => {
+                self.interface = self.symbol(WORDS);
+                text.push_str("interface ");
+            }
+            _ => {}
+        }
+        text.push_str(self.levels[WORDS].name(self.interface));
+        true
     }
 
     /// Adds blanks in place of a comment, the line break after it and the same

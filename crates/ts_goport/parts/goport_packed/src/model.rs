@@ -6,9 +6,7 @@
 //! is right. An arithmetic coder writes these answers: one that its `Chance`
 //! expects takes much less space than a bit.
 //!
-//! The code that reads a pack also writes it (see `Coder`), so the build
-//! script compiles this file too.
-// PORT: not in Go.
+//! The code that reads a pack also writes it (see `Coder`).
 
 /// The chance that a bit is 1, of 65536: never 0, and never all of it. The low
 /// 4 bits count the bits that it has learned from, up to 15.
@@ -33,7 +31,7 @@ impl Chance {
         let goal = if bit { 65536 - 400 } else { 400 };
         let count = self.0 & 15;
         let chance = i32::from(self.0);
-        let chance = chance + ((goal - chance) * STEPS[usize::from(count)] >> 16);
+        let chance = chance + (((goal - chance) * STEPS[usize::from(count)]) >> 16);
         self.0 = chance as u16 & !15 | (count + 1).min(15);
     }
 }
@@ -44,15 +42,25 @@ pub trait Coder {
     /// The next number of list `list`. A reader gives 0.
     fn wanted(&mut self, list: usize) -> usize;
 
+    /// The next bit. A writer writes `bit`, a reader ignores it.
+    fn bit(&mut self, chance: &mut Chance, bit: bool) -> bool;
+
     /// The next number of `size` bits, the high bit first. The bits before a
     /// bit select its chance: `chances` has 2^`size` - 1. The first `zeros` bits
     /// are 0 and not in the pack. A writer writes `number`, a reader ignores it.
-    fn number(&mut self, chances: &mut [Chance], size: usize, zeros: usize, number: usize)
-    -> usize;
-
-    /// The next bit. A writer writes `bit`, a reader ignores it.
-    fn bit(&mut self, chance: &mut Chance, bit: bool) -> bool {
-        self.number(std::slice::from_mut(chance), 1, 0, bit.into()) != 0
+    fn number(
+        &mut self,
+        chances: &mut [Chance],
+        size: usize,
+        zeros: usize,
+        number: usize,
+    ) -> usize {
+        let mut bits = 1 << zeros;
+        for place in (0..size - zeros).rev() {
+            let bit = self.bit(&mut chances[bits - 1], number >> place & 1 == 1);
+            bits = bits << 1 | usize::from(bit);
+        }
+        bits - (1 << size)
     }
 }
 
@@ -87,28 +95,22 @@ impl Coder for Reader<'_> {
         0
     }
 
-    fn number(&mut self, chances: &mut [Chance], size: usize, zeros: usize, _: usize) -> usize {
-        let (mut range, mut place) = (self.range, self.place);
-        let mut number = 1 << zeros;
-        while number >> size == 0 {
-            let chance = &mut chances[number - 1];
-            let part = chance.of(range);
-            let bit = place < part;
-            if bit {
-                range = part;
-            } else {
-                range -= part;
-                place -= part;
-            }
-            while range < 1 << 24 {
-                range <<= 8;
-                place = place << 8 | self.next_byte();
-            }
-            chance.learn(bit);
-            number = number << 1 | usize::from(bit);
+    fn bit(&mut self, chance: &mut Chance, _: bool) -> bool {
+        let part = chance.of(self.range);
+        let bit = self.place < part;
+        // No branch on `bit`: the processor cannot predict it.
+        let (mut range, mut place) = if bit {
+            (part, self.place)
+        } else {
+            (self.range - part, self.place - part)
+        };
+        while range < 1 << 24 {
+            range <<= 8;
+            place = place << 8 | self.next_byte();
         }
         (self.range, self.place) = (range, place);
-        number - (1 << size)
+        chance.learn(bit);
+        bit
     }
 }
 
@@ -156,11 +158,6 @@ pub struct Model {
     chances: Box<[Chance]>,
 }
 
-/// The size of a model of bytes (`packed::unpack_bytes`), and the last symbol
-/// of it, which is no byte.
-pub const BYTE_SIZE: usize = 9;
-pub const NO_BYTE: usize = (1 << BYTE_SIZE) - 1;
-
 /// How many guesses can be wrong before the pack gives the symbol.
 const TRIES: usize = 4;
 
@@ -206,6 +203,7 @@ impl Model {
             last,
             (1 << self.size) + before,
         ];
+        // The wrong guesses, and 0 for the rest.
         let mut wrong = [0; TRIES];
         let mut count = 0;
 
@@ -234,7 +232,7 @@ impl Model {
             for context in 0..3 {
                 let Guesses { symbols, sure } = guesses[context];
                 let guess = symbols[rank];
-                if guess == 0 || wrong[..count].iter().any(|&wrong| wrong == guess) {
+                if wrong.contains(&guess) {
                     continue;
                 }
                 // How many of the other contexts guess the same.

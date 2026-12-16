@@ -22,7 +22,7 @@
 //!
 //! For a wasm target without `noembed`, `libs.bin` has the
 //! `crates/ts_goport/libs/lib.*.d.ts` files without their comments as one pack
-//! of `text_packer.rs`, and `libs.rs` their paths, sizes and hashes in the
+//! of `goport_packed`, and `libs.rs` their paths, sizes and hashes in the
 //! order of the pack. `src/frontend/bundled/embed.rs` unpacks the libs up to
 //! the last one that a run reads. The pack is 0.09 MB: lib.webworker.d.ts
 //! repeats much of lib.dom.d.ts, and most of a lib is comments. Native builds
@@ -32,11 +32,6 @@
 #![allow(clippy::pedantic, clippy::all)]
 
 mod catalog_source;
-#[path = "../../src/packed/model.rs"]
-mod model;
-#[path = "../../src/packed/text.rs"]
-mod text;
-mod text_packer;
 
 // Generated tables of Go as Rust statics. Only this script and tests compile
 // the tables; the crates read the packs.
@@ -112,11 +107,11 @@ fn pack_libs() {
         let hash = xxhash_rust::xxh3::xxh3_128(lib.as_bytes());
         writeln!(hashes, "    {hash:#x},").expect("write to a String");
         take_out_comments(&lib, &mut texts, &mut comments);
-        texts.push(text::END.into());
+        texts.push(goport_packed::END.into());
         originals.push(lib);
     }
-    let packed = text_packer::pack_text(&texts, comments, 14);
-    let mut unpacked = text::Texts::new(model::Reader::new(&packed), 14);
+    let packed = goport_packed::pack_text(&texts, comments, 14);
+    let mut unpacked = goport_packed::Texts::new(&packed, 14);
     for lib in originals {
         // Each character is in its place, or a blank is.
         let mut places = places(&lib);
@@ -144,7 +139,7 @@ fn places(text: &str) -> impl Iterator<Item = (usize, usize, usize, char)> {
 /// Appends `lib` to `out` with a `COMMENT` in place of each comment that is
 /// alone on its lines. It also stands for the line break after the comment and
 /// the same indentation again. `comments` gets the two numbers of the comment
-/// (`text::COMMENTS`).
+/// (`COMMENTS` in `goport_packed`).
 fn take_out_comments(lib: &str, out: &mut String, comments: &mut Vec<usize>) {
     assert!(!lib.contains(|c: char| c.is_control() && c != '\n'));
     let mut rest = lib;
@@ -160,7 +155,7 @@ fn take_out_comments(lib: &str, out: &mut String, comments: &mut Vec<usize>) {
             let wide = comment.len() - comment.encode_utf16().count();
             assert!(lines < 32);
             comments.extend([lines + 32 * wide, comment.len() + 1 - 2 * wide]);
-            out.push(text::COMMENT.into());
+            out.push(goport_packed::COMMENT.into());
             rest = after;
         }
         let (line, after) = rest.split_at(rest.find('\n').map_or(rest.len(), |i| i + 1));
@@ -183,13 +178,6 @@ fn split_comment(text: &str) -> Option<(&str, &str)> {
     (!comment.contains("@see") && !comment.contains("@link")).then_some((comment, after))
 }
 
-/// Packs the messages of the generated catalogs (`catalog_source.rs`): one list
-/// of their codes and kinds, and the texts, at most 256 in each pack. A run that
-/// prints one message, such as `--version`, then unpacks 17 KB of texts and not
-/// 154 KB (0.5 ms). The parts add 7 KB to the packs.
-///
-/// A wasm build has the texts in one pack, as texts of 64 messages. A run
-/// unpacks them up to the last one that it reads.
 /// A list of texts that `packed::TextList` reads.
 struct TextList {
     /// The lists with a lower rank come first in the pack for wasm: a read of a
@@ -210,6 +198,11 @@ impl TextList {
 }
 
 /// Packs the lists of texts, and writes the static of each one.
+///
+/// The messages of a catalog are several lists. A run that prints one message,
+/// such as `--version`, then unpacks 17 KB of texts and not 154 KB (0.5 ms). A
+/// wasm build has all lists in one pack, and a run unpacks them up to the last
+/// one that it reads.
 fn pack_text_lists() {
     // `--version`, the last line of a run with errors, and some frequent
     // errors. Then what the checker reads for some errors, the other messages
@@ -291,10 +284,10 @@ fn pack_lists(statics: &[(&str, Vec<TextList>)]) -> String {
         let mut texts = String::new();
         for &i in &order {
             texts += &lists[i].texts;
-            texts.push(text::END.into());
+            texts.push(goport_packed::END.into());
         }
-        let packed = text_packer::pack_text(&texts, Vec::new(), 13);
-        let mut unpacked = text::Texts::new(model::Reader::new(&packed), 13);
+        let packed = goport_packed::pack_text(&texts, Vec::new(), 13);
+        let mut unpacked = goport_packed::Texts::new(&packed, 13);
         for &i in &order {
             assert_eq!(unpacked.next(0), lists[i].texts);
         }
@@ -708,7 +701,7 @@ fn pack(data: &[u8]) -> Vec<u8> {
     let size = u32::try_from(data.len()).expect("data under 4 GB");
     let mut packed = size.to_le_bytes().to_vec();
     packed.extend(if is_wasm() {
-        text_packer::pack_bytes(data)
+        goport_packed::pack_bytes(data)
     } else {
         miniz_oxide::deflate::compress_to_vec(data, 10)
     });

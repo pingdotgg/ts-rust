@@ -2,17 +2,13 @@
 //! read. Each user unpacks its data once, on the first use, and keeps it.
 //!
 //! A native build packs with deflate, whose decoder is in the binary for the
-//! `loc/*.json.gz` files (`diagnostics_loc.rs`). The wasm build has its own
-//! packs, for texts (`text`) and for bytes. They take 25% less space, and
-//! `model` reads both.
+//! `loc/*.json.gz` files (`diagnostics_loc.rs`). The wasm build has the packs of
+//! `goport_packed`, which take 25% less space.
 // PORT: not in Go.
 
-#[cfg(target_family = "wasm")]
-mod model;
-#[cfg(target_family = "wasm")]
-mod text;
-
 use goport_cell::once::OnceLock;
+#[cfg(target_family = "wasm")]
+use goport_packed::Texts;
 #[cfg(target_family = "wasm")]
 use std::sync::{Mutex, PoisonError};
 
@@ -32,12 +28,15 @@ pub static LOCALE_MATCH_TABLES: &[u8] =
 pub static KNOWN_SUBTAGS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/known_subtags.bin"));
 
 /// The bytes of `packed`: their number (4 bytes, little endian), and then a raw
-/// deflate stream or a pack of `model`.
+/// deflate stream or a pack of `goport_packed`.
 #[must_use]
 pub fn unpack_bytes(packed: &[u8]) -> Vec<u8> {
     let (size, stream) = packed.split_first_chunk().expect("a size");
     unpack_stream(stream, u32::from_le_bytes(*size) as usize)
 }
+
+#[cfg(target_family = "wasm")]
+use goport_packed::unpack_bytes as unpack_stream;
 
 #[cfg(not(target_family = "wasm"))]
 fn unpack_stream(stream: &[u8], size: usize) -> Vec<u8> {
@@ -50,15 +49,6 @@ fn unpack_stream(stream: &[u8], size: usize) -> Vec<u8> {
     );
     assert_eq!(written, Ok(bytes.len()), "build.rs packs the data");
     bytes
-}
-
-/// Each byte is the symbol above it.
-#[cfg(target_family = "wasm")]
-fn unpack_stream(stream: &[u8], size: usize) -> Vec<u8> {
-    let mut reader = model::Reader::new(stream);
-    let mut model = model::Model::new(model::BYTE_SIZE);
-    let mut next = || model.next(&mut reader, 0, model::NO_BYTE, 0) - 1;
-    (0..size).map(|_| next() as u8).collect()
 }
 
 /// A list of texts that build.rs packed. The first read unpacks it.
@@ -124,7 +114,7 @@ pub struct LazyTexts {
     /// For `Texts::new`.
     size: usize,
     /// The texts so far, and the reader of the rest.
-    unpacked: Mutex<Option<(Vec<&'static str>, text::Texts<model::Reader<'static>>)>>,
+    unpacked: Mutex<Option<(Vec<&'static str>, Texts<'static>)>>,
 }
 
 #[cfg(target_family = "wasm")]
@@ -140,10 +130,8 @@ impl LazyTexts {
     /// Text `index`. `size` gives the size of a text in bytes, or less.
     pub fn text(&self, index: usize, size: &dyn Fn(usize) -> usize) -> &'static str {
         let mut unpacked = self.unpacked.lock().unwrap_or_else(PoisonError::into_inner);
-        let (texts, rest) = unpacked.get_or_insert_with(|| {
-            let reader = model::Reader::new(self.packed);
-            (Vec::new(), text::Texts::new(reader, self.size))
-        });
+        let (texts, rest) =
+            unpacked.get_or_insert_with(|| (Vec::new(), Texts::new(self.packed, self.size)));
         while texts.len() <= index {
             let text = rest.next(size(texts.len()));
             texts.push(Box::leak(text.into_boxed_str()));

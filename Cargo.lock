@@ -145,10 +145,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "goport_packed"
+version = "7.0.0-dev"
+
+[[package]]
 name = "goport_util"
 version = "7.0.0-dev"
 dependencies = [
  "goport_cell",
+ "goport_packed",
  "hashbrown",
  "jiff",
  "memchr",

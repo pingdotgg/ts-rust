@@ -586,7 +586,7 @@ mod tests {
     /// build.rs reads the catalog sources (`catalog_source.rs`); it must find
     /// what rustc reads there.
     #[test]
-    fn build_script_reads_every_message() {
+    fn catalog_texts_reads_every_text() {
         for (message, source) in entries() {
             assert_eq!(message.code(), source.code);
             assert_eq!(message.category(), source.category, "{}", source.code);
