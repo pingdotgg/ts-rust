@@ -208,9 +208,8 @@ impl ExpandingFlags {
     /// too many levels (`Nesting::Cut`).
     pub const CUT: ExpandingFlags = ExpandingFlags(16);
 
-    /// Not in Go. A side is unsure because of the order of the types, and not
-    /// only because of the first creators.
-    pub const BY_ORDER: ExpandingFlags = ExpandingFlags(128);
+    /// Not in Go. A side is unsure because of the first creator of a type.
+    pub const BY_CREATOR: ExpandingFlags = ExpandingFlags(128);
 
     /// Not in Go. The order of this job says if `SOURCE` or `TARGET` is set
     /// (`Nesting::YesHere`, `Nesting::NoHere`). Another job can have another
@@ -266,10 +265,10 @@ impl InferencePriority {
     /// circularity (`ExpandingFlags::is_only_here`).
     pub const ONLY_HERE: InferencePriority = InferencePriority(1 << 17);
 
-    /// Not in Go. `UNSURE` because of `ExpandingFlags::BY_ORDER`.
-    pub const BY_ORDER: InferencePriority = InferencePriority(1 << 18);
+    /// Not in Go. `UNSURE` also because of `ExpandingFlags::BY_CREATOR`.
+    pub const BY_CREATOR: InferencePriority = InferencePriority(1 << 18);
 
-    const QUESTIONS: i32 = Self::UNSURE.0 | Self::ONLY_HERE.0 | Self::BY_ORDER.0;
+    const QUESTIONS: i32 = Self::UNSURE.0 | Self::ONLY_HERE.0 | Self::BY_CREATOR.0;
 
     /// The lower one, with the questions of both. A circularity that is sure
     /// is one in each order.
@@ -591,12 +590,12 @@ impl Checker {
     /// one for types that are not nested. When the check of the file ends in the
     /// same way with nested types, that is no sign
     /// (`fast_check::check_in_other_order`). When the value of an import has the
-    /// question, too, the check of the import answers it. `by_order`: as
-    /// `ExpandingFlags::BY_ORDER`.
+    /// question, too, the check of the import answers it. `by_creator`: as
+    /// `ExpandingFlags::BY_CREATOR`.
     #[cold]
     #[inline(never)]
     #[track_caller]
-    pub fn order_is_open(&self, by_order: bool) {
+    pub fn order_is_open(&self, by_creator: bool) {
         if !self.has_frames() {
             self.first_decides();
         }
@@ -606,7 +605,7 @@ impl Checker {
         } else {
             self.has_open_order.set(true);
         }
-        if by_order {
+        if !by_creator {
             self.job_order.is_open_by_order.set(true);
         }
         Stats::add_sign_place(|| self.checked_file_index(), Location::caller());

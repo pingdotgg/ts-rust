@@ -162,9 +162,9 @@ struct Checked {
     is_as_go: bool,
 }
 
-/// When only the first creator of a type decides (`JobOrder::is_open_by_order`),
-/// a doubt is not worth more. Files that use Effect have many of them, and a
-/// check of one can take some seconds. The number is the same in each run.
+/// A doubt about the first creators of types (`JobOrder::is_open_by_order`) is
+/// not worth more. Files that use Effect have many of them, and a check of one
+/// can take some seconds. The number is the same in each run.
 const MOST_TYPES: u32 = 8_000;
 
 /// How much `Checker::all_work` the checks after a sign can do in a program with

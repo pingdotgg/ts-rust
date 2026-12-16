@@ -992,8 +992,8 @@ impl Checker {
             if n.inference_priority != InferencePriority::CIRCULARITY {
                 if expanding_flags.is_unsure() {
                     n.inference_priority |= InferencePriority::UNSURE;
-                    if expanding_flags.intersects(ExpandingFlags::BY_ORDER) {
-                        n.inference_priority |= InferencePriority::BY_ORDER;
+                    if expanding_flags.intersects(ExpandingFlags::BY_CREATOR) {
+                        n.inference_priority |= InferencePriority::BY_CREATOR;
                     }
                 } else if expanding_flags.is_only_here() {
                     n.inference_priority |= InferencePriority::ONLY_HERE;
@@ -1024,7 +1024,7 @@ impl Checker {
     /// Go would not infer here (`ExpandingFlags::is_unsure`).
     fn inference_changed(&mut self, n: &InferenceState) {
         if n.expanding_flags.is_unsure() {
-            self.order_is_open(n.expanding_flags.intersects(ExpandingFlags::BY_ORDER));
+            self.order_is_open(n.expanding_flags.intersects(ExpandingFlags::BY_CREATOR));
         } else if n.expanding_flags.is_only_here() {
             self.own_order_decides();
         }
@@ -1466,7 +1466,8 @@ impl Checker {
                 }
                 if !unmatched.is_empty() {
                     if lowest_priority.intersects(InferencePriority::UNSURE) {
-                        self.order_is_open(lowest_priority.intersects(InferencePriority::BY_ORDER));
+                        let by_creator = lowest_priority.intersects(InferencePriority::BY_CREATOR);
+                        self.order_is_open(by_creator);
                     } else if lowest_priority.intersects(InferencePriority::ONLY_HERE) {
                         self.own_order_decides();
                     }

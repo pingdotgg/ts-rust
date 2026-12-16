@@ -67,7 +67,8 @@ pub struct JobOrder {
     /// The imports in whose values the order decides
     /// (`Checker::order_is_open`).
     pub open_imports: RefCell<FxHashSet<Node>>,
-    /// The order of types decides, not only who made one first.
+    /// The order of types decides, also without a question about who made one
+    /// first.
     pub is_open_by_order: Cell<bool>,
     /// The check ends when it has made so many types, and this is not 0
     /// (`Checker::is_too_long`).
@@ -591,7 +592,7 @@ impl Checker {
             Nesting::NoHere => side.only_here(),
             Nesting::Cut => side | ExpandingFlags::CUT,
             Nesting::Unsure if self.job_order.in_other_order => side | side.only_here(),
-            Nesting::Unsure => side.unsure() | ExpandingFlags::BY_ORDER,
+            Nesting::Unsure => side.unsure(),
             Nesting::No if !self.shared_rules.creators || flags.intersects(side.unsure()) => {
                 ExpandingFlags::NONE
             }
@@ -603,7 +604,7 @@ impl Checker {
                 Some(OtherCreator::Known) if self.job_order.in_other_order => {
                     side | side.only_here()
                 }
-                Some(OtherCreator::Known) => side.unsure(),
+                Some(OtherCreator::Known) => side.unsure() | ExpandingFlags::BY_CREATOR,
             },
         }
     }
@@ -625,7 +626,7 @@ impl Checker {
                 nesting == Nesting::YesHere
             }
             Nesting::Unsure => {
-                self.order_is_open(true);
+                self.order_is_open(false);
                 self.job_order.in_other_order
             }
             Nesting::Cut => {
