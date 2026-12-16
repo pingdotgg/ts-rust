@@ -1173,7 +1173,7 @@ impl Checker {
         self.is_post_super_flow_node_worker(&mut FlowState::default(), flow, no_cache_check)
     }
 
-    // Go: checker/flow.go:2611 isPostSuperFlowNodeWorker
+    // Go: checker/flow.go:2629 isPostSuperFlowNodeWorker
     pub fn is_post_super_flow_node_worker(
         &mut self,
         f: &mut FlowState,
@@ -1190,7 +1190,6 @@ impl Checker {
                     let post_super =
                         self.is_post_super_flow_node_worker(f, flow, true /*noCacheCheck*/);
                     self.flow_node_post_super.insert(flow, post_super);
-                    // ts#65471. Go at the pin walks the node again here, with the same answer.
                     return post_super;
                 }
                 no_cache_check = false;

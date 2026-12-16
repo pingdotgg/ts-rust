@@ -1147,7 +1147,7 @@ impl Checker {
         self.remove_missing_type(prop_type, is_optional)
     }
 
-    // Go: checker/checker.go:31290 getTypeFromIndexInfosOfContextualType
+    // Go: checker/checker.go:31769 getTypeFromIndexInfosOfContextualType
     pub fn get_type_from_index_infos_of_contextual_type(
         &mut self,
         t: TypeId,
@@ -1168,11 +1168,6 @@ impl Checker {
             if rest_type.is_some() {
                 return rest_type;
             }
-        }
-        // PERF: most types have no index signature. Without a store the literal
-        // type is made first in any case: the later types get their ids after it.
-        if name_type.is_nil() && !self.has_frames() {
-            name_type = self.get_string_literal_type(name);
         }
         let infos = self.get_index_infos_of_structured_type(t);
         if infos.is_empty() {
@@ -1474,7 +1469,7 @@ impl Checker {
 
     // If the given contextual type contains instantiable types and if a mapper representing
     // return type inferences is available, instantiate those types using that mapper.
-    // Go: checker/checker.go:31461 instantiateContextualType
+    // Go: checker/checker.go:31944 instantiateContextualType
     pub fn instantiate_contextual_type(
         &mut self,
         contextual_type: TypeId,
@@ -1513,7 +1508,10 @@ impl Checker {
                     // the 'boolean' type from the contextual type such that contextually typed boolean
                     // literals actually end up widening to 'boolean' (see #48363).
                     let t = self.instantiate_instantiable_types(contextual_type, return_mapper);
-                    if !t.flags().intersects(TypeFlags::ANY_OR_UNKNOWN) {
+                    if !t
+                        .flags()
+                        .intersects(TypeFlags::ANY_OR_UNKNOWN | TypeFlags::NEVER)
+                    {
                         if t.flags().intersects(TypeFlags::UNION) {
                             let types = t.types();
                             if self.contains_type(&types, self.regular_false_type)

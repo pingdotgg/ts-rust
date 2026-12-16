@@ -1091,8 +1091,7 @@ impl Checker {
                 string_index_info = info;
                 continue;
             }
-            let is_rejected = ends.is_some_and(|ends| misses_text_ends(ends, info_key_type))
-                && self.count_template_failure(key_type, info_key_type, RelationKind::Assignable);
+            let is_rejected = ends.is_some_and(|ends| misses_text_ends(ends, info_key_type));
             if !is_rejected && self.is_applicable_index_type(key_type, info_key_type) {
                 applicable_infos.push(info);
             }

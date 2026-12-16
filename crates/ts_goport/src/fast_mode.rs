@@ -11,8 +11,6 @@
 //! - The checks of a node that report only errors (type arguments against
 //!   their constraints, the signature of a function expression) run only in
 //!   the job of the file of the node (`Checker::is_foreign_file_node`).
-//! - A template literal type that the text ends reject adds nothing to Go's
-//!   relation and instantiation counts (`Checker::template_literal_rejects`).
 //!
 //! The default (no flag, no variable) does none of this, so its output,
 //! counts included, stays Go's. Fast mode changes the counts, but not the

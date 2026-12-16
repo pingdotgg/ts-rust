@@ -34,9 +34,9 @@ fn error_chain_eq(a: &Option<Rc<ErrorChain>>, b: &Option<Rc<ErrorChain>>) -> boo
     }
 }
 
-/// Go closure `relateVariances` inside `structuredTypeRelatedToWorker`. It
-/// assigns the enclosing `result`, `varianceCheckFailed` and
-/// `originalErrorChain` locals, so those are passed by `&mut`.
+// relateVariances relates type arguments according to the given variances. The boolean result
+// reports whether the returned Ternary is final; otherwise a structural comparison should follow.
+// Go: checker/relater.go:3394 relateVariances
 #[allow(clippy::too_many_arguments)]
 fn relate_variances(
     c: &mut Checker,
@@ -47,11 +47,10 @@ fn relate_variances(
     intersection_state: IntersectionState,
     report_errors: bool,
     save_error_state: &ErrorState,
-    result: &mut Ternary,
     variance_check_failed: &mut bool,
     original_error_chain: &mut Option<Rc<ErrorChain>>,
 ) -> (Ternary, bool) {
-    *result = c.type_arguments_related_to(
+    let result = c.type_arguments_related_to(
         r,
         source_type_arguments,
         target_type_arguments,
@@ -59,8 +58,8 @@ fn relate_variances(
         report_errors,
         intersection_state,
     );
-    if *result != Ternary::FALSE {
-        return (*result, true);
+    if result != Ternary::FALSE {
+        return (result, true);
     }
     if variances
         .iter()
@@ -640,15 +639,6 @@ impl Checker {
             is_identity,
             false, /*ignoreConstraints*/
         );
-        if target.flags().intersects(TypeFlags::TEMPLATE_LITERAL)
-            && source
-                .flags()
-                .intersects(TypeFlags::STRING_LITERAL | TypeFlags::TEMPLATE_LITERAL)
-            && !is_identity
-        {
-            let mut relation = self.relation_of(kind).borrow_mut();
-            relation.compare_template(source, target);
-        }
         let mut entry = self.related(kind, id);
         if entry == RelationComparisonResult::NONE && self.has_frames() {
             entry = self.related_in_run(&mut r.borrow_mut(), id);
@@ -1174,7 +1164,7 @@ impl Checker {
             })
     }
 
-    // Go: checker/relater.go:3294 structuredTypeRelatedToWorker
+    // Go: checker/relater.go:3437 structuredTypeRelatedToWorker
     pub fn structured_type_related_to_worker(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -1184,11 +1174,10 @@ impl Checker {
         intersection_state: IntersectionState,
     ) -> Ternary {
         let mut source = source;
-        let mut result = Ternary::FALSE;
+        let mut result;
         let mut variance_check_failed = false;
         let mut original_error_chain: Option<Rc<ErrorChain>> = None;
         let save_error_state = self.get_error_state(r);
-        // PORT: the Go closure `relateVariances` is the free fn `relate_variances`.
         let is_identity = relation_is(r, RelationKind::Identity);
         let source_flags = source.flags();
         let target_flags = target.flags();
@@ -1233,8 +1222,11 @@ impl Checker {
                     }
                 }
             } else if source_flags.intersects(TypeFlags::CONDITIONAL) {
-                let (s, t) = (source.as_conditional_type(), target.as_conditional_type());
-                if s.root().is_distributive() == t.root().is_distributive() {
+                let is_distributive = |t: TypeId| t.as_conditional_type().root().is_distributive();
+                if is_distributive(source) == is_distributive(target) {
+                    let source = self.get_non_distributed_conditional_type(source);
+                    let target = self.get_non_distributed_conditional_type(target);
+                    let (s, t) = (source.as_conditional_type(), target.as_conditional_type());
                     result = self.is_related_to(
                         r,
                         s.check_type(),
@@ -1405,7 +1397,6 @@ impl Checker {
                 intersection_state,
                 report_errors,
                 &save_error_state,
-                &mut result,
                 &mut variance_check_failed,
                 &mut original_error_chain,
             );
@@ -2015,6 +2006,11 @@ impl Checker {
                 return Ternary::MAYBE;
             }
             if target_flags.intersects(TypeFlags::CONDITIONAL) {
+                // The constituent types of an uninstantiated distributive conditional type reference the distributed
+                // form of the check type parameter. Normalize both sides to their non-distributed form such that the
+                // comparison doesn't depend on whether either side has been instantiated.
+                let source = self.get_non_distributed_conditional_type(source);
+                let target = self.get_non_distributed_conditional_type(target);
                 // Two conditional types 'T1 extends U1 ? X1 : Y1' and 'T2 extends U2 ? X2 : Y2' are related if
                 // one of T1 and T2 is related to the other, U1 and U2 are identical types, X1 is related to X2,
                 // and Y1 is related to Y2.
@@ -2247,7 +2243,6 @@ impl Checker {
                     intersection_state,
                     report_errors,
                     &save_error_state,
-                    &mut result,
                     &mut variance_check_failed,
                     &mut original_error_chain,
                 );

@@ -207,7 +207,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:24841 getTypeFromConditionalTypeNode
+    // Go: checker/checker.go:25219 getTypeFromConditionalTypeNode
     pub fn get_type_from_conditional_type_node(&mut self, node: Node) -> TypeId {
         let mut resolved = self.linked_type(node);
         if resolved.is_nil() {
@@ -241,7 +241,12 @@ impl Checker {
             // PORT: Go tests `outerTypeParameters != nil`. A non-nil empty list only
             // creates a map that is never read (instantiations are only used when
             // there are outer type parameters), so testing for non-empty is equivalent.
-            if !outer_type_parameters.is_empty() {
+            // The identity instantiation isn't the declared type itself when the type is declared in a
+            // distributive context, as instantiation maps distributed type parameters back to their
+            // non-distributed form.
+            if !outer_type_parameters.is_empty()
+                && !self.is_in_distributive_context(node, SymbolId::NIL)
+            {
                 let key = get_conditional_type_key(
                     &outer_type_parameters,
                     TypeAliasId::NIL, /*alias*/
