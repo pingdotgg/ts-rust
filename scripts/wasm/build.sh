@@ -161,6 +161,7 @@ remaps=("$repo/=" "$sysroot/lib/rustlib/src/rust=/rustc/$commit")
 for registry in "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/; do
   [[ -d "$registry" ]] && remaps+=("$registry=")
 done
+[[ -z "${__CARGO_TESTS_ONLY_SRC_ROOT:-}" ]] || remaps+=("$__CARGO_TESTS_ONLY_SRC_ROOT=/rustc/$commit/library")
 for remap in "${remaps[@]}"; do
   [[ "$remap" == *[[:space:]]* ]] || rustflags="${rustflags:+$rustflags }--remap-path-prefix=$remap"
 done

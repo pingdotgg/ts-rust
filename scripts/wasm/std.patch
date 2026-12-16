@@ -4,7 +4,7 @@ them to a copy of its source. Each change has a `ts-rust` comment.
 Nothing is freed. Each run of `tsc` has its own instance of the module, and all its memory goes
 away with it. So a `Vec`, `Box`, `Rc`, `Arc`, `VecDeque` and `BTreeMap` has no drop code: it does
 not free its memory, and it does not drop what it holds. For the code of the compiler this means:
-* What a run must have back goes through `give_back` or `Slots` (goport_cell/src/alloc.rs).
+* What a run must have back goes through `give_back` or `Frees` (goport_cell/src/{alloc,frees}.rs).
 * A `Drop` that does more than free memory must not be inside of one of these types.
 * `Rc::get_mut`, `make_mut`, `try_unwrap` and `strong_count` say "shared" after the first clone,
   and `Weak::upgrade` gives the value also after the last owner went away. The same for `Arc`.
@@ -12,8 +12,8 @@ not free its memory, and it does not drop what it holds. For the code of the com
 One loop fills a list from an iterator. std has a copy of a faster loop for each iterator that
 knows its length.
 
-Three smaller changes: a plain search for a text in a text, no texts for the errors of the system,
-and thread locals without a destructor.
+Smaller changes: `Vec::new` is a call, a plain search for a text in a text, no texts for the errors
+of the system, and thread locals without a destructor.
 
 --- a/alloc/src/boxed.rs
 +++ b/alloc/src/boxed.rs
@@ -83,6 +83,16 @@ and thread locals without a destructor.
 +        let strong = 2;
          self.strong_ref().set(strong);
  
+--- a/alloc/src/string.rs
++++ b/alloc/src/string.rs
+@@ -2780,5 +2780,6 @@
+     #[inline]
+     fn default() -> String {
+-        String::new()
++        // ts-rust: inline, because `mem::take` of a text is hot.
++        String { vec: Vec::default() }
+     }
+ }
 --- a/alloc/src/sync.rs
 +++ b/alloc/src/sync.rs
 @@ -2530,5 +2530,7 @@
@@ -119,7 +129,15 @@ and thread locals without a destructor.
      fn drop(&mut self) {
 --- a/alloc/src/vec/mod.rs
 +++ b/alloc/src/vec/mod.rs
-@@ -4053,26 +4053,9 @@
+@@ -463,5 +463,6 @@
+     /// let mut vec: Vec<i32> = Vec::new();
+     /// ```
+-    #[inline]
++    // ts-rust: a call is smaller than the three stores.
++    #[inline(never)]
+     #[rustc_const_stable(feature = "const_vec_new", since = "1.39.0")]
+     #[rustc_diagnostic_item = "vec_new"]
+@@ -4053,26 +4054,9 @@
      // they have no further optimizations to apply
      #[cfg(not(no_global_oom_handling))]
 -    fn extend_desugared<I: Iterator<Item = T>>(&mut self, mut iterator: I) {
@@ -151,13 +169,23 @@ and thread locals without a destructor.
 +            self.push(element);
          }
      }
-@@ -4315,4 +4298,6 @@
+@@ -4315,4 +4299,6 @@
  #[stable(feature = "rust1", since = "1.0.0")]
  #[rustc_const_unstable(feature = "const_heap", issue = "79597")]
 +// ts-rust: nothing is freed.
 +#[cfg(false)]
  const unsafe impl<#[may_dangle] T: [const] Destruct, A: [const] Allocator + [const] Destruct> Drop
      for Vec<T, A>
+@@ -4336,6 +4322,8 @@
+     ///
+     /// The vector will not allocate until elements are pushed onto it.
++    // ts-rust: inline, because `mem::take` of a list is hot.
++    #[inline]
+     fn default() -> Vec<T> {
+-        Vec::new()
++        Vec { buf: RawVec::new(), len: 0 }
+     }
+ }
 --- a/alloc/src/vec/spec_extend.rs
 +++ b/alloc/src/vec/spec_extend.rs
 @@ -20,4 +20,5 @@
