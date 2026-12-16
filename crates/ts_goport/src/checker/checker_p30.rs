@@ -1099,7 +1099,7 @@ impl Checker {
             known = self.try_constraint_of_start(t);
         }
         if known != constraint {
-            self.never_final();
+            self.own_order_decides(256);
         }
     }
 
@@ -1274,7 +1274,7 @@ impl Checker {
                 // A checker of other files can have this one.
                 let other = self.get_distributive_constraint(t);
                 if other.is_some() && self.try_base_constraint(other) != base {
-                    self.never_final();
+                    self.own_order_decides(512);
                 }
             }
             return base;

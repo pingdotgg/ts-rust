@@ -149,6 +149,9 @@ struct Checked {
 /// The number is the same in each run.
 const MOST_TYPES: u32 = 8_000;
 
+/// EXPERIMENT: the kinds of own orders that need a check after the line.
+const OWN_BITS: u32 = 1 | 2 | 4 | 16 | 32 | 64;
+
 /// Why `check_alone` has no answer.
 const ENDS_EARLY: &str = "the check has ended";
 
@@ -180,23 +183,12 @@ impl AsGo {
     }
 }
 
-/// A file of a line, and the imports that decide a result in it.
-type InLine = (Node, Vec<Node>);
-
 /// A checker of Go checks the files of `line`. A thread of a checker calls it.
-fn check_line(me: usize, line: Vec<InLine>, check: Check) -> Vec<AsGo> {
+fn check_line(me: usize, line: Vec<Node>, check: Check) -> Vec<AsGo> {
     let mut checker = Checker::as_go(me);
-    let mut checked = FxHashSet::default();
     let (results, _) = with_lookups(|| {
-        let results = line.into_iter().map(|(file, imports)| {
-            for import in imports {
-                if checked.insert(import) {
-                    check(&mut checker, import);
-                }
-            }
-            checked.insert(file);
-            AsGo::new(&mut checker, file, check)
-        });
+        let results = line.into_iter();
+        let results = results.map(|file| AsGo::new(&mut checker, file, check));
         results.collect()
     });
     // The start of `checker`, which shares nothing, has ended this for the thread.
@@ -306,10 +298,8 @@ struct State {
     /// that depends on it again: 1,000 values for each file and more. Sentry
     /// has 10, most projects 0 to 2, and one with many open orders 50.
     private: usize,
-    /// How many files have asked `check_alone`, and the imports that decide in
-    /// them.
+    /// How many files have asked `check_alone`.
     signs: usize,
-    imports: FxHashMap<usize, Vec<usize>>,
     /// What `check_alone` has found in the files with a limit.
     limits: Vec<(usize, Vec<Diagnostic>)>,
     /// What the jobs leave to each other.
@@ -515,10 +505,21 @@ impl Pass {
     fn check_file(&self, me: usize, checker: &mut Checker, i: usize, check: Check) {
         let file = self.files[i];
         checker.forget_signs();
+        let begin = std::time::Instant::now();
         let (diagnostics, lookups) = with_lookups(|| check(checker, file));
+        if checker.has_sign() && std::env::var("GOPORT_SIGN_LOG").is_ok() {
+            eprintln!("SIGN file {} {:.1} ms", self.name(i), begin.elapsed().as_secs_f64() * 1e3);
+        }
         checker.end_restrictive_forms();
+        let own = checker.job_order.own_decides.take();
+        if own != 0 && std::env::var("GOPORT_SIGN_LOG").is_ok() {
+            let line = super::line_before(file).len();
+            eprintln!("SIGN own {} {:.1} ms, bits {own}, line {line}, sign {}", self.name(i), begin.elapsed().as_secs_f64() * 1e3, checker.has_sign());
+        }
         let has_limit = checker.limit_decides.take();
-        let mut has_sign = checker.first_file_decides.take() || has_limit;
+        // Without a line this job has the order of Go.
+        let own_decides = own & OWN_BITS != 0 && !super::line_before(file).is_empty();
+        let mut has_sign = checker.first_file_decides.take() || has_limit || own_decides;
         let open_imports = checker.job_order.open_imports.take();
         let is_open = checker.has_open_order.take() || !self.know_order(i, open_imports);
         let mut has_doubt = is_open && !has_sign;
@@ -547,8 +548,12 @@ impl Pass {
         // error tells it when this job or another one makes the value again,
         // without the cycle.
         let is_silent = has_cycle && cycle_errors.is_empty();
+        let begin = std::time::Instant::now();
         let order_shows = is_silent
             || has_cycle && !is_equal(&check_backwards(checker, file, check), &checked.diagnostics);
+        if has_cycle && std::env::var("GOPORT_SIGN_LOG").is_ok() {
+            eprintln!("SIGN backwards {} {:.1} ms, shows {order_shows}, silent {is_silent}", self.name(i), begin.elapsed().as_secs_f64() * 1e3);
+        }
         if has_doubt {
             // The outputs are of the types of one order.
             has_doubt = self.emit.is_some()
@@ -557,6 +562,9 @@ impl Pass {
                     &checked.diagnostics,
                 );
             has_sign = has_doubt;
+            if std::env::var("GOPORT_SIGN_LOG").is_ok() {
+                eprintln!("SIGN order {} {:.1} ms, shows {has_doubt}", self.name(i), begin.elapsed().as_secs_f64() * 1e3);
+            }
         }
         let first = is_open.then(|| checked.diagnostics.clone());
         // Before the file counts as checked (`State::open`).
@@ -568,8 +576,8 @@ impl Pass {
         let mut cause = None;
         if has_sign {
             let most_types = if has_doubt { MOST_TYPES } else { 0 };
-            let answer = &checked.diagnostics;
-            match self.check_alone(me, checker, i, answer, most_types, check) {
+            let line = super::line_before(file);
+            match self.check_alone(me, checker, i, &line, most_types, check) {
                 // Both answers are of some order. This one is the same in each run.
                 Err(ENDS_EARLY) if has_doubt && !self.is_stopped() => {}
                 Ok(found) if has_limit => {
@@ -654,19 +662,16 @@ impl Pass {
         }
     }
 
-    /// Checks file `i` as Go does when a checker has no other file, or only the
-    /// imports that decide a result here. `answer` is what the job has found.
+    /// Checks file `i` after the files of its `line`, as a checker of Go does when
+    /// Go has the most checkers that it can have (`line_before`). So the answer is
+    /// one of Go, the same in each run, and when Go has only one, it is that one.
     /// The error is the cause for a check of the whole program.
-    ///
-    /// An import can come before another one in the same way, so each round can
-    /// have more imports. When two of them give the same answer, the imports
-    /// decide nothing that shows.
     fn check_alone(
         &self,
         me: usize,
         checker: &mut Checker,
         i: usize,
-        answer: &[Diagnostic],
+        line: &[Node],
         most_types: u32,
         check: Check,
     ) -> Result<Checked, &'static str> {
@@ -679,52 +684,46 @@ impl Pass {
             return Err("a limit or the first file decides in too many files");
         }
         let file = self.files[i];
-        let mut imports: Vec<usize> = Vec::new();
-        let mut answer = answer.to_vec();
-        for round in 1.. {
-            let mut alone = Box::new(Checker::of_one_file(me, file));
-            let is_stopped = if most_types == 0 {
-                OfThreads::clone(&self.stopped)
-            } else {
-                OfThreads::new(AtomicBool::new(false))
-            };
-            alone.is_stopped = Some(OfThreads::clone(&is_stopped));
-            alone.job_order.most_types = most_types;
-            let (found, _) = with_lookups(|| {
-                for &import in &imports {
-                    check(&mut alone, self.files[import]);
-                }
-                AsGo::new(&mut alone, file, check)
-            });
-            // The start of `alone`, which shares nothing, has ended this for the
-            // thread.
-            goport_cell::writers::begin();
-            if self.is_stopped() || is_stopped.load(Ordering::Relaxed) {
-                // The check can have ended early.
-                return Err(ENDS_EARLY);
+        let begin = std::time::Instant::now();
+        let mut alone = Box::new(Checker::of_one_file(me, file));
+        let is_stopped = if most_types == 0 {
+            OfThreads::clone(&self.stopped)
+        } else {
+            OfThreads::new(AtomicBool::new(false))
+        };
+        alone.is_stopped = Some(OfThreads::clone(&is_stopped));
+        alone.job_order.most_types = most_types;
+        let (found, _) = with_lookups(|| {
+            for &file in line {
+                check(&mut alone, file);
             }
-            let known = imports.len();
-            let deciding = alone.job_order.imports.take().into_iter();
-            imports.extend(deciding.filter_map(|file| self.position[file.file_index()]));
-            imports.sort_unstable_by_key(|&import| place_in_go(self.files[import]));
-            imports.dedup();
-            let is_same = is_equal(&found.checked.diagnostics, &answer);
-            if imports.len() > known && !is_same && round < 4 {
-                answer = found.checked.diagnostics;
-                continue;
-            }
-            Stats::add_sign(|| {
-                let imports = imports.iter().map(|&i| format!(", after {}", self.name(i)));
-                format!("{}{}", self.name(i), imports.collect::<String>())
-            });
-            self.add_errors_for_others(i, found.others.iter().map(|error| (error, false)));
-            self.lock().imports.insert(i, imports);
-            if self.works_after_check() {
-                checker.job.outputs().others.0.push(alone);
-            }
-            return Ok(found.checked);
+            AsGo::new(&mut alone, file, check)
+        });
+        // The start of `alone`, which shares nothing, has ended this for the
+        // thread.
+        goport_cell::writers::begin();
+        // The check can have ended early.
+        let has_ended = self.is_stopped() || is_stopped.load(Ordering::Relaxed);
+        if std::env::var("GOPORT_SIGN_LOG").is_ok() {
+            eprintln!(
+                "SIGN alone {} {:.1} ms, {} instantiations, {} types, after {} files, {}",
+                self.name(i),
+                begin.elapsed().as_secs_f64() * 1e3,
+                alone.total_instantiation_count,
+                alone.type_count,
+                line.len(),
+                if has_ended { "ENDED" } else { "done" },
+            );
         }
-        unreachable!("the last round has an answer")
+        if has_ended {
+            return Err(ENDS_EARLY);
+        }
+        Stats::add_sign(|| format!("{}, after {} files", self.name(i), line.len()));
+        self.add_errors_for_others(i, found.others.iter().map(|error| (error, false)));
+        if self.works_after_check() {
+            checker.job.outputs().others.0.push(alone);
+        }
+        Ok(found.checked)
     }
 
     fn goes_before(&self, a: usize, b: usize) -> bool {
@@ -741,12 +740,7 @@ impl Pass {
 
     /// The result of each file of `files` from the checkers of Go. Each of them
     /// has only these files.
-    fn check_again(
-        &self,
-        mut files: Vec<usize>,
-        imports: &FxHashMap<usize, Vec<usize>>,
-        check: Check,
-    ) -> Vec<(usize, AsGo)> {
+    fn check_again(&self, mut files: Vec<usize>, check: Check) -> Vec<(usize, AsGo)> {
         if files.is_empty() {
             return Vec::new();
         }
@@ -758,11 +752,7 @@ impl Pass {
         Stats::add_sign(|| format!("{} files after the check", lines.concat().len()));
         let workers = checker_count();
         let jobs = lines.iter().enumerate().map(|(at, line)| {
-            let line = line.iter().map(|&i| {
-                let imports = imports.get(&i).into_iter().flatten();
-                (self.files[i], imports.map(|&i| self.files[i]).collect())
-            });
-            let line: Vec<InLine> = line.collect();
+            let line = line.iter().map(|&i| self.files[i]).collect();
             let me = at % workers;
             send_thread_job(me, move || check_line(me, line, check))
         });
@@ -859,9 +849,8 @@ impl Pass {
                 again.push(file);
             }
         }
-        let imports = std::mem::take(&mut state.imports);
         drop(state);
-        for (file, AsGo { checked, others }) in self.check_again(again, &imports, check) {
+        for (file, AsGo { checked, others }) in self.check_again(again, check) {
             results[file] = checked;
             errors.retain(|error| error.job != file || error.is_public);
             errors.extend(others.into_iter().filter_map(|error| {

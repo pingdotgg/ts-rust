@@ -757,7 +757,7 @@ impl Checker {
             lazy::touch();
             self.managed_memo.note_other();
             if self.shared_rules.known && self.can_be_empty(t) {
-                self.never_final();
+                self.own_order_decides(128);
             }
         }
         empty

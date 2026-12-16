@@ -325,10 +325,11 @@ fn is_same_error(a: &ErrorState, b: &ErrorState) -> bool {
 /// node made (relater.go:849 and 856): what it refers to. `None` when each
 /// creator gives the same one: a deferred reference has its node (843).
 #[inline]
-fn origin_of_reference(t: TypeId) -> Option<RecursionId> {
+fn origin_of_reference(t: TypeId, any: bool) -> Option<RecursionId> {
     let flags = t.object_flags();
     let from_type_node = flags.intersects(ObjectFlags::FROM_TYPE_NODE)
-        && !flags.intersects(ObjectFlags::NOT_FROM_TYPE_NODE);
+        && !flags.intersects(ObjectFlags::NOT_FROM_TYPE_NODE)
+        && !any;
     if !flags.intersects(ObjectFlags::REFERENCE)
         || flags.intersects(ObjectFlags::OBJECT_LITERAL | ObjectFlags::ARRAY_LITERAL)
         || from_type_node
@@ -620,12 +621,15 @@ impl Checker {
         );
         let rb = &mut *r.borrow_mut();
         let (second, other_error) = take(rb, None);
+        if std::env::var("GOPORT_SIGN_LOG").is_ok() {
+            eprintln!("DOUBT {:?} own {is_own} open {is_open} {:?} other {:?} same error {}", source_file_file_name(self.job_order.file), answer != Ternary::FALSE, other_answer != Ternary::FALSE, is_same_error(&error, &other_error));
+        }
         if (answer == Ternary::FALSE) != (other_answer == Ternary::FALSE)
             || self.reliability_flags != flags
             || !is_same_error(&error, &other_error)
         {
             if is_own {
-                self.never_final();
+                self.own_order_decides(4);
             } else {
                 self.first_decides();
             }
@@ -755,21 +759,22 @@ impl Checker {
         t: TypeId,
         stack: &[TypeId],
         max_depth: usize,
+        any: bool,
     ) -> bool {
         let target = self.get_recursion_identity_target(t);
         if target.flags().intersects(TypeFlags::INTERSECTION) {
             return target
                 .types()
                 .into_iter()
-                .any(|t| self.is_nested_with_other_creators(t, stack, max_depth));
+                .any(|t| self.is_nested_with_other_creators(t, stack, max_depth, any));
         }
-        let Some(origin) = origin_of_reference(target) else {
+        let Some(origin) = origin_of_reference(target, any) else {
             return false;
         };
         let mut count = 0;
         let mut last = None;
         for &t in stack {
-            if self.has_origin(t, origin) {
+            if self.has_origin(t, origin, any) {
                 let is_newer = last.is_none_or(|last| self.can_be_newer(t, last));
                 count += usize::from(is_newer);
                 last = Some(t);
@@ -778,15 +783,15 @@ impl Checker {
         count >= max_depth
     }
 
-    fn has_origin(&mut self, t: TypeId, origin: RecursionId) -> bool {
+    fn has_origin(&mut self, t: TypeId, origin: RecursionId, any: bool) -> bool {
         let target = self.get_recursion_identity_target(t);
         if target.flags().intersects(TypeFlags::INTERSECTION) {
             return target
                 .types()
                 .into_iter()
-                .any(|t| self.has_origin(t, origin));
+                .any(|t| self.has_origin(t, origin, any));
         }
-        origin_of_reference(target) == Some(origin)
+        origin_of_reference(target, any) == Some(origin)
     }
 
     /// Go `relation.set(key, result)` for a result of a comparison. In a doubt

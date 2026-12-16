@@ -63,6 +63,8 @@ pub struct JobOrder {
     pub most_types: u32,
     /// It has. All that is found from then on is wrong, and nobody reads it.
     pub has_ended: bool,
+    /// The order of this job decided a result. A bit for each kind of place.
+    pub own_decides: Cell<u32>,
     /// How many times `Checker::nesting` did not know it.
     open_levels: Cell<u32>,
     /// PERF: what `Checker::contains_part` has found.
@@ -337,6 +339,16 @@ impl Checker {
         true
     }
 
+    /// The order of this job decides a result: other files before this one can
+    /// change it.
+    #[cold]
+    #[inline(never)]
+    pub fn own_order_decides(&self, place: u32) {
+        let decides = &self.job_order.own_decides;
+        decides.set(decides.get() | place);
+        self.never_final();
+    }
+
     // ── The order of two types ────────────────────────────────────────
 
     /// Is `t` newer than `last` or the same (relater.go:783)? `None` when that
@@ -501,13 +513,21 @@ impl Checker {
             Nesting::No
                 if self.shared_rules.creators
                     && !flags.intersects(side.unsure())
-                    && self.is_nested_with_other_creators(t, stack, max_depth) =>
+                    && self.is_nested_with_other_creators(t, stack, max_depth, false) =>
             {
                 if self.job_order.in_other_order {
                     side | side.only_here()
                 } else {
                     side.unsure()
                 }
+            }
+            Nesting::No
+                if self.shared_rules.creators
+                    && !self.shared_rules.alone
+                    && !flags.intersects(side.unsure())
+                    && self.is_nested_with_other_creators(t, stack, max_depth, true) =>
+            {
+                side.only_here()
             }
             Nesting::No => ExpandingFlags::NONE,
         }
@@ -526,7 +546,7 @@ impl Checker {
             Nesting::No => false,
             Nesting::Yes => true,
             nesting @ (Nesting::NoHere | Nesting::YesHere) => {
-                self.never_final();
+                self.own_order_decides(1);
                 nesting == Nesting::YesHere
             }
             Nesting::Unsure => {
@@ -562,6 +582,10 @@ impl Checker {
             return Nesting::No;
         }
         let mut nesting = self.count_levels(&same, max_depth, Order::Any);
+        if std::env::var("GOPORT_SIGN_LOG").is_ok_and(|it| it == "2") {
+            let names: Vec<String> = same.iter().map(|&t| format!("{}#{}{}", self.type_to_string_exported(t), t.number(), if self.is_of_this_job(t) { "" } else { "'" })).collect();
+            eprintln!("NEST {names:?} any {} own {}", nesting as u32, self.count_levels(&same, max_depth, Order::OfJob) as u32);
+        }
         if !nesting.is_open() {
             return nesting;
         }
@@ -742,7 +766,7 @@ impl Checker {
             self.first_decides();
             return None;
         }
-        self.never_final();
+        self.own_order_decides(2);
         Some(t1.number().cmp(&t2.number()) as i32)
     }
 }

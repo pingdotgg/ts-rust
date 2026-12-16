@@ -2068,7 +2068,7 @@ impl Checker {
                         false, /*reportErrors*/
                     );
                     if other != Ternary::FALSE {
-                        self.never_final();
+                        self.own_order_decides(4096);
                     }
                 } else if distributive_constraint.is_some() {
                     self.restore_error_state(r, save_error_state.clone());
@@ -2176,7 +2176,7 @@ impl Checker {
                     && (self.is_empty_array_literal_type(source)
                         || self.is_empty_array_literal_type(target))
                 {
-                    self.never_final();
+                    self.own_order_decides(8192);
                 }
                 // When strictNullChecks is disabled, the element type of the empty array literal is undefinedWideningType,
                 // and an empty array literal wouldn't be assignable to a `never[]` without this check.

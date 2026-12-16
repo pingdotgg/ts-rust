@@ -194,7 +194,7 @@ impl Checker {
         if expanding || self.reverse_expanding_flags.is_unsure() {
             self.first_decides();
         } else if self.reverse_expanding_flags.is_only_here() {
-            self.never_final();
+            self.own_order_decides(64);
         }
         if !expanding {
             t = self.infer_reverse_mapped_type_worker(source, target, constraint);

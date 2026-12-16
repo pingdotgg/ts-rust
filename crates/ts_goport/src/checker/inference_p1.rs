@@ -1000,7 +1000,7 @@ impl Checker {
             if expanding_flags.intersects(ExpandingFlags::CUT) {
                 self.first_decides();
             } else if expanding_flags.is_only_here() {
-                self.never_final();
+                self.own_order_decides(8);
             }
             n.inference_priority = InferencePriority::CIRCULARITY;
         }
@@ -1023,7 +1023,7 @@ impl Checker {
         if n.expanding_flags.is_unsure() {
             self.order_is_open();
         } else if n.expanding_flags.is_only_here() {
-            self.never_final();
+            self.own_order_decides(16);
         }
         self.clear_cached_inferences(n.inferences);
     }
@@ -1465,7 +1465,7 @@ impl Checker {
                 if !unmatched.is_empty() {
                     match lowest_priority {
                         InferencePriority::UNSURE => self.order_is_open(),
-                        InferencePriority::ONLY_HERE => self.never_final(),
+                        InferencePriority::ONLY_HERE => self.own_order_decides(32),
                         _ => {}
                     }
                     let union = self.get_union_type(&unmatched);
