@@ -729,6 +729,10 @@ impl Pass {
         let (found, _) = with_lookups(|| check(&mut alone, self.files[i]));
         // The start of `alone` has ended this for the thread.
         goport_cell::writers::begin();
+        if alone.was_canceled() {
+            // The pass has ended, and the program is checked again.
+            return Ok(());
+        }
         let errors = alone.job.diagnostics.all().iter();
         self.add_errors_for_others(i, errors.map(|error| (error, false)));
         let mut mine = checker.start_global_diagnostics();
