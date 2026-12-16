@@ -60,6 +60,7 @@ use crate::checker::store_stats::Stats;
 use crate::checker::tables::{Instantiations, Table};
 use crate::modulespecifiers::host::{forget_lookups, lookup_count};
 use crate::prelude::*;
+use crate::switch::OfThreads;
 use goport_cell::cost::{CostId, value_of};
 use goport_cell::fact::{Fact, Write, commit, wait_for};
 use goport_cell::frames::{Ended, Group, Private, Statement};
@@ -68,6 +69,7 @@ use goport_cell::list::{Grow, List, Word};
 use goport_cell::store_only::HAS_STORE;
 use goport_cell::stress::{Place as Pause, pause_at};
 use std::cell::Cell;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The slot of a fact: a field of an object, or a key of a map. Nil means
 /// that the fact is not computed.
@@ -1151,6 +1153,9 @@ struct OlderState {
 #[must_use]
 pub struct Frame(());
 
+/// The panic of `Checker::leave_job`.
+pub(crate) struct JobEnds;
+
 /// What the computation around a light one has read (`begin_light`).
 #[must_use = "`end_light` gives it back"]
 pub(crate) struct Light(Time);
@@ -1262,12 +1267,45 @@ impl Checker {
     fn begin_shared(&mut self) {
         let count = self.count();
         self.frames.values.begin(self.job.changes(), count);
+        self.watch_job();
     }
 
     #[inline(never)]
     fn begin_fact_shared(&mut self, code: u64) {
         let count = self.count();
         (self.frames.values).begin_place(code, self.job.changes(), count);
+        self.watch_job();
+    }
+
+    /// Each 4096th computation of a worker asks if its job goes on. Most jobs
+    /// end soon after a sign has stopped the workers. But an answer that only
+    /// says "it is over" can lead a job into a circle that has no end.
+    #[inline(always)]
+    fn watch_job(&self) {
+        if self.frames.values.start().is_multiple_of(4096) {
+            self.end_deep_job();
+            let is_stopped = |stopped: &OfThreads<AtomicBool>| stopped.load(Ordering::Relaxed);
+            if self.is_stopped.as_ref().is_some_and(is_stopped) {
+                self.leave_job();
+            }
+        }
+    }
+
+    /// Ends the job of a worker in a circle that uses up the stack. A checker of
+    /// Go comes to this place with other types, or it ends like that, too.
+    #[inline(never)]
+    pub(crate) fn end_deep_job(&self) {
+        if HAS_STORE && self.is_stopped.is_some() && crate::gostd::stack::is_half_full() {
+            self.stop_workers("the stack is half full");
+            self.leave_job();
+        }
+    }
+
+    /// Ends the job of a worker now. The program is checked again as Go does
+    /// (`fast_check::Pass::run`).
+    #[cold]
+    pub(crate) fn leave_job(&self) -> ! {
+        std::panic::resume_unwind(Box::new(JobEnds))
     }
 
     /// As `begin`, for a fact whose computation can ask for the same fact again
@@ -1855,6 +1893,7 @@ impl Checker {
     /// Also true when it has changed older state, as a cycle does.
     #[cold]
     pub(super) fn try_out<R>(&mut self, run: impl FnOnce(&mut Self) -> R) -> (R, bool) {
+        let last_type = self.last_type_id();
         let older = self.older_state();
         let changes = self.frames.values.begin_trial(self.job.changes());
         let result = self.find_alone(run);
@@ -1864,6 +1903,7 @@ impl Checker {
         self.undo_changes(mark);
         self.lose_memos(start);
         self.set_back(older);
+        self.note_tried(last_type);
         (result, has_changed)
     }
 
@@ -2005,7 +2045,7 @@ impl Checker {
             self.job.keep_changes();
         }
         let outputs = self.job.outputs();
-        outputs.marked_aliases = Some(FxHashSet::default());
+        outputs.is_emitting = true;
         let visible = outputs.visible.clone();
         EmitStatement {
             changes: self.job.changes(),
@@ -2017,7 +2057,7 @@ impl Checker {
 
     /// False when the statement is lost: the transforms must run again.
     pub(crate) fn end_emit(&mut self, emit: EmitStatement) -> bool {
-        self.job.outputs().marked_aliases = None;
+        self.job.outputs().is_emitting = false;
         let is_good =
             self.end_quiet_statement(&emit.statement) || !self.end_statement(emit.statement);
         if !is_good {
@@ -2348,6 +2388,10 @@ impl Checker {
         if value.to_bits() == 0 {
             let code = slot.code();
             let word = self.frames.values.get(code);
+            if let Some(circle) = self.frames.values.take_circle(code) {
+                self.note_first(code, code);
+                circle.for_each(|member| self.note_first(member, code));
+            }
             // A mark of a computation that asks for the newest type resolution.
             // When the resolution is first, it asks for that computation, meets
             // itself, and that is an error. So each job has to find out itself.
@@ -2357,6 +2401,10 @@ impl Checker {
             let time = resolution.map_or(0, |resolution| resolution.time);
             if let Some(mark) = self.frames.values.mark_before(code, time) {
                 self.close_cycle(mark);
+                self.note_first(code, code);
+                if let Some(resolution) = resolution {
+                    self.note_first((resolution.target, resolution.property_name), code);
+                }
             }
             return S::Value::from_bits(self.read_word(word));
         }

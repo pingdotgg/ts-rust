@@ -695,13 +695,14 @@ impl Checker {
     }
 
     // Go: checker/utilities.go:1791 isCanceled
-    // PORT: also when the pass of fast mode has ended (`is_stopped`), and when
-    // the check of this file begins again.
+    // PORT: also when the pass of fast mode has ended (`is_stopped`), when the
+    // check of this file begins again, and when it costs too much.
     pub fn is_canceled(&self) -> bool {
         let is_stopped = |stopped: &OfThreads<AtomicBool>| stopped.load(Ordering::Relaxed);
         self.job.is_lost
             || self.is_stopped.as_ref().is_some_and(is_stopped)
             || self.ctx.as_ref().is_some_and(|ctx| ctx.err().is_some())
+            || self.is_over_budget()
     }
 
     // Go: checker/utilities.go:1795 checkNotCanceled

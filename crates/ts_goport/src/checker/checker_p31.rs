@@ -163,6 +163,8 @@ impl Checker {
                 .map(|u| self.get_normalized_type(u, writing))
                 .collect();
             if types[..] != normalized_types[..] {
+                // The new type can be a union with `t` in it.
+                self.end_deep_job();
                 return self.get_intersection_type(&normalized_types);
             }
         }
@@ -888,7 +890,7 @@ impl Checker {
                     .get_type_only_alias_declaration(jsx_factory_sym)
                     .is_nil()
             {
-                self.mark_alias_symbol_as_referenced(jsx_factory_sym);
+                self.mark_alias_symbol_as_referenced(jsx_factory_sym, node);
             }
         }
         // if JsxFragment, additionally mark jsx pragma as referenced, since `getJsxNamespace` above would have resolved to only the fragment factory if they are distinct
@@ -1307,72 +1309,72 @@ impl Checker {
                                 self.get_export_symbol_of_value_symbol_if_exported(target);
                             !self.is_const_enum_or_const_enum_only_module(export_symbol)
                         })
-                    && !self.is_alias_of_other_file(symbol, location)
                 {
-                    self.mark_alias_symbol_as_referenced(symbol);
+                    self.mark_alias_symbol_as_referenced(symbol, location);
                 }
             }
         }
     }
 
-    /// Is `location` in another file than the alias `symbol`? The emit asks for
-    /// the uses of a global `import x = N`. In a store that is a mark at some
-    /// time, so only the uses in its file count, as in Go when another checker
-    /// has the other file.
-    fn is_alias_of_other_file(&mut self, symbol: SymbolId, location: Node) -> bool {
-        self.has_frames()
-            && get_source_file_of_node(self.get_declaration_of_alias_symbol(symbol))
-                != get_source_file_of_node(location)
+    /// Go `aliasSymbolLinks.Get(symbol).referenced`: `symbol` and the aliases
+    /// that it leads to are marked.
+    // In a store another thread can have marked an `import a = b` now, and not
+    // what it leads to. So each job walks along it (`Once::AliasTarget`).
+    fn is_alias_marked(&self, symbol: SymbolId) -> bool {
+        self.find_alias_symbol_links(symbol).referenced()
+            && !(self.has_frames()
+                && is_import_equals_declaration(self.get_declaration_of_alias_symbol(symbol)))
     }
 
-    /// Go `aliasSymbolLinks.Get(symbol).referenced`: the aliases after it are
-    /// marked, too.
-    // In a store another thread can have marked this one now, and not the
-    // aliases after it. The emit of a file needs all marks, so it only trusts
-    // the ones that it has made itself.
-    fn is_alias_marked(&self, symbol: SymbolId) -> bool {
-        if self.has_frames()
-            && let Some(marked) = self.job.marked_aliases()
-        {
-            return marked.contains(&symbol);
+    /// Does the file of `alias` count a use at `location`? The emit asks for the
+    /// uses of a global `import a = b`. In a store that is a mark at some time,
+    /// so only the uses that the check of its file finds count, as in Go when
+    /// another checker has the other files.
+    fn is_use_in_its_file(&self, alias: Node, location: Node) -> bool {
+        if !self.has_frames() {
+            return true;
         }
-        self.find_alias_symbol_links(symbol).referenced()
+        let file = get_source_file_of_node(alias);
+        file == get_source_file_of_node(location) && !self.finds_for_reader(file)
     }
 
     // When an alias symbol is referenced, we need to mark the entity it references as referenced and in turn repeat that until
     // we reach a non-alias or an exported entity (which is always considered referenced). We do this by checking the target of
     // the alias as an expression (which recursively takes us back here if the target references another alias).
     // Go: checker/checker.go:29448 markAliasSymbolAsReferenced
-    pub fn mark_alias_symbol_as_referenced(&mut self, symbol: SymbolId) {
-        if !self.is_alias_marked(symbol) {
-            let links = self.alias_symbol_links(symbol);
-            links.set_referenced(true);
-            if self.has_frames() && self.job.emits() {
-                self.job
-                    .outputs()
-                    .marked_aliases
-                    .get_or_insert_default()
-                    .insert(symbol);
-            }
-            let node = self.get_declaration_of_alias_symbol(symbol);
-            if node.is_nil() {
-                panic!("Unexpected nil in markAliasSymbolAsReferenced");
-            }
-            // We defer checking of the reference of an `import =` until the import itself is referenced,
-            // This way a chain of imports can be elided if ultimately the final input is only used in a type
-            // position.
-            if is_import_equals_declaration(node)
-                && node.module_reference().kind() != SyntaxKind::ExternalModuleReference
-            {
-                let resolved = self.resolve_symbol(symbol);
-                if self
-                    .get_symbol_flags(resolved)
-                    .intersects(SymbolFlags::VALUE)
-                {
-                    // import foo = <symbol>
-                    let left = get_first_identifier(node.module_reference());
-                    self.mark_identifier_alias_referenced(left);
-                }
+    // PORT: `location` is the use, for a store.
+    pub fn mark_alias_symbol_as_referenced(&mut self, symbol: SymbolId, location: Node) {
+        if self.is_alias_marked(symbol) {
+            return;
+        }
+        let node = self.get_declaration_of_alias_symbol(symbol);
+        if node.is_nil() {
+            panic!("Unexpected nil in markAliasSymbolAsReferenced");
+        }
+        let counts = self.is_use_in_its_file(node, location);
+        if counts {
+            self.alias_symbol_links(symbol).set_referenced(true);
+        }
+        // We defer checking of the reference of an `import =` until the import itself is referenced,
+        // This way a chain of imports can be elided if ultimately the final input is only used in a type
+        // position.
+        if !is_import_equals_declaration(node)
+            || node.module_reference().kind() == SyntaxKind::ExternalModuleReference
+            || self.has_frames() && !self.first_check(Once::AliasTarget, symbol)
+        {
+            return;
+        }
+        let resolved = self.resolve_symbol(symbol);
+        if self
+            .get_symbol_flags(resolved)
+            .intersects(SymbolFlags::VALUE)
+        {
+            // import foo = <symbol>
+            let left = get_first_identifier(node.module_reference());
+            if counts {
+                self.mark_identifier_alias_referenced(left);
+            } else {
+                self.report_to_reader(|c| c.mark_identifier_alias_referenced(left));
             }
         }
     }
@@ -1394,7 +1396,7 @@ impl Checker {
                     .intersects(SymbolFlags::VALUE)
                     && !self.is_const_enum_or_const_enum_only_module(target));
             if mark_alias {
-                self.mark_alias_symbol_as_referenced(symbol);
+                self.mark_alias_symbol_as_referenced(symbol, node);
             }
         }
     }
@@ -1433,7 +1435,7 @@ impl Checker {
                 }
                 && self.get_type_only_alias_declaration(root_symbol).is_nil()
             {
-                self.mark_alias_symbol_as_referenced(root_symbol);
+                self.mark_alias_symbol_as_referenced(root_symbol, root_name);
             } else if for_decorator_metadata
                 && self.compiler_options.get_isolated_modules()
                 && self.compiler_options.get_emit_module_kind() >= ModuleKind::ES2015

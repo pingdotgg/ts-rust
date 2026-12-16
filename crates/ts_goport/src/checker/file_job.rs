@@ -139,9 +139,8 @@ pub(crate) struct Outputs {
     /// A print has lost the values of the check (`Ended::AllLost`).
     pub(super) is_check_lost: bool,
     pub(super) visible: Visible,
-    /// The aliases that the running emit has marked
-    /// (`Checker::mark_alias_symbol_as_referenced`). None when no emit runs.
-    pub(super) marked_aliases: Option<FxHashSet<SymbolId>>,
+    /// `FileJob::emits`.
+    pub(super) is_emitting: bool,
 }
 
 /// Checkers beside the one of the thread. The heap of a worker holds objects
@@ -233,6 +232,10 @@ pub(crate) const CYCLE_CODES: [i32; 14] = [
     1062, 2303, 2310, 2313, 2456, 2502, 2506, 2577, 2716, 4109, 4110, 7022, 7023, 7024,
 ];
 
+/// The `CYCLE_CODES` that Go reports only with `noImplicitAny`
+/// (`Checker::reports_circles`).
+pub(crate) const IMPLICIT_ANY_CODES: [i32; 3] = [7022, 7023, 7024];
+
 /// The step that takes back one change of a job.
 #[derive(Clone, Copy, Debug)]
 enum Undo {
@@ -292,6 +295,9 @@ pub(crate) enum Once {
     Variances,
     /// The signature of a function expression (checker.go:10430).
     Signature,
+    /// Not in Go: the job has marked what the alias `import a = b` leads to
+    /// (`mark_alias_symbol_as_referenced`).
+    AliasTarget,
 }
 
 /// The nodes that a thread found in the files of other jobs, by the index of
@@ -304,10 +310,6 @@ pub(crate) struct ForeignNodes {
     /// True for each of `files` that the running pass does not check, as the
     /// ones that an incremental check leaves out.
     without_job: Vec<AtomicBool>,
-    /// The questions that the first file of a checker of Go answers for its
-    /// other files, too: the files that have asked, each with the answer that
-    /// it gave (`Checker::asks_first`).
-    questions: Mutex<FxHashMap<(TypeId, TypeId), Vec<(Node, u32)>>>,
     /// The facts with an error, by `Slot::code` (`Checker::read_in_text`).
     facts_with_error: Mutex<FxHashSet<u64>>,
 }
@@ -345,7 +347,6 @@ impl ForeignNodes {
         let nodes = Self {
             without_job: nodes.iter().map(|_| AtomicBool::new(false)).collect(),
             files: nodes,
-            questions: Mutex::default(),
             facts_with_error: Mutex::default(),
         };
         for file in files {
@@ -435,11 +436,9 @@ impl FileJob {
     /// The outputs of the file are made now (`Checker::begin_emit`). Go does
     /// that after the check of all files, so nobody sees an error of it.
     pub(crate) fn emits(&self) -> bool {
-        self.marked_aliases().is_some()
-    }
-
-    pub(super) fn marked_aliases(&self) -> Option<&FxHashSet<SymbolId>> {
-        self.outputs.get()?.marked_aliases.as_ref()
+        self.outputs
+            .get()
+            .is_some_and(|outputs| outputs.is_emitting)
     }
 
     pub fn with_errors(errors: impl IntoIterator<Item = Diagnostic>) -> Self {
@@ -697,6 +696,7 @@ impl Checker {
         self.begin_file_again(file, &first.job);
         self.job.special = Some(Reach::Job);
         self.type_ids.join_job(&first.type_ids);
+        self.job_order.join_trials(&first.job_order);
         self.job_order.in_other_order = true;
     }
 
@@ -863,9 +863,18 @@ impl Checker {
     /// True when only this job finds that `symbol`, of another file, is used
     /// (`report_to_reader`). The check of that file does not count the use.
     pub(crate) fn is_use_of_reader(&self, symbol: SymbolId) -> bool {
-        self.job.special == Some(Reach::Later)
+        // `job.special` is set without a store, too, and there nobody evaluates
+        // the declaration again.
+        self.has_frames()
+            && self.job.special == Some(Reach::Later)
             && self.reference_kinds(symbol).is_empty()
             && self.is_foreign_name(symbol)
+    }
+
+    /// True when only this job finds what the running code finds in `file`,
+    /// another one (`report_to_reader`).
+    pub(crate) fn finds_for_reader(&self, file: Node) -> bool {
+        self.job.special == Some(Reach::Later) && file != self.checking_file
     }
 
     pub(crate) fn is_foreign_name(&self, symbol: SymbolId) -> bool {
@@ -1061,6 +1070,13 @@ impl Checker {
         }
     }
 
+    /// Is it an error when a value without a type annotation needs itself? In a
+    /// store always: only the error tells where the circle starts. Without
+    /// `noImplicitAny` nobody shows it (`IMPLICIT_ANY_CODES`).
+    pub(crate) fn reports_circles(&self) -> bool {
+        self.no_implicit_any || self.has_frames()
+    }
+
     /// `source` and `target` are identical in one direction only, because one
     /// of them is the type of `[]` (relater.go:3857). Go keeps one result for
     /// both directions, so the file that asks first decides it.
@@ -1072,37 +1088,7 @@ impl Checker {
         } else {
             (target, source)
         };
-        self.asks_first(types, source.bits());
-    }
-
-    /// This job gives `answer` to a question about `types`. In Go the file that
-    /// asks first answers it for all files of its checker. When two of them
-    /// have another answer, the program is checked as Go does. True when any
-    /// two files have.
-    pub(crate) fn asks_first(&mut self, types: (TypeId, TypeId), answer: u32) -> bool {
-        let file = self.job_order.file;
-        let Some(foreign) = self.foreign_nodes.get() else {
-            return false;
-        };
-        if file.is_nil() || self.job.is_lost {
-            return false;
-        }
-        let mut questions = (foreign.questions.lock()).unwrap_or_else(PoisonError::into_inner);
-        let asked = questions.entry(types).or_default();
-        let others = asked.iter().filter(|&&(_, first)| first != answer);
-        let (mut differs, mut decides) = (false, false);
-        for &(other, _) in others {
-            differs = true;
-            decides |= goes_before(other, file) || goes_before(file, other);
-        }
-        if asked.iter().all(|&(other, _)| other != file) {
-            asked.push((file, answer));
-        }
-        drop(questions);
-        if decides {
-            self.stop_workers("the first of two files answers a question for both");
-        }
-        differs
+        self.note_first(types, source);
     }
 
     /// Adds an error that Go has one time for each name: the first one. The mark

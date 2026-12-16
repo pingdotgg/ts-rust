@@ -1082,6 +1082,8 @@ build (`$u7b$`, `::h<hash>`). `addr2line` (binutils) does.
 On Windows use the unstripped tsc.exe of the same release: the trace has no id.
 `llvm-nm -C tsc.exe` gives the address in the file, and
 `llvm-symbolizer --obj=tsc.exe` names each address minus the offset minus 1.
+The build has DWARF names and no PDB file, so WinDbg and Visual Studio show
+addresses only.
 
 Not tested:
 

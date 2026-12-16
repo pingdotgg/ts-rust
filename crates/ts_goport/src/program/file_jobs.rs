@@ -93,6 +93,15 @@ impl<R> FileJobs<R> {
         }
     }
 
+    /// Does the work for `file` again, when it has some: the checker of this
+    /// thread has checked the file as Go does. All jobs have ended.
+    pub(super) fn run_again(&self, file: Node) {
+        if let Some(&at) = self.places.get(&file) {
+            let result = with_lookups(|| (self.work)(file));
+            self.lock().results[at] = Some(result);
+        }
+    }
+
     /// Does the work for the files that no other job takes (`has_job`), on
     /// worker `me`, while there are any. Each is a job.
     pub(super) fn run_rest(&self, me: usize, has_job: impl Fn(Node) -> bool) {
@@ -166,20 +175,38 @@ fn in_job_of<T>(me: usize, file: Node, work: impl FnOnce() -> T) -> T {
         checker.end_check();
         checker.forget_signs();
     });
-    // The emit asks the checker of its file (`new_emit_host`).
-    with_tables(|tables| {
-        let checkers = tables.file_associations.get();
-        let checkers = checkers.expect("checker pool not made");
-        checkers[file.file_index()].store(me, Ordering::Relaxed);
-    });
+    set_checker_of(file, me);
     let result = work();
     with_checker_at(me, Checker::end_file);
     result
 }
 
+/// The later questions about `file` are for worker `me`. The emit asks the
+/// checker of its file (`new_emit_host`).
+pub(super) fn set_checker_of(file: Node, me: usize) {
+    with_tables(|tables| {
+        let checkers = tables.file_associations.get();
+        let checkers = checkers.expect("checker pool not made");
+        checkers[file.file_index()].store(me, Ordering::Relaxed);
+    });
+}
+
 /// `f` with the checker of this worker thread.
 fn with_worker_checker<R>(f: impl FnOnce(&mut Checker) -> R) -> R {
     with_checker_at(worker_index().expect("a thread of a checker"), f)
+}
+
+/// Runs `work` with `other` as the checker of this worker thread.
+pub(super) fn as_worker<R>(other: &mut Checker, work: impl FnOnce() -> R) -> R {
+    with_worker_checker(|mine| std::mem::swap(mine, other));
+    let result = work();
+    with_worker_checker(|mine| std::mem::swap(mine, other));
+    result
+}
+
+/// True on a worker thread whose checker is a worker of a store.
+fn is_in_store() -> bool {
+    worker_index().is_some() && with_worker_checker(|checker| checker.has_frames())
 }
 
 /// Runs `work` for each file, each in a job of its own, when the current
@@ -216,7 +243,7 @@ pub(crate) fn answer_in_job<R>(
     is_same: impl Fn(&R, &R) -> bool,
 ) -> R {
     let answer = work();
-    if worker_index().is_none() || !uses_store() {
+    if !is_in_store() {
         return answer;
     }
     let mut others = with_worker_checker(|checker| {
@@ -226,10 +253,7 @@ pub(crate) fn answer_in_job<R>(
         std::mem::take(&mut checker.job.outputs().others)
     });
     for other in &mut others.0 {
-        let swap = |other: &mut Checker| with_worker_checker(|mine| std::mem::swap(mine, other));
-        swap(other);
-        let (again, _) = with_lookups(&work);
-        swap(other);
+        let (again, _) = as_worker(other, || with_lookups(&work));
         if !is_same(&answer, &again) || other.has_frames() && other.has_sign() {
             with_worker_checker(|checker| checker.first_file_decides.set(true));
         }
@@ -243,7 +267,7 @@ pub(crate) fn answer_in_job<R>(
 /// lost, some answers can be wrong. Then it runs again, and gets back what it
 /// has made.
 pub(crate) fn run_as_statement<R>(mut work: impl FnMut(Option<R>) -> R) -> R {
-    if worker_index().is_none() || !with_worker_checker(|checker| checker.has_frames()) {
+    if !is_in_store() {
         return work(None);
     }
     let mut lost = None;

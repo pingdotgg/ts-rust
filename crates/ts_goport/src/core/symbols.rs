@@ -749,11 +749,20 @@ impl SymbolId {
         self.set_flags(self.flags() | flags);
     }
 
-    /// Sets bits of `check_flags` that never go away. Other checkers can read
-    /// and mark the symbol at the same time.
+    /// Sets bits of `check_flags`. Other checkers can read and mark the symbol
+    /// at the same time.
     pub fn mark(self, flags: CheckFlags) {
         if !self.check_flags().contains(flags) {
             raw::or32(self.bits(), CHECK_FLAGS, flags.0);
+        }
+    }
+
+    /// Takes back the marks of the binder (`CheckFlags::PLAIN_DECLARATIONS`),
+    /// before a merge adds a declaration for which they are wrong. All other
+    /// bits of `mark` stay for ever.
+    pub fn unmark(self, flags: CheckFlags) {
+        if self.check_flags().intersects(flags) {
+            raw::clear32(self.bits(), CHECK_FLAGS, flags.0);
         }
     }
 }

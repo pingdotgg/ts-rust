@@ -669,13 +669,11 @@ impl Checker {
                 }
             }
         }
-        let key = instantiation_key(
-            symbol.bits(),
-            get_type_alias_instantiation_key(type_arguments, alias),
-        );
-        let slot = Instantiation(key, 0);
+        let list_key = get_type_alias_instantiation_key(type_arguments, alias);
+        let mut key = self.alias_instantiation_key(symbol, list_key);
         let mut instantiation = self.known_instantiation(key);
         if instantiation.is_nil() {
+            let slot = Instantiation(key, 0);
             #[cfg(debug_assertions)]
             self.note_call(
                 slot,
@@ -699,10 +697,29 @@ impl Checker {
             let mapper = self.new_type_mapper(&type_parameters, &filled);
             let outer = self.begin_instantiation();
             instantiation = self.instantiate_type_with_alias(t, mapper, alias);
+            key = self.alias_instantiation_key(symbol, list_key);
             let slot = self.end_instantiation(outer, key);
             instantiation = self.finish(frame, slot, instantiation);
         }
         instantiation
+    }
+
+    /// The key of an instantiation of the type alias `symbol`.
+    ///
+    /// Go makes a new map for them each time it has found the declared type. In a
+    /// circle it finds the type again, around the run that has found it first.
+    /// Then the same questions instantiate again, and `Instantiations` of
+    /// `--extendedDiagnostics` counts them again.
+    // PORT: one table has the instantiations of all targets. The jobs of a store
+    // share it, so they keep the first ones.
+    #[inline]
+    fn alias_instantiation_key(&self, symbol: SymbolId, list_key: CacheHashKey) -> CacheHashKey {
+        let key = instantiation_key(symbol.bits(), list_key);
+        if self.aliases_found_again.is_empty() {
+            return key;
+        }
+        let times = self.aliases_found_again.get(&symbol);
+        times.map_or(key, |&times| instantiation_key(times, key))
     }
 
     // Go: checker/checker.go:24227 isLocalTypeAlias
@@ -1040,7 +1057,11 @@ impl Checker {
                 if type_parameters.len() != 0 {
                     // Initialize the instantiation cache for generic type aliases. The declared type corresponds to
                     // an instantiation of the type alias with the type parameters supplied as type arguments.
-                    let key = instantiation_key(symbol.bits(), get_type_list_key(&type_parameters));
+                    if !self.has_frames() && self.get(links.declared_type()).is_some() {
+                        *self.aliases_found_again.entry(symbol).or_default() += 1;
+                    }
+                    let list_key = get_type_list_key(&type_parameters);
+                    let key = self.alias_instantiation_key(symbol, list_key);
                     t = self.set(Instantiation(key, 0), t);
                     let type_parameters = self.list(&type_parameters);
                     let _ = self.set(links.type_parameters(), type_parameters);

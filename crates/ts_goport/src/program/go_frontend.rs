@@ -821,7 +821,9 @@ fn build_program(
         if crate::fast_mode::enabled() && checks_as_go() {
             crate::fast_mode::turn_off();
         }
-        super::ls_program::start_checker_associations(np);
+        if !crate::fast_mode::enabled() {
+            super::ls_program::start_checker_associations(np);
+        }
     }
     let previous = previous.and_then(previous_version);
     let previous = previous.as_ref().map(|(np, tables)| (&**np, &**tables));
@@ -831,6 +833,7 @@ fn build_program(
         options: crate::program::intern_compiler_options(np.options()),
         state: OnceLock::new(),
         checks_as_go: Default::default(),
+        checks_again: Default::default(),
     }));
     FRONTENDS.with(|frontends| {
         let old = frontends.borrow_mut().insert(program.id, Rc::clone(np));
@@ -1276,6 +1279,14 @@ impl GoSharedState {
             .values()
             .flat_map(|cache| cache.values())
             .map(|resolved| &**resolved)
+    }
+
+    /// `resolved_modules` with the module kind of each import. Not in Go.
+    pub(super) fn resolved_modules_by_mode(
+        &self,
+    ) -> impl Iterator<Item = (ResolutionMode, &ResolvedModule)> + '_ {
+        let caches = self.resolved_modules.values().flatten();
+        caches.map(|(key, resolved)| (key.mode, &**resolved))
     }
 
     // Go: compiler/program.go:2241 GetJSXRuntimeImportSpecifier

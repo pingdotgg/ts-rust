@@ -636,6 +636,10 @@ pub(crate) struct VersionTables {
     /// `go_split` by file index, with the place of the file in the program
     /// (`place_in_go`).
     places_in_go: OnceLock<Vec<(usize, usize)>>,
+    /// As `places_in_go`, for Go with more checkers (`line_before`).
+    places_in_lines: OnceLock<Vec<(usize, usize)>>,
+    /// `has_rare_import`.
+    rare_imports: OnceLock<FxHashSet<Node>>,
     /// Go `Program.declarationDiagnosticCache`.
     declaration_diagnostic_cache: Mutex<DeclarationDiagnostics>,
     /// In a program with a store: see `file_jobs::plan_emit`.
@@ -685,6 +689,8 @@ impl VersionTables {
             declaration_diagnostic_cache: Mutex::new(FxHashMap::default()),
             go_split: Default::default(),
             places_in_go: OnceLock::new(),
+            places_in_lines: OnceLock::new(),
+            rare_imports: OnceLock::new(),
             planned_emit: Mutex::default(),
             host_fs_cache: Default::default(),
             package_json_cache: Arc::default(),
@@ -1103,6 +1109,7 @@ pub fn new_alias_resolver_program(
         options: intern_compiler_options(&options),
         state: OnceLock::new(),
         checks_as_go: Default::default(),
+        checks_again: Default::default(),
     }));
     let program_state = ProgramState {
         cwd: intern_program_str(current_directory),
@@ -1795,9 +1802,11 @@ pub(crate) fn bind_after_parse(file: &SourceFile) -> bool {
 // PORT: not in Go (bindgap1, go-note 5.2 B1). Go binds when the program is
 // made (program.go:600 BindSourceFiles), and the bind reads only its file
 // (binder.go:120 to :130, `file.BindOnce`), so an early bind gives the same
-// output when nothing sees it before `bind_all`: `file_bind` stays empty
-// until then, so the "Symbols" sum and the file format lines read no bind. A
-// bind writes the binder fields of the nodes and the binder bits of their
+// output when nothing sees it before `bind_all`. The files that start here get
+// their `file_bind` there. A file of `bind_after_parse` has it at once, so the
+// two places that can come before `bind_all` ask if it ran: the "Symbols" sum
+// (`symbol_count`) and the file format lines (`IncludeProcessor::program_bound`).
+// A bind writes the binder fields of the nodes and the binder bits of their
 // flags (`BINDER_ADDED_FLAGS`) while it runs; no code from the load to
 // `bind_all` reads them (bindgap1 report section 2).
 // Go binds a program with a syntactic diagnostic only to emit it or for
@@ -2821,6 +2830,13 @@ fn checker_count_of(
     limit_checkers(checker_count, files)
 }
 
+/// The checker count of exact mode, also when the program is in fast mode.
+fn go_checker_count(np: &crate::frontend::compiler::NewProgram) -> usize {
+    let count = np.options().checkers.map_or(4, i64::from);
+    let count = if np.single_threaded() { 1 } else { count };
+    limit_checkers(count, np.files.len())
+}
+
 /// The count of Go for a program that wants `count` checkers.
 fn limit_checkers(count: i64, files: usize) -> usize {
     count.min(files as i64).min(256).max(1) as usize
@@ -2855,10 +2871,7 @@ fn create_checkers() -> CheckerPool {
         Some(np) => {
             let (associations, split) = ls_program::take_checker_split(&np, count);
             if split.is_some() {
-                // Not the count of threads that the check has.
-                let count = np.options().checkers.map_or(4, i64::from);
-                let count = if np.single_threaded() { 1 } else { count };
-                (tables.go_split).plan(&np, limit_checkers(count, tables.source_files.len()));
+                (tables.go_split).plan(&np, go_checker_count(&np));
             }
             pool.split = split;
             associations
@@ -2880,15 +2893,80 @@ fn create_checkers() -> CheckerPool {
 /// program. The checker takes its files in the order of the program.
 fn place_in_go(file: Node) -> (usize, usize) {
     with_tables(|tables| {
-        let places = tables.places_in_go.get_or_init(|| {
-            let mut places = vec![(0, 0); tables.file_id_limit()];
-            let checkers = tables.go_split.checkers().iter();
-            for (at, (file, &checker)) in tables.source_files.iter().zip(checkers).enumerate() {
-                places[file.file_index()] = (checker, at);
+        let places = || places_with(tables, tables.go_split.checkers());
+        tables.places_in_go.get_or_init(places)[file.file_index()]
+    })
+}
+
+/// By file index: the entry of `checkers`, and the place of the file in the
+/// program.
+fn places_with(tables: &VersionTables, checkers: &[usize]) -> Vec<(usize, usize)> {
+    let mut places = vec![(0, 0); tables.file_id_limit()];
+    for (at, (file, &checker)) in tables.source_files.iter().zip(checkers).enumerate() {
+        places[file.file_index()] = (checker, at);
+    }
+    places
+}
+
+/// Fast mode: how many files a checker of Go has at most in a line
+/// (`line_before`), about, in a program with so many files that 16 checkers have
+/// more.
+const FILES_IN_LINE: usize = 16;
+
+/// Fast mode: as `place_in_go`, when Go has many checkers: 16, or more in a large
+/// program. Then a checker has few files, and they belong together. This is its
+/// line. In a program for which Go gives one answer with each number of
+/// checkers, no other file can change what it says about `file`. With
+/// `--checkers` the lines are the ones of that number.
+fn place_in_line(file: Node) -> (usize, usize) {
+    with_tables(|tables| {
+        let places = tables.places_in_lines.get_or_init(|| {
+            if options().checkers.is_some() {
+                return places_with(tables, tables.go_split.checkers());
             }
-            places
+            let files = tables.source_files.iter();
+            let count = files
+                .filter(|&&file| !skip_type_checking(file, false))
+                .count();
+            let count = (count / FILES_IN_LINE).clamp(16, 256);
+            places_with(tables, &tables.go_split.split(count))
         });
         places[file.file_index()]
+    })
+}
+
+/// Fast mode: the files that are checked before `file` in its line.
+pub(crate) fn line_before(file: Node) -> Vec<Node> {
+    let (line, at) = place_in_line(file);
+    let before = with_tables(|tables| tables.source_files[..at].to_vec());
+    before
+        .into_iter()
+        .filter(|&other| place_in_line(other).0 == line && !skip_type_checking(other, false))
+        .collect()
+}
+
+/// Fast mode: true when a file imports `module` in the module kind (ESM or
+/// CommonJS) that fewer imports of the program have.
+pub fn has_rare_import(module: Node) -> bool {
+    with_tables(|tables| {
+        let rare = tables.rare_imports.get_or_init(|| {
+            let go = tables.go();
+            let (mut esm, mut common_js) = (Vec::new(), Vec::new());
+            for (mode, module) in go.resolved_modules_by_mode() {
+                match mode {
+                    ModuleKind::ES_NEXT => esm.push(module),
+                    ModuleKind::COMMON_JS => common_js.push(module),
+                    _ => {}
+                }
+            }
+            let is_esm = esm.len() < common_js.len();
+            let rare = if is_esm { esm } else { common_js };
+            let file = |module: &ResolvedModule| {
+                go.get_source_file_with_redirect(&module.resolved_file_name, &module.resolved_path)
+            };
+            rare.into_iter().map(file).collect()
+        });
+        rare.contains(&module)
     })
 }
 
@@ -2907,6 +2985,29 @@ pub(crate) fn uses_store() -> bool {
     crate::fast_mode::enabled()
 }
 
+/// PORT: not in Go. Starts the split that the current program needs when it
+/// leaves its store before it has checkers (`leave_store`).
+pub(crate) fn start_go_split() {
+    if let Some(np) = go_frontend_program() {
+        ls_program::start_checker_associations(&np);
+    }
+}
+
+/// PORT: not in Go. The current program has the checkers of Go's default split
+/// from now on, and no store. Before the first checker is made this costs
+/// nothing.
+pub(crate) fn leave_store() {
+    if !uses_store() {
+        return;
+    }
+    let id = prog().id;
+    if POOLS.with(|pools| pools.borrow().contains_key(&id)) {
+        restart_checkers();
+    } else {
+        crate::fast_mode::check_as_go(prog());
+    }
+}
+
 /// PORT: not in Go. Ends the checkers of the current program and makes new
 /// ones, which check with Go's default split (`fast_mode::check_as_go`).
 fn restart_checkers() {
@@ -2915,6 +3016,7 @@ fn restart_checkers() {
     for_each_checker_parallel(|_, _| ());
     goport_cell::writers::stop();
     crate::fast_mode::check_as_go(prog());
+    prog().checks_again.store(true, Ordering::Relaxed);
     let id = prog().id;
     let pool = POOLS.with(|pools| pools.borrow_mut().remove(&id));
     // This waits, so the old checkers do not see the new state.
@@ -3397,7 +3499,8 @@ fn pool_get_global_diagnostics() -> Vec<Diagnostic> {
     if pool_has_store() {
         let start = send_job(0, |checker| checker.start_global_diagnostics());
         // PERF: most often the check of all files comes next, so its queue is
-        // made while the first checker is.
+        // made while the first checker is. The check of VS Code and Sentry
+        // starts 3 ms earlier.
         if with_pool(|pool| pool.pass.is_none() && pool.next_pass.is_none()) {
             let pass = new_pass(&source_files());
             with_pool(|pool| pool.next_pass = pass);

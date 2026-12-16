@@ -754,8 +754,11 @@ impl Checker {
     /// A merge changed `target` in place. In Go its instances have a pointer
     /// to its data, and only their flags are their own.
     pub(super) fn share_data_with_instances(&self, target: SymbolId) {
+        let plain = target.check_flags() & CheckFlags::PLAIN_DECLARATIONS;
         for member in self.member_layouts.made_at_once(target) {
             member.share_data(target);
+            let flags = member.check_flags();
+            member.set_check_flags(flags.without(CheckFlags::PLAIN_DECLARATIONS) | plain);
         }
     }
 

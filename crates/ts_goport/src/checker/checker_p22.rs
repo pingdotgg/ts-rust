@@ -807,7 +807,7 @@ impl Checker {
                         diag::Return_type_annotation_circularly_references_itself,
                         args![],
                     );
-                } else if self.no_implicit_any {
+                } else if self.reports_circles() {
                     let name = get_name_of_declaration(declaration);
                     if name.is_some() {
                         self.error(

@@ -146,6 +146,14 @@ impl EmitResolver {
                         return true;
                     }
                     let target = c.get(alias_links.alias_target());
+                    if target.is_nil()
+                        && node.modifier_flags().intersects(ModifierFlags::EXPORT)
+                        && !c.compiler_options.no_check.is_true()
+                    {
+                        // The check of this file left it out, because the module
+                        // name is an error. So a file that uses the name decides.
+                        c.first_decides();
+                    }
                     if target.is_some()
                         && node.modifier_flags().intersects(ModifierFlags::EXPORT)
                         && c.get_symbol_flags(target).intersects(SymbolFlags::VALUE)

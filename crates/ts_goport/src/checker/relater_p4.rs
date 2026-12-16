@@ -679,6 +679,8 @@ impl Checker {
                     if entry.intersects(RelationComparisonResult::FAILED) {
                         self.failed_at(&mut rb, entry.failure_depth());
                     }
+                    drop(rb);
+                    self.note_ask_of_known(source, target);
                 }
                 self.reliability_flags |= entry
                     & (RelationComparisonResult::REPORTS_UNMEASURABLE
@@ -712,10 +714,6 @@ impl Checker {
             // PORT: perf. A linear scan while the stack is small (see
             // `Relater::maybe_key_time`).
             if let Some(time) = rb.maybe_key_time(&id) {
-                if self.shared_rules.alone && rb.error_node.is_some() {
-                    // An import can know that it failed (`known_failure`).
-                    self.note_imports_of(&[source, target]);
-                }
                 self.depends_on(time);
                 return Ternary::MAYBE;
             }

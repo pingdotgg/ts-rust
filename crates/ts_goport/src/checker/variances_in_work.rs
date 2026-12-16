@@ -70,11 +70,16 @@ fn tell(all: &InWork) {
 /// The proof that a circle of types has these variances in each order: two rounds
 /// of `Checker::is_right_variance`. Each thread can make each part of it.
 pub(super) struct CircleTests {
+    /// `tsc -b` has some programs at a time. A checker of another one has other
+    /// types for these symbols, so it can not help.
+    program: usize,
     group: Vec<VarianceStackEntry>,
     found: Vec<List<VarianceFlags>>,
     /// The marker types that the job of the circle knows from before
     /// (`Checker::is_marker_type`).
     markers: Vec<OpenMarker>,
+    /// The most comparisons in one part.
+    size: i32,
     next: AtomicUsize,
     has_failed: AtomicBool,
     /// How many other threads make a part now. It changes only with the lock.
@@ -102,14 +107,17 @@ impl Drop for Helper<'_> {
 
 impl CircleTests {
     pub fn new(
+        program: &'static crate::core::GoProgram,
         group: &[VarianceStackEntry],
         found: &[List<VarianceFlags>],
         markers: &[OpenMarker],
     ) -> Self {
         Self {
+            program: std::ptr::from_ref(program).addr(),
             group: group.to_vec(),
             found: found.to_vec(),
             markers: markers.to_vec(),
+            size: 0,
             next: AtomicUsize::new(0),
             has_failed: AtomicBool::new(false),
             helpers: AtomicUsize::new(0),
@@ -132,6 +140,8 @@ struct Signs {
     hides_errors: bool,
     unsettled: Option<Box<super::shared_rules::Unsettled>>,
     open_imports: FxHashSet<Node>,
+    own_order_decides: bool,
+    firsts: super::job_order::Firsts,
 }
 
 impl Checker {
@@ -156,7 +166,9 @@ impl Checker {
                 if !is_in_work || left.is_zero() || self.is_canceled() {
                     break;
                 }
-                let tests = all.tests.iter().find(|tests| tests.has_next());
+                let program = std::ptr::from_ref(self.program).addr();
+                let mut tests = all.tests.iter();
+                let tests = tests.find(|it| it.program == program && it.has_next());
                 all = match tests.filter(|_| self.variance_stack.is_empty()).cloned() {
                     Some(tests) => self.help_with_variances(&tests, all),
                     None => wait(all, left.min(LOOK)),
@@ -215,7 +227,8 @@ impl Checker {
     }
 
     /// True when all parts of the proof are right.
-    pub(super) fn prove_variances(&mut self, tests: CircleTests) -> bool {
+    pub(super) fn prove_variances(&mut self, mut tests: CircleTests) -> bool {
+        tests.size = self.size_of_order_test();
         let tests = Arc::new(tests);
         let gets_help = self.open_variances.in_work > 0 && tests.group.len() >= LARGE_CIRCLE;
         if gets_help {
@@ -256,6 +269,7 @@ impl Checker {
             };
             Some(at)
         };
+        let outer_size = std::mem::replace(&mut self.job_order.test_size, tests.size);
         let mut last_round = None;
         while let Some(at) = next() {
             let (round, i) = (at / group.len(), at % group.len());
@@ -280,6 +294,7 @@ impl Checker {
         }
         self.open_variances.results.clear();
         self.open_variances.has_failed = false;
+        self.job_order.test_size = outer_size;
     }
 
     fn take_signs(&mut self) -> Signs {
@@ -291,6 +306,8 @@ impl Checker {
             hides_errors: self.job.hides_errors,
             unsettled: self.unsettled.take(),
             open_imports: self.job_order.open_imports.take(),
+            own_order_decides: self.job_order.own_order_decides.take(),
+            firsts: self.job_order.firsts.take(),
         };
         self.forget_signs();
         signs
@@ -304,5 +321,7 @@ impl Checker {
         self.job.hides_errors = signs.hides_errors;
         self.unsettled = signs.unsettled;
         self.job_order.open_imports.replace(signs.open_imports);
+        (self.job_order.own_order_decides).set(signs.own_order_decides);
+        self.job_order.firsts.replace(signs.firsts);
     }
 }
