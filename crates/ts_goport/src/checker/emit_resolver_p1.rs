@@ -252,11 +252,11 @@ impl Checker {
         }
 
         if self.has_frames() {
-            if let Some(&visible) = self.job.visible.nodes.get(&node) {
+            if let Some(&visible) = self.job.outputs().visible.nodes.get(&node) {
                 return visible;
             }
             let visible = self.determine_if_declaration_is_visible(node);
-            self.job.visible.nodes.insert(node, visible);
+            self.job.outputs().visible.nodes.insert(node, visible);
             return visible;
         }
         let links = self.node_links(node);
@@ -275,7 +275,7 @@ impl Checker {
     // files of one checker, so it depends on the split if another file sees it.
     fn make_visible(&mut self, node: Node) {
         if self.has_frames() {
-            self.job.visible.nodes.insert(node, true);
+            self.job.outputs().visible.nodes.insert(node, true);
         } else {
             self.node_links(node).set_is_visible(Tristate::True);
         }
@@ -792,7 +792,7 @@ impl crate::printer::EmitResolver for EmitResolver {
     fn precalculate_declaration_emit_visibility(&self, file: Node) {
         self.with_checker(|c| {
             let marked = if c.has_frames() {
-                &mut c.job.visible.aliases_marked
+                &mut c.job.outputs().visible.aliases_marked
             } else {
                 &mut c.source_file_links(file).aliases_marked
             };

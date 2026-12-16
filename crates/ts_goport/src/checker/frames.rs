@@ -1072,7 +1072,7 @@ pub(crate) struct EmitStatement {
     changes: u32,
     /// `lookup_count` at the start.
     lookups: usize,
-    /// `FileJob::visible` at the start.
+    /// `Outputs::visible` at the start.
     visible: Visible,
 }
 
@@ -1626,24 +1626,25 @@ impl Checker {
         if self.frames.values.is_idle() {
             self.job.keep_changes();
         }
-        self.job.emits = true;
-        self.job.marked_aliases.clear();
+        let outputs = self.job.outputs();
+        outputs.marked_aliases = Some(FxHashSet::default());
+        let visible = outputs.visible.clone();
         EmitStatement {
             changes: self.job.changes(),
             lookups: lookup_count(),
-            visible: self.job.visible.clone(),
+            visible,
             statement: self.frames.values.begin_statement(round == 10),
         }
     }
 
     /// False when the statement is lost: the transforms must run again.
     pub(crate) fn end_emit(&mut self, emit: EmitStatement) -> bool {
-        self.job.emits = false;
+        self.job.outputs().marked_aliases = None;
         let is_good =
             self.end_quiet_statement(&emit.statement) || !self.end_statement(emit.statement);
         if !is_good {
             self.job.undo(emit.changes);
-            self.job.visible = emit.visible;
+            self.job.outputs().visible = emit.visible;
             self.forget_specifiers(emit.lookups);
         }
         is_good

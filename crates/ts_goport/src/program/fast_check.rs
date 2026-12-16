@@ -190,14 +190,14 @@ const CYCLE_CODES: [i32; 12] = [
 
 /// In a store: checks `file` from its last statement to the first, in the job
 /// of `checker`. A new worker does it, so it enters each cycle again, and most
-/// of them at another place. It stays there (`FileJob::other_order`).
+/// of them at another place. It stays there (`Outputs::other_order`).
 pub(super) fn check_backwards(checker: &mut Checker, file: Node, check: Check) -> Vec<Diagnostic> {
     let mut other = Box::new(checker.worker());
     other.is_stopped.clone_from(&checker.is_stopped);
     other.begin_file(file);
     other.job.backwards = true;
     let (diagnostics, _) = with_lookups(|| check(&mut other, file));
-    checker.job.other_order = Some(other);
+    checker.job.outputs().other_order = Some(other);
     diagnostics
 }
 
@@ -250,8 +250,8 @@ struct State {
     errors: FxHashSet<(usize, usize, i32, i32)>,
     /// In a store, what the jobs leave to each other.
     foreign: Option<Arc<ForeignNodes>>,
-    /// What the checks have looked up.
-    lookups: Lookups,
+    /// What the check of each file has looked up.
+    lookups: Vec<Lookups>,
     panic: Option<Box<dyn std::any::Any + Send>>,
 }
 
@@ -339,7 +339,7 @@ impl Pass {
                 asked: vec![FxHashSet::default(); split.queues.len()],
                 errors: FxHashSet::default(),
                 foreign: None,
-                lookups: Lookups::default(),
+                lookups: Vec::new(),
                 panic: None,
             }),
             done: Condvar::new(),
@@ -583,7 +583,7 @@ impl Pass {
             }
         }
         state.errors.extend(errors);
-        state.lookups.extend(lookups);
+        state.lookups.push(lookups);
         if found_globals.len() > globals {
             state.globals.extend(found_globals);
         }
@@ -710,7 +710,7 @@ impl Pass {
             return None;
         }
         let mut state = self.lock();
-        use_lookups(&std::mem::take(&mut state.lookups));
+        std::mem::take(&mut state.lookups).iter().for_each(use_lookups);
         let results = state.results.iter_mut();
         Some(
             results

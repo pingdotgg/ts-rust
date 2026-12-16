@@ -20,6 +20,7 @@ use crate::checker::worker::keep_heap;
 use crate::prelude::*;
 use goport_cell::index_map::Entry;
 use goport_cell::list::Word;
+use goport_cell::store_only::StoreOnly;
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// What the check of a file makes, and what it has checked.
@@ -47,20 +48,23 @@ pub struct FileJob {
     /// Each list of statements is checked from its end
     /// (`fast_check::check_backwards`).
     pub backwards: bool,
-    /// The worker that has checked the file so. It does not run.
-    pub other_order: Option<Box<Checker>>,
-    /// The outputs of the file are made now (`Checker::begin_emit`). Go does
-    /// that after the check of all files, so nobody sees an error of it.
-    pub emits: bool,
-    pub(super) visible: Visible,
-    /// In a store: the aliases that this emit has marked
-    /// (`Checker::mark_alias_symbol_as_referenced`).
-    pub(super) marked_aliases: FxHashSet<SymbolId>,
+    outputs: StoreOnly<Outputs>,
 }
 
-/// In a store: what an emit knows about the declarations. An export of another
-/// file can make one visible, and it must not depend on time if this file sees
-/// that (`Checker::make_visible`).
+/// What the job of a file in a store needs to make the outputs of the file.
+#[derive(Default)]
+pub(crate) struct Outputs {
+    /// The worker that has checked the file backwards. It does not run.
+    pub other_order: Option<Box<Checker>>,
+    pub(super) visible: Visible,
+    /// The aliases that the running emit has marked
+    /// (`Checker::mark_alias_symbol_as_referenced`). None when no emit runs.
+    pub(super) marked_aliases: Option<FxHashSet<SymbolId>>,
+}
+
+/// What an emit knows about the declarations. An export of another file can
+/// make one visible, and it must not depend on time if this file sees that
+/// (`Checker::make_visible`).
 #[derive(Clone, Default)]
 pub(super) struct Visible {
     /// Go `DeclarationLinks.isVisible`.
@@ -172,6 +176,23 @@ impl ForeignNodes {
 }
 
 impl FileJob {
+    pub(crate) fn outputs(&mut self) -> &mut Outputs {
+        if !self.outputs.is_some() {
+            self.outputs = StoreOnly::new(true, Outputs::default);
+        }
+        self.outputs.get_mut().expect("a program with a store")
+    }
+
+    /// The outputs of the file are made now (`Checker::begin_emit`). Go does
+    /// that after the check of all files, so nobody sees an error of it.
+    pub(crate) fn emits(&self) -> bool {
+        self.marked_aliases().is_some()
+    }
+
+    pub(super) fn marked_aliases(&self) -> Option<&FxHashSet<SymbolId>> {
+        self.outputs.get()?.marked_aliases.as_ref()
+    }
+
     pub fn with_errors<'a>(errors: impl Iterator<Item = &'a Diagnostic>) -> Self {
         let mut job = Self::default();
         for error in errors {
@@ -245,9 +266,10 @@ impl Checker {
 
     /// The job ends. Nothing that only this job can know stays in the checker.
     pub(crate) fn end_file(&mut self) {
-        let job = std::mem::take(&mut self.job);
+        let mut job = std::mem::take(&mut self.job);
         // Its heap holds objects that the others use.
-        job.other_order.map(keep_heap);
+        let outputs = job.outputs.get_mut();
+        outputs.and_then(|outputs| outputs.other_order.take()).map(keep_heap);
         self.frames.drop_private_values();
         // These memos can have types of the private values.
         self.flow_type_cache.clear();

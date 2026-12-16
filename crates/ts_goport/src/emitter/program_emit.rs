@@ -194,11 +194,11 @@ fn emit_results_with(
         target.force_dts_emit(),
         target.force_js_emit(),
     );
-    let files: Vec<_> = (source_files.iter())
-        .map(|&file| (file, target.clone()))
-        .collect();
-    if let Some(results) = emit_with_store(&files) {
-        return results;
+    if crate::program::uses_store() {
+        let files = source_files.iter().map(|&file| (file, target.clone()));
+        if let Some(results) = emit_with_store(&files.collect::<Vec<_>>()) {
+            return results;
+        }
     }
     let pooled = start_emit_files_with_pool(&source_files, |_| target.clone(), wrap)
         .map(PendingPoolEmit::wait);
@@ -937,11 +937,8 @@ pub fn plan_batch_emit(files: impl Iterator<Item = (Node, EmitOnly)>) {
 /// PORT: not in Go. The emit of `files` (each with its target) in a program
 /// with a store: the workers print the files that the jobs of the check have
 /// not printed, then they write all outputs. One result per file. None when the
-/// program has no store, or not any more: then nothing is written.
+/// program has no store any more: then nothing is written.
 fn emit_with_store(files: &[(Node, EmitterOptions)]) -> Option<Vec<EmitResult>> {
-    if !crate::program::uses_store() {
-        return None;
-    }
     let printed = crate::program::print_files(files)?;
     let targets: Vec<EmitterOptions> = files.iter().map(|(_, target)| target.clone()).collect();
     let count = printed.len();
@@ -955,8 +952,8 @@ fn emit_with_store(files: &[(Node, EmitterOptions)]) -> Option<Vec<EmitResult>> 
     }))
 }
 
-/// `start_emit_batch_with` in a program with a store. None as in
-/// `emit_with_store`.
+/// `start_emit_batch_with` in a program with a store. None when the program has
+/// none, and as in `emit_with_store`.
 fn emit_batch_with_store(targets: &[EmitOptions]) -> Option<Vec<EmitResult>> {
     if !crate::program::uses_store() {
         return None;

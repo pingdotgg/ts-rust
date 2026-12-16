@@ -1306,8 +1306,10 @@ impl Checker {
     // aliases after it. The emit of a file needs all marks, so it only trusts
     // the ones that it has made itself.
     fn is_alias_marked(&self, symbol: SymbolId) -> bool {
-        if self.has_frames() && self.job.emits {
-            return self.job.marked_aliases.contains(&symbol);
+        if self.has_frames()
+            && let Some(marked) = self.job.marked_aliases()
+        {
+            return marked.contains(&symbol);
         }
         self.find_alias_symbol_links(symbol).referenced()
     }
@@ -1319,8 +1321,8 @@ impl Checker {
     pub fn mark_alias_symbol_as_referenced(&mut self, symbol: SymbolId) {
         if !self.is_alias_marked(symbol) {
             self.alias_symbol_links(symbol).set_referenced(true);
-            if self.has_frames() && self.job.emits {
-                self.job.marked_aliases.insert(symbol);
+            if self.has_frames() && self.job.emits() {
+                self.job.outputs().marked_aliases.get_or_insert_default().insert(symbol);
             }
             let node = self.get_declaration_of_alias_symbol(symbol);
             if node.is_nil() {

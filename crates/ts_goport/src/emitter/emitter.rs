@@ -26,6 +26,7 @@ use crate::printer::EmitResolver;
 use crate::program::EmitHost;
 use crate::sourcemap::generator::{Generator, new_generator};
 use crate::transformers::reference_resolver::BinderReferenceResolver;
+use goport_cell::store_only::HAS_STORE;
 use crate::transformers::transformer::{
     EmitResolverReferenceResolver, TransformOptions, TransformReferenceResolver, TransformerBox,
 };
@@ -73,9 +74,6 @@ pub(super) struct Output {
     text: String,
     /// The place of its source map comment. None for a source map.
     source_map_url_pos: Option<i32>,
-    /// The name in the error of a failed write. For a source map it is the
-    /// file of which this is the map.
-    error_name: String,
 }
 
 // Go: compiler/emitter.go:57 declarationTransformer (#4712)
@@ -535,7 +533,6 @@ impl Emitter {
                     file_name: source_map_file_path.to_string(),
                     text,
                     source_map_url_pos: None,
-                    error_name: js_file_path.to_string(),
                 });
             }
         } else {
@@ -551,17 +548,15 @@ impl Emitter {
             file_name: js_file_path.to_string(),
             text,
             source_map_url_pos: Some(source_map_url_pos),
-            error_name: js_file_path.to_string(),
         });
     }
 
     fn add_output(&mut self, mut output: Output) {
-        match &mut self.kept {
-            Some(kept) => {
-                output.text.shrink_to_fit();
-                kept.push(output);
-            }
-            None => self.write_output(output),
+        if HAS_STORE && let Some(kept) = &mut self.kept {
+            output.text.shrink_to_fit();
+            kept.push(output);
+        } else {
+            self.write_output(output);
         }
     }
 
@@ -578,9 +573,11 @@ impl Emitter {
         }
         match self.write_text(&output.file_name, &output.text, &mut data) {
             Err(err) => {
+                // Go names the file of which this is the source map.
+                let name = &output.file_name;
                 self.emitter_diagnostics.add(new_compiler_diagnostic(
                     diag::Could_not_write_file_0_Colon_1,
-                    args![output.error_name, err],
+                    args![name.strip_suffix(".map").unwrap_or(name), err],
                 ));
             }
             // Go does not read the flag of a source map.

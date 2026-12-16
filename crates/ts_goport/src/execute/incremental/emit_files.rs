@@ -228,13 +228,15 @@ impl<'a> EmitFilesHandler<'a> {
                 |handler| handler.send_emit_batch(&queued, options).wait(),
             )
         } else {
-            // Go `GetDeclarationDiagnostics(ctx, affectedFile)`.
-            let files: Vec<Node> = queued.iter().map(|&(.., file)| file).collect();
-            get_declaration_diagnostics_by_file(&files)
-                .into_iter()
-                .map(|diagnostics| EmitResult {
+            // Go `GetDeclarationDiagnostics(ctx, affectedFile)`. Send every
+            // job first, then wait for each in order.
+            let files = queued.iter().map(|&(.., affected_file)| affected_file);
+            find_declaration_diagnostics(files.clone());
+            let jobs: Vec<_> = files.map(send_declaration_diagnostics_job).collect();
+            jobs.into_iter()
+                .map(|job| EmitResult {
                     emit_skipped: true,
-                    diagnostics: sort_and_deduplicate_diagnostics(diagnostics),
+                    diagnostics: sort_and_deduplicate_diagnostics(job.wait()),
                     ..EmitResult::default()
                 })
                 .collect()
@@ -1298,14 +1300,18 @@ fn skip_dts_output_of_composite(
 /// The part of an emit that makes the outputs of `pending_kind`, which can be
 /// a partial emit.
 fn get_emit_only(pending_kind: FileEmitKind) -> EmitOnly {
-    if !pending_kind.intersects(FileEmitKind::ALL_DTS) {
-        if pending_kind.intersects(FileEmitKind::ALL_JS) {
-            return EmitOnly::Js;
-        }
-    } else if !pending_kind.intersects(FileEmitKind::ALL_JS) {
-        return EmitOnly::Dts;
+    let mut emit_only = EmitOnly::All;
+    if pending_kind.intersects(FileEmitKind::ALL_JS) {
+        emit_only = EmitOnly::Js;
     }
-    EmitOnly::All
+    if pending_kind.intersects(FileEmitKind::ALL_DTS) {
+        if emit_only == EmitOnly::Js {
+            emit_only = EmitOnly::All;
+        } else {
+            emit_only = EmitOnly::Dts;
+        }
+    }
+    emit_only
 }
 
 /// PORT: not in Go. In a program with a store, the jobs that check the files

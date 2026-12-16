@@ -13,6 +13,8 @@ use super::packagejson::{InfoCacheEntry, PackageJson};
 use super::symlinks::KnownSymlinks;
 use super::tspath;
 use super::types::ModuleSpecifierGenerationHost;
+use crate::switch::OfThreads;
+use goport_cell::store_only::HAS_STORE;
 use std::sync::{Arc, PoisonError, RwLock};
 
 /// The current program (`prog()`) as a `ModuleSpecifierGenerationHost`.
@@ -55,23 +57,27 @@ pub(crate) struct HostFsCache {
 /// their keys.
 // The build info has a list of all lookups. A program with a store does some
 // work before it is known if Go does it, and other work twice.
-pub(crate) type Lookups = FxIndexSet<tspath::Path>;
+pub(crate) type Lookups = Option<OfThreads<FxIndexSet<tspath::Path>>>;
 
 thread_local! {
     /// The lookups of the running `with_lookups` of this thread.
-    static LOOKUPS: RefCell<Option<Lookups>> = const { RefCell::new(None) };
+    static LOOKUPS: RefCell<Option<FxIndexSet<tspath::Path>>> = const { RefCell::new(None) };
 }
 
 /// Runs `work`. Its lookups count only after `use_lookups`.
 pub(crate) fn with_lookups<R>(work: impl FnOnce() -> R) -> (R, Lookups) {
-    let outer = LOOKUPS.replace(Some(Lookups::default()));
+    if !HAS_STORE {
+        return (work(), None);
+    }
+    let outer = LOOKUPS.replace(Some(FxIndexSet::default()));
     let result = work();
-    (result, LOOKUPS.replace(outer).unwrap_or_default())
+    let lookups = LOOKUPS.replace(outer).filter(|lookups| !lookups.is_empty());
+    (result, lookups.map(OfThreads::new))
 }
 
 /// How many lookups the running `with_lookups` of this thread has.
 pub(crate) fn lookup_count() -> usize {
-    LOOKUPS.with_borrow(|lookups| lookups.as_ref().map_or(0, Lookups::len))
+    LOOKUPS.with_borrow(|lookups| lookups.as_ref().map_or(0, FxIndexSet::len))
 }
 
 /// Nobody uses the result of the work since `lookup_count` was `count`.
@@ -85,9 +91,9 @@ pub(crate) fn forget_lookups(count: usize) {
 
 /// This thread uses the result of the work that made `lookups`.
 pub(crate) fn use_lookups(lookups: &Lookups) {
-    if lookups.is_empty() {
+    let Some(lookups) = lookups else {
         return;
-    }
+    };
     let is_in_work = LOOKUPS.with_borrow_mut(|outer| {
         let outer = outer.as_mut();
         outer.map(|outer| outer.extend(lookups.iter().cloned())).is_some()
@@ -123,7 +129,7 @@ impl HostFsCache {
 
     /// This thread asks for `key`. `is_new`: it has no entry yet.
     fn note_lookup(&self, key: &tspath::Path, is_new: bool) {
-        if cfg!(target_family = "wasm") {
+        if !HAS_STORE {
             return;
         }
         let is_in_work = LOOKUPS.with_borrow_mut(|lookups| {
@@ -176,8 +182,10 @@ impl HostFsCache {
         mut f: impl FnMut(&tspath::Path, &str, bool, bool) -> bool,
     ) {
         let entries = read(&self.package_json_info);
-        let unused = read(&self.unused_package_jsons);
-        for (key, entry) in entries.iter().filter(|(key, _)| !unused.contains(*key)) {
+        let unused = HAS_STORE.then(|| read(&self.unused_package_jsons));
+        let is_unused =
+            |key: &tspath::Path| unused.as_ref().is_some_and(|unused| unused.contains(key));
+        for (key, entry) in entries.iter().filter(|(key, _)| !is_unused(key)) {
             if !f(
                 key,
                 &entry.package_directory,

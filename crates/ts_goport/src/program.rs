@@ -24,6 +24,7 @@ use crate::checker::worker::{forget_ended_checkers, free_ended_checkers};
 use crate::modulespecifiers::host::{Lookups, use_lookups, with_lookups};
 use crate::switch::{OfThreads, Threads};
 use goport_cell::once::OnceLock;
+use goport_cell::store_only::{HAS_STORE, StoreOnly};
 use std::borrow::Cow;
 use std::ops::Deref;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -196,11 +197,16 @@ struct CheckerPool {
     /// signatures of an incremental build), so the checkers are not equal.
     worked: bool,
     /// The checkers are workers of a store (`checker/worker.rs`).
-    store: bool,
-    /// In a store, with `noEmitOnError`: the answers of
-    /// `check_file_of_program`. The emit asks for them again.
+    store: StoreOnly<StoreAnswers>,
+}
+
+/// What the pool of a store knows from jobs that have ended.
+#[derive(Default)]
+struct StoreAnswers {
+    /// With `noEmitOnError`: the answers of `check_file_of_program`. The emit
+    /// asks for them again.
     checked: FxHashMap<Node, Vec<Diagnostic>>,
-    /// In a store: the global diagnostics that the jobs after the check found.
+    /// The global diagnostics that the jobs after the check found.
     late_globals: Vec<Diagnostic>,
 }
 
@@ -258,7 +264,7 @@ impl CheckerPool {
         // a released program frees them here.
         let heaps = Arc::new((Mutex::new(workers.len()), Condvar::new()));
         for worker in &workers {
-            let heap = store.then(|| HeapInUse(Arc::clone(&heaps)));
+            let heap = store.is_some().then(|| HeapInUse(Arc::clone(&heaps)));
             let _ = worker.send(Box::new(move || {
                 heap.map(HeapInUse::end_all);
                 free_ended_checkers();
@@ -291,8 +297,10 @@ impl CheckerPool {
 
 /// A worker of a store, which can use the heaps of all others. The number of
 /// them is behind the lock.
+#[cfg(not(target_family = "wasm"))]
 struct HeapInUse(Arc<(Mutex<usize>, Condvar)>);
 
+#[cfg(not(target_family = "wasm"))]
 impl HeapInUse {
     /// This worker does no more work. Waits until that is true for all.
     fn end_all(self) {
@@ -304,6 +312,7 @@ impl HeapInUse {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 impl Drop for HeapInUse {
     fn drop(&mut self) {
         let (count, ended) = &*self.0;
@@ -2920,9 +2929,7 @@ fn start_checkers(count: usize) -> CheckerPool {
         split: None,
         pass: None,
         worked: false,
-        store,
-        checked: FxHashMap::default(),
-        late_globals: Vec::new(),
+        store: StoreOnly::new(store, StoreAnswers::default),
     }
 }
 
@@ -2935,9 +2942,7 @@ fn start_checkers(count: usize) -> CheckerPool {
         split: None,
         pass: None,
         worked: false,
-        store: false,
-        checked: FxHashMap::default(),
-        late_globals: Vec::new(),
+        store: StoreOnly::default(),
     }
 }
 
@@ -3189,6 +3194,12 @@ pub fn with_type_checker_for_file<R: Send + 'static>(
     wait_job(send_question(index, file, f))
 }
 
+/// True when the checkers of the current program are workers of a store. It
+/// makes them when there are none.
+fn pool_has_store() -> bool {
+    HAS_STORE && with_pool(|pool| pool.store.is_some())
+}
+
 /// `send_job` for a question about `file`. In a store it is a job of the file
 /// (`checker/file_job.rs`).
 fn send_question<R: Send + 'static>(
@@ -3196,11 +3207,10 @@ fn send_question<R: Send + 'static>(
     file: Node,
     f: impl FnOnce(&mut Checker) -> R + Send + 'static,
 ) -> JobReceiver<R> {
-    let store = with_pool(|pool| pool.store);
+    if !pool_has_store() {
+        return send_job(index, f);
+    }
     send_job(index, move |checker| {
-        if !store {
-            return f(checker);
-        }
         checker.begin_file(file);
         let answer = f(checker);
         checker.end_file();
@@ -3265,11 +3275,11 @@ pub fn for_each_checker_parallel<R: Send + 'static>(cb: fn(usize, &mut Checker) 
 
 // Go: compiler/checkerpool.go:464 GetGlobalDiagnostics
 fn pool_get_global_diagnostics() -> Vec<Diagnostic> {
-    if with_pool(|pool| pool.store) {
+    if pool_has_store() {
         let mut found = wait_job(send_job(0, |checker| checker.start_global_diagnostics()));
         with_pool(|pool| {
             found.extend(pool.pass.iter().flat_map(|pass| pass.globals()));
-            found.extend(pool.late_globals.iter().cloned());
+            found.extend(pool.store.get().into_iter().flat_map(|store| store.late_globals.clone()));
         });
         return sort_and_deduplicate_diagnostics(found);
     }
@@ -3308,9 +3318,6 @@ fn for_each_checker_group_do(
 // results later. Jobs for one checker run in the order they are sent, so
 // the results are the same as with an immediate wait.
 struct PendingCheckerGroup {
-    /// The results are there: the same check of the same files has run in a
-    /// store.
-    known: Option<Vec<Vec<Diagnostic>>>,
     /// Fast mode: the pass that checks the files, and its check of a file.
     pass: Option<(OfThreads<fast_check::Pass>, fast_check::Check)>,
     files: Arc<Vec<Node>>,
@@ -3321,25 +3328,13 @@ impl PendingCheckerGroup {
     /// Waits for every checker and returns the results of `cb` by file
     /// position (see `for_each_checker_group_do`).
     fn wait(self) -> Vec<Vec<Diagnostic>> {
-        if let Some(known) = self.known {
-            return known;
-        }
         if let Some((pass, cb)) = self.pass {
             let Some(diagnostics) = pass.wait() else {
                 restart_checkers();
                 return for_each_checker_group_do(&self.files, cb);
             };
-            if options().no_emit_on_error.is_true() && with_pool(|pool| pool.store) {
-                let is = |other: fast_check::Check| std::ptr::fn_addr_eq(cb, other);
-                let (is_same, is_near) = (is(check_file_of_program), is(check_file_for_incremental));
-                let checked = self.files.iter().zip(&diagnostics);
-                let checked = checked.filter_map(|(&file, found)| {
-                    let near = is_near && found.is_empty();
-                    let near = near.then(|| get_include_processor_diagnostics(file));
-                    Some((file, if is_same { found.clone() } else { near? }))
-                });
-                let checked: Vec<_> = checked.collect();
-                with_pool(|pool| pool.checked.extend(checked));
+            if options().no_emit_on_error.is_true() {
+                keep_checked(&self.files, cb, &diagnostics);
             }
             return diagnostics;
         }
@@ -3359,23 +3354,10 @@ fn start_checker_group_do(
 ) -> PendingCheckerGroup {
     let count = checker_count();
     let files: Arc<Vec<Node>> = Arc::new(files.to_vec());
-    let known = with_pool(|pool| {
-        let is_known = std::ptr::fn_addr_eq(cb, check_file_of_program as fast_check::Check);
-        let known = files.iter().map(|file| pool.checked.get(file).cloned());
-        if is_known { known.collect() } else { None }
-    });
-    if known.is_some() {
-        return PendingCheckerGroup {
-            known,
-            pass: None,
-            files,
-            receivers: Vec::new(),
-        };
-    }
     if !cfg!(target_family = "wasm")
         && let Some(split) = with_pool(|pool| pool.split.take())
     {
-        let store = with_pool(|pool| pool.store);
+        let store = pool_has_store();
         let mut pass = fast_check::Pass::new(Arc::clone(&files), &split, store);
         pass.emit = file_jobs::begin_planned_emit();
         let pass = OfThreads::new(pass);
@@ -3390,7 +3372,6 @@ fn start_checker_group_do(
             drop(send_thread_job(index, move || pass.run(index, cb)));
         }
         return PendingCheckerGroup {
-            known: None,
             pass: Some((pass, cb)),
             files,
             receivers: Vec::new(),
@@ -3421,7 +3402,6 @@ fn start_checker_group_do(
         })
         .collect();
     PendingCheckerGroup {
-        known: None,
         pass: None,
         files,
         receivers,
@@ -3469,13 +3449,49 @@ pub fn collect_checker_diagnostics_with(
         if skip_type_checking(file, false) {
             return Vec::new();
         }
-        let result = with_type_checker_for_file(file, move |c| collect(c, file));
+        let known = known_diagnostics(&[file], collect).and_then(|mut known| known.pop());
+        let result = known
+            .unwrap_or_else(|| with_type_checker_for_file(file, move |c| collect(c, file)));
         // #4712
         return filter_and_sort_diagnostics(result);
     }
     let files = source_files();
-    let diagnostics = collect_checker_diagnostics_from_files(&files, collect);
+    let diagnostics = known_diagnostics(&files, collect)
+        .unwrap_or_else(|| collect_checker_diagnostics_from_files(&files, collect));
     filter_and_sort_diagnostics(diagnostics.into_iter().flatten().collect())
+}
+
+/// PORT: not in Go. In a store, after a check of `files` with `check`: keeps
+/// what `check_file_of_program` says about them (`known_diagnostics`).
+fn keep_checked(files: &[Node], check: fast_check::Check, diagnostics: &[Vec<Diagnostic>]) {
+    let is = |other: fast_check::Check| std::ptr::fn_addr_eq(check, other);
+    let (is_same, is_near) = (is(check_file_of_program), is(check_file_for_incremental));
+    let answer = |(&file, found): (&Node, &Vec<Diagnostic>)| {
+        if is_same {
+            return Some((file, found.clone()));
+        }
+        let is_known = is_near && found.is_empty();
+        is_known.then(|| (file, get_include_processor_diagnostics(file)))
+    };
+    if pool_has_store() {
+        let answers: Vec<_> = files.iter().zip(diagnostics).filter_map(answer).collect();
+        with_pool(|pool| pool.store.get_mut().map(|store| store.checked.extend(answers)));
+    }
+}
+
+/// PORT: not in Go. In a store with `noEmitOnError`, the emit asks for the
+/// diagnostics of the check. What `check` says about `files`, when a check of
+/// them has ended.
+fn known_diagnostics(files: &[Node], check: fast_check::Check) -> Option<Vec<Vec<Diagnostic>>> {
+    if !HAS_STORE {
+        return None;
+    }
+    with_pool(|pool| {
+        let checked = &pool.store.get()?.checked;
+        let is_known = std::ptr::fn_addr_eq(check, check_file_of_program as fast_check::Check);
+        let known = files.iter().map(|file| checked.get(file).cloned());
+        if is_known { known.collect() } else { None }
+    })
 }
 
 // Go: compiler/program.go:732 filterAndSortDiagnostics (#4712)
@@ -3617,9 +3633,8 @@ fn check_file_of_program(c: &mut Checker, file: Node) -> Vec<Diagnostic> {
 /// before the emit of each one asks for its diagnostics.
 pub(crate) fn check_before_emit(files: &[Node]) {
     let files = files.iter().copied();
-    let files: Vec<Node> = with_pool(|pool| {
-        files.filter(|file| !pool.checked.contains_key(file)).collect()
-    });
+    let is_new = |file: &Node| known_diagnostics(&[*file], check_file_of_program).is_none();
+    let files: Vec<Node> = files.filter(is_new).collect();
     for_each_checker_group_do(&files, check_file_of_program);
 }
 
@@ -3783,10 +3798,7 @@ pub fn get_declaration_diagnostics(source_file: Node) -> Vec<Diagnostic> {
     // order decides which file's declaration emit first resolves a shared
     // type, and so the checker's Symbols count. The results stay in file
     // order.
-    let known = run_file_jobs(&files, get_declaration_diagnostics_for_file);
-    if let Some(results) = known {
-        return sort_and_deduplicate_diagnostics(results.into_iter().flatten().collect());
-    }
+    find_declaration_diagnostics(files.iter().copied());
     let last_queued_first = single_threaded();
     let mut queued = files;
     if last_queued_first {
@@ -3814,13 +3826,27 @@ pub fn get_declaration_diagnostics(source_file: Node) -> Vec<Diagnostic> {
     sort_and_deduplicate_diagnostics(results.into_iter().flatten().collect())
 }
 
-/// `get_declaration_diagnostics` for each of `files` alone, before
-/// `sort_and_deduplicate_diagnostics`. The checkers work on them at the same
-/// time.
-pub fn get_declaration_diagnostics_by_file(files: &[Node]) -> Vec<Vec<Diagnostic>> {
-    run_file_jobs(files, get_declaration_diagnostics_for_file).unwrap_or_else(|| {
-        run_on_checker_threads_for_files(files, get_declaration_diagnostics_for_file)
-    })
+/// `get_declaration_diagnostics` for one file without the wait: the job runs
+/// on the file's checker thread while the caller sends more (see
+/// `CheckerJob`). `CheckerJob::wait` gives the diagnostics before
+/// `sort_and_deduplicate_diagnostics`.
+pub fn send_declaration_diagnostics_job(source_file: Node) -> CheckerJob<Vec<Diagnostic>> {
+    if worker_index().is_some() {
+        return CheckerJob::Inline(get_declaration_diagnostics_for_file(source_file));
+    }
+    CheckerJob::Sent(send_thread_job(
+        checker_index_for_file(source_file),
+        move || get_declaration_diagnostics_for_file(source_file),
+    ))
+}
+
+/// PORT: not in Go. In a program with a store, each of `files` gets a job that
+/// finds its declaration diagnostics. The questions for them then find the
+/// answers in the cache.
+pub fn find_declaration_diagnostics(files: impl Iterator<Item = Node>) {
+    if uses_store() {
+        run_file_jobs(&files.collect::<Vec<_>>(), get_declaration_diagnostics_for_file);
+    }
 }
 
 // Go: compiler/program.go:1655 getDeclarationDiagnosticsForFile

@@ -19,7 +19,7 @@
 
 use super::*;
 use crate::emitter::program_emit::{EmitterOptions, PrintedFile};
-use std::sync::atomic::AtomicBool;
+use std::sync::{Condvar, MutexGuard};
 
 /// One piece of work for each of some files.
 pub(super) struct FileJobs<R> {
@@ -124,7 +124,7 @@ impl<R> FileJobs<R> {
     /// The program has the global diagnostics of the jobs from now on.
     fn give_globals(&self) {
         let globals = std::mem::take(&mut self.lock().globals);
-        with_pool(|pool| pool.late_globals.extend(globals));
+        with_pool(|pool| pool.store.get_mut().map(|store| store.late_globals.extend(globals)));
     }
 
     /// The result for `file`, which the caller uses.
@@ -137,9 +137,9 @@ impl<R> FileJobs<R> {
 
 impl<R: Send + 'static> FileJobs<R> {
     /// Starts the jobs on the workers of the current program.
-    fn start(self: &OfThreads<Self>) {
-        for me in 0..checker_count().min(self.files.len()) {
-            let jobs = self.clone();
+    fn start(jobs: &OfThreads<Self>) {
+        for me in 0..checker_count().min(jobs.files.len()) {
+            let jobs = jobs.clone();
             drop(send_thread_job(me, move || {
                 let run = std::panic::AssertUnwindSafe(|| jobs.run_rest(me, |_| false));
                 // The checkers of Go's split then come to the same panic.
@@ -186,7 +186,7 @@ pub(crate) fn run_file_jobs<R: Send + 'static>(
         return None;
     }
     let jobs = OfThreads::new(FileJobs::new(files.to_vec(), work));
-    jobs.start();
+    FileJobs::start(&jobs);
     if !jobs.wait() {
         restart_checkers();
         return None;
@@ -210,13 +210,15 @@ pub(crate) fn answer_in_job<R>(
         return answer;
     }
     let other = with_worker_checker(|checker| {
-        if std::mem::take(&mut checker.cycle_decides) && checker.job.other_order.is_none() {
+        let mut other = checker.job.outputs().other_order.take();
+        if std::mem::take(&mut checker.cycle_decides) && other.is_none() {
             // Also with `noCheck`: it enters the cycles at other places.
             fast_check::check_backwards(checker, file, |checker, file| {
                 checker.get_diagnostics_exported(&context::background(), file)
             });
+            other = checker.job.outputs().other_order.take();
         }
-        checker.job.other_order.take()
+        other
     });
     if let Some(mut other) = other {
         let swap = |other: &mut Checker| with_worker_checker(|mine| std::mem::swap(mine, other));
@@ -227,7 +229,7 @@ pub(crate) fn answer_in_job<R>(
             if !is_same(&answer, &again) || other.limit_decides || other.first_file_decides {
                 checker.first_decides();
             }
-            checker.job.other_order = Some(other);
+            checker.job.outputs().other_order = Some(other);
         });
     }
     answer
@@ -323,7 +325,7 @@ pub(super) fn begin_planned_emit() -> Option<OfThreads<FileJobs<PrintedFile>>> {
 /// Starts the jobs of `plan_emit` when no check has taken them.
 pub(crate) fn start_planned_emit() {
     if let Some(jobs) = begin_planned_emit() {
-        jobs.start();
+        FileJobs::start(&jobs);
     }
 }
 
