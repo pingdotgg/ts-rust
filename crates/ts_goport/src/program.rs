@@ -4104,7 +4104,7 @@ fn get_declaration_diagnostics_worker(host: Rc<EmitHost>, file: Node) -> Vec<Dia
     // needs `&'static`, so read the program options directly.
     let options = options();
     // ts#64649 (emitter.go:558): a new emit resolver for a new emit context.
-    let emit_context = new_emit_context_with_memory(NodeMemory::default());
+    let emit_context = new_emit_context_with_memory(NodeMemory::of_job());
     let emit_resolver = host.new_emit_resolver(emit_context);
     let mut transform =
         crate::declarations::new_declaration_transformer(host, &emit_resolver, options, "");

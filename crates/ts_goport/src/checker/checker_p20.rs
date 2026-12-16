@@ -856,7 +856,8 @@ impl Checker {
             }
         }
         self.this_expando_kinds.insert(symbol, kind);
-        self.this_expando_locations.insert(symbol, location);
+        self.this_expando_locations
+            .insert(symbol, lasting(location));
         (kind, location)
     }
 
@@ -1358,7 +1359,7 @@ impl Checker {
 
     /// Go `c.patternForType[t] = pattern`, for a new type.
     pub fn set_pattern_for_type(&mut self, t: TypeId, pattern: Node) {
-        let _ = self.tables.pattern_for_type.insert(&self.heap, t, pattern);
+        let _ = (self.tables.pattern_for_type).insert(&self.heap, t, lasting(pattern));
     }
 
     // Go: checker/checker.go:18939 getTypeOfEnumMember

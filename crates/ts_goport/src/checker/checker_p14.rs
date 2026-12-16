@@ -304,7 +304,9 @@ impl Checker {
             | CheckMode::SKIP_CONTEXT_SENSITIVE
             | CheckMode::SKIP_GENERIC_FUNCTIONS;
         if self.has_frames() && check_mode.intersects(early) {
-            self.job.early_assertion_types.insert(node, expr_type);
+            self.job
+                .early_assertion_types
+                .insert(lasting(node), expr_type);
         } else {
             if check_mode.intersects(CheckMode::FORCE_TUPLE) {
                 // The text of an error about an argument checks its elements again
@@ -312,7 +314,7 @@ impl Checker {
                 // call does not see that.
                 self.only_for_job();
             }
-            self.job.assertion_types.insert(node, expr_type);
+            self.job.assertion_types.insert(lasting(node), expr_type);
             self.job.early_assertion_types.remove(&node);
         }
         self.check_node_deferred(node);

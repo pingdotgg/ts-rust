@@ -102,7 +102,7 @@ impl Checker {
         if self.last_get_combined_node_flags_node == node {
             return self.last_get_combined_node_flags_result;
         }
-        self.last_get_combined_node_flags_node = node;
+        self.last_get_combined_node_flags_node = lasting(node);
         self.last_get_combined_node_flags_result = get_combined_node_flags(node);
         self.last_get_combined_node_flags_result
     }
@@ -191,7 +191,7 @@ impl Checker {
         if self.last_get_combined_modifier_flags_node == node {
             return self.last_get_combined_modifier_flags_result;
         }
-        self.last_get_combined_modifier_flags_node = node;
+        self.last_get_combined_modifier_flags_node = lasting(node);
         self.last_get_combined_modifier_flags_result = get_combined_modifier_flags(node);
         self.last_get_combined_modifier_flags_result
     }

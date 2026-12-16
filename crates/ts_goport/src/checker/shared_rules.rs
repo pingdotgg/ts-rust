@@ -628,7 +628,7 @@ impl Checker {
         }
         let import = self.import_in_evaluation();
         if import.is_some() {
-            self.job_order.open_imports.borrow_mut().insert(import);
+            (self.job_order.open_imports.borrow_mut()).insert(lasting(import));
         } else {
             self.has_open_order.set(true);
         }

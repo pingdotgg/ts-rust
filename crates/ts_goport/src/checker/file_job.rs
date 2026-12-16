@@ -187,8 +187,7 @@ struct FileLinks {
 impl FileLinks {
     fn get(&mut self, file: Node) -> &mut SourceFileLinks {
         if self.last.0 != file || self.links.is_empty() {
-            debug_assert!(is_parse_tree_node(file), "a file of an emit has an end");
-            let place = *self.places.entry(file).or_insert(self.links.len());
+            let place = *self.places.entry(lasting(file)).or_insert(self.links.len());
             if place == self.links.len() {
                 self.links.push(SourceFileLinks::default());
             }
@@ -631,6 +630,9 @@ impl Checker {
     /// An output asks for a type. A job without a check keeps the question for
     /// `ask_backwards`.
     pub(super) fn note_question(&mut self, question: Question) {
+        let (Question::Declaration(node) | Question::ReturnType(node) | Question::Expression(node)) =
+            question;
+        let _ = lasting(node);
         if self.has_frames() && !self.has_checked_file() {
             self.job.outputs().questions.push(question);
         }
@@ -1125,7 +1127,7 @@ impl Checker {
         if !crate::program::skip_type_checking(file, false) {
             self.only_for_job();
         }
-        let errors = self.job.relation_errors.entry(file);
+        let errors = self.job.relation_errors.entry(lasting(file));
         errors.or_default().push(error);
         self.log_change(Undo::RelationError(file));
     }

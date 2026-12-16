@@ -1088,7 +1088,7 @@ impl FlowTypeCache {
     }
 
     fn insert(&mut self, node: Node, t: TypeId, low: Time, now: Time) {
-        self.types.insert(node, (t, low));
+        self.types.insert(lasting(node), (t, low));
         if low != FINAL {
             self.unfinished.push((node, now));
         }
