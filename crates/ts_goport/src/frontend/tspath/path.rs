@@ -1592,7 +1592,7 @@ pub fn resolve_directory(directory: &str, path: &str) -> String {
 }
 
 // Go: tspath/rooted_path.go:811 RootedDirectoryPath.TryResolveDirectory (ts#65342)
-/// `resolve_directory`, but `None` where it panics because `path` would
+/// `resolve_directory`, but `None` instead of a panic when `path` would
 /// resolve to a URL with a query or fragment.
 pub fn try_resolve_directory(directory: &str, path: &str) -> Option<String> {
     if has_rooted_url_suffix(path)
