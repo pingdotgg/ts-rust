@@ -221,20 +221,15 @@ impl Checker {
             self.close_resolution_cycle(resolution_cycle_start_index as usize);
             return false;
         }
-        // A call hides the resolutions around it from the search above, and a
-        // value that is known now hides the ones below it. So Go computes a
-        // value again in itself. Where the cycle starts decides what the values
-        // between the two get, as in `close_resolution_cycle`.
-        if (self.has_frames() || !self.open_tables.is_empty())
+        // A call hides the resolutions around it from the search above, so a
+        // value can be asked for again in itself.
+        if !self.open_tables.is_empty()
             && self
                 .type_resolutions
                 .iter()
                 .any(|r| r.target == target && r.property_name == property_name)
         {
-            self.never_final();
-            if !self.open_tables.is_empty() {
-                self.cycle_decides();
-            }
+            self.cycle_decides();
         }
         // In a store the caller has begun the computation. Where the circle
         // starts decides its values and its errors.
@@ -332,8 +327,8 @@ impl Checker {
             }
             i -= 1;
         }
-        // An older entry can be the one that this looks for: see
-        // `push_type_resolution`.
+        // An older entry can be the one that this looks for. In a store the
+        // `begin_fact` of the caller finds that.
         -1
     }
 
