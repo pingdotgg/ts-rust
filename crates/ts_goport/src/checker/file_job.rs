@@ -29,7 +29,7 @@
 //! all jobs: an error of a cycle or of a limit, one that only who asks finds,
 //! or one that belongs to the first place in a file (`Checker::only_for_job`).
 
-use crate::checker::frames::{Found, PropertyReported, Report};
+use crate::checker::frames::{Found, Report, Reported};
 use crate::checker::store_stats::Stats;
 use crate::checker::worker::keep_heap;
 use crate::effect::RelationError;
@@ -1195,7 +1195,7 @@ impl Checker {
     /// of the name goes out with the error. So who takes the fact from another
     /// job, and checks the name again with another type, is silent.
     pub(crate) fn report_once(&mut self, name: Node, report: impl FnOnce(&mut Self)) {
-        let mark = PropertyReported(name);
+        let mark = Reported(name);
         if self.has_frames() && self.get(mark) != NodeCheckFlags::NONE {
             return;
         }
