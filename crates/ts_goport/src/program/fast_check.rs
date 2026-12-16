@@ -162,6 +162,8 @@ struct Checked {
     hides_errors: bool,
     /// `FileJob::drops_other_errors`.
     drops_other_errors: bool,
+    /// `FileJob::has_private_text`.
+    has_private_text: bool,
     /// The checker was no worker of the store. So it has each error of the
     /// file that Go has, also those of facts that others have.
     is_as_go: bool,
@@ -221,6 +223,7 @@ impl AsGo {
                 globals: found.get_global_diagnostics(),
                 hides_errors: false,
                 drops_other_errors: false,
+                has_private_text: false,
                 is_as_go: true,
                 lookups,
             },
@@ -606,6 +609,7 @@ impl Pass {
             globals: checker.get_global_diagnostics(),
             hides_errors: checker.job.hides_errors,
             drops_other_errors: checker.job.drops_other_errors(),
+            has_private_text: checker.job.has_private_text,
             is_as_go: false,
             lookups,
         };
@@ -1061,6 +1065,12 @@ impl Pass {
         let hidden = |e: &&LaterError| e.is_public && results[e.file].hides_errors;
         again.extend(errors.iter().filter(hidden).map(|error| error.file));
         again.extend((0..results.len()).filter(|&i| results[i].drops_other_errors));
+        let is_in_text = |e: &&LaterError| {
+            !e.is_public
+                && results[e.job].has_private_text
+                && !results[e.file].own.iter().any(|own| is_same(own, &e.error))
+        };
+        again.extend(errors.iter().filter(is_in_text).map(|error| error.file));
         again.extend(std::mem::take(&mut state.open_texts));
         // A check alone has found an error in a later file. In Go a file before
         // both can have asked for the fact first, in another way. Then one checker
@@ -1118,14 +1128,17 @@ impl Pass {
                 return None;
             }
         }
-        for error in &mut errors {
-            error.is_public &= !results[error.file].is_as_go;
-        }
-        errors.retain(|error| error.is_public || self.goes_before(error.job, error.file));
+        // A second check has the errors and the uses of all files before it in its
+        // line. More of them give an answer that Go has with no number of checkers.
+        errors.retain(|error| {
+            !results[error.file].is_as_go
+                && (error.is_public || self.goes_before(error.job, error.file))
+        });
         let mut used = Vec::new();
         for (user, member) in foreign.iter().flat_map(|foreign| foreign.hidden_uses()) {
             let error = unused_member_error(member);
             if let (Some(user), Some(file)) = (self.position[user], self.place_of(&error))
+                && !results[file].is_as_go
                 && self.goes_before(user, file)
             {
                 used.push((file, error));
