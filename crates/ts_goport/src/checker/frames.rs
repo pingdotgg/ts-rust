@@ -2290,6 +2290,17 @@ impl Checker {
         self.depends_on(time);
     }
 
+    /// As `sees_unfinished`, for state that gives the running fact another value
+    /// than a question from outside. The computation that has made the state at
+    /// `time` gets the same answer each time. But a fact that has begun since
+    /// then, as the type of `[b]` in `{ [b]: b }`, belongs to who asks first.
+    pub(crate) fn sees_context(&self, time: Time) {
+        self.sees_unfinished(time);
+        if self.has_frames() && self.frames.values.start() > time {
+            self.close_cycle(time);
+        }
+    }
+
     /// True when other threads see the slots, so `depends_on` has an effect.
     #[inline(always)]
     pub(crate) fn has_frames(&self) -> bool {
