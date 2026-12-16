@@ -1821,7 +1821,7 @@ impl Checker {
         let mut mapper = MapperId::NIL;
         if inference_context.is_some() {
             if rest_type.is_some() && rest_type.flags().intersects(TypeFlags::TYPE_PARAMETER) {
-                mapper = self.inference_context(inference_context).non_fixing_mapper;
+                mapper = self.non_fixing_mapper(inference_context);
             } else {
                 mapper = self.inference_context(inference_context).mapper;
             }

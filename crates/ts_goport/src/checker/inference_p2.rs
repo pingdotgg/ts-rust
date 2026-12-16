@@ -213,16 +213,16 @@ impl Checker {
         let type_parameter =
             self.get_indexed_access_type(constraint.target(), type_parameter_from_mapped);
         let template_type = self.get_template_type_from_mapped_type(target);
-        let inference = new_inference_info(type_parameter);
         // PORT: Go passes the one-element `[]*InferenceInfo{inference}` to
         // `inferTypes`. Rust `infer_types` infers into the inference list of
         // an inference context, so the lone inference lives in a scratch
         // context. `inferTypes` reads only the inference list.
-        let inferences = InferenceContextId(self.inference_contexts.len() as u32);
-        self.inference_contexts.push(InferenceContext {
-            inferences: frees(Box::new([inference])),
-            ..InferenceContext::default()
-        });
+        let inferences = self.new_inference_context(
+            &[type_parameter],
+            SignatureId::NIL,
+            InferenceFlags::NONE,
+            None,
+        );
         self.infer_types(
             inferences,
             source,
@@ -231,6 +231,7 @@ impl Checker {
             false,
         );
         let inferred = self.get_type_from_inference(inferences, 0);
+        self.free_inference_contexts[1].push(inferences);
         let t = if inferred.is_some() {
             inferred
         } else {
@@ -802,6 +803,26 @@ impl Checker {
         flags: InferenceFlags,
         compare_types: Option<TypeComparer>,
     ) -> InferenceContextId {
+        let free = self
+            .free_inference_contexts
+            .get_mut(type_parameters.len())
+            .and_then(Vec::pop);
+        if let Some(n) = free {
+            // PERF: with its list and its comparer.
+            let context = self.inference_context_mut(n);
+            for (info, &tp) in context.inferences.iter_mut().zip(type_parameters) {
+                *info = new_inference_info(tp);
+            }
+            (context.signature, context.flags) = (signature, flags);
+            context.non_fixing_mapper = MapperId::NIL;
+            context.outer_mapper = MapperId::NIL;
+            if let Some(compare_types) = compare_types {
+                context.compare_types = compare_types;
+            }
+            let mapper = self.new_inference_type_mapper(n, true /*fixing*/);
+            self.inference_context_mut(n).mapper = mapper;
+            return n;
+        }
         let compare_types = match compare_types {
             Some(compare_types) => compare_types,
             None => self.compare_types_assignable.clone(),
@@ -869,23 +890,45 @@ impl Checker {
         flags: InferenceFlags,
         compare_types: TypeComparer,
     ) -> InferenceContextId {
-        let n = InferenceContextId(self.inference_contexts.len() as u32);
         // PERF: every field is set here. `..InferenceContext::default()`
         // would allocate the nil comparer (an `Rc`) and drop it again.
-        self.inference_contexts.push(InferenceContext {
+        let n = self.add_inference_context(InferenceContext {
             inferences: frees(inferences.into_boxed_slice()),
             signature,
             flags,
             compare_types,
             mapper: MapperId::NIL,
             non_fixing_mapper: MapperId::NIL,
+            outer_mapper: MapperId::NIL,
             rare: None,
         });
         let mapper = self.new_inference_type_mapper(n, true /*fixing*/);
         self.inference_context_mut(n).mapper = mapper;
-        let non_fixing_mapper = self.new_inference_type_mapper(n, false /*fixing*/);
-        self.inference_context_mut(n).non_fixing_mapper = non_fixing_mapper;
         n
+    }
+
+    pub(super) fn add_inference_context(
+        &mut self,
+        context: InferenceContext,
+    ) -> InferenceContextId {
+        self.inference_contexts.push(context);
+        InferenceContextId(self.inference_contexts.len() as u32 - 1)
+    }
+
+    /// Go `n.nonFixingMapper`.
+    // PERF: most contexts do not need it.
+    pub fn non_fixing_mapper(&mut self, n: InferenceContextId) -> MapperId {
+        let context = self.inference_context(n);
+        if context.non_fixing_mapper.is_some() {
+            return context.non_fixing_mapper;
+        }
+        let outer_mapper = context.outer_mapper;
+        let mut mapper = self.new_inference_type_mapper(n, false /*fixing*/);
+        if outer_mapper.is_some() {
+            mapper = self.combine_type_mappers(mapper, outer_mapper);
+        }
+        self.inference_context_mut(n).non_fixing_mapper = mapper;
+        mapper
     }
 
     // Go: checker/inference.go:1296 addIntraExpressionInferenceSite
@@ -1055,7 +1098,7 @@ impl Checker {
                         // Instantiate the default type. Any forward reference to a type
                         // parameter should be instantiated to the empty object type.
                         let backreference_mapper = self.new_backreference_mapper(n, index as i32);
-                        let non_fixing_mapper = self.inference_context(n).non_fixing_mapper;
+                        let non_fixing_mapper = self.non_fixing_mapper(n);
                         let mapper =
                             self.merge_type_mappers(backreference_mapper, non_fixing_mapper);
                         inferred_type = self.instantiate_type(default_type, mapper);
@@ -1078,7 +1121,7 @@ impl Checker {
             }
             let constraint = self.get_constraint_of_type_parameter(type_parameter);
             if constraint.is_some() {
-                let non_fixing_mapper = self.inference_context(n).non_fixing_mapper;
+                let non_fixing_mapper = self.non_fixing_mapper(n);
                 let instantiated_constraint = self.instantiate_type(constraint, non_fixing_mapper);
                 let compare_types = self.inference_context(n).compare_types.clone();
                 // A pure return type inference is still filtered in a recursive call resolution, whose result can become the type of the enclosing declaration.

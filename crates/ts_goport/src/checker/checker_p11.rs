@@ -1503,8 +1503,7 @@ impl Checker {
                             if rest_type.is_some()
                                 && rest_type.flags().intersects(TypeFlags::TYPE_PARAMETER)
                             {
-                                let non_fixing_mapper =
-                                    self.inference_context(inference_context).non_fixing_mapper;
+                                let non_fixing_mapper = self.non_fixing_mapper(inference_context);
                                 instantiated_contextual_signature = self
                                     .instantiate_signature(contextual_signature, non_fixing_mapper);
                             }

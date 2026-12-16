@@ -70,6 +70,9 @@ goport_cell::heap_struct! {
         /// PORT: Go `mapsThisOnly` calls isThisTypeParameter(source). The
         /// constructors compute it once.
         this_only, set_this_only: bool = 9;
+        /// Go `InferenceTypeMapper`, also when `end_inference_context` gave it
+        /// the data of a plain mapper.
+        of_context, set_of_context: bool = 10;
     }
 }
 
@@ -138,6 +141,7 @@ impl MapperId {
     #[must_use]
     pub fn kind(self) -> TypeMapperKind {
         match self.data() {
+            _ if self.of_context() => TypeMapperKind::Unknown,
             MapperData::Simple => TypeMapperKind::Simple,
             MapperData::Array => TypeMapperKind::Array,
             MapperData::Merged => TypeMapperKind::Merged,
@@ -405,7 +409,52 @@ impl Checker {
 
     // Go: checker/mapper.go:307 newInferenceTypeMapper (at fed0bf24149f; ts#64796 makes it initInferenceTypeMapper, checker/mapper.go:346)
     pub fn new_inference_type_mapper(&mut self, n: InferenceContextId, fixing: bool) -> MapperId {
-        self.alloc_type_mapper(MapperData::Inference, n.0, u32::from(fixing))
+        let m = self.alloc_type_mapper(MapperData::Inference, n.0, u32::from(fixing));
+        m.set_of_context(true);
+        m
+    }
+
+    /// The end of a context without a signature, for its creator.
+    ///
+    /// When all its inferences are fixed, their types do not change any more.
+    /// Then its mappers become plain mappers, and a new context takes its
+    /// place.
+    // PERF: Go frees a context that no type needs. typebox makes 3.9M of them,
+    // one for each conditional type with `infer`.
+    pub fn end_inference_context(&mut self, n: InferenceContextId) {
+        let context = self.inference_context(n);
+        let count = context.inferences.len();
+        let (mut sources, mut targets) = ([TypeId::NIL; 4], [TypeId::NIL; 4]);
+        if count == 0 || count > sources.len() {
+            return;
+        }
+        for (i, info) in context.inferences.iter().enumerate() {
+            if !info.is_fixed || info.inferred_type.is_nil() {
+                return;
+            }
+            (sources[i], targets[i]) = (info.type_parameter, info.inferred_type);
+        }
+        let (data, a, b) = if count == 1 {
+            (MapperData::Simple, sources[0].bits(), targets[0].bits())
+        } else {
+            let (sources, targets) = (self.list(&sources[..count]), self.list(&targets[..count]));
+            (MapperData::Array, sources.bits(), targets.bits())
+        };
+        let set = |m: MapperId| {
+            m.set_data(data);
+            m.set_a(a);
+            m.set_b(b);
+        };
+        set(context.mapper);
+        let mapper = context.non_fixing_mapper;
+        if mapper.is_some() {
+            set(if context.outer_mapper.is_some() {
+                mapper.m1()
+            } else {
+                mapper
+            });
+        }
+        self.free_inference_contexts[count].push(n);
     }
 
     // Go: checker/mapper.go:354 (*InferenceTypeMapper).Map

@@ -1492,8 +1492,7 @@ impl Checker {
                     if has_candidates_or_default {
                         // For contextual signatures we incorporate all inferences made so far, e.g. from return
                         // types as well as arguments to the left in a function call.
-                        let non_fixing_mapper =
-                            self.inference_context(inference_context).non_fixing_mapper;
+                        let non_fixing_mapper = self.non_fixing_mapper(inference_context);
                         let t =
                             self.instantiate_instantiable_types(contextual_type, non_fixing_mapper);
                         if !t.flags().intersects(TypeFlags::ANY_OR_UNKNOWN) {

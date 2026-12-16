@@ -239,8 +239,7 @@ impl Checker {
             // `context`. `inferTypes` reads only the inference list.
             let mut scratch = self.inference_context(context).clone();
             scratch.inferences = frees(fresh_inferences.into_boxed_slice());
-            let inferences = InferenceContextId(self.inference_contexts.len() as u32);
-            self.inference_contexts.push(scratch);
+            let inferences = self.add_inference_context(scratch);
             self.apply_to_parameter_types(
                 instantiated_signature,
                 contextual_signature,

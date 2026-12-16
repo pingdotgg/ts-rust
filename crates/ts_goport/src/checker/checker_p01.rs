@@ -327,15 +327,19 @@ pub struct InferenceContext {
     pub compare_types: TypeComparer,
     /// Mapper that fixes inferences
     pub mapper: MapperId,
-    /// Mapper that doesn't fix inferences
+    /// Mapper that doesn't fix inferences. `Checker::non_fixing_mapper` makes
+    /// it.
     pub non_fixing_mapper: MapperId,
+    /// The mapper of the conditional type that the context is for, which is
+    /// the second part of Go `nonFixingMapper`.
+    pub outer_mapper: MapperId,
     /// The other Go fields, or `None` while all of them are Go zero values.
     pub rare: Option<Frees<Box<InferenceContextRare>>>,
 }
 
 // 32-bit targets (wasm32) have smaller pointers and do not check this.
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(std::mem::size_of::<InferenceContext>() == 56);
+const _: () = assert!(std::mem::size_of::<InferenceContext>() == 64);
 
 /// The fields of Go `InferenceContext` that only signature inference sets.
 #[derive(Clone, Default)]
@@ -400,6 +404,7 @@ impl Default for InferenceContext {
             compare_types: nil_type_comparer(),
             mapper: MapperId::NIL,
             non_fixing_mapper: MapperId::NIL,
+            outer_mapper: MapperId::NIL,
             rare: None,
         }
     }
@@ -1223,6 +1228,9 @@ pub struct Checker {
     /// Go `FunctionTypeMapper.fn`, by `MapperData::Function`.
     pub mapper_functions: Vec<crate::checker::mapper::TypeMapperFn>,
     pub inference_contexts: ChunkedArena<InferenceContext>,
+    /// The contexts that are not in use, by the number of their inferences.
+    /// They have no signature, no `rare` and `compare_types_assignable`.
+    pub free_inference_contexts: [Vec<InferenceContextId>; 5],
 
     /// Go `tracer *Tracer` (checker.go:897): optional tracer for trace
     /// events and type recording (for --generateTrace). None is Go nil.
@@ -1641,6 +1649,7 @@ impl Checker {
             deferred_mapper_targets: Vec::new(),
             mapper_functions: Vec::new(),
             inference_contexts: ChunkedArena::with_nil(InferenceContext::default()),
+            free_inference_contexts: Default::default(),
             // Go: compiler/checkerpool.go:375 makes the tracer when the pool
             // has a tracing session; NewChecker stores it (checker.go:941).
             tracer: crate::tracing::new_checker_tracer(checker_index),

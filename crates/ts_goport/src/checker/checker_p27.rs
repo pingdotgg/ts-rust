@@ -258,7 +258,10 @@ impl Checker {
         // purposes of resolution. We also loop here when resolution of a conditional type ends in resolution of
         // another (or, through recursion, possibly the same) conditional type. In the potentially tail-recursive
         // cases we increment the tail recursion counter and stop after 1000 iterations.
+        let mut context = InferenceContextId::NIL;
         loop {
+            // The context of the conditional type before this one.
+            self.end_inference_context(std::mem::take(&mut context));
             if tail_count == 1000 {
                 lazy::touch();
                 let current_node = self.current_node;
@@ -303,17 +306,13 @@ impl Checker {
                 // This means we have two mappers that need applying:
                 //    * The original `mapper` used to create this conditional
                 //    * The mapper that maps the infer type parameter to its inference result (`context.mapper`)
-                let context = self.new_inference_context(
+                context = self.new_inference_context(
                     &root.infer_type_parameters(),
                     SignatureId::NIL, /*signature*/
                     InferenceFlags::NONE,
                     None,
                 );
-                if mapper.is_some() {
-                    let non_fixing_mapper = self.inference_context(context).non_fixing_mapper;
-                    let combined = self.combine_type_mappers(non_fixing_mapper, mapper);
-                    self.inference_context_mut(context).non_fixing_mapper = combined;
-                }
+                self.inference_context_mut(context).outer_mapper = mapper;
                 if !check_type_deferred {
                     // We don't want inferences from constraints as they may cause us to eagerly resolve the
                     // conditional type instead of deferring resolution. Also, we always want strict function
@@ -460,6 +459,7 @@ impl Checker {
             }
             break;
         }
+        self.end_inference_context(context);
         if !extra_types.is_empty() {
             extra_types.push(result);
             return self.get_union_type(&extra_types);
