@@ -397,11 +397,7 @@ impl<'a> AffectedFilesHandler<'a> {
         let importers = closure.iter().map(|(path, &importer)| (path, importer));
         let mut importers = importers.filter(|&(_, importer)| importer != file);
         !stopped
-            && pending_emit_covers(
-                self.snapshot,
-                &mut importers,
-                get_file_emit_kind(options()),
-            )
+            && pending_emit_covers(self.snapshot, &mut importers, get_file_emit_kind(options()))
     }
 
     /// PORT: not in Go (t3inc3). True when skipping Go's walk for the changed
