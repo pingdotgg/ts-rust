@@ -4,7 +4,6 @@
 use super::file_loader::{ImportUsage, SyntheticImports, import_adds_file, import_usage};
 use crate::frontend::prelude::*;
 use crate::gostd::slices::stable_sort_by;
-use crate::gostd::strings::memmem;
 use crate::program::ThreadBudget;
 use crate::switch::OfThreads;
 use goport_cell::once::OnceLock;
@@ -657,7 +656,7 @@ impl FilesParser {
                 if let Some(other) = other {
                     other.discard();
                 }
-                PrefetchPool::new(config, false)
+                PrefetchPool::new(config)
             }
         };
         pool.add_workers(workers);
@@ -1839,7 +1838,7 @@ impl PrefetchJob {
             script_kind,
             cached: None,
             freeable: false,
-            state: Mutex::new(PrefetchState::Queued(None)),
+            state: Mutex::new(PrefetchState::Queued),
             done: Condvar::new(),
             waited: AtomicBool::new(false),
             mapped: None,
@@ -1874,9 +1873,7 @@ impl PrefetchJob {
 }
 
 enum PrefetchState {
-    /// With the text of the file when a worker has read it
-    /// (`PrefetchWorker::queue_roots`).
-    Queued(Option<String>),
+    Queued,
     Running,
     /// What the worker read and parsed. `None`: the file could not be read,
     /// the host has it in its cache, or the worker panicked. The loader then
@@ -2530,9 +2527,6 @@ struct PrefetchShared {
     /// `queue.closed`, which a worker reads between resolutions.
     closed: AtomicBool,
     config: PrefetchConfig,
-    /// The workers use only files that they open (`files::own_table`): a
-    /// content mapper has pipes that another thread opens.
-    own_files: bool,
     /// The stat cache of the workers' file systems (`WorkerFs`).
     stats: OfThreads<SharedStatCache>,
     /// Set when the loader takes the workers (`FilesParser::parse`), or
@@ -2695,7 +2689,7 @@ thread_local! {
 }
 
 impl PrefetchShared {
-    fn new(config: PrefetchConfig, own_files: bool) -> Self {
+    fn new(config: PrefetchConfig) -> Self {
         let jobs = Arc::new(JobMap::default());
         Self {
             queue: Mutex::new(PrefetchQueue {
@@ -2709,7 +2703,6 @@ impl PrefetchShared {
             stopped: Condvar::new(),
             closed: AtomicBool::new(false),
             config,
-            own_files,
             stats: OfThreads::new(SharedStatCache::default()),
             resolve: OnceLock::new(),
             counts: crate::switch::var("GOPORT_PREFETCH_STATS").map(|_| {
@@ -2776,7 +2769,7 @@ impl PrefetchShared {
     /// the queue, the largest last so it is taken first. A worker runs it,
     /// so the loader does not wait for the `stat` calls.
     fn rank_largest(&self, fs: &dyn Fs, jobs: Vec<Arc<PrefetchJob>>, count: usize) {
-        let queued = |job: &Arc<PrefetchJob>| matches!(*lock(&job.state), PrefetchState::Queued(_));
+        let queued = |job: &Arc<PrefetchJob>| matches!(*lock(&job.state), PrefetchState::Queued);
         let mut sized: Vec<(i64, Arc<PrefetchJob>)> = jobs
             .into_iter()
             .filter(|job| queued(job))
@@ -2824,7 +2817,7 @@ impl PrefetchShared {
         self.job(file_name).is_some_and(|job| {
             matches!(
                 *lock(&job.state),
-                PrefetchState::Queued(_) | PrefetchState::Running
+                PrefetchState::Queued | PrefetchState::Running
             )
         })
     }
@@ -2851,14 +2844,14 @@ impl PrefetchShared {
         let Some(job) = self.job(file_name).filter(|job| job.mapped.is_none()) else {
             return;
         };
-        if matches!(*lock(&job.state), PrefetchState::Queued(_)) {
+        if matches!(*lock(&job.state), PrefetchState::Queued) {
             let mut queue = lock(&self.queue);
             queue.push_pending(Arc::clone(&job));
             self.wake(&mut queue, 1);
         }
         let mut state = lock(&job.state);
         let mut waited = None;
-        while matches!(*state, PrefetchState::Queued(_) | PrefetchState::Running) {
+        while matches!(*state, PrefetchState::Queued | PrefetchState::Running) {
             waited.get_or_insert_with(std::time::Instant::now);
             state = job.wait_done(state);
         }
@@ -2947,6 +2940,41 @@ impl PrefetchShared {
             external_module_indicator_options,
         };
         Some((opts, script_kind))
+    }
+
+    /// Queues the root files `names` of an early pool below the other jobs.
+    /// The last call for the pool has all of them ranked (`rank_largest`).
+    // PERF: the workers do this while the main thread still makes the program.
+    // The main thread then finds each root file with a job. The jobs are made
+    // without the lock of the queue: one worker alone takes 7 ms for the 7,000
+    // files of VS Code, and the others have no work.
+    fn queue_roots(&self, names: &[String]) {
+        let jobs: Vec<_> = names
+            .iter()
+            .filter_map(|name| {
+                let name = Path::from(name.as_str());
+                let (opts, script_kind) = self.parse_options(&name)?;
+                Some(Arc::new(PrefetchJob::new(name, opts, script_kind)))
+            })
+            .filter(|job| self.jobs.insert(job))
+            .collect();
+        let mut queue = lock(&self.queue);
+        for job in jobs.iter().rev() {
+            queue.pending.push_front(job.clone());
+        }
+        self.wake(&mut queue, jobs.len());
+        let Some(roots) = &mut queue.roots else {
+            return;
+        };
+        roots.jobs.extend(jobs);
+        roots.makers -= 1;
+        if roots.makers == 0
+            && roots.names.is_empty()
+            && let Some(roots) = queue.roots.take()
+        {
+            self.count(|c| c.early_roots = roots.jobs.len());
+            self.rank(&mut queue, roots.jobs, roots.largest);
+        }
     }
 
     /// Queues the files that a parsed file references, so their parses do
@@ -3044,9 +3072,9 @@ struct PrefetchPool {
 
 impl PrefetchPool {
     /// A pool with no workers yet.
-    fn new(config: PrefetchConfig, own_files: bool) -> Self {
+    fn new(config: PrefetchConfig) -> Self {
         Self {
-            shared: OfThreads::new(PrefetchShared::new(config, own_files)),
+            shared: OfThreads::new(PrefetchShared::new(config)),
             workers: 0,
             mapped_workers: false,
             handed: false,
@@ -3196,13 +3224,11 @@ pub fn start_default_lib_prefetch(
         }
         index += 1;
     }
-    let pool_config = PrefetchConfig {
+    let mut pool = PrefetchPool::new(PrefetchConfig {
         current_directory: current_directory.to_string(),
         use_case_sensitive_file_names,
         default_library_path: default_library_path.clone(),
-    };
-    let own_files = roots && config.content_mappers().is_empty();
-    let mut pool = PrefetchPool::new(pool_config, own_files);
+    });
     let workers = prefetch_worker_count();
     // Set before the root jobs, so the workers resolve and parse them with
     // the program options.
@@ -3373,18 +3399,15 @@ pub(crate) static MAPPED_WAIT_FOR_WORKER: Mutex<Vec<String>> = Mutex::new(Vec::n
 /// Runs the queued jobs until the queue closes. `mapped_only`: a worker of
 /// `add_mapped_workers`, which takes only the content-mapped jobs.
 fn run_prefetch_worker(shared: &PrefetchShared, mapped_only: bool) {
-    if shared.own_files {
-        goport_cell::files::own_table();
-    }
     let mut worker = PrefetchWorker::new(shared);
-    while let Some((job, text)) = worker.next_job(mapped_only) {
+    while let Some(job) = worker.next_job(mapped_only) {
         let started = shared.counts.is_some().then(std::time::Instant::now);
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             #[cfg(test)]
             if lock(&PANIC_IN_JOB).as_deref() == Some(job.opts.file_name.as_str()) {
                 panic!("test panic in the worker job of {}", job.opts.file_name);
             }
-            worker.run_job(&job, text)
+            worker.run_job(&job)
         }));
         // After a panic the loader makes the load itself, so a Go panic comes
         // from the loader.
@@ -3450,109 +3473,9 @@ impl<'s> PrefetchWorker<'s> {
         }
     }
 
-    /// The resolver, when the loader or the early pool has set its config.
-    fn resolver(&mut self) -> Option<&WorkerResolver> {
-        let shared = self.shared;
-        if self.resolver.is_none()
-            && let Some(Some(config)) = shared.resolve.get()
-        {
-            let resolver_fs: Rc<dyn Fs> = Rc::new(WorkerFs {
-                fs: self.os_fs.clone(),
-                stats: shared.stats.clone(),
-            });
-            self.resolver = Some(WorkerResolver::new(
-                config,
-                resolver_fs,
-                &shared.config.current_directory,
-                shared.stats.host.get().is_some(),
-            ));
-        }
-        self.resolver.as_ref()
-    }
-
-    /// Queues the root files `names` of an early pool below the other jobs,
-    /// and the packages that they import on top. The last call for the pool has
-    /// all root files ranked (`rank_largest`).
-    // PERF: the workers do this while the main thread still makes the program.
-    // The main thread then finds each root file with a job. The jobs are made
-    // without the lock of the queue: one worker alone takes 7 ms for the 7,000
-    // files of VS Code, and the others have no work.
-    fn queue_roots(&mut self, names: &[String]) {
-        let shared = self.shared;
-        let jobs: Vec<_> = names
-            .iter()
-            .filter_map(|name| {
-                let name = Path::from(name.as_str());
-                let (opts, script_kind) = shared.parse_options(&name)?;
-                Some(Arc::new(PrefetchJob::new(name, opts, script_kind)))
-            })
-            .filter(|job| shared.jobs.insert(job))
-            .collect();
-        // Without them, the parse of a file finds its packages.
-        let packages = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            self.read_roots(&jobs)
-        }));
-        let mut queue = lock(&shared.queue);
-        for job in jobs.iter().rev() {
-            queue.pending.push_front(job.clone());
-        }
-        shared.wake(&mut queue, jobs.len());
-        if let Some(roots) = &mut queue.roots {
-            roots.jobs.extend(jobs);
-            roots.makers -= 1;
-            if roots.makers == 0
-                && roots.names.is_empty()
-                && let Some(roots) = queue.roots.take()
-            {
-                shared.count(|c| c.early_roots = roots.jobs.len());
-                shared.rank(&mut queue, roots.jobs, roots.largest);
-            }
-        }
-        drop(queue);
-        shared.queue_names(packages.unwrap_or_default());
-    }
-
-    /// Reads the files of `jobs` and gives the files of the packages that they
-    /// import.
-    // PERF: a package can be the start of a long chain of files, and only one
-    // file of the chain is known at a time. When the last root files named it,
-    // the chain ran alone at the end of the load: redis took 22 ms on t3-server.
-    fn read_roots(&mut self, jobs: &[Arc<PrefetchJob>]) -> Vec<Path> {
-        let shared = self.shared;
-        let fs = self.fs.clone();
-        let mut names = Vec::new();
-        let Some((resolver, config)) = self
-            .resolver()
-            .zip(shared.resolve.get().and_then(Option::as_ref))
-        else {
-            return names;
-        };
-        let mut seen = FxHashSet::default();
-        for job in jobs {
-            let file_name = &job.opts.file_name;
-            let (text, true) = fs.read_file(file_name) else {
-                continue;
-            };
-            let is_new = |package: &&str| !seen.contains(*package);
-            let packages: Vec<_> = imported_packages(&text).filter(is_new).collect();
-            if !packages.is_empty()
-                && let Some((meta, _)) = resolver.meta(config, file_name)
-            {
-                for package in packages {
-                    names.extend(resolver.file_of_package(package, file_name, &meta));
-                    seen.insert(package.to_string());
-                }
-            }
-            if let PrefetchState::Queued(early) = &mut *lock(&job.state) {
-                *early = Some(text);
-            }
-        }
-        names
-    }
-
-    /// Ends the last job and takes the next one, with its text when it is read.
-    /// Waits for one. `None`: the queue is closed.
-    fn next_job(&mut self, mapped_only: bool) -> Option<(Arc<PrefetchJob>, Option<String>)> {
+    /// Ends the last job and takes the next one. Waits for one. `None`: the
+    /// queue is closed.
+    fn next_job(&self, mapped_only: bool) -> Option<Arc<PrefetchJob>> {
         let shared = self.shared;
         let mut queue = lock(&shared.queue);
         loop {
@@ -3569,7 +3492,7 @@ impl<'s> PrefetchWorker<'s> {
                     let names = roots.take();
                     self.begin_work(&mut queue);
                     drop(queue);
-                    self.queue_roots(&names);
+                    shared.queue_roots(&names);
                     queue = lock(&shared.queue);
                     continue;
                 }
@@ -3595,30 +3518,42 @@ impl<'s> PrefetchWorker<'s> {
             };
             let mut state = lock(&job.state);
             // A job that moved up is in the list twice.
-            if let PrefetchState::Queued(text) = &mut *state {
-                let text = text.take();
+            if matches!(*state, PrefetchState::Queued) {
                 *state = PrefetchState::Running;
                 drop(state);
                 self.begin_work(&mut queue);
-                return Some((job, text));
+                return Some(job);
             }
         }
     }
 
     /// Reads and parses the file of a job, resolves its references and
     /// queues their files.
-    fn run_job(&mut self, job: &PrefetchJob, text: Option<String>) -> Option<PrefetchResult> {
+    fn run_job(&mut self, job: &PrefetchJob) -> Option<PrefetchResult> {
         let shared = self.shared;
-        let fs = self.fs.clone();
         if let Some(transform) = &job.mapped {
-            return prefetch_mapped(&*fs, job, transform);
+            return prefetch_mapped(&*self.fs, job, transform);
         }
-        let resolver = self.resolver();
+        if self.resolver.is_none()
+            && let Some(Some(config)) = shared.resolve.get()
+        {
+            let resolver_fs: Rc<dyn Fs> = Rc::new(WorkerFs {
+                fs: self.os_fs.clone(),
+                stats: shared.stats.clone(),
+            });
+            self.resolver = Some(WorkerResolver::new(
+                config,
+                resolver_fs,
+                &shared.config.current_directory,
+                shared.stats.host.get().is_some(),
+            ));
+        }
+        let resolver = self.resolver.as_ref();
         // The job of a cached file reads nothing. When the loader asks for the
         // file (the host does not give it), the loader parses it.
         if let Some(cached) = &job.cached {
             if let Some(file) = cached.upgrade() {
-                shared.queue_references(&*fs, &file, resolver, None);
+                shared.queue_references(&*self.fs, &file, resolver, None);
             }
             return None;
         }
@@ -3638,7 +3573,7 @@ impl<'s> PrefetchWorker<'s> {
                 ),
                 ..job.opts.clone()
             });
-        let mut result = prefetch_parse(&*fs, job, text, opts.as_ref().unwrap_or(&job.opts))?;
+        let mut result = prefetch_parse(&*self.fs, job, opts.as_ref().unwrap_or(&job.opts))?;
         WORKER_READS.fetch_add(1, AtomicOrdering::Relaxed);
         if let Some(parse) = &result.parse {
             let input = load
@@ -3653,7 +3588,7 @@ impl<'s> PrefetchWorker<'s> {
                         shared.config.use_case_sensitive_file_names,
                     ),
                 });
-            result.load = shared.queue_references(&*fs, parse, resolver, input);
+            result.load = shared.queue_references(&*self.fs, parse, resolver, input);
         }
         // Other workers have the files that this one references now.
         if crate::program::binds_after_parse()
@@ -3834,32 +3769,6 @@ impl WorkerResolver {
         ))
     }
 
-    /// The file that `import .. from "package"` in the root file `file_name`
-    /// adds to the program. A guess: it does not read the project references.
-    fn file_of_package(
-        &self,
-        package: &str,
-        file_name: &str,
-        meta: &SourceFileMetaData,
-    ) -> Option<Path> {
-        if !super::file_loader::workers_resolve_imports(&self.options) {
-            return None;
-        }
-        let options = Some(&*self.options);
-        let usage = ImportUsage::Other;
-        let mode =
-            super::file_loader::mode_for_import_usage(usage, file_name, meta, options, &mut None);
-        let resolver = &self.resolver;
-        let answer = resolver.resolve_module_name_shared(package, file_name, mode, None)?;
-        let file = &answer.value;
-        let is_typescript = file.is_resolved()
-            && file_extension_is_one_of(
-                &file.resolved_file_name,
-                SUPPORTED_TS_EXTENSIONS_WITH_JSON_FLAT,
-            );
-        is_typescript.then(|| file_name_handle(&file.resolved_file_name, &file.resolved_path))
-    }
-
     /// The synthetic imports of `file`, with the options of its redirect.
     fn synthetic_imports(
         &self,
@@ -4035,32 +3944,6 @@ impl WorkerResolver {
         }
         Some(())
     }
-}
-
-/// The packages that the imports at the top of `text` name. A guess from the
-/// text: `from ".."` in a line that starts as an import or an export, or with
-/// the end of its list.
-fn imported_packages(text: &str) -> impl Iterator<Item = &str> {
-    const TOP: usize = 8 << 10;
-    const FROM: &str = " from ";
-    let top = &text.as_bytes()[..text.len().min(TOP)];
-    let from = memmem::Finder::new(FROM);
-    let mut start = 0;
-    let ends = std::iter::from_fn(move || {
-        start += from.find(&top[start..])? + FROM.len();
-        Some(start)
-    });
-    ends.filter_map(move |end| {
-        let line = memchr::memrchr(b'\n', &top[..end]).map_or(0, |at| at + 1);
-        let starts = |start: &str| top[line..].starts_with(start.as_bytes());
-        if !(starts("import ") || starts("export ") || starts("}")) {
-            return None;
-        }
-        let name = &text[end..];
-        let quote = name.chars().next().filter(|c| matches!(c, '"' | '\''))?;
-        let (name, _) = name[1..].split_once(quote)?;
-        (!name.starts_with(['.', '/'])).then_some(name)
-    })
 }
 
 /// What a parse worker knows of its file before it resolves the imports.
@@ -4948,22 +4831,19 @@ fn guess_relative_import(fs: &dyn Fs, containing: &str, specifier: &str) -> Opti
     candidates.into_iter().find(|name| fs.file_exists(name))
 }
 
-/// Reads the file of `job`, when `text` is not its text, and parses it with
-/// `opts` (the job's file name and path). `None` when the file cannot be read.
+/// Reads and parses the file of `job` with `opts` (the job's file name and
+/// path). `None` when the file cannot be read.
 fn prefetch_parse(
     fs: &dyn Fs,
     job: &PrefetchJob,
-    text: Option<String>,
     opts: &SourceFileParseOptions,
 ) -> Option<PrefetchResult> {
     // A bundled lib text is embedded, so it needs no copy. Another text is
     // leaked, as the loader's is, except the text of a freeable file
     // version (`FileText::new`).
-    let bundled = crate::frontend::bundled::bundled_text(&job.opts.file_name);
-    let text: FileText = match (bundled, text) {
-        (Some(text), _) => text.into(),
-        (None, Some(text)) => FileText::new(text, job.freeable),
-        (None, None) => {
+    let text: FileText = match crate::frontend::bundled::bundled_text(&job.opts.file_name) {
+        Some(text) => text.into(),
+        None => {
             let (text, ok) = fs.read_file(&job.opts.file_name);
             if !ok {
                 return None;
@@ -5052,7 +4932,7 @@ pub(crate) fn take_prefetched_mapped(
     if lock(&MAPPED_WAIT_FOR_WORKER).contains(&opts.file_name) {
         job.waited.store(true, AtomicOrdering::Relaxed);
         let deadline = std::time::Instant::now() + std::time::Duration::from_mins(1);
-        while matches!(*state, PrefetchState::Queued(_)) && std::time::Instant::now() < deadline {
+        while matches!(*state, PrefetchState::Queued) && std::time::Instant::now() < deadline {
             // A worker sets `Running` without a wake, so this polls.
             state = job
                 .done
@@ -5064,7 +4944,7 @@ pub(crate) fn take_prefetched_mapped(
     let mut waited: Option<std::time::Instant> = None;
     let result = loop {
         match std::mem::replace(&mut *state, PrefetchState::Claimed) {
-            PrefetchState::Queued(_) | PrefetchState::Claimed => {
+            PrefetchState::Queued | PrefetchState::Claimed => {
                 shared.count(|c| c.claimed.push(opts.file_name.clone()));
                 return None;
             }
@@ -5147,7 +5027,7 @@ pub fn take_prefetched(
     let mut waited: Option<std::time::Instant> = None;
     let result = loop {
         match std::mem::replace(&mut *state, PrefetchState::Claimed) {
-            PrefetchState::Queued(_) | PrefetchState::Claimed => {
+            PrefetchState::Queued | PrefetchState::Claimed => {
                 shared.count(|c| c.claimed.push(opts.file_name.clone()));
                 return Prefetched::Nothing;
             }
@@ -5339,7 +5219,7 @@ mod stat_cache_tests {
             current_directory: "/".to_string(),
             use_case_sensitive_file_names: true,
             default_library_path: String::new(),
-        }, false);
+        });
         let stats = pool.shared.stats.clone();
         if let Some(old) = EARLY_POOL.with(|early| early.borrow_mut().replace(pool)) {
             old.discard();

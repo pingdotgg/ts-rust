@@ -19,7 +19,6 @@ pub mod cost;
 #[cfg(target_os = "linux")]
 mod exit;
 pub mod fact;
-pub mod files;
 pub mod frames;
 pub mod frees;
 pub mod heap;
