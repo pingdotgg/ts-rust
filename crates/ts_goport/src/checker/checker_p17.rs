@@ -327,15 +327,23 @@ impl Checker {
         if self.get_optional(type_only_declaration).is_some() {
             return true;
         }
-        if is_type_only_import_or_export_declaration(alias_declaration) {
-            let _ = self.set(type_only_declaration, alias_declaration);
-            return true;
+        let is_type_only = is_type_only_import_or_export_declaration(alias_declaration);
+        let mark = if is_type_only {
+            alias_declaration
+        } else {
+            export_star_declaration
+        };
+        if mark.is_nil() {
+            return false;
         }
-        if export_star_declaration.is_some() {
-            let _ = self.set(type_only_declaration, export_star_declaration);
-            return true;
+        if self.has_frames() {
+            let _ = self.set(type_only_declaration, mark);
+        } else {
+            // Not a `touch`: a second search for the target gives this mark
+            // again, so `resolve_alias` can keep the target.
+            let _ = type_only_declaration.put(mark, false);
         }
-        false
+        true
     }
 
     // Go: checker/checker.go:15400 resolveExternalModuleName

@@ -583,7 +583,8 @@ impl Checker {
     /// Go `links.typeOnlyExportStarMap[name]` of a module.
     pub fn type_only_export_star(&self, module: SymbolId, name: TableKey<'_>) -> Node {
         let links = self.find_module_symbol_links(module);
-        let export_stars = self.get(links.type_only_export_star_map());
+        // Nil for nearly all modules, also when their exports are known.
+        let export_stars = self.get_optional(links.type_only_export_star_map());
         match name.name() {
             // Few modules have one.
             Some(name) if export_stars.is_some() => export_stars.get(name.0).declaration(),
@@ -594,7 +595,8 @@ impl Checker {
     // Go: checker/checker.go:16539 getExportsOfModule
     pub fn get_exports_of_module(&mut self, module_symbol: SymbolId) -> SymbolTable {
         let links = self.module_symbol_links(module_symbol);
-        let mut exports = self.get(links.resolved_exports());
+        // A circle of aliases in the search counts in `resolve_alias`.
+        let mut exports = self.get_optional(links.resolved_exports());
         if exports.is_nil() {
             let frame = self.begin_fact(links.resolved_exports());
             let type_only_export_star_map;
@@ -849,13 +851,15 @@ impl Checker {
             panic!("Should only get alias here");
         }
         let links = self.alias_symbol_links(symbol);
-        let mut alias_target = self.get(links.alias_target());
+        // Not a value that can still change, unless the alias is in a circle.
+        let mut alias_target = self.get_optional(links.alias_target());
         if alias_target.is_nil() {
             let frame = self.begin_fact(links.alias_target());
             if !self.push_type_resolution(
                 TypeSystemEntity::Symbol(symbol),
                 TypeSystemPropertyName::ALIAS_TARGET,
             ) {
+                lazy::touch();
                 self.end(frame);
                 return self.unknown_symbol;
             }
