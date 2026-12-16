@@ -2187,7 +2187,7 @@ PRETTY = re.compile(r"^(?:(.+?):(\d+):(\d+) - )?(error|warning|message) TS(\d+):
 STAT = re.compile(r"^([A-Z][A-Za-z/ -]*?):\s+([\d.]+)(K|s)?$", re.M)
 STATS = ("Files", "Lines", "Identifiers", "Symbols", "Types", "Instantiations")
 TYPE_NAME = re.compile(rb'"symbolName":"[^"]*"|"display":"(?:[^"\\\\]|\\\\.)*"')
-PRIVATE = re.compile(rb"(?<=#)\d+(?=@#)|(?<=\"pattern@)\d+")  # the id of the class in the inner name of a private member: another number in ours (known)
+PRIVATE = re.compile(rb"(?<=#)\d+(?=@#)|(?<=\"pattern@)\d+")  # the id of the class in the inner name of a private member: with threads another number in each run
 GENERATED = re.compile(rb"_\((?:generated|auto)@\d+\)")
 CRASH = re.compile(r"panicked at|panic:|fatal error:|internal error|stack overflow|SIG[A-Z]+|goroutine \d+")
 
@@ -2240,13 +2240,14 @@ class Lab:
         a.cpu, a.rss = use.ru_utime + use.ru_stime, use.ru_maxrss // 1024
         self.runs[which] += 1
         self.cpu[which] += a.cpu
-        read = lambda fd: PRIVATE.sub(b"n", os.pread(fd, min(os.fstat(fd).st_size, 1 << 26), 0)).decode("utf-8", "surrogateescape")
+        mask = (lambda b: b) if "--singleThreaded" in args else lambda b: PRIVATE.sub(b"n", b)
+        read = lambda fd: mask(os.pread(fd, min(os.fstat(fd).st_size, 1 << 26), 0)).decode("utf-8", "surrogateescape")
         a.out, a.err, a.files = read(self.outs[0]), read(self.outs[1]), {}
         out = self.dir / "out"
         if out.is_dir():
             for d, _, names in os.walk(out):
                 for n in names:
-                    a.files[os.path.relpath(f"{d}/{n}", self.dir)] = PRIVATE.sub(b"n", Path(d, n).read_bytes())
+                    a.files[os.path.relpath(f"{d}/{n}", self.dir)] = mask(Path(d, n).read_bytes())
             if not keep:
                 shutil.rmtree(out)
         a.state = "ok"
