@@ -31,6 +31,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::{
     collections::VecDeque,
     sync::{Condvar, MutexGuard},
+    time::Duration,
 };
 
 mod fast_check;
@@ -2987,15 +2988,47 @@ fn wait_job<R: 'static>(receiver: JobReceiver<R>) -> R {
     job_result(receiver).unwrap_or_else(|payload| resume_work_group_panic(payload))
 }
 
-/// Waits for every job, then returns the results in order. The first
-/// panic, in job order, continues on this thread after all jobs end. The
-/// jobs are the tasks of one Go work group.
+/// Waits for every job, then returns the results in order. The jobs are the
+/// tasks of one Go work group. In Go a panic in one ends the process at once,
+/// so it continues on this thread before the other jobs end: one of them can
+/// run out of stack, or for hours. Another panic (`ends_other_goroutines`)
+/// waits for all jobs, and then the first in job order continues.
+#[cfg(not(target_family = "wasm"))]
 fn wait_jobs<R: 'static>(receivers: Vec<JobReceiver<R>>) -> Vec<R> {
-    let results: Vec<JobResult<R>> = receivers.into_iter().map(job_result).collect();
+    use goport_cell::channel::RecvTimeoutError;
+    let receive = |receiver: &JobReceiver<R>, time| match receiver.recv_timeout(time) {
+        Ok(Err(payload)) if crate::core::ends_other_goroutines(&*payload) => {
+            resume_work_group_panic(payload)
+        }
+        Ok(result) => Some(result),
+        Err(RecvTimeoutError::Timeout) => None,
+        Err(RecvTimeoutError::Disconnected) => std::panic!("checker thread stopped"),
+    };
+    let mut results: Vec<Option<JobResult<R>>> = receivers.iter().map(|_| None).collect();
+    for index in 0..receivers.len() {
+        while results[index].is_none() {
+            results[index] = receive(&receivers[index], Duration::from_millis(50));
+            if results[index].is_some() {
+                break;
+            }
+            // This job takes long. Has a later one a panic?
+            for (later, result) in receivers.iter().zip(&mut results).skip(index + 1) {
+                if result.is_none() {
+                    *result = receive(later, Duration::ZERO);
+                }
+            }
+        }
+    }
+    let results = results.into_iter().flatten();
     results
-        .into_iter()
         .map(|result| result.unwrap_or_else(|payload| resume_work_group_panic(payload)))
         .collect()
+}
+
+/// wasm: every job ended when it was sent.
+#[cfg(target_family = "wasm")]
+fn wait_jobs<R>(receivers: Vec<JobReceiver<R>>) -> Vec<R> {
+    receivers.into_iter().map(|receiver| receiver.0).collect()
 }
 
 /// Continues the panic of a task of Go `core.NewWorkGroup(p.SingleThreaded())`
@@ -4654,51 +4687,30 @@ pub fn send_on_checker_threads_for_files<R: Send + 'static>(
     f: impl Fn(Node) -> R + Send + Sync + 'static,
 ) -> PendingCheckerJobs<R> {
     if worker_index().is_some() {
-        return PendingCheckerJobs(
-            files
-                .iter()
-                .map(|&file| CheckerJob::Inline(f(file)))
-                .collect(),
-        );
+        return PendingCheckerJobs::Inline(files.iter().map(|&file| f(file)).collect());
     }
     let f = Arc::new(f);
-    PendingCheckerJobs(
-        files
-            .iter()
-            .map(|&file| {
-                let f = Arc::clone(&f);
-                CheckerJob::Sent(send_thread_job(checker_index_for_file(file), move || {
-                    f(file)
-                }))
-            })
-            .collect(),
-    )
+    let send = |&file: &Node| {
+        let f = Arc::clone(&f);
+        send_thread_job(checker_index_for_file(file), move || f(file))
+    };
+    PendingCheckerJobs::Sent(files.iter().map(send).collect())
 }
 
-/// The jobs of `send_on_checker_threads_for_files`, one per file.
-pub struct PendingCheckerJobs<R>(Vec<CheckerJob<R>>);
+/// The jobs of `send_on_checker_threads_for_files`, one per file, or their
+/// results when they ran on the thread of the caller.
+pub enum PendingCheckerJobs<R> {
+    Sent(Vec<JobReceiver<R>>),
+    Inline(Vec<R>),
+}
 
 impl<R: 'static> PendingCheckerJobs<R> {
-    /// Waits for every job, then returns the results in file order. The
-    /// first panic, in file order, continues on this thread after all jobs
-    /// end (as `wait_jobs`).
+    /// Waits for the jobs and returns the results in file order (`wait_jobs`).
     pub fn wait(self) -> Vec<R> {
-        self.wait_all()
-            .into_iter()
-            .map(|result| result.unwrap_or_else(|payload| std::panic::resume_unwind(payload)))
-            .collect()
-    }
-
-    /// `wait` that returns each job's result or the payload of its panic,
-    /// in file order, and continues no panic.
-    pub fn wait_all(self) -> Vec<std::thread::Result<R>> {
-        self.0
-            .into_iter()
-            .map(|job| match job {
-                CheckerJob::Sent(receiver) => job_result(receiver),
-                CheckerJob::Inline(value) => Ok(value),
-            })
-            .collect()
+        match self {
+            PendingCheckerJobs::Sent(receivers) => wait_jobs(receivers),
+            PendingCheckerJobs::Inline(results) => results,
+        }
     }
 }
 

@@ -517,6 +517,24 @@ pub fn go_nil_dereference_at(address: u64) -> ! {
 /// The Go `runtime.Error` text of a nil pointer dereference.
 const NIL_DEREFERENCE: &str = "runtime error: invalid memory address or nil pointer dereference";
 
+/// Ends a walk that calls itself without an end in Go: the stack overflows.
+#[cold]
+#[inline(never)]
+#[track_caller]
+pub fn go_stack_overflow() -> ! {
+    go_panic(STACK_OVERFLOW.to_string())
+}
+
+const STACK_OVERFLOW: &str = "stack overflow";
+
+/// True for a panic that ends the process of Go before its other goroutines
+/// end. It is false after `go_stack_overflow`: Go needs seconds to fill a
+/// stack.
+pub fn ends_other_goroutines(payload: &(dyn std::any::Any + Send)) -> bool {
+    let panic = payload.downcast_ref::<GoPanic>();
+    panic.is_some_and(|panic| panic.message != STACK_OVERFLOW)
+}
+
 /// The Go runtime exit code after a panic that nothing recovers.
 pub const EXIT_GO_PANIC: i32 = 2;
 

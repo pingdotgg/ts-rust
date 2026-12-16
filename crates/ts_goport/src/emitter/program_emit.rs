@@ -734,9 +734,19 @@ fn start_emit_files_with_pool(
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&file)
             .expect("one checker part per file");
-        let print = Cell::new(Some(transform_file(file, &target, js_part)));
+        let print = transform_file(file, &target, js_part);
+        let ends_now = matches!(print.outputs.last(), Some(Transformed::Panicked(payload))
+            if crate::core::ends_other_goroutines(&**payload));
+        let print = Cell::new(Some(print));
+        let run = move || wrap(&|| print.take().expect("a file prints once").run());
+        if ends_now {
+            // The panic ends this job, and the wait for the jobs ends with it.
+            // A `wrap` that catches it gives a result.
+            let result = run();
+            return pool.send_first(move || result);
+        }
         // First, so that the trees that wait take little memory.
-        pool.send_first(move || wrap(&|| print.take().expect("a file prints once").run()))
+        pool.send_first(run)
     });
     Some(PendingPoolEmit {
         jobs,
@@ -765,8 +775,9 @@ struct PendingPoolEmit {
 }
 
 impl PendingPoolEmit {
-    /// Waits for every job and returns one result per file, in file order.
-    /// Every job ends before a panic goes on (`wait_emit_jobs`).
+    /// Waits for every job and returns one result per file, in file order. A
+    /// Go panic of the transforms goes on at once (`wait_jobs`), and any other
+    /// panic when every job ended.
     fn wait(self) -> Vec<EmitResult> {
         wait_emit_jobs(|| {
             let mut checker_jobs = self.checker.wait().into_iter();
