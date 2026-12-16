@@ -1894,6 +1894,9 @@ impl Checker {
         }
         if self.frames.values.is_idle() {
             self.job.keep_changes();
+            // PERF: see `drop_ended_resolutions`. What other statements have
+            // left says nothing here.
+            self.type_resolutions.clear();
         }
         let mark = self.job.changes();
         let lookups = lookup_count();

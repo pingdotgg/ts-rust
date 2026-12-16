@@ -317,6 +317,18 @@ impl Checker {
         last.result
     }
 
+    /// For the start of a file. Go pushes an entry for the type of a
+    /// `module.exports` and never pops it (checker.go:17003 to 17013). An entry
+    /// whose value is known only ends the search for a circle, so nothing
+    /// changes without it.
+    // PERF: the memos that ask for no running resolution work again.
+    pub(crate) fn drop_ended_resolutions(&mut self) {
+        let left = std::mem::take(&mut self.type_resolutions);
+        if !(left.iter()).all(|resolution| self.type_resolution_has_property(resolution)) {
+            self.type_resolutions = left;
+        }
+    }
+
     // Go: checker/checker.go:19219 findResolutionCycleStartIndex
     pub fn find_resolution_cycle_start_index(
         &mut self,
