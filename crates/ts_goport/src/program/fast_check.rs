@@ -505,7 +505,7 @@ impl Pass {
             with_checker_at(me, |checker| {
                 #[cfg(debug_assertions)]
                 if let Some(mut job) = checker.ask_random(file, &self.files) {
-                    self.add_errors_for_others(&job, usize::MAX, false);
+                    self.add_errors_for_others(usize::MAX, job.public_errors());
                     let globals = job.diagnostics.get_global_diagnostics();
                     self.lock().globals.extend(globals);
                 }
