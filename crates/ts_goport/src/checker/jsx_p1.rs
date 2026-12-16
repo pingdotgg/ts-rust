@@ -943,6 +943,8 @@ impl Checker {
             let frame = self.begin_fact(slot);
             t = self.compute_jsx_fragment_type(node);
             t = self.finish(frame, slot, t);
+        } else {
+            self.is_not_first();
         }
         t
     }

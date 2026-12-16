@@ -162,7 +162,7 @@ impl Checker {
             } else if is_private_identifier(name) {
                 return self.get_symbol_for_private_identifier_expression(name);
             } else if is_property_access_expression(name) || is_qualified_name(name) {
-                let resolved_symbol = self.linked_symbol(name);
+                let resolved_symbol = self.linked_property(name);
                 if resolved_symbol.is_some() {
                     return resolved_symbol;
                 }
@@ -172,7 +172,7 @@ impl Checker {
                         CheckMode::NORMAL,
                         false, /*writeOnly*/
                     );
-                    if self.linked_symbol(name).is_nil() && !is_private_identifier(name.name()) {
+                    if self.linked_property(name).is_nil() && !is_private_identifier(name.name()) {
                         let expr_type = self.check_expression_cached(name.expression());
                         let key_type = self.get_literal_type_from_property_name(name.name());
                         let index_symbol = self.get_applicable_index_symbol(expr_type, key_type);
@@ -181,10 +181,10 @@ impl Checker {
                 } else {
                     self.check_qualified_name(name, CheckMode::NORMAL);
                 }
-                if self.linked_symbol(name).is_nil() && is_js_doc && is_qualified_name(name) {
+                if self.linked_property(name).is_nil() && is_js_doc && is_qualified_name(name) {
                     return self.resolve_js_doc_member_name(name);
                 }
-                return self.linked_symbol(name);
+                return self.linked_property(name);
             }
         } else if is_entity_name(name) && is_type_reference_identifier(name) {
             let meaning = if name.parent().kind() == SyntaxKind::TypeReference {

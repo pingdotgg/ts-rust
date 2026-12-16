@@ -129,7 +129,9 @@ pub struct PluginImport {
 // `Option<i64>` (Go `int` is 64-bit).
 // PORT: the derived `==` ignores the `paths` key order, because `IndexMap`
 // equality does. Go `reflect.DeepEqual` sees it: use `deep_equal` for that.
-#[derive(Debug, Default, PartialEq, Eq)]
+// The options of a project are in one `Arc` and are shared, as in Go: a copy
+// has the whole `paths` map. `clone` is Go `Clone` (compileroptions.go:183).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CompilerOptions {
     pub allow_js: Tristate,
     pub allow_arbitrary_extensions: Tristate,
@@ -291,15 +293,6 @@ static EMPTY_COMPILER_OPTIONS: goport_cell::once::OnceLock<CompilerOptions> =
 #[must_use]
 pub fn empty_compiler_options() -> &'static CompilerOptions {
     EMPTY_COMPILER_OPTIONS.get_or_init(CompilerOptions::default)
-}
-
-// Go: core/compileroptions.go:183 Clone
-// Clone creates a shallow copy of the CompilerOptions.
-// PORT: Go copies every exported field by reflection.
-impl Clone for CompilerOptions {
-    fn clone(&self) -> Self {
-        goport_cell::shape::clone_shaped(self)
-    }
 }
 
 impl CompilerOptions {
