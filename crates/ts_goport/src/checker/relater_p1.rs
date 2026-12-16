@@ -3,6 +3,7 @@
 //! simple and enum relations, error elaboration, weak type and known
 //! property checks, recursion identities, and best matching type selection.
 
+use crate::checker::relater_p2::{OrderTest, SMALL};
 use crate::checker::tables::Table;
 use crate::diagnostics::Message;
 use crate::prelude::*;
@@ -1301,6 +1302,7 @@ impl Checker {
         let mut error_node = error_node;
         let r = self.get_relater();
         let order = self.open_variances.order.take();
+        let instantiations = self.total_instantiation_count;
         {
             let kind = self.relation_kind(relation);
             let relation_size = relation.borrow().size();
@@ -1332,7 +1334,11 @@ impl Checker {
         };
         let (mut overflow, mut has_error_chain, has_doubt) = ends(&r);
         if has_doubt {
-            if let Some(order) = order {
+            let is_small = self
+                .total_instantiation_count
+                .saturating_sub(instantiations)
+                < SMALL;
+            if let Some(order) = order.filter(|&it| !(it == OrderTest::OfJob && is_small)) {
                 self.end_order_test(&mut r.borrow_mut(), order);
             } else {
                 self.settle_doubt(&r, source, target, head_message, result);

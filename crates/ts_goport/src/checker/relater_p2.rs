@@ -37,10 +37,12 @@ pub(crate) struct OpenVariances {
 /// How a comparison for variances answers a question about the order of the types
 /// (`ExpandingFlags::has_question`).
 ///
-/// PERF: the answers are not settled for each comparison
+/// PERF: a large comparison does not settle its questions
 /// (`Checker::settle_doubt`). The comparisons of a circle of types are made in
 /// some rounds (`Checker::settle_variances`), and it is enough when two of these
-/// rounds take the two ends of the order (playwright: 190 to 170 ms).
+/// rounds take the two ends of the order (playwright: 190 to 150 ms). A small
+/// one does it, because without a proof the rounds have to begin again (trpc:
+/// 85 to 100 ms).
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum OrderTest {
     /// As this job, and it is noted (`OpenVariances::questions`).
@@ -50,6 +52,9 @@ pub(crate) enum OrderTest {
     /// Each time so that less types are related.
     Fewest,
 }
+
+/// A comparison with fewer instantiations is small.
+pub(super) const SMALL: u32 = 4_000;
 
 /// The variances of `symbol` depend on the order of the types.
 #[derive(Clone, Copy)]
