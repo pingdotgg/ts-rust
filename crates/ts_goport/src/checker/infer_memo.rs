@@ -450,11 +450,14 @@ impl Checker {
     /// It takes the same path when the inferences of the same type parameters
     /// have candidates, and with the priority `RETURN_TYPE`, which no walk adds
     /// or reads before it finds one: Go infers from each contextual return
-    /// type with and without it (inferTypeArguments, checker.go:9612).
+    /// type with and without it (inferTypeArguments, checker.go:9612). The
+    /// direction is in the key: `infer_to_conditional_type` adds a priority
+    /// only in a contravariant walk, and then other calls are repeats.
     fn set_blind_key(s: &InferenceState, source: TypeId, target: TypeId, key: &mut Vec<u32>) {
         let priority = s.priority.bits() & !InferencePriority::RETURN_TYPE.bits();
+        let state = (priority as u32) << 1 | u32::from(s.contravariant);
         key.clear();
-        key.extend([source.bits(), target.bits(), !(priority as u32)]);
+        key.extend([source.bits(), target.bits(), !state]);
         key.extend((s.inferences.iter()).map(|info| info.type_parameter().bits()));
     }
 
@@ -768,18 +771,39 @@ mod tests {
             ),
         ];
         for (text, errors) in cases {
-            let options = r#""strict": true, "target": "esnext", "noEmit": true"#;
-            let found =
-                with_diagnostics_of_a(&[("a.ts", text.into())], options, |_, diagnostics, _| {
-                    let lines = diagnostics.iter().map(crate::program::format_diagnostic);
-                    lines.collect::<Vec<String>>()
-                });
-            let is_equal = found.len() == errors.len()
-                && found
-                    .iter()
-                    .zip(errors)
-                    .all(|(line, error)| line.contains(error));
-            assert!(is_equal, "{text}\n{found:#?}");
+            assert_errors(text, errors);
         }
+    }
+
+    /// The return type of `g` is walked in both directions, and only the
+    /// contravariant walk reaches `A`.
+    #[test]
+    fn a_walk_that_infers_nothing_is_kept_for_its_direction() {
+        assert_errors(
+            "interface S<X, D> { b: D extends number ? S<X, 0> : S<[X], 0>; d: () => S<X, X>; p: 0; q: 0; r: 0; s: 0 }
+            interface T<X, D> { b: D extends number ? T<X, 0> : T<[X], 0>; d: () => T<X, X>; p: 0; q: 0; r: 0; s: 0 }
+            declare const g: <P>(x: S<P, 0>) => S<P, 0>;
+            declare function h<A>(f: (x: T<A, A>) => T<A, A>): (x: A) => A;
+            const first = h(g);
+            const second = h(g);
+            first(1).toFixed();
+            second(1).toFixed();",
+            &[],
+        );
+    }
+
+    fn assert_errors(text: &str, errors: &[&str]) {
+        let options = r#""strict": true, "target": "esnext", "noEmit": true"#;
+        let found =
+            with_diagnostics_of_a(&[("a.ts", text.into())], options, |_, diagnostics, _| {
+                let lines = diagnostics.iter().map(crate::program::format_diagnostic);
+                lines.collect::<Vec<String>>()
+            });
+        let is_equal = found.len() == errors.len()
+            && found
+                .iter()
+                .zip(errors)
+                .all(|(line, error)| line.contains(error));
+        assert!(is_equal, "{text}\n{found:#?}");
     }
 }
