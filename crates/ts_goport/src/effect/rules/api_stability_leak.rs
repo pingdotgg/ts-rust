@@ -22,6 +22,12 @@ pub static API_STABILITY_LEAK: Rule = Rule {
 // Go: rules/api_stability_leak.go checkApiStabilityLeaks
 /// Each export has its own session, with its type and signatures.
 fn check_api_stability_leaks(ctx: &mut RuleContext<'_, '_>) {
+    // Fast mode comes here only when a directive turns the rule on
+    // (`rulerunner::depends_on_split`). It checks the program again.
+    ctx.tp.checker.reach_limit();
+    if ctx.tp.checker.has_frames() {
+        return;
+    }
     let module = ctx.tp.checker.get_symbol_of_declaration(ctx.source_file);
     if module.is_nil() {
         return;

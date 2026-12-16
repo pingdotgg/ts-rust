@@ -1466,6 +1466,19 @@ impl Checker {
         }
     }
 
+    /// The computation ends without a result and leaves nothing: it was a test,
+    /// or it must begin in another way.
+    #[cold]
+    pub(crate) fn forget(&mut self, frame: Frame) {
+        std::mem::forget(frame);
+        if self.shares() {
+            let start = self.frames.values.start();
+            let mark = self.frames.values.lose_running();
+            let _ = self.job.undo(mark);
+            self.lose_memos(start);
+        }
+    }
+
     /// The running computation is lost: its slot has the value `winner` of
     /// another thread. It ends and leaves nothing.
     #[cold]
@@ -1620,6 +1633,7 @@ impl Checker {
     /// `goport_cell::frames`.
     #[inline]
     fn lose_memos(&mut self, start: Time) {
+        self.open_variances.lose(start);
         if self.frames.values.has_cached(start) {
             self.clear_unfinished_caches();
         }
@@ -1744,7 +1758,7 @@ impl Checker {
 
     /// The oldest unfinished state that the running computation has read.
     #[inline(always)]
-    fn low(&self) -> Time {
+    pub(crate) fn low(&self) -> Time {
         self.frames.values.low()
     }
 

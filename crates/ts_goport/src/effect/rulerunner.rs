@@ -6,12 +6,12 @@ use crate::effect::directives::{
     DirectiveSet, build_directive_set, collect_effect_directives, to_category,
 };
 use crate::effect::etscore::{
-    EffectPluginOptions, ResolvedEffectPluginOptions, Severity, Switch, diagnostics_enabled,
-    is_command_line_mode,
+    EffectPluginOptions, OverrideOptions, ResolvedEffectPluginOptions, Severity, Switch,
+    diagnostics_enabled, is_command_line_mode,
 };
 use crate::effect::pluginoptions::resolve_effect_plugin_options_for_source_file;
 use crate::effect::rule::{Rule, RuleContext, RuleDiagnostic, UNUSED_DIRECTIVE_NAME};
-use crate::effect::rules;
+use crate::effect::rules::{self, api_stability_leak::API_STABILITY_LEAK};
 use crate::effect::typeparser::TypeParser;
 use crate::gostd::Context;
 use crate::prelude::*;
@@ -66,6 +66,26 @@ pub fn enabled_options(options: &CompilerOptions) -> Option<&EffectPluginOptions
         .effect
         .as_deref()
         .filter(|_| !API_RULES_OFF.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// True when the config turns on `apiStabilityLeak`. What it says depends on
+/// what the checker knows from other files, so on the split of the files, also
+/// in Go. Then fast mode has the split of Go (`fast_mode::check_as_go`).
+#[must_use]
+pub fn depends_on_split(options: &CompilerOptions) -> bool {
+    let Some(config) = enabled_options(options).filter(|config| diagnostics_enabled(Some(config)))
+    else {
+        return false;
+    };
+    let is_on = |options: &OverrideOptions| {
+        let severities = options.diagnostic_severity.as_ref();
+        severities
+            .and_then(|severities| severities.get(API_STABILITY_LEAK.name))
+            .is_some_and(|severity| !severity.is_off())
+    };
+    config.is_on(Switch::SkipDisabledOptimization)
+        || is_on(&config.base)
+        || config.overrides.iter().any(|o| is_on(&o.options))
 }
 
 // Go: rulerunner.Run

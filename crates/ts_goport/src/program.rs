@@ -2784,7 +2784,6 @@ pub(crate) fn uses_store() -> bool {
         && !options.diagnostics.is_true()
         && !options.extended_diagnostics.is_true()
         && crate::tracing::get().is_none()
-        && crate::effect::rulerunner::enabled_options(options).is_none()
 }
 
 /// PORT: not in Go. Ends the checkers of the current program and makes new
