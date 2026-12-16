@@ -48,21 +48,29 @@ pub const RESTART: u32 = 0;
 /// `total_of` does not count further.
 pub const MANY: u32 = 1 << 16;
 
+/// `total_of` looks at this number of costs. When there are more, it says
+/// `MANY`.
+const WALK: usize = 16;
+
 /// The steps of all these parts of a cost, or `MANY` when there are more.
 // PERF: the walk, which counts a part of two parts once, is only for a sum that
 // goes over the limit here.
 #[must_use]
 pub fn total_of(parts: impl Iterator<Item = u32> + Clone) -> u32 {
-    let mut sum: u32 = 0;
+    let (mut sum, mut costs) = (0_u32, 0);
     for part in parts.clone() {
-        let total = CostId::of(part).map_or(part, |id| id.get().total);
+        let mut total = part;
+        if let Some(id) = CostId::of(part) {
+            total = id.get().total;
+            costs += 1;
+        }
         if total >= MANY {
             return MANY;
         }
         sum = sum.saturating_add(total);
     }
-    if sum < MANY {
-        return sum;
+    if sum < MANY || costs < 2 {
+        return sum.min(MANY);
     }
     let mut known = FxHashSet::default();
     let mut open: Vec<u32> = parts.collect();
@@ -71,6 +79,9 @@ pub fn total_of(parts: impl Iterator<Item = u32> + Clone) -> u32 {
         if let Some(id) = CostId::of(part) {
             let cost = id.get();
             if known.insert(cost.slot) {
+                if known.len() > WALK {
+                    return MANY;
+                }
                 open.extend_from_slice(&cost.parts);
             }
         } else {
