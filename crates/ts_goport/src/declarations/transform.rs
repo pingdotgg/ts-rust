@@ -20,7 +20,7 @@ use crate::checker::nodebuilder_types::{InternalNodeBuilderFlags, NodeBuilderFla
 use crate::frontend::scanner::{get_leading_comment_ranges, get_trailing_comment_ranges};
 use crate::frontend::tspath;
 use crate::prelude::*;
-use crate::printer::{EmitContext, EmitResolver, SymbolAccessibilityResult};
+use crate::printer::{EmitContext, EmitResolver};
 use crate::transformers::transformer::impl_transformer;
 use crate::transformers::utilities::is_original_node_single_line;
 

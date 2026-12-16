@@ -17,9 +17,7 @@ use crate::declarations::util::{
     is_declaration_and_not_visible, is_enclosing_declaration,
 };
 use crate::prelude::*;
-use crate::printer::{
-    AutoGenerateOptions, EmitFlags, GeneratedIdentifierFlags, SymbolAccessibilityResult,
-};
+use crate::printer::{AutoGenerateOptions, EmitFlags, GeneratedIdentifierFlags};
 use crate::transformers::utilities::is_simple_inlineable_expression;
 
 impl DeclarationTransformer<'_> {

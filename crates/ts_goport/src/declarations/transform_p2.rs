@@ -13,9 +13,7 @@ use super::util::{
     get_binding_name_visible, is_private_method_type_parameter, unwrap_parenthesized_expression,
 };
 use crate::prelude::*;
-use crate::printer::{
-    AutoGenerateOptions, EmitSymbolTracker, GeneratedIdentifierFlags, SymbolAccessibilityResult,
-};
+use crate::printer::{AutoGenerateOptions, EmitSymbolTracker, GeneratedIdentifierFlags};
 
 /// Go `printer.AutoGenerateOptions{Flags: printer.GeneratedIdentifierFlagsOptimistic}`.
 fn optimistic() -> AutoGenerateOptions {
