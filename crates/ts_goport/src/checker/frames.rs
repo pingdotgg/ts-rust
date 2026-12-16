@@ -1269,10 +1269,11 @@ impl Checker {
         Frame(())
     }
 
-    /// The last `begin_fact` was for a slot that is computed already.
+    /// The last `begin_fact` was for a slot that is computed already, since the
+    /// time that this gives.
     #[inline]
-    pub(crate) fn is_in_itself(&self) -> bool {
-        self.frames.values.is_in_itself()
+    pub(crate) fn in_itself_since(&self) -> Option<Time> {
+        self.frames.values.in_itself_since()
     }
 
     /// As `begin_fact`, for a computation that makes no unfinished state and
@@ -2141,7 +2142,7 @@ impl Checker {
     /// A cycle that began at `time` is closed. No computation since then is
     /// final, also not one around a statement.
     #[cold]
-    pub(crate) fn close_cycle(&mut self, time: Time) {
+    pub(crate) fn close_cycle(&self, time: Time) {
         if self.has_frames() {
             self.frames.values.close_cycle(time);
         }
@@ -2278,9 +2279,9 @@ impl Checker {
             // When the resolution is first, it asks for that computation, meets
             // itself, and that is an error. So each job has to find out itself.
             if let Some(resolution) = self.type_resolutions.last()
-                && self.frames.values.has_mark_before(code, resolution.time)
+                && let Some(mark) = self.frames.values.mark_before(code, resolution.time)
             {
-                self.never_final();
+                self.frames.values.close_cycle(mark);
             }
             return S::Value::from_bits(self.read_word(word));
         }

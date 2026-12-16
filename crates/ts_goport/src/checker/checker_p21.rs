@@ -240,9 +240,14 @@ impl Checker {
             }
         }
         // In a store the caller has begun the computation. Where the circle
-        // starts decides its values and its errors.
-        if self.has_frames() && self.is_in_itself() && !self.is_own_context(target) {
-            self.never_final();
+        // starts decides its values and its errors. A check inside of a call
+        // can start it (`f<ReturnType<typeof g>>()` in the body of `g`), and
+        // who takes the signature of the call does not find the circle.
+        if self.has_frames()
+            && let Some(time) = self.in_itself_since()
+            && !self.is_own_context(target)
+        {
+            self.close_cycle(time);
         }
         self.type_resolutions.push(TypeResolution {
             time: self.now(),
