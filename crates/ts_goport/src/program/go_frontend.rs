@@ -336,8 +336,7 @@ pub(super) fn build_lazy_shared_state() {
     let Some(frontend) = FRONTENDS.with(|frontends| frontends.borrow().get(&id).cloned()) else {
         return;
     };
-    let ready = with_go(|go| go.known_symlinks.get().is_some() || go.symlink_seed.is_set());
-    if ready {
+    if !with_go(GoSharedState::is_without_symlinks) {
         return;
     }
     match SymlinkSeed::of(&frontend) {
@@ -348,13 +347,14 @@ pub(super) fn build_lazy_shared_state() {
     }
 }
 
-/// `build_lazy_shared_state` and `start`, which starts threads that are seeded
-/// from this one. The seed of the symlink cache comes after `start`: a thread
-/// that needs it waits (`SymlinkSeedSlot::finish`).
-// PERF: the first check waits for `start`, but almost no check needs the
-// seed. It takes 1.6 ms for VS Code.
-pub(super) fn build_lazy_shared_state_beside<R>(start: impl FnOnce() -> R) -> R {
-    /// Ends the wait of the other threads, also after a panic here.
+/// Runs `start`, which seeds checker threads and gives them work, and makes
+/// the seed of the symlink cache after it. A thread that needs the cache
+/// before that waits for the seed (`SymlinkSeedSlot::finish`), so `start` must
+/// not wait for a checker thread.
+// PERF: the first check waits for `start`. Few checks need the symlinks, and
+// their seed takes 4 ms for VS Code.
+pub(super) fn with_later_symlink_seed<R>(start: impl FnOnce() -> R) -> R {
+    /// After a panic of the loading thread, no thread waits for the seed.
     struct NoSeed;
     impl Drop for NoSeed {
         fn drop(&mut self) {
@@ -367,17 +367,20 @@ pub(super) fn build_lazy_shared_state_beside<R>(start: impl FnOnce() -> R) -> R 
             });
         }
     }
-    let frontend = super::loading_thread_frontend();
-    if !frontend.is_some_and(|frontend| SymlinkSeed::is_possible(&frontend))
-        || with_go(|go| go.known_symlinks.get().is_some() || go.symlink_seed.is_set())
-    {
-        build_lazy_shared_state();
+    let frontend = super::loading_thread_frontend().filter(|frontend| {
+        !cfg!(target_family = "wasm")
+            && SymlinkSeed::is_possible(frontend)
+            && with_go(GoSharedState::is_without_symlinks)
+    });
+    let Some(frontend) = frontend else {
         return start();
-    }
+    };
     with_go(|go| go.symlink_seed.set(SeedState::Coming));
     let _no_seed = NoSeed;
     let result = start();
-    build_lazy_shared_state();
+    if let Some(seed) = SymlinkSeed::of(&frontend) {
+        with_go(|go| go.symlink_seed.set(SeedState::Ready(seed)));
+    }
     result
 }
 
@@ -401,7 +404,7 @@ enum SeedState {
     /// finished it, or the loading thread built the cache.
     #[default]
     Empty,
-    /// The loading thread makes the seed now (`build_lazy_shared_state_beside`).
+    /// The loading thread makes the seed soon (`with_later_symlink_seed`).
     Coming,
     Ready(SymlinkSeed),
     /// The finish of the seed panicked, and this is a copy of its payload.
@@ -416,10 +419,10 @@ impl SymlinkSeedSlot {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// True when the loading thread made the seed: it is here, or its
-    /// finish panicked.
+    /// True when the loading thread made the seed or makes it soon: it is
+    /// here, it is coming, or its finish panicked.
     fn is_set(&self) -> bool {
-        matches!(*self.lock(), SeedState::Ready(_) | SeedState::Panicked(_))
+        !matches!(*self.lock(), SeedState::Empty)
     }
 
     fn set(&self, state: SeedState) {
@@ -1239,6 +1242,11 @@ impl GoSharedState {
         &self,
     ) -> Option<Arc<crate::modulespecifiers::symlinks::KnownSymlinks>> {
         self.known_symlinks.get().cloned()
+    }
+
+    /// Whether there is no symlink cache and no seed of it.
+    fn is_without_symlinks(&self) -> bool {
+        self.known_symlinks.get().is_none() && !self.symlink_seed.is_set()
     }
 
     // Go: compiler/program.go:237 GetParseFileRedirect

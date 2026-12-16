@@ -2711,9 +2711,8 @@ impl WorkerSeed {
 
     /// `take` without building the shared state values that the program
     /// makes on first use (`go_frontend::build_lazy_shared_state`), for a
-    /// thread that does not read them (a bind thread), or that can wait for
-    /// them (`build_lazy_shared_state_beside`). The caller builds them before
-    /// it seeds any other thread.
+    /// thread that does not read them (a bind thread). The caller builds them
+    /// before it seeds any other thread.
     fn take_unbuilt() -> Self {
         Self {
             program: prog(),
@@ -2839,7 +2838,7 @@ fn create_checkers() -> CheckerPool {
         go_frontend::fill_include_diagnostics(&np);
     }
     let count = checker_count();
-    let mut pool = go_frontend::build_lazy_shared_state_beside(|| start_checkers(count));
+    let mut pool = start_checkers(count);
     let tables = held_tables(prog());
     let associations = match go_frontend_program() {
         Some(np) => {
@@ -2951,7 +2950,7 @@ fn start_checkers(count: usize) -> CheckerPool {
     let (workers, threads): (Vec<_>, Vec<_>) = (0..count)
         .map(|index| {
             let (sender, receiver) = goport_cell::channel::channel::<Job>();
-            let seed = WorkerSeed::take_unbuilt();
+            let seed = WorkerSeed::take();
             let start = if index > 0 { take.next() } else { None };
             let give = std::mem::take(&mut give);
             let thread = crate::core::GoThread::new()
@@ -3455,6 +3454,13 @@ impl PendingCheckerGroup {
 /// The first half of `for_each_checker_group_do`: sends one job to each
 /// checker of the current program and returns without waiting.
 fn start_checker_group_do(
+    files: &[Node],
+    cb: fn(&mut Checker, Node) -> Vec<Diagnostic>,
+) -> PendingCheckerGroup {
+    go_frontend::with_later_symlink_seed(|| send_checker_group_jobs(files, cb))
+}
+
+fn send_checker_group_jobs(
     files: &[Node],
     cb: fn(&mut Checker, Node) -> Vec<Diagnostic>,
 ) -> PendingCheckerGroup {
