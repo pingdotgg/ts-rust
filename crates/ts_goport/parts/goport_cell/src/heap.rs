@@ -70,7 +70,7 @@ const UNIT_SHIFT: u32 = 3;
 const UNIT_SHIFT: u32 = 0;
 /// The smallest chunk that a `Bump` takes from the region.
 // A small file takes two chunks: one for its nodes and one for its symbols.
-// With 4 KiB on wasm, 24,000 files of one line took 286 MB, not 142.
+// With 4 KiB on wasm, 24,000 files of one line take twice the memory.
 const PAGE: usize = if cfg!(target_pointer_width = "64") {
     4096
 } else {

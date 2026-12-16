@@ -73,8 +73,8 @@ To try the example, run `python3 -m http.server -d npm/wasm` and open
 - The script also builds the standard library, with the changes in `scripts/wasm/std.patch`. They
   make the module 3% smaller (2% with gzip and with brotli).
 - The memory of a run grows to at most 4 GB, and it does not shrink before the run ends. A check
-  takes 126 MB for the server package of tRPC, 326 MB for Excalidraw and 2.4 GB for VS Code. With
-  emit of JavaScript, declarations and source maps, it is 118 MB, 350 MB and 2.6 GB.
+  takes about 125 MB for the server package of tRPC, 325 MB for Excalidraw and 2.4 GB for VS Code.
+  With emit of JavaScript, declarations and source maps, it is 120 MB, 350 MB and 2.6 GB.
 - The libs (0.09 MB) and the diagnostic message texts (0.03 MB) are in the module as packs of
   words (`crates/ts_goport/src/packed/text.rs`). The libs have blanks in place of the comments that
   fill whole lines, so each position stays the same. A code frame of `--pretty` that covers such

@@ -368,9 +368,9 @@ test("writes files from addresses above 2 GiB", async () => {
 });
 
 // When the lists, `Rc`s and `Arc`s that a loop makes do not go back, a small
-// program can use all 4 GB. Each program here has such a loop and takes 49 MB.
-// The first takes 1.6 GB when a `Vec` has no drop code in the module, the
-// second 190 MB without the one of `IntoIter`, and the third 102 MB without the
+// program can use all 4 GB. Each program here has such a loop and takes 44 to
+// 47 MB. The first takes 1.6 GB when a `Vec` has no drop code in the module, the
+// second 188 MB without the one of `IntoIter`, and the third 97 MB without the
 // one of `Rc` and 86 MB without the one of `Arc`.
 test("gives memory back during a run", async () => {
     const module = await loadModule();
