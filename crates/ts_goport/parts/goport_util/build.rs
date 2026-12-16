@@ -1,24 +1,19 @@
 //! Packs data that most runs do not read. `src/packed.rs` unpacks each pack
 //! in `OUT_DIR` on its first use:
-//! - `messages_<n>.bin`: the texts of `src/diagnostics/catalog.rs` and
-//!   `effect_catalog.rs`, in catalog order, each ended by U+001F. For wasm it
-//!   is one `messages.bin`. `diagnostic_texts.rs` has the arrays of the packs,
-//!   for `src/diagnostics/mod.rs`. `message_codes.bin` (2 KB, not packed) has
-//!   the codes, the categories and the flags.
+//! - `text_list_<n>.bin`: lists of texts, for `packed::TextList`. For wasm they
+//!   are one `text_lists.bin`. `text_lists.rs` has their statics.
+//! - `message_codes.bin` (2 KB, not packed): the codes, the categories and the
+//!   flags of the messages in `src/diagnostics/catalog.rs` and
+//!   `effect_catalog.rs`. Their texts are lists.
 //! - `unicode.bin`: the categories of `src/gostd/unicode_tables.rs`, and the
 //!   tables of `src/scanner_util/identifier_tables.rs` as categories with
 //!   exceptions, for `src/gostd/unicode.rs`. `scripts.bin` has the scripts and
 //!   the folding tables, for its `\p{...}`.
 //! - `js_case.bin`: what `src/scanner_util/js_case_tables.rs` has beside the
 //!   case mapping of `src/gostd/unicode_tables.rs`, for `src/scanner_util.rs`.
-//! - `property_names.bin`: the lists of
-//!   `src/frontend/scanner/unicode_property_names.rs`, for
-//!   `src/frontend/scanner/unicode_properties.rs`.
 //! - `locale_parse.bin` and `locale_match.bin`: the tables of
 //!   `src/locale/tables.rs`, for `src/locale.rs`. `known_subtags.bin` has only
 //!   which subtags there are, for `src/locale/valid.rs`.
-//! - `outdated_apis.bin`: `src/effect/rules/outdated_api_db.txt`, for
-//!   `src/effect/rules/outdated_api_db.rs`.
 //! - `norm_nfc.bin` and `norm_nfkc.bin`: the tables of
 //!   `src/gostd/norm.rs`.
 //!
@@ -66,12 +61,10 @@ use unicode_tables::RangeTable;
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
-    pack_messages();
+    pack_text_lists();
     pack_unicode_tables();
     pack_js_case_tables();
-    pack_property_names();
     pack_locale_tables();
-    pack_outdated_apis();
     pack_norm_tables();
     if is_wasm() && std::env::var_os("CARGO_FEATURE_NOEMBED").is_none() {
         pack_libs();
@@ -197,77 +190,139 @@ fn split_comment(text: &str) -> Option<(&str, &str)> {
 ///
 /// A wasm build has the texts in one pack, as texts of 64 messages. A run
 /// unpacks them up to the last one that it reads.
-fn pack_messages() {
-    let per_text = if is_wasm() { 64 } else { 256 };
-    let catalogs = [
-        ("TYPESCRIPT_TEXTS", "catalog.rs"),
-        ("EFFECT_TEXTS", "effect_catalog.rs"),
-    ];
-    let catalogs = catalogs.map(|(name, catalog)| {
-        let source = read_source(&format!("diagnostics/{catalog}"));
-        let source = String::from_utf8(source).expect("a diagnostic catalog is UTF-8");
-        (name, catalog_messages(&source))
-    });
+/// A list of texts that `packed::TextList` reads.
+struct TextList {
+    /// The lists with a lower rank come first in the pack for wasm: a read of a
+    /// list unpacks the lists before it too.
+    rank: usize,
+    /// The texts, each ended by U+001F.
+    texts: String,
+}
 
-    let mut codes = Vec::new();
-    let mut last = 0;
-    for message in catalogs.iter().flat_map(|(_, messages)| messages) {
-        assert!(message.code < 1 << 19, "a message code has 19 bits");
-        write_int(&mut codes, (message.code - last) << 5 | message.kind);
-        last = message.code;
+impl TextList {
+    fn new<'a>(rank: usize, texts: impl IntoIterator<Item = &'a str>) -> Self {
+        let texts = texts.into_iter().map(|text| format!("{text}\u{1f}"));
+        Self {
+            rank,
+            texts: texts.collect(),
+        }
+    }
+}
+
+/// Packs the lists of texts, and writes the static of each one.
+fn pack_text_lists() {
+    // `--version`, the last line of a run with errors, and some frequent
+    // errors. Then what the checker reads for some errors, the other messages
+    // of the command line, the other errors, and what few runs read.
+    const FIRST: [u32; 9] = [6029, 6217, 2322, 2304, 2554, 2741, 7006, 1005, 18048];
+    const CHECKER: usize = FIRST.len();
+    const RARE: usize = CHECKER + 3;
+    let rank = |messages: &[SourceMessage]| {
+        let has = |code| messages.iter().any(|message| message.code == code);
+        let first = FIRST.into_iter().position(has);
+        first.unwrap_or(CHECKER + if messages[0].code / 1000 == 6 { 1 } else { 2 })
+    };
+
+    let per_list = if is_wasm() { 64 } else { 256 };
+    let mut statics = Vec::new();
+    let (mut codes, mut last) = (Vec::new(), 0);
+    for (name, catalog) in [
+        ("TYPESCRIPT_MESSAGES", "catalog.rs"),
+        ("EFFECT_MESSAGES", "effect_catalog.rs"),
+    ] {
+        let messages = catalog_messages(&read_text(&format!("diagnostics/{catalog}")));
+        for message in &messages {
+            assert!(message.code < 1 << 19, "a message code has 19 bits");
+            write_int(&mut codes, (message.code - last) << 5 | message.kind);
+            last = message.code;
+        }
+        let lists = messages.chunks(per_list).map(|messages| {
+            let texts = messages.iter().map(|message| message.text.as_str());
+            TextList::new(rank(messages), texts)
+        });
+        statics.push((name, lists.collect()));
     }
     write_out("message_codes.bin", &codes);
 
-    let texts = catalogs.iter();
-    let texts = texts.flat_map(|(_, messages)| messages.chunks(per_text));
-    let texts: Vec<&[SourceMessage]> = texts.collect();
-    let joined = |i: usize| -> String {
-        let messages = texts[i].iter();
-        messages
-            .map(|message| format!("{}\u{1f}", message.text))
-            .collect()
+    let mut add = |name, rank, texts: &[&str]| {
+        statics.push((name, vec![TextList::new(rank, texts.iter().copied())]));
     };
-    let mut order: Vec<usize> = (0..texts.len()).collect();
+    use unicode_property_names::*;
+    rerun_if_changed("frontend/scanner/unicode_property_names.rs");
+    add(
+        "BINARY_UNICODE_PROPERTIES",
+        CHECKER,
+        BINARY_UNICODE_PROPERTIES,
+    );
+    add("SCRIPT_VALUES", CHECKER, SCRIPT_VALUES);
+    add("GENERAL_CATEGORY_VALUES", CHECKER, GENERAL_CATEGORY_VALUES);
+    let features = read_text("checker/feature_map.txt");
+    let features = features.lines().filter(|line| !line.starts_with('#'));
+    add("FEATURE_MAP", CHECKER, &features.collect::<Vec<_>>());
+    let apis = read_text("effect/rules/outdated_api_db.txt");
+    let apis = apis.lines().filter(|line| line.contains('\t'));
+    add("OUTDATED_APIS", RARE, &apis.collect::<Vec<_>>());
+    // `pub const JsDocText: Self = Self(310);`, in the order of the numbers.
+    // The names that Go starts with "JS" start with "Js" there.
+    let kinds = read_text("astdata/syntax_kind.rs");
+    let kinds = kinds
+        .replace("JsDoc", "JSDoc")
+        .replace("JsImport", "JSImport");
+    let kinds = kinds.replace("JsType", "JSType");
+    let kinds = kinds.lines().filter_map(|line| {
+        let (name, _) = line.split_once(": Self = Self(")?;
+        name.trim().strip_prefix("pub const ")
+    });
+    add("KIND_NAMES", RARE, &kinds.collect::<Vec<_>>());
+    let per_list = format!("pub const MESSAGES_PER_LIST: usize = {per_list};\n");
+    write_out(
+        "text_lists.rs",
+        (per_list + &pack_lists(&statics)).as_bytes(),
+    );
+}
+
+/// Writes the packs of the lists. Gives the Rust text of their statics: a list,
+/// or an array of the lists of messages.
+fn pack_lists(statics: &[(&str, Vec<TextList>)]) -> String {
+    let lists: Vec<&TextList> = statics.iter().flat_map(|(_, lists)| lists).collect();
+    let mut order: Vec<usize> = (0..lists.len()).collect();
+    order.sort_by_key(|&i| lists[i].rank);
     if is_wasm() {
-        // `--version`, the last line of a run with errors, and some frequent
-        // errors. Then the other messages of the command line.
-        const FIRST: [u32; 9] = [6029, 6217, 2322, 2304, 2554, 2741, 7006, 1005, 18048];
-        order.sort_by_key(|&i| {
-            let has = |code| texts[i].iter().any(|message| message.code == code);
-            let first = FIRST.into_iter().position(has);
-            (first.unwrap_or(FIRST.len()), texts[i][0].code / 1000 != 6)
-        });
-        let mut text = String::new();
+        let mut texts = String::new();
         for &i in &order {
-            text += &joined(i);
-            text.push(text::END.into());
+            texts += &lists[i].texts;
+            texts.push(text::END.into());
         }
-        let packed = text_packer::pack_text(&text, Vec::new(), 12);
-        let mut unpacked = text::Texts::new(model::Reader::new(&packed), 12);
+        let packed = text_packer::pack_text(&texts, Vec::new(), 13);
+        let mut unpacked = text::Texts::new(model::Reader::new(&packed), 13);
         for &i in &order {
-            assert_eq!(unpacked.next(0), joined(i));
+            assert_eq!(unpacked.next(0), lists[i].texts);
         }
-        write_out("messages.bin", &packed);
+        write_out("text_lists.bin", &packed);
     }
 
-    let mut arrays = format!("const TEXTS_PER_PACK: usize = {per_text};\n");
-    let mut next = 0..;
-    for (name, messages) in &catalogs {
-        let packs = messages.chunks(per_text).len();
-        arrays += &format!("static {name}: [TextPack; {packs}] = [\n");
-        for i in next.by_ref().take(packs) {
-            let pack = if is_wasm() {
-                let place = order.iter().position(|&other| other == i);
-                place.expect("each text has a place").to_string()
-            } else {
-                write_out(&format!("messages_{i}.bin"), &pack(joined(i).as_bytes()));
-                format!("include_bytes!(concat!(env!(\"OUT_DIR\"), \"/messages_{i}.bin\"))")
-            };
-            arrays += &format!("    TextPack::new({pack}),\n");
-        }
-        arrays += "];\n";
+    let mut packs = lists.iter().enumerate().map(|(i, list)| {
+        let packed = if is_wasm() {
+            let place = order.iter().position(|&other| other == i);
+            place.expect("each list has a place").to_string()
+        } else {
+            write_out(&format!("text_list_{i}.bin"), &pack(list.texts.as_bytes()));
+            format!("include_bytes!(concat!(env!(\"OUT_DIR\"), \"/text_list_{i}.bin\"))")
+        };
+        format!("TextList::new({packed})")
+    });
+    let mut out = String::new();
+    for (name, lists) in statics {
+        let packs: Vec<String> = packs.by_ref().take(lists.len()).collect();
+        let packs = packs.join(",\n    ");
+        out += &if name.ends_with("MESSAGES") {
+            let len = lists.len();
+            format!("pub static {name}: [TextList; {len}] = [\n    {packs},\n];\n")
+        } else {
+            format!("pub static {name}: TextList = {packs};\n")
+        };
     }
-    write_out("diagnostic_texts.rs", arrays.as_bytes());
+    out
 }
 
 fn pack_unicode_tables() {
@@ -439,25 +494,6 @@ fn case_mappings(
     mappings
 }
 
-fn pack_property_names() {
-    use unicode_property_names::{
-        BINARY_UNICODE_PROPERTIES, GENERAL_CATEGORY_VALUES, SCRIPT_VALUES,
-    };
-    rerun_if_changed("frontend/scanner/unicode_property_names.rs");
-    let mut out = Vec::new();
-    for names in [
-        BINARY_UNICODE_PROPERTIES,
-        SCRIPT_VALUES,
-        GENERAL_CATEGORY_VALUES,
-    ] {
-        write_int(&mut out, names.len());
-        for name in names {
-            write_text(&mut out, name);
-        }
-    }
-    write_out("property_names.bin", &pack(&out));
-}
-
 fn pack_locale_tables() {
     use locale_tables::*;
     rerun_if_changed("locale/tables.rs");
@@ -569,13 +605,6 @@ fn code_points(table: impl Iterator<Item = (u32, u32, u32)>) -> impl Iterator<It
     table.flat_map(|(lo, hi, stride)| (lo..=hi).step_by(stride as usize))
 }
 
-fn pack_outdated_apis() {
-    let table = String::from_utf8(read_source("effect/rules/outdated_api_db.txt"));
-    let table = table.expect("UTF-8");
-    let lines: Vec<&str> = table.lines().filter(|line| line.contains('\t')).collect();
-    write_out("outdated_apis.bin", &pack(lines.join("\n").as_bytes()));
-}
-
 fn pack_norm_tables() {
     let tables = |form: &str| {
         let names = ["values", "index", "sparse_values", "sparse_offset"];
@@ -602,6 +631,11 @@ fn rerun_if_changed(path: &str) -> PathBuf {
 fn read_source(path: &str) -> Vec<u8> {
     let path = rerun_if_changed(path);
     std::fs::read(&path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()))
+}
+
+/// The text file `path` of `crates/ts_goport/src`.
+fn read_text(path: &str) -> String {
+    String::from_utf8(read_source(path)).expect("a source file is UTF-8")
 }
 
 fn write_out(name: &str, data: &[u8]) {

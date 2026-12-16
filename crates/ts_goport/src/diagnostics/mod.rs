@@ -5,7 +5,7 @@
 mod catalog;
 mod effect_catalog;
 
-use crate::packed::{PackedMessages, Reader, unpack_messages};
+use crate::packed::{EFFECT_MESSAGES, MESSAGES_PER_LIST, Reader, TYPESCRIPT_MESSAGES, TextList};
 use goport_cell::once::OnceLock;
 use std::{
     error::Error,
@@ -398,47 +398,20 @@ impl Error for FormatError {}
 struct Catalog {
     /// Sorted by code.
     messages: &'static [Message],
-    /// The texts in the order of `messages`, `TEXTS_PER_PACK` in each pack.
-    packs: &'static [TextPack],
+    /// The texts in the order of `messages`, `MESSAGES_PER_LIST` in each list.
+    texts: &'static [TextList],
     /// The keys, each made on its first read.
     keys: OnceLock<Vec<OnceLock<String>>>,
 }
 
-/// The texts of some messages, each ended by U+001F, as
-/// `parts/goport_util/build.rs` packed them.
-struct TextPack {
-    packed: PackedMessages,
-    texts: OnceLock<Vec<&'static str>>,
-}
-
-// `TYPESCRIPT_TEXTS` and `EFFECT_TEXTS`, the packs of the two catalogs, and
-// `TEXTS_PER_PACK`.
-include!(concat!(env!("OUT_DIR"), "/diagnostic_texts.rs"));
-
-static TYPESCRIPT: Catalog = Catalog::new(&CATALOG, &TYPESCRIPT_TEXTS);
-static EFFECT: Catalog = Catalog::new(&EFFECT_CATALOG, &EFFECT_TEXTS);
-
-impl TextPack {
-    const fn new(packed: PackedMessages) -> Self {
-        Self {
-            packed,
-            texts: OnceLock::new(),
-        }
-    }
-
-    fn text(&self, index: usize) -> &'static str {
-        self.texts.get_or_init(|| {
-            let texts = unpack_messages(self.packed);
-            texts.split_terminator('\u{1f}').collect()
-        })[index]
-    }
-}
+static TYPESCRIPT: Catalog = Catalog::new(&CATALOG, &TYPESCRIPT_MESSAGES);
+static EFFECT: Catalog = Catalog::new(&EFFECT_CATALOG, &EFFECT_MESSAGES);
 
 impl Catalog {
-    const fn new(messages: &'static [Message], packs: &'static [TextPack]) -> Self {
+    const fn new(messages: &'static [Message], texts: &'static [TextList]) -> Self {
         Self {
             messages,
-            packs,
+            texts,
             keys: OnceLock::new(),
         }
     }
@@ -459,7 +432,7 @@ impl Catalog {
     }
 
     fn text(&self, index: usize) -> &'static str {
-        self.packs[index / TEXTS_PER_PACK].text(index % TEXTS_PER_PACK)
+        self.texts[index / MESSAGES_PER_LIST].texts()[index % MESSAGES_PER_LIST]
     }
 
     fn key(&'static self, index: usize) -> &'static str {

@@ -12,14 +12,12 @@ mod model;
 #[cfg(target_family = "wasm")]
 mod text;
 
+use goport_cell::once::OnceLock;
 #[cfg(target_family = "wasm")]
 use std::sync::{Mutex, PoisonError};
 
 /// The JavaScript case tables of `scanner_util.rs`, packed.
 pub static JS_CASE_TABLES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/js_case.bin"));
-
-/// The lists of `frontend/scanner/unicode_property_names.rs`, packed.
-pub static PROPERTY_NAMES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/property_names.bin"));
 
 /// The tables of `locale/tables.rs` that parse a language tag, packed.
 pub static LOCALE_PARSE_TABLES: &[u8] =
@@ -32,9 +30,6 @@ pub static LOCALE_MATCH_TABLES: &[u8] =
 /// The subtags of a language tag, for `locale/valid.rs`, packed.
 #[cfg(any(test, target_family = "wasm"))]
 pub static KNOWN_SUBTAGS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/known_subtags.bin"));
-
-/// The lines of `effect/rules/outdated_api_db.txt` that have a hint, packed.
-pub static OUTDATED_APIS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/outdated_apis.bin"));
 
 /// The bytes of `packed`: their number (4 bytes, little endian), and then a raw
 /// deflate stream or a pack of `model`.
@@ -66,22 +61,60 @@ fn unpack_stream(stream: &[u8], size: usize) -> Vec<u8> {
     (0..size).map(|_| next() as u8).collect()
 }
 
-/// The text of `packed`.
-#[must_use]
-pub fn unpack(packed: &[u8]) -> String {
-    String::from_utf8(unpack_bytes(packed)).expect("a packed text is UTF-8")
+/// A list of texts that build.rs packed. The first read unpacks it.
+pub struct TextList {
+    packed: PackedTexts,
+    texts: OnceLock<Vec<&'static str>>,
 }
+
+/// Bytes for `unpack_bytes`.
+#[cfg(not(target_family = "wasm"))]
+type PackedTexts = &'static [u8];
+/// The place of the list in `TEXT_LISTS`.
+#[cfg(target_family = "wasm")]
+type PackedTexts = usize;
+
+impl TextList {
+    const fn new(packed: PackedTexts) -> Self {
+        Self {
+            packed,
+            texts: OnceLock::new(),
+        }
+    }
+
+    pub fn texts(&'static self) -> &'static [&'static str] {
+        self.texts.get_or_init(|| {
+            #[cfg(not(target_family = "wasm"))]
+            let texts = std::str::from_utf8(unpack_bytes(self.packed).leak());
+            #[cfg(not(target_family = "wasm"))]
+            let texts = texts.expect("build.rs packs texts");
+            #[cfg(target_family = "wasm")]
+            let texts = TEXT_LISTS.text(self.packed, &|_| 0);
+            texts.split_terminator('\u{1f}').collect()
+        })
+    }
+}
+
+// The lists, from build.rs:
+// - `TYPESCRIPT_MESSAGES` and `EFFECT_MESSAGES`: the messages of the diagnostics,
+//   `MESSAGES_PER_LIST` in each list, for `diagnostics/mod.rs`
+// - `BINARY_UNICODE_PROPERTIES`, `SCRIPT_VALUES` and `GENERAL_CATEGORY_VALUES`:
+//   the lists of `frontend/scanner/unicode_property_names.rs`
+// - `FEATURE_MAP`: the lines of `checker/feature_map.txt`
+// - `OUTDATED_APIS`: the lines of `effect/rules/outdated_api_db.txt` that have a
+//   hint
+// - `KIND_NAMES`: the names in Go of the constants of `SyntaxKind`
+include!(concat!(env!("OUT_DIR"), "/text_lists.rs"));
 
 /// The texts of the libs, in the order of `PACKED_LIBS`.
 #[cfg(target_family = "wasm")]
 pub static LIBS: LazyTexts =
     LazyTexts::new(include_bytes!(concat!(env!("OUT_DIR"), "/libs.bin")), 14);
 
-/// The texts of the messages of the diagnostics (`unpack_messages`).
 #[cfg(target_family = "wasm")]
-static MESSAGES: LazyTexts = LazyTexts::new(
-    include_bytes!(concat!(env!("OUT_DIR"), "/messages.bin")),
-    12,
+static TEXT_LISTS: LazyTexts = LazyTexts::new(
+    include_bytes!(concat!(env!("OUT_DIR"), "/text_lists.bin")),
+    13,
 );
 
 /// A pack of texts. The first read of a text unpacks the texts before it too.
@@ -117,22 +150,6 @@ impl LazyTexts {
         }
         texts[index]
     }
-}
-
-/// The texts of some messages of the diagnostics, as build.rs packed them.
-#[cfg(not(target_family = "wasm"))]
-pub type PackedMessages = &'static [u8];
-/// Their place in `MESSAGES`.
-#[cfg(target_family = "wasm")]
-pub type PackedMessages = usize;
-
-/// The texts of `packed`.
-#[must_use]
-pub fn unpack_messages(packed: PackedMessages) -> &'static str {
-    #[cfg(not(target_family = "wasm"))]
-    return unpack(packed).leak();
-    #[cfg(target_family = "wasm")]
-    return MESSAGES.text(packed, &|_| 0);
 }
 
 /// Reads the packed tables: what the writers of build.rs wrote (`write_int`,
