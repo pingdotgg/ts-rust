@@ -117,7 +117,7 @@ pub struct PluginImport {
 // `Option<i64>` (Go `int` is 64-bit).
 // PORT: the derived `==` ignores the `paths` key order, because `IndexMap`
 // equality does. Go `reflect.DeepEqual` sees it: use `deep_equal` for that.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub struct CompilerOptions {
     pub allow_js: Tristate,
     pub allow_arbitrary_extensions: Tristate,
@@ -281,20 +281,16 @@ pub fn empty_compiler_options() -> &'static CompilerOptions {
     EMPTY_COMPILER_OPTIONS.get_or_init(CompilerOptions::default)
 }
 
-impl CompilerOptions {
-    // Go: core/compileroptions.go:183 Clone
-    // Clone creates a shallow copy of the CompilerOptions.
-    // PORT: Go copies every exported field by reflection. The derived
-    // `Clone::clone` copies every field, which is the same set. It is
-    // inline, so each crate that calls it has its own 4 KB copy. This
-    // method is one copy for all.
-    #[allow(clippy::should_implement_trait)]
-    #[inline(never)]
-    #[must_use]
-    pub fn clone(&self) -> Self {
-        Clone::clone(self)
+// Go: core/compileroptions.go:183 Clone
+// Clone creates a shallow copy of the CompilerOptions.
+// PORT: Go copies every exported field by reflection.
+impl Clone for CompilerOptions {
+    fn clone(&self) -> Self {
+        goport_cell::shape::clone_shaped(self)
     }
+}
 
+impl CompilerOptions {
     /// Go `reflect.DeepEqual` of two option sets: `==`, and the same `paths`
     /// key order. Go `OrderedMap` keeps its keys in a slice, and module
     /// resolution and module specifiers try the `paths` patterns in order.

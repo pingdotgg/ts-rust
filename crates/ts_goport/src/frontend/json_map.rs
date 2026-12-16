@@ -7,8 +7,8 @@
 //! adds only a few small functions.
 
 use crate::frontend::json::{JsonDecoder, JsonError, JsonToken, append_json_quote};
-use crate::frontend::json_ext::{unmarshal_kind_error, unmarshal_string_as};
-use crate::frontend::json_shape::{self, Custom, Json, Shape, Shaped, go_type};
+use crate::frontend::json_ext::{GoType, unmarshal_kind_error, unmarshal_string_as};
+use crate::frontend::json_shape::{self, Custom, Json, Shape, Shaped};
 use goport_cell::index_map::{Entry, IndexMap};
 use goport_cell::shape::{Mut, Ref, ShapeRef, View, clone_shaped};
 use goport_cell::sorted_map::SortedMap;
@@ -64,9 +64,9 @@ fn read_ordered_map(dec: &mut JsonDecoder<'_>, map: &mut dyn StringMap) -> Resul
         JsonToken::Null => return Ok(()),
         JsonToken::BeginObject => {}
         _ => {
-            return Err(JsonError {
-                message: "cannot unmarshal non-object JSON value into Map".to_string(),
-            });
+            return Err(JsonError::new(
+                "cannot unmarshal non-object JSON value into Map",
+            ));
         }
     }
     while dec.peek_kind() != b'}' {
@@ -151,8 +151,8 @@ goport_cell::shape_custom!(Json, {V: JsonValueType} IndexMap<String, V>);
 fn read_go_map(
     dec: &mut JsonDecoder<'_>,
     map: &mut dyn StringMap,
-    key_type: &str,
-    value_type: &Shape,
+    key_type: &'static str,
+    value_type: &'static Shape,
 ) -> Result<(), JsonError> {
     match dec.read_token()? {
         JsonToken::Null => {
@@ -165,7 +165,7 @@ fn read_go_map(
         tok => {
             return Err(unmarshal_kind_error(
                 tok.kind(),
-                &format!("map[{key_type}]{}", go_type(value_type)),
+                GoType::Map(key_type, value_type),
             ));
         }
     }

@@ -1,15 +1,17 @@
 //! Port of Go `transformers/transformer.go` plus the shared transformer
 //! contract (`TransformOptions`, `TransformerFactory`) from `chain.go`.
 //!
-//! PORT: Go builds `tx.visitor` once (`transformers/transformer.go:23`) and
-//! returns it from `Visitor()` (`transformer.go:31`). Here each transformer
-//! implements the `Transformer` trait. `TransformerVisit::with_visitor` builds
-//! a `NodeVisitor` for each call with a borrowed callback, so the call does not
-//! allocate. The callback reaches the transformer state through `v.ctx`.
+//! PORT: a Go `*transformers.Transformer` is an emit context and the visitor
+//! `tx.Visitor()` with the callback `tx.visit`. Here each transformer is a
+//! `NodeVisitor` itself (`impl_transformer!`). Go
+//! `tx.Visitor().VisitNode(n)` is `self.visit_node(n)`, and a visitor with
+//! another callback is `self.with(Self::visit_x)`. Go
+//! `tx.TransformSourceFile(file)` is `visit_source_file(tx, file)`.
+//! The emit context lives longer than the transformers, so they have a
+//! plain reference to it (`self.emit_context`).
 
 use crate::prelude::*;
 
-use crate::ast::visitor::NodeVisitor;
 use crate::printer::EmitResolver;
 
 // Go: binder/referenceresolver.go:9 ReferenceResolver
@@ -65,8 +67,8 @@ impl TransformReferenceResolver for EmitResolverReferenceResolver {
 // `use_case_sensitive_file_names` flag; its Go zero value
 // (`CaseInsensitive`) is `false`.
 #[derive(Clone)]
-pub struct TransformOptions {
-    pub context: Rc<EmitContext>,
+pub struct TransformOptions<'a> {
+    pub context: &'a EmitContext,
     pub compiler_options: &'static CompilerOptions,
     pub resolver: Rc<dyn TransformReferenceResolver>,
     pub emit_resolver: Rc<dyn EmitResolver>,
@@ -77,51 +79,28 @@ pub struct TransformOptions {
 }
 
 // Go: transformers/transformer.go:8 Transformer
-/// Go `*transformers.Transformer`. Each Go transformer is a struct that
-/// implements this trait.
-pub trait Transformer {
-    // Go: transformers/transformer.go:27 EmitContext
-    fn emit_context(&self) -> &Rc<EmitContext>;
-
-    // Go: transformers/transformer.go:39 TransformSourceFile
-    fn transform_source_file(&mut self, file: Node) -> Node;
-}
-
 /// A constructed transformer (Go `*transformers.Transformer`).
-pub type TransformerBox = Box<dyn Transformer>;
+pub type TransformerBox<'a> = Box<dyn NodeVisitor<'a> + 'a>;
 
 // Go: transformers/chain.go:37 TransformerFactory
 /// Go `TransformerFactory`. `None` is Go nil.
-pub type TransformerFactory = dyn Fn(&TransformOptions) -> Option<TransformerBox>;
+pub type TransformerFactory = for<'a> fn(&TransformOptions<'a>) -> Option<TransformerBox<'a>>;
 
-/// The Go `Transformer` root visitor for a transformer struct.
-///
-/// Go builds `tx.visitor` once (`transformers/transformer.go:23`) and returns
-/// it from `Visitor()` (`transformer.go:31`). The port builds a `NodeVisitor`
-/// for each `with_visitor` call with a borrowed callback, so the call does not
-/// allocate. The transformer is the visitor context (`v.ctx`).
-/// Go `tx.Visitor().VisitNode(n)`
-/// is `self.with_visitor(|v| v.visit_node(n))`, and Go
-/// `tx.Visitor().VisitEachChild(n)` is `self.with_visitor(|v| v.visit_each_child(n))`.
-// PORT: not in Go. It replaces the `visitor` field of Go `Transformer`.
-pub trait TransformerVisit: Sized {
-    /// Go `tx.EmitContext()`, cloned so the visitor can borrow it.
-    fn emit_context_rc(&self) -> Rc<EmitContext>;
-
-    /// Go `tx.visit`, the callback of the root visitor.
-    fn visit(&mut self, node: Node) -> Node;
-
-    /// Runs `f` with Go `tx.Visitor()`.
-    fn with_visitor<R>(&mut self, f: impl FnOnce(&mut NodeVisitor<'_, &mut Self>) -> R) -> R {
-        let emit_context = self.emit_context_rc();
-        let visit = |node: Node, v: &mut NodeVisitor<'_, &mut Self>| v.ctx.visit(node);
-        let mut visitor = emit_context.new_node_visitor_ref(&visit, self);
-        f(&mut visitor)
-    }
-
-    // Go: transformers/transformer.go:39 TransformSourceFile
-    /// Go `tx.visitor.VisitSourceFile(file)`.
-    fn visit_source_file_root(&mut self, file: Node) -> Node {
-        self.with_visitor(|v| v.visit_source_file(file))
-    }
+/// Makes a struct with a field `emit_context: &'a EmitContext` and a method
+/// `visit(&mut self, Node) -> Node` (Go `tx.visit`) a transformer.
+macro_rules! impl_transformer {
+    ($t:ident) => {
+        impl<'a> NodeVisitor<'a> for $t<'a> {
+            fn visit(&mut self, node: Node) -> Node {
+                $t::visit(self, node)
+            }
+            fn factory(&self) -> &'a crate::ast::NodeFactory {
+                self.emit_context.factory().as_node_factory()
+            }
+            fn emit_context(&self) -> Option<&'a EmitContext> {
+                Some(self.emit_context)
+            }
+        }
+    };
 }
+pub(crate) use impl_transformer;

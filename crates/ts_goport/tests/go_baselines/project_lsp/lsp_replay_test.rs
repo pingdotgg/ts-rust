@@ -138,7 +138,7 @@ fn test_replay() {
 
     let mut init_obj = InitialArguments::default();
     json_unmarshal(first_line.as_bytes(), &mut init_obj, &[])
-        .unwrap_or_else(|err| panic!("failed to parse initial arguments: {}", err.message));
+        .unwrap_or_else(|err| panic!("failed to parse initial arguments: {err}"));
     let mut root_dir_placeholder = "@PROJECT_ROOT@".to_string();
     let mut root_dir_uri_placeholder = "@PROJECT_ROOT_URI@".to_string();
     if !init_obj.root_dir_placeholder.is_empty() {
@@ -156,7 +156,7 @@ fn test_replay() {
             .replace(&root_dir_uri_placeholder, &test_dir_uri.0);
         let mut raw_msg = RawMessage::default();
         json_unmarshal(line.as_bytes(), &mut raw_msg, &[])
-            .unwrap_or_else(|err| panic!("failed to parse message: {}", err.message));
+            .unwrap_or_else(|err| panic!("failed to parse message: {err}"));
         messages.push(raw_msg);
     }
 

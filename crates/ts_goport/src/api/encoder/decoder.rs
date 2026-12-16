@@ -104,7 +104,7 @@ pub fn new_ast_decoder(data: &[u8]) -> Result<AstDecoder<'_>, GoError> {
         ext_data,
         node_off,
         node_count: 0,
-        factory: NodeFactory::new_with_hooks(NodeFactoryHooks::default()),
+        factory: NodeFactory::new(),
         child_buf: Vec::new(),
         all_string_data: &[],
         nodes: Vec::new(),

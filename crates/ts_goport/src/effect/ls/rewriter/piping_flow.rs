@@ -5,7 +5,6 @@
 use crate::effect::ls::rewriter::call;
 use rustc_hash::FxHashMap;
 
-use crate::ast::visitor::{NodeVisitorHooks, new_node_visitor};
 use crate::effect::ls::rewriter::Tracker;
 use crate::effect::typeparser::NodeAt;
 use crate::effect::typeparser::{PipingFlow, Step, TransformationKind, applied_call_of, step_call};
@@ -386,10 +385,11 @@ impl Tracker {
         }
         let result = {
             let f = self.node_factory();
-            let mut visitor = new_node_visitor(
-                |node: Node, v| {
+            let mut visitor = VisitWith {
+                factory: f,
+                visit: &|v, node| {
                     let Some(&index) = steps.get(&node) else {
-                        let updated = v.visit_each_child(node);
+                        let updated = visit_each_child(v, node);
                         if let Some(&kind) = emptied_pipes.get(&node) {
                             // Go: rewriter/piping_flow.go:335 `updated.AsCallExpression()`
                             if !is_call_expression(updated) {
@@ -427,7 +427,7 @@ impl Tracker {
                     if input.is_nil() {
                         return node;
                     }
-                    let subject = v.visit_node(input);
+                    let subject = visit_node(v, input);
                     if index < end {
                         return subject;
                     }
@@ -448,10 +448,7 @@ impl Tracker {
                         NodeFlags::NONE,
                     )
                 },
-                Some(f),
-                NodeVisitorHooks::default(),
-                (),
-            );
+            };
             let visited = visitor.visit_node(target);
             f.deep_clone_node(visited)
         };
