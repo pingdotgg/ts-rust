@@ -63,7 +63,7 @@ use std::sync::Condvar;
 use super::file_jobs::{FileJobs, as_worker, set_checker_of};
 use super::file_queue::FileQueue;
 use super::*;
-use crate::checker::file_job::{CYCLE_CODES, ForeignNodes, Others};
+use crate::checker::file_job::{CYCLE_CODES, ForeignNodes, IMPLICIT_ANY_CODES, Others};
 use crate::checker::frames::JobEnds;
 use crate::checker::store_stats::Stats;
 use crate::emitter::program_emit::PrintedFile;
@@ -621,6 +621,11 @@ impl Pass {
                     &checked.diagnostics,
                 );
             has_sign = has_doubt;
+        }
+        if !checker.no_implicit_any {
+            let is_shown = |error: &Diagnostic| !IMPLICIT_ANY_CODES.contains(&error.code);
+            checked.diagnostics.retain(is_shown);
+            checked.own.retain(is_shown);
         }
         let first = is_open.then(|| checked.diagnostics.clone());
         // Before the file counts as checked (`State::open`).

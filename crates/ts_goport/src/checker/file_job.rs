@@ -232,6 +232,10 @@ pub(crate) const CYCLE_CODES: [i32; 14] = [
     1062, 2303, 2310, 2313, 2456, 2502, 2506, 2577, 2716, 4109, 4110, 7022, 7023, 7024,
 ];
 
+/// The `CYCLE_CODES` that Go reports only with `noImplicitAny`
+/// (`Checker::reports_circles`).
+pub(crate) const IMPLICIT_ANY_CODES: [i32; 3] = [7022, 7023, 7024];
+
 /// The step that takes back one change of a job.
 #[derive(Clone, Copy, Debug)]
 enum Undo {
@@ -1113,6 +1117,13 @@ impl Checker {
             self.job.errors += 1;
             self.log_change(Undo::ErrorCount);
         }
+    }
+
+    /// Is it an error when a value without a type annotation needs itself? In a
+    /// store always: only the error tells where the circle starts. Without
+    /// `noImplicitAny` nobody shows it (`IMPLICIT_ANY_CODES`).
+    pub(crate) fn reports_circles(&self) -> bool {
+        self.no_implicit_any || self.has_frames()
     }
 
     /// `source` and `target` are identical in one direction only, because one

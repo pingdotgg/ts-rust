@@ -432,7 +432,7 @@ impl Checker {
                 return self.error_type;
             }
             // Check if variable has initializer that circularly references the variable itself
-            if self.no_implicit_any
+            if self.reports_circles()
                 && (!is_parameter_declaration(declaration) || declaration.initializer().is_some())
             {
                 let name = self.symbol_to_string(symbol);
