@@ -384,7 +384,7 @@ impl Checker {
         includes
     }
 
-    // Go: checker/checker.go:26859 addTypeToIntersection
+    // Go: checker/checker.go:27262 addTypeToIntersection
     pub fn add_type_to_intersection(
         &mut self,
         type_set: &mut TypeSet,
@@ -419,6 +419,22 @@ impl Checker {
                 if !type_set.contains(&t) {
                     if t.flags().intersects(TypeFlags::UNIT) && includes.intersects(TypeFlags::UNIT)
                     {
+                        // An enum member is a subtype of the plain literal with the same value.
+                        if flags.intersects(TypeFlags::ENUM_LITERAL) {
+                            let literal = self.get_matching_non_enum_literal(t);
+                            if literal.is_some()
+                                && let Some(i) = type_set.iter().position(|&u| u == literal)
+                            {
+                                type_set[i] = t;
+                                return includes | flags & TypeFlags::INCLUDES_MASK;
+                            }
+                        } else if flags.intersects(TypeFlags::STRING_OR_NUMBER_LITERAL)
+                            && includes.intersects(TypeFlags::ENUM_LITERAL)
+                            && (type_set.iter())
+                                .any(|&existing| self.get_matching_non_enum_literal(existing) == t)
+                        {
+                            return includes;
+                        }
                         // We have seen two distinct unit types which means we should reduce to an
                         // empty intersection. Adding TypeFlags.NonPrimitive causes that to happen.
                         includes |= TypeFlags::NON_PRIMITIVE;
@@ -564,12 +580,15 @@ impl Checker {
     }
 
     // Check that the given type has a match in every union. A given type is matched by
-    // an identical type, and a literal type is additionally matched by its corresponding
-    // primitive type, and missingType is matched by undefinedType (and vice versa).
-    // Go: checker/checker.go:26997 eachUnionContains
+    // an identical type, a literal type by its corresponding primitive type, an enum member
+    // by its plain literal, and missingType by undefinedType (and vice versa).
+    // Go: checker/checker.go:27412 eachUnionContains
     pub fn each_union_contains(&self, union_types: &[TypeId], t: TypeId) -> bool {
+        let literal = self.get_matching_non_enum_literal(t);
         for &u in union_types {
-            if !self.union_contains_type(u, t, true /*matchSymbol*/) {
+            if !self.union_contains_type(u, t, true /*matchSymbol*/)
+                && (literal.is_nil() || !self.contains_type(&u.types(), literal))
+            {
                 return false;
             }
         }
@@ -659,6 +678,7 @@ impl Checker {
     // With strictNullChecks every other member goes into the type set, so Go adds NonPrimitive
     // ("two distinct unit types") exactly when the members with a Unit flag have 2 or more
     // identities, after regularization and with `missing_type` mapped to `undefined_type`.
+    // But an enum member can be a subtype of a plain literal: then this is false too.
     // The inputs (TypeFlags of a type that is not a union, the regular type of a literal, the
     // intrinsic types and strictNullChecks) never change after creation, and nothing is kept
     // between rows or calls.
@@ -689,6 +709,10 @@ impl Checker {
                 if unit.is_nil() {
                     unit = t;
                 } else if unit != t {
+                    let is_enum = |t: TypeId| t.flags().intersects(TypeFlags::ENUM_LITERAL);
+                    if is_enum(unit) != is_enum(t) {
+                        return false;
+                    }
                     includes |= TypeFlags::NON_PRIMITIVE;
                 }
             }
@@ -952,6 +976,18 @@ impl Checker {
                 }
             }
             return true;
+        }
+        f(self, t)
+    }
+
+    // Go: checker/checker.go:27568 someContainedType
+    pub fn some_contained_type(
+        &mut self,
+        t: TypeId,
+        f: &mut dyn FnMut(&mut Checker, TypeId) -> bool,
+    ) -> bool {
+        if t.flags().intersects(TypeFlags::UNION_OR_INTERSECTION) {
+            return t.types().into_iter().any(|u| f(self, u));
         }
         f(self, t)
     }
@@ -1419,7 +1455,7 @@ pub fn is_invalid_computed_property_name(node: Node) -> bool {
 }
 
 impl Checker {
-    // Go: checker/checker.go:27407 checkComputedPropertyName
+    // Go: checker/checker.go:27853 checkComputedPropertyName
     pub fn check_computed_property_name(&mut self, node: Node) -> TypeId {
         let mut resolved_type = self.linked_type(node);
         if resolved_type.is_nil() {
@@ -1428,7 +1464,8 @@ impl Checker {
             if is_invalid_computed_property_name(node) {
                 return self.settle_part(frame, NodeType(node), self.error_type);
             }
-            resolved_type = self.check_expression(node.expression());
+            let t = self.check_expression(node.expression());
+            resolved_type = self.get_regular_type_of_literal_type(t);
             self.close_part();
             // The tests below can ask for it again.
             lazy::settle(|| self.set_unfinished(NodeType(node), resolved_type));
@@ -1644,7 +1681,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/checker.go:27540 getIndexedAccessTypeOrUndefined
+    // Go: checker/checker.go:27986 getIndexedAccessTypeOrUndefined
     // Returns `TypeId::NIL` where Go returns nil.
     pub fn get_indexed_access_type_or_undefined(
         &mut self,
@@ -1685,7 +1722,8 @@ impl Checker {
             }
             // Defer the operation by creating an indexed access type.
             let persistent_access_flags = access_flags & AccessFlags::PERSISTENT;
-            let key = get_indexed_access_key(object_type, index_type, access_flags, alias);
+            let key =
+                get_indexed_access_key(object_type, index_type, persistent_access_flags, alias);
             if let Some(t) = self.tables.indexed_access_types.get(key) {
                 return t;
             }

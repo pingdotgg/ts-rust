@@ -787,6 +787,35 @@ impl Checker {
         self.tables.enum_literal_types.insert(&self.heap, key, t)
     }
 
+    // Look up the plain literal that contains this enum member without creating a new type.
+    // PORT: the callers only look if a list has it. So it does not matter that
+    // another job can have made it (`job_order.rs`).
+    // Go: checker/checker.go:26365 getMatchingNonEnumLiteral
+    pub fn get_matching_non_enum_literal(&self, t: TypeId) -> TypeId {
+        let flags = t.flags();
+        if !flags.intersects(TypeFlags::ENUM_LITERAL) {
+            return TypeId::NIL;
+        }
+        let literal = if flags.intersects(TypeFlags::STRING_LITERAL) {
+            let value = t.literal_text();
+            let known = self.tables.string_literal_types.get(value);
+            if known.is_none() && value.len() > LONG_TEXT {
+                let key = text_key(value.as_str());
+                self.tables.long_string_literal_types.get(key)
+            } else {
+                known
+            }
+        } else if flags.intersects(TypeFlags::NUMBER_LITERAL) {
+            let value = self.get_number_literal_value(t);
+            // A Go map never finds NaN.
+            let key = (!value.is_nan()).then(|| NumberKey::from(value));
+            key.and_then(|key| self.tables.number_literal_types.get(key))
+        } else {
+            None
+        };
+        literal.unwrap_or_default()
+    }
+
     // Go: checker/checker.go:25981 isLiteralType
     pub fn is_literal_type(&self, t: TypeId) -> bool {
         if t.flags().intersects(TypeFlags::BOOLEAN) {
