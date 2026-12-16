@@ -157,6 +157,44 @@ fn test_content_mapper_output_extensions_affect_identity() {
     }
 }
 
+// Go: incremental/buildinfo_contentmapper_test.go:72 TestContentMapperIncludeAffectsIdentity (ts#65047)
+#[test]
+fn test_content_mapper_include_affects_identity() {
+    let include = |specs: &[&str]| Some(specs.iter().map(|spec| spec.to_string()).collect());
+    let identity_of =
+        |mapper: &Mapper| mapper.transform_identity(Some(&CompilerOptions::default()));
+    let mut mapper = Mapper {
+        definition: Definition {
+            extensions: vec![".toml".to_string()],
+            output_extensions: Some(SortedMap::from_iter([(
+                ".toml".to_string(),
+                ".js".to_string(),
+            )])),
+            ..Default::default()
+        },
+        manifest: Manifest {
+            name: "mapper".to_string(),
+            version: "1.0.0".to_string(),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let unfiltered = identity_of(&mapper);
+    mapper.definition.include = include(&[]);
+    let empty = identity_of(&mapper);
+    assert_ne!(empty, unfiltered);
+    mapper.definition.include = include(&["**/*.toml"]);
+    let all = identity_of(&mapper);
+    assert_ne!(all, unfiltered);
+    assert_ne!(all, empty);
+    mapper.definition.include = include(&["src/**/*.toml"]);
+    assert_ne!(identity_of(&mapper), all);
+    mapper.definition.include = include(&["**/*.toml"]);
+    assert_eq!(identity_of(&mapper), all);
+    mapper.definition.include = None;
+    assert_eq!(identity_of(&mapper), unfiltered);
+}
+
 // Go: incremental/buildinfo_contentmapper_test.go:72 fakeBuildInfoReader
 struct FakeBuildInfoReader {
     build_info: Option<BuildInfo>,
