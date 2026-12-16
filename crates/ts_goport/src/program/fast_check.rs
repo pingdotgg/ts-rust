@@ -153,6 +153,20 @@ struct Checked {
 /// The number is the same in each run.
 const MOST_TYPES: u32 = 8_000;
 
+/// How much `Checker::all_work` the checks after a sign can do in a program with
+/// this number of nodes in the files that are checked, and in all files. Then
+/// they take less time than a check of the whole program as Go does.
+///
+/// Each of them makes the types of the declaration files that it needs. When
+/// these are almost the whole program, one such check takes as long as all four
+/// checkers of Go, so there is none.
+fn most_work(checked: u64, all: u64) -> u64 {
+    if checked * 8 < all {
+        return 0;
+    }
+    500_000 + 2 * all
+}
+
 /// Why `check_alone` has no answer.
 const ENDS_EARLY: &str = "the check has ended";
 const TOO_MUCH: &str = "the checks of single files cost too much";
@@ -348,7 +362,9 @@ impl Pass {
         } else {
             FileQueue::new(all.clone(), weights, &imports, split.workers)
         };
-        let nodes = order.iter().map(|&it| source_file_info(it).node_count as u64);
+        let nodes = |file: Node| source_file_info(file).node_count as u64;
+        let checked: u64 = all.iter().map(|&i| nodes(files[i])).sum();
+        let budget = most_work(checked, order.iter().map(|&file| nodes(file)).sum());
         let mut results = vec![Some(Checked::default()); files.len()];
         for &i in &all {
             results[i] = None;
@@ -356,7 +372,7 @@ impl Pass {
         Pass {
             declarations: (options().no_emit.is_true() || options().no_emit_on_error.is_true())
                 && options().get_emit_declarations(),
-            budget: OfThreads::new(Budget::new(500_000 + 4 * nodes.sum::<u64>())),
+            budget: OfThreads::new(Budget::new(budget)),
             most_private: 30_000 + 100 * all.len(),
             stopped: OfThreads::new(AtomicBool::new(false)),
             emit: None,
@@ -665,8 +681,8 @@ impl Pass {
         most_types: u32,
         check: Check,
     ) -> Result<Checked, &'static str> {
-        if self.is_stopped() {
-            return Err(ENDS_EARLY);
+        if self.budget.is_over() {
+            return Err(TOO_MUCH);
         }
         let file = self.files[i];
         let line = line_before(file);
@@ -731,9 +747,9 @@ impl Pass {
 
     /// The result of each file of `files` from the checkers of Go. Each of them
     /// has only these files.
-    fn check_again(&self, mut files: Vec<usize>, check: Check) -> Vec<(usize, AsGo)> {
+    fn check_again(&self, mut files: Vec<usize>, check: Check) -> Option<Vec<(usize, AsGo)>> {
         if files.is_empty() {
-            return Vec::new();
+            return Some(Vec::new());
         }
         let checker = |file: usize| place_in_go(self.files[file]).0;
         files.sort_unstable_by_key(|&file| place_in_go(self.files[file]));
@@ -743,8 +759,8 @@ impl Pass {
         Stats::add_sign(|| format!("{} files after the check", lines.concat().len()));
         let nodes = |line: &[usize]| line.iter().map(|&i| self.files[i]).collect();
         let jobs = lines.iter().map(|line| (nodes(line), nodes(line)));
-        let results = self.check_lines(jobs.collect(), check);
-        lines.concat().into_iter().zip(results).collect()
+        let results = self.check_lines(jobs.collect(), check)?;
+        Some(lines.concat().into_iter().zip(results).collect())
     }
 
     /// The files for which another file of their line has asked a question first,
@@ -772,9 +788,13 @@ impl Pass {
     }
 
     /// The results of `files` after the files before them in their lines.
-    fn check_in_lines(&self, files: &BTreeSet<usize>, check: Check) -> Vec<(usize, AsGo)> {
+    fn check_in_lines(
+        &self,
+        files: &BTreeSet<usize>,
+        check: Check,
+    ) -> Option<Vec<(usize, AsGo)>> {
         if files.is_empty() {
-            return Vec::new();
+            return Some(Vec::new());
         }
         Stats::add_sign(|| format!("{} files that are not the first", files.len()));
         let mut lines: BTreeMap<usize, BTreeMap<usize, usize>> = BTreeMap::new();
@@ -789,14 +809,14 @@ impl Pass {
             line.push(last);
             (line, wanted)
         });
-        let results = self.check_lines(jobs.collect(), check);
+        let results = self.check_lines(jobs.collect(), check)?;
         let files = lines.values().flat_map(|wanted| wanted.values().copied());
-        files.zip(results).collect()
+        Some(files.zip(results).collect())
     }
 
     /// A new checker for each line checks its files. The results of the ones
-    /// that are wanted. When `budget` is empty, some are wrong or missing.
-    fn check_lines(&self, lines: Vec<(Vec<Node>, Vec<Node>)>, check: Check) -> Vec<AsGo> {
+    /// that are wanted, or None when that costs too much.
+    fn check_lines(&self, lines: Vec<(Vec<Node>, Vec<Node>)>, check: Check) -> Option<Vec<AsGo>> {
         let workers = checker_count();
         let jobs = lines.into_iter().enumerate().map(|(at, (line, wanted))| {
             let me = at % workers;
@@ -805,7 +825,9 @@ impl Pass {
                 let last = *line.last().expect("not empty");
                 let mut checker = new_checker(me, last, &budget);
                 let (results, _) = with_lookups(|| {
-                    let results = line.into_iter().filter_map(|file| {
+                    // Then the checker can check nothing more.
+                    let files = line.into_iter().take_while(|_| !budget.is_over());
+                    let results = files.filter_map(|file| {
                         if wanted.contains(&file) {
                             return Some(AsGo::new(&mut checker, file, check));
                         }
@@ -820,7 +842,8 @@ impl Pass {
                 results
             })
         });
-        wait_jobs(jobs.collect()).into_iter().flatten().collect()
+        let results = wait_jobs(jobs.collect()).into_iter().flatten().collect();
+        (!self.budget.is_over()).then_some(results)
     }
 
     /// Tests the facts of the checkers after the last file, or when the pass
@@ -916,13 +939,15 @@ impl Pass {
             }
         }
         drop(state);
-        let mut found = self.check_again(again, check);
-        found.extend(self.check_in_lines(&late, check));
-        if self.budget.is_over() {
+        let found = [
+            self.check_again(again, check),
+            self.check_in_lines(&late, check),
+        ];
+        let Some(found) = found.into_iter().collect::<Option<Vec<_>>>() else {
             Stats::add_redo(|| TOO_MUCH.to_string());
             return None;
-        }
-        for (file, AsGo { checked, others }) in found {
+        };
+        for (file, AsGo { checked, others }) in found.into_iter().flatten() {
             results[file] = checked;
             errors.retain(|error| error.job != file || error.is_public);
             errors.extend(others.into_iter().filter_map(|error| {

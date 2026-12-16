@@ -104,7 +104,7 @@ impl Budget {
 
     #[must_use]
     pub fn is_over(&self) -> bool {
-        self.spent.load(Ordering::Relaxed) > self.most
+        self.spent.load(Ordering::Relaxed) >= self.most
     }
 }
 
@@ -379,7 +379,7 @@ impl Checker {
         };
         let work = self.all_work();
         let new = work - self.job_order.paid.replace(work);
-        budget.spent.fetch_add(new, Ordering::Relaxed) + new > budget.most
+        budget.spent.fetch_add(new, Ordering::Relaxed) + new >= budget.most
     }
 
     // ── The files before this one ─────────────────────────────────────
