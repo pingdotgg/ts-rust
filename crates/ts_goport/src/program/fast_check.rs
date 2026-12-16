@@ -200,6 +200,12 @@ fn nodes_of(file: Node) -> u64 {
     source_file_info(file).node_count as u64
 }
 
+/// The checks after the last job can have so many nodes, or a third of all. Each
+/// line has a new checker, which makes all types that its files need. With 63% of
+/// webpack that took longer than the check of the whole program, and with 40% of
+/// jest and 51% of prettier the budget was not enough.
+const MOST_NODES_AGAIN: u64 = 20_000;
+
 /// Why `check_alone` has no answer.
 const ENDS_EARLY: &str = "the check has ended";
 const TOO_MUCH: &str = "the checks of single files cost too much";
@@ -310,6 +316,8 @@ pub(super) struct Pass {
     /// `State::early`.
     done: Condvar,
     early_signs: OfThreads<EarlySigns>,
+    /// The nodes of all files that it checks.
+    checked_nodes: u64,
 }
 
 /// An error that the job of another file has found. Files are positions in
@@ -441,6 +449,7 @@ impl Pass {
             }),
             done: Condvar::new(),
             early_signs,
+            checked_nodes,
             files,
             position,
             imports: Arc::clone(&split.imports),
@@ -715,7 +724,8 @@ impl Pass {
             let is_limited = has_doubt && !by_order;
             let most_types = if is_limited { MOST_TYPES } else { 0 };
             let early = self.wait_for_early(checker, i);
-            let found = early.unwrap_or_else(|| self.check_alone(me, checker, i, most_types, check));
+            let found =
+                early.unwrap_or_else(|| self.check_alone(me, checker, i, most_types, check));
             match found {
                 // Both answers are of some order. This one is the same in each run.
                 Err(ENDS_EARLY) if is_limited && !self.is_stopped() => {}
@@ -968,7 +978,13 @@ impl Pass {
             line.push(last);
             (line, wanted)
         });
-        let results = self.check_lines(jobs.collect(), check)?;
+        let jobs: Vec<_> = jobs.collect();
+        let files = jobs.iter().flat_map(|(line, _)| line);
+        let nodes: u64 = files.map(|&file| nodes_of(file)).sum();
+        if nodes > MOST_NODES_AGAIN && nodes * 3 > self.checked_nodes {
+            return None;
+        }
+        let results = self.check_lines(jobs, check)?;
         let files = lines.values().flat_map(|wanted| wanted.values().copied());
         Some(files.zip(results).collect())
     }

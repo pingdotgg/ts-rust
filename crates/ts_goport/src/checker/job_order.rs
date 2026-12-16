@@ -179,7 +179,8 @@ impl Budget {
         self.spent.fetch_add(new, Ordering::Release);
         let paid = self.paid();
         let is_over = |part: u64| before <= part && paid > part;
-        if is_over(self.most / 2) {
+        // PERF: 80 of 458 configs pay a quarter, and for 61 it is not enough.
+        if is_over(self.most / 4) {
             self.signs.doubt(Doubt::Probably);
         } else if is_over(self.most / 8) {
             self.signs.doubt(Doubt::Perhaps);
@@ -682,13 +683,14 @@ impl Checker {
             let new = count - before;
             let all = signs.private.fetch_add(new, Ordering::Relaxed) + new;
             let most = signs.most_private;
-            // Many jobs with some each say nothing: a project that uses Effect has
-            // 3/4 of the most, and a result.
-            if count > most / 16 {
-                signs.doubt(if all > most / 2 {
-                    Doubt::Probably
-                } else {
-                    Doubt::Perhaps
+            // PERF: of the configs with such a job, 41 of 46 with half of the most
+            // have no result, and 53 of 90 with an eighth. Many jobs with some each
+            // say nothing: a large server that uses Effect has 7/8 of the most.
+            if count > most / 24 {
+                signs.doubt(match all {
+                    all if all > most / 2 => Doubt::Probably,
+                    all if all > most / 8 => Doubt::Perhaps,
+                    _ => Doubt::No,
                 });
             }
             if all > most {
