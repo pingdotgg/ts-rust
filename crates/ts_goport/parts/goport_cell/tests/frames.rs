@@ -842,6 +842,36 @@ fn a_value_does_not_go_out_inside_of_a_computation_of_the_same_place() {
     }
 }
 
+/// A statement inside of another one is lost: it has read a private value, and
+/// another thread has given its place another one. The caller does not run it
+/// again before the outer one, so a value that comes now can miss a part of it.
+#[test]
+fn no_value_goes_out_after_a_lost_statement() {
+    let mut frames = Frames::<u32>::new(true);
+    let begin = |frames: &mut Frames<u32>| {
+        frames.begin(0, 0);
+        let is_final = frames.low() == FINAL;
+        assert!(frames.end().is_none());
+        is_final
+    };
+    let outer = frames.begin_statement(false);
+    frames.begin(0, 0);
+    frames.depends_on(0);
+    frames.put(1, 0, 7);
+    assert!(frames.end().is_none());
+    assert!(begin(&mut frames));
+    let inner = frames.begin_statement(false);
+    assert_eq!(frames.get(1), 7);
+    let mixed = frames.first_mixed(|_| 8);
+    let ended = frames.end_statement(inner, mixed);
+    assert!(matches!(ended, Ended::LostAround));
+    assert!(!begin(&mut frames));
+    let mixed = frames.first_mixed(|_| 8);
+    assert!(matches!(frames.end_statement(outer, mixed), Ended::Lost));
+    let _again = frames.begin_statement(false);
+    assert!(begin(&mut frames));
+}
+
 /// A long run: see the start of the file. `STRESS_SEED`: the first program.
 #[test]
 #[ignore = "it takes as long as you say"]
