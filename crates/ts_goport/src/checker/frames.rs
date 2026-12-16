@@ -1912,6 +1912,8 @@ impl Checker {
                 self.reach_limit();
             }
             let statement = self.frames.values.begin_statement(is_last);
+            // `run` begins to count at 0 (`Checker::expression`).
+            self.infer_memo.checked_expressions += 1;
             run(self);
             let low = self.low();
             #[cfg(feature = "stress")]
@@ -2085,6 +2087,11 @@ impl Checker {
     #[inline(always)]
     pub(crate) fn low_for_cache(&self) -> Time {
         self.frames.values.low_for_cache()
+    }
+
+    /// How many values only this job knows.
+    pub(crate) fn private_values(&self) -> usize {
+        self.frames.values.len()
     }
 
     /// Moves when unfinished state is read. A cache that is not a fact and
