@@ -642,8 +642,8 @@ impl Natural {
         rest as u32
     }
 
-    // PERF: from the highest digit down. Then the compiler makes each division
-    // by the constant a multiplication, 10 times faster than `divide`.
+    // PERF: from the highest digit down, with divisions by a constant only.
+    // They are multiplications in a native build: 1.7 times faster than `divide`.
     fn to_decimal(&self) -> String {
         let ten_to_9 = u64::from(TEN_TO_9);
         let halves = self.0.iter().rev();
