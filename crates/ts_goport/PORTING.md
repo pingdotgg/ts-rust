@@ -177,6 +177,14 @@ counts bytes.
   - `goport_cell::index_map::{IndexMap, IndexSet}` keep the order of insertion: for output.
   - `goport_cell::sorted_map::SortedMap` is a small map in the order of its keys.
 - **Memory outside of the heap** (`Vec`, `String`, `Box`, `Rc`) comes from the allocator in `alloc.rs`.
+- **The wasm module frees almost nothing**, because its memory goes away with the run (`scripts/wasm/std.patch`).
+  There a `Vec`, `Box`, `Rc`, `Arc` or `BTreeMap` has no drop code: it does not free its memory, and it does not
+  drop what it holds. For your code this means:
+  - Memory that a run must have back is a `Frees`, or goes through `give_back` (`goport_cell`). Use it for a large
+    table, and for a list that each file or each project makes again.
+  - A `Drop` that does more than free memory must not be inside of one of these types.
+  - `Rc::get_mut`, `make_mut`, `try_unwrap` and `strong_count` say "shared" after the first clone, and
+    `Weak::upgrade` gives the value also after the last owner is gone. `RefMut::map_split` is not there.
 - `unsafe` is only in `goport_cell`. `Cargo.toml` forbids it in `ts_goport` and in the other parts crates.
 
 ## Checker data (`checker/type_objects.rs`)
