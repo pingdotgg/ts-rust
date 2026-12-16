@@ -1225,6 +1225,7 @@ impl Checker {
 
     /// `store`: more checkers can go on after its start (`Checker::start`).
     pub(crate) fn first(checker_index: usize, store: bool) -> Checker {
+        goport_cell::writers::end();
         bind_all();
         let program = prog();
         let files: Vec<Node> = program.source_files().map(|f| f.root).collect();

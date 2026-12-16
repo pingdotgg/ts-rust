@@ -83,6 +83,11 @@ mod on {
         IS_WORKER.set(true);
     }
 
+    /// This thread runs no worker any more.
+    pub fn end() {
+        IS_WORKER.set(false);
+    }
+
     /// The store has ended.
     pub fn stop() {
         IS_ON.store(false, Relaxed);
@@ -200,6 +205,8 @@ mod on {
     #[inline(always)]
     pub fn begin() {}
     #[inline(always)]
+    pub fn end() {}
+    #[inline(always)]
     pub fn stop() {}
     #[inline(always)]
     pub(crate) fn take(_first_page: u32, _pages: u32) {}
@@ -218,7 +225,7 @@ mod on {
     }
 }
 
-pub use on::{begin, stop};
+pub use on::{begin, end, stop};
 pub(crate) use on::{check, give, note, take};
 
 #[cfg(all(test, debug_assertions, target_pointer_width = "64"))]
