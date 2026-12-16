@@ -214,10 +214,8 @@ impl Checker {
     }
 
     // Go: checker/nodebuilderscopes.go:184 bindPatternWorker (closure in enterNewScope)
-    // PORT: the Go closure returns after the first element it handles, and so
-    // does this method.
     fn enter_new_scope_bind_pattern(&mut self, p: Node, adds: &mut Vec<(Name, SymbolId)>) {
-        if let Some(e) = p.elements().iter().next() {
+        for e in p.elements() {
             match e.kind() {
                 SyntaxKind::OmittedExpression => {}
                 SyntaxKind::BindingElement => self.enter_new_scope_bind_element(e, adds),

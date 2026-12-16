@@ -15,6 +15,7 @@ pub struct ESModuleTransformer<'a> {
     get_emit_module_format_of_file: Rc<dyn Fn(Node) -> ModuleKind>,
     /// ts#64581: the output extension rewrites of the content mappers.
     content_mapper_extension_rewrites: Vec<crate::frontend::tspath::ExtensionRewrite>,
+    content_mapper_extension_for_file_name: Option<fn(&str) -> String>,
     /// ts#64581: Go `caseSensitivity`.
     use_case_sensitive_file_names: bool,
     current_source_file: Node,
@@ -35,6 +36,7 @@ pub fn new_es_module_transformer<'a>(opts: &TransformOptions<'a>) -> Transformer
         compiler_options,
         get_emit_module_format_of_file: opts.get_emit_module_format_of_file.clone(),
         content_mapper_extension_rewrites: opts.content_mapper_extension_rewrites.clone(),
+        content_mapper_extension_for_file_name: opts.content_mapper_extension_for_file_name,
         use_case_sensitive_file_names: opts.use_case_sensitive_file_names,
         current_source_file: Node::NIL,
         import_require_statements: None,
@@ -44,6 +46,19 @@ pub fn new_es_module_transformer<'a>(opts: &TransformOptions<'a>) -> Transformer
 impl_transformer!(ESModuleTransformer);
 
 impl ESModuleTransformer<'_> {
+    /// Go `rewriteModuleSpecifier` with the fields of this transformer.
+    fn rewrite_module_specifier(&self, node: Node) -> Node {
+        rewrite_module_specifier(
+            self.emit_context,
+            node,
+            self.compiler_options,
+            &self.content_mapper_extension_rewrites,
+            self.use_case_sensitive_file_names,
+            self.current_source_file,
+            self.content_mapper_extension_for_file_name,
+        )
+    }
+
     // Go: transformers/moduletransforms/esmodule.go:38 ESModuleTransformer.visit
     /// Visits source elements that are not top-level or top-level nested statements.
     fn visit(&mut self, node: Node) -> Node {
@@ -64,6 +79,11 @@ impl ESModuleTransformer<'_> {
             .compiler_options
             .rewrite_relative_import_extensions
             .is_true()
+            && (!self
+                .compiler_options
+                .disable_dynamic_import_extension_rewriting
+                .is_true()
+                || node.arguments().first().is_some_and(is_string_literal_like))
             && ((is_import_call(node) && !node.arguments().is_empty())
                 || (is_in_js_file(node)
                     && is_require_call(node, false /*requireStringLiteralLikeArgument*/)))
@@ -148,13 +168,7 @@ impl ESModuleTransformer<'_> {
             return node;
         }
         let ec = self.emit_context;
-        let updated_module_specifier = rewrite_module_specifier(
-            ec,
-            node.module_specifier(),
-            self.compiler_options,
-            &self.content_mapper_extension_rewrites,
-            self.use_case_sensitive_file_names,
-        );
+        let updated_module_specifier = self.rewrite_module_specifier(node.module_specifier());
         let import_clause = self.visit_node(node.import_clause());
         let attributes = self.visit_node(node.attributes());
         ec.factory().update_import_declaration(
@@ -250,13 +264,7 @@ impl ESModuleTransformer<'_> {
 
         let ec = self.emit_context;
         let f = ec.factory();
-        let updated_module_specifier = rewrite_module_specifier(
-            ec,
-            node.module_specifier(),
-            self.compiler_options,
-            &self.content_mapper_extension_rewrites,
-            self.use_case_sensitive_file_names,
-        );
+        let updated_module_specifier = self.rewrite_module_specifier(node.module_specifier());
         if self.compiler_options.module > ModuleKind::ES2015
             || node.export_clause().is_nil()
             || !is_namespace_export(node.export_clause())
@@ -324,13 +332,7 @@ impl ESModuleTransformer<'_> {
         let expression = self.visit_node(node.expression());
 
         let argument = if is_string_literal_like(args[0]) {
-            rewrite_module_specifier(
-                ec,
-                args[0],
-                self.compiler_options,
-                &self.content_mapper_extension_rewrites,
-                self.use_case_sensitive_file_names,
-            )
+            self.rewrite_module_specifier(args[0])
         } else {
             f.new_rewrite_relative_import_extensions_helper(
                 args[0],
@@ -373,16 +375,7 @@ impl ESModuleTransformer<'_> {
 
         let mut args = Nodes::new();
         if module_name.is_some() {
-            args.push(
-                f,
-                rewrite_module_specifier(
-                    ec,
-                    module_name,
-                    self.compiler_options,
-                    &self.content_mapper_extension_rewrites,
-                    self.use_case_sensitive_file_names,
-                ),
-            );
+            args.push(f, self.rewrite_module_specifier(module_name));
         }
 
         if self.compiler_options.get_emit_module_kind() == ModuleKind::PRESERVE {

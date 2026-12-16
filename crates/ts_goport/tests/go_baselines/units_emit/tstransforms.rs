@@ -265,6 +265,7 @@ pub(crate) fn transform_options<'a>(
             panic!("invalid memory address or nil pointer dereference: GetEmitModuleFormatOfFile")
         }),
         content_mapper_extension_rewrites: Vec::new(),
+        content_mapper_extension_for_file_name: None,
         use_case_sensitive_file_names: false,
     }
 }
@@ -511,6 +512,7 @@ fn test_import_elision() {
                     }),
                     // Go zero values (ts#64581).
                     content_mapper_extension_rewrites: Vec::new(),
+                    content_mapper_extension_for_file_name: None,
                     use_case_sensitive_file_names: false,
                 };
                 let mut tx = new_type_eraser_transformer(&opts).expect("type eraser");

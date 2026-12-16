@@ -6,10 +6,7 @@
 //!
 
 use crate::declarations::SymbolTrackerSharedState;
-use crate::declarations::diagnostics::{
-    GetSymbolAccessibilityDiagnostic, SymbolAccessibilityDiagnostic,
-    create_get_symbol_accessibility_diagnostic_for_node,
-};
+use crate::declarations::diagnostics::{DiagnosticContext, SymbolAccessibilityDiagnostic};
 use crate::declarations::transform::{
     DECLARATION_EMIT_INTERNAL_NODE_BUILDER_FLAGS, DECLARATION_EMIT_NODE_BUILDER_FLAGS,
     DeclarationTransformer, ThisPropertyAssignmentKey, create_empty_exports, flatten_syntax_lists,
@@ -20,9 +17,7 @@ use crate::declarations::util::{
     is_declaration_and_not_visible, is_enclosing_declaration,
 };
 use crate::prelude::*;
-use crate::printer::{
-    AutoGenerateOptions, EmitFlags, GeneratedIdentifierFlags, SymbolAccessibilityResult,
-};
+use crate::printer::{AutoGenerateOptions, EmitFlags, GeneratedIdentifierFlags};
 use crate::transformers::utilities::is_simple_inlineable_expression;
 
 impl DeclarationTransformer<'_> {
@@ -112,16 +107,24 @@ impl DeclarationTransformer<'_> {
             let specifier = input.text();
             let rewrites = self.host.content_mapper_extension_rewrites();
             let use_case_sensitive_file_names = self.host.use_case_sensitive_file_names();
+            let current_source_file = self.state.borrow().current_source_file;
+            let rewrites = crate::contentmapper::rewrites_for_import(
+                &rewrites,
+                source_file_file_name(current_source_file),
+                specifier,
+                Some(&|file: &str| self.host.content_mapper_extension_for_file_name(file)),
+                use_case_sensitive_file_names,
+            );
             if !crate::frontend::tspath::should_rewrite_module_specifier_extension(
                 specifier,
-                &rewrites,
+                rewrites,
                 use_case_sensitive_file_names,
             ) {
                 return input;
             }
             if let Some(rewritten) = crate::frontend::tspath::rewrite_module_specifier_extension(
                 specifier,
-                &rewrites,
+                rewrites,
                 use_case_sensitive_file_names,
             ) {
                 let result = self
@@ -234,16 +237,11 @@ impl DeclarationTransformer<'_> {
 
         let old_error_name_node = self.state.borrow().error_name_node;
         self.state.borrow_mut().error_name_node = node.name();
-        let mut old_diag: Option<GetSymbolAccessibilityDiagnostic> = None;
+        let mut old_diag = DiagnosticContext::None;
         if !self.suppress_new_diagnostic_contexts {
-            old_diag = self
-                .state
-                .borrow()
-                .get_symbol_accessibility_diagnostic
-                .clone();
+            old_diag = self.state.borrow().diagnostic_context;
             if can_produce_diagnostics(node) {
-                self.state.borrow_mut().get_symbol_accessibility_diagnostic =
-                    Some(create_get_symbol_accessibility_diagnostic_for_node(node));
+                self.state.borrow_mut().diagnostic_context = DiagnosticContext::Node(node);
             }
         }
         let mut flags = DECLARATION_EMIT_NODE_BUILDER_FLAGS;
@@ -273,7 +271,7 @@ impl DeclarationTransformer<'_> {
 
         self.state.borrow_mut().error_name_node = old_error_name_node;
         if !self.suppress_new_diagnostic_contexts {
-            self.state.borrow_mut().get_symbol_accessibility_diagnostic = old_diag;
+            self.state.borrow_mut().diagnostic_context = old_diag;
         }
         if type_node.is_nil() {
             return ec.factory().new_keyword_type_node(SyntaxKind::AnyKeyword);
@@ -324,13 +322,16 @@ impl DeclarationTransformer<'_> {
         {
             let res = self.transform_import_declaration(input);
             if res.is_some() && res.kind() != SyntaxKind::ImportDeclaration {
-                let res = self
-                    .emit_context
-                    .factory()
-                    .as_node_factory()
-                    .clone_node(res);
-                set_node_kind(res, SyntaxKind::ImportDeclaration);
-                return res;
+                let replacement = self.emit_context.factory().new_import_declaration(
+                    res.modifiers(),
+                    res.import_clause(),
+                    res.module_specifier(),
+                    res.attributes(),
+                );
+                set_node_flags(replacement, res.flags());
+                set_node_loc(replacement, res.loc());
+                self.emit_context.set_original(replacement, res);
+                return replacement;
             }
             return res;
         }
@@ -363,14 +364,10 @@ impl DeclarationTransformer<'_> {
         let can_produce_diagnostic = can_produce_diagnostics(input);
         let (old_diag, old_name) = {
             let state = self.state.borrow();
-            (
-                state.get_symbol_accessibility_diagnostic.clone(),
-                state.error_name_node,
-            )
+            (state.diagnostic_context, state.error_name_node)
         };
         if can_produce_diagnostic {
-            self.state.borrow_mut().get_symbol_accessibility_diagnostic =
-                Some(create_get_symbol_accessibility_diagnostic_for_node(input));
+            self.state.borrow_mut().diagnostic_context = DiagnosticContext::Node(input);
         }
         let save_needs_declare = self.needs_declare;
 
@@ -394,7 +391,7 @@ impl DeclarationTransformer<'_> {
         self.enclosing_declaration = previous_enclosing_declaration;
         {
             let mut state = self.state.borrow_mut();
-            state.get_symbol_accessibility_diagnostic = old_diag;
+            state.diagnostic_context = old_diag;
             state.error_name_node = old_name;
         }
         self.needs_declare = save_needs_declare;
@@ -606,19 +603,14 @@ impl DeclarationTransformer<'_> {
         let ctor = get_first_constructor_with_body(class_node);
         let mut parameter_properties = Nodes::new();
         if ctor.is_some() {
-            let old_diag = self
-                .state
-                .borrow()
-                .get_symbol_accessibility_diagnostic
-                .clone();
+            let old_diag = self.state.borrow().diagnostic_context;
             for param in ctor.parameters().iter() {
                 if !has_syntactic_modifier(param, ModifierFlags::PARAMETER_PROPERTY_MODIFIER)
                     || self.should_strip_internal(param)
                 {
                     continue;
                 }
-                self.state.borrow_mut().get_symbol_accessibility_diagnostic =
-                    Some(create_get_symbol_accessibility_diagnostic_for_node(param));
+                self.state.borrow_mut().diagnostic_context = DiagnosticContext::Node(param);
                 if param.name().kind() == SyntaxKind::Identifier {
                     let modifiers = self.ensure_modifiers(param);
                     let name = param.name();
@@ -640,7 +632,7 @@ impl DeclarationTransformer<'_> {
                     parameter_properties.extend(f, &elems);
                 }
             }
-            self.state.borrow_mut().get_symbol_accessibility_diagnostic = old_diag;
+            self.state.borrow_mut().diagnostic_context = old_diag;
         }
 
         // When the class has at least one private identifier, create a unique constant identifier to retain the nominal typing behavior
@@ -725,15 +717,11 @@ impl DeclarationTransformer<'_> {
                     AutoGenerateOptions::of(GeneratedIdentifierFlags::OPTIMISTIC),
                 );
                 let input_name = input.name();
-                self.state.borrow_mut().get_symbol_accessibility_diagnostic = Some(Rc::new(
-                    move |_: &SymbolAccessibilityResult| {
-                        Some(SymbolAccessibilityDiagnostic {
+                self.state.borrow_mut().diagnostic_context = DiagnosticContext::Custom(SymbolAccessibilityDiagnostic {
                             diagnostic_message: diag::X_extends_clause_of_exported_class_0_has_or_is_using_private_name_1,
                             error_node: extends_clause,
                             type_name: input_name,
-                        })
-                    },
-                ));
+                        });
 
                 let type_of_expression = self.resolver.create_type_of_expression(
                     extends_clause.expression(),

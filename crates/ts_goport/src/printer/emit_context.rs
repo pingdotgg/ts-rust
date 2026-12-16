@@ -32,6 +32,7 @@ pub struct EmitContext {
     pub(crate) auto_generate: RefCell<FxHashMap<Node, AutoGenerateInfo>>,
     pub(crate) text_source: RefCell<FxHashMap<Node, Node>>,
     pub(crate) original: RefCell<Originals>,
+    pub(crate) display: RefCell<FxHashMap<Node, NodeList>>,
     pub(crate) emit_nodes: RefCell<EmitNodes>,
     pub(crate) assigned_name: RefCell<FxHashMap<Node, Node>>,
     pub(crate) class_this: RefCell<FxHashMap<Node, Node>>,
@@ -80,6 +81,7 @@ fn new_emit_context_in(memory: Option<NodeMemory>) -> Rc<EmitContext> {
         auto_generate: RefCell::default(),
         text_source: RefCell::default(),
         original: RefCell::default(),
+        display: RefCell::default(),
         emit_nodes: RefCell::default(),
         assigned_name: RefCell::default(),
         class_this: RefCell::default(),
@@ -91,7 +93,8 @@ fn new_emit_context_in(memory: Option<NodeMemory>) -> Rc<EmitContext> {
 
 /// The nodes and the side tables of an `EmitContext` after the transforms,
 /// for a print on another thread (`program_emit`). The variable and lexical
-/// scopes are not in it: they are empty then.
+/// scopes are not in it: they are empty then. Display type arguments are not
+/// in it: only the node builder of a hover or a message makes them.
 // PORT: not in Go, where threads share the context. The hooks of the context
 // are `Rc`s, so the context itself stays on its thread.
 pub struct PrintTables {
@@ -118,6 +121,7 @@ impl EmitContext {
             .factory
             .memory()
             .expect("a context that owns its nodes");
+        debug_assert!(self.display.borrow().is_empty());
         PrintTables {
             auto_generate: self.auto_generate.take(),
             text_source: self.text_source.take(),
@@ -596,6 +600,41 @@ impl EmitContext {
         if let Some(source) = emit_nodes.try_get(original).map(|e| e.copied_fields()) {
             emit_nodes.get(node).copy_from(source);
         }
+        let mut display = self.display.borrow_mut();
+        // PERF: no lookup in the usual case, an empty table.
+        if !display.is_empty()
+            && let Some(&type_arguments) = display.get(&original)
+        {
+            display.insert(node, type_arguments);
+        }
+    }
+
+    // Go: printer/emitcontext.go:564 DisplayTypeArguments
+    /// The type arguments shown with `node`: after an identifier in an entity
+    /// name or property access, as in `C<string>.x`, or in place of a
+    /// signature's type parameters, as in `<string>(value: string)`. They may
+    /// include type parameter declarations, as in
+    /// `C<out T extends string = "a">.prototype`. Nil when there are none.
+    #[inline]
+    #[must_use]
+    pub fn display_type_arguments(&self, node: Node) -> NodeList {
+        let display = self.display.borrow();
+        if display.is_empty() {
+            return NodeList::NIL;
+        }
+        display.get(&node).copied().unwrap_or(NodeList::NIL)
+    }
+
+    // Go: printer/emitcontext.go:568 SetDisplayTypeArguments
+    pub fn set_display_type_arguments(&self, node: Node, type_arguments: NodeList) {
+        self.display.borrow_mut().insert(node, type_arguments);
+    }
+
+    // Go: printer/emitcontext.go:577 ClearDisplayTypeArguments
+    /// Removes all display type arguments, so they are not retained once
+    /// their nodes have been printed.
+    pub fn clear_display_type_arguments(&self) {
+        self.display.borrow_mut().clear();
     }
 
     // Go: printer/emitcontext.go:458 Original
@@ -1478,5 +1517,6 @@ impl EmitContext {
             forget_keys(&mut map.borrow_mut(), nodes);
         }
         forget_keys(&mut self.auto_generate.borrow_mut(), nodes);
+        self.clear_display_type_arguments();
     }
 }

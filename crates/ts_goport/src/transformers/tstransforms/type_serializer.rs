@@ -597,8 +597,9 @@ fn get_set_accessor_type_annotation_node(node: Node) -> Node {
 // Go: transformers/tstransforms/typeserializer.go:78 getAccessorTypeNode
 fn get_accessor_type_node(node: Node, container: Node) -> Node {
     let accessors = get_all_accessor_declarations(&container.members(), node);
-    if accessors.set_accessor.is_some() {
-        return get_set_accessor_type_annotation_node(accessors.set_accessor);
+    let type_node = get_set_accessor_type_annotation_node(accessors.set_accessor);
+    if type_node.is_some() {
+        return type_node;
     }
     if accessors.get_accessor.is_some() {
         return accessors.get_accessor.type_();

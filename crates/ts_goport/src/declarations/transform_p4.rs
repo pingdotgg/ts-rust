@@ -10,13 +10,12 @@
 //! runs the cleanup in a `defer`, so every return path below runs it.
 
 use crate::declarations::SymbolTrackerSharedState;
-use crate::declarations::diagnostics::{
-    create_diagnostic_for_node, create_get_symbol_accessibility_diagnostic_for_node,
-};
+use crate::declarations::diagnostics::{DiagnosticContext, create_diagnostic_for_node};
 use crate::declarations::transform::{
     DECLARATION_EMIT_INTERNAL_NODE_BUILDER_FLAGS, DECLARATION_EMIT_NODE_BUILDER_FLAGS,
     DeclarationTransformer, flatten_syntax_lists,
 };
+use crate::declarations::transform_p2::can_transform_cjs_require_to_import;
 use crate::declarations::util::{
     can_produce_diagnostics, can_reuse_modifier_nodes, get_binding_name_visible, is_always_type,
     is_declaration_and_not_visible, mask_modifier_flags, should_emit_function_properties,
@@ -80,10 +79,34 @@ impl DeclarationTransformer<'_> {
             .common_js_module_indicator()
             .is_some()
         {
-            let is_import = is_variable_declaration_initialized_to_require;
-            let imports = Nodes::filter(f, &input_nodes, &mut |n| is_import(n));
-            input_nodes = Nodes::filter(f, &input_nodes, &mut |n| !is_import(n));
+            let mut normal_declarations = Nodes::new();
+            let mut imports = Nodes::new();
+            let mut partial_imports = Nodes::new();
+            for &n in input_nodes.iter() {
+                if !is_variable_declaration_initialized_to_require(n) {
+                    normal_declarations.push(f, n);
+                } else if can_transform_cjs_require_to_import(n) {
+                    imports.push(f, n);
+                } else {
+                    // dynamic, nested and rest bindings are declared as variables, and static identifier bindings are imported
+                    normal_declarations.push(f, n);
+                    partial_imports.push(f, n);
+                }
+            }
+            input_nodes = normal_declarations;
             extra_imports = self.visit_slice(&imports);
+            for &n in partial_imports.iter() {
+                // match visitDeclarationSubtree's @internal and visibility checks
+                if self.should_strip_internal(n)
+                    || is_declaration_and_not_visible(self.emit_context, &*self.resolver, n)
+                {
+                    continue;
+                }
+                let import = self.transform_cjs_require_variable_declaration(n);
+                if import.is_some() {
+                    extra_imports.push(f, import);
+                }
+            }
         }
 
         let nodes = self.visit_slice(&input_nodes);
@@ -245,16 +268,11 @@ impl DeclarationTransformer<'_> {
         }
         let old_error_name_node = self.state.borrow().error_name_node;
         self.state.borrow_mut().error_name_node = node.name();
-        let mut old_diag = None;
+        let mut old_diag = DiagnosticContext::None;
         if !self.suppress_new_diagnostic_contexts {
-            old_diag = self
-                .state
-                .borrow()
-                .get_symbol_accessibility_diagnostic
-                .clone();
+            old_diag = self.state.borrow().diagnostic_context;
             if can_produce_diagnostics(node) {
-                self.state.borrow_mut().get_symbol_accessibility_diagnostic =
-                    Some(create_get_symbol_accessibility_diagnostic_for_node(node));
+                self.state.borrow_mut().diagnostic_context = DiagnosticContext::Node(node);
             }
         }
 
@@ -281,7 +299,7 @@ impl DeclarationTransformer<'_> {
 
         self.state.borrow_mut().error_name_node = old_error_name_node;
         if !self.suppress_new_diagnostic_contexts {
-            self.state.borrow_mut().get_symbol_accessibility_diagnostic = old_diag;
+            self.state.borrow_mut().diagnostic_context = old_diag;
         }
         type_parameters
     }
@@ -308,14 +326,9 @@ impl DeclarationTransformer<'_> {
     pub(crate) fn ensure_parameter(&mut self, p: Node) -> Node {
         let ec = self.emit_context;
         let f = ec.factory();
-        let old_diag = self
-            .state
-            .borrow()
-            .get_symbol_accessibility_diagnostic
-            .clone();
+        let old_diag = self.state.borrow().diagnostic_context;
         if !self.suppress_new_diagnostic_contexts {
-            self.state.borrow_mut().get_symbol_accessibility_diagnostic =
-                Some(create_get_symbol_accessibility_diagnostic_for_node(p));
+            self.state.borrow_mut().diagnostic_context = DiagnosticContext::Node(p);
         }
         let mut question_token = Node::NIL;
         if self.resolver.is_optional_parameter(p) {
@@ -337,7 +350,7 @@ impl DeclarationTransformer<'_> {
             type_node,
             initializer,
         );
-        self.state.borrow_mut().get_symbol_accessibility_diagnostic = old_diag;
+        self.state.borrow_mut().diagnostic_context = old_diag;
         result
     }
 
@@ -406,15 +419,10 @@ impl DeclarationTransformer<'_> {
                 f.update_external_module_reference(decl.module_reference(), rewritten),
             )
         } else {
-            let old_diag = self
-                .state
-                .borrow()
-                .get_symbol_accessibility_diagnostic
-                .clone();
-            self.state.borrow_mut().get_symbol_accessibility_diagnostic =
-                Some(create_get_symbol_accessibility_diagnostic_for_node(decl));
+            let old_diag = self.state.borrow().diagnostic_context;
+            self.state.borrow_mut().diagnostic_context = DiagnosticContext::Node(decl);
             self.check_entity_name_visibility(decl.module_reference(), self.enclosing_declaration);
-            self.state.borrow_mut().get_symbol_accessibility_diagnostic = old_diag;
+            self.state.borrow_mut().diagnostic_context = old_diag;
             decl
         }
     }
@@ -654,6 +662,10 @@ impl DeclarationTransformer<'_> {
                 return result;
             }
         }
+        if is_no_substitution_template_literal(name_expr) {
+            // template literals aren't valid module export names
+            return f.new_string_literal(name_expr.text(), TokenFlags::NONE);
+        }
         name_expr
     }
 
@@ -859,9 +871,12 @@ impl DeclarationTransformer<'_> {
             return;
         }
 
+        let is_renamed = local_name.text() != export_name.text();
+
         let mut var_modifiers = ModifierList::NIL;
 
-        if preexisting_expando_has_export {
+        // A renamed local is only exposed through its `export { local as name }` alias, so it must stay private
+        if preexisting_expando_has_export && !is_renamed {
             var_modifiers = f.new_modifier_list(&f.new_modifiers(ModifierFlags::EXPORT));
         }
 
@@ -897,7 +912,7 @@ impl DeclarationTransformer<'_> {
             )],
         );
 
-        if local_name.text() != export_name.text() {
+        if is_renamed {
             let named_exports = f.new_named_exports(f.new_node_list(&[f.new_export_specifier(
                 false, /*isTypeOnly*/
                 local_name,
@@ -1033,6 +1048,31 @@ impl DeclarationTransformer<'_> {
                     Node::NIL, /*body*/
                 ),
             );
+        } else if default_export && is_class_declaration(declaration) {
+            // The namespace holding the expando members copies the host's modifiers, and `export default namespace` is invalid,
+            // so a default-exported class is emitted as `declare class C {}` followed by `export default C;`, like functions are.
+            let result = self.transform_top_level_declaration(declaration);
+            if result.is_nil() {
+                self.expando_hosts.insert(id, Node::NIL);
+                cleanup.run(self);
+                return;
+            }
+            // the class may be preceded by a synthesized `_base` variable for its `extends` clause
+            for &statement in flatten_syntax_lists(f, &[result]).iter() {
+                let statement = if is_class_declaration(statement) {
+                    f.update_class_declaration(
+                        statement,
+                        modifiers,
+                        statement.name(),
+                        statement.type_parameter_list(),
+                        statement.heritage_clauses(),
+                        statement.member_list(),
+                    )
+                } else {
+                    statement
+                };
+                replacement.push(f, statement);
+            }
         } else {
             let result = self.transform_top_level_declaration(declaration);
             self.expando_hosts.insert(id, result);
@@ -1040,10 +1080,12 @@ impl DeclarationTransformer<'_> {
             return;
         }
 
-        SymbolTrackerSharedState::report_expando_function_errors(&self.state, &mut || {
-            self.resolver
-                .get_properties_of_container_function(declaration)
-        });
+        if !is_class_declaration(declaration) {
+            SymbolTrackerSharedState::report_expando_function_errors(&self.state, &mut || {
+                self.resolver
+                    .get_properties_of_container_function(declaration)
+            });
+        }
 
         if default_export {
             if is_source_file(declaration.parent()) {

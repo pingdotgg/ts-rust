@@ -528,7 +528,7 @@ fn parenthesize_arrow_function1() {
             f.new_node_list(&[]),
             nil(), /*returnType*/
             nil(), /*fullSignature*/
-            f.new_token(SyntaxKind::EqualsGreaterThanToken),
+            nil(), /*equalsGreaterThanToken*/
             // will be parenthesized on emit:
             f.new_object_literal_expression(f.new_node_list(&[]), false /*multiLine*/),
         ))]),

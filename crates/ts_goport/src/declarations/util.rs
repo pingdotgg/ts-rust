@@ -1,5 +1,6 @@
 //! Port of `transformers/declarations/util.go`.
 
+use super::diagnostics::is_heritage_clause_type;
 use crate::prelude::*;
 use crate::printer::{EmitContext, EmitResolver};
 
@@ -25,32 +26,32 @@ pub(crate) fn can_have_literal_initializer(resolver: &dyn EmitResolver, node: No
 
 // Go: transformers/declarations/util.go:25 canProduceDiagnostics
 pub(crate) fn can_produce_diagnostics(node: Node) -> bool {
-    matches!(
-        node.kind(),
-        SyntaxKind::VariableDeclaration
-            | SyntaxKind::PropertyDeclaration
-            | SyntaxKind::PropertySignature
-            | SyntaxKind::BindingElement
-            | SyntaxKind::SetAccessor
-            | SyntaxKind::GetAccessor
-            | SyntaxKind::ConstructSignature
-            | SyntaxKind::CallSignature
-            | SyntaxKind::MethodDeclaration
-            | SyntaxKind::MethodSignature
-            | SyntaxKind::FunctionDeclaration
-            | SyntaxKind::Parameter
-            | SyntaxKind::TypeParameter
-            | SyntaxKind::ExpressionWithTypeArguments
-            | SyntaxKind::ImportEqualsDeclaration
-            | SyntaxKind::TypeAliasDeclaration
-            | SyntaxKind::JsTypeAliasDeclaration
-            | SyntaxKind::Constructor
-            | SyntaxKind::IndexSignature
-            | SyntaxKind::PropertyAccessExpression
-            | SyntaxKind::ElementAccessExpression
-            | SyntaxKind::BinaryExpression
-            | SyntaxKind::CallExpression // !!! TODO: JSDoc support (ast.IsJSDocTypeAlias)
-    )
+    is_heritage_clause_type(node)
+        || matches!(
+            node.kind(),
+            SyntaxKind::VariableDeclaration
+                | SyntaxKind::PropertyDeclaration
+                | SyntaxKind::PropertySignature
+                | SyntaxKind::BindingElement
+                | SyntaxKind::SetAccessor
+                | SyntaxKind::GetAccessor
+                | SyntaxKind::ConstructSignature
+                | SyntaxKind::CallSignature
+                | SyntaxKind::MethodDeclaration
+                | SyntaxKind::MethodSignature
+                | SyntaxKind::FunctionDeclaration
+                | SyntaxKind::Parameter
+                | SyntaxKind::TypeParameter
+                | SyntaxKind::ImportEqualsDeclaration
+                | SyntaxKind::TypeAliasDeclaration
+                | SyntaxKind::JsTypeAliasDeclaration
+                | SyntaxKind::Constructor
+                | SyntaxKind::IndexSignature
+                | SyntaxKind::PropertyAccessExpression
+                | SyntaxKind::ElementAccessExpression
+                | SyntaxKind::BinaryExpression
+                | SyntaxKind::CallExpression // !!! TODO: JSDoc support (ast.IsJSDocTypeAlias)
+        )
 }
 
 // Go: transformers/declarations/util.go:52 canReuseModifierNodes

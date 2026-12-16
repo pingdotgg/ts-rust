@@ -1,7 +1,9 @@
 //! Ports of internal/printer/utilities_test.go and of the printer_test.go
 //! tests that are not TestEmit or TestParenthesize*: TestNameGeneration,
 //! TestNoTrailingCommaAfterTransform, TestTrailingCommaAfterTransform,
-//! TestPartiallyEmittedExpression and TestOmitTrailingSemicolon.
+//! TestPartiallyEmittedExpression, TestOmitTrailingSemicolon,
+//! TestEmitTrailingArrayHoles and
+//! TestSyntheticLeadingCommentsIntroducingNewLine.
 //!
 //! Not ported (blocked, see bugs/S3.md): TestEscapeNonAsciiString and
 //! TestEscapeJsxAttributeString (`escape_non_ascii_string` and
@@ -284,4 +286,102 @@ fn test_omit_trailing_semicolon() {
     let text = omit_printer.emit_source_file_exported(for_file);
     let got = text.strip_suffix('\n').unwrap_or(&text);
     assert_eq!(got, "for (;;) { }", "omit EmitSourceFile(for)");
+}
+
+// Go: printer/printer_test.go:1089 TestEmitTrailingArrayHoles
+#[test]
+fn test_emit_trailing_array_holes() {
+    let f = NodeFactory::new();
+    let file = new_source_file(
+        &f,
+        f.new_node_list(&[
+            f.new_expression_statement(f.new_array_literal_expression(
+                f.new_node_list(&[
+                    f.new_numeric_literal("1", TokenFlags::NONE),
+                    f.new_omitted_expression(),
+                ]),
+                false, /*multiLine*/
+            )),
+            f.new_variable_statement(
+                nil(),
+                f.new_variable_declaration_list(
+                    f.new_node_list(&[f.new_variable_declaration(
+                        f.new_binding_pattern(
+                            SyntaxKind::ArrayBindingPattern,
+                            f.new_node_list(&[
+                                f.new_binding_element(nil(), nil(), f.new_identifier("a"), nil()),
+                                f.new_binding_element(nil(), nil(), nil(), nil()),
+                            ]),
+                        ),
+                        nil(), /*exclamationToken*/
+                        nil(), /*typeNode*/
+                        f.new_identifier("b"),
+                    )]),
+                    NodeFlags::CONST,
+                ),
+            ),
+        ]),
+        f.new_token(SyntaxKind::EndOfFile),
+    );
+
+    mark_synthetic_recursive(file);
+    must(check_emit(None, file, "[1, ,];\nconst [a, ,] = b;"));
+}
+
+// Go: printer/printer_test.go:1994 TestSyntheticLeadingCommentsIntroducingNewLine
+#[test]
+fn test_synthetic_leading_comments_introducing_new_line() {
+    let comment = |text: &str| SynthesizedComment {
+        kind: SyntaxKind::MultiLineCommentTrivia,
+        loc: TextRange::new(0, 0),
+        has_leading_new_line: false,
+        has_trailing_new_line: false,
+        text: text.to_string(),
+    };
+    let mut leading = comment(" comment ");
+    leading.has_leading_new_line = true;
+    let mut trailing = comment(" comment ");
+    trailing.has_trailing_new_line = true;
+    let mut single_line = comment(" comment");
+    single_line.kind = SyntaxKind::SingleLineCommentTrivia;
+    let mut tests = vec![
+        ("inline", comment(" comment "), "/* comment */ x"),
+        ("leading newline", leading, "(\n/* comment */ x)"),
+        ("trailing newline", trailing, "(/* comment */\nx)"),
+        ("single line", single_line, "(\n// comment\nx)"),
+    ];
+    for (name, line_break) in [
+        ("LF", "\n"),
+        ("CR", "\r"),
+        ("CRLF", "\r\n"),
+        ("LS", "\u{2028}"),
+        ("PS", "\u{2029}"),
+    ] {
+        let text = format!(" first{line_break}second ");
+        tests.push((name, comment(&text), "(/* first\nsecond */ x)"));
+    }
+
+    let mut t = Subtests::new("TestSyntheticLeadingCommentsIntroducingNewLine");
+    for keyword in ["return", "throw"] {
+        for (name, comment, operand) in &tests {
+            t.run(&format!("{keyword}/{name}"), || {
+                let emit_context = new_emit_context();
+                let x = emit_context.factory().new_identifier("x");
+                emit_context.set_synthetic_leading_comments(x, vec![comment.clone()]);
+                let statement = if keyword == "throw" {
+                    emit_context.factory().new_throw_statement(x)
+                } else {
+                    emit_context.factory().new_return_statement(x)
+                };
+                let options = PrinterOptions {
+                    new_line: NewLineKind::LF,
+                    ..Default::default()
+                };
+                let mut p = new_printer(options, PrintHandlers::default(), Some(emit_context));
+                let got = p.emit(statement, nil());
+                assert_equal(got.as_str(), &format!("{keyword} {operand};"), "Emit()")
+            });
+        }
+    }
+    t.finish();
 }

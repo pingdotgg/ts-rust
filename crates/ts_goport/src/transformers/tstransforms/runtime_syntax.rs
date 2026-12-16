@@ -776,6 +776,11 @@ impl RuntimeSyntaxTransformer<'_> {
         let ec = self.emit_context;
         let f = ec.factory();
         let module_reference = f.create_expression_from_entity_name(node.module_reference());
+        let module_reference = if is_identifier(module_reference) {
+            self.visit_expression_identifier(module_reference)
+        } else {
+            self.visit_node(module_reference)
+        };
         ec.set_emit_flags(
             module_reference,
             EmitFlags::NO_COMMENTS | EmitFlags::NO_NESTED_COMMENTS,

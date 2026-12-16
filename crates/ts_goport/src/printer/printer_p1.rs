@@ -1192,7 +1192,7 @@ impl Printer {
 
     // Go: printer/printer.go:742 shouldEmitComments
     pub(crate) fn should_emit_comments(&self, node: Node) -> bool {
-        !self.comments_disabled && self.current_source_file.is_some() && !is_source_file(node)
+        !self.comments_disabled && !is_source_file(node)
     }
 
     // Go: printer/printer.go:748 shouldWriteComment
@@ -1693,9 +1693,11 @@ impl Printer {
             .and_then(|id_to_symbol| id_to_symbol.get(&node).copied());
         if let Some(symbol) = symbol {
             self.write_symbol(&text, symbol);
-            return;
+        } else {
+            self.write(&text);
         }
-        self.write(&text);
+        let type_arguments = self.emit_context.display_type_arguments(node);
+        self.emit_display_type_arguments(node, type_arguments);
     }
 
     // Go: printer/printer.go:1132 emitIdentifierName
@@ -1830,16 +1832,11 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:1226 emitEntityName
+    // Go: printer/printer.go:1224 emitEntityName
     pub(crate) fn emit_entity_name(&mut self, node: Node) {
         match node.kind() {
             SyntaxKind::Identifier => self.emit_identifier_reference(node),
             SyntaxKind::QualifiedName => self.emit_qualified_name(node),
-            SyntaxKind::PropertyAccessExpression => {
-                // TypeQuery nodes may have PropertyAccessExpression as exprName (e.g. typeof foo.x).
-                // TS's emitter handles this via generic emit(); we dispatch to expression emitter here.
-                self.emit_expression(node, OperatorPrecedence::DISALLOW_COMMA);
-            }
             kind => unexpected_kind("unexpected EntityName", kind),
         }
     }

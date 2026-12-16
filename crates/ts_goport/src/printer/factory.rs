@@ -1582,7 +1582,7 @@ impl NodeFactory {
         use_case_sensitive_file_names: bool,
     ) -> Node {
         let helper = &REWRITE_RELATIVE_IMPORT_EXTENSIONS_HELPER;
-        if extra_extensions.is_empty() {
+        if !crate::frontend::tspath::has_runtime_extension_rewrites(extra_extensions) {
             let preserve_jsx = if preserve_jsx {
                 self.new_token(SyntaxKind::TrueKeyword)
             } else {
@@ -1597,6 +1597,9 @@ impl NodeFactory {
         });
         let mut properties = Nodes::new();
         for extension in extra_extensions {
+            if !extension.runtime {
+                continue;
+            }
             properties.push(
                 self,
                 self.new_property_assignment(

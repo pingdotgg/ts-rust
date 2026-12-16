@@ -821,14 +821,11 @@ fn type_node_could_refer_to_undefined(mut node: Node) -> bool {
         | SyntaxKind::OptionalType
         | SyntaxKind::RestType
         | SyntaxKind::ImportType => true,
-        SyntaxKind::IntersectionType => {
-            // TODO: why is this not `core.Every`? strada treated unions and intersections the same, but logically every intersection member needs to contain a possible `undefined`
-            // for the result type to contain `undefined`. Likely a bug persisting from strada.
-            node.types()
-                .nodes()
-                .iter()
-                .any(type_node_could_refer_to_undefined)
-        }
+        SyntaxKind::IntersectionType => node
+            .types()
+            .nodes()
+            .iter()
+            .all(type_node_could_refer_to_undefined),
         SyntaxKind::UnionType => node
             .types()
             .nodes()

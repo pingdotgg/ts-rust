@@ -218,15 +218,14 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:2592 emitNewExpression
+    // Go: printer/printer.go:2591 emitNewExpression
     pub(crate) fn emit_new_expression(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.emit_token(SyntaxKind::NewKeyword, node.pos(), WriteKind::KEYWORD, node);
         self.write_space();
-        if skip_partially_emitted_expressions(node.expression()).kind()
-            == SyntaxKind::CallExpression
-        {
-            // Parenthesize `C()` inside of a NewExpression so it is treated as `new (C())` and not `new C()`
+        if has_unparenthesized_call_at_start_of_member_chain(node.expression()) {
+            // Parenthesize `C()` or `C().D` inside of a NewExpression so it is treated as `new (C())` or `new (C().D)`
+            // and not `new C()` or `new C().D`
             self.emit_expression(node.expression(), OperatorPrecedence::PARENTHESES);
         } else {
             self.emit_expression(node.expression(), OperatorPrecedence::MEMBER);
@@ -576,7 +575,7 @@ impl Printer {
     pub(crate) fn emit_binary_expression(&mut self, node: Node) {
         let (mut left_prec, mut right_prec) = self.get_binary_expression_precedence(node);
         let emitted_left = skip_partially_emitted_expressions(node.left());
-        if node_is_synthesized(emitted_left)
+        if is_synthesized_for_emit(emitted_left)
             && emitted_left.kind() == SyntaxKind::BinaryExpression
             && mixing_binary_operators_requires_parentheses(
                 node.operator_token().kind(),
@@ -586,7 +585,7 @@ impl Printer {
             left_prec = OperatorPrecedence::HIGHEST;
         }
         let emitted_right = skip_partially_emitted_expressions(node.right());
-        if node_is_synthesized(emitted_right)
+        if is_synthesized_for_emit(emitted_right)
             && emitted_right.kind() == SyntaxKind::BinaryExpression
             && mixing_binary_operators_requires_parentheses(
                 node.operator_token().kind(),
@@ -840,51 +839,58 @@ impl Printer {
         comment.kind == SyntaxKind::SingleLineCommentTrivia || comment.has_trailing_new_line
     }
 
-    // Go: printer/printer.go:3061 syntheticCommentWillEmitNewLine
-    pub(crate) fn synthetic_comment_will_emit_new_line(
+    // Go: printer/printer.go:3061 syntheticLeadingCommentWillEmitNewLine
+    pub(crate) fn synthetic_leading_comment_will_emit_new_line(
         &self,
         comment: &SynthesizedComment,
     ) -> bool {
-        comment.kind == SyntaxKind::SingleLineCommentTrivia || comment.has_trailing_new_line
+        comment.kind == SyntaxKind::SingleLineCommentTrivia
+            || comment.has_leading_new_line
+            || comment.has_trailing_new_line
+            || comment.text.contains(is_line_break)
     }
 
-    // Go: printer/printer.go:3065 willEmitLeadingNewLine
+    // Go: printer/printer.go:3067 hasSyntheticLeadingCommentIntroducingNewLine
+    pub(crate) fn has_synthetic_leading_comment_introducing_new_line(&self, node: Node) -> bool {
+        self.emit_context
+            .get_synthetic_leading_comments(node)
+            .iter()
+            .any(|comment| self.synthetic_leading_comment_will_emit_new_line(comment))
+    }
+
+    // Go: printer/printer.go:3071 willEmitLeadingNewLine
     pub(crate) fn will_emit_leading_new_line(&mut self, node: Node) -> bool {
-        let Some(file) = &self.current_source_file else {
-            return false;
-        };
-        let mut has_leading_comment_ranges = false;
-        let mut has_new_line_comment = false;
-        for comment in crate::frontend::scanner::get_leading_comment_ranges(
-            self.emit_context.factory().as_node_factory(),
-            &file.text,
-            node.pos(),
-        ) {
-            has_leading_comment_ranges = true;
-            if self.comment_will_emit_new_line(&comment) {
-                has_new_line_comment = true;
+        if let Some(file) = &self.current_source_file {
+            let mut has_leading_comment_ranges = false;
+            let mut has_new_line_comment = false;
+            for comment in crate::frontend::scanner::get_leading_comment_ranges(
+                self.emit_context.factory().as_node_factory(),
+                &file.text,
+                node.pos(),
+            ) {
+                has_leading_comment_ranges = true;
+                if self.comment_will_emit_new_line(&comment) {
+                    has_new_line_comment = true;
+                }
             }
-        }
-        if has_leading_comment_ranges {
-            let parse_node = self.emit_context.parse_node(node);
-            if parse_node.is_some() && is_parenthesized_expression(parse_node.parent()) {
+            if has_leading_comment_ranges {
+                let parse_node = self.emit_context.parse_node(node);
+                if parse_node.is_some() && is_parenthesized_expression(parse_node.parent()) {
+                    return true;
+                }
+            }
+            if has_new_line_comment {
                 return true;
             }
         }
-        if has_new_line_comment {
-            return true;
-        }
-        if self
-            .emit_context
-            .get_synthetic_leading_comments(node)
-            .iter()
-            .any(|comment| self.synthetic_comment_will_emit_new_line(comment))
-        {
+        if self.has_synthetic_leading_comment_introducing_new_line(node) {
             return true;
         }
         if is_partially_emitted_expression(node) {
             let expression = node.expression();
-            if node.pos() != expression.pos() {
+            if let Some(file) = &self.current_source_file
+                && node.pos() != expression.pos()
+            {
                 for comment in crate::frontend::scanner::get_trailing_comment_ranges(
                     self.emit_context.factory().as_node_factory(),
                     &file.text,
@@ -902,9 +908,14 @@ impl Printer {
 
     // parenthesizeExpressionForNoAsi wraps an expression in parens if we would emit a leading comment
     // that would introduce a line separator between the node and its parent.
-    // Go: printer/printer.go:3105 parenthesizeExpressionForNoAsi
+    // Go: printer/printer.go:3110 parenthesizeExpressionForNoAsi
     pub(crate) fn parenthesize_expression_for_no_asi(&mut self, node: Node) -> Node {
         if !self.comments_disabled {
+            if node.kind() != SyntaxKind::PartiallyEmittedExpression
+                && self.has_synthetic_leading_comment_introducing_new_line(node)
+            {
+                return self.emit_context.factory.new_parenthesized_expression(node);
+            }
             match node.kind() {
                 SyntaxKind::PartiallyEmittedExpression => {
                     if self.will_emit_leading_new_line(node) {
@@ -1035,7 +1046,7 @@ impl Printer {
         self.emit_expression(node, precedence);
     }
 
-    // Go: printer/printer.go:3222 emitExpression
+    // Go: printer/printer.go:3230 emitExpression
     pub(crate) fn emit_expression(&mut self, node: Node, precedence: OperatorPrecedence) {
         let parens =
             get_expression_precedence(skip_partially_emitted_expressions(node)) < precedence;
@@ -1099,9 +1110,6 @@ impl Printer {
             SyntaxKind::MetaProperty => self.emit_meta_property(node),
             SyntaxKind::SyntheticExpression => {
                 panic!("SyntheticExpression should never be printed.")
-            }
-            SyntaxKind::MissingDeclaration => {
-                // Missing declarations do not emit an expression.
             }
 
             // JSX

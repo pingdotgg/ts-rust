@@ -383,6 +383,7 @@ const DATA: &[(&str, &str, &str, bool)] = &[
     ("MappedTypeNode#6", "type T = { [a in b]?: c }", "type T = {\n    [a in b]?: c;\n};", false),
     ("MappedTypeNode#7", "type T = { [a in b]+?: c }", "type T = {\n    [a in b]+?: c;\n};", false),
     ("MappedTypeNode#8", "type T = { [a in b]-?: c }", "type T = {\n    [a in b]-?: c;\n};", false),
+    // Go: printer/printer_test.go:17 TestEmitMappedTypeWithMembers
     ("MappedTypeNode#9", "type T = { [a in b]: c; d }", "type T = {\n    [a in b]: c;\n    d;\n};", false),
     ("LiteralTypeNode#1", "type T = null", "type T = null;", false),
     ("LiteralTypeNode#2", "type T = true", "type T = true;", false),

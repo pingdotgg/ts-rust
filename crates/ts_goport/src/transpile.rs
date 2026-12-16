@@ -213,6 +213,10 @@ fn transpile_worker(
             current_directory: INPUT_DIRECTORY.to_string(),
         },
     ));
+    // Go: `NewProgram` returns the error of the context (ts#64085).
+    if ctx.err().is_some() {
+        return None;
+    }
     // PORT: Go `compiler.NewProgram`. The frontend program parses with no
     // current program and then becomes a program version.
     let np: Rc<NewProgram> = {
@@ -272,20 +276,19 @@ fn transpile_worker(
                 },
             )
         };
-        // PORT: Go `Program.Emit` returns nil when the emit is not forced
-        // and ctx is canceled (after `HandleNoEmitOptions`, which returns
-        // nil here: noEmit and noEmitOnError are cleared above). The port's
-        // `program_emit::emit` has no context, so the check is here.
-        if !declaration && ctx.err().is_some() {
-            None
-        } else {
-            let result = program_emit::emit(EmitOptions {
+        // PORT: Go `Program.Emit` returns nil when ctx is cancelled before the
+        // emit or in it (ts#64085). The program of the port does not know
+        // `ctx`, so the checks are here.
+        let is_cancelled = || ctx.err().is_some();
+        let result = (!is_cancelled()).then(|| {
+            program_emit::emit(EmitOptions {
                 emit_only,
                 force_emit: declaration,
                 write_file: Some(write_file),
                 ..EmitOptions::default()
-            });
-
+            })
+        });
+        result.filter(|_| !is_cancelled()).map(|result| {
             // Diagnostics produced during emit (e.g. isolated declaration errors) are
             // always included, regardless of ReportDiagnostics.
             all_diagnostics.extend(result.diagnostics);
@@ -294,13 +297,13 @@ fn transpile_worker(
                 std::mem::take(&mut *written.lock().unwrap_or_else(PoisonError::into_inner));
             go_assert!(written.output_text.is_some(), "Output generation failed");
 
-            Some(Output {
+            Output {
                 output_text: written.output_text.unwrap_or_default(),
                 _files: crate::ast::diagnostic_file_versions(&all_diagnostics),
                 diagnostics: all_diagnostics,
                 source_map_text: written.source_map_text.unwrap_or_default(),
-            })
-        }
+            }
+        })
     };
     program::release_program(version);
     output

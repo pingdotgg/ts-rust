@@ -31,18 +31,38 @@ use crate::transformers::utilities::{
 };
 
 impl ClassFieldsTransformer<'_> {
-    // Go: transformers/estransforms/classfields.go:1627 classFieldsTransformer.createPrivateIdentifierAssignment
+    // Go: transformers/estransforms/classfields.go:1630 classFieldsTransformer.createPrivateIdentifierAssignment
     pub(super) fn create_private_identifier_assignment(
         &mut self,
         info: &PrivateIdentifierInfoRef,
         receiver: Node,
         right: Node,
         operator: SyntaxKind,
+        suppress_receiver_comments: bool,
     ) -> Node {
         let mut receiver = self.visit_node(receiver);
-        let mut right = self.visit_node(right);
         let ec = self.emit_context;
         let f = ec.factory();
+        if operator.is_logical_or_coalescing_assignment_operator() {
+            let (read_expression, mut initialize_expression) =
+                self.create_copiable_receiver_expr(receiver);
+            if initialize_expression.is_nil() {
+                initialize_expression = read_expression;
+            }
+            let setter_receiver = f.clone_node(read_expression);
+            return f.new_operation(
+                self.create_private_identifier_access_helper(info, initialize_expression),
+                get_non_assignment_operator_for_compound_assignment(operator),
+                self.create_private_identifier_assignment(
+                    info,
+                    setter_receiver,
+                    right,
+                    SyntaxKind::EqualsToken,
+                    true,
+                ),
+            );
+        }
+        let mut right = self.visit_node(right);
 
         if is_compound_assignment(operator) {
             let (read_expression, initialize_expression) =
@@ -60,6 +80,9 @@ impl ClassFieldsTransformer<'_> {
         }
 
         ec.set_comment_range(receiver, TextRange::new(-1, receiver.end()));
+        if suppress_receiver_comments {
+            ec.add_emit_flags(receiver, EmitFlags::NO_COMMENTS);
+        }
 
         let info = info.borrow();
         match info.kind {
@@ -2123,6 +2146,7 @@ impl ClassFieldsTransformer<'_> {
             receiver,
             parameter,
             SyntaxKind::EqualsToken,
+            false,
         );
         f.new_assignment_target_wrapper(parameter, assign_expr)
     }

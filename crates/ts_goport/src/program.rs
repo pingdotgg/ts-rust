@@ -3234,6 +3234,11 @@ fn with_pool<R>(f: impl FnOnce(&mut CheckerPool) -> R) -> R {
     POOLS.with(|pools| f(pools.borrow_mut().get_mut(&id).expect("checker pool")))
 }
 
+/// Makes the checkers of the current program when it has none.
+pub fn make_checkers() {
+    make_pool(prog().id);
+}
+
 /// Makes the checker pool of program `id`, the current one, when it has none.
 #[inline(never)]
 fn make_pool(id: u32) {

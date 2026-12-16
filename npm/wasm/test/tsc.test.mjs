@@ -457,7 +457,7 @@ test("builds projects after one with a syntax error (tsc -b)", async () => {
     assert.equal(
         result.stdout,
         "p1/a.ts(2,12): error TS1109: Expression expected.\n"
-            + "p2/c.ts(1,68): error TS2322: Type 'typeof import(\"/w/p2/c\").C.�#1@#c'"
+            + "p2/c.ts(1,68): error TS2322: Type 'typeof import(\"/w/p2/c\").C[\"\\uFFFD#1@#c\"]'"
             + " is not assignable to type 'number'.\n",
     );
     assert.equal(result.exitCode, 2);

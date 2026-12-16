@@ -206,6 +206,11 @@ fn emit_results_with(
         target.force_dts_emit(),
         target.force_js_emit(),
     );
+    // ts#64922: Go groups the files by checker (compiler/program.go:2156), so it
+    // makes the checkers also when there is no file to emit.
+    if source_files.is_empty() && !single_threaded() && !crate::program::uses_store() {
+        crate::program::make_checkers();
+    }
     if crate::program::uses_store() {
         let files = source_files.iter().map(|&file| (file, target.clone()));
         if let Some(results) = emit_with_store(&files.collect::<Vec<_>>()) {

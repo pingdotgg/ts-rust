@@ -3,7 +3,7 @@
 use std::cell::Cell;
 
 use super::diagnostics::{
-    GetIsolatedDeclarationError, GetSymbolAccessibilityDiagnostic, create_diagnostic_for_node,
+    DiagnosticContext, GetIsolatedDeclarationError, create_diagnostic_for_node,
     create_get_isolated_declaration_errors,
 };
 use crate::binder::reference_resolver::ReferenceResolver;
@@ -180,14 +180,8 @@ impl SymbolTrackerImpl {
             // The checker should issue errors on unresolvable names, skip the declaration emit error for using a private/unreachable name for those
         } else if symbol_accessibility_result.accessibility != SymbolAccessibility::NOT_RESOLVED {
             // Report error
-            // PORT: clone the func value out so the state is not borrowed while it runs.
-            let get_diagnostic = self
-                .state
-                .borrow()
-                .get_symbol_accessibility_diagnostic
-                .clone()
-                .expect("nil getSymbolAccessibilityDiagnostic");
-            if let Some(info) = get_diagnostic(&symbol_accessibility_result) {
+            let context = self.state.borrow().diagnostic_context;
+            if let Some(info) = context.get_diagnostic(&symbol_accessibility_result) {
                 let mut diag_node = symbol_accessibility_result.error_node;
                 if diag_node.is_nil() {
                     diag_node = info.error_node;
@@ -441,8 +435,7 @@ impl SymbolTracker for SymbolTrackerImpl {
 pub struct SymbolTrackerSharedState {
     pub(crate) late_marked_statements: Vec<Node>,
     pub(crate) diagnostics: Vec<Diagnostic>,
-    /// `None` is Go nil.
-    pub(crate) get_symbol_accessibility_diagnostic: Option<GetSymbolAccessibilityDiagnostic>,
+    pub(crate) diagnostic_context: DiagnosticContext,
     pub(crate) error_name_node: Node,
     pub(crate) isolated_declarations: bool,
     pub(crate) strip_internal: bool,

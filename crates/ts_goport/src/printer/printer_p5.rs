@@ -233,7 +233,7 @@ impl Printer {
     // Emits a list without brackets or raising events.
     //
     // NOTE: You probably don't want to call this directly and should be using `emitList` instead.
-    // Go: printer/printer.go:4897 emitListItems
+    // Go: printer/printer.go:4908 emitListItems
     pub(crate) fn emit_list_items(
         &mut self,
         emit: fn(&mut Printer, Node),
@@ -358,7 +358,9 @@ impl Printer {
         // Write a trailing comma, if requested.
         let skip_trailing_comments =
             self.comments_disabled || !self.should_emit_trailing_comments(previous_sibling);
-        let emit_trailing_comma = has_trailing_comma
+        // A trailing hole is only an element if it is followed by a comma.
+        let emit_trailing_comma = (has_trailing_comma
+            || previous_sibling.is_some() && is_array_hole(previous_sibling))
             && format.intersects(ListFormat::ALLOW_TRAILING_COMMA)
             && format.intersects(ListFormat::COMMA_DELIMITED);
         if emit_trailing_comma {
@@ -653,7 +655,7 @@ impl Printer {
 
         // Emit leading comments
         self.emit_leading_comments_of_node(node, emit_flags, comment_range);
-        self.emit_leading_synthetic_comments_of_node(node, emit_flags);
+        self.emit_leading_synthetic_comments_of_node(node);
         if emit_flags.intersects(EmitFlags::NO_NESTED_COMMENTS) {
             self.comments_disabled = true;
         }
@@ -684,7 +686,7 @@ impl Printer {
             self.comments_disabled = false;
         }
 
-        self.emit_trailing_synthetic_comments_of_node(node, emit_flags);
+        self.emit_trailing_synthetic_comments_of_node(node);
         self.emit_trailing_comments_of_node(
             node,
             emit_flags,
@@ -916,15 +918,9 @@ impl Printer {
         }
     }
 
-    // Go: printer/printer.go:5473 emitLeadingSyntheticCommentsOfNode
-    pub(crate) fn emit_leading_synthetic_comments_of_node(
-        &mut self,
-        node: Node,
-        emit_flags: EmitFlags,
-    ) {
-        if emit_flags.intersects(EmitFlags::NO_LEADING_COMMENTS) {
-            return;
-        }
+    // Go: printer/printer.go:5485 emitLeadingSyntheticCommentsOfNode
+    // PORT: without Go's `emitFlags`, which it does not read.
+    pub(crate) fn emit_leading_synthetic_comments_of_node(&mut self, node: Node) {
         let synth = self.emit_context.get_synthetic_leading_comments(node);
         for c in &synth {
             self.emit_leading_synthesized_comment(c);
@@ -944,28 +940,25 @@ impl Printer {
         }
     }
 
-    // Go: printer/printer.go:5495 emitTrailingSyntheticCommentsOfNode
-    pub(crate) fn emit_trailing_synthetic_comments_of_node(
-        &mut self,
-        node: Node,
-        emit_flags: EmitFlags,
-    ) {
-        if emit_flags.intersects(EmitFlags::NO_TRAILING_COMMENTS) {
-            return;
-        }
+    // Go: printer/printer.go:5504 emitTrailingSyntheticCommentsOfNode
+    // PORT: without Go's `emitFlags`, which it does not read.
+    pub(crate) fn emit_trailing_synthetic_comments_of_node(&mut self, node: Node) {
         let synth = self.emit_context.get_synthetic_trailing_comments(node);
         for c in &synth {
             self.emit_trailing_synthesized_comment(c);
         }
     }
 
-    // Go: printer/printer.go:5505 emitTrailingSynthesizedComment
+    // Go: printer/printer.go:5511 emitTrailingSynthesizedComment
     pub(crate) fn emit_trailing_synthesized_comment(&mut self, comment: &SynthesizedComment) {
-        if !self.writer().is_at_start_of_line() {
+        if comment.has_leading_new_line {
+            self.writer().write_line();
+        } else if !self.writer().is_at_start_of_line() {
             self.writer().write_space(" ");
         }
         self.write_synthesized_comment(comment);
-        if comment.has_trailing_new_line {
+        // A single-line comment must end the line, or it would comment out the code that follows it.
+        if comment.has_trailing_new_line || comment.kind == SyntaxKind::SingleLineCommentTrivia {
             self.writer().write_line();
         }
     }

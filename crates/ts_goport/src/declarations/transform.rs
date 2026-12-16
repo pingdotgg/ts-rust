@@ -10,11 +10,7 @@
 //! `self.with(Self::visit_binding_name).visit_node(n)`.
 
 use super::DeclarationEmitHost;
-use super::diagnostics::{
-    GetSymbolAccessibilityDiagnostic, SymbolAccessibilityDiagnostic, create_diagnostic_for_node,
-    create_get_symbol_accessibility_diagnostic_for_node,
-    create_get_symbol_accessibility_diagnostic_for_node_name,
-};
+use super::diagnostics::{DiagnosticContext, create_diagnostic_for_node};
 use super::tracker::{SymbolTrackerImpl, SymbolTrackerSharedState, new_symbol_tracker};
 use super::util::{
     can_produce_diagnostics, is_declaration_and_not_visible, is_enclosing_declaration,
@@ -24,7 +20,7 @@ use crate::checker::nodebuilder_types::{InternalNodeBuilderFlags, NodeBuilderFla
 use crate::frontend::scanner::{get_leading_comment_ranges, get_trailing_comment_ranges};
 use crate::frontend::tspath;
 use crate::prelude::*;
-use crate::printer::{EmitContext, EmitResolver, SymbolAccessibilityResult};
+use crate::printer::{EmitContext, EmitResolver};
 use crate::transformers::transformer::impl_transformer;
 use crate::transformers::utilities::is_original_node_single_line;
 
@@ -124,7 +120,7 @@ pub fn new_declaration_transformer<'a>(
     let state = Rc::new(RefCell::new(SymbolTrackerSharedState {
         late_marked_statements: Vec::new(),
         diagnostics: Vec::new(),
-        get_symbol_accessibility_diagnostic: None,
+        diagnostic_context: DiagnosticContext::None,
         error_name_node: Node::NIL,
         isolated_declarations: compiler_options.isolated_declarations.is_true(),
         strip_internal: compiler_options.strip_internal.is_true(),
@@ -185,7 +181,7 @@ pub(crate) const DECLARATION_EMIT_INTERNAL_NODE_BUILDER_FLAGS: InternalNodeBuild
 // PORT: a Go closure over `tx` cannot borrow the transformer here, so the
 // saved values are a struct and `run` takes the transformer.
 pub(crate) struct CleanupDiagnosticContext {
-    old_diag: Option<GetSymbolAccessibilityDiagnostic>,
+    old_diag: DiagnosticContext,
     old_name: Node,
     old_within_object_literal_type: bool,
 }
@@ -195,7 +191,7 @@ impl CleanupDiagnosticContext {
     pub(crate) fn run(self, tx: &mut DeclarationTransformer) {
         {
             let mut state = tx.state.borrow_mut();
-            state.get_symbol_accessibility_diagnostic = self.old_diag;
+            state.diagnostic_context = self.old_diag;
             state.error_name_node = self.old_name;
         }
         tx.suppress_new_diagnostic_contexts = self.old_within_object_literal_type;
@@ -357,7 +353,7 @@ impl DeclarationTransformer<'_> {
         self.needs_scope_fix_marker = false;
         self.result_has_scope_marker = false;
         self.enclosing_declaration = node;
-        self.state.borrow_mut().get_symbol_accessibility_diagnostic = Some(throw_diagnostic());
+        self.state.borrow_mut().diagnostic_context = DiagnosticContext::None;
         self.result_has_external_module_indicator = false;
         self.suppress_new_diagnostic_contexts = false;
         self.state.borrow_mut().late_marked_statements = Vec::new();
@@ -669,14 +665,9 @@ impl DeclarationTransformer<'_> {
             SyntaxKind::TypeAliasDeclaration | SyntaxKind::JsTypeAliasDeclaration
         );
 
-        let old_diag = self
-            .state
-            .borrow()
-            .get_symbol_accessibility_diagnostic
-            .clone();
+        let old_diag = self.state.borrow().diagnostic_context;
         if can_produce_diagnostic && !self.suppress_new_diagnostic_contexts {
-            self.state.borrow_mut().get_symbol_accessibility_diagnostic =
-                Some(create_get_symbol_accessibility_diagnostic_for_node(input));
+            self.state.borrow_mut().diagnostic_context = DiagnosticContext::Node(input);
         }
         let old_name = self.state.borrow().error_name_node;
 
@@ -837,15 +828,9 @@ impl DeclarationTransformer<'_> {
 
     // Go: transformers/declarations/transform.go:703 DeclarationTransformer.checkName
     pub(crate) fn check_name(&mut self, node: Node) {
-        let old_diag = self
-            .state
-            .borrow()
-            .get_symbol_accessibility_diagnostic
-            .clone();
+        let old_diag = self.state.borrow().diagnostic_context;
         if !self.suppress_new_diagnostic_contexts {
-            self.state.borrow_mut().get_symbol_accessibility_diagnostic = Some(
-                create_get_symbol_accessibility_diagnostic_for_node_name(node),
-            );
+            self.state.borrow_mut().diagnostic_context = DiagnosticContext::NodeName(node);
         }
         self.state.borrow_mut().error_name_node = node.name();
         go_assert!(has_dynamic_name(node)); // Should only be called with dynamic names
@@ -853,7 +838,7 @@ impl DeclarationTransformer<'_> {
         let enclosing_declaration = self.enclosing_declaration;
         self.check_entity_name_visibility(entity_name, enclosing_declaration);
         if !self.suppress_new_diagnostic_contexts {
-            self.state.borrow_mut().get_symbol_accessibility_diagnostic = old_diag;
+            self.state.borrow_mut().diagnostic_context = old_diag;
         }
         self.state.borrow_mut().error_name_node = Node::NIL;
     }
@@ -910,15 +895,6 @@ fn has_internal_annotation(comment_range: &CommentRange, source_file: Node) -> b
     let comment =
         &source_file_text(source_file)[comment_range.pos() as usize..comment_range.end() as usize];
     comment.contains("@internal")
-}
-
-// Go: transformers/declarations/transform.go:275 throwDiagnostic
-fn throw_diagnostic() -> GetSymbolAccessibilityDiagnostic {
-    Rc::new(
-        |_result: &SymbolAccessibilityResult| -> Option<SymbolAccessibilityDiagnostic> {
-            go_panic("Diagnostic emitted without context".to_string())
-        },
-    )
 }
 
 // Go: transformers/declarations/transform.go:315 nodeOrSyntaxListChildren

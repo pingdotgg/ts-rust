@@ -867,10 +867,46 @@ pub(crate) fn is_new_expression_without_arguments(node: Node) -> bool {
     node.kind() == SyntaxKind::NewExpression && node.argument_list().is_nil()
 }
 
-// Go: printer/utilities.go:625 isBinaryOperation
+// Go: printer/printer.go:4882 isArrayHole
+pub(crate) fn is_array_hole(node: Node) -> bool {
+    is_omitted_expression(node) || is_binding_element(node) && node.name().is_nil()
+}
+
+// Go: printer/utilities.go:628 hasUnparenthesizedCallAtStartOfMemberChain
+/// Is the expression of a `new` expression printed with a call without
+/// parentheses at the start of its member chain, such as `C()` in `C().D`?
+/// Such an expression needs parentheses, since `new C().D()` is parsed as
+/// `(new C()).D()` rather than `new (C().D)()`.
+pub(crate) fn has_unparenthesized_call_at_start_of_member_chain(mut node: Node) -> bool {
+    loop {
+        node = skip_partially_emitted_expressions(node);
+        if get_expression_precedence(node) < OperatorPrecedence::MEMBER {
+            // Each expression in the member chain is emitted with member precedence, so this expression will already
+            // be parenthesized, which ends the member chain.
+            return false;
+        }
+        match node.kind() {
+            SyntaxKind::CallExpression => return true,
+            SyntaxKind::PropertyAccessExpression
+            | SyntaxKind::ElementAccessExpression
+            | SyntaxKind::ExpressionWithTypeArguments => node = node.expression(),
+            SyntaxKind::TaggedTemplateExpression => node = node.tag(),
+            _ => return false,
+        }
+    }
+}
+
+// Go: printer/utilities.go:649 isBinaryOperation
 pub(crate) fn is_binary_operation(node: Node, token: SyntaxKind) -> bool {
     let node = skip_partially_emitted_expressions(node);
     node.kind() == SyntaxKind::BinaryExpression && node.operator_token().kind() == token
+}
+
+// Go: printer/utilities.go:657 isSynthesizedForEmit
+/// Reports whether a node was not produced by the parser, either because it has no
+/// source position or because a factory marked it as synthesized.
+pub(crate) fn is_synthesized_for_emit(node: Node) -> bool {
+    node_is_synthesized(node) || node.flags().intersects(NodeFlags::SYNTHESIZED)
 }
 
 // Go: printer/utilities.go:631 mixingBinaryOperatorsRequiresParentheses
