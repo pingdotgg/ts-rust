@@ -233,6 +233,7 @@ impl Checker {
         t.set_target(source.target());
         t.resolved_type_arguments()
             .init(self.get(source.resolved_type_arguments()));
+        t.set_is_clone(true);
         t
     }
 

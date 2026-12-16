@@ -297,6 +297,8 @@ kind_facts! {
 
 kind_facts! {
     resolved_base_constraint: TypeId = 28, K::is_constrained;
+    /// Of an indexed access type. `no_constraint_type` for none.
+    resolved_constraint: TypeId = 40, |k| k == K::IndexedAccess;
     distributed_type: TypeId = 44, |k| k == K::TypeParameter;
     /// Go `TypeParameter.constraint`.
     type_parameter_constraint: TypeId = 36, |k| k == K::TypeParameter;
@@ -352,10 +354,13 @@ heap_bits! {
     // Tuple
     readonly, set_readonly = 3;
     // 6 and 7: see `ResolvedMembers`.
-    /// PERF: no Go field. `has_generic_arguments` holds the answer of
-    /// `is_type_reference_with_generic_arguments`.
+    /// PERF: no Go field. `has_generic_arguments` and `has_type_parameters` hold
+    /// the answer of `Checker::generic_arguments` for a type reference.
     generic_arguments_known, set_generic_arguments_known, put_generic_arguments_known = 8;
     has_generic_arguments, set_has_generic_arguments, put_has_generic_arguments = 9;
+    has_type_parameters, set_has_type_parameters, put_has_type_parameters = 4;
+    /// PERF: no Go field. A copy of another type reference (`clone_type_reference`).
+    is_clone, set_is_clone = 5;
     /// PERF: no Go field. `go_plain` is true when the text of a string
     /// literal, or each text of a template literal, has no
     /// `scanner_util::GO_STRING_MARKER`: its port form is its Go bytes.
@@ -543,7 +548,7 @@ impl TypeKind {
         (Self::UniqueESSymbol, 32),
         (Self::TypeParameter, 48),
         (Self::Index, 40),
-        (Self::IndexedAccess, 40),
+        (Self::IndexedAccess, 48),
         (Self::TemplateLiteral, 56),
         (Self::StringMapping, 32),
         (Self::Substitution, 40),

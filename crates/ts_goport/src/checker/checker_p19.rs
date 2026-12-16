@@ -58,14 +58,13 @@ impl Checker {
     pub fn pad_object_literal_type(&mut self, t: TypeId, pattern: Node) -> TypeId {
         let mut missing_elements: Vec<Node> = Vec::new();
         for e in pattern.elements().iter() {
-            if has_dot_dot_dot_token(e) {
-                continue;
-            }
-            let name = self.get_property_name_from_binding_element(e);
-            if name != INTERNAL_SYMBOL_NAME_MISSING.as_str()
-                && self.get_property_of_type(t, &name).is_nil()
-            {
-                missing_elements.push(e);
+            if e.initializer().is_some() {
+                let name = self.get_property_name_from_binding_element(e);
+                if name != INTERNAL_SYMBOL_NAME_MISSING.as_str()
+                    && self.get_property_of_type(t, &name).is_nil()
+                {
+                    missing_elements.push(e);
+                }
             }
         }
         if missing_elements.is_empty() {
@@ -82,7 +81,7 @@ impl Checker {
             let links = self.value_symbol_links(symbol);
             let resolved_type = self.get_type_from_binding_element(
                 e, false, /*includePatternInType*/
-                true,  /*reportErrors*/
+                false, /*reportErrors*/
             );
             links.resolved_type().init(resolved_type);
             members.set(&self.heap, symbol.name(), symbol);
@@ -653,8 +652,28 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/checker.go:17636 getConstraintFromIndexedAccess
+    // Go: checker/checker.go:17730 getConstraintFromIndexedAccess
     pub fn get_constraint_from_indexed_access(&mut self, t: TypeId) -> TypeId {
+        let slot = t.as_indexed_access_type().resolved_constraint();
+        let mut constraint = self.get(slot);
+        if constraint.is_nil() {
+            // The constraint is cached because it can be expensive to compute (e.g. when the index type is constrained
+            // to a large union) and type relations may request it many times, such as once per constituent of a target union.
+            let frame = self.begin_fact(slot);
+            let mut value = self.compute_constraint_from_indexed_access(t);
+            if value.is_nil() {
+                value = self.no_constraint_type;
+            }
+            constraint = self.finish(frame, slot, value);
+        }
+        if constraint == self.no_constraint_type {
+            return TypeId::NIL;
+        }
+        constraint
+    }
+
+    // Go: checker/checker.go:17743 computeConstraintFromIndexedAccess
+    fn compute_constraint_from_indexed_access(&mut self, t: TypeId) -> TypeId {
         let d = t.as_indexed_access_type();
         if self.is_mapped_type_generic_indexed_access(t) {
             // For indexed access types of the form { [P in K]: E }[X], where K is non-generic and X is generic,
@@ -1413,8 +1432,9 @@ impl KeyBuilder {
         }
     }
 
-    // Go: checker/checker.go:17883 keyBuilder.writeGenericTypeReferences
-    // PORT: Go reaches the checker through `t.checker`; it is passed in.
+    // Go: checker/checker.go:17990 keyBuilder.writeGenericTypeReferences
+    // PORT: false when a type parameter has a constraint, which Go tests before
+    // (`Checker::get_relation_key`).
     pub fn write_generic_type_references(
         &mut self,
         c: &mut Checker,
@@ -1422,73 +1442,52 @@ impl KeyBuilder {
         target: TypeId,
         ignore_constraints: bool,
     ) -> bool {
-        let mut constrained = false;
         let mut type_parameters: Vec<TypeId> = Vec::new();
-        self.write_type_reference_for_key(
-            c,
-            source,
-            0,
-            ignore_constraints,
-            &mut type_parameters,
-            &mut constrained,
-        );
-        self.write_byte(b',');
-        self.write_type_reference_for_key(
-            c,
-            target,
-            0,
-            ignore_constraints,
-            &mut type_parameters,
-            &mut constrained,
-        );
-        constrained
+        let mut write = |ref_| {
+            self.write_type_reference_for_key(c, ref_, ignore_constraints, &mut type_parameters)
+        };
+        write(source) && write(target)
     }
 
     // PORT: the recursive `writeTypeReference` closure inside Go
     // `keyBuilder.writeGenericTypeReferences`, with its captured variables
-    // passed explicitly.
+    // passed explicitly. It begins with the `,` that Go writes before the target.
     fn write_type_reference_for_key(
         &mut self,
         c: &mut Checker,
         ref_: TypeId,
-        depth: i32,
         ignore_constraints: bool,
         type_parameters: &mut Vec<TypeId>,
-        constrained: &mut bool,
-    ) {
+    ) -> bool {
+        self.write_byte(b',');
         self.write_type(ref_.target());
         for t in c.get(ref_.as_type_reference().resolved_type_arguments()) {
             if t.flags().intersects(TypeFlags::TYPE_PARAMETER) {
-                if ignore_constraints || c.get_constraint_of_type_parameter(t).is_nil() {
-                    let index = match type_parameters.iter().position(|&p| p == t) {
-                        Some(index) => index,
-                        None => {
-                            let index = type_parameters.len();
-                            type_parameters.push(t);
-                            index
-                        }
-                    };
-                    self.write_byte(b'=');
-                    self.write_int(index as i32);
-                    continue;
+                if !ignore_constraints && c.get_constraint_of_type_parameter(t).is_some() {
+                    return false;
                 }
-                *constrained = true;
-            } else if depth < 4 && c.is_type_reference_with_generic_arguments(t) {
+                let index = match type_parameters.iter().position(|&p| p == t) {
+                    Some(index) => index,
+                    None => {
+                        let index = type_parameters.len();
+                        type_parameters.push(t);
+                        index
+                    }
+                };
+                self.write_byte(b'=');
+                self.write_int(index as i32);
+            } else if !c.could_contain_type_variables(t) {
+                self.write_byte(b'-');
+                self.write_type(t);
+            } else {
                 self.write_byte(b'<');
-                self.write_type_reference_for_key(
-                    c,
-                    t,
-                    depth + 1,
-                    ignore_constraints,
-                    type_parameters,
-                    constrained,
-                );
+                if !self.write_type_reference_for_key(c, t, ignore_constraints, type_parameters) {
+                    return false;
+                }
                 self.write_byte(b'>');
-                continue;
             }
-            self.write_byte(b'-');
-            self.write_type(t);
         }
+        true
     }
 
     // Go: checker/checker.go:17918 keyBuilder.writeNodeId
@@ -1873,9 +1872,11 @@ pub fn get_conditional_type_key(
 }
 
 impl Checker {
-    // Go: checker/checker.go:18045 getRelationKey
+    // Go: checker/checker.go:18146 getRelationKey
     // PORT: perf. A plain key is returned as its key bytes, not hashed (see
-    // `RelationKey`).
+    // `RelationKey`). The key of two references without a type parameter is
+    // plain too: the target and the arguments of a reference decide its id
+    // (`relation_id`).
     #[inline]
     pub fn get_relation_key(
         &mut self,
@@ -1886,31 +1887,40 @@ impl Checker {
         ignore_constraints: bool,
     ) -> (RelationKey, bool) {
         let (mut source, mut target) = (source, target);
-        // Go compares the ids. Any order does, if it is the same in each call.
-        if is_identity && source.bits() > target.bits() {
+        if is_identity && source.id() > target.id() {
             std::mem::swap(&mut source, &mut target);
         }
-        if self.is_type_reference_with_generic_arguments(source)
-            && self.is_type_reference_with_generic_arguments(target)
+        let (mut source_id, mut target_id) = (source.id(), target.id());
+        if let Some(source_has_parameter) = self.generic_arguments(source, ignore_constraints)
+            && let Some(target_has_parameter) = self.generic_arguments(target, ignore_constraints)
         {
-            return self.generic_relation_key(
-                source,
-                target,
-                intersection_state,
-                ignore_constraints,
-            );
+            if source_has_parameter || target_has_parameter {
+                return self.generic_relation_key(
+                    source,
+                    target,
+                    intersection_state,
+                    ignore_constraints,
+                );
+            }
+            if source.is_clone() {
+                source_id = self.relation_id(source);
+            }
+            if target.is_clone() {
+                target_id = self.relation_id(target);
+            }
         }
         (
             RelationKey::Plain(PlainRelationKey {
-                source: source.id(),
-                target: target.id(),
+                source: source_id,
+                target: target_id,
                 intersection_state: intersection_state.0,
             }),
             false,
         )
     }
 
-    /// The generic branch of Go `getRelationKey`, out of line.
+    /// The branch of Go `getRelationKey` for references with a type parameter,
+    /// out of line. True: the type parameter has a constraint.
     #[inline(never)]
     fn generic_relation_key(
         &mut self,
@@ -1920,46 +1930,102 @@ impl Checker {
         ignore_constraints: bool,
     ) -> (RelationKey, bool) {
         let mut b = KeyBuilder::default();
-        b.write_byte(b'g');
-        let constrained = b.write_generic_type_references(self, source, target, ignore_constraints);
+        if !b.write_generic_type_references(self, source, target, ignore_constraints) {
+            let key = PlainRelationKey {
+                source: source.id(),
+                target: target.id(),
+                intersection_state: intersection_state.0,
+            };
+            return (RelationKey::Plain(key), true);
+        }
         b.write_uint32(intersection_state.0);
-        (RelationKey::Generic(b.hash()), constrained)
+        (RelationKey::Generic(b.hash()), false)
     }
 
-    // Go: checker/checker.go:18072 isTypeReferenceWithGenericArguments
-    pub fn is_type_reference_with_generic_arguments(&mut self, t: TypeId) -> bool {
-        if !self.is_non_deferred_type_reference(t) {
-            return false;
-        }
+    /// The id of the reference that `t` is a copy of (`clone_type_reference`): Go
+    /// gives both the same key.
+    #[inline(never)]
+    fn relation_id(&mut self, t: TypeId) -> u32 {
         let type_arguments = self.get(t.as_type_reference().resolved_type_arguments());
-        if type_arguments.is_empty() {
-            let type_arguments = self.get_type_arguments(t);
-            return self.has_generic_type_argument(type_arguments);
+        let key = instantiation_key(t.target().bits(), get_type_list_key(&type_arguments));
+        let original = self.get(Instantiation(key, 0));
+        debug_assert!(original.is_some(), "a copy of a deferred reference");
+        let named = if original.is_some() { original } else { t };
+        named.id()
+    }
+
+    /// Go `isTypeReferenceWithGenericArguments` as `get_relation_key` asks for
+    /// it. `None`: no. `Some(true)`: yes, and a type argument is a type
+    /// parameter, or a reference that has one.
+    #[inline]
+    fn generic_arguments(&mut self, t: TypeId, ignore_constraints: bool) -> Option<bool> {
+        if !self.is_non_deferred_type_reference(t) {
+            return None;
         }
         // PORT: memo, no Go counterpart. A non-deferred reference keeps its
         // non-empty resolved list for good, and the result depends only on
         // that list, so the walk runs once per type. Relation keys ask this
         // on every comparison.
         if t.generic_arguments_known() {
-            debug_assert_eq!(
-                t.has_generic_arguments(),
-                self.has_generic_type_argument(type_arguments)
-            );
-            return t.has_generic_arguments();
+            return t.has_generic_arguments().then(|| t.has_type_parameters());
         }
-        let result = self.has_generic_type_argument(type_arguments);
-        let shared = self.has_frames();
-        t.put_has_generic_arguments(result, shared);
-        t.put_generic_arguments_known(true, shared);
-        result
+        self.find_generic_arguments(t, ignore_constraints)
     }
 
-    /// The walk of `is_type_reference_with_generic_arguments`.
-    fn has_generic_type_argument(&mut self, type_arguments: List<TypeId>) -> bool {
-        type_arguments.into_iter().any(|t| {
-            t.flags().intersects(TypeFlags::TYPE_PARAMETER)
-                || self.is_type_reference_with_generic_arguments(t)
-        })
+    /// The first question of `generic_arguments` for `t`.
+    #[inline(never)]
+    fn find_generic_arguments(&mut self, t: TypeId, ignore_constraints: bool) -> Option<bool> {
+        let mut has_parameter = false;
+        let result = self.is_type_reference_with_generic_arguments(
+            t,
+            4,
+            ignore_constraints,
+            &mut has_parameter,
+        );
+        if !self
+            .get(t.as_type_reference().resolved_type_arguments())
+            .is_empty()
+        {
+            let shared = self.has_frames();
+            t.put_has_generic_arguments(result, shared);
+            t.put_has_type_parameters(has_parameter, shared);
+            t.put_generic_arguments_known(true, shared);
+        }
+        result.then_some(has_parameter)
+    }
+
+    // Go: checker/checker.go:18168 isTypeReferenceWithGenericArguments
+    // Return true if the given type is a non-deferred type reference for which every type argument is either
+    // a type parameter, a type that doesn't contain type variables, or itself a non-deferred type reference
+    // that satisfies these conditions.
+    // PORT: Go also notes if a type argument has a constraint. Here
+    // `write_generic_type_references` finds it. This asks for the constraints
+    // when Go does, because the first question for one can make types.
+    fn is_type_reference_with_generic_arguments(
+        &mut self,
+        t: TypeId,
+        max_depth: i32,
+        ignore_constraints: bool,
+        has_parameter: &mut bool,
+    ) -> bool {
+        self.is_non_deferred_type_reference(t)
+            && self.get_type_arguments(t).into_iter().all(|t| {
+                if t.flags().intersects(TypeFlags::TYPE_PARAMETER) {
+                    *has_parameter = true;
+                    if !ignore_constraints {
+                        self.get_constraint_of_type_parameter(t);
+                    }
+                    return true;
+                }
+                !self.could_contain_type_variables(t)
+                    || max_depth > 0
+                        && self.is_type_reference_with_generic_arguments(
+                            t,
+                            max_depth - 1,
+                            ignore_constraints,
+                            has_parameter,
+                        )
+            })
     }
 
     // Go: checker/checker.go:18078 isNonDeferredTypeReference
