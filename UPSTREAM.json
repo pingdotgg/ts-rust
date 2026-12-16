@@ -1,7 +1,8 @@
 {
   "schema": 1,
-  "about": "Upstream typescript-go pins for ts_goport. The default paths hold the current pin. GOPORT_PIN=<key> selects another pin per run (scripts/upstream/pin.py). See UPSTREAM.md.",
+  "about": "Upstream typescript-go pins for ts_goport. \"target\" is the pin that the code of this tree follows, and the default of scripts/goal. The default paths hold the \"current\" pin. GOPORT_PIN=<key> selects another pin per run (scripts/upstream/pin.py). See UPSTREAM.md.",
   "current": "dc37b5249ab6",
+  "target": "37bcb0e907ba",
   "selector": "GOPORT_PIN",
   "pinRoot": "/home/theo/Code/sandbox/ts-rust/target/continuation-r97-goport/pins",
   "defaults": {
@@ -158,6 +159,8 @@
       "repo": "microsoft/TypeScript",
       "commit": "3e9236361fa97a9e6c685f4833ac457ae2d8c50a",
       "date": "2026-10-19",
+      "npm": "7.1.0-beta",
+      "boat": "",
       "layout": "typescript",
       "subdir": "tsc",
       "goCheckout": "/home/theo/.explore/repos/microsoft__TypeScript@3e9236361fa9/tsc",
@@ -175,6 +178,24 @@
         "build": "scripts/upstream/record.py typesyms: go build -overlay with typesyms/tools/typesymdump-main-fed0bf24149f.go (sha256 b9163914f101), unchanged: the latest main by pin date, and it builds at 3e9236361fa9; module path rewritten to github.com/microsoft/TypeScript/tsc"
       },
       "note": "Bump E target N': the gitHead of npm typescript@7.1.0-beta, the release-7.1 merge of main d7d39da5c4 (#64874); tsc/ equals d7d39da5c4 except internal/core/version.go. Not current yet."
+    },
+    "37bcb0e907ba": {
+      "repo": "microsoft/TypeScript",
+      "commit": "37bcb0e907ba5311a7f012e9d105a3fbe6da7922",
+      "date": "2026-12-08",
+      "npm": "7.2.0-dev.20261208.1",
+      "boat": "72",
+      "layout": "typescript",
+      "subdir": "tsc",
+      "goCheckout": "/home/theo/.explore/repos/microsoft__TypeScript@37bcb0e907ba/tsc",
+      "oracle": {
+        "path": "/home/theo/.local/bin/tsgo-oracle-37bcb0e907ba",
+        "sha256": "020869adefdae31fc590ee859b01c4a9e80d68178b5a2d59ca24bb27f8e1480f",
+        "go": "go1.27.1",
+        "version": "Version 7.2.0-dev",
+        "build": "CGO_ENABLED=0 GOAMD64=v1 go build ./cmd/tsc (in tsc/)"
+      },
+      "note": "The TypeScript of T3 Code main (@effect/tsgo 0.76.2): the gitHead of npm typescript@7.2.0-dev.20261208.1 (#65849). Not current yet."
     }
   }
 }

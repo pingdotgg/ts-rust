@@ -2,7 +2,7 @@
 # box.sh: one Boat build box per lane (16 vCPU, 32 GB) with this repo and a warm incremental target dir.
 #
 # usage: scripts/goal/box.sh [-l LANE] <command> [args]
-#   new <lane> [snapshot]    make the box (default snapshot: goal-build) and save its id in target/goal/boxes/<lane>.
+#   new <lane> [snapshot]    make the box (default snapshot: goal-test72) and save its id in target/goal/boxes/<lane>.
 #                            It takes the fastest of up to 5 hosts. It lives 4 hours (BOX_TTL=<seconds>, or `extend`)
 #   push [<lane>] [<tree>]   copy the worktree to the box. Only changed files are written, so builds stay incremental.
 #                            <tree>: default the tree of the last push, else target/wt/<lane>, else the tree of the cwd
@@ -17,9 +17,13 @@
 #   extend <hours>           set the remaining life of the box
 #   list                     the lanes, their boxes and trees
 #   delete <lane>            delete the box
-#   snapshot build|test      make the snapshot goal-build or goal-test again from public sources and `main`
-#                            (5 and 10 minutes: run it in the background)
+#   snapshot build|test      make the snapshot goal-build (from public sources and `main`) or goal-test72 (from
+#                            goal-build, public sources and the tree of this script) again
+#                            (5 and 12 minutes: run it in the background)
 # LANE: -l, else BOX_LANE, else the lane whose tree is the tree of the cwd.
+#
+# The Go version is the `target` of UPSTREAM.json, or GOPORT_PIN=<key>: GOPORT_PIN=3e9236361fa9 is TypeScript 7.1.0-beta
+# with the snapshot goal-test. Every command on the box gets it as GOPORT_PIN and TS_GO_REPO.
 #
 # example: box.sh new types && box.sh push types && box.sh -l types check && box.sh -l types build
 #
@@ -30,12 +34,16 @@
 set -euo pipefail
 
 self=$(realpath -- "${BASH_SOURCE[0]}")
-main=$(dirname "$(git -C "$(dirname "$self")" rev-parse --path-format=absolute --git-common-dir)")
+tree=$(git -C "$(dirname "$self")" rev-parse --show-toplevel)
+main=$(dirname "$(git -C "$tree" rev-parse --path-format=absolute --git-common-dir)")
 boxes=$main/target/goal/boxes
 repo=/home/theo/Code/sandbox/ts-rust
 export PATH="$HOME/.local/bin:$HOME/.ascii/bin:$PATH" BOAT_NO_UPDATE=1
 
 fail() { echo "box.sh: $*" >&2; exit 2; }
+pin=$(python3 "$tree/scripts/upstream/pin.py" show "${GOPORT_PIN:-target}" | jq -er 'select(.boat != null)') || fail "no snapshots for this Go version"
+test_snapshot=goal-test$(jq -r .boat <<< "$pin")
+pin_env=$(jq -r '"export GOPORT_PIN=\(.key) TS_GO_REPO=\(.goCheckout)"' <<< "$pin")
 usage() { sed -n '2,/^set -euo/p' "$self" | sed '$d; s/^# \{0,1\}//'; }
 
 # ---- files of the snapshots -----------------------------------------------------------------------------------
@@ -43,13 +51,13 @@ usage() { sed -n '2,/^set -euo/p' "$self" | sed '$d; s/^# \{0,1\}//'; }
 # The environment of every command: zbook's HOME, the box toolchains, a user systemd bus (goport-tests.sh and
 # run-cargo-capped.sh use systemd-run --user), a jemalloc that does not depend on the address bits of the host, and
 # the Go pin for a test that runs outside goport-tests.sh.
-env_sh() { cat << 'EOF'
+env_sh() { cat << EOF
 export HOME=/home/theo USER=user LANG=C.UTF-8 CARGO_HOME=/usr/local/cargo RUSTUP_HOME=/usr/local/rustup
 export PATH=/home/theo/goal:/home/theo/.local/bin:/home/user/.nvm/versions/node/v24.22.1/bin:/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus
 export JEMALLOC_SYS_WITH_LG_VADDR=48 CARGO_TERM_COLOR=never CARGO_TERM_PROGRESS_WHEN=never PYTHONDONTWRITEBYTECODE=1
 export TS_CARGO_JOBS=16 TS_CARGO_SLOTS=1 TS_CARGO_SCCACHE=0
-export GOPORT_PIN=3e9236361fa9 TS_GO_REPO=/home/theo/.explore/repos/microsoft__TypeScript@3e9236361fa9/tsc
+$pin_env
 export COMPILER_RUNNER_TMP=/tmp/compiler-runner
 EOF
 }
@@ -91,7 +99,7 @@ need_lane() {
 # on COMMAND: a bash command in the repo dir of the box $id.
 on() {
   local rc=0
-  boat exec "$id" --timeout 0 --stream --json -- "bash -c $(printf %q ". /home/theo/env.sh && cd $repo && $1")" |
+  boat exec "$id" --timeout 0 --stream --json -- "bash -c $(printf %q ". /home/theo/env.sh && $pin_env && cd $repo && $1")" |
     jq -rj --unbuffered 'if .type == "stdout" then .data elif .type == "stderr" then (.data | stderr | empty)
       elif .type == "exit" or .type == "attached" then empty else (tojson + "\n" | stderr | empty) end' || rc=${PIPESTATUS[0]}
   return "$rc"
@@ -151,18 +159,25 @@ tree_of() {
   else git rev-parse --show-toplevel; fi
 }
 
-push() {
-  local tree log
-  tree=$(tree_of "${1:-}")
-  [[ -f $tree/crates/ts_goport/Cargo.toml ]] || fail "$tree is not a tree of this repo"
-  echo "$tree" > "$boxes/$lane.tree"
+# copy_tree TREE: the files of a worktree to the repo of the box $id. It prints the number of the changed files.
+copy_tree() {
+  local log
   log=$(mktemp)
   # -c without -t: an unchanged file keeps its time, and a changed file gets the time of the push. So cargo sees
   # each change and nothing else.
   rsync -rlpcz --delete --filter=':- .gitignore' --exclude=/target --exclude=/.git -e "$self _ssh" \
-    --out-format='%o %n' "$tree/" "$id:$repo/" > "$log" || { rm -f "$log"; fail "push failed"; }
-  echo "pushed $tree ($(git -C "$tree" rev-parse --short HEAD)) to $lane: $(grep -vc '/$' "$log" || true) files changed on the box" >&2
+    --out-format='%o %n' "$1/" "$id:$repo/" > "$log" || { rm -f "$log"; fail "push failed"; }
+  grep -vc '/$' "$log" || true
   rm -f "$log"
+}
+
+push() {
+  local tree changed
+  tree=$(tree_of "${1:-}")
+  [[ -f $tree/crates/ts_goport/Cargo.toml ]] || fail "$tree is not a tree of this repo"
+  echo "$tree" > "$boxes/$lane.tree"
+  changed=$(copy_tree "$tree")
+  echo "pushed $tree ($(git -C "$tree" rev-parse --short HEAD)) to $lane: $changed files changed on the box" >&2
 }
 
 # ---- snapshots -----------------------------------------------------------------------------------------------
@@ -192,12 +207,13 @@ wasm-opt --version
 EOF
 }
 
-# goal-test, on a box from goal-build: what goport-tests.sh needs, from public sources.
+# $test_snapshot, on a box from goal-build: what goport-tests.sh needs, from public sources.
 provision_test() { cat << 'EOF'
 set -euo pipefail
 . /home/theo/env.sh
-pin=$(python3 scripts/upstream/pin.py show 3e9236361fa9)
+pin=$(python3 scripts/upstream/pin.py show)
 commit=$(jq -r .commit <<< "$pin") go=$(jq -r .goCheckout <<< "$pin") oracle=$(jq -r .oracle.path <<< "$pin") sha=$(jq -r .oracle.sha256 <<< "$pin")
+gover=$(jq -r .oracle.go <<< "$pin")
 ts=${go%/tsc}
 git init -q "$ts"
 git -C "$ts" fetch -q --depth=1 --no-tags https://github.com/microsoft/TypeScript.git "$commit"
@@ -205,9 +221,9 @@ git -C "$ts" checkout -q --detach FETCH_HEAD
 (cd "$ts" && npm ci --ignore-scripts --no-audit --no-fund --loglevel=error --no-update-notifier)
 # pin.py checks the sha256 of the oracle. Go puts the paths of its own dir and of the source in the binary, so this
 # Go dir and $ts, with the options of UPSTREAM.json, give the recorded bytes.
-curl -fsSL https://go.dev/dl/go1.27.1.linux-amd64.tar.gz | tar -xzC /home/theo/.local
+curl -fsSL "https://go.dev/dl/$gover.linux-amd64.tar.gz" | tar -xzC /home/theo/.local
 ln -sfn ../go/bin/go /home/theo/.local/bin/go
-(cd "$go" && GOTOOLCHAIN=go1.27.1 CGO_ENABLED=0 GOAMD64=v1 go build -o "$oracle" ./cmd/tsc)
+(cd "$go" && GOTOOLCHAIN=$gover CGO_ENABLED=0 GOAMD64=v1 go build -o "$oracle" ./cmd/tsc)
 echo "$sha  $oracle" | sha256sum -c
 rm -rf /home/theo/.cache
 EOF
@@ -242,6 +258,10 @@ EOF
     # A push rewrites only files that differ from the sources that the target was built from.
     on 'set -e; cargo-fast check -p ts_goport; cargo-fast check --workspace --all-targets; cargo-fast build --release -p ts_goport --bins'
   else
+    # The tree of this script has the pin in its UPSTREAM.json, and its sources give a warm target for the lanes.
+    copy_tree "$tree" > /dev/null
+    env_sh | boat ssh "$id" -- 'cat > /home/theo/env.sh'
+    on 'git add -A && git -c user.name=box -c user.email=box@box commit -q --allow-empty -m "the tree of the snapshot"'
     provision_test | script data "$repo"
     boat scp "$(dirname "$self")/goport-tests.sh" "$id:/home/theo/goal/goport-tests.sh" > /dev/null
     # The first builds of the test binaries: the fast one, then the one of build-goport-tests.sh.
@@ -251,7 +271,7 @@ EOF
   # A restore rounds the times of directories down to seconds. Cargo then sees a dependency that is newer than its
   # user and builds again. With one time for all of target nothing is newer.
   on 'find target -exec touch -hd "@$(date +%s)" {} +; sync; du -sh target; df -h / | tail -1'
-  boat snapshot "$id" "goal-$1" --json | tail -1
+  boat snapshot "$id" "$([[ $1 == build ]] && echo goal-build || echo "$test_snapshot")" --json | tail -1
 }
 
 # ---- commands -------------------------------------------------------------------------------------------------
@@ -271,7 +291,7 @@ case $cmd in
     lane=${1:-$lane}
     [[ $lane =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ && $lane != *.tree ]] || fail "new <lane>: letters, digits, dot, dash"
     [[ ! -e $boxes/$lane ]] || fail "lane $lane has the box $(< "$boxes/$lane"): box.sh delete $lane first"
-    create "$lane" "${2:-goal-build}"
+    create "$lane" "${2:-$test_snapshot}"
     echo "$id" > "$boxes/$lane"
     trap - EXIT
     ;;

@@ -8,7 +8,8 @@
 #                    Default: the fast mode below (5 to 8 minutes; a new box adds 1 to 2)
 #   --run N          run N of the same source (default 1): to run a source again
 #   --base FILE      the base results.json (default: target/goal/baseline/goport-tests/results.json, from main)
-#   --name-map TSV   moved, renamed and removed tests, with evidence (format: scripts/goport/compare-tests.py help)
+#   --name-map TSV   moved, renamed and removed tests, with evidence (format: scripts/goport/compare-tests.py help).
+#                    Give it again for a second map
 #   --out DIR        default: target/goal/lanes/<lane>/goport-tests/<source tree>-<mode>-<run>
 #   --delete         delete the box at the end. Default: it stays, so the next build is incremental
 #
@@ -22,8 +23,10 @@
 # When the call stops before the end (a tool limit of 10 minutes), start the same command again: it finds the run on
 # the box and waits for it. One run at a time per lane. `box.sh delete <lane>-test` stops it.
 #
-# The box is the lane <lane>-test of box.sh, from the snapshot goal-test. The source is the files of the worktree,
+# The box is the lane <lane>-test of box.sh, from the snapshot goal-test72. The source is the files of the worktree,
 # committed or not: the box makes a commit of them, and its git tree must equal the tree of the worktree.
+# The Go version is the one of box.sh: `target` of UPSTREAM.json, or GOPORT_PIN=<key> (3e9236361fa9 has the snapshot
+# goal-test). The base is a run at TypeScript 7.1.0-beta, so a run at 7.2 needs the map of what Go renamed or removed.
 #
 # Fast mode. The tests, the plan of the binaries, the runner and the compare are the protected ones:
 #   build  build-goport-tests.sh with cargo-fast (box.sh) as its cargo: other compiler settings, incremental
@@ -167,7 +170,7 @@ esac
 {
 here=$(dirname "$self")
 main=$(dirname "$(git -C "$here" rev-parse --path-format=absolute --git-common-dir)")
-lane=$1 mode=fast run=1 tree='' out='' map='' delete=0 base=$main/target/goal/baseline/goport-tests/results.json
+lane=$1 mode=fast run=1 tree='' out='' maps=() delete=0 base=$main/target/goal/baseline/goport-tests/results.json
 [[ $lane == [A-Za-z0-9]* ]] || fail "the first argument is the lane (goport-tests.sh help)"
 shift
 while (($#)); do
@@ -177,7 +180,7 @@ while (($#)); do
     --tree) tree=$2; shift 2 ;;
     --run) run=$2; shift 2 ;;
     --base) base=$(realpath "$2"); shift 2 ;;
-    --name-map) map=$(realpath "$2"); shift 2 ;;
+    --name-map) maps+=("$(realpath "$2")"); shift 2 ;;
     --out) out=$(realpath -m "$2"); shift 2 ;;
     *) fail "unknown option $1 (goport-tests.sh help)" ;;
   esac
@@ -210,7 +213,7 @@ src=$(source_tree "$tree") ran=0
 name=${src:0:12}-$mode-$run
 out=${out:-$main/target/goal/lanes/$lane/goport-tests/$name}
 if [[ ! -s $out/results.json ]]; then
-  [[ -s $boxes/$b ]] || box new "$b" goal-test
+  [[ -s $boxes/$b ]] || box new "$b"
   # The run on the box: none, running or ended. A push during a run would change its source.
   state=$(box run "cat /home/theo/jobs/tests.run 2> /dev/null || echo none; [[ -e /home/theo/jobs/tests.rc ]] && echo ended || echo runs") || fail "box $b does not answer: box.sh delete $b, then start again"
   if [[ ${state%%$'\n'*} != "$name" ]]; then
@@ -249,7 +252,13 @@ changed=$(git -C "$tree" diff --name-only "$from" -- crates/ts_goport/tests UPST
 [[ -z $changed ]] || echo "changed against ${from:0:9}, review them: $(wc -l <<< "$changed") test files or test tools: $(head -8 <<< "$changed" | xargs)"
 
 rc=0
-python3 "$main/scripts/goport/compare-tests.py" "$base" "$out/results.json" ${map:+--name-map "$map"} --out "$out/compare.json" || rc=$?
+map=()
+if ((${#maps[@]})); then
+  # compare-tests.py takes one map, and a header only as its first line.
+  grep -hv '^oldSuite' "${maps[@]}" > "$out/name-map.tsv" || true
+  map=(--name-map "$out/name-map.tsv")
+fi
+python3 "$main/scripts/goport/compare-tests.py" "$base" "$out/results.json" "${map[@]}" --out "$out/compare.json" || rc=$?
 ((rc < 2)) || fail "compare-tests.py failed"
 # The first message of each lost name, at most 12 names for each suite. A failed reference file has a failed test in
 # another suite: goport-tests.sh gives it the status of its test, or of all go_baselines tests when it does not know
