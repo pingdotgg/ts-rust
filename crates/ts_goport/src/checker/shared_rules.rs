@@ -272,14 +272,15 @@ impl ExpandingFlags {
 impl InferencePriority {
     /// Not in Go. A bit beside the priority: in another order of the files
     /// this is `CIRCULARITY` (`ExpandingFlags::is_unsure`).
-    pub const UNSURE: InferencePriority = InferencePriority(1 << 16);
+    // `InferenceVisitedMap` has 16 bits for a priority.
+    pub const UNSURE: InferencePriority = InferencePriority(1 << 12);
 
     /// Not in Go. As `UNSURE`, but the order of this job says that it is no
     /// circularity (`ExpandingFlags::is_only_here`).
-    pub const ONLY_HERE: InferencePriority = InferencePriority(1 << 17);
+    pub const ONLY_HERE: InferencePriority = InferencePriority(1 << 13);
 
     /// Not in Go. `UNSURE` also because of `ExpandingFlags::BY_CREATOR`.
-    pub const BY_CREATOR: InferencePriority = InferencePriority(1 << 18);
+    pub const BY_CREATOR: InferencePriority = InferencePriority(1 << 14);
 
     const QUESTIONS: i32 = Self::UNSURE.0 | Self::ONLY_HERE.0 | Self::BY_CREATOR.0;
 
@@ -666,7 +667,7 @@ impl Checker {
         }
         let import = self.import_in_evaluation();
         if import.is_some() {
-            self.job_order.open_imports.borrow_mut().insert(import);
+            (self.job_order.open_imports.borrow_mut()).insert(lasting(import));
         } else {
             self.has_open_order.set(true);
         }

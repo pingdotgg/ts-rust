@@ -349,7 +349,7 @@ impl Checker {
                 }
                 let mut t = self.linked_literal_type(node);
                 if t.is_nil() {
-                    t = self.get_type_of_literal_text(node.text());
+                    t = self.get_type_of_literal_text(node.literal_text());
                     t = self.get_fresh_type_of_literal_type(t);
                     self.link_literal_type(node, t);
                 }
@@ -369,11 +369,16 @@ impl Checker {
             }
             SyntaxKind::BigIntLiteral => {
                 self.check_grammar_big_int_literal(node);
-                let t = self.get_big_int_literal_type(crate::jsnum::PseudoBigInt::new(
-                    &crate::jsnum::parse_pseudo_big_int(node.text()),
-                    false, /*negative*/
-                ));
-                return self.get_fresh_type_of_literal_type(t);
+                let mut t = self.linked_literal_type(node);
+                if t.is_nil() {
+                    t = self.get_big_int_literal_type(crate::jsnum::PseudoBigInt::new(
+                        &crate::jsnum::parse_pseudo_big_int(node.text()),
+                        false, /*negative*/
+                    ));
+                    t = self.get_fresh_type_of_literal_type(t);
+                    self.link_literal_type(node, t);
+                }
+                return t;
             }
             SyntaxKind::TrueKeyword => return self.true_type,
             SyntaxKind::FalseKeyword => return self.false_type,
@@ -1507,7 +1512,7 @@ impl Checker {
         if !self.has_frames() {
             self.set_unfinished(slot, self.resolving_signature);
         } else if cached.is_some() {
-            old = self.get(slot);
+            old = self.own_signature(node);
         }
         let mut result = self.resolve_signature(node, candidates_out_array, check_mode);
         self.resolution_start = save_resolution_start;

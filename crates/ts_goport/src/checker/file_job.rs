@@ -69,7 +69,8 @@ pub struct FileJob {
     pub reported_unreachable_nodes: FxIndexSet<Node>,
     /// Go `AssertionLinks.exprType`, for `check_assertion_deferred`: the last
     /// type of the expression that was found. It can come from an inference
-    /// that runs. So another thread of a store must not see it.
+    /// that runs. So another job must not see it, but in a public fact
+    /// (`AssertedType`).
     pub assertion_types: FxHashMap<Node, TypeId>,
     /// In a store: the types of `assertion_types` that come from the first
     /// pass over the arguments of a call. They count only when the call fails.
@@ -111,10 +112,17 @@ pub struct FileJob {
     pub hides_errors: bool,
     /// A computation that has lost an error in this way is lost itself. When it
     /// runs again, it can report the error: Go keeps the value of the first run.
-    pub(crate) has_lost_hidden: bool,
+    has_lost_hidden: bool,
+    /// The job has dropped an error in a print inside of a print.
+    drops_errors: bool,
+    /// Nodes that other jobs have left came last here (`take_foreign_nodes`). Go
+    /// checks them between the others.
+    pub(crate) has_late_nodes: bool,
     /// The files that get an error from a callback of this job with a text that
     /// only this job knows. The text in Go is the one of their own check.
     pub(crate) open_texts: Vec<Node>,
+    /// For `Checker::ask_module_exports`.
+    pub(super) asked_exports: Vec<SymbolId>,
     /// `Checker::report_first` has reported an error.
     has_first_place: bool,
     /// `Checker::end_check` was called.
@@ -139,9 +147,8 @@ pub(crate) struct Outputs {
     /// A print has lost the values of the check (`Ended::AllLost`).
     pub(super) is_check_lost: bool,
     pub(super) visible: Visible,
-    /// The aliases that the running emit has marked
-    /// (`Checker::mark_alias_symbol_as_referenced`). None when no emit runs.
-    pub(super) marked_aliases: Option<FxHashSet<SymbolId>>,
+    /// `FileJob::emits`.
+    pub(super) is_emitting: bool,
 }
 
 /// Checkers beside the one of the thread. The heap of a worker holds objects
@@ -190,8 +197,7 @@ struct FileLinks {
 impl FileLinks {
     fn get(&mut self, file: Node) -> &mut SourceFileLinks {
         if self.last.0 != file || self.links.is_empty() {
-            debug_assert!(is_parse_tree_node(file), "a file of an emit has an end");
-            let place = *self.places.entry(file).or_insert(self.links.len());
+            let place = *self.places.entry(lasting(file)).or_insert(self.links.len());
             if place == self.links.len() {
                 self.links.push(SourceFileLinks::default());
             }
@@ -232,6 +238,10 @@ pub struct Callback {
 pub(crate) const CYCLE_CODES: [i32; 14] = [
     1062, 2303, 2310, 2313, 2456, 2502, 2506, 2577, 2716, 4109, 4110, 7022, 7023, 7024,
 ];
+
+/// The `CYCLE_CODES` that Go reports only with `noImplicitAny`
+/// (`Checker::reports_circles`).
+pub(crate) const IMPLICIT_ANY_CODES: [i32; 3] = [7022, 7023, 7024];
 
 /// The step that takes back one change of a job.
 #[derive(Clone, Copy, Debug)]
@@ -292,6 +302,9 @@ pub(crate) enum Once {
     Variances,
     /// The signature of a function expression (checker.go:10430).
     Signature,
+    /// Not in Go: the job has marked what the alias `import a = b` leads to
+    /// (`mark_alias_symbol_as_referenced`).
+    AliasTarget,
 }
 
 /// The nodes that a thread found in the files of other jobs, by the index of
@@ -420,6 +433,12 @@ impl ForeignNodes {
 }
 
 impl FileJob {
+    /// True when Go can report an error that the job has dropped, because it
+    /// does the same work in another order.
+    pub(crate) fn drops_other_errors(&self) -> bool {
+        self.has_lost_hidden || self.drops_errors && self.has_late_nodes
+    }
+
     pub(crate) fn outputs(&mut self) -> &mut Outputs {
         if !self.outputs.is_some() {
             self.outputs = StoreOnly::new(true, Outputs::default);
@@ -430,11 +449,19 @@ impl FileJob {
     /// The outputs of the file are made now (`Checker::begin_emit`). Go does
     /// that after the check of all files, so nobody sees an error of it.
     pub(crate) fn emits(&self) -> bool {
-        self.marked_aliases().is_some()
+        self.outputs
+            .get()
+            .is_some_and(|outputs| outputs.is_emitting)
     }
 
-    pub(super) fn marked_aliases(&self) -> Option<&FxHashSet<SymbolId>> {
-        self.outputs.get()?.marked_aliases.as_ref()
+    /// True for the first question of this job for the type of `symbol`, the
+    /// `module` or the `exports` of a JS file.
+    pub(super) fn asks_for_exports(&mut self, symbol: SymbolId) -> bool {
+        let is_first = !self.asked_exports.contains(&symbol);
+        if is_first {
+            self.asked_exports.push(symbol);
+        }
+        is_first
     }
 
     pub fn with_errors(errors: impl IntoIterator<Item = Diagnostic>) -> Self {
@@ -594,6 +621,39 @@ impl FileJob {
     }
 }
 
+/// The place of a deferred node in the list of Go: the start of the statement,
+/// the variable, the parameter or the class member that it is in. None in code
+/// that is deferred itself: such a node comes when Go checks that code.
+fn deferred_place(node: Node) -> Option<i32> {
+    let mut place = None;
+    let mut at = node;
+    loop {
+        let parent = at.parent();
+        if parent.is_nil() {
+            return place;
+        }
+        let is_member = is_class_like(parent);
+        let is_piece = is_member
+            || is_statement(at)
+            || is_variable_declaration(at)
+            || at.kind() == SyntaxKind::Parameter;
+        if is_piece && place.is_none() {
+            place = Some(at.pos());
+        }
+        at = parent;
+        let is_deferred = is_function_expression_or_arrow_function(at)
+            || is_class_expression(at)
+            || is_object_literal_expression(at.parent()) && is_method_or_accessor(at)
+            || matches!(
+                at.kind(),
+                SyntaxKind::JsxElement | SyntaxKind::JsxSelfClosingElement
+            );
+        if is_deferred {
+            return None;
+        }
+    }
+}
+
 /// Adds `node` to `mine`, and before it the functions around it that are in
 /// `nodes`. Go meets a function before the ones in it. Other jobs can leave the
 /// inner one first (`Checker::finds_alone`), and a check that starts there
@@ -623,10 +683,77 @@ impl Checker {
         self.job = FileJob::with_errors(errors);
         if self.has_frames() {
             self.job.outputs().file = file;
+            self.drop_ended_resolutions();
+            #[cfg(debug_assertions)]
+            self.check_rest();
         }
         self.begin_order(file);
         let has_rules = self.has_frames() && self.compiler_options.effect.is_some();
         self.job.flow_types = FlowTypes::new(has_rules, FxHashMap::default);
+    }
+
+    /// A job starts with nothing of the last one on the stacks: the values there
+    /// are gone with their job.
+    #[cfg(debug_assertions)]
+    fn check_rest(&self) {
+        for (name, left) in [
+            ("open_iifes", self.open_iifes.len()),
+            ("open_tables", self.open_tables.len()),
+            ("open_members", self.open_members.len()),
+            ("instantiation_stack", self.instantiation_stack.len()),
+            ("in_check_identifier", self.in_check_identifier.len()),
+            (
+                "contextual_binding_patterns",
+                self.contextual_binding_patterns.len(),
+            ),
+            ("type_resolutions", self.type_resolutions.len()),
+            ("variance_stack", self.variance_stack.len()),
+            ("variance_group", self.variance_group.len()),
+            ("call_resolution_stack", self.call_resolution_stack.len()),
+            ("flow_loop_stack", self.flow_loop_stack.len()),
+            ("contextual_infos", self.contextual_infos.len()),
+            (
+                "inference_context_infos",
+                self.inference_context_infos.len(),
+            ),
+            ("awaited_type_stack", self.awaited_type_stack.len()),
+            (
+                "reverse_mapped_source_stack",
+                self.reverse_mapped_source_stack.len(),
+            ),
+            (
+                "reverse_mapped_target_stack",
+                self.reverse_mapped_target_stack.len(),
+            ),
+            ("active_mappers", self.active_mappers.len()),
+            ("shared_flows", self.shared_flows.len()),
+            ("antecedent_types", self.antecedent_types.len()),
+            (
+                "conditional_constraint_depth",
+                self.conditional_constraint_depth as usize,
+            ),
+            ("generic_mapped_depth", self.generic_mapped_depth as usize),
+            ("constant_depth", self.constant_depth as usize),
+            ("inline_level", self.inline_level as usize),
+            ("serialization_level", self.serialization_level as usize),
+            ("members_in_progress", self.members_in_progress as usize),
+            ("resolution_start", self.resolution_start as usize),
+            (
+                "is_inference_partially_blocked",
+                usize::from(self.is_inference_partially_blocked),
+            ),
+            (
+                "within_unreachable_code",
+                usize::from(self.within_unreachable_code),
+            ),
+            ("was_canceled", usize::from(self.was_canceled)),
+            (
+                "flow_analysis_disabled",
+                usize::from(self.flow_analysis_disabled),
+            ),
+        ] {
+            assert!(left == 0, "a job has left {name}: {left}");
+        }
     }
 
     /// As `begin_file`, for a file that has been checked and has these errors.
@@ -653,6 +780,9 @@ impl Checker {
     /// An output asks for a type. A job without a check keeps the question for
     /// `ask_backwards`.
     pub(super) fn note_question(&mut self, question: Question) {
+        let (Question::Declaration(node) | Question::ReturnType(node) | Question::Expression(node)) =
+            question;
+        let _ = lasting(node);
         if self.has_frames() && !self.has_checked_file() {
             self.job.outputs().questions.push(question);
         }
@@ -692,6 +822,7 @@ impl Checker {
         self.begin_file_again(file, &first.job);
         self.job.special = Some(Reach::Job);
         self.type_ids.join_job(&first.type_ids);
+        self.job_order.join_trials(&first.job_order);
         self.job_order.in_other_order = true;
     }
 
@@ -755,6 +886,7 @@ impl Checker {
         Stats::add(|stats| &stats.lost_files, 1);
         let mut old = std::mem::take(&mut self.job);
         self.end_file();
+        self.was_canceled = false;
         self.begin_file_again(file, &old);
         self.job.backwards = old.backwards;
         self.job.special = old.special;
@@ -771,7 +903,6 @@ impl Checker {
         let mine = self.source_file_links(file);
         mine.deferred_nodes = deferred_nodes;
         mine.identifier_check_nodes = identifier_check_nodes;
-        self.was_canceled = false;
         self.forget_signs();
     }
 
@@ -803,7 +934,7 @@ impl Checker {
         self.frames.drop_private_values();
         // PERF: `infer_memo`, `union_calls` and `applicable_index_infos` stay.
         // They keep only what comes from final values.
-        self.infer_memo.end_file();
+        self.infer_memo.end_job();
         self.flow_type_cache.clear();
         self.resolved_specifiers.clear();
         self.aliases_in_exports.clear();
@@ -813,6 +944,7 @@ impl Checker {
         // the module specifiers of the texts, and each job must look them up
         // itself (`modulespecifiers::host::Lookups`).
         self.type_to_string_nodebuilder = None;
+        self.forget_texts();
     }
 
     /// The running computation needs something that each job must find itself.
@@ -858,9 +990,18 @@ impl Checker {
     /// True when only this job finds that `symbol`, of another file, is used
     /// (`report_to_reader`). The check of that file does not count the use.
     pub(crate) fn is_use_of_reader(&self, symbol: SymbolId) -> bool {
-        self.job.special == Some(Reach::Later)
+        // `job.special` is set without a store, too, and there nobody evaluates
+        // the declaration again.
+        self.has_frames()
+            && self.job.special == Some(Reach::Later)
             && self.reference_kinds(symbol).is_empty()
             && self.is_foreign_name(symbol)
+    }
+
+    /// True when only this job finds what the running code finds in `file`,
+    /// another one (`report_to_reader`).
+    pub(crate) fn finds_for_reader(&self, file: Node) -> bool {
+        self.job.special == Some(Reach::Later) && file != self.checking_file
     }
 
     pub(crate) fn is_foreign_name(&self, symbol: SymbolId) -> bool {
@@ -1056,6 +1197,13 @@ impl Checker {
         }
     }
 
+    /// Is it an error when a value without a type annotation needs itself? In a
+    /// store always: only the error tells where the circle starts. Without
+    /// `noImplicitAny` nobody shows it (`IMPLICIT_ANY_CODES`).
+    pub(crate) fn reports_circles(&self) -> bool {
+        self.no_implicit_any || self.has_frames()
+    }
+
     /// `source` and `target` are identical in one direction only, because one
     /// of them is the type of `[]` (relater.go:3857). Go keeps one result for
     /// both directions, so the file that asks first decides it.
@@ -1125,7 +1273,7 @@ impl Checker {
         if !crate::program::skip_type_checking(file, false) {
             self.only_for_job();
         }
-        let errors = self.job.relation_errors.entry(file);
+        let errors = self.job.relation_errors.entry(lasting(file));
         errors.or_default().push(error);
         self.log_change(Undo::RelationError(file));
     }
@@ -1174,6 +1322,7 @@ impl Checker {
     /// The caller drops an error, as Go does. Each job must have the chance to
     /// report it.
     pub(super) fn hide_error(&mut self) {
+        self.job.drops_errors = true;
         self.only_for_job();
         self.log_change(Undo::Hidden);
     }
@@ -1305,7 +1454,7 @@ impl Checker {
 
     /// The nodes of `file` that this job finds are for another one: only a fact
     /// has brought it there, and the job of the file finds only the fact.
-    fn is_for_other_job(&self, file: Node) -> bool {
+    pub(super) fn is_for_other_job(&self, file: Node) -> bool {
         self.foreign_nodes.is_some() && file != self.checking_file
     }
 
@@ -1402,6 +1551,41 @@ impl Checker {
         }
     }
 
+    /// Puts the nodes that other jobs have left so far where Go has them. The
+    /// order can decide which error of a circle the file has.
+    pub(crate) fn place_foreign_nodes(&mut self, file: Node) {
+        let Some(foreign) = self.foreign_nodes.get().cloned() else {
+            return;
+        };
+        let Some(found) = foreign.of(file) else {
+            return;
+        };
+        let mine = &mut self.source_file_links(file).deferred_nodes;
+        let others = found.nodes.iter().filter(|&node| !mine.contains(node));
+        let others = others.filter_map(|&node| Some((deferred_place(node)?, node)));
+        let mut others: Vec<_> = others.collect();
+        drop(found);
+        if others.is_empty() {
+            return;
+        }
+        // The nodes of one place keep their order: the other job has done the
+        // same work.
+        others.sort_by_key(|&(place, _)| place);
+        // From the end. Each one comes after the last own node that is before it
+        // in the file: a check can need a later variable early.
+        let own = std::mem::take(mine);
+        let mut nodes = Vec::with_capacity(own.len() + others.len());
+        for &node in own.iter().rev() {
+            let place = deferred_place(node).unwrap_or_else(|| node.pos());
+            while let Some((_, other)) = others.pop_if(|&mut (at, _)| at >= place) {
+                nodes.push(other);
+            }
+            nodes.push(node);
+        }
+        nodes.extend(others.into_iter().rev().map(|(_, other)| other));
+        *mine = nodes.into_iter().rev().collect();
+    }
+
     /// Adds the nodes that other threads have left to the job of `file` since
     /// the last call. False when there is no new one: then the job has checked
     /// all of its nodes, and it gives them away.
@@ -1422,6 +1606,7 @@ impl Checker {
             add_after_outer(mine, &found.nodes, node);
         }
         if mine.len() > old {
+            self.job.has_late_nodes = true;
             return true;
         }
         found.nodes = std::mem::take(mine);

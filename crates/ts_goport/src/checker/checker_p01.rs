@@ -74,6 +74,14 @@ pub struct TypeResolution {
     pub result: bool,
 }
 
+/// `Checker::resolution_mark`: how many entries `type_resolutions` and
+/// `FileJob::asked_exports` have.
+#[derive(Clone, Copy)]
+pub(super) struct ResolutionMark {
+    pub entries: usize,
+    pub exports: usize,
+}
+
 // ContextualInfo
 
 // Go: checker/checker.go:78 ContextualInfo
@@ -206,17 +214,15 @@ impl FlatKey for CachedSignatureKey {
 }
 
 // Go: checker/checker.go:180 SignatureKeyErased
-// PORT: Go package vars become lazily computed statics. Read with
-// `*SIGNATURE_KEY_ERASED`.
-pub static SIGNATURE_KEY_ERASED: LazyLock<CacheHashKey> = LazyLock::new(|| text_key("-"));
+pub const SIGNATURE_KEY_ERASED: CacheHashKey = CacheHashKey::special(b'-');
 // Go: checker/checker.go:181 SignatureKeyCanonical
-pub static SIGNATURE_KEY_CANONICAL: LazyLock<CacheHashKey> = LazyLock::new(|| text_key("*"));
+pub const SIGNATURE_KEY_CANONICAL: CacheHashKey = CacheHashKey::special(b'*');
 // Go: checker/checker.go:182 SignatureKeyBase
-pub static SIGNATURE_KEY_BASE: LazyLock<CacheHashKey> = LazyLock::new(|| text_key("#"));
+pub const SIGNATURE_KEY_BASE: CacheHashKey = CacheHashKey::special(b'#');
 // Go: checker/checker.go:183 SignatureKeyInner
-pub static SIGNATURE_KEY_INNER: LazyLock<CacheHashKey> = LazyLock::new(|| text_key("<"));
+pub const SIGNATURE_KEY_INNER: CacheHashKey = CacheHashKey::special(b'<');
 // Go: checker/checker.go:184 SignatureKeyOuter
-pub static SIGNATURE_KEY_OUTER: LazyLock<CacheHashKey> = LazyLock::new(|| text_key(">"));
+pub const SIGNATURE_KEY_OUTER: CacheHashKey = CacheHashKey::special(b'>');
 
 // StringMappingKey
 
@@ -348,9 +354,9 @@ pub struct WideningContext {
     /// Name of property in parent
     pub property_name: String,
     /// Types of siblings
-    pub siblings: Vec<TypeId>,
+    pub siblings: Option<Rc<[TypeId]>>,
     /// Properties occurring in sibling object literals
-    pub resolved_properties: Vec<SymbolId>,
+    pub resolved_properties: Option<Rc<[SymbolId]>>,
     pub child_contexts: FxHashMap<String, Rc<RefCell<WideningContext>>>,
     pub widened_types: FxHashMap<TypeId, TypeId>,
 }
@@ -423,6 +429,9 @@ pub struct ActiveMapperCache {
     pub aliased: ClearMap<CacheHashKey, TypeId>,
     /// The oldest unfinished state that a value depends on.
     pub low: Time,
+    /// The type parameters that `plain` does not have, but Go's cache has:
+    /// bit `i` is the place `i` of `MapperId::map_plain`.
+    pub sources: u64,
 }
 
 impl ActiveMapperCache {
@@ -436,7 +445,7 @@ impl ActiveMapperCache {
 
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.plain.is_empty() && self.aliased.is_empty()
+        self.plain.is_empty() && self.aliased.is_empty() && self.sources == 0
     }
 
     #[inline]
@@ -444,6 +453,7 @@ impl ActiveMapperCache {
         self.plain.clear();
         self.aliased.clear();
         self.low = FINAL;
+        self.sources = 0;
     }
 }
 
@@ -1009,6 +1019,7 @@ pub struct Checker {
     /// a merge adds knows when to read them again (`MatchingReferenceMemo`,
     /// `global_spelling_suggestions`, `aliases_in_exports`).
     pub(crate) merge_version: u64,
+    pub(crate) own_declarations: OwnDeclarations,
     /// PERF: not in Go. `merge_version` when the globals were complete, or
     /// `u64::MAX` before that (`names_are_final`).
     pub(crate) merges_at_start: u64,
@@ -1225,6 +1236,7 @@ impl Checker {
             managed_memo: Default::default(),
             tag_memo: Default::default(),
             merge_version: 0,
+            own_declarations: OwnDeclarations::default(),
             merges_at_start,
             weak_bits_off,
             union_subset_answers: FxHashMap::default(),

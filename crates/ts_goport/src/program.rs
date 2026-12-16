@@ -37,16 +37,18 @@ use std::{
 };
 
 mod fast_check;
-#[cfg(not(target_family = "wasm"))]
-mod second_check;
 mod file_jobs;
 mod file_queue;
 mod go_frontend;
+#[cfg(not(target_family = "wasm"))]
+mod second_check;
 use file_jobs::run_file_jobs;
 pub(crate) use file_jobs::{
     plan_emit, print_files, run_as_statement, run_on_workers, start_planned_emit,
 };
 pub mod ls_program;
+#[cfg(not(target_family = "wasm"))]
+use second_check::SecondCheck;
 
 // ---------------------------------------------------------------------------
 // Types
@@ -1111,6 +1113,7 @@ pub fn new_alias_resolver_program(
         options: intern_compiler_options(&options),
         state: OnceLock::new(),
         checks_as_go: Default::default(),
+        shares_cores: Default::default(),
         checks_again: Default::default(),
     }));
     let program_state = ProgramState {
@@ -1804,9 +1807,11 @@ pub(crate) fn bind_after_parse(file: &SourceFile) -> bool {
 // PORT: not in Go (bindgap1, go-note 5.2 B1). Go binds when the program is
 // made (program.go:600 BindSourceFiles), and the bind reads only its file
 // (binder.go:120 to :130, `file.BindOnce`), so an early bind gives the same
-// output when nothing sees it before `bind_all`: `file_bind` stays empty
-// until then, so the "Symbols" sum and the file format lines read no bind. A
-// bind writes the binder fields of the nodes and the binder bits of their
+// output when nothing sees it before `bind_all`. The files that start here get
+// their `file_bind` there. A file of `bind_after_parse` has it at once, so the
+// two places that can come before `bind_all` ask if it ran: the "Symbols" sum
+// (`symbol_count`) and the file format lines (`IncludeProcessor::program_bound`).
+// A bind writes the binder fields of the nodes and the binder bits of their
 // flags (`BINDER_ADDED_FLAGS`) while it runs; no code from the load to
 // `bind_all` reads them (bindgap1 report section 2).
 // Go binds a program with a syntactic diagnostic only to emit it or for
@@ -2780,31 +2785,36 @@ fn checker_count() -> usize {
     )
 }
 
-/// What the checker count of fast mode depends on.
+/// What fast mode knows of a program before the check.
 fn program_size(np: &crate::frontend::compiler::NewProgram) -> crate::fast_mode::Size {
     let mut size = crate::fast_mode::Size::default();
     for file in np.files.iter() {
         if !file.is_declaration_file {
             size.source_files += 1;
             size.source_nodes += file.node_count;
+            size.largest_file = size.largest_file.max(file.node_count);
         }
     }
     size
 }
 
-/// PORT: not in Go. False when fast mode has nothing to share out: one checker
-/// or one source file. Go has one answer for such a program, so its check
-/// needs no rules (`shared_rules.rs`).
+/// `Size::pays_beside_others` of `np`.
+pub fn pays_beside_others(np: &crate::frontend::compiler::NewProgram) -> bool {
+    program_size(np).pays_beside_others()
+}
+
+/// PORT: not in Go. False when fast mode has nothing to share out: one checker,
+/// or a program that is too small for a store (`Size::pays_for_store`). Then it
+/// is checked as in default mode.
 fn has_files_to_share(np: &crate::frontend::compiler::NewProgram) -> bool {
     if crate::fast_mode::enabled() && crate::tracing::get().is_some() {
         // A trace tells what each checker of Go does, and with which types.
         return false;
     }
-    // A test of the store with few threads has the rules too.
-    crate::fast_mode::enabled() && crate::fast_mode::store_threads().is_some()
+    crate::fast_mode::enabled() && crate::fast_mode::tests_store()
         || !np.single_threaded()
             && np.options().checkers != Some(1)
-            && program_size(np).source_files > 1
+            && program_size(np).pays_for_store()
 }
 
 // Go: compiler/checkerpool.go:309 newCheckerPoolWithTracing (the count)
@@ -2828,6 +2838,13 @@ fn checker_count_of(
         checker_count = crate::fast_mode::checker_count(size()) as i64;
     }
     limit_checkers(checker_count, files)
+}
+
+/// The checker count of exact mode, also when the program is in fast mode.
+fn go_checker_count(np: &crate::frontend::compiler::NewProgram) -> usize {
+    let count = np.options().checkers.map_or(4, i64::from);
+    let count = if np.single_threaded() { 1 } else { count };
+    limit_checkers(count, np.files.len())
 }
 
 /// The count of Go for a program that wants `count` checkers.
@@ -2864,10 +2881,7 @@ fn create_checkers() -> CheckerPool {
         Some(np) => {
             let (associations, split) = ls_program::take_checker_split(&np, count);
             if split.is_some() {
-                // Not the count of threads that the check has.
-                let count = np.options().checkers.map_or(4, i64::from);
-                let count = if np.single_threaded() { 1 } else { count };
-                (tables.go_split).plan(&np, limit_checkers(count, tables.source_files.len()));
+                (tables.go_split).plan(&np, go_checker_count(&np));
             }
             pool.split = split;
             associations
@@ -2979,6 +2993,29 @@ pub fn goes_before(file: Node, other: Node) -> bool {
 /// jobs of the check make the outputs (`file_jobs`).
 pub(crate) fn uses_store() -> bool {
     crate::fast_mode::enabled()
+}
+
+/// PORT: not in Go. Starts the split that the current program needs when it
+/// leaves its store before it has checkers (`leave_store`).
+pub(crate) fn start_go_split() {
+    if let Some(np) = go_frontend_program() {
+        ls_program::start_checker_associations(&np);
+    }
+}
+
+/// PORT: not in Go. The current program has the checkers of Go's default split
+/// from now on, and no store. Before the first checker is made this costs
+/// nothing.
+pub(crate) fn leave_store() {
+    if !uses_store() {
+        return;
+    }
+    let id = prog().id;
+    if POOLS.with(|pools| pools.borrow().contains_key(&id)) {
+        restart_checkers();
+    } else {
+        crate::fast_mode::check_as_go(prog());
+    }
 }
 
 /// PORT: not in Go. Ends the checkers of the current program and makes new
@@ -3485,7 +3522,8 @@ fn pool_get_global_diagnostics() -> Vec<Diagnostic> {
     if pool_has_store() {
         let start = send_job(0, |checker| checker.start_global_diagnostics());
         // PERF: most often the check of all files comes next, so its queue is
-        // made while the first checker is.
+        // made while the first checker is. The check of VS Code and Sentry
+        // starts 3 ms earlier.
         if with_pool(|pool| pool.pass.is_none() && pool.next_pass.is_none()) {
             let pass = new_pass(&source_files());
             with_pool(|pool| pool.next_pass = pass);
@@ -3524,6 +3562,8 @@ fn for_each_checker_group_do(
 struct PendingCheckerGroup {
     /// Fast mode: the pass that checks the files, and its check of a file.
     pass: Option<(OfThreads<fast_check::Pass>, fast_check::Check)>,
+    /// What the pass has found (`end_pass`).
+    found: Option<Vec<Vec<Diagnostic>>>,
     files: Arc<Vec<Node>>,
     receivers: Vec<JobReceiver<Vec<(usize, Vec<Diagnostic>)>>>,
 }
@@ -3531,27 +3571,9 @@ struct PendingCheckerGroup {
 impl PendingCheckerGroup {
     /// Waits for every checker and returns the results of `cb` by file
     /// position (see `for_each_checker_group_do`).
-    fn wait(self) -> Vec<Vec<Diagnostic>> {
-        #[cfg(not(target_family = "wasm"))]
-        if let Some((pass, cb)) = self.pass {
-            let start = || second_check::SecondCheck::start(&self.files, cb);
-            let second = pass.wait_for_doubt().then(start);
-            let Some(diagnostics) = pass.wait(cb) else {
-                let found = match second {
-                    Some(second) => second.finish(self.files.len()),
-                    None => {
-                        restart_checkers();
-                        None
-                    }
-                };
-                return found.unwrap_or_else(|| for_each_checker_group_do(&self.files, cb));
-            };
-            if let Some(second) = second {
-                second.stop();
-            }
-            if options().no_emit_on_error.is_true() {
-                keep_checked(&self.files, cb, &diagnostics);
-            }
+    fn wait(mut self) -> Vec<Vec<Diagnostic>> {
+        while self.end_pass() {}
+        if let Some(diagnostics) = self.found {
             return diagnostics;
         }
         let mut diagnostics = vec![Vec::new(); self.files.len()];
@@ -3559,6 +3581,36 @@ impl PendingCheckerGroup {
             diagnostics[i] = result;
         }
         diagnostics
+    }
+
+    /// Waits for the pass. True when it has no answer, because the order of the
+    /// files decides. Then this group is the check of the same files by the
+    /// checkers of Go, which has started.
+    fn end_pass(&mut self) -> bool {
+        let Some((pass, cb)) = self.pass.take() else {
+            return false;
+        };
+        #[cfg(not(target_family = "wasm"))]
+        let second = (pass.wait_for_doubt()).then(|| SecondCheck::start(&self.files, cb));
+        let Some(diagnostics) = pass.wait(cb) else {
+            #[cfg(not(target_family = "wasm"))]
+            if let Some(second) = second {
+                self.found = Some(second.finish(&self.files, cb));
+                return false;
+            }
+            restart_checkers();
+            *self = start_checker_group_do(&self.files, cb);
+            return true;
+        };
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(second) = second {
+            second.stop();
+        }
+        if options().no_emit_on_error.is_true() {
+            keep_checked(&self.files, cb, &diagnostics);
+        }
+        self.found = Some(diagnostics);
+        false
     }
 }
 
@@ -3595,6 +3647,7 @@ fn start_checker_group_do(
         }
         return PendingCheckerGroup {
             pass: Some((pass, cb)),
+            found: None,
             files,
             receivers: Vec::new(),
         };
@@ -3626,6 +3679,7 @@ fn start_checker_group_do(
         .collect();
     PendingCheckerGroup {
         pass: None,
+        found: None,
         files,
         receivers,
     }
@@ -3886,6 +3940,11 @@ impl PendingSemanticDiagnostics {
     #[must_use]
     pub fn files(&self) -> &[Node] {
         &self.0.files
+    }
+
+    /// `PendingCheckerGroup::end_pass`.
+    pub fn check_again(&mut self) -> bool {
+        self.0.end_pass()
     }
 
     /// Waits for the check. Same result as
@@ -4204,7 +4263,7 @@ fn get_declaration_diagnostics_worker(host: Rc<EmitHost>, file: Node) -> Vec<Dia
     // needs `&'static`, so read the program options directly.
     let options = options();
     // ts#64649 (emitter.go:558): a new emit resolver for a new emit context.
-    let emit_context = new_emit_context_with_memory(NodeMemory::default());
+    let emit_context = new_emit_context_with_memory(NodeMemory::of_job());
     let emit_resolver = host.new_emit_resolver(emit_context);
     let mut transform =
         crate::declarations::new_declaration_transformer(host, &emit_resolver, options, "");

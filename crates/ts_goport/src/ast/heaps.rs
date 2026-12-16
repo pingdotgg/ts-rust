@@ -30,7 +30,6 @@ use std::marker::PhantomData;
 struct NodeHeap(Rc<NodeMemory>);
 
 /// The memory of synthetic nodes. The drop frees the nodes.
-#[derive(Default)]
 pub struct NodeMemory {
     pub(super) nodes: Bump,
     /// The nodes of the to-string calls that ran while this memory was the
@@ -40,12 +39,29 @@ pub struct NodeMemory {
     files: RefCell<Vec<Node>>,
 }
 
+impl Default for NodeMemory {
+    fn default() -> Self {
+        Self::with_owner(0)
+    }
+}
+
 impl NodeMemory {
     /// The memory of a parsed file (`goport_cell::heap::owner`).
     pub(super) fn with_owner(owner: u32) -> Self {
+        Self::of(Bump::with_owner(owner))
+    }
+
+    /// The memory of an emit, which ends before the checker does
+    /// (`goport_cell::heap::is_of_job`).
+    #[must_use]
+    pub fn of_job() -> Self {
+        Self::of(Bump::of_job())
+    }
+
+    fn of(nodes: Bump) -> Self {
         Self {
-            nodes: Bump::with_owner(owner),
-            print: Bump::new(),
+            nodes,
+            print: Bump::of_job(),
             files: RefCell::default(),
         }
     }
@@ -424,6 +440,7 @@ mod tests {
             options: Box::leak(Box::default()),
             state: goport_cell::once::OnceLock::new(),
             checks_as_go: Default::default(),
+            shares_cores: Default::default(),
             checks_again: Default::default(),
         }))
     }

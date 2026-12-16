@@ -108,12 +108,17 @@ pub struct JobOrder {
     pub has_outputs: bool,
     /// The part of `Checker::all_work` that is paid.
     paid: Cell<u64>,
+    /// The first and the last id of the types that each trial of this job has
+    /// made (`Checker::try_out`), in their order.
+    tried: Vec<(u32, u32)>,
     /// `Checker::own_order_decides`.
     pub own_order_decides: Cell<bool>,
     /// `Checker::has_files_before`.
     has_files_before: OnceCell<bool>,
     /// `Checker::note_first`.
     pub firsts: RefCell<Firsts>,
+    /// `Checker::asks`.
+    asks: Cell<u32>,
     /// How many times `Checker::nesting` did not know it.
     open_levels: Cell<u32>,
     /// PERF: what `Checker::last_import_of` has found.
@@ -314,15 +319,22 @@ impl JobOrder {
         self.open_levels.get() > MOST_OPEN_LEVELS
     }
 
+    /// The job of `other` is also this one, and comes first
+    /// (`ObjectIds::join_job`).
+    pub fn join_trials(&mut self, other: &Self) {
+        self.tried.clone_from(&other.tried);
+    }
+
     /// All computations since `start` are lost, and what they have noted, too.
-    pub fn lose(&mut self, start: Time) {
+    /// True when that was something.
+    pub fn lose(&mut self, start: Time) -> bool {
         let lost = self.restrictive.since(start);
         let changes = lost.filter(|&form| self.distributive.get(form) != Some(true));
         self.lost_forms.extend(changes);
-        self.restrictive.lose(start);
-        self.distributive.lose(start);
-        self.aliases.lose(start);
-        self.constraints.lose(start);
+        self.restrictive.lose(start)
+            | self.distributive.lose(start)
+            | self.aliases.lose(start)
+            | self.constraints.lose(start)
     }
 }
 
@@ -366,8 +378,10 @@ impl<T: Copy> Notes<T> {
         lost.map(|(&t, _)| t)
     }
 
-    fn lose(&mut self, start: Time) {
-        self.0.truncate(self.0.len() - self.since(start).count());
+    fn lose(&mut self, start: Time) -> bool {
+        let lost = self.since(start).count();
+        self.0.truncate(self.0.len() - lost);
+        lost != 0
     }
 }
 
@@ -452,10 +466,32 @@ impl Checker {
         }
     }
 
-    /// Did this job make `t`? See the head of this file.
+    /// Did this job make `t`? See the head of this file. Not when a trial has
+    /// made it: Go makes it later or not at all, so it is as one of another job.
     #[inline]
     pub fn is_of_this_job(&self, t: TypeId) -> bool {
-        self.type_ids.is_of_job(t.number())
+        let id = t.number();
+        self.type_ids.is_of_job(id) && {
+            let tried = &self.job_order.tried;
+            let after = tried.partition_point(|&(first, _)| first <= id);
+            after == 0 || id > tried[after - 1].1
+        }
+    }
+
+    /// The last id of a type that this checker has made.
+    pub fn last_type_id(&mut self) -> u32 {
+        self.type_ids.id(self.type_count)
+    }
+
+    /// A trial ends. It has begun when `last_type_id` was `before`.
+    pub fn note_tried(&mut self, before: u32) {
+        let last = self.last_type_id();
+        if last != before {
+            let tried = &mut self.job_order.tried;
+            // The trials inside of this one.
+            while tried.pop_if(|&mut (first, _)| first > before).is_some() {}
+            tried.push((before + 1, last));
+        }
     }
 
     #[inline]
@@ -661,6 +697,20 @@ impl Checker {
         }
     }
 
+    /// Moves when the running computation asks for something that the job notes
+    /// (`JobOrder`), also when it has the note already. Who takes a kept answer
+    /// asks for nothing. So an answer that other jobs can take is kept only when
+    /// this did not move.
+    #[inline]
+    pub(crate) fn asks(&self) -> u64 {
+        self.job_order.asks.get().into()
+    }
+
+    #[inline]
+    pub(super) fn count_ask(&self) {
+        self.job_order.asks.update(|asks| asks.wrapping_add(1));
+    }
+
     // ── The files before this one ─────────────────────────────────────
 
     /// The order of this job decides a result. Another file can have made the
@@ -704,6 +754,7 @@ impl Checker {
         if !self.has_frames() || self.job_order.guess.get().is_some() {
             return false;
         }
+        self.count_ask();
         let [question, answer] = [
             FxBuildHasher.hash_one(question),
             FxBuildHasher.hash_one(answer),
@@ -744,6 +795,27 @@ impl Checker {
         } else {
             None
         }
+    }
+
+    /// Rule `type_order`: is `source` the older one of two forms of `T[K]`? The
+    /// form of an expression has `AccessFlags::INCLUDE_UNDEFINED` with
+    /// `noUncheckedIndexedAccess`, the one of a type node does not. Each is a
+    /// subtype of the other, so a union keeps the one that Go made first.
+    pub fn is_older_form(&self, source: TypeId, target: TypeId) -> bool {
+        if !self.shared_rules.type_order
+            || source.kind() != TypeKind::IndexedAccess
+            || target.kind() != TypeKind::IndexedAccess
+            || source.object_type() != target.object_type()
+            || source.index_type() != target.index_type()
+        {
+            return false;
+        }
+        let is_newer = self.is_newer(source, target, Order::OfJob);
+        if is_newer.is_none() {
+            self.first_decides();
+        }
+        self.never_final();
+        is_newer == Some(false)
     }
 
     /// False when `t` is older than `last` in each order.
@@ -1042,11 +1114,14 @@ impl Checker {
     /// constraint (17707), but it keeps one that this job has asked for before.
     #[inline]
     pub fn ask_restrictive_form(&mut self, form: TypeId) {
-        if self.shared_rules.known
-            && form.flags().intersects(TypeFlags::CONDITIONAL)
-            && form.as_conditional_type().root().is_distributive()
-            && self.job_order.restrictive.get(form).is_none()
+        if !self.shared_rules.known
+            || !form.flags().intersects(TypeFlags::CONDITIONAL)
+            || !form.as_conditional_type().root().is_distributive()
         {
+            return;
+        }
+        self.count_ask();
+        if self.job_order.restrictive.get(form).is_none() {
             let keeps_constraint = self.job_order.distributive.get(form).is_some();
             let now = self.now();
             (self.job_order.restrictive).insert(form, keeps_constraint, now);
@@ -1058,8 +1133,11 @@ impl Checker {
     /// and there is one (`JobOrder::restrictive`).
     #[inline]
     pub fn ask_distributive_constraint(&mut self, t: TypeId) {
-        if self.shared_rules.known
-            && self.job_order.restrictive.get(t).is_none()
+        if !self.shared_rules.known {
+            return;
+        }
+        self.count_ask();
+        if self.job_order.restrictive.get(t).is_none()
             && self.job_order.distributive.get(t).is_none()
         {
             let form = self.get(CachedType(CachedTypeKey {
@@ -1153,24 +1231,20 @@ impl Checker {
     /// variable, such as `A<T>` of `type A<T> = 1 | 2`.
     ///
     /// Go instantiates the type when it is not known yet, and else it keeps the
-    /// member with its type (checker.go:21205). It is known when the type node of
-    /// the declaration is checked: Go asks for the type after that
-    /// (`check_variable_like_declaration`). In all other cases this file can have
-    /// asked for it before or not. That shows only in a text (`read_alias`).
+    /// member with its type (checker.go:21205). It is known when this checker has
+    /// checked the file of the declaration before. In all other cases this file
+    /// can have asked for it before or not. That shows only in a text
+    /// (`read_alias`).
     #[cold]
     #[inline(never)]
     pub fn type_with_alias(&mut self, t: TypeId, mapper: MapperId, declaration: Node) -> TypeId {
         if self.shared_rules.known {
             self.never_final();
+            // In this file nobody knows it here: Go makes the member when somebody
+            // asks for it, before the check of its declaration or after it.
             let is_known = declaration.is_some() && {
                 let file = get_source_file_of_node(declaration);
-                if file == self.job_order.file {
-                    let type_node = declaration.type_();
-                    let now = self.current_node.pos();
-                    declaration.pos() < now && (type_node.is_nil() || type_node.end() <= now)
-                } else {
-                    self.is_checked_before(file)
-                }
+                file != self.job_order.file && self.is_checked_before(file)
             };
             if is_known {
                 return t;

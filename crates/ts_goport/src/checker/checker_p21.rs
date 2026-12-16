@@ -3,6 +3,7 @@
 //! and index info lookup, structured member resolution, base types, and
 //! signature instantiation.
 
+use crate::checker::checker_p01::ResolutionMark;
 use crate::checker::member_layout::{LayoutBase, LazyMembers, NamedMembers};
 use crate::prelude::*;
 use goport_cell::small::SmallVec;
@@ -102,7 +103,7 @@ impl Checker {
         if self.last_get_combined_node_flags_node == node {
             return self.last_get_combined_node_flags_result;
         }
-        self.last_get_combined_node_flags_node = node;
+        self.last_get_combined_node_flags_node = lasting(node);
         self.last_get_combined_node_flags_result = get_combined_node_flags(node);
         self.last_get_combined_node_flags_result
     }
@@ -191,7 +192,7 @@ impl Checker {
         if self.last_get_combined_modifier_flags_node == node {
             return self.last_get_combined_modifier_flags_result;
         }
-        self.last_get_combined_modifier_flags_node = node;
+        self.last_get_combined_modifier_flags_node = lasting(node);
         self.last_get_combined_modifier_flags_result = get_combined_modifier_flags(node);
         self.last_get_combined_modifier_flags_result
     }
@@ -349,13 +350,46 @@ impl Checker {
     /// For the start of a file. Go pushes an entry for the type of a
     /// `module.exports` and never pops it (checker.go:17003 to 17013). An entry
     /// whose value is known only ends the search for a circle, so nothing
-    /// changes without it.
+    /// changes without it. In a store, the value can be gone with its job. The
+    /// next question for it would find a circle in this entry.
     // PERF: the memos that ask for no running resolution work again.
     pub(crate) fn drop_ended_resolutions(&mut self) {
         let left = std::mem::take(&mut self.type_resolutions);
-        if !(left.iter()).all(|resolution| self.type_resolution_has_property(resolution)) {
+        if !self.has_frames()
+            && !(left.iter()).all(|resolution| self.type_resolution_has_property(resolution))
+        {
             self.type_resolutions = left;
         }
+    }
+
+    /// This job asks for the type of `symbol`, the `module` or the `exports` of a
+    /// JS file. The first time Go leaves an entry on the stack
+    /// (`drop_ended_resolutions`), and that hides the circle of
+    /// `module.exports.b = module.exports.a`. So the entry has to be there also
+    /// when another job has found the type.
+    #[cold]
+    pub(super) fn ask_module_exports(&mut self, symbol: SymbolId) {
+        if self.job.asks_for_exports(symbol) && self.known_type_of_symbol(symbol).is_some() {
+            self.type_resolutions.push(TypeResolution {
+                time: self.now(),
+                target: TypeSystemEntity::Symbol(symbol),
+                property_name: TypeSystemPropertyName::TYPE,
+                result: true,
+            });
+        }
+    }
+
+    pub(super) fn resolution_mark(&self) -> ResolutionMark {
+        ResolutionMark {
+            entries: self.type_resolutions.len(),
+            exports: self.job.asked_exports.len(),
+        }
+    }
+
+    /// What was asked since `resolution_mark` is lost.
+    pub(super) fn drop_lost_resolutions(&mut self, mark: ResolutionMark) {
+        self.type_resolutions.truncate(mark.entries);
+        self.job.asked_exports.truncate(mark.exports);
     }
 
     // Go: checker/checker.go:19219 findResolutionCycleStartIndex
@@ -455,7 +489,7 @@ impl Checker {
                 return self.error_type;
             }
             // Check if variable has initializer that circularly references the variable itself
-            if self.no_implicit_any
+            if self.reports_circles()
                 && (!is_parameter_declaration(declaration) || declaration.initializer().is_some())
             {
                 let name = self.symbol_to_string(symbol);
@@ -803,6 +837,24 @@ impl Checker {
             );
         }
         SymbolId::NIL
+    }
+
+    /// True when `get_property_of_type_ex` of the apparent type of `t` gives
+    /// nil with a few reads. `name` is that of a `TableKey`. Else unknown.
+    // PERF, not in Go.
+    #[inline(always)]
+    pub(super) fn lacks_property(
+        &mut self,
+        t: TypeId,
+        name: Option<Name>,
+        skip_object_function_property_augment: bool,
+    ) -> bool {
+        let Some(name) = name else { return false };
+        let members = plain_object_members(t);
+        members.is_some()
+            && members.layout_members().get(name).is_nil()
+            && (skip_object_function_property_augment
+                || self.augment_lookups_miss(t, members, &name))
     }
 
     /// True when Go's lookups of `name` in the function type of `t` and in
@@ -1183,12 +1235,13 @@ impl Checker {
         self.resolve_structured_type_members_slow(t)
     }
 
-    /// In a store: the members that `t` has now, when they are in work.
-    pub(crate) fn members_so_far(&self, t: TypeId) -> Option<ResolvedMembers> {
+    /// In a store: the members that `t` has now, when they are in work, and
+    /// since when they are.
+    pub(crate) fn members_so_far(&self, t: TypeId) -> Option<(ResolvedMembers, Time)> {
         // PERF: ten thousands of types can be in work, each inside of another.
-        self.frames.values.running_since(Members(t).code())?;
+        let time = self.frames.values.running_since(Members(t).code())?;
         let members = self.open_members.iter().rfind(|members| members.0 == t);
-        members.map(|members| members.1)
+        members.map(|members| (members.1, time))
     }
 
     /// The member resolution dispatch of `resolve_structured_type_members`.
@@ -1207,9 +1260,15 @@ impl Checker {
             return ResolvedMembers::of(t.bits());
         }
         let open = self.open_members.len();
-        if let Some(so_far) = self.members_so_far(t) {
+        if let Some((so_far, time)) = self.members_so_far(t) {
             // Who asks after the end gets more members.
-            self.never_final();
+            self.close_cycle(time);
+            let last = self.type_resolutions.last();
+            if last.is_some_and(|last| last.property_name == TypeSystemPropertyName::ALIAS_TARGET) {
+                // The members ask for an alias, and its target asks for them.
+                // It is a circle only for who asks first for the alias.
+                self.reach_limit();
+            }
             return so_far;
         }
         let frame = self.begin_fact(Members(t));
@@ -1436,7 +1495,7 @@ impl Checker {
             TypeSystemPropertyName::RESOLVED_BASE_TYPES,
         ) {
             self.end(frame);
-            return self.base_types_so_far(t);
+            return self.base_types_so_far(t).list();
         }
         // The base types can be seen one by one.
         self.members_in_progress += 1;
@@ -1482,7 +1541,7 @@ impl Checker {
             outer.found = run.found;
             outer.is_seen = true;
         }
-        self.finish(frame, slot, run.found)
+        self.finish(frame, slot, run.found.list())
     }
 
     fn base_types_run_of(&mut self, t: TypeId) -> Option<&mut BaseTypesRun> {
@@ -1491,19 +1550,33 @@ impl Checker {
 
     /// Go `data.resolvedBaseTypes` while `get_base_types(t)` runs. A reentrant
     /// call sees each partial list.
-    fn base_types_so_far(&mut self, t: TypeId) -> List<TypeId> {
+    fn base_types_so_far(&mut self, t: TypeId) -> Grow<TypeId> {
         self.base_types_run_of(t)
-            .map_or(List::EMPTY, |run| run.found)
+            .map_or(Grow::EMPTY, |run| run.found)
     }
 
     /// Go `data.resolvedBaseTypes = found` in the running `get_base_types`.
-    fn set_base_types_so_far(&mut self, found: List<TypeId>) {
+    fn set_base_types_so_far(&mut self, found: Grow<TypeId>) {
         let run = (self.found_base_types.last_mut()).expect("getBaseTypes runs");
         run.found = found;
         if run.is_seen {
             let slot = run.of.as_interface_type().resolved_base_types();
-            let _ = self.set(slot, found);
+            let _ = self.set(slot, found.list());
         }
+    }
+
+    /// Go `data.resolvedBaseTypes = append(data.resolvedBaseTypes, base)` in
+    /// the running `get_base_types`.
+    // PERF: an interface can have thousands of bases, so the list grows in
+    // place. Not when the slot has it: other threads can read it there.
+    fn add_base_type(&mut self, base: TypeId) {
+        let run = (self.found_base_types.last()).expect("getBaseTypes runs");
+        let found = if run.is_seen {
+            run.found.with(&self.heap, base)
+        } else {
+            run.found.push(&self.heap, base)
+        };
+        self.set_base_types_so_far(found);
     }
 
     // Go: checker/checker.go:19642 getTupleBaseType
@@ -1865,7 +1938,7 @@ impl Checker {
         }
         let slot = CachedSignature(CachedSignatureKey {
             sig: signature,
-            key: *SIGNATURE_KEY_ERASED,
+            key: SIGNATURE_KEY_ERASED,
         });
         let mut erased = self.get(slot);
         if erased.is_nil() {
@@ -1886,7 +1959,7 @@ impl Checker {
         }
         let slot = CachedSignature(CachedSignatureKey {
             sig: signature,
-            key: *SIGNATURE_KEY_CANONICAL,
+            key: SIGNATURE_KEY_CANONICAL,
         });
         let mut canonical = self.get(slot);
         if canonical.is_nil() {
@@ -1932,7 +2005,7 @@ impl Checker {
         }
         let slot = CachedSignature(CachedSignatureKey {
             sig: signature,
-            key: *SIGNATURE_KEY_BASE,
+            key: SIGNATURE_KEY_BASE,
         });
         let cached = self.get(slot);
         if cached.is_some() {
@@ -2058,9 +2131,7 @@ impl Checker {
                     if !self.is_error_type(base_type) {
                         if self.is_valid_base_type(base_type) {
                             if t != base_type && !self.has_base_type(base_type, t) {
-                                // Go `append`
-                                let found = self.base_types_so_far(t).with(&self.heap, base_type);
-                                self.set_base_types_so_far(found);
+                                self.add_base_type(base_type);
                             } else {
                                 self.report_circular_base_type(declaration, t);
                             }
@@ -2110,7 +2181,7 @@ impl Checker {
 /// such a call runs inside of another one for the same type.
 pub struct BaseTypesRun {
     of: TypeId,
-    found: List<TypeId>,
+    found: Grow<TypeId>,
     /// A call inside of this one has ended, so the type has a value now.
     is_seen: bool,
 }

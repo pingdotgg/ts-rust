@@ -12,6 +12,18 @@
 
 use crate::diagnostics::Message;
 use crate::prelude::*;
+use goport_cell::map::HSet;
+
+/// The symbols of `merge_symbol` whose list of declarations no other symbol
+/// has, so it can grow in place.
+#[derive(Default)]
+pub struct OwnDeclarations {
+    symbols: HSet<SymbolId>,
+    /// `Checker::symbol_count` after the last merge. A symbol that was made
+    /// since then can have one of the lists, and in Go it does not see what
+    /// `append` adds later.
+    symbol_count: u32,
+}
 
 impl Checker {
     // Go: checker/checker.go:14274 errorSkippedOnNoEmit
@@ -297,6 +309,9 @@ impl Checker {
                     || (source_flags | resolved_flags).intersects(SymbolFlags::ASSIGNMENT)
                 {
                     target = self.clone_symbol(resolved_target);
+                    // The clone has the list of `resolved_target`.
+                    self.own_declarations.symbols.remove(resolved_target);
+                    self.own_declarations.symbol_count += 1;
                 } else {
                     self.report_merge_symbol_error(target, source);
                     return source;
@@ -334,6 +349,8 @@ impl Checker {
             // Each worker of a store binds late names for itself, and `target`
             // can be a symbol of the start, which all have.
             let shared = in_place && self.foreign_nodes.is_some();
+            // What the binder knows of the declarations of both.
+            target.unmark(CheckFlags::PLAIN_DECLARATIONS.without(source.check_flags()));
             if shared {
                 target.add_shared_declarations(&self.heap, merged_flags, source.declarations());
             } else {
@@ -343,8 +360,7 @@ impl Checker {
                 set_value_declaration(&self.heap, target, source.value_declaration());
             }
             if !shared {
-                let all = self.concat_lists(target.declarations(), source.declarations());
-                target.set_declarations(all);
+                self.add_declarations(target, source.declarations());
             }
             if source.members().is_some() {
                 let table = get_members(&self.heap, target);
@@ -384,6 +400,30 @@ impl Checker {
             self.report_merge_symbol_error(target, source);
         }
         target
+    }
+
+    /// Go `target.Declarations = append(target.Declarations, declarations...)`.
+    // PERF: a list for each merge is n * n / 2 nodes for n augmentations of
+    // one interface. So the list of a merged symbol grows in place.
+    fn add_declarations(&mut self, target: SymbolId, declarations: Grow<Node>) {
+        if self.own_declarations.symbol_count != self.symbol_count {
+            self.own_declarations = OwnDeclarations {
+                symbols: HSet::new(),
+                symbol_count: self.symbol_count,
+            };
+        }
+        let mut list = target.declarations();
+        if self.own_declarations.symbols.contains(target) {
+            for declaration in declarations {
+                list = list.push(&self.heap, declaration);
+            }
+        } else {
+            if !list.is_empty() && !declarations.is_empty() {
+                self.own_declarations.symbols.insert(target);
+            }
+            list = self.concat_lists(list, declarations);
+        }
+        target.set_declarations(list);
     }
 
     // Go: checker/checker.go:14477 reportMergeSymbolError
@@ -603,10 +643,14 @@ pub fn get_excluded_symbol_flags(flags: SymbolFlags) -> SymbolFlags {
 impl Checker {
     // Go: checker/checker.go:14613 cloneSymbol
     pub fn clone_symbol(&mut self, symbol: SymbolId) -> SymbolId {
-        let result = self.new_symbol(symbol.flags(), symbol.name());
+        let result = self.new_symbol_ex(
+            symbol.flags(),
+            symbol.name(),
+            symbol.check_flags() & CheckFlags::PLAIN_DECLARATIONS,
+        );
         // Force reallocation if anything is ever appended to declarations
-        // PORT: `concat_lists` (`merge_symbol`) makes a new list, which is
-        // what the Go capacity-limited slice ensures.
+        // PORT: `result` is not in `own_declarations`, so `merge_symbol`
+        // gives it a new list, as the Go capacity-limited slice does.
         result.set_declarations(symbol.declarations());
         result.set_parent(symbol.parent());
         result.set_value_declaration(&self.heap, symbol.value_declaration());

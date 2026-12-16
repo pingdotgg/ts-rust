@@ -520,8 +520,10 @@ impl Checker {
         };
         let open = &self.type_resolutions[start as usize..];
         if asker.is_nil() || !open.iter().all(of_asker) {
-            // Who asks after the evaluation gets the type.
-            self.never_final();
+            // Who asks after the evaluation gets the type, and who asks first
+            // for a value in between finds a circle there. So the answer goes
+            // through a check inside of such a value, too.
+            self.close_cycle(open[0].time);
         }
         true
     }

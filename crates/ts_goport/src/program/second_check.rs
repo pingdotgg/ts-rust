@@ -9,8 +9,8 @@
 
 use super::fast_check::Check;
 use super::{
-    CheckerPool, JobReceiver, POOLS, end_checkers, held_tables, job_result, place_in_go, prog,
-    send_to_pool, start_checkers, with_checker_at,
+    CheckerPool, JobReceiver, POOLS, end_checkers, for_each_checker_group_do, held_tables,
+    job_result, place_in_go, prog, send_to_pool, start_checkers, with_checker_at,
 };
 use crate::ast::Node;
 use crate::checker::Checker;
@@ -72,18 +72,18 @@ impl SecondCheck {
     }
 
     /// The pass has none. Its checkers end, and the ones of this check are the
-    /// checkers of the program. The diagnostics by file position, or None when
-    /// one has left: a checker that can stop does so before its stack is full.
-    pub fn finish(self, files: usize) -> Option<Vec<Vec<Diagnostic>>> {
+    /// checkers of the program. The diagnostics by file position.
+    pub fn finish(self, files: &Arc<Vec<Node>>, check: Check) -> Vec<Vec<Diagnostic>> {
         end_checkers();
         let found: Vec<Found> = (self.found.into_iter())
             .map(|found| job_result(found).ok().flatten())
             .collect();
         let Some(found) = found.into_iter().collect::<Option<Vec<_>>>() else {
+            // A checker that can stop leaves before its stack is full.
             self.pool.shut_down();
-            return None;
+            return for_each_checker_group_do(files, check);
         };
-        let mut diagnostics = vec![Vec::new(); files];
+        let mut diagnostics = vec![Vec::new(); files.len()];
         for (found, lookups) in found {
             use_lookups(&lookups);
             for (i, result) in found {
@@ -96,6 +96,6 @@ impl SecondCheck {
             checkers[file.file_index()].store(place_in_go(file).0, Ordering::Relaxed);
         }
         POOLS.with(|pools| pools.borrow_mut().insert(prog().id, self.pool));
-        Some(diagnostics)
+        diagnostics
     }
 }

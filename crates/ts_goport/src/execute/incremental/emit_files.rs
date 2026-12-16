@@ -1317,8 +1317,11 @@ pub(super) fn plan_affected_emit(program: &Program) {
     }
     let queued =
         EmitFilesHandler::new(program, false).queue_affected_files(&EmitOptions::default());
-    let queued = queued.into_iter();
-    plan_batch_emit(queued.map(|(_, _, kind, file)| (file, get_emit_only(kind))));
+    // The walk over the affected files can end the store.
+    if crate::program::uses_store() {
+        let queued = queued.into_iter();
+        plan_batch_emit(queued.map(|(_, _, kind, file)| (file, get_emit_only(kind))));
+    }
 }
 
 // Go: incremental/emitfileshandler.go:338 emitFiles

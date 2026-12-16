@@ -33,17 +33,21 @@
 //! when the file has no outputs, a worker without a file begins the new check
 //! while the first one still runs (`Pass::run_early`).
 //!
+//! The errors of a file and its outputs come from one check. So the checker of a
+//! check after the last job also makes what the job of the file has made after
+//! its check (`Pass::check_lines`).
+//!
 //! # A cycle
 //!
 //! A value that needs itself gets another type or an error where the check
 //! enters the cycle. So a job with a cycle checks its file again from the last
 //! statement to the first (`check_backwards`). When it finds other errors, or
 //! one of a cycle in a file that has not found it itself, the order decides.
-//! Then all files with a cycle are checked again (`Pass::check_again`): each
-//! checker of Go is one line of these files, in the order of the program. A
-//! cycle can also be the same in each order, or have no sign, as a question about
-//! members that are in work. A later file of the line finds what it has left. So
-//! each file is in the line that keeps a value for its own job only
+//! Then all files with a cycle in this part of the program (`Pass::parts`) are
+//! checked after the files before them in their lines (`Pass::check_in_lines`).
+//! A cycle can also be the same in each order, or have no sign, as a question
+//! about members that are in work. A later file of the line finds what it has
+//! left. So each file that keeps a value for its own job only is one of them
 //! (`Checker::private_values`). The values of all others are the same in each
 //! order.
 //!
@@ -59,8 +63,6 @@
 //!   only (`Checker::tell_private_values`);
 //! - an output of a file with a sign or a cycle is not the same in each order
 //!   (`file_jobs::answer_in_job`);
-//! - a file is checked again after the last job, and its job has printed a
-//!   declaration file or looked for errors in it;
 //! - with `noEmitOnError`, an error is not in each order;
 //! - a worker has a panic. The second check has it too, or the first one came
 //!   from the types of two workers that do not fit together.
@@ -76,10 +78,10 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Condvar;
 
-use super::file_jobs::FileJobs;
+use super::file_jobs::{FileJobs, as_worker, set_checker_of};
 use super::file_queue::FileQueue;
 use super::*;
-use crate::checker::file_job::{CYCLE_CODES, ForeignNodes, Others};
+use crate::checker::file_job::{CYCLE_CODES, ForeignNodes, IMPLICIT_ANY_CODES, Others};
 use crate::checker::frames::JobEnds;
 use crate::checker::job_order::{Budget, Doubt, EarlySigns, First, Firsts};
 use crate::checker::store_stats::Stats;
@@ -163,11 +165,13 @@ struct Checked {
     globals: Vec<Diagnostic>,
     /// `FileJob::hides_errors`.
     hides_errors: bool,
-    /// `FileJob::has_lost_hidden`.
-    has_lost_hidden: bool,
+    /// `FileJob::drops_other_errors`.
+    drops_other_errors: bool,
     /// The checker was no worker of the store. So it has each error of the
     /// file that Go has, also those of facts that others have.
     is_as_go: bool,
+    /// What the check has looked up.
+    lookups: Lookups,
 }
 
 /// A doubt about the first creators of types (`JobOrder::is_open_by_order`) is
@@ -182,8 +186,11 @@ const MOST_TYPES: u32 = 8_000;
 /// Each of them makes the types of the declaration files that it needs. When
 /// these are almost the whole program, one such check can take as long as all
 /// four checkers of Go. So only small ones fit then.
+///
+/// They also take the cores from the other projects of a build, and later ones
+/// wait for these.
 fn most_work(checked: u64, all: u64) -> u64 {
-    if checked * 8 < all {
+    if checked * 8 < all || prog().shares_cores.load(Ordering::Relaxed) {
         return all / 8;
     }
     500_000 + 2 * all
@@ -193,16 +200,9 @@ fn nodes_of(file: Node) -> u64 {
     source_file_info(file).node_count as u64
 }
 
-/// The files that are checked again after the last job can have this part of the
-/// nodes. Their new checkers also need the types of the files around them. With
-/// 23% of prettier, 14% of jest and 43% of webpack, that took as long as the
-/// check of the whole program.
-const PART_OF_LAST_CHECK: u64 = 7;
-
 /// Why `check_alone` has no answer.
 const ENDS_EARLY: &str = "the check has ended";
 const TOO_MUCH: &str = "the checks of single files cost too much";
-const MUCH_AGAIN: &str = "too many files to check again after the last job";
 
 /// The answer of a checker that does what Go does.
 struct AsGo {
@@ -215,8 +215,11 @@ impl AsGo {
     /// `checker` has checked the files that come before `file`.
     fn new(checker: &mut Checker, file: Node, check: Check) -> AsGo {
         let seen = checker.job.diagnostics.all().len();
-        let diagnostics = check(checker, file);
-        checker.produce_deferred_diagnostics();
+        let (diagnostics, lookups) = with_lookups(|| {
+            let diagnostics = check(checker, file);
+            checker.produce_deferred_diagnostics();
+            diagnostics
+        });
         let found = &mut checker.job.diagnostics;
         let others = found.all()[seen..].iter();
         AsGo {
@@ -226,8 +229,9 @@ impl AsGo {
                 own: found.get_diagnostics_for_file(file),
                 globals: found.get_global_diagnostics(),
                 hides_errors: false,
-                has_lost_hidden: false,
+                drops_other_errors: false,
                 is_as_go: true,
+                lookups,
             },
         }
     }
@@ -289,6 +293,8 @@ pub(super) struct Pass {
     pub(super) files: Arc<Vec<Node>>,
     /// The position in `files` of each file that is checked, by file index.
     position: Vec<Option<usize>>,
+    /// `Split::imports`.
+    imports: Arc<ImportGraph>,
     /// The declaration diagnostics follow (`noEmit` or `noEmitOnError` with
     /// `declaration`).
     declarations: bool,
@@ -304,8 +310,6 @@ pub(super) struct Pass {
     /// `State::early`.
     done: Condvar,
     early_signs: OfThreads<EarlySigns>,
-    /// The nodes of all files that it checks.
-    checked_nodes: u64,
 }
 
 /// An error that the job of another file has found. Files are positions in
@@ -319,9 +323,10 @@ struct LaterError {
     error: Diagnostic,
 }
 
-/// The checks of two files can report one error with two texts.
+/// The checks of two files can report one error with two texts. But an
+/// `export *` has one TS2308 for each name that another one has, too.
 fn is_same(a: &Diagnostic, b: &Diagnostic) -> bool {
-    a.code == b.code && a.loc() == b.loc()
+    a.code == b.code && a.loc() == b.loc() && (a.code != 2308 || a.message_args == b.message_args)
 }
 
 /// The error for the private member `member` when it has no use
@@ -348,12 +353,12 @@ struct State {
     globals: Vec<Diagnostic>,
     /// The files with a cycle, or with a value for their own job only.
     cycles: Vec<usize>,
-    nodes_of_cycles: u64,
     /// The errors of cycles: the file of the job that found it, the file with
     /// the error, the code and the position.
     cycle_errors: FxHashSet<(usize, usize, i32, i32)>,
-    /// `check_backwards` has found other errors in a file.
-    order_shows: bool,
+    /// The files in which the order shows: `check_backwards` has found other
+    /// errors, or an earlier file finds an error there.
+    order_shows: Vec<usize>,
     /// The files whose answer is the same in each order of open types.
     known_order: FxHashSet<usize>,
     /// The files with an open order in the values of imports.
@@ -370,8 +375,6 @@ struct State {
     early: FxHashMap<usize, Checked>,
     /// What the jobs leave to each other.
     foreign: Option<Arc<ForeignNodes>>,
-    /// What the check of each file has looked up.
-    lookups: Vec<Lookups>,
     panic: Option<Box<dyn std::any::Any + Send>>,
 }
 
@@ -438,9 +441,9 @@ impl Pass {
             }),
             done: Condvar::new(),
             early_signs,
-            checked_nodes,
             files,
             position,
+            imports: Arc::clone(&split.imports),
         }
     }
 
@@ -529,7 +532,9 @@ impl Pass {
                 }
             });
         }
-        if let Some(emit) = &self.emit {
+        // Not after a stop: this checker can have ended its last check early, and
+        // then it panics (`check_not_canceled`).
+        if let Some(emit) = self.emit.as_ref().filter(|_| !self.is_stopped()) {
             emit.run_rest(me, |file| self.position[file.file_index()].is_some());
         }
         if self.is_stopped() {
@@ -631,11 +636,6 @@ impl Pass {
         true
     }
 
-    /// Are `nodes` too many for a second check of their files after the last job?
-    fn is_much(&self, nodes: u64) -> bool {
-        nodes * PART_OF_LAST_CHECK > self.checked_nodes
-    }
-
     fn name(&self, i: usize) -> &'static str {
         source_file_file_name(self.files[i])
     }
@@ -667,8 +667,9 @@ impl Pass {
             own: checker.job.diagnostics.get_diagnostics_for_file(file),
             globals: checker.get_global_diagnostics(),
             hides_errors: checker.job.hides_errors,
-            has_lost_hidden: checker.job.has_lost_hidden,
+            drops_other_errors: checker.job.drops_other_errors(),
             is_as_go: false,
+            lookups,
         };
         let open_texts = std::mem::take(&mut checker.job.open_texts);
         // Also the errors of the start in this file.
@@ -685,7 +686,9 @@ impl Pass {
         // without the cycle.
         let is_silent = has_cycle && cycle_errors.is_empty();
         let order_shows = is_silent
-            || has_cycle && !is_equal(&check_backwards(checker, file, check), &checked.diagnostics);
+            || has_cycle
+                && (checker.job.has_late_nodes
+                    || !is_equal(&check_backwards(checker, file, check), &checked.diagnostics));
         if has_doubt {
             // The outputs are of the types of one order.
             has_doubt = self.emit.is_some()
@@ -694,6 +697,11 @@ impl Pass {
                     &checked.diagnostics,
                 );
             has_sign = has_doubt;
+        }
+        if !checker.no_implicit_any {
+            let is_shown = |error: &Diagnostic| !IMPLICIT_ANY_CODES.contains(&error.code);
+            checked.diagnostics.retain(is_shown);
+            checked.own.retain(is_shown);
         }
         let first = is_open.then(|| checked.diagnostics.clone());
         // Before the file counts as checked (`State::open`).
@@ -727,23 +735,14 @@ impl Pass {
         self.recheck(checker, cause.is_some());
         let is_known = first.is_some_and(|first| is_equal(&first, &checked.diagnostics));
         // The later work of the file is for the checker that has its types.
-        with_tables(|tables| {
-            let checkers = tables
-                .file_associations
-                .get()
-                .expect("checker pool not made");
-            checkers[file.file_index()].store(me, Ordering::Relaxed);
-        });
+        set_checker_of(file, me);
         let mut state = self.lock();
         state.has_errors |= !checked.diagnostics.is_empty();
         if has_cycle || has_private {
             state.cycles.push(i);
-            state.nodes_of_cycles += nodes_of(file);
         }
-        state.order_shows |= order_shows;
-        if state.order_shows && self.is_much(state.nodes_of_cycles) {
-            // `results` would find that, too.
-            cause = cause.or(Some(MUCH_AGAIN));
+        if order_shows {
+            state.order_shows.push(i);
         }
         if order_shows || cycle_errors.iter().any(|&(_, place, ..)| place != i) {
             // Then the files with a cycle are checked again.
@@ -755,7 +754,6 @@ impl Pass {
         state.cycle_errors.extend(cycle_errors);
         let open_texts = open_texts.into_iter();
         (state.open_texts).extend(open_texts.filter_map(|file| self.position[file.file_index()]));
-        state.lookups.push(lookups);
         state.results[i] = Some(checked);
         state.queue.done(i);
         state.open -= 1;
@@ -867,7 +865,11 @@ impl Pass {
     /// or that another file with a cycle sees. A cycle through two files can
     /// start in each of them, and all jobs can agree on a start that is not the
     /// one of Go.
-    fn files_with_cycles(state: &mut State) -> Vec<usize> {
+    ///
+    /// Not every order of the jobs shows a cycle: the values can go out before
+    /// somebody enters it in another way. So a part of the program that has
+    /// nothing to do with this one must not get another answer from it.
+    fn files_with_cycles(&self, state: &mut State) -> Vec<usize> {
         let errors = &state.cycle_errors;
         let own = errors.iter().filter(|(job, file, ..)| job == file);
         let in_cycle: FxHashSet<usize> = own.map(|&(job, ..)| job).collect();
@@ -876,28 +878,48 @@ impl Pass {
             (is_shared || !errors.contains(&(file, file, code, pos))).then_some(file)
         });
         let mut files: Vec<usize> = shared.collect();
-        if state.order_shows || !files.is_empty() {
-            files.append(&mut state.cycles);
+        files.append(&mut state.order_shows);
+        if files.is_empty() {
+            return files;
         }
+        let parts = self.parts();
+        let with_cycle: FxHashSet<usize> = files.iter().map(|&file| parts[file]).collect();
+        let cycles = std::mem::take(&mut state.cycles).into_iter();
+        files.extend(cycles.filter(|&file| with_cycle.contains(&parts[file])));
         files
     }
 
-    /// The result of each file of `files` from the checkers of Go. Each of them
-    /// has only these files.
-    fn check_again(&self, mut files: Vec<usize>, check: Check) -> Option<Vec<(usize, AsGo)>> {
-        if files.is_empty() {
-            return Some(Vec::new());
+    /// The part of the program of each file. Imports connect the files of a part.
+    /// The ones that are no modules see each other without an import.
+    fn parts(&self) -> Vec<usize> {
+        let tables = held_tables(prog());
+        let order = &tables.source_files;
+        let mut parts: Vec<usize> = (0..order.len()).collect();
+        let first = |parts: &mut [usize], mut file: usize| {
+            while parts[file] != file {
+                parts[file] = parts[parts[file]];
+                file = parts[file];
+            }
+            file
+        };
+        let mut script = None;
+        for (at, &file) in order.iter().enumerate() {
+            let imports = self.imports.of(at).iter().map(|&import| import as usize);
+            let is_script = self.position[file.file_index()].is_some()
+                && !is_external_or_common_js_module(file);
+            let other = is_script.then(|| *script.get_or_insert(at));
+            for other in imports.chain(other) {
+                let (a, b) = (first(&mut parts, at), first(&mut parts, other));
+                parts[a.max(b)] = a.min(b);
+            }
         }
-        let checker = |file: usize| place_in_go(self.files[file]).0;
-        files.sort_unstable_by_key(|&file| place_in_go(self.files[file]));
-        files.dedup();
-        let lines = files.chunk_by(|&a, &b| checker(a) == checker(b));
-        let lines: Vec<&[usize]> = lines.collect();
-        Stats::add_sign(|| format!("{} files after the check", lines.concat().len()));
-        let nodes = |line: &[usize]| line.iter().map(|&i| self.files[i]).collect();
-        let jobs = lines.iter().map(|line| (nodes(line), nodes(line)));
-        let results = self.check_lines(jobs.collect(), check)?;
-        Some(lines.concat().into_iter().zip(results).collect())
+        let mut of_files = vec![0; self.files.len()];
+        for (at, file) in order.iter().enumerate() {
+            if let Some(i) = self.position[file.file_index()] {
+                of_files[i] = first(&mut parts, at);
+            }
+        }
+        of_files
     }
 
     /// The files for which another file of their line has asked a question first,
@@ -933,7 +955,7 @@ impl Pass {
         if files.is_empty() {
             return Some(Vec::new());
         }
-        Stats::add_sign(|| format!("{} files that are not the first", files.len()));
+        Stats::add_sign(|| format!("{} files after the check", files.len()));
         let mut lines: BTreeMap<usize, BTreeMap<usize, usize>> = BTreeMap::new();
         for &i in files {
             let (line, at) = place_in_line(self.files[i]);
@@ -952,20 +974,22 @@ impl Pass {
     }
 
     /// A new checker for each line checks its files. The results of the ones
-    /// that are wanted, or None when that costs too much.
+    /// that are wanted, or None when that costs too much. The checker also makes
+    /// what the jobs of these have made after their check.
     fn check_lines(&self, lines: Vec<(Vec<Node>, Vec<Node>)>, check: Check) -> Option<Vec<AsGo>> {
         let workers = checker_count();
         let jobs = lines.into_iter().enumerate().map(|(at, (line, wanted))| {
             let me = at % workers;
             let budget = OfThreads::clone(&self.budget);
             let is_stopped = OfThreads::clone(&self.stopped);
+            let (declarations, emit) = (self.declarations, self.emit.clone());
             send_thread_job(me, move || {
                 let last = *line.last().expect("not empty");
                 let mut checker = new_checker(me, last, &budget);
                 checker.is_stopped = Some(OfThreads::clone(&is_stopped));
+                // Then the checker can check nothing more.
+                let has_ended = || is_stopped.load(Ordering::Relaxed) || budget.is_over();
                 let results = run_to_end(|| {
-                    // Then the checker can check nothing more.
-                    let has_ended = || is_stopped.load(Ordering::Relaxed) || budget.is_over();
                     let files = line.into_iter().take_while(|_| !has_ended());
                     let results = files.filter_map(|file| {
                         if wanted.contains(&file) {
@@ -975,6 +999,20 @@ impl Pass {
                         None
                     });
                     results.collect::<Vec<_>>()
+                });
+                checker.is_stopped = None;
+                as_worker(&mut checker, || {
+                    let goes_on = |_: &Node| results.is_some() && !has_ended();
+                    for file in wanted.into_iter().take_while(goes_on) {
+                        set_checker_of(file, me);
+                        if declarations {
+                            with_declaration_diagnostic_cache(|cache| cache.remove(&file));
+                            with_lookups(|| get_declaration_diagnostics_for_file(file));
+                        }
+                        if let Some(emit) = &emit {
+                            emit.run_again(file);
+                        }
+                    }
                 });
                 // The start of `checker`, which shares nothing, has ended this
                 // for the thread.
@@ -1057,7 +1095,6 @@ impl Pass {
         if !is_good || (self.emit.as_ref()).is_some_and(|emit| !emit.wait()) {
             return None;
         }
-        let lookups = std::mem::take(&mut state.lookups);
         let results = state.results.iter_mut();
         let mut results: Vec<_> = results.map(|r| r.take().unwrap_or_default()).collect();
         let mut errors = std::mem::take(&mut state.later_errors);
@@ -1072,7 +1109,7 @@ impl Pass {
                 error,
             })
         }));
-        let Some(late) = self.ask_who_is_first(&state.firsts) else {
+        let Some(mut again) = self.ask_who_is_first(&state.firsts) else {
             Stats::add_redo(|| "the first of two files answers a question for both".to_owned());
             return None;
         };
@@ -1086,16 +1123,17 @@ impl Pass {
                 && state.cycles.contains(&e.file)
                 && !results[e.file].own.iter().any(|own| is_same(own, &e.error))
         };
-        let order_shows = errors.iter().any(is_after_other);
-        state.order_shows |= order_shows;
-        let mut again = Self::files_with_cycles(&mut state);
+        let after_others = errors.iter().filter(|error| is_after_other(error));
+        let after_others: Vec<usize> = after_others.map(|error| error.file).collect();
+        state.order_shows.extend(after_others);
+        again.extend(self.files_with_cycles(&mut state));
         // In Go the check of the file can lose the error, too. Also when the job
         // has it: it can come from a check that the job does only because another
         // one has the value (the parameters of a function expression).
         let hidden = |e: &&LaterError| e.is_public && results[e.file].hides_errors;
         again.extend(errors.iter().filter(hidden).map(|error| error.file));
-        again.extend((0..results.len()).filter(|&i| results[i].has_lost_hidden));
-        again.append(&mut state.open_texts);
+        again.extend((0..results.len()).filter(|&i| results[i].drops_other_errors));
+        again.extend(std::mem::take(&mut state.open_texts));
         // A check alone has found an error in a later file. In Go a file before
         // both can have asked for the fact first, in another way. Then one checker
         // checks all of them.
@@ -1116,30 +1154,15 @@ impl Pass {
         }
         for (file, imports) in std::mem::take(&mut state.open_orders) {
             if !(imports.iter()).all(|import| state.known_order.contains(import)) {
-                again.push(file);
+                again.insert(file);
             }
         }
         drop(state);
-        let has_types = self.works_after_check() && options().get_emit_declarations();
-        if let Some(&i) = again.iter().chain(&late).next().filter(|_| has_types) {
-            Stats::add_redo(|| format!("{}: a declaration of another order", self.name(i)));
-            return None;
-        }
-        again.sort_unstable();
-        again.dedup();
-        if self.is_much(again.iter().map(|&i| nodes_of(self.files[i])).sum()) {
-            Stats::add_redo(|| MUCH_AGAIN.to_owned());
-            return None;
-        }
-        let found = [
-            self.check_again(again, check),
-            self.check_in_lines(&late, check),
-        ];
-        let Some(found) = found.into_iter().collect::<Option<Vec<_>>>() else {
+        let Some(found) = self.check_in_lines(&again, check) else {
             Stats::add_redo(|| TOO_MUCH.to_string());
             return None;
         };
-        for (file, AsGo { checked, others }) in found.into_iter().flatten() {
+        for (file, AsGo { checked, others }) in found {
             results[file] = checked;
             errors.retain(|error| error.job != file || error.is_public);
             errors.extend(others.into_iter().filter_map(|error| {
@@ -1187,7 +1210,7 @@ impl Pass {
             Stats::add_redo(|| format!("{}: a limit decides", self.name(i)));
             return None;
         }
-        lookups.iter().for_each(use_lookups);
+        results.iter().for_each(|r| use_lookups(&r.lookups));
         self.keep_first_globals(&mut results);
         let globals = results.iter_mut();
         let globals = globals.flat_map(|r| std::mem::take(&mut r.globals));

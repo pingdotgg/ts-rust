@@ -1324,7 +1324,7 @@ impl Checker {
         if let (Some(open), Some(resolution)) = (open, resolution)
             && resolution.time > open.time
         {
-            self.never_final();
+            self.close_cycle(open.time);
         }
     }
 
@@ -1430,7 +1430,8 @@ impl Checker {
             c.open_variances.settles_each = outer;
             is_same
         };
-        let tests = CircleTests::new(group, &found, &self.open_variances.markers);
+        let program = self.program.id;
+        let tests = CircleTests::new(program, group, &found, &self.open_variances.markers);
         let mut is_proved = self.prove_variances(tests);
         if !is_proved {
             if has_question {
@@ -1728,6 +1729,14 @@ impl Checker {
     // Go: checker/relater.go:1466 getTypeParameterModifiers
     pub fn get_type_parameter_modifiers(&mut self, tp: TypeId) -> ModifierFlags {
         let mut flags = ModifierFlags::default();
+        // PERF: the binder looked at the declarations.
+        if tp
+            .symbol()
+            .check_flags()
+            .intersects(CheckFlags::NO_MODIFIERS)
+        {
+            return flags;
+        }
         for d in tp.symbol().declarations() {
             flags |= d.modifier_flags();
         }
