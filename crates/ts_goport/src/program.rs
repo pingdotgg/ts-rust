@@ -3488,23 +3488,10 @@ impl PendingCheckerGroup {
     /// position (see `for_each_checker_group_do`).
     fn wait(self) -> Vec<Vec<Diagnostic>> {
         if let Some((pass, cb)) = self.pass {
-            let begin = std::time::Instant::now();
             let Some(diagnostics) = pass.wait(cb) else {
-                let log = std::env::var("GOPORT_SIGN_LOG").is_ok();
-                if log {
-                    eprintln!("SIGN pass {:.1} ms, no result", begin.elapsed().as_secs_f64() * 1e3);
-                }
-                let begin = std::time::Instant::now();
                 restart_checkers();
-                let result = for_each_checker_group_do(&self.files, cb);
-                if log {
-                    eprintln!("SIGN again {:.1} ms", begin.elapsed().as_secs_f64() * 1e3);
-                }
-                return result;
+                return for_each_checker_group_do(&self.files, cb);
             };
-            if std::env::var("GOPORT_SIGN_LOG").is_ok() {
-                eprintln!("SIGN pass {:.1} ms", begin.elapsed().as_secs_f64() * 1e3);
-            }
             if options().no_emit_on_error.is_true() {
                 keep_checked(&self.files, cb, &diagnostics);
             }

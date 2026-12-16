@@ -28,7 +28,7 @@
 
 use std::cell::Cell;
 use std::hash::{BuildHasher, Hash};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use rustc_hash::FxBuildHasher;
 
@@ -36,15 +36,13 @@ use goport_cell::small::SmallVec;
 
 use crate::prelude::*;
 use crate::program::goes_before;
+use crate::switch::OfThreads;
 
 /// What the rules know about the job that runs. A new job starts with nothing.
 #[derive(Default)]
 pub struct JobOrder {
     /// The file of the job.
     pub file: Node,
-    /// For `SharedRules::alone`: the imports that Go checks before this file,
-    /// and that can decide an answer.
-    pub imports: RefCell<Vec<Node>>,
     /// Rule `known`: the conditional types that are the restrictive form of a
     /// type, when this job has asked for that form.
     restrictive: Notes<()>,
@@ -69,6 +67,10 @@ pub struct JobOrder {
     pub most_types: u32,
     /// It has. All that is found from then on is wrong, and nobody reads it.
     pub has_ended: bool,
+    /// Pays for this check (`Checker::is_over_budget`).
+    pub budget: Option<OfThreads<Budget>>,
+    /// The part of `Checker::all_work` that is paid.
+    paid: Cell<u64>,
     /// `Checker::own_order_decides`.
     pub own_order_decides: Cell<bool>,
     /// `Checker::note_first`.
@@ -84,6 +86,27 @@ pub struct JobOrder {
 /// The questions that a job was the first to ask, and what it got as the first
 /// (`Checker::note_first`). Both are hashes.
 pub type Firsts = FxHashMap<u64, u64>;
+
+/// What the checks that follow a sign cost together (`Checker::all_work`).
+pub struct Budget {
+    spent: AtomicU64,
+    most: u64,
+}
+
+impl Budget {
+    #[must_use]
+    pub fn new(most: u64) -> Budget {
+        Budget {
+            spent: AtomicU64::new(0),
+            most,
+        }
+    }
+
+    #[must_use]
+    pub fn is_over(&self) -> bool {
+        self.spent.load(Ordering::Relaxed) > self.most
+    }
+}
 
 /// What a check of only the file of this job has as base constraint of a type.
 #[derive(Clone, Copy, Default)]
@@ -315,31 +338,20 @@ impl Checker {
         Node::NIL
     }
 
-    /// For `SharedRules::alone`: an import that can have made one of `types`
-    /// first decides here.
-    pub fn note_imports_of(&self, types: &[TypeId]) {
-        let types = types.iter().map(|&t| self.import_with(t));
-        let imports = types.chain([self.import_in_evaluation()]);
-        let mut noted = self.job_order.imports.borrow_mut();
-        noted.extend(imports.filter(|import| import.is_some()));
-    }
-
     /// An import can have given `t` another value than this job. So this one is
     /// only for this job. Both are of an order of Go.
     pub fn import_decides(&self, t: TypeId) {
         if self.import_with(t).is_some() {
-            if self.shared_rules.alone {
-                self.note_imports_of(&[t]);
-            }
             self.never_final();
         }
     }
 
-    /// Ends a check that has made `JobOrder::most_types`. The instantiations
-    /// ask for it.
+    /// Ends a check that has made `JobOrder::most_types`, or that nobody can pay.
+    /// The instantiations ask for it.
     pub fn is_too_long(&mut self) -> bool {
         let most = self.job_order.most_types;
-        if most == 0 || self.type_count < most {
+        let is_long = most > 0 && self.type_count >= most;
+        if !is_long && !self.is_over_budget() {
             return false;
         }
         if let Some(is_stopped) = &self.is_stopped {
@@ -349,6 +361,25 @@ impl Checker {
         // Each instantiation from now on asks for the limit.
         self.deepest_instantiation = 0;
         true
+    }
+
+    /// The types, symbols and instantiations that this checker has made. It
+    /// shares nothing, so the number is the same in each run.
+    pub fn all_work(&self) -> u64 {
+        u64::from(self.type_count)
+            + u64::from(self.symbol_count)
+            + u64::from(self.total_instantiation_count)
+    }
+
+    /// Pays for the work since the last time. True when `JobOrder::budget` is
+    /// empty then.
+    pub fn is_over_budget(&self) -> bool {
+        let Some(budget) = &self.job_order.budget else {
+            return false;
+        };
+        let work = self.all_work();
+        let new = work - self.job_order.paid.replace(work);
+        budget.spent.fetch_add(new, Ordering::Relaxed) + new > budget.most
     }
 
     // ── The files before this one ─────────────────────────────────────
@@ -371,6 +402,9 @@ impl Checker {
     #[cold]
     #[inline(never)]
     pub fn note_first(&self, question: impl Hash, answer: impl Hash) {
+        if !self.has_frames() {
+            return;
+        }
         let [question, answer] = [
             FxBuildHasher.hash_one(question),
             FxBuildHasher.hash_one(answer),
@@ -625,7 +659,6 @@ impl Checker {
         }
         if self.shared_rules.alone {
             // All types are of this checker.
-            self.note_imports_of(&same);
             let newer = same.windows(2).filter(|t| t[1].number() >= t[0].number());
             nesting = if 1 + newer.count() >= max_depth {
                 Nesting::Yes
@@ -782,13 +815,8 @@ impl Checker {
     /// the numbers of the types. An import can have asked before this file.
     /// None when other files decide.
     pub fn compare_unique_symbols(&self, t1: TypeId, t2: TypeId) -> Option<i32> {
-        let types = [t1, t2];
-        let imports = types.map(|t| self.last_import_of(t));
-        let has_import = imports.iter().any(|import| import.is_some());
-        if self.shared_rules.alone {
-            let imports = imports.into_iter().filter(|import| import.is_some());
-            self.job_order.imports.borrow_mut().extend(imports);
-        } else if has_import || !types.iter().all(|&t| self.is_of_this_job(t)) {
+        let is_own = |t| self.is_of_this_job(t) && self.last_import_of(t).is_nil();
+        if !self.shared_rules.alone && !(is_own(t1) && is_own(t2)) {
             self.first_decides();
             return None;
         }
