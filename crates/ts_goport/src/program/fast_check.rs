@@ -712,11 +712,16 @@ impl Pass {
                 && (checker.job.has_late_nodes
                     || checker.job.has_inner_cycle
                     || !is_equal(&check_backwards(checker, file, check), &checked.diagnostics));
+        let mut order_prints = false;
         if has_doubt {
             // The outputs are of the types of one order.
-            has_doubt = self.emit.is_some()
-                || check_in_other_order(checker, file, check)
-                    .is_none_or(|other| !is_equal(&other, &checked.diagnostics));
+            has_doubt = self.emit.is_some();
+            if !has_doubt {
+                let other = check_in_other_order(checker, file, check);
+                let is_same = |other: &Vec<_>| is_equal(other, &checked.diagnostics);
+                order_prints = other.as_ref().is_some_and(|other| !is_same(other));
+                has_doubt = order_prints || other.is_none();
+            }
             has_sign = has_doubt;
         }
         if !checker.no_implicit_any {
@@ -724,7 +729,7 @@ impl Pass {
             checked.diagnostics.retain(is_shown);
             checked.own.retain(is_shown);
         }
-        let first = is_open.then(|| checked.diagnostics.clone());
+        let first = order_prints.then(|| checked.diagnostics.clone());
         // Before the file counts as checked (`State::open`).
         if has_sign {
             self.add_errors_for_others(i, checker.job.public_errors());
@@ -755,6 +760,7 @@ impl Pass {
         }
         #[cfg(debug_assertions)]
         self.recheck(checker, cause.is_some());
+        // When both orders print the same, a value can still be another one.
         let is_known = first.is_some_and(|first| is_equal(&first, &checked.diagnostics));
         // The later work of the file is for the checker that has its types.
         set_checker_of(file, me);
