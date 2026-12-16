@@ -1110,6 +1110,11 @@ impl Checker {
                 if *entry.into_mut() != job.errors {
                     self.only_for_job();
                 }
+                // The values of the check can be gone, and with them the circle
+                // that it has closed.
+                if self.is_lost() {
+                    self.never_final();
+                }
                 false
             }
         }
