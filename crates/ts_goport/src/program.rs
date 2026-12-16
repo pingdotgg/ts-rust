@@ -2565,6 +2565,10 @@ thread_local! {
     /// Set on a worker thread when `CheckerPool::stop` freed its checker and
     /// synthetic nodes.
     static WORKER_RELEASED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Set on a worker thread after a job with a panic that ends the process
+    /// of Go (`ends_other_goroutines`).
+    #[cfg(not(target_family = "wasm"))]
+    static WORKER_GO_PANIC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// The thread-local state that a checker worker starts from: the current
@@ -2848,8 +2852,10 @@ pub fn release_checker(index: usize) {
 /// program has an emit pool, one more value drops when the emits that
 /// started before have ended (`EmitPoolSender::token`). So when every value
 /// has dropped, the check and emit jobs sent before are done; a value also
-/// drops when its job can no longer run (the thread ended). Returns how many
-/// values it made: 0 when the program has no checker pool on this thread.
+/// drops when its job can no longer run (the thread ended). All values drop
+/// after a panic that ends the process of Go: another checker can run on until
+/// its stack is full (see `wait_jobs`). Returns how many values it made: 0 when
+/// the program has no checker pool on this thread.
 /// `tsc -b` learns this way that the check and emit that a task started are
 /// done (build/orchestrator.rs `build_all_tasks`).
 #[cfg(not(target_family = "wasm"))]
@@ -2860,23 +2866,55 @@ pub fn send_checker_barrier<T: Send + 'static>(signal: impl Fn() -> T) -> usize 
         let Some(pool) = pools.get_mut(&id) else {
             return 0;
         };
+        let count = pool.workers.len() + usize::from(pool.emit.is_some());
+        let values = Arc::new(Mutex::new((0..count).map(|_| signal()).collect()));
+        let value = || BarrierValue(Arc::clone(&values));
         for worker in &pool.workers {
-            let value = signal();
+            let value = value();
             worker
-                .send(Box::new(move || drop(value)))
+                .send(Box::new(move || {
+                    if WORKER_GO_PANIC.with(std::cell::Cell::get) {
+                        value.drop_all();
+                    }
+                }))
                 .expect("checker thread stopped");
         }
-        let Some(emit) = &mut pool.emit else {
-            return pool.workers.len();
-        };
-        let token = std::mem::take(&mut emit.sender.token);
-        token
-            .0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(Box::new(signal()));
-        pool.workers.len() + 1
+        if let Some(emit) = &mut pool.emit {
+            let token = std::mem::take(&mut emit.sender.token);
+            token
+                .0
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(Box::new(value()));
+        }
+        count
     })
+}
+
+/// A holder of one of the values of a barrier (`send_checker_barrier`), which
+/// drops with it.
+#[cfg(not(target_family = "wasm"))]
+struct BarrierValue<T>(Arc<Mutex<Vec<T>>>);
+
+#[cfg(not(target_family = "wasm"))]
+impl<T> BarrierValue<T> {
+    fn values(&self) -> std::sync::MutexGuard<'_, Vec<T>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Drops the values of the other holders too.
+    fn drop_all(&self) {
+        let values = std::mem::take(&mut *self.values());
+        drop(values);
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl<T> Drop for BarrierValue<T> {
+    fn drop(&mut self) {
+        let value = self.values().pop();
+        drop(value);
+    }
 }
 
 /// wasm: every job already ran when it was sent (`send_thread_job`), so
@@ -2922,7 +2960,12 @@ fn send_thread_job<R: Send + 'static>(
     let (sender, receiver) = goport_cell::channel::channel();
     with_pool(|pool| {
         let job: Job = Box::new(move || {
-            let _ = sender.send(std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)));
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+            if let Err(payload) = &result {
+                let ends_all = crate::core::ends_other_goroutines(&**payload);
+                WORKER_GO_PANIC.with(|slot| slot.set(slot.get() || ends_all));
+            }
+            let _ = sender.send(result);
         });
         pool.worked |= pool.split.is_some();
         pool.workers[index]
@@ -3660,18 +3703,10 @@ fn front_to_last<T>(results: &mut [T]) {
     }
 }
 
-/// `get_declaration_diagnostics` for one file without the wait: the job runs
-/// on the file's checker thread while the caller sends more (see
-/// `CheckerJob`). `CheckerJob::wait` gives the diagnostics before
-/// `sort_and_deduplicate_diagnostics`.
-pub fn send_declaration_diagnostics_job(source_file: Node) -> CheckerJob<Vec<Diagnostic>> {
-    if worker_index().is_some() {
-        return CheckerJob::Inline(get_declaration_diagnostics_for_file(source_file));
-    }
-    CheckerJob::Sent(send_thread_job(
-        checker_index_for_file(source_file),
-        move || get_declaration_diagnostics_for_file(source_file),
-    ))
+/// `get_declaration_diagnostics` of each file alone, in the order of `files`,
+/// before `sort_and_deduplicate_diagnostics`.
+pub fn get_declaration_diagnostics_per_file(files: &[Node]) -> Vec<Vec<Diagnostic>> {
+    run_on_checker_threads_for_files(files, get_declaration_diagnostics_for_file)
 }
 
 // Go: compiler/program.go:1655 getDeclarationDiagnosticsForFile
