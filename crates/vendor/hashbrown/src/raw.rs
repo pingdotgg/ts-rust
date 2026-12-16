@@ -1203,6 +1203,15 @@ impl<T, A: Allocator> RawTable<T, A> {
     /// Searches for an element in the table.
     #[inline]
     pub(crate) fn find(&self, hash: u64, mut eq: impl FnMut(&T) -> bool) -> Option<Bucket<T>> {
+        // PERF: the search knows the slot of the key only after it has read the control bytes. Most
+        // keys are in their first slot, so load that slot at the same time.
+        #[cfg(target_arch = "x86_64")]
+        // SAFETY: a prefetch can take any address.
+        unsafe {
+            use core::arch::x86_64::{_MM_HINT_T0, _mm_prefetch};
+            let first = h1(hash) & self.table.bucket_mask;
+            _mm_prefetch::<_MM_HINT_T0>(self.data_end().as_ptr().wrapping_sub(first + 1).cast());
+        }
         unsafe {
             // SAFETY:
             // 1. The [`RawTableInner`] must already have properly initialized control bytes since we

@@ -25,6 +25,7 @@ use crate::frontend::tsoptions::ParseConfigHost;
 use crate::frontend::vfs::Fs;
 use crate::fswatch::syscall::io_error_text;
 use crate::gostd::{Context, GoError};
+use crate::switch::THREADS;
 // PORT: testing (`CommandLineTesting`)
 use crate::frontend::compiler::TraceFn;
 use crate::frontend::tspath::Path;
@@ -147,7 +148,8 @@ pub trait System {
 // Go `fmt.Fprintln(writer, message)` is one write of the line.
 pub(crate) fn new_content_mapper_logger(sys: &dyn System) -> Option<ContentMapperLogger> {
     let (value, _) = sys.get_environment_variable("TS_CONTENT_MAPPER_DEBUG");
-    if value.is_empty() {
+    // On wasm no mapper starts, so there is nothing to log.
+    if value.is_empty() || !THREADS {
         return None;
     }
     let writer = sys.error_writer();

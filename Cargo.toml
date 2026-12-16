@@ -5,6 +5,7 @@ members = [
     "crates/ts_goport/parts/goport_cell",
     "crates/ts_goport/parts/goport_core",
     "crates/ts_goport/parts/goport_lsproto",
+    "crates/ts_goport/parts/goport_packed",
     "crates/ts_goport/parts/goport_util",
     "crates/ts_wasm",
     "tools/ts_ast_codegen",
@@ -57,6 +58,11 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# Almost each run unpacks the libs, so their decoder has another level: 2 KB
+# more, and the libs of the default target take 1 ms less.
+[profile.wasm.package.goport_packed]
+opt-level = 2
 
 # One copy of the hash table code for all key and value types: see
 # crates/vendor/README.md.

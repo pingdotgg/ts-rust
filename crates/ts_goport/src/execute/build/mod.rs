@@ -1,6 +1,8 @@
 //! Go `internal/execute/build` (`tsc --build`), with watch mode in orchestrator_watch.rs.
 
 pub mod build_task;
+#[cfg(not(target_family = "wasm"))]
+pub mod cached_fs;
 pub mod command_line;
 pub mod config_prefetch;
 pub mod host;
