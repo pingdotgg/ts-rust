@@ -428,6 +428,7 @@ impl Pass {
                 state.panic.get_or_insert(panic);
                 self.stop(&mut state);
                 goport_cell::shared::give_up();
+                crate::checker::variances_in_work::forget_work();
             }
             return;
         }
@@ -437,6 +438,7 @@ impl Pass {
         if let Err(panic) = crate::core::go_recover(|| self.run_jobs(me, check)) {
             drop(panic);
             goport_cell::shared::give_up();
+            crate::checker::variances_in_work::forget_work();
             Stats::add_redo(|| format!("checker {me} has a panic"));
             self.stop(&mut self.lock());
         }

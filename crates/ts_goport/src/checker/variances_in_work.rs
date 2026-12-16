@@ -70,6 +70,7 @@ fn tell(all: &InWork) {
 /// The proof that a circle of types has these variances in each order: two rounds
 /// of `Checker::is_right_variance`. Each thread can make each part of it.
 pub(super) struct CircleTests {
+    owner: ThreadId,
     group: Vec<VarianceStackEntry>,
     found: Vec<List<VarianceFlags>>,
     /// The marker types that the job of the circle knows from before
@@ -107,6 +108,7 @@ impl CircleTests {
         markers: &[OpenMarker],
     ) -> Self {
         Self {
+            owner: thread::current().id(),
             group: group.to_vec(),
             found: found.to_vec(),
             markers: markers.to_vec(),
@@ -120,6 +122,18 @@ impl CircleTests {
     fn has_next(&self) -> bool {
         self.next.load(Relaxed) < 2 * self.group.len() && !self.has_failed.load(Relaxed)
     }
+}
+
+/// The work of this thread has ended with a panic. `IN_WORK` is for all stores of
+/// the process, and `tsc -b` has more than one: the next one must not wait for
+/// this thread, and not test types that are gone.
+#[cold]
+pub(crate) fn forget_work() {
+    let me = thread::current().id();
+    let mut all = in_work();
+    all.symbols.retain(|it| it.1 != me);
+    all.tests.retain(|tests| tests.owner != me);
+    tell(&all);
 }
 
 /// What a job knows about its file that a test for another job must not change
