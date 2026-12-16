@@ -965,14 +965,16 @@ impl Checker {
             if !should_module_ref_err {
                 flags = flags.without(SymbolFlags::ENUM);
             }
-            jsx_factory_symbol = self.resolve_name(
-                node,
-                jsx_fragment_factory_name,
-                flags,
-                Some(diag::Using_JSX_fragments_requires_fragment_factory_0_to_be_in_scope_but_it_could_not_be_found),
-                true,  /*isUse*/
-                false, /*excludeGlobals*/
-            );
+            jsx_factory_symbol = self.report_first(|c| {
+                c.resolve_name(
+                    node,
+                    jsx_fragment_factory_name,
+                    flags,
+                    Some(diag::Using_JSX_fragments_requires_fragment_factory_0_to_be_in_scope_but_it_could_not_be_found),
+                    true,  /*isUse*/
+                    false, /*excludeGlobals*/
+                )
+            });
         }
         if jsx_factory_symbol.is_nil() {
             return self.error_type;

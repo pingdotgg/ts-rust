@@ -466,7 +466,8 @@ impl Checker {
                     // they get it only when a later lookup could give another
                     // answer: a table can still change, or the name can be a
                     // member of `Object` or `Function`, which a lookup without
-                    // `skip_object_function_property_augment` adds.
+                    // `skip_object_function_property_augment` adds. In a store
+                    // each table that is seen here is complete.
                     if has_tables
                         && !types.into_iter().enumerate().any(|(j, u)| {
                             let members = u.known_members().layout_members();
@@ -476,10 +477,10 @@ impl Checker {
                         && d.property_cache_without_function_property_augment()
                             .get(prop_name)
                             .is_nil()
-                        && (!self.has_frames() || self.get(cached(prop_name)).is_nil())
+                        && self.get_private(cached(prop_name)).is_nil()
                     {
                         let mut prop = self.property_at(current_props, k, declared);
-                        if self.shows_part()
+                        if (self.shows_part() && !self.has_frames())
                             || self.augment_filters.all.as_ref().is_none_or(|all| {
                                 augment_filter_has(all, augment_filter_bits(&prop_name))
                             })
