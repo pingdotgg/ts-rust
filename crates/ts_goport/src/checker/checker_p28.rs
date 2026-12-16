@@ -129,7 +129,7 @@ impl Checker {
     /// Keeps from what the checker made `t`, for `compare_made_types` and
     /// `for_each_part`.
     pub fn keep_sources(&self, t: TypeId, left: TypeId, right: TypeId, place: u32) {
-        if self.shared_rules.type_order || self.shared_rules.heights {
+        if self.shared_rules.type_order || self.shared_rules.nesting {
             let made_from = MadeFrom::alloc(&self.heap);
             made_from.set_left(left);
             made_from.set_right(right);

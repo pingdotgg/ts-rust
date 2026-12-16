@@ -1602,6 +1602,7 @@ impl Checker {
                 self.end(frame);
             }
         } else if default_type == self.resolving_default_type {
+            self.cycle_decides();
             // If we are called recursively for this type parameter, mark the default as circular.
             return self.set(slot, self.circular_constraint_type);
         }

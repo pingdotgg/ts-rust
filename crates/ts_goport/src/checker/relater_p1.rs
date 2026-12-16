@@ -352,19 +352,30 @@ pub struct Relation {
     /// The results that `Checker::managed_attributes` did not make again. In a
     /// store all results of this checker (`StoreResults::count`).
     counted: usize,
+    /// In a store: the number of the job that runs, 0 for none.
+    maker: u32,
     /// For `recheck_facts`: a key that has no result, and the result that it
     /// gets then.
     #[cfg(debug_assertions)]
     pub(super) again: Option<(RelationKey, RelationComparisonResult)>,
 }
 
-/// In a store the bits from here on of a `FAILED` result.
-const FAILURE_DEPTH: u32 = 8;
+/// In a store the bits from here on of a `FAILED` result are how deep the
+/// failure is.
+const FAILURE_DEPTH: u32 = 6;
+
+/// In a store a failure has the job that made it above its depth.
+const MAKER_SHIFT: u32 = FAILURE_DEPTH + 7;
+
+fn without_maker(result: RelationComparisonResult) -> RelationComparisonResult {
+    RelationComparisonResult(result.0 & ((1 << MAKER_SHIFT) - 1))
+}
 
 impl RelationComparisonResult {
-    /// The comparison fails `depth` levels below the two types.
+    /// The comparison fails `depth` levels below the two types (1 to 100).
     #[must_use]
     pub fn with_failure_depth(self, depth: usize) -> Self {
+        debug_assert!(depth < 1 << (MAKER_SHIFT - FAILURE_DEPTH));
         Self(self.0 | (depth as u32) << FAILURE_DEPTH)
     }
 
@@ -479,16 +490,48 @@ impl Relation {
         }
         match key {
             RelationKey::Plain(key) => self.get_plain(key),
-            RelationKey::Generic(key) => self.generic.get(key).unwrap_or_default(),
+            RelationKey::Generic(key) => without_maker(self.generic.get(key).unwrap_or_default()),
+        }
+    }
+
+    /// The check of the file with the number `file` begins.
+    pub fn start_job(&mut self, file: usize) {
+        if self.store.is_some() {
+            self.maker = (file as u32 + 1) & (u32::MAX >> MAKER_SHIFT);
+        }
+    }
+
+    /// In a store: has another job made this failure?
+    pub fn is_failure_of_other(&self, key: RelationKey) -> bool {
+        let Some(store) = self.store.get() else {
+            return false;
+        };
+        let result = match key {
+            RelationKey::Plain(key) => {
+                store.plain[key.intersection_state as usize].get(pair(key.source, key.target))
+            }
+            RelationKey::Generic(key) => self.generic.get(key),
+        };
+        // Each checker has the ones of the start.
+        let maker = result.map_or(0, |result| result.0 >> MAKER_SHIFT);
+        maker != 0 && maker != self.maker
+    }
+
+    /// `result` as the store has it.
+    fn with_maker(&self, result: RelationComparisonResult) -> RelationComparisonResult {
+        if result.intersects(RelationComparisonResult::FAILED) {
+            RelationComparisonResult(result.0 | self.maker << MAKER_SHIFT)
+        } else {
+            result
         }
     }
 
     #[inline]
     fn get_plain(&self, key: PlainRelationKey) -> RelationComparisonResult {
         if let Some(store) = self.store.get() {
-            return store.plain[key.intersection_state as usize]
-                .get(pair(key.source, key.target))
-                .unwrap_or_default();
+            let result =
+                store.plain[key.intersection_state as usize].get(pair(key.source, key.target));
+            return without_maker(result.unwrap_or_default());
         }
         match key.packed() {
             Some(packed) => self.plain.get(packed),
@@ -518,7 +561,8 @@ impl Relation {
             RelationKey::Generic(key) => {
                 if let Some(store) = self.store.get() {
                     store.count(&mut self.counted, 1);
-                    return self.generic.insert(heap, key, result);
+                    let known = self.generic.insert(heap, key, self.with_maker(result));
+                    return without_maker(known);
                 }
                 self.generic.insert_own(key, result)
             }
@@ -538,7 +582,8 @@ impl Relation {
         if let Some(store) = self.store.get() {
             store.count(&mut self.counted, 1);
             let map = &store.plain[key.intersection_state as usize];
-            return map.insert(pair(key.source, key.target), result);
+            let known = map.insert(pair(key.source, key.target), self.with_maker(result));
+            return without_maker(known);
         }
         match key.packed() {
             Some(packed) => self.plain.insert(packed, result),
@@ -616,6 +661,16 @@ pub enum RelationKind {
     StrictSubtype,
     Assignable,
     Comparable,
+}
+
+impl RelationKind {
+    pub const ALL: [RelationKind; 5] = [
+        RelationKind::Identity,
+        RelationKind::Subtype,
+        RelationKind::StrictSubtype,
+        RelationKind::Assignable,
+        RelationKind::Comparable,
+    ];
 }
 
 impl Checker {
@@ -1252,6 +1307,7 @@ impl Checker {
             rb.kind = kind;
             rb.error_node = error_node;
             rb.relation_count = (16_000_000 - relation_size) / 8;
+            rb.flags_before = self.reliability_flags;
         }
         let result = self.is_related_to_ex(
             &r,
@@ -1266,7 +1322,9 @@ impl Checker {
         let ends = |r: &RefCell<Relater>| {
             let rb = r.borrow();
             let has_error_chain = rb.error_chain.is_some();
-            (rb.overflow, has_error_chain, rb.doubt.is_some())
+            // Only the text of an error needs `knows_failure`.
+            let has_doubt = rb.doubt.is_some() || has_error_chain && rb.knows_failure;
+            (rb.overflow, has_error_chain, has_doubt)
         };
         let (mut overflow, mut has_error_chain, has_doubt) = ends(&r);
         if has_doubt {
@@ -2261,8 +2319,8 @@ impl Checker {
                     if self.has_matching_recursion_identity(t, identity) {
                         // We only count occurrences with a higher type id than the previous occurrence, since higher
                         // type ids are an indicator of newer instantiations caused by recursion.
-                        let id = self.type_height(t);
-                        if id >= last_type_id {
+                        let id = t.number();
+                        if id >= last_type_id || id <= self.counted_number() {
                             count += 1;
                             if count >= max_depth {
                                 return true;
@@ -2274,33 +2332,6 @@ impl Checker {
             }
         }
         false
-    }
-
-    /// The number of `t` that `isDeeplyNestedType` compares: Go `t.id`, or
-    /// under `SharedRules::heights` the height of `t`.
-    ///
-    /// Go reads a higher id as "a newer instantiation, made by recursion"
-    /// (relater.go:783). The height is one more than the highest part of a
-    /// type. So an instantiation that contains the one before it is always
-    /// higher, and the answer depends only on the types. A type of the start
-    /// keeps its number, and each other type is higher than all of those.
-    /// PERF: made at the first question, because few types get one.
-    #[inline(always)]
-    pub(crate) fn type_height(&self, t: TypeId) -> u32 {
-        let number = t.number();
-        if number != 0 {
-            return number;
-        }
-        self.make_type_height(t)
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn make_type_height(&self, t: TypeId) -> u32 {
-        let mut highest = TypeId::IS_HEIGHT | self.start_type_count;
-        self.for_each_part(t, &mut |part| highest = highest.max(self.type_height(part)));
-        t.set_number(highest + 1);
-        highest + 1
     }
 
     /// Calls `f` with each part of `t`. A part is a type that the
@@ -2505,8 +2536,8 @@ impl Checker {
                 if matching {
                     // We only count occurrences with a higher type id than the previous occurrence, since higher
                     // type ids are an indicator of newer instantiations caused by recursion.
-                    let id = self.type_height(t);
-                    if id >= last_type_id {
+                    let id = t.number();
+                    if id >= last_type_id || id <= self.counted_number() {
                         count += 1;
                         if count >= max_depth {
                             return true;
