@@ -508,10 +508,8 @@ impl Checker {
                 TypeSystemPropertyName::RESOLVED_RETURN_TYPE,
             ) >= 0;
         if resolving && (asker.is_nil() || signature.declaration() != asker) {
-            // Who asks after the evaluation gets the type. And who starts at the
-            // question comes back to it: a cycle, with an error there only.
+            // Who asks after the evaluation gets the type.
             self.never_final();
-            self.cycle_decides();
         }
         resolving
     }
