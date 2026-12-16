@@ -40,6 +40,7 @@ use goport_cell::index_map::Entry;
 use goport_cell::list::Word;
 use goport_cell::store_only::StoreOnly;
 use std::cell::Cell;
+use std::cmp::Reverse;
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// What the check of a file makes, and what it has checked.
@@ -1123,9 +1124,14 @@ impl Checker {
             return false;
         };
         let taken = std::mem::replace(&mut self.job.taken, found.nodes.len());
+        // Go meets a function before the ones in it. Other jobs can leave the
+        // inner one first (`finds_alone`), and a check that starts there
+        // resolves the call around it inside of itself.
+        let mut nodes: Vec<_> = found.nodes.iter().skip(taken).copied().collect();
+        nodes.sort_by_key(|node| (node.pos(), Reverse(node.end())));
         let mine = &mut self.source_file_links(file).deferred_nodes;
         let old = mine.len();
-        mine.extend(found.nodes.iter().skip(taken).copied());
+        mine.extend(nodes);
         if mine.len() > old {
             return true;
         }
