@@ -23,6 +23,7 @@
 //! An answer that needed the order of this job is never final
 //! (`Checker::never_final`): the next file has another order.
 
+use std::cell::Cell;
 use std::sync::atomic::Ordering;
 
 use goport_cell::small::SmallVec;
@@ -60,6 +61,8 @@ pub struct JobOrder {
     /// The check ends after so many instantiations, when this is not 0
     /// (`Checker::is_too_long`).
     pub most_instantiations: u32,
+    /// How many times `Checker::nesting` did not know it.
+    open_levels: Cell<u32>,
     /// PERF: what `Checker::contains_part` has found.
     contained: RefCell<FxHashMap<(TypeId, TypeId), bool>>,
     /// PERF: what `Checker::size_of_type` has counted.
@@ -77,6 +80,11 @@ pub struct ConstraintOfJob {
 }
 
 impl JobOrder {
+    fn goes_on_too_often(&self) -> bool {
+        self.open_levels.update(|count| count + 1);
+        self.open_levels.get() > MOST_OPEN_LEVELS
+    }
+
     /// All computations since `start` are lost, and what they have noted, too.
     pub fn lose(&mut self, start: Time) {
         self.restrictive.lose(start);
@@ -153,6 +161,11 @@ const MORE_LEVELS: usize = 6;
 /// The most levels for which an inference goes on. It looks at each pair of types
 /// one time.
 const MORE_LEVELS_OF_INFERENCE: usize = 40;
+
+/// PERF: how many times a job can go on when it is not known. Each level can
+/// have many comparisons: a file of ten lines took 49 seconds. The files of the
+/// benchmark projects have less than 5,000.
+const MOST_OPEN_LEVELS: u32 = 8_000;
 
 /// How many types a walk through the parts of a type looks at.
 const BUDGET: u32 = 200;
@@ -566,6 +579,8 @@ impl Checker {
             } else {
                 Nesting::No
             };
+        } else if nesting == Nesting::Unsure && self.job_order.goes_on_too_often() {
+            nesting = Nesting::Cut;
         }
         nesting
     }

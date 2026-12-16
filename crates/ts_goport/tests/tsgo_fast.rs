@@ -559,6 +559,41 @@ export declare const api: Api<string, typeof coreName | typeof reactName>;
     assert_eq!(text.matches(": error TS2344").count(), 3, "{text}");
 }
 
+/// The variances of `AstObject` depend on the class that is asked first, and
+/// `use.ts` has an error with those of `lib.ts`. Go gives the two files to two
+/// checkers.
+#[test]
+fn a_variance_is_that_of_the_file_that_asks() {
+    let files = [
+        (
+            "lib.ts",
+            "type Obj<T> = T extends Record<string, any> ? T : never;
+export class AstObject<T extends object> {
+  static parse<T extends object>(): AstObject<T> { return new AstObject<T>(); }
+  getObject<K extends keyof T & string>(k: K): AstObject<Obj<T[K]>> { return new AstObject<Obj<T[K]>>(); }
+  getValue<K extends keyof T & string>(k: K): AstValue<T[K]> { return new AstValue<T[K]>(''); }
+}
+export class AstValue<T> {
+  brand: T = null!;
+  constructor(readonly expression: string) {}
+  getObject(this: T extends object ? this : never): AstObject<Obj<T>> { return AstObject.parse<Obj<T>>(); }
+  getArguments(): AstValue<unknown>[] { return ['a'].map((arg) => new AstValue(arg)); }
+}
+",
+        ),
+        (
+            "use.ts",
+            "import { AstObject } from './lib';
+interface Part { version: string }
+interface Full extends Part { decorators: string }
+declare function full(o: AstObject<Full>): void;
+export function f(o: AstObject<Part>) { full(o); }
+",
+        ),
+    ];
+    assert_eq!(text_in_each_order("variance", &files, "use.ts"), "");
+}
+
 /// Functions and variables with inferred types of each form that a checker of
 /// `--fast` reads from the file of another checker.
 const INFERRED_TS: &str = r#"export interface Box<T> { value: T; next?: Box<T> }
