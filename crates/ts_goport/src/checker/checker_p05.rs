@@ -28,7 +28,10 @@ fn visit_binary_expression_chain_child(
             return true;
         }
     }
-    child.for_each_child(&mut |n: Node| visit_binary_expression_chain_child(c, n, tested_symbol))
+    let is_used = child
+        .for_each_child(&mut |n: Node| visit_binary_expression_chain_child(c, n, tested_symbol));
+    c.note_early_parameters(child);
+    is_used
 }
 
 // PORT: the Go closure `visit` inside isSymbolUsedInConditionBody.
@@ -80,9 +83,11 @@ fn visit_condition_body_child(
             }
         }
     }
-    child_node.for_each_child(&mut |n: Node| {
+    let is_used = child_node.for_each_child(&mut |n: Node| {
         visit_condition_body_child(c, n, expr, tested_node, tested_symbol)
-    })
+    });
+    c.note_early_parameters(child_node);
+    is_used
 }
 
 impl Checker {
@@ -105,6 +110,28 @@ impl Checker {
             node = node.parent();
         }
         false
+    }
+
+    /// Not in Go. The two walks here ask for types in `function` before the call
+    /// around it is checked. For a parameter whose initializer gives `void`, Go
+    /// then takes `void | undefined` from the type of the function, and `void`
+    /// after the check of the call. Another job can have checked the call before.
+    fn note_early_parameters(&mut self, function: Node) {
+        if !self.is_fast()
+            || !is_function_expression_or_arrow_function(function)
+                && !is_object_literal_method(function)
+        {
+            return;
+        }
+        for parameter in function.parameters() {
+            if parameter.type_().is_nil() && parameter.initializer().is_some() {
+                let slot = self.value_symbol_links(parameter.symbol()).resolved_type();
+                let t = self.get(slot);
+                if t.is_some() && self.maybe_type_of_kind(t, TypeFlags::VOID) {
+                    self.first_decides();
+                }
+            }
+        }
     }
 
     // Go: checker/checker.go:3964 isSymbolUsedInConditionBody

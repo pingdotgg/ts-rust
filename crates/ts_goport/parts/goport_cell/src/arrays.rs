@@ -60,7 +60,9 @@ fn place() -> u32 {
     }
     // A thread that ends has no number.
     let thread = THREAD.try_with(|thread| *thread).unwrap_or(0);
-    u32::try_from(thread % PLACES).unwrap_or(0)
+    #[cfg_attr(target_family = "wasm", expect(clippy::modulo_one))]
+    let place = thread % PLACES;
+    u32::try_from(place).unwrap_or(0)
 }
 
 fn spare(place: u32) -> MutexGuard<'static, Spare> {
