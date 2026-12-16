@@ -1785,6 +1785,11 @@ impl Checker {
         self.close_inference_contexts(start);
         let values = &self.frames.values;
         let mixed = values.first_mixed(|place| place.settled(self));
+        if values.is_from_older_statement(mixed) {
+            // Which values the next statements see depends on the time. In a
+            // circle of imports they then enter it at another place.
+            self.reach_limit();
+        }
         let lost = match self.frames.values.end_statement(statement, mixed) {
             Ended::Final => false,
             Ended::Group(group) => {

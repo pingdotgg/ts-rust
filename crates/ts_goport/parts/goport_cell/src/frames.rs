@@ -850,6 +850,15 @@ impl<P: Copy + PartialEq> Frames<P> {
         is_quiet
     }
 
+    /// True when a statement that has ended before the running one has made the
+    /// value `mixed` (`first_mixed`). The two have then used two values for one
+    /// place, and all values of the statements before are dropped.
+    #[inline]
+    #[must_use]
+    pub fn is_from_older_statement(&self, mixed: usize) -> bool {
+        mixed != NONE && self.running.len() == 1 && mixed < self.running[0].older as usize
+    }
+
     /// The statement ends. What it has read says nothing about the code around
     /// it. `mixed` is the answer of `first_mixed`.
     ///
