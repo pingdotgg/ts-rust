@@ -2180,7 +2180,6 @@ impl Checker {
     /// final, also not one around a statement.
     #[cold]
     pub(crate) fn close_cycle(&self, time: Time) {
-        self.meets_cycle.set(true);
         if self.has_frames() {
             self.frames.values.close_cycle(time);
         }
