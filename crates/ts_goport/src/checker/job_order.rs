@@ -637,6 +637,10 @@ impl Checker {
 
     /// False when `t` is older than `last` in each order.
     pub fn can_be_newer(&self, t: TypeId, last: TypeId) -> bool {
+        // PERF: `is_newer` can look into both types.
+        if t != last && !self.is_of_start(t) && !self.is_of_start(last) {
+            return !self.contains_part(last, t) || is_declared_conditional(last);
+        }
         self.is_newer(t, last, Order::Any) != Some(false)
     }
 

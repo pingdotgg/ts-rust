@@ -1,3 +1,4 @@
+use crate::checker::failed_parts::{FailedPart, FailedParts};
 #[cfg(debug_assertions)]
 use crate::checker::recheck::Call;
 use crate::prelude::*;
@@ -650,13 +651,19 @@ impl Checker {
             relation.compare_template(source, target);
         }
         let mut entry = self.related(kind, id);
+        let failed_part = |parts| FailedPart::new(recursion_flags, source, target, parts);
+        let mut parts = FailedParts::NIL;
         if entry == RelationComparisonResult::NONE && self.has_frames() {
             entry = self.related_in_run(&mut r.borrow_mut(), id);
         } else if entry.intersects(RelationComparisonResult::FAILED)
             && !report_errors
             && self.shared_rules.failures
         {
-            entry = self.known_failure(&mut r.borrow_mut(), id, entry);
+            let mut rb = r.borrow_mut();
+            if rb.has_levels() || rb.error_node.is_some() || rb.knows_deep_failure {
+                parts = self.parts_of_failure(kind, id, entry);
+                entry = self.known_failure(&mut rb, id, entry, failed_part(parts));
+            }
         }
         if entry != RelationComparisonResult::NONE {
             if report_errors
@@ -676,8 +683,8 @@ impl Checker {
                         self.reach_limit();
                     }
                     rb.relation_count -= 1;
-                    if entry.intersects(RelationComparisonResult::FAILED) {
-                        self.failed_at(&mut rb, entry.failure_depth());
+                    if entry.intersects(RelationComparisonResult::FAILED) && rb.has_levels() {
+                        self.failed_at(&mut rb, entry.failure_depth(), failed_part(parts));
                     }
                     drop(rb);
                     self.note_ask_of_known(source, target);
@@ -751,7 +758,7 @@ impl Checker {
         // PORT: one borrow for the stack pushes. The borrow is held across
         // isDeeplyNestedType, which cannot reach `r` (it is not in the
         // relater pool while in use).
-        let (maybe_start, save_expanding_flags, expanding_flags, questions, save_failure) = {
+        let (maybe_start, save_expanding_flags, expanding_flags, questions, save_failures) = {
             let mut guard = r.borrow_mut();
             // Reborrow so the stack and its ids can be borrowed apart.
             let rb = &mut *guard;
@@ -771,7 +778,10 @@ impl Checker {
             let maybe_start = rb.maybe_keys.len() as i32;
             rb.push_maybe_key(id, self.now());
             let save_expanding_flags = rb.expanding_flags;
-            let save_failure = std::mem::take(&mut rb.deepest_failure);
+            let save_failures = (
+                std::mem::take(&mut rb.deepest_failure),
+                rb.failed_parts.len(),
+            );
             if recursion_flags.intersects(RecursionFlags::SOURCE) {
                 rb.source_stack.push(source);
                 if !rb.expanding_flags.intersects(ExpandingFlags::SOURCE) {
@@ -815,7 +825,7 @@ impl Checker {
                 save_expanding_flags,
                 rb.expanding_flags,
                 rb.questions,
-                save_failure,
+                save_failures,
             )
         };
         let save_reliability_flags = self.reliability_flags;
@@ -870,6 +880,9 @@ impl Checker {
                 rb.target_ids.truncate(rb.target_stack.len());
             }
             rb.expanding_flags = save_expanding_flags;
+            if result != Ternary::FALSE {
+                rb.failed_parts.truncate(save_failures.1);
+            }
             // Go does not look into types that are nested too deep: the result
             // is `Maybe` with no flags. Else it can be another one. It is also
             // open for all types below them, which Go does not compare then.
@@ -886,7 +899,7 @@ impl Checker {
             }
             (
                 rb.source_stack.is_empty() && rb.target_stack.is_empty(),
-                std::mem::replace(&mut rb.deepest_failure, save_failure),
+                std::mem::replace(&mut rb.deepest_failure, save_failures.0),
             )
         };
         if result != Ternary::FALSE {
@@ -911,10 +924,21 @@ impl Checker {
             if self.has_frames() {
                 let level = rb.source_stack.len().max(rb.target_stack.len());
                 let depth = deepest_failure.saturating_sub(level).clamp(1, 100);
-                self.failed_at(&mut rb, depth);
+                let mut parts = FailedParts::NIL;
+                if depth > 1 {
+                    parts = self.pack_failed_parts(&rb.failed_parts[save_failures.1..]);
+                }
+                rb.failed_parts.truncate(save_failures.1);
+                if level > 0 {
+                    self.failed_at(&mut rb, depth, failed_part(parts));
+                }
                 // The two runs of a doubt compare their results.
                 if rb.doubt_since(questions).is_none() {
                     failed = failed.with_failure_depth(depth);
+                    if depth > 1 {
+                        let relation = self.relation_of(kind).borrow();
+                        relation.keep_failed_parts(&self.heap, id, parts);
+                    }
                 }
             }
             if !(report_errors && self.has_frames()) {
@@ -961,13 +985,14 @@ impl Checker {
     }
 
     /// In a store: the types on top of the stacks of `rb` are not related, and
-    /// the reason is `depth` levels below them.
+    /// the reason is `depth` levels below them. They are `part`.
     ///
     /// Go stops at level 100 and says "maybe". When it has compared the types
     /// before, it knows the failure and does not get there. So a limit decides
     /// also when only the levels of a known failure would go over it.
     #[inline]
-    fn failed_at(&self, rb: &mut Relater, depth: usize) {
+    fn failed_at(&self, rb: &mut Relater, depth: usize, part: FailedPart) {
+        rb.failed_parts.push(part);
         let level = rb.source_stack.len().max(rb.target_stack.len()) + depth.max(1);
         rb.deepest_failure = rb.deepest_failure.max(level);
         if level > 100 && !rb.fails_test() {

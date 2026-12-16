@@ -27,6 +27,7 @@
 //! `type_order` gives an order that depends only on the types.
 
 use crate::checker::costs::{INSTANTIATION_LIMIT, is_time_to_count};
+use crate::checker::failed_parts::FailedPart;
 use crate::checker::relater_p2::{OrderQuestion, OrderTest};
 use crate::checker::store_stats::Stats;
 use crate::diagnostics::Message;
@@ -318,6 +319,8 @@ pub struct Doubt {
     has_own_yes: bool,
     /// It does not answer one (`ExpandingFlags::unsure`).
     has_unsure: bool,
+    /// A question is if a failure is known (`Relater::knows_deep_failure`).
+    has_failure: bool,
     /// This is a test of variances with one answer for all questions
     /// (`Checker::begin_order_test`). A limit ends it.
     is_test: bool,
@@ -437,7 +440,7 @@ pub(super) enum OtherCreator {
 /// node made it (relater.go:849 and 856): what it refers to. `None` when each
 /// creator gives the same one: a deferred reference has its node (843).
 #[inline]
-fn origin_of_reference(t: TypeId) -> Option<(RecursionId, OtherCreator)> {
+pub(super) fn origin_of_reference(t: TypeId) -> Option<(RecursionId, OtherCreator)> {
     let flags = t.object_flags();
     if !flags.intersects(ObjectFlags::REFERENCE)
         || flags.intersects(ObjectFlags::OBJECT_LITERAL | ObjectFlags::ARRAY_LITERAL)
@@ -813,9 +816,10 @@ impl Checker {
             has_own,
             has_own_yes,
             has_unsure,
+            has_failure,
             ..
         } = first.doubt;
-        let is_own = has_own && !has_unsure;
+        let is_own = has_own && !has_unsure && !has_failure;
         let shows = r.borrow().error_node.is_some() || !self.variance_stack.is_empty();
         let fails = answer == Ternary::FALSE;
         let is_useful = self.is_guess_useful(source, target, is_own);
@@ -870,7 +874,7 @@ impl Checker {
         } else if !is_settled {
             self.first_decides();
         }
-        if !has_own && !has_unsure {
+        if !has_own && !has_unsure && !has_failure {
             return;
         }
         let has_answer = !matches!(less, Some(None)) && !matches!(more, Some(None));
@@ -968,7 +972,7 @@ impl Checker {
             self.open_variances.questions.push(OrderQuestion {
                 symbol: open.symbol,
                 time: open.time,
-                is_open: doubt.has_unsure,
+                is_open: doubt.has_unsure || doubt.has_failure,
             });
         }
     }
@@ -1185,8 +1189,9 @@ impl Checker {
     /// `settle_doubt` takes the other answer.
     ///
     /// Go also takes types that are nested too deep as related, but it does not
-    /// look at the types below a failure that it knows. Then the second run
-    /// knows no failure at all: this job can have made some from that one.
+    /// look at the types below a failure that it knows (`Checker::can_be_cut`).
+    /// Then the second run knows no failure at all: this job can have made some
+    /// from that one.
     #[cold]
     #[inline(never)]
     pub fn known_failure(
@@ -1194,9 +1199,18 @@ impl Checker {
         r: &mut Relater,
         key: RelationKey,
         result: RelationComparisonResult,
+        part: FailedPart,
     ) -> RelationComparisonResult {
-        let is_of_other = || self.relation_of(r.kind).borrow().is_of_other(key);
-        if r.error_node.is_nil() || !(r.knows_deep_failure || is_of_other()) {
+        let kind = r.kind;
+        let is_of_other = || self.relation_of(kind).borrow().is_of_other(key);
+        // How many levels there are at least above the reason. 0: not known.
+        let levels = r.source_stack.len().min(r.target_stack.len());
+        let is_deep = r.knows_deep_failure
+            || levels > 0
+                && (levels + result.failure_depth() >= 3 || result.failure_depth() == 0)
+                && is_of_other()
+                && self.can_be_cut(r, part);
+        if !is_deep && (r.error_node.is_nil() || !is_of_other()) {
             return result;
         }
         match &r.doubt {
@@ -1206,9 +1220,12 @@ impl Checker {
                 doubt.results.get(&key).copied().unwrap_or_default()
             }
             _ => {
-                let above = r.source_stack.len().min(r.target_stack.len());
-                r.knows_deep_failure |= above > 0 && above + result.failure_depth() >= 3;
                 r.knows_failure = true;
+                if is_deep {
+                    r.knows_deep_failure = true;
+                    r.questions += 1;
+                    r.doubt.get_or_insert_default().has_failure = true;
+                }
                 result
             }
         }

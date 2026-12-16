@@ -3,8 +3,9 @@
 //! simple and enum relations, error elaboration, weak type and known
 //! property checks, recursion identities, and best matching type selection.
 
+use crate::checker::failed_parts::FailedParts;
 use crate::checker::relater_p2::{OrderTest, SMALL};
-use crate::checker::tables::Table;
+use crate::checker::tables::{Shared, Table};
 use crate::diagnostics::Message;
 use crate::prelude::*;
 use goport_cell::shared::PairMap;
@@ -387,6 +388,8 @@ impl RelationComparisonResult {
 struct StoreResults {
     /// By `RelationKey::lo`.
     plain: PairMap<RelationComparisonResult>,
+    /// For the failures whose reason is below the two types.
+    failed_parts: Shared<CacheHashKey, FailedParts>,
     size: AtomicUsize,
 }
 
@@ -409,6 +412,7 @@ impl Relation {
     pub fn new(shared: bool) -> Self {
         let store = || StoreResults {
             plain: PairMap::shared(),
+            failed_parts: Shared::new(),
             size: AtomicUsize::new(0),
         };
         Self {
@@ -522,6 +526,21 @@ impl Relation {
         // Each checker has the ones of the start.
         let maker = self.get_shared(key).0 >> MAKER_SHIFT;
         maker != 0 && maker != self.maker
+    }
+
+    /// In a store: the parts that are the reason of the failure `key`.
+    pub(super) fn parts_of_failure(&self, key: RelationKey) -> FailedParts {
+        let store = self.store.get();
+        let parts = store.and_then(|store| store.failed_parts.get(key.words()));
+        parts.unwrap_or(List::EMPTY)
+    }
+
+    /// `parts_of_failure` from now on. The failure is not known yet.
+    pub(super) fn keep_failed_parts(&self, heap: &Bump, key: RelationKey, parts: FailedParts) {
+        if let Some(store) = self.store.get() {
+            // Another thread can have compared the same types.
+            let _ = store.failed_parts.insert(heap, key.words(), parts);
+        }
     }
 
     /// `result` as the store has it.

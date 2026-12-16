@@ -1,6 +1,7 @@
 //! Port of typescript-go `checker/relater.go` lines 1827-2795.
 
 use super::checker_p32::as_strs;
+use super::failed_parts::{FailedPart, KindCounts, Levels};
 use super::relater_p2::last_parameter;
 use super::shared_rules::Doubt;
 use crate::diagnostics::Message;
@@ -1443,6 +1444,14 @@ pub struct Relater {
     /// Not in Go, for a store: the deepest level at which a part of the
     /// running comparison has failed (`Checker::failed_at`).
     pub deepest_failure: usize,
+    /// The same: the parts that have failed, first the ones of the outer
+    /// comparisons.
+    pub failed_parts: Vec<FailedPart>,
+    /// For `Checker::can_be_cut`: the levels of `source_stack` and
+    /// `target_stack`, as far as the types are the same.
+    pub levels: [Levels; 2],
+    /// `Checker::count_kinds` by the handle of the parts.
+    pub counts: FxHashMap<u32, Rc<[KindCounts; 2]>>,
     /// Not in Go: the texts of `Checker::relation_text` in this run.
     pub texts: FxHashMap<(u32, u32), (u64, Rc<[String; 2]>)>,
     /// Not in Go, for `Checker::settle_doubt`: the flags of the checker before
@@ -1491,6 +1500,12 @@ fn clear_maybe_key_places(places: &mut RelationKeyPlaces) {
 }
 
 impl Relater {
+    /// Are the types that it compares now parts of two others?
+    #[inline]
+    pub fn has_levels(&self) -> bool {
+        !(self.source_stack.is_empty() && self.target_stack.is_empty())
+    }
+
     /// Go `r.isRelatedToWorker` as a func value.
     pub fn comparer(&self, intersection_state: IntersectionState) -> TypeComparer {
         TypeComparer::Related {
@@ -1610,6 +1625,9 @@ impl Checker {
             overflow,
             relation_count,
             deepest_failure,
+            failed_parts,
+            levels: _,
+            counts: _,
             texts,
             // The next user sets them first.
             flags_before: _,
@@ -1637,6 +1655,7 @@ impl Checker {
         *overflow = false;
         *relation_count = 0;
         *deepest_failure = 0;
+        failed_parts.clear();
         if !texts.is_empty() {
             *texts = FxHashMap::default();
         }
