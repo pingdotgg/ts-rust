@@ -7,7 +7,7 @@ browsers. Nothing here publishes.
 ## Build
 
 ```sh
-scripts/wasm/build.sh          # writes npm/wasm/ts_rust.wasm (needs rustup, Node and curl)
+scripts/wasm/build.sh          # writes npm/wasm/ts_rust.wasm (needs rustup, Node, curl and patch)
 cd npm/wasm && npm test
 ```
 
@@ -52,10 +52,10 @@ tsc's usual text.
 
 In a browser, call `tsc` from a module Web Worker, as `examples/browser` does, so that a run does not
 block the page. It also works on the page's main thread. With emit on, a Chrome worker reaches about
-800 terms of `a + b + ...` and a chain of 400 method calls. A Safari worker has a small stack and no
-JSPI: a run there fails at about 230 terms, or at a chain of 200 method calls, and on Safari's main
-thread at about 7,000 terms. The Safari numbers are from an older module. In the same engine (Bun
-and WebKit on Linux), the present module reaches 20% to 50% less than that one with emit on.
+1,300 terms of `a + b + ...` and a chain of 650 method calls. A Safari worker has a small stack and
+no JSPI: a run there fails at about 230 terms, or at a chain of 200 method calls, and on Safari's
+main thread at about 7,000 terms. The Safari numbers are from an older module. In the same engine
+(Bun), the present module reaches 10% to 20% more than that one for these two shapes.
 Serve `ts_rust.wasm` as `application/wasm`, so that it compiles while it downloads.
 To try the example, run `python3 -m http.server -d npm/wasm` and open
 `http://localhost:8000/examples/browser/`.
@@ -67,12 +67,14 @@ To try the example, run `python3 -m http.server -d npm/wasm` and open
 
 - `crates/ts_wasm` is the module: `tsc` from `ts_goport` for `wasm32-wasip1`. The `wasm` cargo
   profile (opt-level z, fat LTO), the settings of `scripts/wasm/build.sh` and wasm-opt make it
-  2.1 MB (0.95 MB gzip, 0.82 MB brotli). `scripts/wasm/order-functions.mjs` puts similar functions
+  2.2 MB (0.99 MB gzip, 0.86 MB brotli). `scripts/wasm/order-functions.mjs` puts similar functions
   next to each other and numbers their locals in one way, so gzip and brotli find more matches. With
-  `CARGO_PROFILE_WASM_OPT_LEVEL=s` a run takes 10% fewer instructions, at 2.4 MB.
-- The module has no code that only frees memory (`scripts/wasm/std.patch` takes it out of the
-  standard library): it was 8% of the module. Only large lists and tables go back during a run. One
-  project takes up to 14% more memory this way.
+  `CARGO_PROFILE_WASM_OPT_LEVEL=s` a run takes 9% fewer instructions, at 2.5 MB.
+- The script also builds the standard library, with the changes in `scripts/wasm/std.patch`. They
+  make the module 3% smaller (2% with gzip and with brotli).
+- The memory of a run grows to at most 4 GB, and it does not shrink before the run ends. A check
+  takes 126 MB for the server package of tRPC, 326 MB for Excalidraw and 2.4 GB for VS Code. With
+  emit of JavaScript, declarations and source maps, it is 126 MB, 350 MB and 2.6 GB.
 - The libs (0.09 MB) and the diagnostic message texts (0.03 MB) are in the module as packs of
   words (`crates/ts_goport/src/packed/text.rs`). The libs have blanks in place of the comments that
   fill whole lines, so each position stays the same. A code frame of `--pretty` that covers such
@@ -94,20 +96,20 @@ To try the example, run `python3 -m http.server -d npm/wasm` and open
   worker with `stackSizeMb: 1`, the Node main thread through `core.js`) checks 20,000 terms of
   such a chain with `noEmit`. Other shapes still recurse, as in Go. In a worker with
   `stackSizeMb: 1`, the stack ends at about (the lowest result of Node 22, 24 and 26):
-  - 590 calls of a method chain, as in `a.f().f().f()`
+  - 600 calls of a method chain, as in `a.f().f().f()`
   - 600 functions inside each other
-  - 760 levels of arrays with emit on
-  - 770 levels of parentheses, as in `((a + b) + c) + d`
-  - 940 levels of blocks or `else if`, with emit on
-  - 930 levels of type arguments, as in `A<A<A<number>>>`
-  - 1,100 terms of any chain with emit on
-  - 1,200 terms of a destructuring chain, as in `[a] = [b] = [c]`
-  - 1,400 terms of a chain in unreachable code, or after `false &&`
-  - 1,400 terms of a `**` chain, as in `a ** b ** c`, or of `a = b = c`
+  - 750 levels of arrays with emit on
+  - 760 levels of parentheses, as in `((a + b) + c) + d`
+  - 950 levels of blocks or `else if`, with emit on
+  - 1,150 terms of any chain with emit on
+  - 1,150 terms of a destructuring chain, as in `[a] = [b] = [c]`
+  - 1,250 levels of type arguments, as in `A<A<A<number>>>`
+  - 1,350 terms of a chain in unreachable code, or after `false &&`
+  - 1,450 terms of a `**` chain, as in `a ** b ** c`, or of `a = b = c`
   - 1,500 terms of a `?:` chain, as in `a ? 1 : b ? 2 : 3`
 
   Go recurses the same way, but its stacks grow. Issue #99 tracks these shapes. With the 256 MB
-  stack of Node, the module's own stack of 32 MB ends first, at about 27,000 method calls. A run
+  stack of Node, the module's own stack of 32 MB ends first, at about 25,000 method calls. A run
   with no more stack throws. A run that used the last KB of the module's stack gives exit code 70,
   because its output can be wrong.
 - `scripts/wasm/diff.mjs` compares the module with the native tsgo on Query core, Hono, the
@@ -120,5 +122,5 @@ To try the example, run `python3 -m http.server -d npm/wasm` and open
   plugins or content mappers that start processes. `--locale` gives English: the module has no
   message catalogs, to keep it small. With `--generateTrace`, a panic in the trace's type display
   ends the run (native recovers from it).
-- `tsc -b` keeps about 40 MB of each finished project until the run ends (native frees it), so a
-  very large build uses more memory: 40 projects with 180 files each take 2.1 GB.
+- `tsc -b` keeps a part of each finished project until the run ends, as native does: 22 MB of a
+  project with 180 files. 40 such projects take 1.5 GB.
