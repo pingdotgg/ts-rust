@@ -5,10 +5,12 @@
 //!   is one `messages.bin`. `diagnostic_texts.rs` has the arrays of the packs,
 //!   for `src/diagnostics/mod.rs`. `message_codes.bin` (2 KB, not packed) has
 //!   the codes, the categories and the flags.
-//! - `unicode.bin`: the categories, the scripts and the folding tables of
-//!   `src/gostd/unicode_tables.rs`, for `src/gostd/unicode.rs`.
-//! - `js_case.bin`: the case tables of `src/scanner_util/identifier_tables.rs`
-//!   and `js_case_tables.rs`, for `src/scanner_util.rs`.
+//! - `unicode.bin`: the categories of `src/gostd/unicode_tables.rs`, and the
+//!   tables of `src/scanner_util/identifier_tables.rs` as categories with
+//!   exceptions, for `src/gostd/unicode.rs`. `scripts.bin` has the scripts and
+//!   the folding tables, for its `\p{...}`.
+//! - `js_case.bin`: what `src/scanner_util/js_case_tables.rs` has beside the
+//!   case mapping of `src/gostd/unicode_tables.rs`, for `src/scanner_util.rs`.
 //! - `property_names.bin`: the lists of
 //!   `src/frontend/scanner/unicode_property_names.rs`, for
 //!   `src/frontend/scanner/unicode_properties.rs`.
@@ -20,10 +22,8 @@
 //! - `norm_nfc.bin` and `norm_nfkc.bin`: the tables of
 //!   `src/gostd/norm.rs`.
 //!
-//! Two tables have the same number form, but are not packed, because more runs
-//! read them: `identifiers.bin` (3 KB) has the identifier tables of
-//! `src/scanner_util/identifier_tables.rs`, and `case_tables.bin` (2 KB) the
-//! case mapping of `src/gostd/unicode_tables.rs`.
+//! `case_tables.bin` (2 KB), the case mapping of `src/gostd/unicode_tables.rs`,
+//! has the same number form, but is not packed, because more runs read it.
 //!
 //! For a wasm target without `noembed`, `libs.bin` has the
 //! `crates/ts_goport/libs/lib.*.d.ts` files without their comments as one pack
@@ -42,8 +42,6 @@ mod model;
 #[path = "../../src/packed/text.rs"]
 mod text;
 mod text_packer;
-#[path = "../../src/unlzma.rs"]
-mod unlzma;
 
 // Generated tables of Go as Rust statics. Only this script and tests compile
 // the tables; the crates read the packs.
@@ -61,9 +59,8 @@ mod unicode_property_names;
 mod unicode_tables;
 
 use catalog_source::{SourceMessage, catalog_messages};
-use lzma_rust2::{EncodeMode, LzmaOptions, LzmaWriter, MfType};
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
-use std::io::Write;
 use std::path::PathBuf;
 use unicode_tables::RangeTable;
 
@@ -71,7 +68,7 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     pack_messages();
     pack_unicode_tables();
-    pack_scanner_tables();
+    pack_js_case_tables();
     pack_property_names();
     pack_locale_tables();
     pack_outdated_apis();
@@ -274,29 +271,67 @@ fn pack_messages() {
 }
 
 fn pack_unicode_tables() {
+    use identifier_tables::{
+        UNICODE_CASE_IGNORABLE_RANGES, UNICODE_CASED_RANGES, UNICODE_ES_NEXT_IDENTIFIER_PART,
+        UNICODE_ES_NEXT_IDENTIFIER_START,
+    };
     use unicode_tables::{
         CASE_ORBIT, CASE_RANGES, CATEGORIES, CATEGORY_ALIASES, FOLD_CATEGORY, FOLD_SCRIPT, SCRIPTS,
     };
     rerun_if_changed("gostd/unicode_tables.rs");
+    rerun_if_changed("scanner_util/identifier_tables.rs");
     let mut out = Vec::new();
     // Every other category is a union of categories with two-letter names.
     let categories = CATEGORIES.iter().copied();
-    write_partition(
-        &mut out,
-        categories.filter(|&(name, _)| name.len() == 2 && name != "LC"),
-    );
-    write_partition(&mut out, SCRIPTS.iter().copied());
+    let categories = categories.filter(|&(name, _)| name.len() == 2 && name != "LC");
+    let (names, category_of) = partition(categories);
+    write_partition(&mut out, &names, &category_of);
+    // In the order of `unicode::Property`, with the categories that have few
+    // exceptions.
+    let properties: [(_, &[&str]); 4] = [
+        (UNICODE_ES_NEXT_IDENTIFIER_START, &["L", "Nl"]),
+        (
+            UNICODE_ES_NEXT_IDENTIFIER_PART,
+            &["L", "Nl", "Mn", "Mc", "Nd", "Pc"],
+        ),
+        (UNICODE_CASED_RANGES, &["Lu", "Ll", "Lt"]),
+        (
+            UNICODE_CASE_IGNORABLE_RANGES,
+            &["Mn", "Me", "Cf", "Lm", "Sk"],
+        ),
+    ];
+    write_int(&mut out, properties.len());
+    for (table, prefixes) in properties {
+        let mut in_table = vec![false; category_of.len()];
+        for r in code_points(table.iter().copied()) {
+            in_table[r as usize] = true;
+        }
+        let has = |set: usize| {
+            prefixes
+                .iter()
+                .any(|&prefix| names[set].starts_with(prefix))
+        };
+        let categories = (0..names.len()).filter(|&set| has(set));
+        write_int(&mut out, categories.map(|set| 1_u32 << set).sum::<u32>());
+        let exceptions = (0..category_of.len()).filter(|&r| in_table[r] != has(category_of[r]));
+        write_ranges(&mut out, &runs(exceptions.map(|r| r as u32)));
+    }
+    write_out("unicode.bin", &pack(&out));
+
+    let mut out = Vec::new();
+    let (names, script_of) = partition(SCRIPTS.iter().copied());
+    write_partition(&mut out, &names, &script_of);
     write_int(&mut out, FOLD_CATEGORY.len() + FOLD_SCRIPT.len());
     for (name, table) in FOLD_CATEGORY.iter().chain(FOLD_SCRIPT) {
         write_text(&mut out, name);
-        write_ranges(&mut out, &ranges(range_table(table)));
+        write_ranges(&mut out, &runs(code_points(range_table(table))));
     }
     write_int(&mut out, CATEGORY_ALIASES.len());
     for (alias, category) in CATEGORY_ALIASES {
         write_text(&mut out, alias);
         write_text(&mut out, category);
     }
-    write_out("unicode.bin", &pack(&out));
+    write_out("scripts.bin", &pack(&out));
 
     let mut out = Vec::new();
     let ranges: Vec<_> = CASE_RANGES.iter().map(|&(lo, hi, _)| (lo, hi)).collect();
@@ -314,9 +349,11 @@ fn pack_unicode_tables() {
     write_out("case_tables.bin", &out);
 }
 
-/// Writes which of `sets` has each code point: the names, "" first for a code
-/// point that is in none, and the runs of code points in one set.
-fn write_partition<'a>(out: &mut Vec<u8>, sets: impl Iterator<Item = (&'a str, &'a RangeTable)>) {
+/// The names of `sets`, after "" for a code point that is in none, and which of
+/// them has each code point.
+fn partition<'a>(
+    sets: impl Iterator<Item = (&'a str, &'a RangeTable)>,
+) -> (Vec<&'a str>, Vec<usize>) {
     let mut names = vec![""];
     let mut set_of = vec![0; 0x11_0000];
     for (name, table) in sets {
@@ -326,45 +363,49 @@ fn write_partition<'a>(out: &mut Vec<u8>, sets: impl Iterator<Item = (&'a str, &
         }
         names.push(name);
     }
+    (names, set_of)
+}
+
+/// Writes the names, and the runs of code points in one set: the sets of all
+/// runs, and then their lengths.
+fn write_partition(out: &mut Vec<u8>, names: &[&str], set_of: &[usize]) {
     write_int(out, names.len());
     for name in names {
         write_text(out, name);
     }
     let runs: Vec<&[usize]> = set_of.chunk_by(|a, b| a == b).collect();
     write_int(out, runs.len());
-    for run in runs {
+    for run in &runs {
         write_int(out, run[0]);
+    }
+    for run in &runs {
         write_int(out, run.len());
     }
 }
 
-fn pack_scanner_tables() {
-    use identifier_tables::{
-        UNICODE_CASE_IGNORABLE_RANGES, UNICODE_CASED_RANGES, UNICODE_ES_NEXT_IDENTIFIER_PART,
-        UNICODE_ES_NEXT_IDENTIFIER_START,
-    };
-    use js_case_tables::{CASE_RANGES, SPECIAL_CASE_MAPPINGS};
-    rerun_if_changed("scanner_util/identifier_tables.rs");
+/// Packs what `special_casing_mapping` in `src/scanner_util.rs` needs beside
+/// the case mapping of `src/gostd/unicode.rs`.
+fn pack_js_case_tables() {
+    use js_case_tables::{CASE_RANGES, SPECIAL_CASE_MAPPINGS, UPPER_LOWER};
     rerun_if_changed("scanner_util/js_case_tables.rs");
+    // The mapping of each code point to lower and to upper case.
+    let js = CASE_RANGES
+        .iter()
+        .map(|&(lo, hi, lower, upper)| (lo, hi, [lower, upper]));
+    let js = case_mappings(js, UPPER_LOWER);
+    let go = unicode_tables::CASE_RANGES.iter();
+    let go = go.map(|&(lo, hi, [upper, lower, _title])| (lo, hi, [lower, upper]));
+    let mut go = case_mappings(go, unicode_tables::UPPER_LOWER);
+    for (code, ..) in SPECIAL_CASE_MAPPINGS {
+        go.remove(code);
+    }
+    for (code, mapping) in &js {
+        assert_eq!(go.get(code), Some(mapping), "the case of {code:#x}");
+    }
     let mut out = Vec::new();
-    for table in [
-        UNICODE_ES_NEXT_IDENTIFIER_START,
-        UNICODE_ES_NEXT_IDENTIFIER_PART,
-    ] {
-        write_ranges(&mut out, &ranges(table.iter().copied()));
-    }
-    write_out("identifiers.bin", &out);
-
-    let mut out = Vec::new();
-    for table in [UNICODE_CASED_RANGES, UNICODE_CASE_IGNORABLE_RANGES] {
-        write_ranges(&mut out, &ranges(table.iter().copied()));
-    }
-    let ranges: Vec<_> = CASE_RANGES.iter().map(|&(lo, hi, ..)| (lo, hi)).collect();
-    write_ranges(&mut out, &ranges);
-    for &(_, _, lower, upper) in CASE_RANGES {
-        write_signed(&mut out, lower);
-        write_signed(&mut out, upper);
-    }
+    // Go's table for JavaScript is older than its other one.
+    let newer = go.keys().copied().filter(|code| !js.contains_key(code));
+    write_ranges(&mut out, &runs(newer));
     write_int(&mut out, SPECIAL_CASE_MAPPINGS.len());
     for &(code, lower, upper) in SPECIAL_CASE_MAPPINGS {
         write_int(&mut out, code);
@@ -372,6 +413,30 @@ fn pack_scanner_tables() {
         write_text(&mut out, upper);
     }
     write_out("js_case.bin", &pack(&out));
+}
+
+/// The code points that `ranges` maps to another one, with the lower and the
+/// upper case of each. In a range with the delta `upper_lower` the two cases
+/// take turns.
+fn case_mappings(
+    ranges: impl Iterator<Item = (u32, u32, [i32; 2])>,
+    upper_lower: i32,
+) -> BTreeMap<u32, [u32; 2]> {
+    let mut mappings = BTreeMap::new();
+    for (lo, hi, deltas) in ranges {
+        for code in lo..=hi {
+            let upper = lo + (code - lo & !1);
+            let mapping = if deltas[0] == upper_lower {
+                [upper + 1, upper]
+            } else {
+                deltas.map(|delta| code.wrapping_add_signed(delta))
+            };
+            if mapping != [code; 2] {
+                mappings.insert(code, mapping);
+            }
+        }
+    }
+    mappings
 }
 
 fn pack_property_names() {
@@ -458,13 +523,7 @@ fn pack_known_subtags() {
         let mut codes: Vec<u32> = codes.into_iter().collect();
         codes.sort_unstable();
         codes.dedup();
-        let runs = codes.chunk_by(|a, b| a + 1 == *b);
-        write_ranges(
-            out,
-            &runs
-                .map(|run| (run[0], run[run.len() - 1]))
-                .collect::<Vec<_>>(),
-        );
+        write_ranges(out, &runs(codes));
     }
     // A row has a code of two letters and the end of its code of three letters.
     // A language without the short code has all three letters and a 0.
@@ -508,18 +567,6 @@ fn range_table(table: &RangeTable) -> impl Iterator<Item = (u32, u32, u32)> {
 
 fn code_points(table: impl Iterator<Item = (u32, u32, u32)>) -> impl Iterator<Item = u32> {
     table.flat_map(|(lo, hi, stride)| (lo..=hi).step_by(stride as usize))
-}
-
-/// The code points of a sorted table as ranges (first, last).
-fn ranges(table: impl Iterator<Item = (u32, u32, u32)>) -> Vec<(u32, u32)> {
-    let mut ranges: Vec<(u32, u32)> = Vec::new();
-    for r in code_points(table) {
-        match ranges.last_mut() {
-            Some(last) if last.1 + 1 == r => last.1 = r,
-            _ => ranges.push((r, r)),
-        }
-    }
-    ranges
 }
 
 fn pack_outdated_apis() {
@@ -599,6 +646,13 @@ fn write_bytes(out: &mut Vec<u8>, bytes: &[u8]) {
     out.extend(bytes);
 }
 
+/// The ranges (first, last) of sorted `numbers`.
+fn runs(numbers: impl IntoIterator<Item = u32>) -> Vec<(u32, u32)> {
+    let numbers: Vec<u32> = numbers.into_iter().collect();
+    let runs = numbers.chunk_by(|a, b| a + 1 == *b);
+    runs.map(|run| (run[0], run[run.len() - 1])).collect()
+}
+
 /// Writes sorted ranges (first, last) as `packed::Reader::ranges` reads them.
 fn write_ranges(out: &mut Vec<u8>, ranges: &[(u32, u32)]) {
     write_int(out, ranges.len());
@@ -614,36 +668,15 @@ fn env(name: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| panic!("cargo sets {name}"))
 }
 
-/// `data` in the form that `src/packed.rs` unpacks on the target.
+/// `data` as `packed::unpack_bytes` reads it on the target: its size (4 bytes,
+/// little endian) and its pack.
 fn pack(data: &[u8]) -> Vec<u8> {
-    if is_wasm() {
-        return lzma(data);
-    }
-    let len = u32::try_from(data.len()).expect("data under 4 GB");
-    let mut packed = len.to_le_bytes().to_vec();
-    packed.extend(miniz_oxide::deflate::compress_to_vec(data, 10));
-    packed
-}
-
-/// `data` for `src/unlzma.rs`: its size (4 bytes, little endian) and a raw
-/// LZMA stream. The dictionary holds all of it. lc 3, lp 0, pb 0 and the
-/// longest match length gave the smallest libs.
-fn lzma(data: &[u8]) -> Vec<u8> {
-    let size = u32::try_from(data.len()).expect("less than 4 GB of data");
-    let options = LzmaOptions::new(
-        size.next_power_of_two().max(4096),
-        3,
-        0,
-        0,
-        EncodeMode::Normal,
-        LzmaOptions::NICE_LEN_MAX,
-        MfType::Bt4,
-        512,
-    );
-    let mut writer = LzmaWriter::new_no_header(size.to_le_bytes().to_vec(), &options, false)
-        .expect("start an LZMA stream");
-    writer.write_all(data).expect("pack the data");
-    let packed = writer.finish().expect("pack the data");
-    assert_eq!(unlzma::unlzma(&packed), data);
+    let size = u32::try_from(data.len()).expect("data under 4 GB");
+    let mut packed = size.to_le_bytes().to_vec();
+    packed.extend(if is_wasm() {
+        text_packer::pack_bytes(data)
+    } else {
+        miniz_oxide::deflate::compress_to_vec(data, 10)
+    });
     packed
 }

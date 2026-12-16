@@ -156,6 +156,11 @@ pub struct Model {
     chances: Box<[Chance]>,
 }
 
+/// The size of a model of bytes (`packed::unpack_bytes`), and the last symbol
+/// of it, which is no byte.
+pub const BYTE_SIZE: usize = 9;
+pub const NO_BYTE: usize = (1 << BYTE_SIZE) - 1;
+
 /// How many guesses can be wrong before the pack gives the symbol.
 const TRIES: usize = 4;
 

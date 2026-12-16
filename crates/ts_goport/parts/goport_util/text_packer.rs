@@ -1,7 +1,7 @@
 //! Packs texts and tables for the wasm module (`src/packed/text.rs` and
 //! `src/packed/model.rs`).
 
-use super::model::{Chance, Coder, Model};
+use super::model::{BYTE_SIZE, Chance, Coder, Model, NO_BYTE};
 use super::text::{END, INTERFACE, SELF, STOP, Texts};
 use std::cmp::Reverse;
 use std::collections::HashMap;
@@ -86,9 +86,9 @@ impl Coder for Writer {
 /// Packs `bytes` for `packed::unpack_bytes`.
 pub fn pack_bytes(bytes: &[u8]) -> Vec<u8> {
     let mut writer = Writer::new(Vec::new());
-    let mut model = Model::new(9);
+    let mut model = Model::new(BYTE_SIZE);
     for &byte in bytes {
-        model.next(&mut writer, 0, 511, usize::from(byte) + 1);
+        model.next(&mut writer, 0, NO_BYTE, usize::from(byte) + 1);
     }
     writer.finish()
 }

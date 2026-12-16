@@ -70,9 +70,10 @@ To try the example, run `python3 -m http.server -d npm/wasm` and open
   2.8 MB (1.3 MB gzip, 1.1 MB brotli). `scripts/wasm/order-functions.mjs` puts similar functions
   next to each other, so gzip and brotli find more matches. With
   `CARGO_PROFILE_WASM_OPT_LEVEL=s` a run takes 10% to 11% fewer instructions, at 3.4 MB.
-- The libs are in the module as one LZMA stream (0.12 MB), and the diagnostic message texts are
-  packed too. The libs have blanks in place of the comments that fill whole lines, so each position
-  stays the same. A code frame of `--pretty` that covers such lines of a lib shows the blanks.
+- The libs (0.09 MB) and the diagnostic message texts (0.03 MB) are in the module as packs of
+  words (`crates/ts_goport/src/packed/text.rs`). The libs have blanks in place of the comments that
+  fill whole lines, so each position stays the same. A code frame of `--pretty` that covers such
+  lines of a lib shows the blanks.
 - The host (`core.js`) gives the file system through two imports (`ts_host.fs`, `fs_take`), and a
   small WASI shim gives clocks, random bytes, stdout and stderr. There is no WASI file system and
   no `node:wasi`.

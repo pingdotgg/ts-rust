@@ -2,9 +2,9 @@
 //! read. Each user unpacks its data once, on the first use, and keeps it.
 //!
 //! A native build packs with deflate, whose decoder is in the binary for the
-//! `loc/*.json.gz` files (`diagnostics_loc.rs`). It is 7 times faster than
-//! LZMA, and LZMA saves less than its decoder adds. The wasm build has the
-//! LZMA decoder for the libs (`frontend/bundled/embed.rs`), and no deflate.
+//! `loc/*.json.gz` files (`diagnostics_loc.rs`). The wasm build has its own
+//! packs, for texts (`text`) and for bytes. They take 25% less space, and
+//! `model` reads both.
 // PORT: not in Go.
 
 #[cfg(target_family = "wasm")]
@@ -14,9 +14,6 @@ mod text;
 
 #[cfg(target_family = "wasm")]
 use std::sync::{Mutex, PoisonError};
-
-/// The identifier tables of `scanner_util.rs`, for `Reader`, not packed.
-pub static IDENTIFIER_TABLES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/identifiers.bin"));
 
 /// The JavaScript case tables of `scanner_util.rs`, packed.
 pub static JS_CASE_TABLES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/js_case.bin"));
@@ -39,13 +36,17 @@ pub static KNOWN_SUBTAGS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/know
 /// The lines of `effect/rules/outdated_api_db.txt` that have a hint, packed.
 pub static OUTDATED_APIS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/outdated_apis.bin"));
 
-/// The bytes of `packed`: their number (4 bytes, little endian) and a raw
-/// deflate stream.
-#[cfg(not(target_family = "wasm"))]
+/// The bytes of `packed`: their number (4 bytes, little endian), and then a raw
+/// deflate stream or a pack of `model`.
 #[must_use]
 pub fn unpack_bytes(packed: &[u8]) -> Vec<u8> {
-    let (len, stream) = packed.split_first_chunk().expect("a size");
-    let mut bytes = vec![0; u32::from_le_bytes(*len) as usize];
+    let (size, stream) = packed.split_first_chunk().expect("a size");
+    unpack_stream(stream, u32::from_le_bytes(*size) as usize)
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn unpack_stream(stream: &[u8], size: usize) -> Vec<u8> {
+    let mut bytes = vec![0; size];
     let written = miniz_oxide::inflate::decompress_slice_iter_to_slice(
         &mut bytes,
         std::iter::once(stream),
@@ -56,11 +57,13 @@ pub fn unpack_bytes(packed: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// The bytes of `packed`: an LZMA stream.
+/// Each byte is the symbol above it.
 #[cfg(target_family = "wasm")]
-#[must_use]
-pub fn unpack_bytes(packed: &[u8]) -> Vec<u8> {
-    crate::unlzma::unlzma(packed)
+fn unpack_stream(stream: &[u8], size: usize) -> Vec<u8> {
+    let mut reader = model::Reader::new(stream);
+    let mut model = model::Model::new(model::BYTE_SIZE);
+    let mut next = || model.next(&mut reader, 0, model::NO_BYTE, 0) - 1;
+    (0..size).map(|_| next() as u8).collect()
 }
 
 /// The text of `packed`.
