@@ -22,7 +22,7 @@ fn args<const N: usize>(args: [&str; N]) -> Vec<String> {
     args.map(String::from).into()
 }
 
-// Go: showconfig_test.go:9 TestShowConfig
+// Go: showconfig_test.go:10 TestShowConfig
 #[test]
 fn show_config() {
     let test_cases = vec![

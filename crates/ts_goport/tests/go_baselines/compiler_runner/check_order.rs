@@ -43,7 +43,7 @@ fn queried_nodes(file: Node) -> Vec<Node> {
     nodes
 }
 
-// Go: harnessutil.go:832 queryNodes, checkorderfuzz.go:292 fuzzBasicQueryKinds, :310 fuzzQueryResult
+// Go: harnessutil.go:835 queryNodes, checkorderfuzz.go:266 fuzzBasicQueryKinds, :287 fuzzQueryResult
 // The type, the contextual type, the symbol and the resolved signature of every expression and name of `file`,
 // the last and innermost first. Each result becomes text, which asks more of the checker.
 pub fn query_nodes(c: &mut Checker, file: Node) {
@@ -71,7 +71,7 @@ pub fn query_nodes(c: &mut Checker, file: Node) {
     }
 }
 
-// Go: harnessutil.go:856 makeEditorRequests
+// Go: harnessutil.go:858 makeEditorRequests
 // makeEditorRequests asks for signature help at every argument of each of
 // files, its inlay hints, then hover over every name, innermost and last
 // first.
@@ -104,7 +104,7 @@ enum Request {
     InlayHints,
 }
 
-// Go: checkorderfuzz_ls.go:103 fuzzLSResult (the kinds of `makeEditorRequests`)
+// Go: checkorderfuzz_ls.go:88 fuzzLSResult (the kinds of `makeEditorRequests`)
 // PORT: the results are not read, as in `makeEditorRequests`. A Go error is a result there.
 fn make_request(lang: &LanguageService, file: Node, request: Request) {
     let file_name = source_file_file_name(file);
@@ -148,7 +148,7 @@ fn make_request(lang: &LanguageService, file: Node, request: Request) {
     }
 }
 
-// Go: checkorderfuzz_ls.go:71 fuzzLanguageService
+// Go: checkorderfuzz_ls.go:59 fuzzLanguageService
 // PORT: Go keeps the line maps in a map with a mutex. Here the language service has one thread.
 fn language_service(program: &Rc<NewProgram>) -> LanguageService {
     let line_maps = RefCell::new(FxHashMap::<String, Option<Rc<lsconv::LSPLineMap>>>::default());
@@ -178,7 +178,7 @@ fn language_service(program: &Rc<NewProgram>) -> LanguageService {
     )
 }
 
-// Go: checkorderfuzz_ls.go:216 fuzzLSHost
+// Go: checkorderfuzz_ls.go:198 fuzzLSHost
 /// The language service host of a program alone.
 struct ProgramHost {
     program: Rc<NewProgram>,
@@ -199,7 +199,7 @@ impl Host for ProgramHost {
         Rc::clone(&self.converters)
     }
 
-    // Go: checkorderfuzz_ls.go:233 GetPreferences
+    // Go: checkorderfuzz_ls.go:215 GetPreferences
     fn get_preferences(&self, _active_file: &str) -> lsutil::UserPreferences {
         let mut preferences = lsutil::new_default_user_preferences();
         preferences.include_completions_for_module_exports = Tristate::False;

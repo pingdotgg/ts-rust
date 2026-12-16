@@ -198,7 +198,7 @@ fn object_json(entries: impl Iterator<Item = (&'static str, String)>, depth: usi
     format!("{{\n{}\n{indent}}}", entries.join(",\n"))
 }
 
-// Go: tscbuild_test.go:1327 testCompilerOptionChanges (the func literal `config`)
+// Go: tscbuild_test.go:1301 testCompilerOptionChanges (the func literal `config`)
 /// The tsconfig.json of `test` with this value of its option.
 fn config_text(test: &OptionChange, roots: &[&str], value: Option<Value>) -> String {
     let mut options: BTreeMap<&'static str, Value> = BTreeMap::from([

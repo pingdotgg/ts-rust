@@ -27,7 +27,7 @@ fn argv(args: &[&str]) -> Vec<String> {
     args.iter().map(std::string::ToString::to_string).collect()
 }
 
-// Go: tsc_test.go:4808 TestTscContentMapperEmit
+// Go: tsc_test.go:5476 TestTscContentMapperEmit
 #[test]
 fn tsc_content_mapper_emit() {
     let inputs = vec![TscInput {
@@ -57,7 +57,7 @@ fn tsc_content_mapper_emit() {
     run_tsc_inputs("contentMapperEmit", inputs, WatchFilter::NonWatch);
 }
 
-// Go: tsc_test.go:4835 TestTscContentMapperExplainFiles
+// Go: tsc_test.go:5503 TestTscContentMapperExplainFiles
 #[test]
 fn tsc_content_mapper_explain_files() {
     let inputs = vec![TscInput {
@@ -83,7 +83,7 @@ fn tsc_content_mapper_explain_files() {
     run_tsc_inputs("contentMapperExplainFiles", inputs, WatchFilter::NonWatch);
 }
 
-// Go: tsc_test.go:4858 TestTscContentMapperOptionDiagnostics
+// Go: tsc_test.go:5526 TestTscContentMapperOptionDiagnostics
 #[test]
 fn tsc_content_mapper_option_diagnostics() {
     let inputs = vec![TscInput {
@@ -113,7 +113,7 @@ fn tsc_content_mapper_option_diagnostics() {
     );
 }
 
-// Go: tsc_test.go:4880 TestTscContentMapperFailures
+// Go: tsc_test.go:5548 TestTscContentMapperFailures
 #[test]
 fn tsc_content_mapper_failures() {
     let fail_mapper_package_json = dedent(
@@ -208,7 +208,7 @@ fn tsc_content_mapper_failures() {
     run_tsc_inputs("contentMapperFailures", inputs, WatchFilter::NonWatch);
 }
 
-// Go: tsc_test.go:4967 TestTscContentMapperSynthesized
+// Go: tsc_test.go:5635 TestTscContentMapperSynthesized
 #[test]
 fn tsc_content_mapper_synthesized() {
     let inputs = vec![TscInput {

@@ -32,7 +32,7 @@ fn file_map<const N: usize>(entries: [(&str, String); N]) -> FileMap {
         .collect()
 }
 
-// Go: watch_shallow_test.go:16 shallowProjectFiles
+// Go: watch_shallow_test.go:477 shallowProjectFiles
 /// shallowProjectFiles is a project close to the filesystem root (a common Docker WORKDIR) that imports a file from a
 /// sibling directory which is not part of "include", plus a bare import whose failed lookups walk up to /node_modules.
 fn shallow_project_files(compiler_options: &str) -> FileMap {
@@ -52,7 +52,7 @@ fn shallow_project_files(compiler_options: &str) -> FileMap {
     ])
 }
 
-// Go: watch_shallow_test.go:28 isWatched
+// Go: watch_shallow_test.go:489 isWatched
 /// isWatched reports whether dir has an open watch. The mock keeps closed watches in Dirs, so a nil check is not enough.
 fn is_watched(sys: &TestSys, dir: &str) -> bool {
     sys.mock_watch_backend()
@@ -63,7 +63,7 @@ fn is_watched(sys: &TestSys, dir: &str) -> bool {
         .is_some_and(|w| !w.is_closed())
 }
 
-// Go: watch_shallow_test.go:33 assertShallowProjectWatches
+// Go: watch_shallow_test.go:494 assertShallowProjectWatches
 fn assert_shallow_project_watches(sys: &TestSys) {
     assert!(
         is_watched(sys, "/app"),
@@ -85,7 +85,7 @@ fn send_event(sys: &TestSys, kind: EventKind, path: &str) {
     }]);
 }
 
-// Go: watch_shallow_test.go:41 editShallowProjectFiles
+// Go: watch_shallow_test.go:502 editShallowProjectFiles
 fn edit_shallow_project_files(sys: &TestSys, w: &mut dyn Watcher) {
     let fs = sys.fs_from_file_map();
 
@@ -124,7 +124,7 @@ fn args(args: &[&str]) -> Vec<String> {
     args.iter().map(|arg| arg.to_string()).collect()
 }
 
-// Go: watch_shallow_test.go:60 TestWatchShallowProjectWithImportedFile
+// Go: watch_shallow_test.go:521 TestWatchShallowProjectWithImportedFile
 /// TestWatchShallowProjectWithImportedFile verifies that tsc --watch rebuilds a project that lives close to the
 /// filesystem root, both for its own files and for a file it imports from outside "include".
 #[test]
@@ -142,7 +142,7 @@ fn test_watch_shallow_project_with_imported_file() {
     );
 }
 
-// Go: watch_shallow_test.go:72 TestBuildWatchShallowProjectWithImportedFile
+// Go: watch_shallow_test.go:533 TestBuildWatchShallowProjectWithImportedFile
 /// TestBuildWatchShallowProjectWithImportedFile is the tsc -b --watch variant of
 /// TestWatchShallowProjectWithImportedFile.
 #[test]
@@ -162,7 +162,7 @@ fn test_build_watch_shallow_project_with_imported_file() {
     );
 }
 
-// Go: watch_shallow_test.go:85 shallowRootFileProjectFiles
+// Go: watch_shallow_test.go:546 shallowRootFileProjectFiles
 /// shallowRootFileProjectFiles is a project in /app whose "files" list a root file in the sibling directory /shared.
 fn shallow_root_file_project_files(compiler_options: &str) -> FileMap {
     file_map([
@@ -177,7 +177,7 @@ fn shallow_root_file_project_files(compiler_options: &str) -> FileMap {
     ])
 }
 
-// Go: watch_shallow_test.go:95 deleteAndRecreateShallowRootFile
+// Go: watch_shallow_test.go:556 deleteAndRecreateShallowRootFile
 /// deleteAndRecreateShallowRootFile deletes /shared/root.ts and writes it back. While the file is missing it is not
 /// part of the program, but it is still a root file, so /shared must stay watched for the rebuild on recreation.
 fn delete_and_recreate_shallow_root_file(sys: &TestSys, w: &mut dyn Watcher) {
@@ -206,7 +206,7 @@ fn delete_and_recreate_shallow_root_file(sys: &TestSys, w: &mut dyn Watcher) {
     );
 }
 
-// Go: watch_shallow_test.go:115 TestWatchShallowProjectRecreatedRootFile
+// Go: watch_shallow_test.go:576 TestWatchShallowProjectRecreatedRootFile
 /// TestWatchShallowProjectRecreatedRootFile verifies that tsc --watch rebuilds when a root file near the filesystem
 /// root is deleted and created again.
 #[test]
@@ -223,7 +223,7 @@ fn test_watch_shallow_project_recreated_root_file() {
     );
 }
 
-// Go: watch_shallow_test.go:126 TestBuildWatchShallowProjectRecreatedRootFile
+// Go: watch_shallow_test.go:587 TestBuildWatchShallowProjectRecreatedRootFile
 /// TestBuildWatchShallowProjectRecreatedRootFile is the tsc -b --watch variant of
 /// TestWatchShallowProjectRecreatedRootFile.
 #[test]
@@ -401,7 +401,7 @@ fn watch_wildcard_filters_files(allow_js: bool) {
     assert!(w.read("/app/out/index.js").contains("x = 3"));
 }
 
-// Go: watch_shallow_test.go:75 TestWatchWildcardDirectoryEvents
+// Go: watch_shallow_test.go:74 TestWatchWildcardDirectoryEvents
 fn watch_wildcard_directory_events() {
     let mut w = Watch::of_files(runner::file_map! {
         "/app/tsconfig.json" => r#"{"compilerOptions":{"outDir":"out","noLib":true,"listFiles":true},"include":["**/*"]}"#,
@@ -429,7 +429,7 @@ fn watch_wildcard_directory_events() {
     );
 }
 
-// Go: watch_shallow_test.go:107 TestWatchWildcardFiltersSameDirectoryOutputs
+// Go: watch_shallow_test.go:104 TestWatchWildcardFiltersSameDirectoryOutputs
 fn watch_wildcard_filters_same_directory_outputs() {
     let mut w = Watch::of_files(runner::file_map! {
         "/app/tsconfig.json" => r#"{"compilerOptions":{"allowJs":true,"declaration":true},"include":["**/*"]}"#,
@@ -443,7 +443,7 @@ fn watch_wildcard_filters_same_directory_outputs() {
     }
 }
 
-// Go: watch_shallow_test.go:139 TestWatchWildcardUnwrittenDeclarationIsInput
+// Go: watch_shallow_test.go:135 TestWatchWildcardUnwrittenDeclarationIsInput
 fn watch_wildcard_unwritten_declaration_is_input() {
     let mut w = Watch::of_files(runner::file_map! {
         "/app/tsconfig.json" => r#"{
@@ -471,7 +471,7 @@ fn watch_wildcard_unwritten_declaration_is_input() {
     assert!(w.output().contains("/app/types/a.d.ts"));
 }
 
-// Go: watch_shallow_test.go:166 TestWatchWildcardTracksFirstFastPathOutputs
+// Go: watch_shallow_test.go:162 TestWatchWildcardTracksFirstFastPathOutputs
 fn watch_wildcard_tracks_first_fast_path_outputs() {
     let mut w = Watch::of_files(runner::file_map! {
         "/app/tsconfig.json" => r#"{"compilerOptions":{"allowJs":true,"declaration":true,"noEmitOnError":true},"include":["**/*"]}"#,
@@ -491,7 +491,7 @@ fn watch_wildcard_tracks_first_fast_path_outputs() {
     }
 }
 
-// Go: watch_shallow_test.go:198 TestWatchWildcardRetiresRemovedSourceOutputs
+// Go: watch_shallow_test.go:193 TestWatchWildcardRetiresRemovedSourceOutputs
 fn watch_wildcard_retires_removed_source_outputs() {
     let mut w = Watch::of_files(runner::file_map! {
         "/app/tsconfig.json" => r#"{"compilerOptions":{"composite":true,"emitDeclarationOnly":true,"listFiles":true},"include":["**/*"]}"#,
@@ -527,7 +527,7 @@ fn watch_wildcard_retires_removed_source_outputs() {
     assert!(w.output().contains("/app/a.d.ts"));
 }
 
-// Go: watch_shallow_test.go:242 TestWatchWildcardRetiresReconfiguredOutputs
+// Go: watch_shallow_test.go:235 TestWatchWildcardRetiresReconfiguredOutputs
 fn watch_wildcard_retires_reconfigured_outputs(options: &str) {
     let config = |options: &str| {
         format!(
@@ -559,7 +559,7 @@ fn watch_wildcard_retires_reconfigured_outputs(options: &str) {
     assert!(w.output().contains("/app/types/a.d.ts"));
 }
 
-// Go: watch_shallow_test.go:285 TestWatchReplacedDirectoryMixedUpdate
+// Go: watch_shallow_test.go:276 TestWatchReplacedDirectoryMixedUpdate
 fn watch_replaced_directory_mixed_update() {
     let mut w = Watch::of_files(runner::file_map! {
         "/app/tsconfig.json" => r#"{"compilerOptions":{"outDir":"out"},"include":["**/*"]}"#,
@@ -591,7 +591,7 @@ fn watch_replaced_directory_mixed_update() {
 const WILDCARD: &str = r#""include":["**/*"]"#;
 const EXPLICIT: &str = r#""files":["main.ts"]"#;
 
-// Go: watch_shallow_test.go:317 TestWatchDirectoryReplacedByFile
+// Go: watch_shallow_test.go:305 TestWatchDirectoryReplacedByFile
 fn watch_directory_replaced_by_file(directory: &str, roots: &str, mixed: bool) {
     let source = format!("/app/{directory}/nested/value.ts");
     let main = format!(
@@ -644,7 +644,7 @@ fn watch_directory_replaced_by_file(directory: &str, roots: &str, mixed: bool) {
     }
 }
 
-// Go: watch_shallow_test.go:379 TestWatchExcludedBuildDirectoryEvents
+// Go: watch_shallow_test.go:361 TestWatchExcludedBuildDirectoryEvents
 fn watch_excluded_build_directory_events(exclude: &str) {
     let mut w = Watch::of_files(file_map([
         (
@@ -669,7 +669,7 @@ fn watch_excluded_build_directory_events(exclude: &str) {
     assert!(w.read("/app/out/build-other/new.js").contains("added = 2"));
 }
 
-// Go: watch_shallow_test.go:415 TestWatchExcludedDirectoryKeepsImportedDependencies
+// Go: watch_shallow_test.go:397 TestWatchExcludedDirectoryKeepsImportedDependencies
 fn watch_excluded_directory_keeps_imported_dependencies() {
     let mut w = Watch::of_files(runner::file_map! {
         "/app/tsconfig.json" => r#"{
@@ -687,7 +687,7 @@ fn watch_excluded_directory_keeps_imported_dependencies() {
     assert!(w.read("/app/out/build/dependency.js").contains("value = 2"));
 }
 
-// Go: watch_shallow_test.go:440 TestWatchRestoredDeclarationOutputEvents
+// Go: watch_shallow_test.go:421 TestWatchRestoredDeclarationOutputEvents
 fn watch_restored_declaration_output_events() {
     let sys = prebuild(
         runner::file_map! {
@@ -707,7 +707,7 @@ fn watch_restored_declaration_output_events() {
     w.check_ignored(&[(UPDATE, "/app/main.d.ts")]);
 }
 
-// Go: watch_shallow_test.go:467 TestWatchRestoredUnwrittenDeclarationIsInput
+// Go: watch_shallow_test.go:446 TestWatchRestoredUnwrittenDeclarationIsInput
 fn watch_restored_unwritten_declaration_is_input() {
     let sys = prebuild(
         runner::file_map! {

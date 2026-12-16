@@ -23,7 +23,7 @@ use crate::support::child::{command_line_in_process, new_in_process_test_sys, te
 use crate::support::runner::{TscInput, args, file_map};
 use crate::support::test_sys::{FsCall, TestSys, lock, tsc_default_lib_content};
 
-// Go: tscbuild_test.go:32 cancellingBuildFS
+// Go: tscbuild_test.go:31 cancellingBuildFS
 /// Counts file system calls and cancels a build at the first read of a path.
 pub(super) struct CancellingBuildFs {
     cancel: CancelFunc,
@@ -172,7 +172,7 @@ fn build_status_stops_on_cancellation(phase: Phase) {
             .expect("Chtimes");
     }
 
-    // Go: tscbuild_test.go:133 cancellingBuildStatusFS
+    // Go: tscbuild_test.go:132 cancellingBuildStatusFS
     let (ctx, cancel) = context::with_cancel(&context::background());
     let [stats, reads, timestamps] = [(); 3].map(|()| Arc::new(AtomicUsize::new(0)));
     let counts = [stats.clone(), reads.clone(), timestamps.clone()];

@@ -74,7 +74,7 @@ fn do_cycles(w: &mut dyn Watcher, n: usize) {
     }
 }
 
-// Go: watcher_race_test.go:18 createTestWatcher
+// Go: watcher_race_test.go:23 createTestWatcher
 /// createTestWatcher sets up a minimal project with a tsconfig and
 /// returns a Watcher ready for concurrent testing, plus the TestSys
 /// for file manipulation.
@@ -201,7 +201,7 @@ tests_in_child! {
     build_watch_skips_reconciliation_after_cancellation_of_the_config => build_watch_skips_reconciliation_after_cancellation(true),
 }
 
-// Go: watcher_race_test.go:44 TestWatcherConcurrentDoCycle
+// Go: watcher_race_test.go:133 TestWatcherConcurrentDoCycle
 /// TestWatcherConcurrentDoCycle calls DoCycle from multiple goroutines
 /// while modifying source files, exposing data races on Watcher fields
 /// such as configModified, program, config, and the underlying
@@ -234,7 +234,7 @@ fn watcher_concurrent_do_cycle() {
     );
 }
 
-// Go: watcher_race_test.go:70 TestWatcherDoCycleWithConcurrentStateReads
+// Go: watcher_race_test.go:159 TestWatcherDoCycleWithConcurrentStateReads
 /// TestWatcherDoCycleWithConcurrentStateReads calls DoCycle from
 /// multiple goroutines, some modifying files and some not, to test
 /// concurrent access to all Watcher and FileWatcher state.
@@ -268,7 +268,7 @@ fn watcher_do_cycle_with_concurrent_state_reads() {
     );
 }
 
-// Go: watcher_race_test.go:109 TestWatcherConcurrentFileChangesAndDoCycle
+// Go: watcher_race_test.go:198 TestWatcherConcurrentFileChangesAndDoCycle
 /// TestWatcherConcurrentFileChangesAndDoCycle creates, modifies, and
 /// deletes files from multiple goroutines while DoCycle runs, testing
 /// races between FS mutations and watch state updates.
@@ -312,7 +312,7 @@ fn watcher_concurrent_file_changes_and_do_cycle() {
     );
 }
 
-// Go: watcher_race_test.go:152 TestWatcherRapidConfigChanges
+// Go: watcher_race_test.go:241 TestWatcherRapidConfigChanges
 /// TestWatcherRapidConfigChanges modifies tsconfig.json rapidly from
 /// multiple goroutines while DoCycle runs, testing races on
 /// config-related fields (configModified, configHasErrors,
@@ -369,7 +369,7 @@ fn watcher_rapid_config_changes() {
     );
 }
 
-// Go: watcher_race_test.go:211 TestWatcherConcurrentDoCycleNoChanges
+// Go: watcher_race_test.go:300 TestWatcherConcurrentDoCycleNoChanges
 /// TestWatcherConcurrentDoCycleNoChanges calls DoCycle from many
 /// goroutines when no files have changed, testing the early-return
 /// path where WatchState is read and HasChanges is called.
@@ -386,7 +386,7 @@ fn watcher_concurrent_do_cycle_no_changes() {
     );
 }
 
-// Go: watcher_race_test.go:231 TestWatcherAlternatingModifyAndDoCycle
+// Go: watcher_race_test.go:320 TestWatcherAlternatingModifyAndDoCycle
 /// TestWatcherAlternatingModifyAndDoCycle alternates between modifying
 /// a file and calling DoCycle from different goroutines, creating a
 /// realistic scenario where the file watcher detects changes mid-cycle.
@@ -463,7 +463,7 @@ fn counts(w: &dyn Watcher) -> (i32, i32) {
     (w.fast_path_builds(), w.full_builds())
 }
 
-// Go: watcher_race_test.go:296 TestWatcherStartsFromExistingBuildInfo
+// Go: watcher_race_test.go:375 TestWatcherStartsFromExistingBuildInfo
 ///
 /// PORT: Go runs both commands in the test process. Here the plain compile
 /// installs one program for its process (`core::set_prog`), and watch mode
@@ -503,7 +503,7 @@ fn watcher_starts_from_existing_build_info() {
     assert!(result.watcher.is_some());
 }
 
-// Go: watcher_race_test.go:321 TestWatcherRebuildsWhenJsxImportSourcePragmaChanges
+// Go: watcher_race_test.go:400 TestWatcherRebuildsWhenJsxImportSourcePragmaChanges
 #[test]
 fn watcher_rebuilds_when_jsx_import_source_pragma_changes() {
     run_test_in_child(
@@ -559,7 +559,7 @@ fn watcher_rebuilds_when_jsx_import_source_pragma_changes() {
     );
 }
 
-// Go: watcher_race_test.go:360 TestWatcherUpdateProgramFastPath
+// Go: watcher_race_test.go:439 TestWatcherUpdateProgramFastPath
 /// TestWatcherUpdateProgramFastPath verifies that the UpdateProgram optimization
 /// produces correct compilation results for body-only edits (fast path) and
 /// correctly falls back to full NewProgram when the set of imported modules
@@ -711,7 +711,7 @@ fn watcher_update_program_fast_path() {
     );
 }
 
-// Go: watcher_race_test.go:433 TestWatcherOverflowForcesFullRebuild
+// Go: watcher_race_test.go:512 TestWatcherOverflowForcesFullRebuild
 /// TestWatcherOverflowForcesFullRebuild verifies that an event-queue overflow
 /// forces a full NewProgram rebuild rather than reusing the existing program via
 /// the single-file UpdateProgram fast path. For a single-file program with an
@@ -780,7 +780,7 @@ fn watcher_overflow_forces_full_rebuild() {
     );
 }
 
-// Go: watcher_race_test.go:477 TestWatcherNonSourceDependencyForcesFullRebuild
+// Go: watcher_race_test.go:556 TestWatcherNonSourceDependencyForcesFullRebuild
 /// TestWatcherNonSourceDependencyForcesFullRebuild verifies that when a
 /// non-source build dependency changes in the same cycle as a source edit, the
 /// single-file fast path is rejected. A previously-missing module path is

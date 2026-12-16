@@ -39,7 +39,7 @@ pub const UNMAPPED_FOLDING_MAPPER: &str = "unmapped-folding-mapper";
 pub const HOISTING_MAPPER: &str = "hoisting-mapper";
 pub const DUPLICATE_PROJECTION_MAPPER: &str = "duplicate-projection-mapper";
 
-// Go: registry.go:31 handlerConstructor, registry.go:33 mapperHandlers
+// Go: registry.go:32 handlerConstructor, registry.go:34 mapperHandlers
 // PORT: the Go map of constructors is a match on the command name. `None`
 // is a name that the map does not have.
 fn new_mapper_handler(
@@ -74,7 +74,7 @@ fn new_mapper_handler(
     Some(handler)
 }
 
-// Go: registry.go:54 handlerForMapper
+// Go: registry.go:56 handlerForMapper
 pub(super) fn handler_for_mapper(
     command: &[String],
     lifecycle: Option<&Arc<ProjectLifecycle>>,

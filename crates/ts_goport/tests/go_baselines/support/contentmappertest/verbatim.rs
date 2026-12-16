@@ -2,10 +2,10 @@
 
 use super::prelude::*;
 
-// Go: verbatim.go:11 verbatimHandler
+// Go: verbatim.go:13 verbatimHandler
 pub(super) struct VerbatimHandler;
 
-// Go: verbatim.go:13 moduleVerbatimHandler
+// Go: verbatim.go:15 moduleVerbatimHandler
 pub(super) struct ModuleVerbatimHandler;
 
 // Go: verbatim.go:18 formatVerbatimHandler
@@ -13,7 +13,7 @@ pub(super) struct ModuleVerbatimHandler;
 pub(super) struct FormatVerbatimHandler;
 
 impl MapperHandler for VerbatimHandler {
-    // Go: verbatim.go:15 verbatimHandler.HandleRequest
+    // Go: verbatim.go:20 verbatimHandler.HandleRequest
     fn handle_request(&self, _ctx: &Context, method: &str, params: JsonValue) -> HandlerResult {
         match method {
             contentmapper::METHOD_INITIALIZE => reply(initialize_result("mapper")),
@@ -31,7 +31,7 @@ impl MapperHandler for VerbatimHandler {
 }
 
 impl MapperHandler for ModuleVerbatimHandler {
-    // Go: verbatim.go:34 moduleVerbatimHandler.HandleRequest
+    // Go: verbatim.go:39 moduleVerbatimHandler.HandleRequest
     fn handle_request(&self, _ctx: &Context, method: &str, params: JsonValue) -> HandlerResult {
         match method {
             contentmapper::METHOD_INITIALIZE => reply(initialize_result("mapper")),
