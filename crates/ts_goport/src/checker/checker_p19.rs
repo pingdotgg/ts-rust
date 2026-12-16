@@ -2015,13 +2015,17 @@ impl Checker {
 
     /// Does `t`, the type of a binding pattern, get an error when it is widened?
     /// Its flags do not tell that for the types of its properties.
-    fn has_widening_part(&self, t: TypeId) -> bool {
+    fn has_widening_part(&mut self, t: TypeId) -> bool {
         let flags = t.object_flags();
-        let mut found = flags.intersects(ObjectFlags::CONTAINS_WIDENING_TYPE);
-        if !found && flags.intersects(ObjectFlags::OBJECT_LITERAL) {
-            self.for_each_part(t, &mut |part| found = found || self.has_widening_part(part));
-        }
-        found
+        flags.intersects(ObjectFlags::CONTAINS_WIDENING_TYPE)
+            || flags.intersects(ObjectFlags::OBJECT_LITERAL)
+                && self
+                    .get_properties_of_object_type(t)
+                    .into_iter()
+                    .any(|property| {
+                        let t = self.get_type_of_symbol(property);
+                        self.has_widening_part(t)
+                    })
     }
 
     // Return the type of a binding element parent. We check SymbolLinks first to see if a type has been
@@ -2040,21 +2044,21 @@ impl Checker {
             && is_parameter_typed_by_context(node)
             && self.get(ContextChecked(node.parent())) != NodeCheckFlags::NONE
             && !self.is_unfinished(ContextChecked(node.parent()));
-        // Rule `known`: the type of the symbol is widened, so an element with a
-        // default can get an error from it that the type of the initializer
-        // does not give. Without an initializer it is the other way: the
-        // default gives the error. Go reads the type of the symbol when
-        // somebody has asked for it before.
-        let has_initializer = node.initializer().is_some();
-        let is_open = self.shared_rules.known
+        // Rule `known`: Go reads the type of the symbol when somebody has asked
+        // for it before. That type is widened. So an element with a default can
+        // get an error from it that the type of the initializer does not give,
+        // and an error about the default itself is lost.
+        let (mut is_wider, mut can_widen) = (false, false);
+        if self.shared_rules.known
             && check_mode == CheckMode::NORMAL
             && node.type_().is_nil()
             && !is_parameter_typed_by_context(node)
-            && if has_initializer {
-                has_default_in_part(node.name())
-            } else {
-                self.no_implicit_any && !self.strict_null_checks && has_default(node.name())
-            };
+        {
+            is_wider = node.initializer().is_some() && has_default_in_part(node.name());
+            can_widen =
+                self.no_implicit_any && !self.strict_null_checks && has_default(node.name());
+        }
+        let is_open = is_wider || can_widen;
         if is_open {
             self.never_final();
         }
@@ -2069,8 +2073,7 @@ impl Checker {
                     if is_open {
                         let own =
                             self.get_type_for_variable_like_declaration(node, false, check_mode);
-                        if own != resolved_type && (has_initializer || self.has_widening_part(own))
-                        {
+                        if own != resolved_type && (is_wider || self.has_widening_part(own)) {
                             self.first_decides();
                         }
                     }

@@ -2,6 +2,7 @@
 use crate::checker::recheck::Call;
 use crate::prelude::*;
 use goport_cell::fact::Fact;
+use goport_cell::frames::FINAL;
 use goport_cell::small::SmallVec;
 
 // PORT: cross-file decisions for this range.
@@ -145,7 +146,19 @@ impl Checker {
             };
             self.carry_type_variable_flags(result, &type_arguments);
             let slot = self.end_instantiation(outer, key);
-            if open_list.is_some() {
+            let mut is_open = open_list.is_some();
+            if target_object_flags.intersects(ObjectFlags::SINGLE_SIGNATURE_TYPE)
+                && self.has_frames()
+            {
+                // The type has `m`. While an inference context of `m` is open,
+                // the type belongs to the job that makes the inferences.
+                let time = m.open_since();
+                if time != FINAL {
+                    self.sees_unfinished(time);
+                    is_open = true;
+                }
+            }
+            if is_open {
                 self.set(slot, result)
             } else {
                 self.set_final(slot, result)
