@@ -189,26 +189,35 @@ pub fn collect_effect_directives(source_text: &str) -> Vec<Directive> {
     directives
 }
 
-/// Go `DirectiveSet`: the directives of a file, in their order.
+/// Go `DirectiveSet`: the directives of a file.
 #[derive(Debug, Default)]
 pub struct DirectiveSet {
+    /// In the order of their lines. A line has one at most.
     all: Vec<Directive>,
-    /// The lines of the `-next-line` directives that gave a severity.
-    used: Vec<i32>,
+    /// Which ones are `-next-line` directives that gave a severity.
+    used: Vec<bool>,
+    /// The rules that the file skips.
+    skipped: Vec<RuleSeverity>,
 }
 
 // Go: directives/parser.go BuildDirectiveSet
 #[must_use]
 pub fn build_directive_set(all: Vec<Directive>) -> DirectiveSet {
-    let used = Vec::new();
-    DirectiveSet { all, used }
+    let severities = all.iter().flat_map(|d| &d.rules).copied();
+    DirectiveSet {
+        used: vec![false; all.len()],
+        skipped: severities
+            .filter(|rs| rs.severity == Severity::SkipFile)
+            .collect(),
+        all,
+    }
 }
 
 impl DirectiveSet {
     // Go: IsSkipFile
     #[must_use]
     pub fn is_skip_file(&self, rule: &str) -> bool {
-        self.has_any(rule, |_, rs| rs.severity == Severity::SkipFile)
+        self.skipped.iter().any(|rs| rs.is_for(rule))
     }
 
     // Go: HasEnablingDirective
@@ -243,31 +252,27 @@ impl DirectiveSet {
         if self.is_skip_file(rule) {
             return Severity::SkipFile;
         }
-        for d in &self.all {
-            if d.is_next_line
-                && d.line + 1 == line
-                && let Some(severity) = d.severity_of(rule)
-            {
-                self.used.push(d.line);
-                return severity;
-            }
+        let before = self.all.partition_point(|d| d.line < line);
+        if let Some(d) = self.all[..before].last()
+            && d.is_next_line
+            && d.line + 1 == line
+            && let Some(severity) = d.severity_of(rule)
+        {
+            self.used[before - 1] = true;
+            return severity;
         }
-        let mut sections = self
-            .all
-            .iter()
-            .rev()
-            .filter(|d| d.is_section() && d.line <= line);
+        let until = self.all.partition_point(|d| d.line <= line);
+        let mut sections = self.all[..until].iter().rev().filter(|d| d.is_section());
         let severity = sections.find_map(|d| d.severity_of(rule));
         severity.unwrap_or(default_severity)
     }
 
     // Go: GetUnusedNextLineDirectives
     pub fn get_unused_next_line_directives(&self) -> impl Iterator<Item = &Directive> {
-        self.all.iter().filter(|d| {
-            d.is_next_line
-                && !self.used.contains(&d.line)
-                && !d.rules.iter().any(|rs| rs.rule == "*")
-        })
+        let unused = self.all.iter().zip(&self.used).filter(|(d, used)| {
+            d.is_next_line && !**used && !d.rules.iter().any(|rs| rs.rule == "*")
+        });
+        unused.map(|(d, _)| d)
     }
 }
 
