@@ -17,6 +17,10 @@
 //! - Where something of another file decides, that is a sign
 //!   (`Checker::first_decides`, `Checker::reach_limit`). A new checker checks
 //!   the imports that decide, and then the file again.
+//! - Inside the evaluation of a variable or a function of an import, that is
+//!   a doubt (`Checker::note_doubt`). The file sees only the type of that
+//!   declaration. At the end it is compared with the type from the check of
+//!   the import, and only another type needs a new check (`Pass::settle`).
 //! - A result that needed the order of this file is only for this file
 //!   (`RelationComparisonResult::READS_ORDER`, `Checker::start_file`,
 //!   `Checker::leaves_order`). So is a cycle that started in it
@@ -85,10 +89,10 @@ rules! {
     /// decide it (`Checker::base_constraint_in_chain`).
     depth,
     /// The value of a declaration of another file does not have the order of
-    /// this file (`Checker::nesting_for_other_file`).
+    /// this file (`Checker::nesting_for_other_file`). A part of `nesting`.
     values,
     /// The types of an import can have the order of its own check
-    /// (`Checker::import_with`).
+    /// (`Checker::import_with`). A part of `nesting` and `depth`.
     imports,
     /// A private member is unused when no file before its own uses it
     /// (`Checker::use_in_other_file`).
@@ -408,13 +412,14 @@ impl Checker {
         let (declaration, is_function) = match (resolution.target, resolution.property_name) {
             (TypeSystemEntity::Symbol(symbol), TypeSystemPropertyName::TYPE) => {
                 let declaration = symbol.value_declaration();
-                let is_declared = declaration.is_some()
-                    && self.get_merged_symbol(declaration.symbol()) == symbol;
+                let is_declared =
+                    declaration.is_some() && self.get_merged_symbol(declaration.symbol()) == symbol;
                 (if is_declared { declaration } else { Node::NIL }, false)
             }
-            (TypeSystemEntity::Signature(signature), TypeSystemPropertyName::RESOLVED_RETURN_TYPE) => {
-                (signature.declaration(), true)
-            }
+            (
+                TypeSystemEntity::Signature(signature),
+                TypeSystemPropertyName::RESOLVED_RETURN_TYPE,
+            ) => (signature.declaration(), true),
             _ => return false,
         };
         if declaration.is_nil() {
@@ -610,7 +615,8 @@ impl Checker {
             return false;
         }
         let members = prop.declarations();
-        self.uses.extend(members.iter().map(|&member| (member, user)));
+        self.uses
+            .extend(members.iter().map(|&member| (member, user)));
         !self.checks_again && self.file_in_check != file
     }
 

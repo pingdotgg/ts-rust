@@ -5,19 +5,29 @@
 //! most work left. So the files that a checker has checked before a file
 //! change from run to run, but the output must not.
 //!
-//! The answer for a file is that of a new checker, one that has checked
-//! nothing before. Go gives it too when the file has a checker of its own.
-//! `checker/shared_rules.rs` has the rules that keep most answers equal in all
-//! checkers. The other cases leave a sign:
+//! The answer for a file is that of a new checker. When an import decides a
+//! result, this checker has checked the import before, as one of Go does that
+//! has both files. `checker/shared_rules.rs` has the rules that keep most
+//! answers equal in all checkers. The other cases leave a sign:
 //! - A limit, or a value or type of another file, decides a result
-//!   (`Checker::limit_decides`, `Checker::first_file_decides`). Then a new
-//!   checker checks the file again.
+//!   (`Checker::limit_decides`, `Checker::first_file_decides`). Then the check
+//!   stops, and a new checker checks the file. With a sign of an import there
+//!   too, the next new checker checks the imports that decide and then the file
+//!   (`Job::imports`). It goes on with the files that need the same imports.
+//! - The order of types can give a declaration of an import another type
+//!   (`Checker::doubts`). The checker goes on, but not with that import. At
+//!   the end `Pass::settle` compares the type with the one that the check of
+//!   the import gave. When it is another one, the files that this checker has
+//!   checked since are checked again, after the import.
 //! - The first file that asks for a value decides what all files get: it is
 //!   part of a cycle (`Checker::cycle_decides`), or the order of the types of
 //!   that file is in it (`Checker::leaves_order`). Then the checker checks no
 //!   other file. After the signs above too.
 //! - A checker reported an error in a file that it has not checked, so it does
 //!   not report it again (`OtherError`).
+//!
+//! A private member of a class that only another file uses has no use in Go,
+//! which checks the class first (`Checker::use_in_other_file`).
 //!
 //! Near a limit Go mostly has more than one answer. When the files with such a
 //! sign are not few (`Pass::most_limits`), the pass gives no result, and the

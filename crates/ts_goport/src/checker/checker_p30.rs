@@ -895,8 +895,8 @@ impl Checker {
     pub fn get_base_constraint_of_type(&mut self, t: TypeId) -> TypeId {
         if t.flags().intersects(BASE_CONSTRAINT_FLAGS) {
             let resolved = t.as_constrained_type().resolved_base_constraint();
-            let is_sure = !self.shared_rules.depth
-                || usize::from(t.base_constraint_depth()) < TESTED_LEVEL;
+            let is_sure =
+                !self.shared_rules.depth || usize::from(t.base_constraint_depth()) < TESTED_LEVEL;
             if resolved.is_some() && is_sure {
                 if resolved != self.no_constraint_type && resolved != self.circular_constraint_type
                 {
