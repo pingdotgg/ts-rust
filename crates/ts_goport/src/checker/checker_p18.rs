@@ -51,6 +51,28 @@ fn is_not_replacable_by_method(decl: Node) -> bool {
         .intersects(SymbolFlags::REPLACEABLE_BY_METHOD)
 }
 
+/// True when a type can give the name of a member of `symbol`: a question about
+/// the syntax, the first part of `is_late_bindable_name`.
+fn has_late_names(symbol: SymbolId, is_static: bool) -> bool {
+    let is_late = |declaration| {
+        let name = get_name_of_declaration(declaration);
+        name.is_some() && is_late_bindable_ast(name)
+    };
+    let has_member = symbol.declarations().into_iter().any(|declaration| {
+        get_members_of_declaration(declaration)
+            .into_iter()
+            .any(|member| is_static == has_static_modifier(member) && is_late(member))
+    });
+    has_member
+        || is_static
+            && symbol
+                .exports()
+                .get(INTERNAL_SYMBOL_NAME_ASSIGNMENT_DECLARATION)
+                .declarations()
+                .into_iter()
+                .any(is_late)
+}
+
 impl Checker {
     // Go: checker/checker.go:16236 resolveQualifiedName
     pub fn resolve_qualified_name(
@@ -265,11 +287,20 @@ impl Checker {
             self.first_decides();
         }
         if resolved.is_nil() {
-            let frame = self.begin();
             let mut early_symbols = symbol.exports();
             if !is_static {
                 early_symbols = symbol.members();
-            } else if symbol.flags().intersects(SymbolFlags::MODULE) {
+            }
+            let is_module = is_static && symbol.flags().intersects(SymbolFlags::MODULE);
+            // PERF: nearly all symbols. The syntax alone gives this table.
+            if !is_module && !has_late_names(symbol, is_static) {
+                if early_symbols.len() == 0 {
+                    return SymbolTable::NIL;
+                }
+                return self.set_final(table, early_symbols);
+            }
+            let frame = self.begin();
+            if is_module {
                 early_symbols = self.get_exports_of_module_worker(symbol).0;
             }
             // The early symbols can be seen while this runs.
@@ -305,9 +336,11 @@ impl Checker {
             }
             resolved = self.combine_symbol_tables(early_symbols, late_symbols);
             self.open_tables.pop();
-            // A merged member has more declarations than before.
+            // A merged member has more declarations than before. So its errors
+            // depend on who has asked for this table before the class is
+            // checked, and the check backwards does not show it.
             if late_symbols.is_some() && resolved.len() < early_symbols.len() + late_symbols.len() {
-                self.cycle_decides();
+                self.reach_limit();
             }
             resolved = self.settle_part(frame, table, resolved);
         } else if !self.open_tables.is_empty()
@@ -373,7 +406,7 @@ impl Checker {
             // In the event we attempt to resolve the late-bound name of this member recursively,
             // fall back to the early-bound name of this member.
             linked = decl.symbol();
-            self.set_unfinished(NodeSymbol(decl), linked);
+            self.set_unfinished_cycle(NodeSymbol(decl), linked);
             let decl_name = if is_binary_expression(decl) {
                 decl.left()
             } else {
@@ -566,7 +599,9 @@ impl Checker {
             let frame = self.begin_fact(links.resolved_exports());
             let type_only_export_star_map;
             (exports, type_only_export_star_map) = self.get_exports_of_module_worker(module_symbol);
-            let _ = self.set(links.type_only_export_star_map(), type_only_export_star_map);
+            if type_only_export_star_map.is_some() {
+                let _ = self.set(links.type_only_export_star_map(), type_only_export_star_map);
+            }
             exports = self.finish(frame, links.resolved_exports(), exports);
         }
         exports
@@ -800,7 +835,16 @@ impl Checker {
     // Resolve an alias symbol to the first target symbol in the resolution chain that includes some other
     // meaning. Pure aliases are eagerly resolved and any type-only markers are back-propagated to the original
     // symbol. The function panics if the argument is not a symbol with an alias meaning.
+    // PERF: as `get_type_of_symbol`.
     pub fn resolve_alias(&mut self, symbol: SymbolId) -> SymbolId {
+        if let Some(target) = self.known_alias_target(symbol) {
+            return target;
+        }
+        self.resolve_alias_slow(symbol)
+    }
+
+    #[inline(never)]
+    fn resolve_alias_slow(&mut self, symbol: SymbolId) -> SymbolId {
         if !symbol.flags().intersects(SymbolFlags::ALIAS) {
             panic!("Should only get alias here");
         }
@@ -911,13 +955,20 @@ impl Checker {
     }
 
     // Go: checker/checker.go:16719 resolveAliasWithDeprecationCheck
+    #[inline]
     pub fn resolve_alias_with_deprecation_check(
         &mut self,
-        mut symbol: SymbolId,
+        symbol: SymbolId,
         location: Node,
     ) -> SymbolId {
-        if !symbol.flags().intersects(SymbolFlags::ALIAS)
-            || self.is_deprecated_symbol(symbol)
+        if !symbol.flags().intersects(SymbolFlags::ALIAS) {
+            return symbol;
+        }
+        self.resolve_used_alias(symbol, location)
+    }
+
+    fn resolve_used_alias(&mut self, mut symbol: SymbolId, location: Node) -> SymbolId {
+        if self.is_deprecated_symbol(symbol)
             || self.get_declaration_of_alias_symbol(symbol).is_nil()
         {
             return symbol;
@@ -1179,7 +1230,23 @@ impl Checker {
     }
 
     // Go: checker/checker.go:16901 getTypeOfSymbol
+    // PERF: most calls end in this part, which needs no stack frame.
     pub fn get_type_of_symbol(&mut self, symbol: SymbolId) -> TypeId {
+        // Each branch of the slow part starts with this read. A symbol of
+        // another kind has the error type, also when its links have a type.
+        const TYPED: SymbolFlags = SymbolFlags(
+            (SymbolFlags::VALUE.0 | SymbolFlags::ALIAS.0) & !SymbolFlags::OBJECT_LITERAL.0,
+        );
+        if symbol.flags().intersects(TYPED)
+            && let Some(t) = self.known_type_of_symbol(symbol)
+        {
+            return t;
+        }
+        self.get_type_of_symbol_slow(symbol)
+    }
+
+    #[inline(never)]
+    fn get_type_of_symbol_slow(&mut self, symbol: SymbolId) -> TypeId {
         if symbol.is_nil() {
             // Go reads `symbol.CheckFlags` and panics on nil, for example
             // on the target of an instantiated symbol of another checker,
@@ -1188,18 +1255,6 @@ impl Checker {
             crate::core::go_nil_dereference_at(0x4);
         }
         let (check_flags, flags) = (symbol.check_flags(), symbol.flags());
-        // PERF: each branch below starts with this read, and most calls end
-        // here. A symbol of another kind has the error type, also when its
-        // links have a type.
-        const TYPED: SymbolFlags = SymbolFlags(
-            (SymbolFlags::VALUE.0 | SymbolFlags::ALIAS.0) & !SymbolFlags::OBJECT_LITERAL.0,
-        );
-        if flags.intersects(TYPED) {
-            // On a miss, that read also finds a private value.
-            if let Some(t) = self.value_symbol_links(symbol).resolved_type().ready() {
-                return t;
-            }
-        }
         if check_flags.intersects(CheckFlags::DEFERRED_TYPE) {
             return self.get_type_of_symbol_with_deferred_type(symbol);
         }
@@ -1250,25 +1305,64 @@ impl Checker {
         if cached.is_some() {
             return cached;
         }
-        let frame = self.begin_fact(links.resolved_type());
+        let light = self.begin_light();
         let (target, mapper) = (links.target(), links.mapper());
         let t = self.get_type_of_symbol(target);
-        // Fast mode: Go's `instantiateSymbol` keeps a symbol when its type is
-        // known and has no type variable. The checker of the file knows it,
-        // so another checker keeps the type here. It can have an alias with a
-        // type variable: `A<T>` of `type A<T> = 1`.
-        let declaration = target.value_declaration();
-        let is_kept = t.alias().is_some()
-            && declaration.is_some()
-            && self.is_foreign_file_node(declaration)
-            && !self.could_contain_type_variables(t)
-            && !crate::program::skip_type_checking(get_source_file_of_node(declaration), false);
-        let resolved_type = if is_kept {
+        let resolved_type = if self.has_variables_in_alias_only(t)
+            && self.keeps_type_of_member(target.value_declaration())
+        {
             t
         } else {
             self.instantiate_type(t, mapper)
         };
-        self.finish(frame, links.resolved_type(), resolved_type)
+        let resolved_type = self.set(links.resolved_type(), resolved_type);
+        self.end_light(light);
+        resolved_type
+    }
+
+    /// True for `A<T>` of `type A<T> = 1 | 2`. An instantiation changes only
+    /// the text of such a type.
+    #[inline]
+    pub(crate) fn has_variables_in_alias_only(&mut self, t: TypeId) -> bool {
+        let alias = t.alias();
+        alias.is_some()
+            && !alias.type_arguments().is_empty()
+            && !self.could_contain_type_variables(t)
+            && self.has_variables(alias)
+    }
+
+    #[inline(never)]
+    fn has_variables(&mut self, alias: TypeAliasId) -> bool {
+        let mut arguments = alias.type_arguments().into_iter();
+        arguments.any(|t| self.could_contain_type_variables(t))
+    }
+
+    /// Go's `instantiateSymbol` keeps a symbol when its type is known and has
+    /// no type variable. So for a type with a variable in its alias only, Go's
+    /// answer depends on what the checker has done before. In fast mode this
+    /// is the answer of a checker that has all files.
+    #[cold]
+    fn keeps_type_of_member(&mut self, declaration: Node) -> bool {
+        if declaration.is_nil()
+            || crate::program::skip_type_checking(get_source_file_of_node(declaration), false)
+        {
+            return false;
+        }
+        // The job of the file itself can find another answer.
+        self.never_final();
+        if self.is_foreign_file_node(declaration) {
+            return true;
+        }
+        // Without a store the caller knows that the type was not known.
+        if !self.has_frames() {
+            return false;
+        }
+        // In a store another thread can have made it known.
+        let is_checked = declaration.pos() < self.current_node.pos();
+        if !is_checked {
+            self.reach_limit();
+        }
+        is_checked
     }
 
     // Go: checker/checker.go:16944 getWriteTypeOfInstantiatedSymbol
@@ -1309,12 +1403,16 @@ impl Checker {
         {
             return self.finish(frame, links.resolved_type(), t);
         }
-        self.end_known(frame, links.resolved_type());
-        if self.has_frames() {
-            // Another thread was faster.
-            let known = self.get_final(links.resolved_type());
-            if known.is_some() && !self.is_parameter_of_context_sensitive_signature(symbol) {
-                return known;
+        let winner = self.end_known(frame, links.resolved_type());
+        if self.has_frames() && !self.is_parameter_of_context_sensitive_signature(symbol) {
+            if winner.is_some() {
+                return winner;
+            }
+            if self.get(links.resolved_type()) != t {
+                // The value needs itself, and a call hides that from the
+                // resolution stack. Go gives `t` to who asks first, and the
+                // value of the computation inside of this one to all others.
+                self.reach_limit();
             }
         }
         t

@@ -4,6 +4,7 @@
 //! metadata), external emit helpers, and the promised type of a promise.
 
 use crate::prelude::*;
+use goport_cell::writers::allow;
 
 impl Checker {
     // Go: checker/checker.go:28590 distributeObjectOverIndexType
@@ -230,7 +231,8 @@ impl Checker {
                 t.set_object_flags(t.object_flags() | ObjectFlags::IDENTICAL_BASE_TYPE_CALCULATED);
             }
             let frame = self.begin();
-            self.show_record(slot, t, t.bits());
+            self.set_unfinished_cycle(slot, t);
+            self.open_record(t.bits());
             base = self.compute_single_base_for_non_augmenting_subtype(t, target);
             if base.is_nil() {
                 base = t;
@@ -1307,7 +1309,7 @@ impl Checker {
     pub fn mark_alias_symbol_as_referenced(&mut self, symbol: SymbolId) {
         let links = self.alias_symbol_links(symbol);
         if !links.referenced() {
-            links.set_referenced(true);
+            allow(|| links.set_referenced(true));
             let node = self.get_declaration_of_alias_symbol(symbol);
             if node.is_nil() {
                 panic!("Unexpected nil in markAliasSymbolAsReferenced");

@@ -8,6 +8,45 @@ use smallvec::{SmallVec, smallvec};
 use super::checker_p21::{augment_filter_bits, augment_filter_has};
 use super::member_layout::Properties;
 
+/// What the variances of a store need beside the stack of Go.
+#[derive(Default)]
+pub(crate) struct OpenVariances {
+    /// The marker types that this checker has made for variances that are not
+    /// final.
+    pub(super) markers: Vec<OpenMarker>,
+    test: VarianceTest,
+    /// A computation of variances has asked if a type is a marker, and the
+    /// answer depends on what the checker did before.
+    reads_marker: bool,
+}
+
+impl OpenVariances {
+    /// What was made since `start` is lost.
+    #[inline]
+    pub(super) fn lose(&mut self, start: Time) {
+        self.markers.retain(|it| it.time < start);
+    }
+}
+
+/// A marker type for the variances of `symbol`.
+#[derive(Clone, Copy)]
+pub(crate) struct OpenMarker {
+    t: TypeId,
+    symbol: SymbolId,
+    time: Time,
+}
+
+/// What `Checker::settle_variances` tries.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum VarianceTest {
+    #[default]
+    None,
+    /// Another type is asked first.
+    First,
+    /// The checker has asked for all other variances before.
+    Marked,
+}
+
 /// A property list with this many properties or more is a long list.
 const LONG_LIST: usize = 16;
 
@@ -951,7 +990,13 @@ impl Checker {
             let _ = self.set_final(slot, variances);
         }
         if self.get(slot).is_nil() {
-            let frame = self.begin();
+            // No `begin_fact`: a circular computation that starts again is no
+            // part of this one. Its value is the first one, and it stays.
+            let mut frame = self.begin();
+            let start = self.now();
+            let mut computed = None;
+            let group_start = self.variance_group.len();
+            let markers = self.open_variances.markers.len();
             // Go defers the end of the event to the function return and adds
             // the final variances to its args first (see the end of this block).
             let mut trace = self.tracer.map(|tr| {
@@ -980,12 +1025,14 @@ impl Checker {
                     }
                 }
                 if min_index > stack_index {
-                    let save_variance_stack = std::mem::take(&mut self.variance_stack);
+                    let entry = self.variance_stack[min_index].clone();
+                    let save_variance_start = self.variance_start;
+                    self.variance_start = self.variance_stack.len();
                     let save_variance_group = std::mem::take(&mut self.variance_group);
-                    let entry = &save_variance_stack[min_index];
                     self.get_variances_worker(entry.symbol, &entry.type_parameters);
-                    self.variance_stack = save_variance_stack;
-                    self.variance_group = save_variance_group;
+                    self.variance_start = save_variance_start;
+                    let group = std::mem::replace(&mut self.variance_group, save_variance_group);
+                    self.variance_group.extend(group);
                 }
                 // Store an empty slice to mark that we can't compute variances for this type. We treat type
                 // parameters as co-variant in this case.
@@ -993,94 +1040,53 @@ impl Checker {
                     let _ = self.set(slot, self.list_non_nil(&[]));
                 }
             } else {
-                let save_resolution_start = self.resolution_start;
-                if self.variance_stack.is_empty() {
-                    self.resolution_start = self.type_resolutions.len() as i32;
-                }
-                self.variance_stack.push(VarianceStackEntry {
-                    time: self.now(),
-                    symbol,
-                    type_parameters: type_parameters.to_vec(),
-                });
-                let mut variances: Vec<VarianceFlags> =
-                    vec![VarianceFlags::default(); type_parameters.len()];
-                for (i, &tp) in type_parameters.iter().enumerate() {
-                    let modifiers = self.get_type_parameter_modifiers(tp);
-                    let mut variance: VarianceFlags;
-                    if modifiers.intersects(ModifierFlags::OUT) {
-                        if modifiers.intersects(ModifierFlags::IN) {
-                            variance = VarianceFlags::INVARIANT;
-                        } else {
-                            variance = VarianceFlags::COVARIANT;
-                        }
-                    } else if modifiers.intersects(ModifierFlags::IN) {
-                        variance = VarianceFlags::CONTRAVARIANT;
-                    } else {
-                        let save_reliability_flags = self.reliability_flags;
-                        self.reliability_flags = RelationComparisonResult::NONE;
-                        // We first compare instantiations where the type parameter is replaced with
-                        // marker types that have a known subtype relationship. From this we can infer
-                        // invariance, covariance, contravariance or bivariance.
-                        let marker_super_type = self.marker_super_type;
-                        let marker_sub_type = self.marker_sub_type;
-                        let type_with_super =
-                            self.create_marker_type(symbol, tp, marker_super_type);
-                        let type_with_sub = self.create_marker_type(symbol, tp, marker_sub_type);
-                        variance =
-                            (if self.is_type_assignable_to(type_with_sub, type_with_super) {
-                                VarianceFlags::COVARIANT
-                            } else {
-                                VarianceFlags::default()
-                            }) | (if self.is_type_assignable_to(type_with_super, type_with_sub) {
-                                VarianceFlags::CONTRAVARIANT
-                            } else {
-                                VarianceFlags::default()
-                            });
-                        // If the instantiations appear to be related bivariantly it may be because the
-                        // type parameter is independent (i.e. it isn't witnessed anywhere in the generic
-                        // type). To determine this we compare instantiations where the type parameter is
-                        // replaced with marker types that are known to be unrelated.
-                        if variance == VarianceFlags::BIVARIANT && {
-                            let marker_other_type = self.marker_other_type;
-                            let type_with_other =
-                                self.create_marker_type(symbol, tp, marker_other_type);
-                            self.is_type_assignable_to(type_with_other, type_with_super)
-                        } {
-                            variance = VarianceFlags::INDEPENDENT;
-                        }
-                        if self
-                            .reliability_flags
-                            .intersects(RelationComparisonResult::REPORTS_UNMEASURABLE)
-                        {
-                            variance |= VarianceFlags::UNMEASURABLE;
-                        }
-                        if self
-                            .reliability_flags
-                            .intersects(RelationComparisonResult::REPORTS_UNRELIABLE)
-                        {
-                            variance |= VarianceFlags::UNRELIABLE;
-                        }
-                        self.reliability_flags = save_reliability_flags;
-                    }
-                    // If variance computation was restarted due to a circularity we may have already
-                    // computed variances for this generic type. If so, we exit early.
-                    if !self.get(slot).is_empty() {
-                        break;
-                    }
-                    variances[i] = variance;
-                }
+                let variances =
+                    self.compute_variances(symbol, type_parameters, |c| !c.get(slot).is_empty());
                 // Store the results unless a restarted computation has already stored them.
                 if self.get(slot).is_empty() {
                     // Another checker can have been faster. Its variances fit
                     // to those that this computation took from it.
                     let faster = shared.then(|| self.shared_variances(symbol)).flatten();
-                    let variances = faster.unwrap_or_else(|| self.list_non_nil(&variances));
-                    let _ = self.set(slot, variances);
+                    computed = Some(faster.unwrap_or_else(|| self.list_non_nil(&variances)));
                 }
-                self.variance_stack.pop();
+            }
+            if self.has_frames() {
+                self.variance_group.push(VarianceStackEntry {
+                    time: FINAL,
+                    symbol,
+                    type_parameters: type_parameters.to_vec(),
+                });
+                let low = self.low();
+                // They depend on no variances outside of this computation.
+                if low != 0
+                    && low != FINAL
+                    && self.variance_stack.last().is_none_or(|it| it.time < low)
+                {
+                    if let Some(variances) = computed {
+                        let _ = self.set(slot, variances);
+                    }
+                    let group = self.variance_group.split_off(group_start);
+                    if self.open_variances.test != VarianceTest::None {
+                        self.never_final();
+                    } else if let Some(group) = self.group_of_variances(symbol, group) {
+                        frame = self.settle_variances(frame, symbol, &group);
+                        computed = Some(self.get(slot));
+                        if low < start {
+                            self.depends_on(low);
+                        }
+                    }
+                }
                 if self.variance_stack.is_empty() {
-                    self.resolution_start = save_resolution_start;
+                    self.variance_group.clear();
                 }
+            }
+            if let Some(variances) = computed {
+                let _ = self.finish(frame, slot, variances);
+            } else {
+                self.end(frame);
+            }
+            if slot.ready().is_some() {
+                self.open_variances.markers.truncate(markers);
             }
             if let Some(args) = trace.as_mut().and_then(crate::tracing::Pop::args_mut) {
                 let variances = self.get(slot);
@@ -1088,10 +1094,13 @@ impl Checker {
                 args.push(("variances", formatted.into()));
             }
             drop(trace);
-            self.end(frame);
             if shared {
-                self.variance_group.push(symbol);
-                if self.variance_stack.is_empty() {
+                self.variance_group.push(VarianceStackEntry {
+                    time: FINAL,
+                    symbol,
+                    type_parameters: Vec::new(),
+                });
+                if self.variance_stack.len() == self.variance_start {
                     self.share_variances();
                 }
             }
@@ -1100,8 +1109,250 @@ impl Checker {
         if variances.is_empty() {
             // The marker of an open computation.
             lazy::touch();
+            if self.has_frames() {
+                self.sees_open_variances(symbol);
+            }
+        } else if self.has_frames()
+            && let Some(first) = self.find_variance_links(symbol).first().ready()
+        {
+            self.sees_variances_after(symbol, first);
         }
         variances
+    }
+
+    /// The part of `get_variances_worker` that compares. It stops early when
+    /// `is_done`.
+    fn compute_variances(
+        &mut self,
+        symbol: SymbolId,
+        type_parameters: &[TypeId],
+        is_done: impl Fn(&Self) -> bool,
+    ) -> Vec<VarianceFlags> {
+        let save_resolution_start = self.resolution_start;
+        if self.variance_stack.len() == self.variance_start {
+            self.resolution_start = self.type_resolutions.len() as i32;
+        }
+        self.variance_stack.push(VarianceStackEntry {
+            time: self.now(),
+            symbol,
+            type_parameters: type_parameters.to_vec(),
+        });
+        let mut variances: Vec<VarianceFlags> =
+            vec![VarianceFlags::default(); type_parameters.len()];
+        for (i, &tp) in type_parameters.iter().enumerate() {
+            let modifiers = self.get_type_parameter_modifiers(tp);
+            let mut variance: VarianceFlags;
+            if modifiers.intersects(ModifierFlags::OUT) {
+                if modifiers.intersects(ModifierFlags::IN) {
+                    variance = VarianceFlags::INVARIANT;
+                } else {
+                    variance = VarianceFlags::COVARIANT;
+                }
+            } else if modifiers.intersects(ModifierFlags::IN) {
+                variance = VarianceFlags::CONTRAVARIANT;
+            } else {
+                let save_reliability_flags = self.reliability_flags;
+                self.reliability_flags = RelationComparisonResult::NONE;
+                // We first compare instantiations where the type parameter is replaced with
+                // marker types that have a known subtype relationship. From this we can infer
+                // invariance, covariance, contravariance or bivariance.
+                let marker_super_type = self.marker_super_type;
+                let marker_sub_type = self.marker_sub_type;
+                let type_with_super = self.create_marker_type(symbol, tp, marker_super_type);
+                let type_with_sub = self.create_marker_type(symbol, tp, marker_sub_type);
+                variance = (if self.is_type_assignable_to(type_with_sub, type_with_super) {
+                    VarianceFlags::COVARIANT
+                } else {
+                    VarianceFlags::default()
+                }) | (if self.is_type_assignable_to(type_with_super, type_with_sub) {
+                    VarianceFlags::CONTRAVARIANT
+                } else {
+                    VarianceFlags::default()
+                });
+                // If the instantiations appear to be related bivariantly it may be because the
+                // type parameter is independent (i.e. it isn't witnessed anywhere in the generic
+                // type). To determine this we compare instantiations where the type parameter is
+                // replaced with marker types that are known to be unrelated.
+                if variance == VarianceFlags::BIVARIANT && {
+                    let marker_other_type = self.marker_other_type;
+                    let type_with_other = self.create_marker_type(symbol, tp, marker_other_type);
+                    self.is_type_assignable_to(type_with_other, type_with_super)
+                } {
+                    variance = VarianceFlags::INDEPENDENT;
+                }
+                if self
+                    .reliability_flags
+                    .intersects(RelationComparisonResult::REPORTS_UNMEASURABLE)
+                {
+                    variance |= VarianceFlags::UNMEASURABLE;
+                }
+                if self
+                    .reliability_flags
+                    .intersects(RelationComparisonResult::REPORTS_UNRELIABLE)
+                {
+                    variance |= VarianceFlags::UNRELIABLE;
+                }
+                self.reliability_flags = save_reliability_flags;
+            }
+            // If variance computation was restarted due to a circularity we may have already
+            // computed variances for this generic type. If so, we exit early.
+            if is_done(self) {
+                break;
+            }
+            variances[i] = variance;
+        }
+        self.variance_stack.pop();
+        if self.variance_stack.len() == self.variance_start {
+            self.resolution_start = save_resolution_start;
+        }
+        variances
+    }
+
+    /// A computation of a store reads the variances of `symbol` while they are
+    /// open.
+    ///
+    /// Most facts that do so have the same value for each asker, so they go out
+    /// with the variances. But when a type resolution began since, the asker
+    /// decides: when the resolution is first, it meets itself in the
+    /// variances, and that is an error (`classVarianceResolveCircularity2.ts`).
+    /// So each file has to find out itself.
+    fn sees_open_variances(&mut self, symbol: SymbolId) {
+        let open = (self.variance_stack.iter()).rfind(|entry| entry.symbol == symbol);
+        let resolution = self.type_resolutions.last();
+        if let (Some(open), Some(resolution)) = (open, resolution)
+            && resolution.time > open.time
+        {
+            self.never_final();
+        }
+    }
+
+    /// A computation of a store reads variances that are only right after
+    /// `first`, or for no order (`settle_variances`).
+    #[cold]
+    fn sees_variances_after(&mut self, symbol: SymbolId, first: SymbolId) {
+        if self.open_variances.test != VarianceTest::None {
+            return;
+        }
+        if first != symbol {
+            self.never_final();
+            if !self.has_checked(Once::Variances, first) {
+                self.first_decides();
+            }
+        } else if self.variance_stack.is_empty() && !self.has_checked(Once::Variances, first) {
+            let _ = self.first_check(Once::Variances, first);
+        }
+    }
+
+    /// The types of a computation of variances that go out together, when there
+    /// is a question about them. `first` was asked first, so it is the first.
+    fn group_of_variances(
+        &mut self,
+        first: SymbolId,
+        mut group: Vec<VarianceStackEntry>,
+    ) -> Option<Vec<VarianceStackEntry>> {
+        let mut seen = FxHashSet::default();
+        group.retain(|it| {
+            let is_open = (self.find_variance_links(it.symbol).variances().ready()).is_none();
+            is_open && seen.insert(it.symbol)
+        });
+        // Another thread can have been faster.
+        let at = group.iter().position(|it| it.symbol == first)?;
+        group.swap(0, at);
+        (group.len() > 1 || self.open_variances.reads_marker).then_some(group)
+    }
+
+    /// Before the variances of a circle of types go out. `frame` has computed
+    /// them, and `first` was asked first. Gives back a computation in place of
+    /// `frame`, with the variances in it.
+    ///
+    /// Go gives a type whose variances are open the largest answer ("related").
+    /// It starts a circle again from its smallest symbol, but only at the first
+    /// read. So for a few circles the variances depend on which type is asked
+    /// first (d3 `TransitionLike`, fastify, http2 of Node). They go out, too,
+    /// but `VarianceLinks::first` says for whom they are right.
+    fn settle_variances(
+        &mut self,
+        frame: Frame,
+        mut first: SymbolId,
+        group: &[VarianceStackEntry],
+    ) -> Frame {
+        let mut seen = FxHashSet::default();
+        let reads_marker = std::mem::take(&mut self.open_variances.reads_marker);
+        let slot = |c: &Self, it: &VarianceStackEntry| c.find_variance_links(it.symbol).variances();
+        let found: Vec<_> = group.iter().map(|it| self.get(slot(self, it))).collect();
+        let mut markers = self.open_variances.markers.clone();
+        self.forget(frame);
+        // With all types open, each gets the largest variances that it can
+        // have. When these are also right for the group itself, no order gives
+        // others.
+        let is_right = |c: &mut Self, i: usize, all_open: bool| {
+            for (it, &variances) in group.iter().zip(&found) {
+                let slot = slot(c, it);
+                if all_open {
+                    c.set_unfinished(slot, c.list_non_nil(&[]));
+                } else {
+                    let _ = c.set(slot, variances);
+                }
+            }
+            c.compute_variances(group[i].symbol, &group[i].type_parameters, |_| false)[..]
+                == found[i][..]
+        };
+        // True when Go gives these variances after it was asked for `first`.
+        let is_same = |c: &mut Self, first: &VarianceStackEntry| {
+            let _ = c.get_variances_worker(first.symbol, &first.type_parameters);
+            group.iter().zip(&found).all(|(it, variances)| {
+                c.get_variances_worker(it.symbol, &it.type_parameters)[..] == variances[..]
+            })
+        };
+        let is_proved = [true, false].iter().all(|&all_open| {
+            (0..group.len())
+                .all(|i| self.try_variances(VarianceTest::None, |c| is_right(c, i, all_open)))
+        });
+        let mut right_after = vec![is_proved; group.len()];
+        // Few groups need this. A large one takes too long.
+        if !is_proved && group.len() <= 16 {
+            for (it, is_right) in group.iter().zip(&mut right_after) {
+                *is_right = self.try_variances(VarianceTest::First, |c| is_same(c, it));
+            }
+        }
+        if reads_marker {
+            if !self.try_variances(VarianceTest::Marked, |c| is_same(c, &group[0])) {
+                right_after.fill(false);
+                // Nobody asks for its variances.
+                first = self.unknown_symbol;
+            }
+        }
+        let frame = self.begin();
+        let time = self.now();
+        self.depends_on(time);
+        // The checker knows these from now on.
+        markers.drain(..self.open_variances.markers.len());
+        let new = markers.into_iter().filter(|it| seen.insert(it.t));
+        let new = new.map(|it| OpenMarker { time, ..it });
+        self.open_variances.markers.extend(new);
+        let is_right = right_after.iter().all(|&is_right| is_right);
+        for ((it, &variances), right_after) in group.iter().zip(&found).zip(right_after) {
+            let _ = self.set(slot(self, it), variances);
+            if !is_right && (!right_after || it.symbol == first) {
+                let _ = self.set(self.find_variance_links(it.symbol).first(), first);
+            }
+        }
+        frame
+    }
+
+    /// Runs a test and forgets all that it did.
+    fn try_variances(&mut self, kind: VarianceTest, test: impl FnOnce(&mut Self) -> bool) -> bool {
+        let outer = std::mem::replace(&mut self.open_variances.test, kind);
+        let reads_marker = std::mem::take(&mut self.open_variances.reads_marker);
+        let group_len = self.variance_group.len();
+        let frame = self.begin();
+        self.depends_on(self.now());
+        let result = test(self);
+        self.forget(frame);
+        self.variance_group.truncate(group_len);
+        self.open_variances.reads_marker = reads_marker;
+        self.open_variances.test = outer;
+        result
     }
 
     /// Fast mode: the variances of `symbol` that a checker has shared.
@@ -1120,7 +1371,7 @@ impl Checker {
     /// others can get other values, because no circularity starts it again.
     fn share_variances(&mut self) {
         let mut found = Vec::new();
-        for symbol in std::mem::take(&mut self.variance_group) {
+        for VarianceStackEntry { symbol, .. } in std::mem::take(&mut self.variance_group) {
             let variances = self.get_final(self.find_variance_links(symbol).variances());
             if !variances.is_empty() {
                 found.push((symbol.declarations()[0], variances.to_vec()));
@@ -1136,9 +1387,10 @@ impl Checker {
     // PORT: Go returns -1 when the symbol is not on the stack; that is `None`.
     // Go: checker/relater.go:1437 getVarianceStackIndex
     pub fn get_variance_stack_index(&self, symbol: SymbolId) -> Option<usize> {
-        self.variance_stack
-            .iter()
-            .position(|entry| entry.symbol == symbol)
+        let start = self.variance_start;
+        let mut entries = self.variance_stack[start..].iter();
+        let index = entries.position(|entry| entry.symbol == symbol)?;
+        Some(start + index)
     }
 
     // Go: checker/relater.go:1446 createMarkerType
@@ -1164,12 +1416,87 @@ impl Checker {
             result = self.create_type_reference(t, &type_arguments);
         }
         let _ = self.tables.marker_types.insert(&self.heap, result, result);
+        if self.has_frames() {
+            // It is open as long as the variances.
+            let time = self.variance_stack.last().map_or(self.now(), |it| it.time);
+            let marker = OpenMarker {
+                t: result,
+                symbol,
+                time,
+            };
+            self.open_variances.markers.push(marker);
+        }
         result
     }
 
     // Go: checker/relater.go:1462 isMarkerType
-    pub fn is_marker_type(&self, t: TypeId) -> bool {
+    // `of_alias`: it is compared as an instantiation of its alias.
+    pub fn is_marker_type(&mut self, t: TypeId, of_alias: bool) -> bool {
         self.tables.marker_types.get(t).is_some()
+            && (!self.has_frames() || self.is_marker_in_store(t, of_alias))
+    }
+
+    /// `is_marker_type` in a store. Another thread can have made `t` a marker.
+    /// Go asks if this checker has asked for the variances before.
+    #[cold]
+    fn is_marker_in_store(&mut self, t: TypeId, of_alias: bool) -> bool {
+        let known = self.open_variances.markers.iter().rfind(|it| it.t == t);
+        if let Some(&OpenMarker { symbol, time, .. }) = known {
+            self.depends_on(time);
+            let _ = self.get(self.find_variance_links(symbol).variances());
+            return true;
+        }
+        if self.open_variances.test == VarianceTest::Marked {
+            return true;
+        }
+        let symbol = if of_alias {
+            t.alias().symbol()
+        } else {
+            t.target().symbol()
+        };
+        if self.marker_matters(symbol) {
+            // Each answer can be right for Go. Say that nobody has asked.
+            if let Some(open) = self.variance_stack.last() {
+                self.depends_on(open.time);
+                self.open_variances.reads_marker = true;
+            } else {
+                self.never_final();
+                self.first_decides();
+            }
+        }
+        false
+    }
+
+    /// True when it makes a difference whether two marker types of `symbol`
+    /// are compared by their structure or by the variances, as for
+    /// `interface Chain<T> { value: T; lift?: Chain<(x: T) => void> }`.
+    fn marker_matters(&mut self, symbol: SymbolId) -> bool {
+        let links = self.find_variance_links(symbol);
+        let Some(variances) = links.variances().ready() else {
+            // This checker has not asked for them.
+            return false;
+        };
+        if let Some(known) = links.marker().ready() {
+            return known == 2;
+        }
+        let type_parameters = if symbol.flags().intersects(SymbolFlags::TYPE_ALIAS) {
+            self.get(self.find_type_alias_links(symbol).type_parameters())
+                .to_vec()
+        } else {
+            let t = self.get_declared_type_of_symbol(symbol);
+            t.as_interface_type().type_parameters().to_vec()
+        };
+        let mut is_final = false;
+        let is_same = self.try_variances(VarianceTest::None, |c| {
+            let start = c.now();
+            let new = c.compute_variances(symbol, &type_parameters, |_| false);
+            is_final = c.low() == start;
+            new[..] == variances[..] && !c.open_variances.reads_marker
+        });
+        if is_final {
+            let _ = self.set_final(links.marker(), if is_same { 1 } else { 2 });
+        }
+        !is_same
     }
 
     // Go: checker/relater.go:1466 getTypeParameterModifiers

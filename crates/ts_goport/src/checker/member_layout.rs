@@ -11,7 +11,9 @@
 //! result here is the same, because the resolve keeps what the pin decides
 //! at that moment: which members the type shares with its source, how many
 //! symbols it makes (`Checker::symbol_count`) and their ids, and the members
-//! of each base.
+//! of each base. A member also has the flags that its declared symbol has at
+//! that moment. When a merge can still change these flags, the resolve makes
+//! all members (`Checker::merge_can_follow`).
 //!
 //! All reads and writes of the two fields go through this file.
 
@@ -22,6 +24,7 @@ use goport_cell::map::{HashIndex, PairMap, hash_words};
 use goport_cell::shared::{self, HandleSet, pair};
 use goport_cell::store_only::StoreOnly;
 use smallvec::SmallVec;
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// The places of the two fields of `ResolvedMembers`. With `has_lazy_members` the
 /// first one has the `LazyMembers`, and the second one the full list or nil.
@@ -201,13 +204,19 @@ pub struct MemberLayouts {
     by_key: HashIndex,
     /// In a store, instead of `by_key`.
     store: StoreOnly<Arc<StoreLayouts>>,
-    /// The place in `named_members`, by the declared table and its number of
-    /// entries. Late binding can add entries.
+    /// The place in `named_members`, by the declared table and the
+    /// `Checker::merge_version`. A merge can change a table in place.
     named: PairMap<SymbolTable, u32, u32>,
     named_members: Vec<NamedMembers>,
     answers: Vec<Answers>,
     origins: Vec<u32>,
     places: ClearMap<Name, u32>,
+    /// The members that types made at once, when a merge could follow, by
+    /// their declared member. In a store: `StoreLayouts::made_at_once`.
+    made_at_once: FxHashMap<SymbolId, Vec<SymbolId>>,
+    /// The symbols with members that another symbol has too
+    /// (`Checker::mark_shared_members`).
+    pub(super) shared_members: FxHashSet<SymbolId>,
 }
 
 /// What all checkers of a store have together.
@@ -216,6 +225,9 @@ struct StoreLayouts {
     /// `NamedMembers::symbols`, by the declared table and its number of
     /// entries. One list for each: it is a part of the key of a layout.
     named: shared::PairMap<List<SymbolId>>,
+    /// `MemberLayouts::made_at_once`, for a merge of any checker. Few types
+    /// have an entry.
+    made_at_once: Mutex<FxHashMap<SymbolId, Vec<SymbolId>>>,
 }
 
 impl MemberLayouts {
@@ -224,6 +236,7 @@ impl MemberLayouts {
         let store = || StoreLayouts {
             by_key: HandleSet::shared(),
             named: shared::PairMap::shared(),
+            made_at_once: Mutex::default(),
         };
         Self {
             store: StoreOnly::new(shared, || Arc::new(store())),
@@ -236,14 +249,34 @@ impl MemberLayouts {
     pub fn share(&self) -> Self {
         Self {
             store: self.store.clone(),
+            shared_members: self.shared_members.clone(),
             ..Self::default()
         }
     }
 
-    /// Go `mergeModuleAugmentation` can change a declared table in place.
-    /// (Only the first checker of a store does this, before the others.)
-    pub(super) fn clear(&mut self) {
-        *self = Self::new(self.store.is_some());
+    fn add_made_at_once(&mut self, declared: SymbolId, member: SymbolId) {
+        if let Some(store) = self.store.get() {
+            let mut made = store
+                .made_at_once
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            made.entry(declared).or_default().push(member);
+        } else {
+            self.made_at_once.entry(declared).or_default().push(member);
+        }
+    }
+
+    fn made_at_once(&self, declared: SymbolId) -> Vec<SymbolId> {
+        let made = match self.store.get() {
+            Some(store) => store
+                .made_at_once
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(&declared)
+                .cloned(),
+            None => self.made_at_once.get(&declared).cloned(),
+        };
+        made.unwrap_or_default()
     }
 
     /// The layout with this key, or nil.
@@ -265,6 +298,13 @@ impl MemberLayouts {
         self.by_key.add(hash, layout.bits());
         layout
     }
+}
+
+/// Is `symbol` the result of a merge? A late bound symbol is not, and no
+/// merge changes it after its late binding.
+fn can_change_in_place(symbol: SymbolId) -> bool {
+    symbol.flags().intersects(SymbolFlags::TRANSIENT)
+        && !symbol.check_flags().intersects(CheckFlags::LATE)
 }
 
 impl MemberLayout {
@@ -581,13 +621,15 @@ impl Checker {
         if declared.is_nil() {
             return NamedMembers::default();
         }
-        let count = declared.slots() as u32;
-        if let Some(place) = self.member_layouts.named.get(declared, count) {
+        let version = self.merge_version as u32;
+        if let Some(place) = self.member_layouts.named.get(declared, version) {
             return self.member_layouts.named_members[place as usize];
         }
-        let key = pair(declared, count);
+        let key = pair(declared, declared.slots() as u32);
         let store = self.member_layouts.store.clone();
-        let symbols = store.get().and_then(|store| store.named.get(key));
+        // The start of the first checker changes tables in place.
+        let store = store.get().filter(|_| self.globals_complete);
+        let symbols = store.and_then(|store| store.named.get(key));
         let symbols = symbols.unwrap_or_else(|| {
             let mut named = Vec::with_capacity(declared.slots());
             for (id, symbol) in declared {
@@ -596,9 +638,7 @@ impl Checker {
                 }
             }
             let symbols = List::new(&self.heap, &named);
-            store
-                .get()
-                .map_or(symbols, |store| store.named.insert(key, symbols))
+            store.map_or(symbols, |store| store.named.insert(key, symbols))
         });
         let layouts = &mut self.member_layouts;
         let named = NamedMembers {
@@ -608,7 +648,7 @@ impl Checker {
         let answers = layouts.answers.len() + named.symbols.len().div_ceil(32) * 2;
         layouts.answers.resize(answers, Answers::default());
         let place = layouts.named_members.len() as u32;
-        layouts.named.insert(declared, count, place);
+        layouts.named.insert(declared, version, place);
         layouts.named_members.push(named);
         named
     }
@@ -617,13 +657,20 @@ impl Checker {
     /// of Go `instantiateSymbolTable`: which of the declared members does
     /// `instantiateSymbol` give back now? The others are new symbols of the
     /// type, so they count now and take their ids now, and are made when they
-    /// are read.
+    /// are read. `source` is the symbol that has the members.
     // PORT: an answer can change later, when the type of a member is known.
     pub(super) fn new_lazy_members(
         &mut self,
-        named: NamedMembers,
+        source: SymbolId,
+        named: &mut NamedMembers,
         mapper: MapperId,
     ) -> LazyMembers {
+        if self.merge_can_follow(source) && named.symbols.into_iter().any(can_change_in_place) {
+            // The new members are the named members of a layout that only
+            // this type has.
+            named.symbols = self.instantiate_named_members(named.symbols, mapper);
+            return LazyMembers::alloc(&self.heap);
+        }
         let mut ids = NewIds::default();
         let mut words: SmallVec<[u32; 4]> = SmallVec::new();
         let mut place = named.answers as usize;
@@ -679,6 +726,43 @@ impl Checker {
             lazy.set_more_shared(self.list(more));
         }
         lazy
+    }
+
+    /// Go copies the flags of a declared member when it instantiates the
+    /// member. Can a merge change the declared members of `symbol` after now?
+    /// - The start of the checker merges, and so does the late binding of
+    ///   `symbol`, which ends before most types of `symbol` are resolved.
+    /// - Another symbol can have the same members, and its late binding can
+    ///   come later. Then `symbol` has an entry in `merged_symbols`.
+    #[inline]
+    fn merge_can_follow(&self, symbol: SymbolId) -> bool {
+        !self.globals_complete || !self.open_tables.is_empty() || self.shares_members(symbol)
+    }
+
+    /// Go `instantiateSymbolTable`.
+    #[cold]
+    fn instantiate_named_members(
+        &mut self,
+        symbols: List<SymbolId>,
+        mapper: MapperId,
+    ) -> List<SymbolId> {
+        let mut members = Vec::with_capacity(symbols.len());
+        for symbol in symbols {
+            let member = self.instantiate_symbol(symbol, mapper);
+            if member != symbol && can_change_in_place(symbol) {
+                self.member_layouts.add_made_at_once(symbol, member);
+            }
+            members.push(member);
+        }
+        self.list(&members)
+    }
+
+    /// A merge changed `target` in place. In Go its instances have a pointer
+    /// to its data, and only their flags are their own.
+    pub(super) fn share_data_with_instances(&self, target: SymbolId) {
+        for member in self.member_layouts.made_at_once(target) {
+            member.share_data(target);
+        }
     }
 
     /// Does `instantiateSymbol` give back `symbol` itself? And is that final?
@@ -877,9 +961,10 @@ mod tests {
     }
 
     /// The cases of microsoft/TypeScript#64475, #64915, #65093 and #65529,
-    /// and of the reviews of #64915. The errors are the output of Go at the
-    /// pin, which makes all members in the resolve. Later versions give other
-    /// errors for `inheritedMemberOrder` and `circularDeclaredPropertyAccess`.
+    /// of the reviews of #64915, and of merges after a resolve. The errors are
+    /// the output of Go at the pin, which makes all members in the resolve.
+    /// Later versions give other errors for `inheritedMemberOrder` and
+    /// `circularDeclaredPropertyAccess`.
     #[test]
     fn the_cases_give_the_errors_of_eager_members() {
         let cases = [
@@ -898,6 +983,9 @@ mod tests {
             case!("declaredMemberThroughInterfaces"),
             case!("inheritedMemberOverOther", errors),
             case!("augmentationAfterLayout", errors),
+            case!("mergeAfterResolve", errors),
+            case!("lateBindingAfterResolve", errors),
+            case!("lateBindingOfSharedMembers", errors),
         ];
         for (name, text, errors) in cases {
             // The option lines at the top are not a part of the file, and the
@@ -944,6 +1032,24 @@ mod tests {
             }
             assert_eq!(found, expected, "{name}");
         }
+    }
+
+    /// Go shares the data of a declared member with its instances: they have
+    /// the declaration of a merge after the resolve, but not its flags.
+    #[test]
+    fn an_instance_has_the_declaration_of_a_later_merge() {
+        let text = include_str!("../../tests/fixtures/lazy_members/mergeAfterResolve.ts");
+        let mut files = Vec::new();
+        for file in text.split("// @filename: ").skip(1) {
+            let (name, text) = file.split_once('\n').expect("a name and a text");
+            files.push((name, text.to_string()));
+        }
+        files.push(("a.ts", "type T0 = typeof import(\"./foo\").foo;\n".into()));
+        with_diagnostics_of_a(&files, OPTIONS, |c, _, types| {
+            let changed = c.get_property_of_type(types[0], "changed");
+            assert_eq!(changed.declarations().len(), 3);
+            assert!(!changed.flags().intersects(SymbolFlags::OPTIONAL));
+        });
     }
 
     /// Two instantiations share the layout. A lookup makes one member, an

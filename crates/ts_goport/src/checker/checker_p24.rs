@@ -2,6 +2,7 @@
 //! intersection properties, apparent and reduced types, type arguments and
 //! defaults, named members, and the core of type instantiation.
 
+use crate::checker::costs::is_time_to_count;
 use crate::checker::utilities_p1::{NO_SORT_ORDER, SymbolSortKey};
 use crate::prelude::*;
 use goport_cell::once::OnceLock;
@@ -966,8 +967,13 @@ impl Checker {
                 let frame = self.begin();
                 // The flag can be seen before the answer.
                 self.show_part(ReducedIntersection(t), t);
+                let reads = self.unfinished_reads();
                 let is_never = !self.is_mapping_of_same_object_type(&t.types())
                     && self.some_property_reduces_to_never(t);
+                if is_never && self.unfinished_reads() != reads {
+                    // Who has seen the flag has another answer.
+                    self.never_final();
+                }
                 reduced = if is_never { self.never_type } else { t };
                 reduced = self.settle_part(frame, ReducedIntersection(t), reduced);
             }
@@ -1392,15 +1398,19 @@ impl Checker {
                 _ => panic!("Unhandled case in getTypeArguments"),
             }
         }
+        let resolved;
         if self.pop_type_resolution() {
-            if self.get(slot).is_nil() {
+            resolved = if self.get(slot).is_nil() {
                 let resolved = self.instantiate_types(&type_arguments, d.mapper());
-                return self.finish(frame, slot, self.list_non_nil(&resolved));
-            }
+                self.list_non_nil(&resolved)
+            } else {
+                List::NIL
+            };
         } else {
+            resolved = List::build(&self.heap, type_parameter_count, |_| self.error_type);
             if self.get(slot).is_nil() {
-                let errors = List::build(&self.heap, type_parameter_count, |_| self.error_type);
-                let _ = self.set(slot, errors);
+                // The text of the error can ask for them.
+                let _ = self.set(slot, resolved);
             }
             let error_node = if node.is_some() {
                 node
@@ -1424,8 +1434,7 @@ impl Checker {
                 );
             }
         }
-        self.end_known(frame, slot);
-        self.get(slot)
+        self.finish_first(frame, slot, resolved)
     }
 
     // Go: checker/checker.go:22430 getEffectiveTypeArguments
@@ -1550,8 +1559,8 @@ impl Checker {
         let slot = d.resolved_default_type();
         let default_type = self.get(slot);
         if default_type.is_nil() {
-            let frame = self.begin();
             if d.target().is_some() {
+                let frame = self.begin_fact(slot);
                 let target_default = self.get_resolved_type_parameter_default(d.target());
                 let instantiated = if target_default.is_some() {
                     self.instantiate_type(target_default, d.mapper())
@@ -1560,8 +1569,10 @@ impl Checker {
                 };
                 return self.finish(frame, slot, instantiated);
             } else {
+                let frame = self.begin();
                 // To block recursion, set the initial value to the resolvingDefaultType.
-                self.set_unfinished(slot, self.resolving_default_type);
+                // In a circle of defaults the first question decides which one is circular.
+                self.set_unfinished_cycle(slot, self.resolving_default_type);
                 let mut default_type = self.no_constraint_type;
                 let default_declaration = t
                     .symbol()
@@ -1573,12 +1584,12 @@ impl Checker {
                 if let Some(default_declaration) = default_declaration {
                     default_type = self.get_type_from_type_node(default_declaration);
                 }
-                if self.get(slot) == self.resolving_default_type {
+                if self.get_result(slot) == self.resolving_default_type {
                     // If we have not been called recursively, set the correct default type.
                     return self.settle(frame, slot, default_type);
                 }
+                self.end(frame);
             }
-            self.end(frame);
         } else if default_type == self.resolving_default_type {
             // If we are called recursively for this type parameter, mark the default as circular.
             return self.set(slot, self.circular_constraint_type);
@@ -1793,9 +1804,10 @@ impl Checker {
             return t;
         }
         // PORT: Go tests for a depth of 100 here, which is the greatest
-        // `deepest_instantiation`.
+        // `deepest_instantiation`, and for a count of 5,000,000. The count
+        // stays there, and `is_time_to_count` says yes.
         if (self.instantiation_stack.len() >= self.deepest_instantiation
-            || self.instantiation_count >= 5_000_000)
+            || is_time_to_count(self.instantiation_count))
             && !self.instantiate_deeper()
         {
             return self.instantiation_depth_limit(t);

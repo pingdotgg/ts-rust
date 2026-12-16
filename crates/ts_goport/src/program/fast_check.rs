@@ -463,7 +463,7 @@ impl Pass {
             });
             self.check_declarations(file);
             with_checker_at(me, |checker| {
-                if checker.limit_decides || checker.first_file_decides {
+                if checker.limit_decides.get() || checker.first_file_decides {
                     checker.stop_workers("a sign in a declaration");
                 }
                 checker.end_file();
@@ -485,7 +485,9 @@ impl Pass {
     // has checked, while others still check. `get_declaration_diagnostics`
     // finds them in the cache.
     fn check_declarations(&self, file: Node) {
-        if self.declarations && !self.lock().has_errors {
+        // The check of the file can have ended early. Then this checker does
+        // not have its types.
+        if self.declarations && !self.is_stopped() && !self.lock().has_errors {
             get_declaration_diagnostics_for_file(file);
         }
     }
@@ -501,12 +503,12 @@ impl Pass {
         is_new: bool,
     ) -> bool {
         let file = self.files[i];
-        checker.limit_decides = false;
+        checker.limit_decides.set(false);
         checker.first_file_decides = false;
         checker.cycle_decides = false;
         checker.unsettled = None;
         let mut answer = self.ask(checker, file, check);
-        let limit = std::mem::take(&mut checker.limit_decides);
+        let limit = checker.limit_decides.take();
         let first = std::mem::take(&mut checker.first_file_decides);
         // The errors do not tell each cycle.
         let has_cycle = std::mem::take(&mut checker.cycle_decides);
@@ -614,7 +616,10 @@ impl Pass {
         (signs <= self.most_signs && !self.is_stopped()).then(|| {
             let mut alone = Box::new(Checker::as_go(me));
             alone.is_stopped.clone_from(&checker.is_stopped);
-            self.ask(&mut alone, file, check)
+            let answer = self.ask(&mut alone, file, check);
+            // The start of `alone` has ended this for the thread.
+            goport_cell::writers::begin();
+            answer
         })
     }
 
@@ -681,8 +686,9 @@ impl Pass {
         let mut places = vec![(0, 0); self.files.len()];
         let program = go_frontend_program().expect("a program of the command line");
         let files = held_tables(prog()).source_files.clone();
-        let checkers = Some(program.options().checkers.map_or(4, i64::from));
-        let count = checker_count_of(false, checkers, files.len(), Default::default);
+        // Not the count of threads that this pass has.
+        let count = program.options().checkers.map_or(4, i64::from);
+        let count = limit_checkers(count, files.len());
         let checkers = ls_program::get_checker_associations(&program, count);
         for (at, (file, checker)) in files.iter().zip(checkers).enumerate() {
             if let Some(i) = self.position[file.file_index()] {

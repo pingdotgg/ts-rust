@@ -15,6 +15,7 @@ pub trait Scalar: Copy + 'static {
     /// Bytes of the field: 1, 2, 4 or 8.
     const SIZE: usize;
     fn load(h: u32, offset: usize) -> Self;
+    #[cfg_attr(debug_assertions, track_caller)]
     fn store(h: u32, offset: usize, value: Self);
 }
 
@@ -28,6 +29,7 @@ macro_rules! scalar_int {
                 raw::$load(h, offset)
             }
             #[inline(always)]
+            #[cfg_attr(debug_assertions, track_caller)]
             fn store(h: u32, offset: usize, value: Self) {
                 raw::$store(h, offset, value);
             }
@@ -51,6 +53,7 @@ macro_rules! scalar_signed {
                 <$unsigned>::load(h, offset).cast_signed()
             }
             #[inline(always)]
+            #[cfg_attr(debug_assertions, track_caller)]
             fn store(h: u32, offset: usize, value: Self) {
                 <$unsigned>::store(h, offset, value.cast_unsigned());
             }
@@ -67,6 +70,7 @@ impl Scalar for f64 {
         Self::from_bits(raw::load64(h, offset))
     }
     #[inline(always)]
+    #[cfg_attr(debug_assertions, track_caller)]
     fn store(h: u32, offset: usize, value: Self) {
         raw::store64(h, offset, value.to_bits());
     }
@@ -79,6 +83,7 @@ impl Scalar for bool {
         raw::load8(h, offset) != 0
     }
     #[inline(always)]
+    #[cfg_attr(debug_assertions, track_caller)]
     fn store(h: u32, offset: usize, value: Self) {
         raw::store8(h, offset, u8::from(value));
     }
@@ -131,6 +136,7 @@ macro_rules! word_scalar {
                 $crate::list::Word::from_bits($crate::heap::raw::load32(h, offset))
             }
             #[inline(always)]
+            #[cfg_attr(debug_assertions, track_caller)]
             fn store(h: u32, offset: usize, value: Self) {
                 $crate::heap::raw::store32(h, offset, $crate::list::Word::to_bits(value));
             }
@@ -151,6 +157,7 @@ macro_rules! scalar_newtype {
                 Self(<$inner as $crate::list::Scalar>::load(h, offset))
             }
             #[inline(always)]
+            #[cfg_attr(debug_assertions, track_caller)]
             fn store(h: u32, offset: usize, value: Self) {
                 <$inner as $crate::list::Scalar>::store(h, offset, value.0);
             }
@@ -244,6 +251,7 @@ macro_rules! heap_struct {
                     $crate::load_field!($ty, self.0, $offset $(, $lazy)?)
                 }
                 #[inline(always)]
+                #[cfg_attr(debug_assertions, track_caller)]
                 pub fn $set(self, value: $ty) {
                     const { $crate::list::check_field::<$ty>($offset, $size) };
                     $crate::store_field!($ty, self.0, $offset, value $(, $lazy)?);
@@ -356,6 +364,7 @@ macro_rules! heap_bits {
                     $crate::heap::raw::load16(self.bits(), $offset) & (1 << $bit) != 0
                 }
                 #[inline]
+                #[cfg_attr(debug_assertions, track_caller)]
                 pub fn $set(self, value: bool) {
                     const { $crate::list::check_field::<u16>($offset, $name::BYTES) };
                     let bits = $crate::heap::raw::load16(self.bits(), $offset);
@@ -369,6 +378,7 @@ macro_rules! heap_bits {
                     /// Sets the bit when `value` is true. `shared`: other
                     /// threads can set the other bits of the object now.
                     #[inline]
+                    #[cfg_attr(debug_assertions, track_caller)]
                     pub fn $put(self, value: bool, shared: bool) {
                         if !value {
                         } else if shared {
@@ -527,6 +537,7 @@ impl<T: 'static> Scalar for List<T> {
         Self::from_bits(raw::load32(h, offset))
     }
     #[inline(always)]
+    #[cfg_attr(debug_assertions, track_caller)]
     fn store(h: u32, offset: usize, value: Self) {
         raw::store32(h, offset, value.0);
     }
@@ -797,6 +808,7 @@ impl<T: 'static> Scalar for Slots<T> {
         Self(List::load(h, offset))
     }
     #[inline(always)]
+    #[cfg_attr(debug_assertions, track_caller)]
     fn store(h: u32, offset: usize, value: Self) {
         List::store(h, offset, value.0);
     }
@@ -900,6 +912,7 @@ impl Scalar for Str {
         Self(raw::load32(h, offset))
     }
     #[inline(always)]
+    #[cfg_attr(debug_assertions, track_caller)]
     fn store(h: u32, offset: usize, value: Self) {
         raw::store32(h, offset, value.0);
     }
@@ -1045,7 +1058,10 @@ mod tests {
         } else {
             0
         };
-        assert_eq!((first.flags(), last.flags()), (freed, freed));
+        // 0: another test has the page by now.
+        for old in [first, last] {
+            assert!([freed, 0].contains(&old.flags()));
+        }
         let again = Bump::new();
         for _ in 0..N {
             assert_eq!(Pair::alloc(&again).flags(), 0);

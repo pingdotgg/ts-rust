@@ -13,6 +13,7 @@
 //!
 //! A type store that checkers share needs the same rules.
 
+use crate::checker::costs::{INSTANTIATION_LIMIT, is_time_to_count};
 use crate::checker::store_stats::Stats;
 use crate::diagnostics::Message;
 use crate::prelude::*;
@@ -270,15 +271,21 @@ impl Checker {
     }
 
     /// The instantiation that starts is nested deeper than all others in the
-    /// evaluation that runs. False at a limit of Go (checker.go:22608).
+    /// evaluation that runs, or it is time to count. False at a limit of Go
+    /// (checker.go:22608).
     #[cold]
     #[inline(never)]
     pub fn instantiate_deeper(&mut self) -> bool {
         let depth = self.instantiation_stack.len();
-        if depth == 100 || self.instantiation_count >= 5_000_000 {
+        if depth == 100 || self.instantiation_count >= INSTANTIATION_LIMIT {
             return false;
         }
-        self.deepest_instantiation = depth + 1;
+        if depth >= self.deepest_instantiation {
+            self.deepest_instantiation = depth + 1;
+        }
+        if self.has_frames() && is_time_to_count(self.instantiation_count) {
+            self.note_instantiations();
+        }
         true
     }
 
@@ -333,9 +340,9 @@ impl Checker {
     /// program is checked again as Go does.
     #[cold]
     #[inline(never)]
-    pub fn reach_limit(&mut self) {
+    pub fn reach_limit(&self) {
         if self.shared_rules.limits {
-            self.limit_decides = true;
+            self.limit_decides.set(true);
             self.stop_workers("a limit");
         }
     }
@@ -346,8 +353,10 @@ impl Checker {
     /// asks needs its own sign.
     #[cold]
     #[inline(never)]
-    pub fn reach_silent_limit(&mut self) {
-        self.limit_decides |= self.shared_rules.limits;
+    pub fn reach_silent_limit(&self) {
+        if self.shared_rules.limits {
+            self.limit_decides.set(true);
+        }
         self.never_final();
     }
 
