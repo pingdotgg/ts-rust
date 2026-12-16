@@ -60,30 +60,29 @@ pub(crate) fn outputs_overlap(
 /// through a symbolic link get one key. A key is None when it cannot be
 /// trusted: then the name can be any file.
 pub(crate) struct PathKeys<'a> {
-    fs: &'a dyn Fs,
+    fs: &'a Rc<dyn Fs>,
     compare: &'a ComparePathsOptions,
-    /// True on the OS file system. The `Fs` trait (Go `vfs.FS`) cannot read
-    /// a link or count hard links, so these are read on the OS file system
-    /// only (not in tests).
-    os: bool,
 }
 
 impl<'a> PathKeys<'a> {
     /// `fs` and `compare` are as in `outputs_overlap`.
     pub(crate) fn new(fs: &'a Rc<dyn Fs>, compare: &'a ComparePathsOptions) -> Self {
-        PathKeys {
-            fs: &**fs,
-            compare,
-            os: is_wrapped_os_fs(fs),
-        }
+        PathKeys { fs, compare }
+    }
+
+    /// True on the OS file system. The `Fs` trait (Go `vfs.FS`) cannot read
+    /// a link or count hard links, so these are read on the OS file system
+    /// only (not in tests, and not in the wasm module).
+    fn os(&self) -> bool {
+        is_wrapped_os_fs(self.fs)
     }
 
     /// The key of the file or directory `name`: `to_path` of its real path
     /// (`real_path`). None when `real_path` cannot trust the real path.
     pub(crate) fn key(&self, name: &str) -> Option<String> {
-        let read_link: fn(&str) -> Option<String> = if self.os { os_read_link } else { |_| None };
+        let read_link: fn(&str) -> Option<String> = if self.os() { os_read_link } else { |_| None };
         let path = get_normalized_absolute_path(name, &self.compare.current_directory);
-        let real = real_path(self.fs, read_link, &path)?;
+        let real = real_path(&**self.fs, read_link, &path)?;
         Some(to_path(&real, "", self.compare.use_case_sensitive_file_names).into_string())
     }
 
@@ -92,7 +91,7 @@ impl<'a> PathKeys<'a> {
     /// writes a file in place) changes it, and that name can be any file.
     pub(crate) fn build_info_key(&self, name: &str) -> Option<String> {
         let path = get_normalized_absolute_path(name, &self.compare.current_directory);
-        if self.os && os_hard_linked(&path) {
+        if self.os() && os_hard_linked(&path) {
             return None;
         }
         self.key(&path)
