@@ -1252,7 +1252,8 @@ impl Checker {
             && !source_alias.type_arguments().is_empty()
             && target_alias.is_some()
             && source_alias.symbol() == target_alias.symbol()
-            && !(self.is_marker_type(source) || self.is_marker_type(target))
+            && !self.is_marker_type(source, true)
+            && !self.is_marker_type(target, true)
         {
             let variances = self.get_alias_variances(source_alias.symbol());
             if variances.is_empty() {
@@ -2066,8 +2067,8 @@ impl Checker {
                 && target_object_flags.intersects(ObjectFlags::REFERENCE)
                 && source.target() == target.target()
                 && !self.is_tuple_type(source)
-                && !self.is_marker_type(source)
-                && !self.is_marker_type(target)
+                && !self.is_marker_type(source, false)
+                && !self.is_marker_type(target, false)
             {
                 // When strictNullChecks is disabled, the element type of the empty array literal is undefinedWideningType,
                 // and an empty array literal wouldn't be assignable to a `never[]` without this check.
