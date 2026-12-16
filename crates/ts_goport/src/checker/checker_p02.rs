@@ -101,12 +101,9 @@ impl Checker {
                     .into_iter()
                     .find(|&d| is_type_alias_declaration(d))
                     .unwrap_or(Node::NIL);
-                let symbol_name = symbol_name(symbol);
-                self.error(
-                    decl,
-                    diag::Global_type_0_must_have_1_type_parameter_s,
-                    args![symbol_name, arity],
-                );
+                let args = args![symbol_name(symbol), arity];
+                let message = diag::Global_type_0_must_have_1_type_parameter_s;
+                self.report_to_reader(|c| c.error(decl, message, args));
             }
             return SymbolId::NIL;
         }
@@ -144,21 +141,15 @@ impl Checker {
                 }
                 if report_errors {
                     let decl = self.get_global_type_declaration(symbol);
-                    let symbol_name = symbol_name(symbol);
-                    self.error(
-                        decl,
-                        diag::Global_type_0_must_have_1_type_parameter_s,
-                        args![symbol_name, arity],
-                    );
+                    let args = args![symbol_name(symbol), arity];
+                    let message = diag::Global_type_0_must_have_1_type_parameter_s;
+                    self.report_to_reader(|c| c.error(decl, message, args));
                 }
             } else if report_errors {
                 let decl = self.get_global_type_declaration(symbol);
-                let symbol_name = symbol_name(symbol);
-                self.error(
-                    decl,
-                    diag::Global_type_0_must_be_a_class_or_interface_type,
-                    args![symbol_name],
-                );
+                let args = args![symbol_name(symbol)];
+                let message = diag::Global_type_0_must_be_a_class_or_interface_type;
+                self.report_to_reader(|c| c.error(decl, message, args));
             }
         }
         if arity != 0 {
@@ -557,6 +548,9 @@ impl Checker {
 
     // Go: checker/checker.go:1566 symbolReferenced
     pub fn symbol_referenced(&mut self, symbol: SymbolId, meaning: SymbolFlags) {
+        if self.job.hides_uses {
+            return;
+        }
         self.add_reference_kinds(symbol, meaning);
     }
 

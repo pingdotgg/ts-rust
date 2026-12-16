@@ -106,6 +106,8 @@ pub struct FileJob {
     pub(super) is_lost: bool,
     /// The job makes the outputs of its file (`Checker::begin_outputs`).
     makes_outputs: bool,
+    /// No name counts as used (`Checker::find_misplaced_target`).
+    pub(super) hides_uses: bool,
     /// The check of the file can lose an error that others find: in a print
     /// inside of a print, or of a callback that a callback has added.
     pub hides_errors: bool,
@@ -739,6 +741,23 @@ impl Checker {
     /// needs the fact must find them.
     pub(crate) fn report_to_reader<T>(&mut self, compute: impl FnOnce(&mut Self) -> T) -> T {
         self.with_special_errors(Reach::Later, compute)
+    }
+
+    /// Finds the target of `alias`, which is where no alias can be. The check of
+    /// its file does not ask for the target, but an error or a print that looks
+    /// at all names does. So each job finds it itself, and a name in it counts as
+    /// used only in the check of its file.
+    pub(crate) fn find_misplaced_target(
+        &mut self,
+        alias: Node,
+        find: impl FnOnce(&mut Self) -> SymbolId,
+    ) -> SymbolId {
+        self.only_for_job();
+        let is_foreign = get_source_file_of_node(alias) != self.checking_file;
+        let outer = std::mem::replace(&mut self.job.hides_uses, is_foreign);
+        let target = self.report_to_reader(find);
+        self.job.hides_uses = outer;
+        target
     }
 
     /// Runs `check` for a parameter or a part of its pattern. Without a body the

@@ -1106,21 +1106,28 @@ fn misplaced_module_error(node: Node, module_name: Node) -> Option<(Node, &'stat
 /// finds the errors of that.
 pub(crate) fn is_misplaced_alias(alias: Node) -> bool {
     let mut statement = alias;
-    while !is_module_block(statement.parent()) {
-        statement = statement.parent();
+    let module_name = loop {
+        match statement.kind() {
+            SyntaxKind::ImportDeclaration
+            | SyntaxKind::ImportEqualsDeclaration
+            | SyntaxKind::ExportDeclaration => break get_external_module_name(statement),
+            SyntaxKind::ExportAssignment => break Node::NIL,
+            _ => statement = statement.parent(),
+        }
         if statement.is_nil() {
             return false;
         }
-    }
-    let module_name = match statement.kind() {
-        SyntaxKind::ImportDeclaration
-        | SyntaxKind::ImportEqualsDeclaration
-        | SyntaxKind::ExportDeclaration => get_external_module_name(statement),
-        _ => Node::NIL,
     };
-    module_name.is_some()
-        && is_string_literal(module_name)
-        && misplaced_module_error(statement, module_name).is_some()
+    match statement.parent().kind() {
+        SyntaxKind::SourceFile | SyntaxKind::ModuleDeclaration => false,
+        SyntaxKind::ModuleBlock => {
+            module_name.is_some()
+                && is_string_literal(module_name)
+                && misplaced_module_error(statement, module_name).is_some()
+        }
+        // `Checker::check_grammar_module_element_context`
+        _ => true,
+    }
 }
 
 // Go: checker/checker.go:5548 hasTypeJsonImportAttribute

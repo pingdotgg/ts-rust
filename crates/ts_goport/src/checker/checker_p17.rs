@@ -1707,7 +1707,7 @@ impl Checker {
             return SymbolId::NIL;
         }
         if self.has_frames() && is_misplaced_alias(node) {
-            return self.report_to_reader(|c| c.find_target_of_alias_declaration(node));
+            return self.find_misplaced_target(node, |c| c.find_target_of_alias_declaration(node));
         }
         self.find_target_of_alias_declaration(node)
     }

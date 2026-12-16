@@ -1260,11 +1260,33 @@ impl Checker {
         t.object_flags().intersects(ObjectFlags::MAPPED) && self.is_generic_mapped_type_worker(t)
     }
 
-    /// The body of `is_generic_mapped_type` for a mapped type.
+    /// The body of `is_generic_mapped_type` for a mapped type. These calls are
+    /// nested when a key is a mapped type too, or has one.
+    ///
+    /// In a circle the first question decides which constraint is an error.
+    /// Fast mode asks in more orders than Go. In some of them a mapped type is
+    /// generic when it is generic. There Go overflows its stack.
     #[inline(never)]
     fn is_generic_mapped_type_worker(&mut self, t: TypeId) -> bool {
+        self.generic_mapped_depth += 1;
+        // Without a check of the program, no other thread waits for the end.
+        let is_over = |c: &Self| match c.is_stopped {
+            Some(_) => c.is_canceled(),
+            None => c.limit_decides.get(),
+        };
+        let is_endless = (self.is_fast() || self.is_stopped.is_some())
+            && (self.generic_mapped_depth > 100 || self.generic_mapped_depth > 1 && is_over(self));
+        if is_endless {
+            self.reach_limit();
+        }
+        let is_generic = !is_endless && self.has_generic_keys(t);
+        self.generic_mapped_depth -= 1;
+        is_generic
+    }
+
+    fn has_generic_keys(&mut self, t: TypeId) -> bool {
         let constraint = self.get_constraint_type_from_mapped_type(t);
-        if self.is_generic_key_type(constraint) {
+        if self.is_generic_index_type(constraint) {
             return true;
         }
         // A mapped type is generic if the 'as' clause references generic types other than the iteration type.
@@ -1275,42 +1297,11 @@ impl Checker {
             let type_parameter = self.get_type_parameter_from_mapped_type(t);
             let mapper = self.new_simple_type_mapper(type_parameter, constraint);
             let instantiated = self.instantiate_type(name_type, mapper);
-            if self.is_generic_key_type(instantiated) {
+            if self.is_generic_index_type(instantiated) {
                 return true;
             }
         }
         false
-    }
-
-    /// `is_generic_index_type` for the keys of a mapped type. When `t` is a
-    /// mapped type too, or has one, these calls are nested.
-    #[inline]
-    fn is_generic_key_type(&mut self, t: TypeId) -> bool {
-        let can_nest = (self.is_fast() || self.is_stopped.is_some())
-            && (t.object_flags().intersects(ObjectFlags::MAPPED)
-                || (t.flags())
-                    .intersects(TypeFlags::UNION_OR_INTERSECTION | TypeFlags::SUBSTITUTION)
-                    && self.get(GenericKind(t)) == ObjectFlags::NONE);
-        if can_nest {
-            return self.is_generic_key_type_nested(t);
-        }
-        self.is_generic_index_type(t)
-    }
-
-    /// In a circle the first question decides which constraint is an error.
-    /// Fast mode asks in more orders than Go. In some of them a mapped type is
-    /// generic when it is generic. There Go overflows its stack.
-    #[inline(never)]
-    fn is_generic_key_type_nested(&mut self, t: TypeId) -> bool {
-        self.generic_mapped_depth += 1;
-        let is_endless =
-            self.generic_mapped_depth > 100 || self.generic_mapped_depth > 1 && self.is_canceled();
-        if is_endless {
-            self.reach_limit();
-        }
-        let is_generic = !is_endless && self.is_generic_index_type(t);
-        self.generic_mapped_depth -= 1;
-        is_generic
     }
 
     // A union type which is reducible upon instantiation (meaning some members are removed under certain instantiations)
