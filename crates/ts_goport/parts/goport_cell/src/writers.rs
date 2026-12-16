@@ -14,13 +14,14 @@
 //! bit that says that it is public. The check needs no race: a write to a
 //! public object is found with one thread, too.
 
+#![allow(clippy::inline_always, clippy::large_stack_arrays)]
+
 /// A step that writes to the objects of all workers, as long as this lives.
 pub(crate) struct Shared(());
 
 /// Plain writes that are right for the objects of all threads: each thread
 /// writes an equal value, or a lock keeps them apart.
 #[inline(always)]
-#[allow(clippy::inline_always)]
 pub fn allow<T>(write: impl FnOnce() -> T) -> T {
     let _all = Shared::new();
     write()
@@ -198,7 +199,6 @@ mod on {
 
 /// A release build has no check.
 #[cfg(not(all(debug_assertions, target_pointer_width = "64")))]
-#[allow(clippy::inline_always)]
 mod on {
     use super::Shared;
 

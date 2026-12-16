@@ -156,12 +156,10 @@ struct Running {
 #[derive(Debug)]
 #[must_use]
 pub struct Statement {
-    /// `lost` of the statement around it.
-    outer_lost: Time,
-    /// `mixed` of the statement around it.
-    outer_mixed: usize,
-    /// `first_low` of the statement around it.
-    outer_first_low: Time,
+    /// `lost`, `mixed` and `first_low` of the statement around it.
+    lost: Time,
+    mixed: usize,
+    first_low: Time,
 }
 
 /// How a statement ended.
@@ -754,9 +752,9 @@ impl<P: Copy + PartialEq> Frames<P> {
         }
         let first_low = if keep { 0 } else { self.first_low };
         let statement = Statement {
-            outer_lost: std::mem::replace(&mut self.lost, FINAL),
-            outer_mixed: std::mem::replace(&mut self.mixed, NONE),
-            outer_first_low: std::mem::replace(&mut self.first_low, first_low),
+            lost: std::mem::replace(&mut self.lost, FINAL),
+            mixed: std::mem::replace(&mut self.mixed, NONE),
+            first_low: std::mem::replace(&mut self.first_low, first_low),
         };
         self.begin(0);
         statement
@@ -807,9 +805,9 @@ impl<P: Copy + PartialEq> Frames<P> {
         if is_quiet {
             let running = self.pop();
             self.low.set(running.outer);
-            self.first_low = statement.outer_first_low;
-            self.mixed = statement.outer_mixed;
-            self.lost = statement.outer_lost;
+            self.first_low = statement.first_low;
+            self.mixed = statement.mixed;
+            self.lost = statement.lost;
         }
         is_quiet
     }
@@ -821,12 +819,13 @@ impl<P: Copy + PartialEq> Frames<P> {
     ///
     /// See `start`.
     #[inline]
+    #[allow(clippy::needless_pass_by_value)] // A statement ends once.
     pub fn end_statement(&mut self, statement: Statement, mixed: usize) -> Ended<P> {
         let running = self.pop();
         let low = self.end_low(&running);
-        self.first_low = statement.outer_first_low;
-        self.mixed = statement.outer_mixed;
-        let lost = std::mem::replace(&mut self.lost, statement.outer_lost) != FINAL;
+        self.first_low = statement.first_low;
+        self.mixed = statement.mixed;
+        let lost = std::mem::replace(&mut self.lost, statement.lost) != FINAL;
         let older = running.older as usize;
         let is_lost = lost || mixed != NONE;
         let changes_stay = is_lost && self.has_changed_older(running.start);
