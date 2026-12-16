@@ -167,12 +167,6 @@ impl ParseTask {
             }
             TaskKind::File | TaskKind::Supplemental(_) => {}
         }
-        if let Some(load) = &mut worker_load
-            && load.complete
-        {
-            self.take_worker_load(loader, load);
-            return;
-        }
         let _trace = crate::tracing::get().map(|tr| {
             tr.push(
                 crate::tracing::Phase::Program,
@@ -197,10 +191,7 @@ impl ParseTask {
             let compiler_options = loader.opts.config.compiler_options();
             let allow_non_ts_extensions = compiler_options.allow_non_ts_extensions.is_true();
             if !allow_non_ts_extensions {
-                let canonical_file_name = get_canonical_file_name(
-                    &self.normalized_file_path,
-                    loader.host.fs().use_case_sensitive_file_names(),
-                );
+                let canonical_file_name = self.path.clone();
                 if !loader.is_supported_extension(&canonical_file_name) {
                     self.used_include_reason = true;
                     if has_js_file_extension(&canonical_file_name) {
@@ -231,10 +222,22 @@ impl ParseTask {
                 ..Default::default()
             };
         } else {
-            self.metadata = match worker_load {
-                Some(load) => load.meta,
+            self.metadata = match &mut worker_load {
+                Some(load) => {
+                    loader.note_worker_logs(&load.meta_logs);
+                    std::mem::take(&mut load.meta)
+                }
                 None => loader.load_source_file_meta_data(&self.normalized_file_path),
             };
+        }
+        // Not before the tests above, which a worker does not make: with the
+        // options of a referenced project it can find a file that this
+        // program does not support.
+        if let Some(load) = &mut worker_load
+            && load.complete
+        {
+            self.take_worker_load(loader, load);
+            return;
         }
         // The project host parses the file for its content mapper
         // supplemental files (tsgo#4712).
@@ -355,16 +358,17 @@ impl ParseTask {
         self.sub_tasks = to_parse_type_refs;
     }
 
-    /// `load` with the complete load of a parse worker: this thread takes the
-    /// file and makes the synthetic imports.
+    /// The rest of `load` with the complete load of a parse worker: this
+    /// thread takes the file and makes the synthetic imports.
     // PORT: not in Go.
     fn take_worker_load(&mut self, loader: &FileLoader, load: &mut FileLoad) {
-        loader.count_file(false);
-        self.metadata = std::mem::take(&mut load.meta);
         self.file = loader.parse_source_file(self);
         let Some(file) = self.file.clone() else {
             return;
         };
+        for logs in &load.logs {
+            loader.note_worker_logs(logs);
+        }
         self.outside_root = load.outside_root;
         self.sub_tasks = std::mem::take(&mut load.sub_tasks);
         self.resolutions_in_file = std::mem::take(&mut load.resolutions);
@@ -1966,6 +1970,8 @@ impl std::ops::Deref for WorkerParse {
 pub(crate) struct FileLoad {
     /// Go loadSourceFileMetaData. The worker parsed with it.
     meta: SourceFileMetaData,
+    /// The lookups behind `meta`.
+    meta_logs: LookupLogs,
     /// The config file and the source file of the project reference whose
     /// options and place the resolutions use.
     redirect: Option<(String, String)>,
@@ -1982,13 +1988,13 @@ pub(crate) struct FileLoad {
     /// import needs a diagnostic or a test that only the loader makes. Then
     /// only `meta` is of use.
     complete: bool,
-    /// The lookups behind the metadata, then those behind each resolution.
+    /// The lookups behind `resolutions`.
     logs: Vec<LookupLogs>,
 }
 
 /// The package.json lookups of a shared answer, and its file system lookups
 /// when the `tsc -b` host wants them (`SharedResolution`).
-type LookupLogs = (Arc<[PackageJsonLookup]>, Option<Arc<[StatLookup]>>);
+pub(super) type LookupLogs = (Arc<[PackageJsonLookup]>, Option<Arc<[StatLookup]>>);
 
 impl FileLoad {
     /// Adds the import `index` (less than 0: a synthetic import) of the file
@@ -2088,15 +2094,11 @@ fn take_file_load(loader: &FileLoader, task: &ParseTask) -> Option<Box<FileLoad>
             _ => return None,
         }
     };
-    for (package_jsons, lookups) in load.logs.drain(..) {
-        loader.note_worker_logs(&package_jsons, &lookups);
-    }
     let mapper = loader.project_reference_file_mapper.borrow();
     if load.complete && !mapper.is_empty() {
         let (redirect, file_name) = mapper.get_redirect_for_resolution(task);
         let redirect = redirect.map(|redirect| (redirect.config_name().to_string(), file_name));
-        load.complete =
-            load.redirect == redirect && mapper.get_parse_file_redirect(task).is_empty();
+        load.complete = load.redirect == redirect;
     }
     load.complete &= crate::tracing::get().is_none();
     #[cfg(test)]
@@ -3048,7 +3050,7 @@ impl PrefetchShared {
                 case_hash: case_hash(file.path()),
                 outside_root: input.outside_root,
                 synthetic: input.synthetic,
-                logs: vec![input.logs],
+                meta_logs: input.logs,
                 ..FileLoad::default()
             })
         });

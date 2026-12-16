@@ -15,6 +15,7 @@ pub mod alloc;
 mod arrays;
 pub mod atom;
 pub mod channel;
+pub mod cost;
 #[cfg(target_os = "linux")]
 mod exit;
 pub mod fact;
@@ -39,6 +40,7 @@ pub mod table;
 #[cfg(target_os = "linux")]
 mod thp;
 pub mod window;
+pub mod writers;
 /// Only Linux has settings for huge pages.
 #[cfg(not(target_os = "linux"))]
 mod thp {

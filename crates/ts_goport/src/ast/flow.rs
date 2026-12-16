@@ -21,6 +21,7 @@ use crate::prelude::*;
 use goport_cell::heap::{Bump, owner, raw};
 use goport_cell::heap_struct;
 use goport_cell::list::{List, Scalar};
+use goport_cell::writers::allow;
 
 heap_struct! {
     // Go: ast/flow.go:43 FlowNode
@@ -278,7 +279,7 @@ impl FlowNodeId {
     /// when two threads write the flow node.
     pub fn set_has_no_effects(self, checker: FlowFlags) {
         let checkers: FlowFlags = Scalar::load(self.bits(), NOTES);
-        Scalar::store(self.bits(), NOTES, checkers | checker);
+        allow(|| Scalar::store(self.bits(), NOTES, checkers | checker));
     }
 
     /// The references of `f` that the condition at this flow node mentions: all

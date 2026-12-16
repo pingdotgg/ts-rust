@@ -223,8 +223,8 @@ one() {
 }
 
 # profile <tsc> <out.profdata> [<out tiers.csv>]
-# On Linux two trainings of one tsc give the same profile, on any machine. The set runs from a copy in memory (/dev/shm), so
-# no thread waits for a disk, and file times and the order in a directory are the same. All threads get one CPU and
+# On Linux two trainings of one tsc give nearly the same profile. The set runs from a copy in memory (/dev/shm), so no
+# thread waits for a disk, and file times and the order in a directory are the same. All threads get one CPU and
 # the FIFO scheduler: a thread runs until it waits, and none loses counts to another (the counters are not atomic).
 # GOMAXPROCS keeps the 16 threads of a usual machine. Addresses, environment and working directory are fixed (the shell gives the
 # last one to the tsc, and a longer text there moves the stack), and pgo-train-rt.c fixes the clock.
