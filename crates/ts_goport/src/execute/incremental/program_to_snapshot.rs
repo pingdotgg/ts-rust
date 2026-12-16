@@ -159,6 +159,12 @@ impl ToProgramSnapshot<'_> {
         // so the jobs of every file are sent first and run in parallel; the
         // loop takes each result in file order. Binding comes first, as in
         // the first iteration of the loop (`file_affects_global_scope`).
+        // With `--singleThreaded` the WorkGroup of Go is a stack: the last
+        // file is first, and its bind has no trace event.
+        let single_threaded = self.program.single_threaded();
+        if let Some(&first) = files.last().filter(|_| single_threaded) {
+            bind_without_event(first);
+        }
         bind_all();
         // PORT: perf. Each job gets the file's set of the old snapshot, and
         // returns that set when the new set is the same (see
@@ -171,10 +177,9 @@ impl ToProgramSnapshot<'_> {
             });
             start_referenced_files_job(file, old)
         };
-        // With `--singleThreaded` the WorkGroup of Go is a stack: the last
-        // file is first. An import with attributes makes types in its job,
-        // so the order of the jobs shows in the type ids.
-        let reference_jobs: Vec<ReferencedFilesJob> = if self.program.single_threaded() {
+        // An import with attributes makes types in its job, so the order of
+        // the jobs shows in the type ids.
+        let reference_jobs: Vec<ReferencedFilesJob> = if single_threaded {
             let mut jobs: Vec<_> = files.iter().rev().map(start_job).collect();
             jobs.reverse();
             jobs

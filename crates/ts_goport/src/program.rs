@@ -1184,6 +1184,16 @@ fn give_private_name_class_ids(files: &[Node]) {
     }
 }
 
+/// In a trace, binds `file` with no "bindSourceFile" event, before
+/// `bind_all`: Go `fileAffectsGlobalScope`
+/// (incremental/programtosnapshot.go:262).
+pub fn bind_without_event(file: Node) {
+    if crate::tracing::get().is_some() && !source_file_is_bound(file) {
+        bind_source_file(file);
+        give_private_name_class_ids(&[file]);
+    }
+}
+
 /// Go program.go:450: the "bindSourceFile" event of one file, when tracing.
 fn trace_bind_source_file(file: Node) -> Option<crate::tracing::Pop> {
     crate::tracing::push(
