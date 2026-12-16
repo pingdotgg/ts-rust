@@ -15,13 +15,13 @@
 //! `release_program`. The loading thread keeps the frontend program and the
 //! checker pool of each version, by program id.
 
+use crate::checker::worker::{forget_ended_checkers, free_ended_checkers};
 use crate::execute::tsc::compile::CompileTimes;
 use crate::frontend::parser::ExternalModuleIndicatorOptions;
 use crate::frontend::tspath::{self, Path};
 use crate::gostd::{Context, context};
-use crate::prelude::*;
-use crate::checker::worker::{forget_ended_checkers, free_ended_checkers};
 use crate::modulespecifiers::host::{Lookups, use_lookups, with_lookups};
+use crate::prelude::*;
 use crate::switch::{OfThreads, Threads};
 use goport_cell::once::OnceLock;
 use goport_cell::store_only::{HAS_STORE, StoreOnly};
@@ -39,10 +39,10 @@ mod fast_check;
 mod file_jobs;
 mod file_queue;
 mod go_frontend;
+use file_jobs::run_file_jobs;
 pub(crate) use file_jobs::{
     plan_emit, print_files, run_as_statement, run_on_workers, start_planned_emit,
 };
-use file_jobs::run_file_jobs;
 pub mod ls_program;
 
 // ---------------------------------------------------------------------------
@@ -3279,7 +3279,12 @@ fn pool_get_global_diagnostics() -> Vec<Diagnostic> {
         let mut found = wait_job(send_job(0, |checker| checker.start_global_diagnostics()));
         with_pool(|pool| {
             found.extend(pool.pass.iter().flat_map(|pass| pass.globals()));
-            found.extend(pool.store.get().into_iter().flat_map(|store| store.late_globals.clone()));
+            found.extend(
+                pool.store
+                    .get()
+                    .into_iter()
+                    .flat_map(|store| store.late_globals.clone()),
+            );
         });
         return sort_and_deduplicate_diagnostics(found);
     }
@@ -3450,8 +3455,8 @@ pub fn collect_checker_diagnostics_with(
             return Vec::new();
         }
         let known = known_diagnostics(&[file], collect).and_then(|mut known| known.pop());
-        let result = known
-            .unwrap_or_else(|| with_type_checker_for_file(file, move |c| collect(c, file)));
+        let result =
+            known.unwrap_or_else(|| with_type_checker_for_file(file, move |c| collect(c, file)));
         // #4712
         return filter_and_sort_diagnostics(result);
     }
@@ -3475,7 +3480,11 @@ fn keep_checked(files: &[Node], check: fast_check::Check, diagnostics: &[Vec<Dia
     };
     if pool_has_store() {
         let answers: Vec<_> = files.iter().zip(diagnostics).filter_map(answer).collect();
-        with_pool(|pool| pool.store.get_mut().map(|store| store.checked.extend(answers)));
+        with_pool(|pool| {
+            pool.store
+                .get_mut()
+                .map(|store| store.checked.extend(answers))
+        });
     }
 }
 
@@ -3845,7 +3854,10 @@ pub fn send_declaration_diagnostics_job(source_file: Node) -> CheckerJob<Vec<Dia
 /// answers in the cache.
 pub fn find_declaration_diagnostics(files: impl Iterator<Item = Node>) {
     if uses_store() {
-        run_file_jobs(&files.collect::<Vec<_>>(), get_declaration_diagnostics_for_file);
+        run_file_jobs(
+            &files.collect::<Vec<_>>(),
+            get_declaration_diagnostics_for_file,
+        );
     }
 }
 
@@ -3863,9 +3875,8 @@ fn get_declaration_diagnostics_for_file(source_file: Node) -> Vec<Diagnostic> {
     }
 
     let host = new_emit_host(source_file);
-    let work = || {
-        run_as_statement(|_| get_declaration_diagnostics_worker(host.clone(), source_file))
-    };
+    let work =
+        || run_as_statement(|_| get_declaration_diagnostics_worker(host.clone(), source_file));
     let (diagnostics, lookups) = with_lookups(|| {
         file_jobs::answer_in_job(source_file, work, |a, b| fast_check::same_diagnostics(a, b))
     });
@@ -3892,9 +3903,7 @@ pub(crate) fn with_shared_variances<R>(
 }
 
 /// Runs `f` with Go `Program.declarationDiagnosticCache`, locked.
-fn with_declaration_diagnostic_cache<R>(
-    f: impl FnOnce(&mut DeclarationDiagnostics) -> R,
-) -> R {
+fn with_declaration_diagnostic_cache<R>(f: impl FnOnce(&mut DeclarationDiagnostics) -> R) -> R {
     with_tables(|tables| {
         f(&mut tables
             .declaration_diagnostic_cache

@@ -96,7 +96,9 @@ pub(crate) fn use_lookups(lookups: &Lookups) {
     };
     let is_in_work = LOOKUPS.with_borrow_mut(|outer| {
         let outer = outer.as_mut();
-        outer.map(|outer| outer.extend(lookups.iter().cloned())).is_some()
+        outer
+            .map(|outer| outer.extend(lookups.iter().cloned()))
+            .is_some()
     });
     if !is_in_work {
         crate::program::with_host_fs_cache(|cache| {
@@ -170,7 +172,10 @@ impl HostFsCache {
     ) -> Arc<InfoCacheEntry> {
         let mut entries = write(&self.package_json_info);
         self.note_lookup(&key, !entries.contains_key(&key));
-        entries.entry(key).or_insert_with(|| Arc::new(entry)).clone()
+        entries
+            .entry(key)
+            .or_insert_with(|| Arc::new(entry))
+            .clone()
     }
 
     /// Calls `f` with the key, package directory, `DirectoryExists` and

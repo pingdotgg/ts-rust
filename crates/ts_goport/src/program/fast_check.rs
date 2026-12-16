@@ -710,7 +710,9 @@ impl Pass {
             return None;
         }
         let mut state = self.lock();
-        std::mem::take(&mut state.lookups).iter().for_each(use_lookups);
+        std::mem::take(&mut state.lookups)
+            .iter()
+            .for_each(use_lookups);
         let results = state.results.iter_mut();
         Some(
             results

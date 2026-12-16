@@ -51,10 +51,10 @@ use crate::checker::checker_p01::{
 };
 use crate::checker::checker_p21::SHOWS_PART;
 use crate::checker::file_job::Visible;
-use crate::modulespecifiers::host::{forget_lookups, lookup_count};
 use crate::checker::relater_p1::{CacheKeyMap, RelationKey, RelationKind, fold_mul};
 use crate::checker::store_stats::Stats;
 use crate::checker::tables::{Instantiations, Table};
+use crate::modulespecifiers::host::{forget_lookups, lookup_count};
 use crate::prelude::*;
 use goport_cell::fact::{Fact, Write, commit, wait_for};
 use goport_cell::frames::{Ended, Group, Private, Statement};

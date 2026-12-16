@@ -1322,7 +1322,11 @@ impl Checker {
         if !self.is_alias_marked(symbol) {
             self.alias_symbol_links(symbol).set_referenced(true);
             if self.has_frames() && self.job.emits() {
-                self.job.outputs().marked_aliases.get_or_insert_default().insert(symbol);
+                self.job
+                    .outputs()
+                    .marked_aliases
+                    .get_or_insert_default()
+                    .insert(symbol);
             }
             let node = self.get_declaration_of_alias_symbol(symbol);
             if node.is_nil() {

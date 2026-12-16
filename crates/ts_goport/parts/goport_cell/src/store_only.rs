@@ -46,16 +46,19 @@ impl<T> StoreOnly<T> {
 
 #[cfg(target_family = "wasm")]
 impl<T> StoreOnly<T> {
+    #[must_use]
     pub fn new(_: bool, _: impl FnOnce() -> T) -> Self {
         Self::default()
     }
 
-    #[inline(always)]
+    #[inline]
+    #[must_use]
     pub fn get(&self) -> Option<&T> {
         None
     }
 
-    #[inline(always)]
+    #[inline]
+    #[must_use]
     pub fn get_mut(&mut self) -> Option<&mut T> {
         None
     }

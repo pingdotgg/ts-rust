@@ -26,10 +26,10 @@ use crate::printer::EmitResolver;
 use crate::program::EmitHost;
 use crate::sourcemap::generator::{Generator, new_generator};
 use crate::transformers::reference_resolver::BinderReferenceResolver;
-use goport_cell::store_only::HAS_STORE;
 use crate::transformers::transformer::{
     EmitResolverReferenceResolver, TransformOptions, TransformReferenceResolver, TransformerBox,
 };
+use goport_cell::store_only::HAS_STORE;
 
 // Go: compiler/emitter.go:24 EmitOnly
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

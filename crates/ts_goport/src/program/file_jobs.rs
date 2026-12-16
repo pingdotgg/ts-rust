@@ -48,7 +48,11 @@ struct State<R> {
 impl<R> FileJobs<R> {
     fn new(files: Vec<Node>, work: impl Fn(Node) -> R + Send + Sync + 'static) -> Self {
         Self {
-            places: files.iter().enumerate().map(|(i, &file)| (file, i)).collect(),
+            places: files
+                .iter()
+                .enumerate()
+                .map(|(i, &file)| (file, i))
+                .collect(),
             work: Box::new(work),
             state: Mutex::new(State {
                 results: files.iter().map(|_| None).collect(),
@@ -124,7 +128,11 @@ impl<R> FileJobs<R> {
     /// The program has the global diagnostics of the jobs from now on.
     fn give_globals(&self) {
         let globals = std::mem::take(&mut self.lock().globals);
-        with_pool(|pool| pool.store.get_mut().map(|store| store.late_globals.extend(globals)));
+        with_pool(|pool| {
+            pool.store
+                .get_mut()
+                .map(|store| store.late_globals.extend(globals))
+        });
     }
 
     /// The result for `file`, which the caller uses.

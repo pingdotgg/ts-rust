@@ -269,7 +269,9 @@ impl Checker {
         let mut job = std::mem::take(&mut self.job);
         // Its heap holds objects that the others use.
         let outputs = job.outputs.get_mut();
-        outputs.and_then(|outputs| outputs.other_order.take()).map(keep_heap);
+        outputs
+            .and_then(|outputs| outputs.other_order.take())
+            .map(keep_heap);
         self.frames.drop_private_values();
         // These memos can have types of the private values.
         self.flow_type_cache.clear();

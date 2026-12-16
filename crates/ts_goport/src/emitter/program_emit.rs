@@ -929,7 +929,13 @@ pub fn plan_batch_emit(files: impl Iterator<Item = (Node, EmitOnly)>) {
     let target = EmitterOptions::of(&EmitOptions::default());
     let files = files.map(|(file, emit_only)| {
         let target = target.clone();
-        (file, EmitterOptions { emit_only, ..target })
+        (
+            file,
+            EmitterOptions {
+                emit_only,
+                ..target
+            },
+        )
     });
     crate::program::plan_emit(files.collect());
 }
@@ -942,9 +948,15 @@ fn emit_with_store(files: &[(Node, EmitterOptions)]) -> Option<Vec<EmitResult>> 
     let printed = crate::program::print_files(files)?;
     let targets: Vec<EmitterOptions> = files.iter().map(|(_, target)| target.clone()).collect();
     let count = printed.len();
-    let files: Vec<_> = printed.into_iter().map(|file| Mutex::new(Some(file))).collect();
+    let files: Vec<_> = printed
+        .into_iter()
+        .map(|file| Mutex::new(Some(file)))
+        .collect();
     let write = move |at: usize| {
-        let file = files[at].lock().unwrap_or_else(PoisonError::into_inner).take();
+        let file = files[at]
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
         file.expect("each file is written once").write(&targets[at])
     };
     Some(wait_emit_jobs(|| {
@@ -959,7 +971,9 @@ fn emit_batch_with_store(targets: &[EmitOptions]) -> Option<Vec<EmitResult>> {
         return None;
     }
     if options().no_emit_on_error.is_true() && !options().no_emit.is_true() {
-        let files = targets.iter().flat_map(|target| &target.target_source_files);
+        let files = targets
+            .iter()
+            .flat_map(|target| &target.target_source_files);
         crate::program::check_before_emit(&files.flatten().copied().collect::<Vec<_>>());
     }
     let mut files = Vec::new();
@@ -988,7 +1002,9 @@ fn emit_batch_with_store(targets: &[EmitOptions]) -> Option<Vec<EmitResult>> {
     }
     let mut emitted = emit_with_store(&files)?.into_iter();
     let results = results.into_iter();
-    results.map(|result| result.or_else(|| emitted.next())).collect()
+    results
+        .map(|result| result.or_else(|| emitted.next()))
+        .collect()
 }
 
 /// What the emit pool did in this process (`emit_pool_counts`).

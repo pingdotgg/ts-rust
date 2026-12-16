@@ -1328,7 +1328,8 @@ pub(super) fn plan_affected_emit(program: &Program) {
     if !program.snapshot.borrow().can_use_incremental_state() {
         return plan_program_emit();
     }
-    let queued = EmitFilesHandler::new(program, false).queue_affected_files(&EmitOptions::default());
+    let queued =
+        EmitFilesHandler::new(program, false).queue_affected_files(&EmitOptions::default());
     let queued = queued.into_iter();
     plan_batch_emit(queued.map(|(_, _, kind, file)| (file, get_emit_only(kind))));
 }
