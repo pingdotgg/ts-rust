@@ -1340,7 +1340,7 @@ impl Path {
 // Go: tspath/path.go:738 GetPathComponentsRelativeTo
 // PORT: the callers combine `from` and `to` with the current directory, so
 // that the parts can borrow `to`.
-fn get_path_components_relative_to<'a>(
+pub fn get_path_components_relative_to<'a>(
     from: &str,
     to: &'a str,
     use_case_sensitive_file_names: bool,

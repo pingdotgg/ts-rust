@@ -16,22 +16,18 @@ use crate::prelude::*;
 impl Checker {
     // Go: checker/checker.go:14274 errorSkippedOnNoEmit
     // PORT: Go sets the flag on the diagnostic that `c.error` returns: the stored
-    // one (#4825: it can be an equal one added before). `c.error` is inlined so
-    // the flag goes on the stored diagnostic. The result is a clone of it.
+    // one (#4825: it can be an equal one added before). It returns that
+    // diagnostic, but no caller uses it.
     pub fn error_skipped_on_no_emit(
         &mut self,
         location: Node,
         message: &'static Message,
         args: Vec<String>,
-    ) -> Diagnostic {
-        let mut diagnostic = new_diagnostic_for_node(location, message, args);
-        if self.keeps_errors() {
-            let stored = self.diagnostics.add(diagnostic);
+    ) {
+        let diagnostic = new_diagnostic_for_node(location, message, args);
+        if let Some(stored) = self.add_diagnostic(diagnostic) {
             stored.set_skipped_on_no_emit();
-            return stored.clone();
         }
-        diagnostic.set_skipped_on_no_emit();
-        diagnostic
     }
 
     // Go: checker/checker.go:14280 errorOrSuggestion
@@ -341,10 +337,18 @@ impl Checker {
             if source.members().is_some() {
                 let table = get_members(&self.heap, target);
                 self.merge_symbol_table(table, source.members(), unidirectional, SymbolId::NIL);
+                if unidirectional {
+                    // `source` stays in use too.
+                    self.mark_shared_members(source);
+                    self.mark_shared_members(target);
+                }
             }
             if source.exports().is_some() {
                 let table = get_exports(&self.heap, target);
                 self.merge_symbol_table(table, source.exports(), unidirectional, target);
+            }
+            if in_place {
+                self.share_data_with_instances(target);
             }
             if !unidirectional {
                 self.record_merged_symbol(target, source);
@@ -639,8 +643,51 @@ impl Checker {
     pub fn record_merged_symbol(&mut self, target: SymbolId, source: SymbolId) {
         self.merge_version += 1;
         lazy::change();
-        self.merged_symbols.insert(source, target);
+        let before = self.merged_symbols.insert(source, target);
         source.mark_merged();
+        if source
+            .flags()
+            .intersects(SymbolFlags::CLASS | SymbolFlags::INTERFACE)
+        {
+            // `source` gave its members to `other` too. Or `target` gave its
+            // members to another symbol before this merge.
+            let other = before.filter(|&before| before != target);
+            if let Some(other) = other {
+                self.mark_shared_members(other);
+            }
+            if other.is_some() || self.shares_members(target) {
+                self.mark_shared_members(target);
+            }
+        }
+    }
+
+    /// No Go counterpart. Marks the last symbol that got the members of
+    /// `symbol`: another symbol has the same members, and declarations that
+    /// this one does not have. The late binding of the other one can then
+    /// change members of types of this one (`merge_can_follow`).
+    ///
+    /// The mark is an entry in `merged_symbols` with the symbol itself. It
+    /// changes no answer of `get_merged_symbol`. A symbol that was merged into
+    /// another one has an entry already.
+    fn mark_shared_members(&mut self, mut symbol: SymbolId) {
+        // A merge goes to a symbol that this checker made later, so this ends.
+        loop {
+            let merged = self.get_merged_symbol(symbol);
+            if merged == symbol {
+                break;
+            }
+            symbol = merged;
+        }
+        self.merged_symbols.insert(symbol, symbol);
+        symbol.mark_merged();
+    }
+
+    /// Can another symbol change the members of `symbol`? It was merged into
+    /// the other one, or it has the mark of `mark_shared_members`.
+    #[inline]
+    pub(super) fn shares_members(&self, symbol: SymbolId) -> bool {
+        symbol.check_flags().intersects(CheckFlags::MAYBE_MERGED)
+            && self.merged_symbols.contains_key(&symbol)
     }
 
     // Go: checker/checker.go:14646 getResolvedTarget (ts#64469)

@@ -574,11 +574,9 @@ impl Checker {
     /// declarations, value declaration, parent, members, exports and export
     /// symbol.
     /// PORT: Go shares one `symbolData`, so a later set on either symbol writes
-    /// both. Here the instance has a part of it (`share_data`). It
-    /// reads the same as the shared data because no Go setter writes these
-    /// fields of a symbol after it can be instantiated: every setter writes a
-    /// symbol that its own function made, or a merge or late-bind target before
-    /// its members are resolved.
+    /// both. Here the instance has a copy of a part of it (`share_data`). Only
+    /// a merge changes these fields of a symbol after it can be instantiated,
+    /// and it gives them to the instances again (`share_data_with_instances`).
     pub(crate) fn instantiated_symbol_of(&mut self, s: SymbolId) -> SymbolId {
         let kept = CheckFlags::READONLY
             | CheckFlags::LATE

@@ -1785,10 +1785,17 @@ impl Checker {
     }
 
     // Go: checker/checker.go:14270 error
-    // PORT: Go (#4825) returns `c.addDiagnostic(...)`, the stored diagnostic or the
-    // discarded one. Here the result is a clone of it. A caller that changes the
-    // stored diagnostic calls `add_diagnostic` and changes the one it returns.
-    pub fn error(
+    // PORT: Go (#4825) returns `c.addDiagnostic(...)`. The callers that use the
+    // result call `error_diagnostic`: a `Diagnostic` is a large value.
+    pub fn error(&mut self, location: Node, message: &'static Message, args: Vec<String>) {
+        self.add_diagnostic(new_diagnostic_for_node(location, message, args));
+    }
+
+    // Go: checker/checker.go:14270 error
+    /// `error` that gives the stored diagnostic, or the discarded one.
+    // PORT: the result is a clone. A caller that changes the stored diagnostic
+    // calls `add_diagnostic` and changes the one it returns.
+    pub fn error_diagnostic(
         &mut self,
         location: Node,
         message: &'static Message,

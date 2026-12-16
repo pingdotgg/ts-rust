@@ -48,6 +48,8 @@ mod wasm {
         }
     }
 
+    // `iter` and `iter_mut` come through `Deref`.
+    #[allow(clippy::into_iter_without_iter)]
     impl<'a, T: Block> IntoIterator for &'a Frees<T>
     where
         &'a T: IntoIterator,
@@ -60,6 +62,7 @@ mod wasm {
         }
     }
 
+    #[allow(clippy::into_iter_without_iter)]
     impl<'a, T: Block> IntoIterator for &'a mut Frees<T>
     where
         &'a mut T: IntoIterator,
