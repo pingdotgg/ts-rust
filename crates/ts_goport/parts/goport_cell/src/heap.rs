@@ -1236,6 +1236,7 @@ impl Bump {
     /// Clears the object `h` of `bytes` bytes (`FREED` in a debug build):
     /// nothing uses it. True when the caller can give its memory to `reuse`:
     /// always, but not with some values of `GOPORT_REUSE`.
+    #[inline]
     #[must_use]
     pub fn free_bytes(&self, h: u32, bytes: usize) -> bool {
         if reuse::mode() != Reuse::Never {
