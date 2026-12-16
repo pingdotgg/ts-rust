@@ -967,12 +967,16 @@ fn own_kinds() -> &'static Kinds {
 }
 
 /// Go `flowTypeCache`: the types of expressions that need a flow analysis.
+///
+/// The type of an expression can be another one when it is computed again: the
+/// first one came from a cycle, or from a loop with a part of its types. Go
+/// takes the first one. So this cache drops nothing but what is lost.
 #[derive(Default)]
 pub struct FlowTypeCache {
     /// With the `low` of each.
     types: FxHashMap<Node, (TypeId, Time)>,
-    /// The nodes with a type that is not final.
-    unfinished: Vec<Node>,
+    /// The nodes with a type that is not final, and when each was made.
+    unfinished: Vec<(Node, Time)>,
 }
 
 impl FlowTypeCache {
@@ -980,10 +984,10 @@ impl FlowTypeCache {
         self.types.get(&node).copied()
     }
 
-    pub(crate) fn insert(&mut self, node: Node, t: TypeId, low: Time) {
+    fn insert(&mut self, node: Node, t: TypeId, low: Time, now: Time) {
         self.types.insert(node, (t, low));
         if low != FINAL {
-            self.unfinished.push(node);
+            self.unfinished.push((node, now));
         }
     }
 
@@ -992,10 +996,37 @@ impl FlowTypeCache {
         self.unfinished.clear();
     }
 
-    fn drop_unfinished(&mut self) {
-        for node in self.unfinished.drain(..) {
+    fn drop_unfinished(&mut self, start: Time) {
+        while let Some(&(node, made)) = self.unfinished.last()
+            && made >= start
+        {
+            self.unfinished.pop();
             if self.types.get(&node).is_some_and(|&(_, low)| low != FINAL) {
                 self.types.remove(&node);
+            }
+        }
+    }
+
+    fn lower(&mut self, start: Time, low: Time) {
+        for (node, made) in self.unfinished.iter().rev() {
+            if *made < start {
+                break;
+            }
+            if let Some((_, old)) = self.types.get_mut(node)
+                && *old != FINAL
+            {
+                *old = low.min(*old);
+            }
+        }
+    }
+
+    /// No computation runs any more. What is not `never_final` is final.
+    fn settle(&mut self) {
+        for (node, _) in self.unfinished.drain(..) {
+            if let Some((_, low)) = self.types.get_mut(&node)
+                && *low != 0
+            {
+                *low = FINAL;
             }
         }
     }
@@ -1230,9 +1261,7 @@ impl Checker {
         }
         match self.publish_one(slot, value) {
             Ok(value) => {
-                if self.low() < start {
-                    self.lose_memos(start);
-                }
+                self.lower_memos(start, self.low());
                 if let Some(group) = self.frames.values.end_final()
                     && !self.publish(&group.values)
                 {
@@ -1539,26 +1568,54 @@ impl Checker {
         }
     }
 
+    /// `flow_type_cache` gets the type of `node`.
+    pub(crate) fn keep_flow_type(&mut self, node: Node, t: TypeId) {
+        let (low, now) = (self.low_for_cache(), self.now());
+        self.flow_type_cache.insert(node, t, low, now);
+    }
+
     /// The caches drop what is not final and was made since `start`: see
     /// `goport_cell::frames`.
     #[inline]
     fn lose_memos(&mut self, start: Time) {
         if self.frames.values.has_cached(start) {
-            self.clear_unfinished_caches();
+            self.clear_unfinished_caches(start);
         }
     }
 
-    // A cache must be here when it uses `low_for_cache`.
+    /// The computation since `start` has read something of the time `low`, and
+    /// its caller does not hear it. So the caches keep it with their values.
+    #[inline]
+    fn lower_memos(&mut self, start: Time, low: Time) {
+        if low < start && self.frames.values.has_cached(start) {
+            self.lower_unfinished_caches(start, low);
+        }
+    }
+
+    // A cache must be here and in `clear_unfinished_caches` when it uses
+    // `low_for_cache`. `shared_flows` does not: only a loop computes something
+    // between two of them, and it takes back its own (`walk_loop_in_store`).
     #[inline(never)]
-    fn clear_unfinished_caches(&mut self) {
-        self.flow_type_cache.drop_unfinished();
-        self.clear_active_mapper_caches();
-        for shared in &mut self.shared_flows {
-            if shared.low != FINAL {
-                // No flow node has this handle.
-                shared.flow = FlowNodeId::NIL;
+    fn lower_unfinished_caches(&mut self, start: Time, low: Time) {
+        self.flow_type_cache.lower(start, low);
+        let active = self.active_mappers.len();
+        for cache in &mut self.active_type_mappers_caches[..active] {
+            if cache.low != FINAL {
+                cache.low = low.min(cache.low);
             }
         }
+        self.popped_contextual_info = Default::default();
+        for info in &mut self.contextual_infos {
+            if info.low != FINAL {
+                info.low = low.min(info.low);
+            }
+        }
+    }
+
+    #[inline(never)]
+    fn clear_unfinished_caches(&mut self, start: Time) {
+        self.flow_type_cache.drop_unfinished(start);
+        self.clear_active_mapper_caches();
         // The types on the stack stay: computations that still run made them.
         self.popped_contextual_info = Default::default();
         for info in &mut self.contextual_infos {
@@ -1623,8 +1680,8 @@ impl Checker {
         if !self.frames.values.end_quiet_statement(statement) {
             return false;
         }
-        if self.frames.values.has_cached(start) && self.frames.values.is_idle() {
-            self.clear_unfinished_caches();
+        if self.frames.values.is_idle() && self.frames.values.has_cached(start) {
+            self.settle_memos();
         }
         true
     }
@@ -1632,8 +1689,7 @@ impl Checker {
     /// True when the statement is lost.
     #[inline(never)]
     fn end_statement(&mut self, statement: Statement) -> bool {
-        let start = self.frames.values.start();
-        let has_read_older = self.low() < start;
+        let (start, low) = (self.frames.values.start(), self.low());
         self.close_inference_contexts(start);
         let values = &self.frames.values;
         let mixed = values.first_mixed(|place| place.settled(self));
@@ -1648,10 +1704,22 @@ impl Checker {
             }
             Ended::Lost => true,
         };
-        if lost || has_read_older || self.frames.values.is_idle() {
+        if lost {
             self.lose_memos(start);
+        } else {
+            self.lower_memos(start, low);
+            if self.frames.values.is_idle() {
+                self.settle_memos();
+            }
         }
         lost
+    }
+
+    /// The outermost statement has ended: a time says nothing after it.
+    fn settle_memos(&mut self) {
+        self.flow_type_cache.settle();
+        self.popped_contextual_info = Default::default();
+        debug_assert!(self.active_mappers.is_empty() && self.contextual_infos.is_empty());
     }
 
     /// The running computation makes inferences in `context`. When it has
