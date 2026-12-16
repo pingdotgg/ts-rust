@@ -646,8 +646,9 @@ impl<T: Scalar> List<T> {
     where
         T: Word,
     {
-        /// Each place of the room that has no element. No object starts with
-        /// it, so the place after another list is not free.
+        /// Each place of the room that has no element. After another list is
+        /// an object, and its first word is a length, flags or a handle: none
+        /// has this number (it is the handle of a place at 30 GB).
         const FREE: u32 = 0xf4ee_f4ee;
         let n = self.len();
         let at = |i| Self::FIRST + i * T::SIZE;
