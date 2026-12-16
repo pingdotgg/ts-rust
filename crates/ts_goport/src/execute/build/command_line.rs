@@ -78,14 +78,14 @@ pub fn parse_build_options(
 }
 
 // Go: tsoptions/parsedbuildcommandline.go:12 ParsedBuildCommandLine
-// PORT: Go `*core.CompilerOptions` is `Rc<CompilerOptions>`, as in
+// PORT: Go `*core.CompilerOptions` is `Arc<CompilerOptions>`, as in
 // `ParsedCommandLine`. Go `Raw any` holds the parser's
 // `*collections.OrderedMap`, which is `CompilerOptionsValue::Map`.
 // `sync.Once` plus the cached field is a `OnceCell` (for both
 // `resolvedProjectPaths` and `locale`).
 pub struct ParsedBuildCommandLine {
     pub build_options: BuildOptions,
-    pub compiler_options: Rc<CompilerOptions>,
+    pub compiler_options: Arc<CompilerOptions>,
     pub projects: Vec<String>,
     pub errors: Vec<Diagnostic>,
     pub raw: CompilerOptionsValue,
@@ -158,7 +158,7 @@ pub fn parse_build_command_line(
     );
     let mut result = ParsedBuildCommandLine {
         build_options,
-        compiler_options: Rc::new(compiler_options),
+        compiler_options: Arc::new(compiler_options),
         projects: parser.file_names,
         errors: parser.errors,
         raw: CompilerOptionsValue::Map(parser.options),

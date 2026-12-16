@@ -480,7 +480,7 @@ pub struct ParsedCommandLine {
 // PORT: Go returns a new pointer; this returns the value. A nil
 // `projectReferences` slice is `None`.
 pub fn new_parsed_command_line(
-    compiler_options: Rc<CompilerOptions>,
+    compiler_options: Arc<CompilerOptions>,
     root_file_names: Vec<String>,
     project_references: Option<Vec<ProjectReference>>,
     compare_paths_options: ComparePathsOptions,
@@ -852,12 +852,12 @@ impl ParsedCommandLine {
     }
 
     // Go: tsoptions/parsedcommandline.go:341 (*ParsedCommandLine).SetCompilerOptions
-    pub fn set_compiler_options(&mut self, o: Rc<CompilerOptions>) {
+    pub fn set_compiler_options(&mut self, o: Arc<CompilerOptions>) {
         self.parsed_config.compiler_options = o;
     }
 
     // Go: tsoptions/parsedcommandline.go:345 (*ParsedCommandLine).CompilerOptions
-    pub fn compiler_options(&self) -> &Rc<CompilerOptions> {
+    pub fn compiler_options(&self) -> &Arc<CompilerOptions> {
         &self.parsed_config.compiler_options
     }
 
@@ -1205,7 +1205,7 @@ impl ModuleResolvedProjectReference for ParsedCommandLine {
     fn config_name(&self) -> &str {
         ParsedCommandLine::config_name(self)
     }
-    fn compiler_options(&self) -> Option<Rc<CompilerOptions>> {
+    fn compiler_options(&self) -> Option<Arc<CompilerOptions>> {
         Some(ParsedCommandLine::compiler_options(self).clone())
     }
 }
@@ -1315,7 +1315,7 @@ mod common_source_directory_tests {
 
     fn command_line(options: CompilerOptions) -> ParsedCommandLine {
         new_parsed_command_line(
-            Rc::new(options),
+            Arc::new(options),
             vec!["/p/src/a.ts".to_string(), "/p/other/b.ts".to_string()],
             None,
             ComparePathsOptions {
@@ -1343,7 +1343,7 @@ mod common_source_directory_tests {
     #[test]
     fn source_files_belong_to_root_dir_like_go() {
         let command_line = new_parsed_command_line(
-            Rc::new(CompilerOptions::default()),
+            Arc::new(CompilerOptions::default()),
             Vec::new(),
             None,
             ComparePathsOptions {
@@ -1377,7 +1377,7 @@ mod common_source_directory_tests {
     #[test]
     fn source_file_outside_root_dir_prints_go_path_key() {
         let command_line = new_parsed_command_line(
-            Rc::new(CompilerOptions::default()),
+            Arc::new(CompilerOptions::default()),
             Vec::new(),
             None,
             ComparePathsOptions {

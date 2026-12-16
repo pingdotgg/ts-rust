@@ -50,8 +50,8 @@ impl ResolutionHost for ResolutionHostStub {
 
 /// Go `&core.CompilerOptions{ModuleResolution: Bundler, Module: ESNext,
 /// Target: ESNext}`.
-fn bundler_options() -> Rc<CompilerOptions> {
-    Rc::new(CompilerOptions {
+fn bundler_options() -> Arc<CompilerOptions> {
+    Arc::new(CompilerOptions {
         module_resolution: ModuleResolutionKind::BUNDLER,
         module: ModuleKind::ES_NEXT,
         target: ScriptTarget::ES_NEXT,
@@ -119,7 +119,7 @@ fn test_types_versions_need_the_package_file_in_the_package_like_go() {
         });
         let resolver = new_resolver(ResolverOptions {
             host: Some(host),
-            compiler_options: Some(Rc::new(CompilerOptions {
+            compiler_options: Some(Arc::new(CompilerOptions {
                 module_resolution: ModuleResolutionKind::NODE10,
                 ..Default::default()
             })),
@@ -205,7 +205,7 @@ fn test_resolution_data_caches() {
     });
     let resolver = new_resolver(ResolverOptions {
         host: Some(old_host.clone()),
-        compiler_options: Some(Rc::new(CompilerOptions {
+        compiler_options: Some(Arc::new(CompilerOptions {
             module: ModuleKind::NODE_NEXT,
             ..Default::default()
         })),
@@ -228,7 +228,7 @@ fn test_resolution_data_caches() {
     );
     let mut paths = IndexMap::new();
     paths.insert("alias/*".to_string(), Some(vec!["./*".to_string()]));
-    resolver.get_parsed_patterns_for_paths(&Rc::new(CompilerOptions {
+    resolver.get_parsed_patterns_for_paths(&Arc::new(CompilerOptions {
         paths: Some(paths),
         ..Default::default()
     }));
@@ -292,7 +292,7 @@ fn new_dynamic_resolver(files: &[(&str, &str)], options: CompilerOptions) -> Def
     });
     new_resolver(ResolverOptions {
         host: Some(host),
-        compiler_options: Some(Rc::new(options)),
+        compiler_options: Some(Arc::new(options)),
         ..Default::default()
     })
 }
@@ -731,7 +731,7 @@ fn new_resolver_over(fs: Rc<dyn Fs>, cwd: &str, options: CompilerOptions) -> Def
     });
     new_resolver(ResolverOptions {
         host: Some(host),
-        compiler_options: Some(Rc::new(options)),
+        compiler_options: Some(Arc::new(options)),
         ..Default::default()
     })
 }
@@ -1689,7 +1689,7 @@ fn test_static_resolver() {
     });
     let fallback: Rc<dyn Resolver> = Rc::new(new_resolver(ResolverOptions {
         host: Some(host),
-        compiler_options: Some(Rc::new(CompilerOptions {
+        compiler_options: Some(Arc::new(CompilerOptions {
             module: ModuleKind::ES_NEXT,
             module_resolution: ModuleResolutionKind::BUNDLER,
             ..Default::default()

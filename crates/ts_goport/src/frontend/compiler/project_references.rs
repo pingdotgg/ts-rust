@@ -441,7 +441,7 @@ impl ProjectReferenceFileMapper {
 
     // Go: projectreferencefilemapper.go:90 (*projectReferenceFileMapper).getCompilerOptionsForFile
     #[must_use]
-    pub fn get_compiler_options_for_file(&self, file: &dyn HasFileName) -> Rc<CompilerOptions> {
+    pub fn get_compiler_options_for_file(&self, file: &dyn HasFileName) -> Arc<CompilerOptions> {
         let redirect = self.get_redirect_parsed_command_line_for_resolution(file);
         get_compiler_options_with_redirect(
             self.config.compiler_options(),

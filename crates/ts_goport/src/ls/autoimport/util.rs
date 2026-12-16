@@ -489,7 +489,7 @@ pub fn get_module_resolver(
         current_directory: host.get_current_directory().to_string(),
     });
     opts.host = Some(rh);
-    opts.compiler_options = Some(Rc::new(CompilerOptions::default()));
+    opts.compiler_options = Some(Arc::new(CompilerOptions::default()));
     Rc::new(module::new_resolver(opts))
 }
 
