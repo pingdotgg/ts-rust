@@ -1443,6 +1443,7 @@ pub struct Relater {
     /// Not in Go: this comparison makes an error, and it has used a failure of
     /// another file (`Checker::known_failure`).
     pub knows_failure: bool,
+    pub work: u32,
 }
 
 // PORT: perf. Up to this many maybe keys, membership is a linear scan of
@@ -1595,7 +1596,9 @@ impl Checker {
             doubt,
             questions: _,
             knows_failure,
+            work,
         } = &mut *rb;
+        *work = 0;
         *error_node = Node::NIL;
         *error_chain = None;
         related_info.clear();

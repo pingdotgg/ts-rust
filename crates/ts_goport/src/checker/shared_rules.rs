@@ -588,6 +588,8 @@ impl Checker {
             (doubt.results, error)
         };
         let flags = self.reliability_flags;
+        let first_work = r.borrow().work;
+        r.borrow_mut().work = 0;
         // Without a doubt all results of the first run are known already, and
         // the second run is only for the text.
         let is_open = r.borrow().doubt.is_some();

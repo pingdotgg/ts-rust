@@ -806,6 +806,7 @@ impl Checker {
                 save_failure,
             )
         };
+        r.borrow_mut().work += 1;
         let save_reliability_flags = self.reliability_flags;
         self.reliability_flags = RelationComparisonResult::NONE;
         // Go `defer tr.Push(...)()` in the else branch: the event ends when

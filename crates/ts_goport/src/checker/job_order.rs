@@ -52,6 +52,10 @@ pub struct JobOrder {
     pub has_own_constraints: bool,
     /// `Checker::try_constraint_of_start` runs.
     pub tries_constraint: bool,
+    /// PERF: it has no answer, so what is left of it does not matter.
+    pub trial_fails: bool,
+    /// How many had no answer.
+    pub vain_trials: u32,
     /// Where the order of the types of other jobs decides, this check takes them
     /// as nested (`Checker::order_is_open`).
     pub in_other_order: bool,
@@ -63,6 +67,8 @@ pub struct JobOrder {
     pub most_types: u32,
     /// How many times `Checker::nesting` did not know it.
     open_levels: Cell<u32>,
+    /// PERF: what `Checker::last_import_of` has found.
+    last_files: RefCell<FxHashMap<TypeId, Node>>,
     /// PERF: what `Checker::contains_part` has found.
     contained: RefCell<FxHashMap<(TypeId, TypeId), bool>>,
     /// PERF: what `Checker::size_of_type` has counted.
@@ -185,6 +191,7 @@ fn is_declared_conditional(t: TypeId) -> bool {
     t.flags().intersects(TypeFlags::CONDITIONAL) && t.mapper().is_nil()
 }
 
+
 impl Checker {
     /// The job of `file` begins.
     pub fn begin_order(&mut self, file: Node) {
@@ -241,11 +248,16 @@ impl Checker {
         if !self.shared_rules.imports || self.is_of_start(t) {
             return Node::NIL;
         }
+        if let Some(&import) = self.job_order.last_files.borrow().get(&t) {
+            return import;
+        }
         let mut last = Node::NIL;
         self.last_file_of(t, &mut last, &mut BUDGET.clone());
         let own = self.job_order.file;
         let is_before = last.is_some() && own.is_some() && self.compare_nodes(last, own) < 0;
-        if is_before { last } else { Node::NIL }
+        let import = if is_before { last } else { Node::NIL };
+        self.job_order.last_files.borrow_mut().insert(t, import);
+        import
     }
 
     /// Sets `last` to the last checked file with a declaration of a name in `t`.
@@ -254,16 +266,17 @@ impl Checker {
             return;
         }
         *budget -= 1;
-        let symbol = t.symbol();
-        if symbol.is_some()
-            && let Some(&declaration) = symbol.declarations().first()
-        {
-            let file = get_source_file_of_node(declaration);
-            if file != *last
-                && (last.is_nil() || self.compare_nodes(*last, file) < 0)
-                && !skip_type_checking(file, false)
+        for symbol in [t.symbol(), t.alias().symbol()] {
+            if symbol.is_some()
+                && let Some(&declaration) = symbol.declarations().first()
             {
-                *last = file;
+                let file = get_source_file_of_node(declaration);
+                if file != *last
+                    && (last.is_nil() || self.compare_nodes(*last, file) < 0)
+                    && !skip_type_checking(file, false)
+                {
+                    *last = file;
+                }
             }
         }
         self.for_each_part(t, &mut |part| self.last_file_of(part, last, budget));

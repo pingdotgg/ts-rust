@@ -2342,6 +2342,15 @@ impl Checker {
                 f(t);
             }
         };
+        // The key of an instantiation has the arguments of its alias:
+        // `F<F<T>>` with `type F<T> = T & A` has the same types as `F<T>`.
+        let alias = t.alias();
+        if alias.is_some()
+            && (t.object_flags().intersects(ObjectFlags::INSTANTIATED)
+                || t.flags().intersects(TypeFlags::UNION_OR_INTERSECTION))
+        {
+            alias.type_arguments().into_iter().for_each(&mut give);
+        }
         match t.kind() {
             // A fresh literal has its regular type. A regular type has itself.
             TypeKind::Literal => {
