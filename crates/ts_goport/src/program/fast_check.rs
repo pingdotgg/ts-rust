@@ -28,7 +28,8 @@
 //! statement to the first (`check_backwards`). When it finds other errors, or
 //! one of a cycle in a file that has not found it itself, the order decides.
 //! Then all files with a cycle are checked again (`Pass::check_again`): each
-//! checker of Go is one line of these files, in the order of the program. A
+//! checker of Go is one line of these files, in the order of the program. It
+//! also makes the outputs of these files, when all are checked. A
 //! cycle can also be the same in each order, or have no sign, as a question about
 //! members that are in work. A later file of the line finds what it has left. So
 //! each file is in the line that keeps a value for its own job only
@@ -59,7 +60,7 @@ use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::sync::Condvar;
 
-use super::file_jobs::FileJobs;
+use super::file_jobs::{FileJobs, as_worker, set_checker_of};
 use super::file_queue::FileQueue;
 use super::*;
 use crate::checker::file_job::{CYCLE_CODES, ForeignNodes, Others};
@@ -149,6 +150,8 @@ struct Checked {
     /// The checker was no worker of the store. So it has each error of the
     /// file that Go has, also those of facts that others have.
     is_as_go: bool,
+    /// What the check has looked up.
+    lookups: Lookups,
 }
 
 /// A doubt about the order of types is not worth more
@@ -170,8 +173,11 @@ impl AsGo {
     /// `checker` has checked the files that come before `file`.
     fn new(checker: &mut Checker, file: Node, check: Check) -> AsGo {
         let seen = checker.job.diagnostics.all().len();
-        let diagnostics = check(checker, file);
-        checker.produce_deferred_diagnostics();
+        let (diagnostics, lookups) = with_lookups(|| {
+            let diagnostics = check(checker, file);
+            checker.produce_deferred_diagnostics();
+            diagnostics
+        });
         let found = &mut checker.job.diagnostics;
         let others = found.all()[seen..].iter();
         AsGo {
@@ -183,6 +189,7 @@ impl AsGo {
                 hides_errors: false,
                 has_lost_hidden: false,
                 is_as_go: true,
+                lookups,
             },
         }
     }
@@ -191,21 +198,39 @@ impl AsGo {
 /// A file of a line, and the imports that decide a result in it.
 type InLine = (Node, Vec<Node>);
 
-/// A checker of Go checks the files of `line`. A thread of a checker calls it.
-fn check_line(me: usize, line: Vec<InLine>, check: Check) -> Vec<AsGo> {
+/// A checker of Go checks the files of `line`, then it makes what the jobs of
+/// these files have made after their check. A thread of a checker calls it.
+fn check_line(
+    me: usize,
+    line: Vec<InLine>,
+    check: Check,
+    declarations: bool,
+    emit: Option<OfThreads<FileJobs<PrintedFile>>>,
+) -> Vec<AsGo> {
+    let files: Vec<Node> = line.iter().map(|&(file, _)| file).collect();
     let mut checker = Checker::as_go(me);
     let mut checked = FxHashSet::default();
-    let (results, _) = with_lookups(|| {
-        let results = line.into_iter().map(|(file, imports)| {
-            for import in imports {
-                if checked.insert(import) {
-                    check(&mut checker, import);
-                }
+    let results = line.into_iter().map(|(file, imports)| {
+        for import in imports {
+            if checked.insert(import) {
+                with_lookups(|| check(&mut checker, import));
             }
-            checked.insert(file);
-            AsGo::new(&mut checker, file, check)
-        });
-        results.collect()
+        }
+        checked.insert(file);
+        AsGo::new(&mut checker, file, check)
+    });
+    let results = results.collect();
+    as_worker(&mut checker, || {
+        for file in files {
+            set_checker_of(file, me);
+            if declarations {
+                with_declaration_diagnostic_cache(|cache| cache.remove(&file));
+                with_lookups(|| get_declaration_diagnostics_for_file(file));
+            }
+            if let Some(emit) = &emit {
+                emit.run_again(file);
+            }
+        }
     });
     // The start of `checker`, which shares nothing, has ended this for the thread.
     goport_cell::writers::begin();
@@ -334,8 +359,6 @@ struct State {
     limits: Vec<(usize, Vec<Diagnostic>)>,
     /// What the jobs leave to each other.
     foreign: Option<Arc<ForeignNodes>>,
-    /// What the check of each file has looked up.
-    lookups: Vec<Lookups>,
     panic: Option<Box<dyn std::any::Any + Send>>,
 }
 
@@ -565,6 +588,7 @@ impl Pass {
             hides_errors: checker.job.hides_errors,
             has_lost_hidden: checker.job.has_lost_hidden,
             is_as_go: false,
+            lookups,
         };
         // Also the errors of the start in this file.
         let found = checker.job.diagnostics.all().iter();
@@ -621,13 +645,7 @@ impl Pass {
         self.recheck(checker, cause.is_some());
         let is_known = first.is_some_and(|first| is_equal(&first, &checked.diagnostics));
         // The later work of the file is for the checker that has its types.
-        with_tables(|tables| {
-            let checkers = tables
-                .file_associations
-                .get()
-                .expect("checker pool not made");
-            checkers[file.file_index()].store(me, Ordering::Relaxed);
-        });
+        set_checker_of(file, me);
         let mut state = self.lock();
         state.has_errors |= !checked.diagnostics.is_empty();
         if has_cycle || private > 0 {
@@ -640,7 +658,6 @@ impl Pass {
             state.known_order.insert(i);
         }
         state.cycle_errors.extend(cycle_errors);
-        state.lookups.push(lookups);
         state.results[i] = Some(checked);
         state.queue.done(i);
         state.open -= 1;
@@ -726,15 +743,11 @@ impl Pass {
             alone.job_order.most_types = most_types;
             // The check can end early. A checker that has ended checks nothing.
             let has_ended = || self.is_stopped() || is_stopped.load(Ordering::Relaxed);
-            let (found, _) = with_lookups(|| {
-                for &import in &imports {
-                    check(&mut alone, self.files[import]);
-                    if has_ended() {
-                        return None;
-                    }
-                }
-                Some(AsGo::new(&mut alone, file, check))
+            let is_done = imports.iter().all(|&import| {
+                with_lookups(|| check(&mut alone, self.files[import]));
+                !has_ended()
             });
+            let found = is_done.then(|| AsGo::new(&mut alone, file, check));
             // The start of `alone`, which shares nothing, has ended this for the
             // thread.
             goport_cell::writers::begin();
@@ -838,7 +851,8 @@ impl Pass {
             });
             let line: Vec<InLine> = line.collect();
             let me = at % workers;
-            send_thread_job(me, move || check_line(me, line, check))
+            let (declarations, emit) = (self.declarations, self.emit.clone());
+            send_thread_job(me, move || check_line(me, line, check, declarations, emit))
         });
         let results = wait_jobs(jobs.collect());
         lines
@@ -910,7 +924,6 @@ impl Pass {
         if !is_good || (self.emit.as_ref()).is_some_and(|emit| !emit.wait()) {
             return None;
         }
-        let lookups = std::mem::take(&mut state.lookups);
         let results = state.results.iter_mut();
         let mut results: Vec<_> = results.map(|r| r.take().unwrap_or_default()).collect();
         let mut errors = std::mem::take(&mut state.later_errors);
@@ -1018,7 +1031,7 @@ impl Pass {
             Stats::add_redo(|| format!("{}: a limit decides", self.name(i)));
             return None;
         }
-        lookups.iter().for_each(use_lookups);
+        results.iter().for_each(|r| use_lookups(&r.lookups));
         self.keep_first_globals(&mut results);
         let globals = results.iter_mut();
         let globals = globals.flat_map(|r| std::mem::take(&mut r.globals));
