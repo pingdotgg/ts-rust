@@ -84,6 +84,12 @@ rules! {
     /// A file does not use a base constraint of another file where a cut could
     /// decide it (`Checker::base_constraint_in_chain`).
     depth,
+    /// The value of a declaration of another file does not have the order of
+    /// this file (`Checker::nesting_for_other_file`).
+    values,
+    /// The types of an import can have the order of its own check
+    /// (`Checker::import_with`).
+    imports,
     /// A private member is unused when no file before its own uses it
     /// (`Checker::use_in_other_file`).
     uses,
@@ -669,7 +675,7 @@ impl Checker {
         let t = stack[stack.len() - 1];
         let nesting = match is_nested {
             true if !self.shared_rules.nesting => Nesting::Yes,
-            true if self.files_in_evaluation().next().is_some() => {
+            true if self.shared_rules.values && self.files_in_evaluation().next().is_some() => {
                 self.nesting_for_other_file(t, stack, max_depth)
             }
             true => self.nesting(t, stack, max_depth),
@@ -824,7 +830,7 @@ impl Checker {
     /// that comes after the declarations of all names in `t` can make `t`. So
     /// there is none when this file has one of them.
     fn last_import_of(&self, t: TypeId) -> Node {
-        if self.checks_again || t.number() <= self.start_type_count {
+        if !self.shared_rules.imports || self.checks_again || t.number() <= self.start_type_count {
             return Node::NIL;
         }
         let mut last = Node::NIL;
