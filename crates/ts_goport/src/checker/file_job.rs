@@ -1263,6 +1263,10 @@ impl Checker {
         if file == self.checking_file {
             return false;
         }
+        if node.flags().intersects(NodeFlags::IN_WITH_STATEMENT) && foreign.has_job(file) {
+            // The job does not come to this code (`check_with_statement`).
+            self.stop_workers("a file needs the body of a `with` statement");
+        }
         if (self.can_know_loop() || self.finds_alone()) && foreign.has_job(file) {
             // As for an error (`wait_to_share`). PERF: nobody looks for the
             // errors of a file without a job, and one such node keeps the type
