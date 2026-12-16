@@ -17,13 +17,13 @@ use goport_cell::table::NameMap;
 struct ExportWalk {
     /// The modules. 1 for one that a path without `export type *` reaches.
     visited: HMap<SymbolId, u32>,
-    found: Frees<Vec<FoundExport>>,
+    found: Vec<FoundExport>,
     /// The number of the last export with each name. The key is the bits of
     /// the name plus 1: the bits of the empty name are 0, which is no key.
     last: HMap<u32, u32>,
     /// The numbers of the exports whose name has an earlier export. A visit
     /// takes out each one that no table above its module can have.
-    repeats: Frees<Vec<u32>>,
+    repeats: Vec<u32>,
     type_only_export_star_map: NameMap<StarExport>,
 }
 
@@ -667,7 +667,7 @@ impl Checker {
         let export_stars = exports.get(INTERNAL_SYMBOL_NAME_EXPORT_STAR).declarations();
         let nested = walk.found.len() as u32;
         // For each star, the length of the list before it.
-        let mut star_starts: Frees<Vec<u32>> = frees(Vec::new());
+        let mut star_starts: Vec<u32> = Vec::new();
         for node in export_stars {
             // PORT: Go `node.ModuleSpecifier()` panics for other kinds,
             // and the port `module_specifier()` returns nil. An export
