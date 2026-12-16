@@ -1360,14 +1360,7 @@ impl Checker {
         // The job of the file itself can find another answer.
         self.never_final();
         if self.is_foreign_file_node(declaration) {
-            let file = get_source_file_of_node(declaration);
-            // In a circle of imports the file of the member can come later.
-            let is_checked = (self.foreign_nodes.get())
-                .is_none_or(|files| files.goes_before(file, self.checking_file));
-            if !is_checked {
-                self.first_decides();
-            }
-            return is_checked;
+            return true;
         }
         // Without a store the caller knows that the type was not known.
         if !self.has_frames() {

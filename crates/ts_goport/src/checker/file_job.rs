@@ -237,11 +237,7 @@ pub(crate) enum Once {
 
 /// The nodes that a thread found in the files of other jobs, by the index of
 /// the file. The job of the file checks them.
-pub(crate) struct ForeignNodes {
-    files: Vec<Option<Mutex<NodesOfFile>>>,
-    /// The place of each file in the program: Go checks them in this order.
-    places: Vec<u32>,
-}
+pub(crate) struct ForeignNodes(Vec<Option<Mutex<NodesOfFile>>>);
 
 #[derive(Default)]
 struct NodesOfFile {
@@ -262,16 +258,11 @@ impl ForeignNodes {
     /// no list.
     pub fn new(program: &'static GoProgram, start: &FileJob) -> Self {
         let mut nodes = Vec::new();
-        let mut places = Vec::new();
-        for (place, file) in program.source_files().map(|file| file.root).enumerate() {
-            let index = file.file_index();
-            if places.len() <= index {
-                places.resize(index + 1, 0);
-            }
-            places[index] = place as u32;
+        for file in program.source_files().map(|file| file.root) {
             if crate::program::skip_type_checking(file, false) {
                 continue;
             }
+            let index = file.file_index();
             if nodes.len() <= index {
                 nodes.resize_with(index + 1, || None);
             }
@@ -282,17 +273,11 @@ impl ForeignNodes {
                 ..NodesOfFile::default()
             }));
         }
-        let files = nodes;
-        Self { files, places }
-    }
-
-    /// Does Go check `file` before `other`, when it has one checker?
-    pub(super) fn goes_before(&self, file: Node, other: Node) -> bool {
-        self.places[file.file_index()] < self.places[other.file_index()]
+        Self(nodes)
     }
 
     fn of(&self, file: Node) -> Option<std::sync::MutexGuard<'_, NodesOfFile>> {
-        let nodes = self.files.get(file.file_index())?.as_ref()?;
+        let nodes = self.0.get(file.file_index())?.as_ref()?;
         Some(nodes.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
@@ -311,7 +296,7 @@ impl ForeignNodes {
     /// check of their file. The check of the file of the error does not find
     /// them again.
     pub fn errors(&self) -> Vec<Diagnostic> {
-        let files = self.files.iter().flatten();
+        let files = self.0.iter().flatten();
         files
             .flat_map(|found| {
                 let found = found.lock().unwrap_or_else(PoisonError::into_inner);
@@ -324,7 +309,7 @@ impl ForeignNodes {
     /// index of the other file, then the one of the class.
     pub fn hidden_uses(&self) -> Vec<(usize, usize)> {
         let mut hidden = Vec::new();
-        for (file, found) in self.files.iter().enumerate() {
+        for (file, found) in self.0.iter().enumerate() {
             let Some(found) = found else { continue };
             let found = found.lock().unwrap_or_else(PoisonError::into_inner);
             let uses = found.uses.iter();
