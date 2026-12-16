@@ -100,9 +100,8 @@ impl JSONValue {
         match self.type_ {
             JSONValueType::NOT_PRESENT | JSONValueType::NULL => true,
             JSONValueType::STRING => matches!(&self.value, JsonAny::String(s) if s.is_empty()),
-            // PORT: Go `v.Value == 0` compares `any(float64)` with `any(int)`.
-            // The dynamic types differ, so a number is never falsy in Go.
-            JSONValueType::NUMBER => false,
+            // ts#65474: Go compares with `float64(0)`, so -0 is falsy too.
+            JSONValueType::NUMBER => matches!(self.value, JsonAny::Number(number) if number == 0.0),
             JSONValueType::BOOLEAN => match &self.value {
                 JsonAny::Bool(b) => !b,
                 _ => panic!("interface conversion: interface {{}} is not bool"),

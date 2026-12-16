@@ -4,10 +4,13 @@
 //! struct has a `json_struct!` table (names match exactly, unknown members
 //! are skipped). Go `OrderedMap.GetOrZero` is `get(..).cloned().unwrap_or_default()`.
 
+use std::sync::Arc;
+
 use rustc_hash::FxHashMap;
 use ts_goport::frontend::json::json_unmarshal;
 use ts_goport::frontend::packagejson::{
-    self, ContentMapperFields, Expected, ExportsOrImports, JSONValue, JSONValueType, JsonAny,
+    self, ContentMapperFields, Expected, ExportsOrImports, InfoCache, InfoCacheEntry, JSONValue,
+    JSONValueType, JsonAny,
 };
 
 // Go: expected_test.go:14 packageJson
@@ -140,6 +143,101 @@ fn value_str(v: &JSONValue) -> Option<&str> {
     match &v.value {
         JsonAny::String(s) => Some(s),
         _ => None,
+    }
+}
+
+// Go: jsonvalue_test.go:20 TestJSONValueIsFalsy (ts#65474)
+#[test]
+fn test_json_value_is_falsy() {
+    for (text, falsy) in [
+        ("0", true),
+        ("-0", true),
+        ("0.0", true),
+        ("1", false),
+        ("-0.5", false),
+        ("null", true),
+        ("false", true),
+        (r#""""#, true),
+        (r#""0""#, false),
+        ("[]", false),
+        ("{}", false),
+    ] {
+        let mut value = JSONValue::default();
+        json_unmarshal(text.as_bytes(), &mut value, &[]).expect("unmarshal");
+        assert_eq!(value.is_falsy(), falsy, "{text}");
+    }
+}
+
+/// Go `infoCacheKeys`, sorted by name: if each entry has a package.json.
+fn info_cache_entries(cache: &InfoCache) -> Vec<(String, bool)> {
+    let mut entries = Vec::new();
+    cache.range(|_, entry| {
+        entries.push((entry.package_directory.clone(), entry.exists()));
+        true
+    });
+    entries.sort();
+    entries
+}
+
+/// Go `newInfoCacheEntry` and `cache.Set`: the entry that the cache has then.
+fn set_info_cache_entry(cache: &InfoCache, name: &str, exists: bool) -> Arc<InfoCacheEntry> {
+    let entry = InfoCacheEntry {
+        package_directory: name.to_string(),
+        directory_exists: exists,
+        contents: exists.then(Arc::default),
+    };
+    cache.set(&format!("{name}/package.json"), Arc::new(entry))
+}
+
+// Go: cache_test.go:36 TestInfoCacheCloneIsolation, :63 TestInfoCacheFirstWriterWins,
+// :79 TestInfoCacheRangeStopsEarly (ts#64877)
+// TestInfoCacheConcurrentUse is not here: this cache has one thread. The
+// threads of a load share a `SharedInfoCache`.
+#[test]
+fn test_info_cache_clones() {
+    let entries = |names: &[(&str, bool)]| -> Vec<(String, bool)> {
+        names
+            .iter()
+            .map(|(name, exists)| ((*name).to_string(), *exists))
+            .collect()
+    };
+    let first = packagejson::new_info_cache("/", true);
+    set_info_cache_entry(&first, "/a", true);
+    set_info_cache_entry(&first, "/missing", false);
+    let second = first.clone();
+    set_info_cache_entry(&second, "/b", true);
+    let third = second.clone();
+    set_info_cache_entry(&first, "/c", true);
+
+    let with_b = entries(&[("/a", true), ("/b", true), ("/missing", false)]);
+    assert_eq!(
+        info_cache_entries(&first),
+        entries(&[("/a", true), ("/c", true), ("/missing", false)])
+    );
+    assert_eq!(info_cache_entries(&second), with_b);
+    assert_eq!(info_cache_entries(&third), with_b);
+    assert!(second.get("/c/package.json").is_none());
+    assert!(first.get("/b/package.json").is_none());
+    assert!(
+        !third
+            .get("/missing/package.json")
+            .expect("an entry")
+            .exists()
+    );
+
+    // The first entry stays, in the cache and in its clone.
+    for cache in [&first, &first.clone()] {
+        assert!(set_info_cache_entry(cache, "/a", false).exists());
+        assert!(cache.get("/a/package.json").expect("an entry").exists());
+    }
+
+    for stop_after in 1..=3 {
+        let mut visited = 0;
+        third.range(|_, _| {
+            visited += 1;
+            visited < stop_after
+        });
+        assert_eq!(visited, stop_after);
     }
 }
 

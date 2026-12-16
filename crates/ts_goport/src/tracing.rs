@@ -78,10 +78,13 @@ const FIRST_FILE_THREAD_ID: i64 = 1_000_000;
 const FILE_THREAD_ID_HASH_RANGE: u64 = 1_000_000_000;
 
 // Go: tracing/tracing.go:105 traceThreadArgKeys
-// PORT: Go lists `containingFileName`, `jsFilePath` and `declarationFilePath`
-// too. Their values have the type `tspath.RootedFilePath`, and Go takes only a
-// plain `string`, so those events stay on the main thread.
-const TRACE_THREAD_ARG_KEYS: [&str; 2] = ["path", "fileName"];
+const TRACE_THREAD_ARG_KEYS: [&str; 5] = [
+    "path",
+    "fileName",
+    "containingFileName",
+    "jsFilePath",
+    "declarationFilePath",
+];
 
 // flushThreshold is the size at which buffered trace content is flushed to disk
 // via AppendFile. Keeps peak memory bounded for long-running compilations while
@@ -287,7 +290,7 @@ pub fn start_tracing(
 
     // Write the trace file header with metadata events (matching TypeScript's format)
     let metadata_ts = timestamp(deterministic, start_time, &mut state);
-    state.write_metadata(MAIN_THREAD_ID, metadata_ts, "process_name", "tsgo".into());
+    state.write_metadata(MAIN_THREAD_ID, metadata_ts, "process_name", "tsc".into());
     state.write_metadata(MAIN_THREAD_ID, metadata_ts, "thread_name", "Main".into());
     state.write_event(&TraceEvent {
         tid: MAIN_THREAD_ID,
@@ -716,8 +719,8 @@ impl Drop for Pop {
     }
 }
 
-// Go: tracing/tracing.go:367 traceThreadKeyFromArgs, :387 traceThreadKey.defaultThreadID,
-// :394 traceThreadKey.displayName, :401 stableTraceThreadID
+// Go: tracing/tracing.go:367 traceThreadKeyFromArgs (ts#65468), :392 traceThreadKey.defaultThreadID,
+// :399 traceThreadKey.displayName, :406 stableTraceThreadID
 /// The name of the thread that shows an event with these args, and the id
 /// that it gets if no other thread has it. `None` is the main thread.
 // PORT: Go keys the threads by a struct (`traceThreadKey`). The name has all

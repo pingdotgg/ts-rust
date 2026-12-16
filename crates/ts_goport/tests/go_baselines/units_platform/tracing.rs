@@ -57,6 +57,21 @@ fn run_session(kind: &str, dir: &str) {
                 drop(end);
             }
         }
+        // Go: tracing_test.go:69 TestTypedEmitPathsUseFileThreads
+        "emit-js" | "emit-declaration" => {
+            let (name, key, a, b) = emit_event(kind);
+            let end_a = tr.push(Phase::Emit, name, vec![(key, a.into())], true);
+            let end_b = tr.push(Phase::Emit, name, vec![(key, b.into())], true);
+            drop(end_a);
+            drop(end_b);
+            tr.instant(Phase::Emit, "stringPath", path(a));
+            tr.instant(
+                Phase::Emit,
+                "emptyPath",
+                vec![("path", "".into()), (key, a.into())],
+            );
+            tr.instant(Phase::Emit, "noPath", vec![]);
+        }
         _ => panic!("unknown trace session {kind}"),
     }
     tr.stop_tracing().expect("StopTracing");
@@ -241,6 +256,47 @@ fn test_concurrent_duration_events_use_separate_thread_ids() {
     assert_thread_name(&events, check_begin.tid, "checker:0");
 
     assert_duration_events_are_well_nested_by_thread(&events);
+}
+
+/// The event of a session of `test_typed_emit_paths_use_file_threads`: its name, the key of the path, and two paths.
+fn emit_event(kind: &str) -> (&'static str, &'static str, &'static str, &'static str) {
+    match kind {
+        "emit-js" => ("emitJsFileOrBundle", "jsFilePath", "/a.js", "/b.js"),
+        _ => (
+            "emitDeclarationFileOrBundle",
+            "declarationFilePath",
+            "/a.d.ts",
+            "/b.d.ts",
+        ),
+    }
+}
+
+// Go: tracing_test.go:69 TestTypedEmitPathsUseFileThreads (ts#65468)
+#[test]
+fn test_typed_emit_paths_use_file_threads() {
+    for kind in ["emit-js", "emit-declaration"] {
+        let (name, key, a, b) = emit_event(kind);
+        let events = trace_events(kind);
+        let tid = |ph: &str, name: &str, key: &str, path: &str| {
+            find_event(&events, ph, name, key, &s(path)).tid
+        };
+        let a_tid = tid("B", name, key, a);
+        let b_tid = tid("B", name, key, b);
+        assert_eq!(a_tid, tid("E", name, key, a));
+        assert_eq!(b_tid, tid("E", name, key, b));
+        assert_ne!(a_tid, b_tid);
+        assert_thread_name(&events, a_tid, &format!("file:{a}"));
+        assert_thread_name(&events, b_tid, &format!("file:{b}"));
+        assert_eq!(a_tid, tid("I", "stringPath", "path", a));
+        assert_eq!(a_tid, tid("I", "emptyPath", "path", ""));
+        let no_path = events
+            .iter()
+            .find(|event| event.name == "noPath")
+            .expect("the event without a path");
+        assert_ne!(a_tid, no_path.tid);
+        assert_thread_name(&events, no_path.tid, "Main");
+        assert_duration_events_are_well_nested_by_thread(&events);
+    }
 }
 
 // Go: tracing_test.go:67 traceThreadIDsForPaths
