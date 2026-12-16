@@ -1350,22 +1350,20 @@ impl Checker {
         let same_as_first = self.find_variance_links(symbol).same_as_first();
         let is_right = first == symbol || self.get(same_as_first) != 0;
         // In Go the first file of a checker that asks decides. So each file has to
-        // ask itself, and the pass compares the lines of Go
-        // (`fast_check::Pass::files_with_circles`). A library type has too many
-        // users for that: there each file has the variances of its own order.
-        let is_for_pass = Self::is_of_checked_file(first);
-        if !is_right || is_for_pass {
+        // ask itself. A library type has too many users for that: there each file
+        // has the variances of its own order.
+        let asks_itself = Self::is_of_checked_file(first);
+        if !is_right || asks_itself {
             self.never_final();
         }
         // The first type of the group that this file asks for decides.
         if self.has_checked(Once::Variances, first) {
             return;
         }
-        if is_for_pass {
-            let asked = if is_right { first } else { symbol };
-            self.job_order.circles.push((first, asked));
+        if asks_itself {
+            self.note_first(first, if is_right { first } else { symbol });
         }
-        if is_right || is_for_pass {
+        if is_right || asks_itself {
             let _ = self.first_check(Once::Variances, first);
         }
         if !is_right {
@@ -1730,6 +1728,14 @@ impl Checker {
     // Go: checker/relater.go:1466 getTypeParameterModifiers
     pub fn get_type_parameter_modifiers(&mut self, tp: TypeId) -> ModifierFlags {
         let mut flags = ModifierFlags::default();
+        // PERF: the binder looked at the declarations.
+        if tp
+            .symbol()
+            .check_flags()
+            .intersects(CheckFlags::NO_MODIFIERS)
+        {
+            return flags;
+        }
         for d in tp.symbol().declarations() {
             flags |= d.modifier_flags();
         }

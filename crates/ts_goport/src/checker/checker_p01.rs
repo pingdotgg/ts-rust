@@ -600,9 +600,6 @@ pub struct Fixed {
     pub(crate) fast_never_order: bool,
     /// The number of the last type that the start made, 0 before its end.
     pub(crate) start_type_count: u32,
-    /// The answers for the default of `import()`, by the type of the module
-    /// (`Checker::ask_import_default`). For all workers.
-    pub(crate) import_defaults: Arc<PairMap>,
     /// PERF: the comparisons with a doubt, for all workers
     /// (`Checker::is_guess_useful`).
     pub(crate) doubts: Arc<PairMap>,
@@ -749,13 +746,8 @@ impl Fixed {
             zero_big_int_type: TypeId::NIL,
             typeof_type: TypeId::NIL,
             fast: is_fast,
-            shared_rules: SharedRules::of_mode(is_fast),
+            shared_rules: SharedRules::of_mode(program, is_fast),
             start_type_count: 0,
-            import_defaults: Arc::new(if store {
-                PairMap::shared()
-            } else {
-                PairMap::private()
-            }),
             doubts: Arc::new(if store {
                 PairMap::shared()
             } else {
@@ -1015,6 +1007,7 @@ pub struct Checker {
     /// a merge adds knows when to read them again (`MatchingReferenceMemo`,
     /// `global_spelling_suggestions`, `aliases_in_exports`).
     pub(crate) merge_version: u64,
+    pub(crate) own_declarations: OwnDeclarations,
     /// PERF: not in Go. `merge_version` when the globals were complete, or
     /// `u64::MAX` before that (`names_are_final`).
     pub(crate) merges_at_start: u64,
@@ -1230,6 +1223,7 @@ impl Checker {
             managed_memo: Default::default(),
             tag_memo: Default::default(),
             merge_version: 0,
+            own_declarations: OwnDeclarations::default(),
             merges_at_start,
             weak_bits_off,
             union_subset_answers: FxHashMap::default(),
@@ -1249,15 +1243,10 @@ impl Checker {
         Self::first(checker_index, store, crate::fast_mode::enabled())
     }
 
-    /// A checker that does what Go does, also in fast mode. It shares nothing.
-    pub fn as_go(checker_index: usize) -> Checker {
-        Self::first(checker_index, false, false)
-    }
-
-    /// `as_go` for the check of `file`. It notes the imports that Go can check
-    /// before `file` and that decide an answer then (`JobOrder::imports`).
+    /// A checker that does what Go does, also in fast mode, for the check of
+    /// `file` and of the files before it in its line. It shares nothing.
     pub(crate) fn of_one_file(checker_index: usize, file: Node) -> Checker {
-        let mut checker = Self::as_go(checker_index);
+        let mut checker = Self::first(checker_index, false, false);
         checker.fixed.shared_rules = SharedRules::alone();
         checker.begin_order(file);
         checker
