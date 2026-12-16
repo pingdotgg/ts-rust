@@ -16,15 +16,17 @@ Nodes, symbols, types, links and names are now objects in one heap with 4-byte h
 - zod and other projects with errors at a limit are checked two times. A limit that stops only one file and not the program would help.
 - A small project gains little. On trpc-server the store was 8 to 10 ms slower than the old `--fast`. The weights of the files and the idle time between load, check and exit are the next steps.
 - Few files on many threads repeat work: one edit of T3 Code mobile needs 8.3 G instructions with 1 thread and 24.7 G with 16. Most lost computations are the members of types.
-- t3-server, incremental, first run: an error that Go does not print came in about 1 of 100 to 200 runs (`target/goal/lanes/s6emit`). Find the cause, or show that the last rules closed it.
-- The language server and the API do not use the store. Its owners (`checker/worker.rs`) end with the program, so an edit starts from nothing. A design is needed first.
+- t3-server, incremental, first run: an error that Go does not print came in about 1 of 100 to 200 runs (`target/goal/lanes/store/s6emit.md`). Find the cause, or show that the last rules closed it.
+- The language server and the API do not use the store. Its owners (`checker/worker.rs`) end with the program. A design is needed first.
+- The default mode pays for the store in `recursive_type_related_to`: 0.3 to 0.4% of its instructions. `target/goal/lanes/store/area6/exact-copy.patch` makes two functions from it, one of them without the tests of the store. It waits for the end of the order rules, because they change the same lines.
+- Small programs that were still wrong on 2026-12-15 at 21:40 PST: `late2386` and `late2502` (`target/goal/lanes/store/area3/programs`), `count1` (`area7/programs`), `root-st4-10442-7` (`target/goal/lanes/fuzz/repros-store`). See in `target/goal/lanes/store/STORE.md` if a later landing closed them.
 
 **Follow-ups, size and memory:**
 
 - Peak memory: 8 commits on core2-census (`target/goal/research/heap-census.md`) give 21% less for 0.3 to 1.0% more instructions. Two of them are not safe with shared tables. Decide after the store.
 - core2-abort (ff2e3bac7): the native `tsc` 1.49 MB smaller (0.73 MB with gzip), because a panic unwinds no code. It adds our own `RefCell` and mutex. Not taken: risk of hangs.
 - `-Zpanic-in-drop=abort`: 0.38 MB smaller. Eight `Drop` implementations need a check.
-- The wasm module as a packed file: 0.85 MB in place of 0.95 MB with gzip or 0.82 MB with brotli (measured on older code). It starts 75 ms later and does not work on Cloudflare Workers without a build step (`target/goal/lanes/wasmpack`).
+- The wasm module as a packed file with its own decoder: 847,103 bytes for a module of 2,933,643 bytes, which has 1,322,147 with gzip and 1,104,799 with brotli (measured on an older module). It starts 75 ms later and does not work on Cloudflare Workers without a build step (`target/goal/lanes/wasmpack`).
 - `lib.dom.d.ts` takes 6 ms in each project with `dom`. One large file parsed in pieces on several threads would save about 4 ms.
 - CI has no job that fails when the native or the wasm file grows.
 
