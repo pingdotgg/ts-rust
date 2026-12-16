@@ -2025,8 +2025,18 @@ impl Checker {
         // does not give. Go reads it when somebody asked for it before. The
         // rule reads it only for a parameter that has its type by contextual
         // typing. For each other parameter the declaration gives the type.
+        //
+        // In a store the check of a signature can run after the call around it
+        // (`Once::Signature`). Go has the context of the first candidate there,
+        // and only the type of the symbol still comes from it.
+        let is_after_call = check_mode != CheckMode::NORMAL
+            && self.has_frames()
+            && is_parameter_typed_by_context(node)
+            && self.get(ContextChecked(node.parent())) != NodeCheckFlags::NONE
+            && !self.is_unfinished(ContextChecked(node.parent()));
         if check_mode == CheckMode::NORMAL
             && (!self.shared_rules.binding || is_parameter_typed_by_context(node))
+            || is_after_call
         {
             // We can use a cached resolved type if no optionality was included in that type.
             let symbol = self.get_symbol_of_declaration(node);
