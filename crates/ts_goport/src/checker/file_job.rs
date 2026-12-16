@@ -105,6 +105,9 @@ pub struct FileJob {
 /// What the job of a file in a store needs to make the outputs of the file.
 #[derive(Default)]
 pub(crate) struct Outputs {
+    /// The file of the job. `Checker::checking_file` is it only while the check
+    /// of the file runs.
+    pub(super) file: Node,
     /// The checkers that have checked the file again, in another order or as
     /// Go. They do not run. When there is one, the outputs of the file can
     /// depend on what is checked before (`file_jobs::answer_in_job`).
@@ -460,6 +463,9 @@ impl Checker {
         let errors = self.start_errors.iter();
         let errors = errors.filter(|error| error.file == file).cloned();
         self.job = FileJob::with_errors(errors);
+        if self.has_frames() {
+            self.job.outputs().file = file;
+        }
     }
 
     /// As `begin_file`, for a file that has been checked and has these errors.
