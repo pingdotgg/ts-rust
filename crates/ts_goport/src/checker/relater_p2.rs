@@ -18,10 +18,9 @@ pub(crate) struct OpenVariances {
     /// The places in the variance stack of the types whose known variances
     /// are computed again (`Checker::marker_matters`).
     again: Vec<usize>,
-    /// For whose variances this job has asked, and when: the first time for
-    /// each computation of variances that ran (`Checker::note_ask`). Go makes the
+    /// For whose variances this job has asked (`Checker::note_ask`). Go makes the
     /// marker types then. Here another job can have made them.
-    asked: FxHashMap<SymbolId, Vec<Time>>,
+    asked: AskedVariances,
     test: VarianceTest,
     /// A computation of variances has asked if a type is a marker, and the
     /// answer depends on what the checker did before.
@@ -104,19 +103,55 @@ impl OpenVariances {
     #[inline]
     pub(super) fn lose(&mut self, start: Time) {
         self.markers.retain(|it| it.time < start);
-        self.asked.retain(|_, times| {
-            times.retain(|&time| time < start);
-            !times.is_empty()
-        });
+        self.asked.lose(start);
         self.questions.retain(|it| it.time < start);
         self.answers.retain(|it| it.time < start);
     }
+}
 
-    /// For whose variances this job has asked since `start`.
-    fn asked_since(&self, start: Time) -> Vec<SymbolId> {
-        let is_new = |times: &[Time]| times.last().is_some_and(|&last| last >= start);
-        let asked = self.asked.iter().filter(|(_, times)| is_new(times));
-        asked.map(|(&symbol, _)| symbol).collect()
+/// For whose variances a job has asked, and when: the first time outside of a
+/// computation of variances, and in each one that ran.
+#[derive(Default)]
+struct AskedVariances {
+    times: FxHashMap<SymbolId, Vec<Time>>,
+    /// The same, from old to new.
+    log: Vec<(Time, SymbolId)>,
+    /// PERF: nearly all calls ask again for one of the last types.
+    last: [(SymbolId, Time); 16],
+}
+
+impl AskedVariances {
+    /// `open`: since when the innermost computation of variances runs, or 0.
+    #[inline]
+    fn add(&mut self, symbol: SymbolId, open: Time, now: Time) {
+        let last = &mut self.last[(symbol.bits() >> 5) as usize % 16];
+        if *last != (symbol, open) {
+            *last = (symbol, open);
+            let times = self.times.entry(symbol).or_default();
+            if times.last().is_none_or(|&last| last < open) {
+                times.push(now);
+                self.log.push((now, symbol));
+            }
+        }
+    }
+
+    fn last(&self, symbol: SymbolId) -> Option<Time> {
+        self.times.get(&symbol)?.last().copied()
+    }
+
+    fn since(&self, start: Time) -> impl Iterator<Item = SymbolId> {
+        let new = self.log.iter().rev().take_while(move |it| it.0 >= start);
+        new.map(|it| it.1)
+    }
+
+    /// What was asked since `start` is lost.
+    fn lose(&mut self, start: Time) {
+        while let Some((_, symbol)) = self.log.pop_if(|it| it.0 >= start) {
+            self.last = Default::default();
+            if let Some(times) = self.times.get_mut(&symbol) {
+                times.pop();
+            }
+        }
     }
 }
 
@@ -1504,7 +1539,9 @@ impl Checker {
         let found: Vec<_> = group.iter().map(|it| self.get(slot(self, it))).collect();
         let mut markers = self.open_variances.markers.clone();
         let pairs = self.compared_markers(&markers);
-        let asked = self.open_variances.asked_since(self.frames.values.start());
+        let asked: Vec<_> = (self.open_variances.asked)
+            .since(self.frames.values.start())
+            .collect();
         self.forget(frame);
         // True when Go gives these variances after it was asked for `first`.
         let is_same = |c: &mut Self, first: &VarianceStackEntry| {
@@ -1694,28 +1731,24 @@ impl Checker {
         let _ = self.tables.marker_types.insert(&self.heap, result, result);
         if self.has_frames() {
             // It is open as long as the variances.
-            let time = self.variance_stack.last().map_or(self.now(), |it| it.time);
+            let now = self.now();
+            let time = self.variance_stack.last().map_or(now, |it| it.time);
             let marker = OpenMarker {
                 t: result,
                 symbol,
                 time,
             };
             self.open_variances.markers.push(marker);
-            self.note_ask(symbol, time);
+            self.note_ask(symbol, now);
         }
         result
     }
 
     /// This job asks for the variances of `symbol` (`is_marker_in_store`).
+    #[inline]
     fn note_ask(&mut self, symbol: SymbolId, now: Time) {
-        // PERF: only a computation of variances compares marker types.
-        let Some(open) = self.variance_stack.last() else {
-            return;
-        };
-        let times = self.open_variances.asked.entry(symbol).or_default();
-        if times.last().is_none_or(|&last| last < open.time) {
-            times.push(now);
-        }
+        let open = self.variance_stack.last().map_or(0, |it| it.time);
+        self.open_variances.asked.add(symbol, open, now);
     }
 
     /// This job reads the result for two types, which another job can have made.
@@ -1723,9 +1756,6 @@ impl Checker {
     /// generic type.
     #[inline]
     pub(super) fn note_ask_of_known(&mut self, source: TypeId, target: TypeId) {
-        if self.variance_stack.is_empty() {
-            return;
-        }
         let (alias, other) = (source.alias(), target.alias());
         let is_reference = |t: TypeId| t.object_flags().intersects(ObjectFlags::REFERENCE);
         let symbol = if alias.is_some() && other.is_some() && alias.symbol() == other.symbol() {
@@ -1766,8 +1796,7 @@ impl Checker {
         } else {
             t.target().symbol()
         };
-        let asked = self.open_variances.asked.get(&symbol);
-        let last = asked.and_then(|times| times.last().copied());
+        let last = self.open_variances.asked.last(symbol);
         if let (Some(last), Some(open)) = (last, self.variance_stack.last())
             && open.time <= last
         {
