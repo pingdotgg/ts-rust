@@ -2906,6 +2906,10 @@ class Lab:
             for n, t in texts.items():
                 if t == GONE:
                     (self.dir / n).unlink(missing_ok=True)
+                    d = (self.dir / n).parent
+                    while d != self.dir and d.is_dir() and not os.listdir(d):  # an empty folder of a package counts as a lookup
+                        os.rmdir(d)
+                        d = d.parent
                 elif not (self.dir / n).is_file() or (self.dir / n).read_bytes() != encode(t):  # the time of an equal file stays
                     (self.dir / n).parent.mkdir(parents=True, exist_ok=True)
                     (self.dir / n).write_bytes(encode(t))
