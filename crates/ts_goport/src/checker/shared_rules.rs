@@ -636,15 +636,17 @@ impl Checker {
         key: RelationKey,
         result: RelationComparisonResult,
     ) {
-        if self.has_frames()
-            && let Some(doubt) = doubt
-        {
-            return doubt.keep(key, result);
-        }
-        let known = self.set(Related(kind, key), result);
-        let answer = |it: RelationComparisonResult| it & RelationComparisonResult::SUCCEEDED;
-        if self.has_frames() && answer(known) != answer(result) {
-            self.lose();
+        if self.has_frames() {
+            if let Some(doubt) = doubt {
+                return doubt.keep(key, result);
+            }
+            let known = self.set(Related(kind, key), result);
+            let answer = |it: RelationComparisonResult| it & RelationComparisonResult::SUCCEEDED;
+            if answer(known) != answer(result) {
+                self.lose();
+            }
+        } else {
+            let _ = self.set(Related(kind, key), result);
         }
     }
 
