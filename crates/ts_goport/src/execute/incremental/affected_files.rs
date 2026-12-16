@@ -497,13 +497,15 @@ impl<'a> AffectedFilesHandler<'a> {
         let options = self.snapshot.options;
         let emit_kind = if invalidate_js_files {
             get_file_emit_kind(options)
+        } else if !options.get_emit_declarations() {
+            // If not dts emit, nothing more to do
+            return;
+        } else if options.declaration_map.is_true() {
+            FileEmitKind::ALL_DTS
         } else {
-            dts_emit_kind(options)
+            FileEmitKind::DTS
         };
-        // If not dts emit, nothing more to do
-        if !emit_kind.is_empty() {
-            self.set_dts_may_change(path.clone(), emit_kind);
-        }
+        self.set_dts_may_change(path.clone(), emit_kind);
     }
 }
 
@@ -535,18 +537,6 @@ impl SnapshotUpdate {
         }
         snapshot.changed_files_set = FxIndexSet::default();
         snapshot.build_info_emit_pending = true;
-    }
-}
-
-/// The d.ts part of the pending emit of a file whose d.ts may change: none
-/// without declarations.
-fn dts_emit_kind(options: &CompilerOptions) -> FileEmitKind {
-    if !options.get_emit_declarations() {
-        FileEmitKind::NONE
-    } else if options.declaration_map.is_true() {
-        FileEmitKind::ALL_DTS
-    } else {
-        FileEmitKind::DTS
     }
 }
 
