@@ -1,20 +1,21 @@
 //! Port of Go `transformers/estransforms/optionalchain.go`.
 
-use super::contract::{TransformOptions, TransformerBox};
-use super::utilities::{TxVisitors, create_not_null_condition, impl_es_transformer};
+use super::contract::{TransformOptions, TransformerBox, impl_transformer};
+use super::utilities::create_not_null_condition;
 use crate::core::go_panic;
+use crate::gostd::debug::kind_string;
 use crate::prelude::*;
 use crate::printer::{EmitContext, EmitFlags};
 use crate::transformers::utilities::is_simple_copiable_expression;
 
 // Go: transformers/estransforms/optionalchain.go:10 optionalChainTransformer
-pub struct OptionalChainTransformer {
-    emit_context: Rc<EmitContext>,
+pub struct OptionalChainTransformer<'a> {
+    emit_context: &'a EmitContext,
 }
 
-impl_es_transformer!(OptionalChainTransformer);
+impl_transformer!(OptionalChainTransformer);
 
-impl OptionalChainTransformer {
+impl OptionalChainTransformer<'_> {
     // Go: transformers/estransforms/optionalchain.go:14 optionalChainTransformer.visit
     fn visit(&mut self, node: Node) -> Node {
         if !node
@@ -49,7 +50,7 @@ impl OptionalChainTransformer {
                 let expression =
                     self.visit_parenthesized_expression(node.expression(), true, false);
                 let args = self.visit_nodes(node.argument_list());
-                let ec = self.ec();
+                let ec = self.emit_context;
                 let f = ec.factory();
                 if is_synthetic_reference_expression(expression) {
                     let res = f.new_function_call_call(
@@ -83,7 +84,7 @@ impl OptionalChainTransformer {
     ) -> Node {
         let expr =
             self.visit_non_optional_expression(node.expression(), capture_this_arg, is_delete);
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
         if is_synthetic_reference_expression(expr) {
             // `(a.b)` -> { expression `((_a = a).b)`, thisArg: `_a` }
@@ -112,7 +113,7 @@ impl OptionalChainTransformer {
         let mut expression = self.visit_node(node.expression());
         go_assert!(expression.is_nil() || !is_synthetic_reference_expression(expression));
 
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
         let mut this_arg = Node::NIL;
         if capture_this_arg {
@@ -188,14 +189,15 @@ impl OptionalChainTransformer {
         capture_this_arg: bool,
         is_delete: bool,
     ) -> Node {
-        let (expression, chain) = flatten_chain(node);
+        let ec = self.emit_context;
+        let f = ec.factory();
+        let (expression, chain) = flatten_chain(f, node);
+        let first = chain[chain.len() - 1];
         let left = self.visit_non_optional_expression(
             skip_partially_emitted_expressions(expression),
-            is_call_chain(chain[0]),
+            is_call_chain(first),
             false,
         );
-        let ec = self.ec();
-        let f = ec.factory();
         let mut left_this_arg = Node::NIL;
         let mut captured_left = left;
         if is_synthetic_reference_expression(left) {
@@ -215,10 +217,10 @@ impl OptionalChainTransformer {
         let mut right_expression = captured_left;
         let mut this_arg = Node::NIL;
 
-        for (i, &segment) in chain.iter().enumerate() {
+        for &segment in chain.iter().rev() {
             match segment.kind() {
                 SyntaxKind::ElementAccessExpression | SyntaxKind::PropertyAccessExpression => {
-                    if i == chain.len() - 1 && capture_this_arg {
+                    if segment == chain[0] && capture_this_arg {
                         if !is_simple_copiable_expression(right_expression) {
                             this_arg = f.new_temp_variable();
                             ec.add_variable_declaration(this_arg);
@@ -247,7 +249,7 @@ impl OptionalChainTransformer {
                     }
                 }
                 SyntaxKind::CallExpression => {
-                    if i == 0 && left_this_arg.is_some() {
+                    if segment == first && left_this_arg.is_some() {
                         if !ec.has_auto_generate_info(left_this_arg) {
                             left_this_arg = f.clone_node(left_this_arg);
                             ec.add_emit_flags(left_this_arg, EmitFlags::NO_COMMENTS);
@@ -280,15 +282,15 @@ impl OptionalChainTransformer {
 
         let mut target = if is_delete {
             f.new_conditional_expression(
-                create_not_null_condition(&ec, left_expression, captured_left, true),
+                create_not_null_condition(ec, left_expression, captured_left, true),
                 f.new_token(SyntaxKind::QuestionToken),
-                f.new_true_expression(),
+                f.new_boolean_expression(true),
                 f.new_token(SyntaxKind::ColonToken),
                 f.new_delete_expression(right_expression),
             )
         } else {
             f.new_conditional_expression(
-                create_not_null_condition(&ec, left_expression, captured_left, true),
+                create_not_null_condition(ec, left_expression, captured_left, true),
                 f.new_token(SyntaxKind::QuestionToken),
                 f.new_void_zero_expression(),
                 f.new_token(SyntaxKind::ColonToken),
@@ -311,13 +313,28 @@ fn is_non_null_chain(node: Node) -> bool {
 
 // Go: transformers/estransforms/optionalchain.go:135 flattenChain
 /// Returns Go `flattenResult{expression, chain}`.
-fn flatten_chain(mut chain: Node) -> (Node, Vec<Node>) {
+// PORT: the first link is the last of the list.
+fn flatten_chain(f: &NodeFactory, mut chain: Node) -> (Node, Nodes) {
     go_assert!(!is_non_null_chain(chain));
-    let mut links: Vec<Node> = vec![chain];
-    while !is_tagged_template_expression(chain) && question_dot_token(chain).is_nil() {
+    let mut links = Nodes::of(f, &[chain]);
+    while !is_tagged_template_expression(chain) && chain.question_dot_token().is_nil() {
+        // PORT: Go `QuestionDotToken` panics for other kinds: `o?.x.#p()` in
+        // a target without private names. The field is nil here, and this
+        // loop would not end.
+        if !matches!(
+            chain.kind(),
+            SyntaxKind::PropertyAccessExpression
+                | SyntaxKind::ElementAccessExpression
+                | SyntaxKind::CallExpression
+        ) {
+            go_panic(format!(
+                "Unhandled case in Node.QuestionDotToken: {}",
+                kind_string(chain.kind())
+            ));
+        }
         chain = skip_partially_emitted_expressions(chain.expression());
         go_assert!(!is_non_null_chain(chain));
-        links.insert(0, chain);
+        links.push(f, chain);
     }
     if is_tagged_template_expression(chain) {
         // It has a tag and no expression. Go's accessor stops.
@@ -326,31 +343,16 @@ fn flatten_chain(mut chain: Node) -> (Node, Vec<Node>) {
     (chain.expression(), links)
 }
 
-/// Go `node.QuestionDotToken()`. It stops at another kind: a chain that lost
-/// its `?.` in a transform before this one has no end.
-fn question_dot_token(chain: Node) -> Node {
-    if !matches!(
-        chain.kind(),
-        SyntaxKind::PropertyAccessExpression
-            | SyntaxKind::ElementAccessExpression
-            | SyntaxKind::CallExpression
-    ) {
-        go_panic(format!(
-            "Unhandled case in Node.QuestionDotToken: {}",
-            crate::gostd::debug::kind_string(chain.kind())
-        ));
-    }
-    chain.question_dot_token()
-}
-
 // Go: transformers/estransforms/optionalchain.go:146 isCallChain
 fn is_call_chain(node: Node) -> bool {
     is_call_expression(node) && node.flags().intersects(NodeFlags::OPTIONAL_CHAIN)
 }
 
 // Go: transformers/estransforms/optionalchain.go:237 newOptionalChainTransformer
-pub fn new_optional_chain_transformer(opts: &TransformOptions) -> Option<TransformerBox> {
+pub fn new_optional_chain_transformer<'a>(
+    opts: &TransformOptions<'a>,
+) -> Option<TransformerBox<'a>> {
     Some(Box::new(OptionalChainTransformer {
-        emit_context: opts.context.clone(),
+        emit_context: opts.context,
     }))
 }
