@@ -12,7 +12,7 @@
 use super::*;
 use crate::core::enter_program;
 use crate::emitter::program_emit::{EmitOptions, WriteFile, WriteFileData};
-use crate::execute::incremental::incremental::{create_host, parse_build_info};
+use crate::execute::incremental::incremental::parse_build_info;
 use crate::execute::incremental::program::new_program;
 use crate::execute::incremental::snapshot_to_build_info::snapshot_to_build_info;
 use crate::frontend::compiler::{ProgramOptions, new_compiler_host};
@@ -149,9 +149,8 @@ fn new_deletion_test_program(
     };
     let version = new_program_version(&np, None);
     let _scope = enter_program(Some(version));
-    let host = create_host(go_frontend_program().expect("frontend").host().clone());
     TestProgram {
-        program: new_program(old.map(|old| &old.program), host, None, false),
+        program: new_program(old.map(|old| &old.program), None, false),
         version,
     }
 }
@@ -159,8 +158,7 @@ fn new_deletion_test_program(
 /// Go `&Program{snapshot: &snapshot{}}`: a program with an empty snapshot
 /// and the file infos `infos`. Call it with a program current.
 fn snapshot_only_program(infos: impl IntoIterator<Item = (Path, FileInfo)>) -> Program {
-    let host = create_host(go_frontend_program().expect("frontend").host().clone());
-    let program = new_program(None, host, None, false);
+    let program = new_program(None, None, false);
     let mut snapshot = Snapshot::new(options());
     snapshot.file_infos.extend(infos);
     *program.snapshot.borrow_mut() = snapshot;

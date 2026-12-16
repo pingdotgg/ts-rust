@@ -790,8 +790,7 @@ pub struct Checker {
     pub signature_count: u32,
     pub(super) type_ids: ObjectIds,
     pub(super) signature_ids: ObjectIds,
-    /// The base types that the running calls of `get_base_types` have found.
-    pub found_base_types: Vec<(TypeId, List<TypeId>)>,
+    pub(super) found_base_types: Vec<crate::checker::checker_p21::BaseTypesRun>,
     /// The calls of function expressions whose arguments give a parameter its
     /// type now, with the start of the computation. Their signature is
     /// `any_signature` as long as that takes.

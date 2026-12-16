@@ -33,7 +33,7 @@ use crate::execute::build::command_line::parse_build_command_line;
 use crate::execute::build::host::TscExtendedConfigCache;
 use crate::execute::build::orchestrator::{Options as OrchestratorOptions, new_orchestrator};
 use crate::execute::incremental::emit_files::fs_error_text;
-use crate::execute::incremental::incremental::{create_host, new_build_info_reader};
+use crate::execute::incremental::incremental::new_build_info_reader;
 use crate::execute::incremental::program::{
     NestedEmitNow, Program as IncrementalProgram, new_program as new_incremental_program,
     read_build_info_program,
@@ -522,18 +522,6 @@ pub fn tsc_compilation(
                 watcher: Some(Box::new(watcher)),
             };
         }
-    } else if config_for_compilation.compiler_options().is_incremental() {
-        return perform_incremental_compilation(
-            ctx,
-            &sys,
-            config_for_compilation,
-            report_diagnostic,
-            report_error_summary,
-            extended_config_cache,
-            compile_times,
-            testing,
-            hooks,
-        );
     }
     perform_compilation(
         ctx,
@@ -618,7 +606,10 @@ fn program_options(host: Rc<dyn CompilerHost>, config: Rc<ParsedCommandLine>) ->
     }
 }
 
-// Go: execute/tsc.go:292 performIncrementalCompilation
+// Go: execute/tsc.go:292 performIncrementalCompilation, :356 performCompilation
+// PORT: one function. The incremental compile of Go has the same steps as
+// the other, and three more: it reads the build info, makes the incremental
+// program, and gives that one to `EmitAndReportStatistics`.
 // PORT: the incremental program reads back the installed program. A bin
 // that replaces the program (`TscCompilationHooks::program_like`) skips
 // `incremental.ReadBuildInfoProgram` and `incremental.NewProgram`: `goport`
@@ -638,7 +629,7 @@ fn program_options(host: Rc<dyn CompilerHost>, config: Rc<ParsedCommandLine>) ->
 // PORT: `sys_rc` is the `Rc` so that the incremental program can keep
 // `sys.Now` (Go passes the method value) and the content mapper host can
 // keep `sys` as its spawner. The body uses `sys: &dyn System`.
-fn perform_incremental_compilation(
+fn perform_compilation(
     ctx: &Context,
     sys_rc: &Rc<dyn System>,
     config: ParsedCommandLine,
@@ -663,35 +654,38 @@ fn perform_incremental_compilation(
         content_mapper_project,
     );
     let config = Rc::new(config);
+    let incremental = config.compiler_options().is_incremental();
     let replacement = hooks.program_like();
-    let build_info_read_start = sys.now();
-    let old_program = match replacement {
-        Some(_) => None,
-        None => read_build_info_program(&config, &*new_build_info_reader(host.clone()), &*host),
-    };
-    compile_times.borrow_mut().build_info_read_time = since(sys, build_info_read_start);
+    let mut old_program = None;
+    if incremental {
+        let build_info_read_start = sys.now();
+        if replacement.is_none() {
+            old_program =
+                read_build_info_program(&config, &*new_build_info_reader(host.clone()), &*host);
+        }
+        compile_times.borrow_mut().build_info_read_time = since(sys, build_info_read_start);
+    }
 
     start_tracing_if_needed(sys, &config, testing.is_some());
 
     let parse_start = sys.now();
-    install_program(host.clone(), config.clone());
+    install_program(host, config.clone());
     compile_times.borrow_mut().parse_time = since(sys, parse_start);
-    let changes_compute_start = sys.now();
-    // Go: sys.Now
-    let nested_emit_now: NestedEmitNow = {
-        let sys = sys_rc.clone();
-        Rc::new(move || sys.now())
-    };
-    let incremental_program = match replacement {
-        Some(_) => None,
-        None => Some(new_incremental_program(
-            old_program.as_ref(),
-            create_host(host),
-            Some(nested_emit_now),
-            testing.is_some(),
-        )),
-    };
-    compile_times.borrow_mut().changes_compute_time = since(sys, changes_compute_start);
+    let mut incremental_program = None;
+    if incremental {
+        let changes_compute_start = sys.now();
+        if replacement.is_none() {
+            // Go: sys.Now
+            let sys = sys_rc.clone();
+            let nested_emit_now: NestedEmitNow = Rc::new(move || sys.now());
+            incremental_program = Some(new_incremental_program(
+                old_program.as_ref(),
+                Some(nested_emit_now),
+                testing.is_some(),
+            ));
+        }
+        compile_times.borrow_mut().changes_compute_time = since(sys, changes_compute_start);
+    }
     if let Some(content_mapper_host) = &content_mapper_host {
         compile_times.borrow_mut().content_mapper_times = content_mapper_host.timings();
     }
@@ -701,16 +695,17 @@ fn perform_incremental_compilation(
         return result(status);
     }
     let write_file = hooks.write_file();
-    if let Some(incremental_program) = &incremental_program {
+    match &incremental_program {
         // The options of the emit call in `EmitFilesAndReportErrors`.
-        incremental_program.start_check_and_emit(EmitOptions {
+        Some(incremental_program) => incremental_program.start_check_and_emit(EmitOptions {
             write_file: write_file.clone(),
             ..EmitOptions::default()
-        });
+        }),
+        None => plan_program_emit(),
     }
     let program_like: &dyn ProgramLike = match &incremental_program {
         Some(incremental_program) => incremental_program,
-        None => replacement.expect("a bin without an incremental program replaces it"),
+        None => replacement.unwrap_or(&CompilerProgram),
     };
     let (emit_result, _) = emit_and_report_statistics(&EmitInput {
         sys,
@@ -737,67 +732,6 @@ fn perform_incremental_compilation(
     if let (Some(testing), Some(incremental_program)) = (&testing, &incremental_program) {
         testing.on_program(incremental_program);
     }
-    result(emit_result.status)
-}
-
-// Go: execute/tsc.go:356 performCompilation
-// PORT: `sys_rc` is the `Rc` so that the content mapper host can keep
-// `sys` as its spawner. The body uses `sys: &dyn System`.
-fn perform_compilation(
-    ctx: &Context,
-    sys_rc: &Rc<dyn System>,
-    config: ParsedCommandLine,
-    report_diagnostic: DiagnosticReporter,
-    report_error_summary: DiagnosticsReporter,
-    extended_config_cache: Rc<TscExtendedConfigCache>,
-    compile_times: Rc<RefCell<CompileTimes>>,
-    testing: Option<Rc<dyn CommandLineTesting>>,
-    hooks: &dyn TscCompilationHooks,
-) -> CommandLineResult {
-    let sys: &dyn System = &**sys_rc;
-    start_lib_prefetch(sys, &config, testing.is_some(), true);
-    let content_mapper_host = new_content_mapper_host(ctx, sys_rc, config.compiler_options());
-    let content_mapper_project = get_content_mapper_project(content_mapper_host.as_ref(), &config);
-    let _close_content_mapper_project = CloseContentMapperProject(content_mapper_project.clone());
-    let host = new_cached_fs_compiler_host(
-        &sys.get_current_directory(),
-        sys.fs(),
-        &sys.default_library_path(),
-        Some(extended_config_cache as Rc<dyn ExtendedConfigCache>),
-        Some(get_trace_from_sys(sys, config.locale(), testing.clone())),
-        content_mapper_project,
-    );
-    let config = Rc::new(config);
-
-    start_tracing_if_needed(sys, &config, testing.is_some());
-
-    let parse_start = sys.now();
-    install_program(host, config.clone());
-    compile_times.borrow_mut().parse_time = since(sys, parse_start);
-    if let Some(content_mapper_host) = &content_mapper_host {
-        compile_times.borrow_mut().content_mapper_times = content_mapper_host.timings();
-    }
-    // PORT: the bin check after NewProgram (see `TscCompilationHooks`).
-    if let Err(status) = hooks.program_created() {
-        stop_tracing(sys);
-        return result(status);
-    }
-    plan_program_emit();
-    let (emit_result, _) = emit_and_report_statistics(&EmitInput {
-        sys,
-        program_like: hooks.program_like().unwrap_or(&CompilerProgram),
-        config: Some(&*config),
-        report_diagnostic,
-        report_error_summary,
-        writer: sys.writer(),
-        write_file: hooks.write_file(),
-        compile_times,
-        testing,
-        testing_m_times_cache: None,
-    });
-
-    stop_tracing(sys);
-
     result(emit_result.status)
 }
 

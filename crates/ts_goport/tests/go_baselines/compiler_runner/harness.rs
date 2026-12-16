@@ -28,9 +28,7 @@ use ts_goport::contentmapper::{self, Mapper, ProjectSpec};
 use ts_goport::core::{ProgramScope, enter_program};
 use ts_goport::emitter::program_emit::{EmitOptions, EmitResult, WriteFile, WriteFileData};
 use ts_goport::execute::incremental::build_info::BuildInfo;
-use ts_goport::execute::incremental::incremental::{
-    BuildInfoReader, create_host, new_build_info_reader,
-};
+use ts_goport::execute::incremental::incremental::{BuildInfoReader, new_build_info_reader};
 use ts_goport::execute::incremental::program::{
     Program as IncrementalProgram, new_program as new_incremental_program, read_build_info_program,
 };
@@ -1266,8 +1264,7 @@ fn create_program(host: Rc<dyn CompilerHost>, config: Rc<ParsedCommandLine>) -> 
             inner: new_build_info_reader(host.clone()),
         };
         let old_program = read_build_info_program(&config, &reader, &*host);
-        let incremental_program =
-            new_incremental_program(old_program.as_ref(), create_host(host), None, false);
+        let incremental_program = new_incremental_program(old_program.as_ref(), None, false);
         return ProgramLike::Incremental(Box::new(incremental_program));
     }
     ProgramLike::Program(program)
