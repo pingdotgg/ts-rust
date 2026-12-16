@@ -14,28 +14,51 @@ use smallvec::SmallVec;
 // ts#64553 (Go N' inference.go:11 InferenceKey): the key also holds the
 // priority and the variance of the inference state, so a cached inference
 // from type arguments is reused only in the same state.
+// PORT: perf. The priority and the variance are one word, so an entry of
+// `InferenceVisitedMap` takes 16 bytes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct InferenceKey {
     pub source: TypeId,
     pub target: TypeId,
-    pub priority: InferencePriority,
-    pub contravariant: bool,
-    pub bivariant: bool,
+    /// The priority, 4 times, and 2 for `contravariant` and 1 for
+    /// `bivariant`.
+    state: u32,
 }
 
 impl InferenceKey {
+    #[inline]
+    #[must_use]
+    pub fn new(
+        source: TypeId,
+        target: TypeId,
+        priority: InferencePriority,
+        contravariant: bool,
+        bivariant: bool,
+    ) -> Self {
+        Self {
+            source,
+            target,
+            state: (priority.bits() as u32) << 2
+                | u32::from(contravariant) << 1
+                | u32::from(bivariant),
+        }
+    }
+
+    /// The priority, `contravariant` and `bivariant`.
+    #[inline]
+    #[must_use]
+    pub fn state(self) -> (InferencePriority, bool, bool) {
+        (
+            InferencePriority((self.state >> 2) as i32),
+            self.state & 2 != 0,
+            self.state & 1 != 0,
+        )
+    }
+
     /// PORT: perf. The two ids as one word.
     #[inline]
     fn ids_word(&self) -> u64 {
         ((self.source.bits() as u64) << 32) | self.target.bits() as u64
-    }
-
-    /// PORT: perf. The priority bits and the two variance flags as one word.
-    #[inline]
-    fn state_word(&self) -> u64 {
-        ((self.priority.bits() as u32 as u64) << 2)
-            | ((self.contravariant as u64) << 1)
-            | self.bivariant as u64
     }
 }
 
@@ -44,7 +67,7 @@ impl InferenceKey {
 impl FlatKey for InferenceKey {
     #[inline]
     fn flat_hash(&self) -> u64 {
-        mix(mix(self.ids_word()) ^ self.state_word())
+        mix(mix(self.ids_word()) ^ u64::from(self.state))
     }
 }
 
@@ -95,8 +118,8 @@ impl Default for DefinitelyUnrelatedCache {
 }
 
 /// `InferenceState::visited`, Go `map[InferenceKey]InferencePriority`. Go
-/// clears it once per inference.
-pub type InferenceVisitedMap = ClearMap<InferenceKey, InferencePriority>;
+/// clears it once per inference. A value is the bits of the priority.
+pub type InferenceVisitedMap = ClearMap<InferenceKey, i16>;
 
 /// PORT: perf. Not in Go. A `RecursionId` as one word, so the inference
 /// stacks store and compare ids with plain 8-byte moves. 0 is `None`. A node
@@ -360,6 +383,10 @@ pub struct InferenceState {
     // (`Checker::infer_action`). Both are empty after a walk.
     pub open_action: Option<u64>,
     pub calls: Vec<InferenceCall>,
+    // PORT: perf. Not in Go. The actions of this walk that `infer_action` ran
+    // or found in its memo, and those that it found.
+    pub actions: u32,
+    pub known_actions: u32,
     pub next: Option<Rc<RefCell<InferenceState>>>,
 }
 
@@ -400,6 +427,8 @@ impl Checker {
                 generation,
                 open_action: _,
                 calls: _,
+                actions,
+                known_actions,
                 next,
             } = &mut *guard;
             // Go `clear(n.visited)`. It writes no slot (see
@@ -407,6 +436,7 @@ impl Checker {
             visited.clear();
             source_stack.clear();
             target_stack.clear();
+            (*actions, *known_actions) = (0, 0);
             // The cache slots of this inference are stale from here on.
             *generation += 1;
             // PORT: Go `inferences: n.inferences[:0]` keeps only the slice
@@ -948,22 +978,18 @@ impl Checker {
         target: TypeId,
         action: InferenceAction,
     ) {
-        let key = InferenceKey {
-            source,
-            target,
-            priority: n.priority,
-            contravariant: n.contravariant,
-            bivariant: n.bivariant,
-        };
+        let key = InferenceKey::new(source, target, n.priority, n.contravariant, n.bivariant);
         self.log_call(n, (key, action));
         // PORT: the insert after a miss finds the probed slots in cache.
         {
             let s = &mut *n;
             if let Some(p) = s.visited.get(&key) {
+                let p = InferencePriority(p.into());
                 s.inference_priority = std::cmp::min(s.inference_priority, p);
                 return;
             }
-            s.visited.insert(key, InferencePriority::CIRCULARITY);
+            let circularity = InferencePriority::CIRCULARITY.bits() as i16;
+            s.visited.insert(key, circularity);
         }
         let save_inference_priority;
         let save_expanding_flags;
@@ -1004,7 +1030,7 @@ impl Checker {
             let inference_priority = s.inference_priority;
             // PORT: the key was inserted above, so this overwrites it in
             // place.
-            s.visited.insert(key, inference_priority);
+            s.visited.insert(key, inference_priority.bits() as i16);
             s.inference_priority = std::cmp::min(s.inference_priority, save_inference_priority);
         }
     }
@@ -2432,26 +2458,32 @@ mod tests {
     /// generation wrap: a clear must hide every key of the earlier inference.
     #[test]
     fn inference_visited_map_matches_hash_map() {
-        let key = |n: u32| InferenceKey {
-            source: TypeId::of(n % 37),
-            target: TypeId::of(n % 11),
-            priority: InferencePriority((n % 3) as i32),
-            contravariant: n % 2 == 0,
-            bivariant: n % 5 == 0,
+        let key = |n: u32| {
+            let priority = InferencePriority((n % 3) as i32);
+            let state = (priority, n % 2 == 0, n % 5 == 0);
+            let key = InferenceKey::new(
+                TypeId::of(n % 37),
+                TypeId::of(n % 11),
+                state.0,
+                state.1,
+                state.2,
+            );
+            assert_eq!(key.state(), state);
+            key
         };
         let mut map = InferenceVisitedMap::default();
         let mut std_map = std::collections::HashMap::new();
         let mut rng: u32 = 0x9e37_79b9;
         for round in 0..300u32 {
             if round == 200 {
-                map.generation = u32::MAX;
+                map.generation = u16::MAX;
             }
             for _ in 0..(round % 50) {
                 rng ^= rng << 13;
                 rng ^= rng >> 17;
                 rng ^= rng << 5;
                 let k = key(rng % 4000);
-                let v = InferencePriority((rng >> 20) as i32);
+                let v = (rng >> 20) as i16;
                 assert_eq!(map.get(&k), std_map.get(&k).copied());
                 map.insert(k, v);
                 std_map.insert(k, v);
@@ -2473,31 +2505,28 @@ mod tests {
     /// three old keys, not of all of them.
     #[test]
     fn inference_visited_map_wrap_empties_old_slots() {
-        let key = |n: u32| InferenceKey {
-            source: TypeId::of(n),
-            target: TypeId::of(n),
-            priority: InferencePriority(0),
-            contravariant: false,
-            bivariant: false,
+        let key = |n: u32| {
+            let t = TypeId::of(n);
+            InferenceKey::new(t, t, InferencePriority::NONE, false, false)
         };
         let mut map = InferenceVisitedMap::default();
         for n in 1..=3 {
-            map.insert(key(n), InferencePriority(1));
+            map.insert(key(n), 1);
         }
         map.clear();
-        map.generation = u32::MAX;
-        map.insert(key(4), InferencePriority(2));
+        map.generation = u16::MAX;
+        map.insert(key(4), 2);
         map.clear();
         assert_eq!(map.generation, 1);
         for n in 1..=4 {
             assert_eq!(map.get(&key(n)), None, "{n}");
         }
-        map.insert(key(5), InferencePriority(3));
+        map.insert(key(5), 3);
         assert_eq!(map.len(), 1);
         for n in 1..=4 {
             assert_eq!(map.get(&key(n)), None, "{n}");
         }
-        assert_eq!(map.get(&key(5)), Some(InferencePriority(3)));
+        assert_eq!(map.get(&key(5)), Some(3));
     }
 
     #[test]

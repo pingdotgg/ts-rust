@@ -51,6 +51,10 @@ use crate::prelude::*;
 const MIN_STEPS: u32 = 16;
 /// Calls with more inferences are not kept.
 const MAX_INFERENCES: usize = 8;
+/// After this number of actions, a walk that repeats few of them does not keep
+/// more of them.
+// PERF: a walk of 1.4 M actions of elysia filled 100 MB and repeated none.
+const MANY_ACTIONS: u32 = 1 << 15;
 
 /// The action of `invoke_once`.
 pub type InferenceAction = fn(&mut Checker, &mut InferenceState, TypeId, TypeId);
@@ -282,22 +286,27 @@ impl Checker {
     pub fn infer_action(&mut self, n: &mut InferenceState, call: InferenceCall) {
         let (key, action) = call;
         let caller = n.open_action.take();
+        n.actions += 1;
+        if n.actions >= MANY_ACTIONS && n.known_actions < n.actions / 64 {
+            action(self, n, key.source, key.target);
+            n.open_action = caller.map(|_| self.action_mark());
+            return;
+        }
         self.infer_memo.forget_changed();
         let action_key = ActionKey(key, action as usize);
         if let Some((start, end)) = self.infer_memo.actions.get(&action_key) {
+            n.known_actions += 1;
             self.infer_memo.replays += 1;
             // What the kept action read does not change before the last call:
             // only a computation that was open then can replace it, and that
             // one goes on after these calls.
             for i in start..end {
                 let (call, action) = self.infer_memo.calls[i as usize];
-                (n.priority, n.contravariant, n.bivariant) =
-                    (call.priority, call.contravariant, call.bivariant);
+                (n.priority, n.contravariant, n.bivariant) = call.state();
                 self.invoke_once(n, call.source, call.target, action);
             }
             self.infer_memo.replays -= 1;
-            (n.priority, n.contravariant, n.bivariant) =
-                (key.priority, key.contravariant, key.bivariant);
+            (n.priority, n.contravariant, n.bivariant) = key.state();
         } else {
             let start = n.calls.len();
             n.open_action = Some(self.action_mark());
