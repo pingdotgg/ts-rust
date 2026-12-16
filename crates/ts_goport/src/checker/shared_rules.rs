@@ -18,6 +18,8 @@ use crate::checker::store_stats::Stats;
 use crate::diagnostics::Message;
 use crate::prelude::*;
 use goport_cell::shared::pair;
+use std::fmt::Display;
+use std::panic::Location;
 use std::sync::atomic::Ordering;
 
 macro_rules! rules {
@@ -333,10 +335,13 @@ impl Checker {
     /// program is checked again as Go does.
     #[cold]
     #[inline(never)]
+    #[track_caller]
     pub fn reach_limit(&self) {
-        if self.shared_rules.limits {
+        // A lost check begins again, and what it finds now does not count. It
+        // even puts its count to the limit, to end soon (`note_instantiations`).
+        if self.shared_rules.limits && !self.job.is_lost {
             self.limit_decides.set(true);
-            self.stop_workers("a limit");
+            self.stop_workers(format_args!("a limit, {}", Location::caller()));
         }
     }
 
@@ -355,7 +360,7 @@ impl Checker {
 
     /// The program is checked again as Go does, because of `cause`. So all
     /// workers of a store end at their next statement.
-    pub(crate) fn stop_workers(&self, cause: &str) {
+    pub(crate) fn stop_workers(&self, cause: impl Display) {
         if let Some(is_stopped) = &self.is_stopped
             && !is_stopped.load(Ordering::Relaxed)
         {
@@ -635,6 +640,7 @@ impl Checker {
 
     /// An error at Go's `c.currentNode`: what is checked now, not what is
     /// wrong. The first file that asks for a type gets its errors.
+    #[track_caller]
     pub fn error_at_current_node(&mut self, message: &'static Message, args: Vec<String>) {
         self.reach_limit();
         self.only_for_job();
