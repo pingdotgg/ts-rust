@@ -13,7 +13,6 @@
 // As in `heap.rs`.
 #![allow(clippy::inline_always, clippy::cast_possible_truncation)]
 
-use crate::frees::{Frees, frees};
 use crate::list::Word;
 use std::marker::PhantomData;
 
@@ -41,8 +40,8 @@ const FIRST_LEN: usize = 8;
 // PERF: writes each page once. A page that is first read gets the zero page of
 // the kernel. Its first write then makes a copy and interrupts every core that
 // runs the process.
-fn zeros<T: Clone + Default>(n: usize) -> Frees<Vec<T>> {
-    let mut slots = frees(vec![T::default(); n]);
+fn zeros<T: Clone + Default>(n: usize) -> Vec<T> {
+    let mut slots = vec![T::default(); n];
     for slot in std::hint::black_box(&mut slots)
         .iter_mut()
         .step_by(4096 / size_of::<T>())
@@ -58,7 +57,7 @@ fn zeros<T: Clone + Default>(n: usize) -> Frees<Vec<T>> {
 #[derive(Clone, Default)]
 pub struct Map32 {
     /// `key << 32 | value`. 0 is an empty slot. Empty or a power of two.
-    slots: Frees<Vec<u64>>,
+    slots: Vec<u64>,
     len: u32,
 }
 
@@ -66,7 +65,7 @@ impl Map32 {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            slots: frees(Vec::new()),
+            slots: Vec::new(),
             len: 0,
         }
     }
@@ -203,8 +202,8 @@ impl Map32 {
 #[derive(Clone, Default)]
 pub struct Map64 {
     /// Empty (0) or the key. Empty or a power of two long.
-    keys: Frees<Vec<u64>>,
-    values: Frees<Vec<u32>>,
+    keys: Vec<u64>,
+    values: Vec<u32>,
     len: u32,
 }
 
@@ -212,8 +211,8 @@ impl Map64 {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            keys: frees(Vec::new()),
-            values: frees(Vec::new()),
+            keys: Vec::new(),
+            values: Vec::new(),
             len: 0,
         }
     }
@@ -314,7 +313,7 @@ impl Map64 {
 #[derive(Clone, Default)]
 pub struct HashIndex {
     /// `hash << 32 | handle`. 0 is an empty slot.
-    slots: Frees<Vec<u64>>,
+    slots: Vec<u64>,
     len: u32,
 }
 
@@ -322,7 +321,7 @@ impl HashIndex {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            slots: frees(Vec::new()),
+            slots: Vec::new(),
             len: 0,
         }
     }

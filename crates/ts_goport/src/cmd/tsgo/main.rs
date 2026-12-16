@@ -106,12 +106,20 @@ pub fn notify_context(parent: &Context) -> (Context, CancelFunc) {
     (ctx, stop)
 }
 
-// PORT: off unix, signal-hook has no `Signals` iterator, so no signal
-// cancels the context: Ctrl+C ends the process (the OS default) where Go
-// cancels it. `stop` cancels it, as in Go. Not run on such a target.
+// PORT: Windows starts a thread for each signal (Ctrl+C and the end of the
+// window or of the session), so no thread waits for one. WebAssembly has no
+// signals.
 #[cfg(not(unix))]
 pub fn notify_context(parent: &Context) -> (Context, CancelFunc) {
     let (ctx, cancel) = context::with_cancel_cause(parent);
+    #[cfg(windows)]
+    goport_cell::windows::on_signal({
+        let cancel = cancel.clone();
+        move |s| {
+            let text = format!("{} signal received", signal_string(s));
+            cancel(Some(errors::from_value(SignalError(text))));
+        }
+    });
     let stop: CancelFunc = Arc::new(move || cancel(None));
     (ctx, stop)
 }

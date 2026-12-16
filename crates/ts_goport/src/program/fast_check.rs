@@ -312,6 +312,9 @@ struct State {
     cycle_errors: FxHashSet<(usize, usize, i32, i32)>,
     /// `check_backwards` has found other errors in a file.
     order_shows: bool,
+    /// The circles of types whose variances each file has read
+    /// (`JobOrder::circles`).
+    circles: Vec<(SymbolId, SymbolId, usize)>,
     /// The files whose answer is the same in each order of open types.
     known_order: FxHashSet<usize>,
     /// The files with an open order in the values of imports.
@@ -547,6 +550,7 @@ impl Pass {
         let has_limit = checker.limit_decides.take();
         let mut has_sign = checker.first_file_decides.take() || has_limit;
         let open_imports = checker.job_order.open_imports.take();
+        let circles = std::mem::take(&mut checker.job_order.circles);
         let is_open = checker.has_open_order.take() || !self.know_order(i, open_imports);
         let mut has_doubt = is_open && !has_sign;
         let private = checker.private_values();
@@ -630,6 +634,8 @@ impl Pass {
             state.cycles.push(i);
         }
         state.order_shows |= order_shows;
+        let circles = circles.into_iter();
+        (state.circles).extend(circles.map(|(circle, asked)| (circle, asked, i)));
         if is_known {
             state.known_order.insert(i);
         }
@@ -783,6 +789,30 @@ impl Pass {
         files
     }
 
+    /// The files with other variances for a circle of types than their checker of
+    /// Go has: its first file that asks for one of the types decides, and asked
+    /// for another one. With these first files.
+    fn files_with_circles(&self, state: &mut State) -> Vec<usize> {
+        let place = |file: usize| place_in_go(self.files[file]);
+        let mut lines: FxHashMap<_, Vec<(usize, SymbolId)>> = FxHashMap::default();
+        for (circle, asked, file) in std::mem::take(&mut state.circles) {
+            let line = lines.entry((circle, place(file).0)).or_default();
+            line.push((file, asked));
+        }
+        let mut files = Vec::new();
+        for line in lines.values_mut() {
+            line.sort_unstable_by_key(|&(file, _)| place(file));
+            let (first, first_asked) = line[0];
+            let others = line.iter().filter(|&&(_, asked)| asked != first_asked);
+            let known = files.len();
+            files.extend(others.map(|&(file, _)| file));
+            if files.len() > known {
+                files.push(first);
+            }
+        }
+        files
+    }
+
     /// The result of each file of `files` from the checkers of Go. Each of them
     /// has only these files.
     fn check_again(
@@ -908,6 +938,7 @@ impl Pass {
         let order_shows = errors.iter().any(is_after_other);
         state.order_shows |= order_shows;
         let mut again = Self::files_with_cycles(&mut state);
+        again.extend(self.files_with_circles(&mut state));
         // In Go the check of the file can lose the error, too. Also when the job
         // has it: it can come from a check that the job does only because another
         // one has the value (the parameters of a function expression).

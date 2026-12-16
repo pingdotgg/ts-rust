@@ -219,7 +219,8 @@ impl Logger for Option<Rc<dyn Logger>> {
     }
 }
 
-#[cfg(test)]
+// Go does not read `TZ` on Windows. The test there is in goport_cell (`windows`).
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::project::logging::logcollector::{LogCollector, new_test_logger};

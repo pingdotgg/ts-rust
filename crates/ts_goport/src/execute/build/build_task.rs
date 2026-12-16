@@ -416,7 +416,7 @@ impl<T: Send + 'static> Drop for DropInBackground<T> {
 /// freed.
 pub(crate) fn drop_in_background<T: Send + 'static>(value: T) {
     // wasm32-wasip1 has no threads, so the thread cannot start. Saying so
-    // leaves the thread out of the wasm module. A `Box` frees nothing there.
+    // leaves the thread out of the wasm module.
     #[cfg(target_family = "wasm")]
     drop(value);
     #[cfg(not(target_family = "wasm"))]
