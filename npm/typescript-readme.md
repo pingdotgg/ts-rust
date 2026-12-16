@@ -45,7 +45,8 @@ Package managers run it only when you allow it:
 
 - npm 12: `npm install-scripts approve @tsc-rs/typescript` (it writes `allowScripts` in
   `package.json`).
-- bun: `"trustedDependencies": ["typescript"]` in `package.json` (bun uses the install name).
+- bun: `"trustedDependencies": ["typescript", "@tsc-rs/typescript"]` in `package.json`. bun 1.3 reads
+  the install name, bun 1.4.5 the package name.
 
 Without it, `tsc` still works through Node.
 

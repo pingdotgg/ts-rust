@@ -359,11 +359,11 @@ real=$(realpath "$work/pnpm-gvs/node_modules/typescript")
 r=$?
 check "pnpm gvs: node_modules/typescript is in the global virtual store" $r "$real"
 
-# bun, with the postinstall trusted. bun names a trusted dependency by its install name.
+# bun, with the postinstall trusted. bun 1.3 names a trusted dependency by its install name, bun 1.4.5 by its package name.
 if command -v bun > /dev/null; then
   d=$work/bun
   project "$d"
-  node -e 'const f = process.argv[1]; const p = require(f); p.trustedDependencies = ["typescript"];
+  node -e 'const f = process.argv[1]; const p = require(f); p.trustedDependencies = ["typescript", "@tsc-rs/typescript"];
     require("fs").writeFileSync(f, JSON.stringify(p))' "$d/package.json"
   printf '[install]\nregistry = "%s"\n[install.cache]\ndir = "%s"\n' "$url" "$work/bun-cache" > "$d/bunfig.toml"
   if (cd "$d" && bun install > "$work/bun.log" 2>&1); then
