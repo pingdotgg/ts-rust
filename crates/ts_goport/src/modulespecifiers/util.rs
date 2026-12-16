@@ -475,7 +475,7 @@ pub fn get_node_modules_package_name(
 
 // Go: modulespecifiers/util.go:371 allKeysStartWithDot
 pub(crate) fn all_keys_start_with_dot(
-    obj: &IndexMap<String, super::packagejson::ExportsOrImports>,
+    obj: &IndexMap<String, crate::frontend::packagejson::ExportsOrImports>,
 ) -> bool {
     obj.keys().all(|k| k.starts_with('.'))
 }

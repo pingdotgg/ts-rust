@@ -181,7 +181,9 @@ impl Checker {
     /// Goes on as the walk that has made `trail`.
     fn follow_trail(&mut self, trail: List<u32>) {
         let low = self.low();
-        let notes = NEEDS + 1 + 2 * trail.all()[NEEDS] as usize;
+        // Without a trail there are no notes.
+        let needs = trail.all().get(NEEDS).copied().unwrap_or_default();
+        let notes = NEEDS + 1 + 2 * needs as usize;
         let mut words = trail.into_iter().skip(notes);
         while let (Some(flow), Some(t), Some(incomplete)) =
             (words.next(), words.next(), words.next())
@@ -388,10 +390,7 @@ impl Checker {
     ) {
         // Also an error or a cycle can be there in one order only.
         let [first, later] = [LoopOrder::First, LoopOrder::Later].map(|order| {
-            self.try_order(f, order, |c, f| {
-                let errors = c.job.errors;
-                (walk(c, f).t, c.job.errors - errors)
-            })
+            self.try_order(f, order, |c, f| (walk(c, f).t, c.job.found()))
         });
         if first != later || first.0.0 != found.t {
             if f.loops.is_foreign {

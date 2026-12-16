@@ -10,8 +10,8 @@
 //! shadow memory has all addresses of the allocator.
 //!
 //! Linux puts other mappings near the stack, far from both ranges. macOS and
-//! Windows use low addresses first, so there the object heap reserves its
-//! range at the start (`reserve`).
+//! Windows use low addresses first. There both ranges are at 1 TiB or more,
+//! and the object heap reserves its range at the start (`reserve`).
 
 #![allow(unsafe_code)]
 

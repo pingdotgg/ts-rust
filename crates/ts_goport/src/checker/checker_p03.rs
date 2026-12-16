@@ -214,7 +214,7 @@ impl Checker {
             if round == 10 {
                 return self.reach_limit();
             }
-            self.begin_file_again(source_file);
+            self.begin_lost_file(source_file);
         }
     }
 
@@ -234,7 +234,7 @@ impl Checker {
                 )
             });
             // Effect-TS/tsgo patch 002: clear any stale relation errors before type checking.
-            self.effect_relation_errors.remove(&source_file);
+            self.job.relation_errors.remove(&source_file);
             // Grammar checking
             self.check_grammar_source_file(source_file);
             // PORT: the job of a store has a list of its own, and keeps it when
@@ -305,15 +305,15 @@ impl Checker {
         &mut self,
         nodes: impl IntoIterator<Item = Node, IntoIter: DoubleEndedIterator>,
     ) {
-        let mut nodes = nodes.into_iter();
-        while let Some(node) = if self.job.backwards {
-            nodes.next_back()
-        } else {
-            nodes.next()
-        } {
-            if self.is_canceled() {
-                break;
-            }
+        let nodes = nodes.into_iter();
+        if self.job.backwards {
+            return nodes.rev().for_each(|node| self.check_next_element(node));
+        }
+        nodes.for_each(|node| self.check_next_element(node));
+    }
+
+    fn check_next_element(&mut self, node: Node) {
+        if !self.is_canceled() {
             self.check_source_element(node);
         }
     }
@@ -925,6 +925,7 @@ impl Checker {
                     } else {
                         self.marker_super_type_for_check
                     };
+                    let markers = self.open_variances.markers.len();
                     let source = self.create_marker_type(symbol, type_parameter, source_marker);
                     let target_marker = if modifiers == ModifierFlags::OUT {
                         self.marker_super_type_for_check
@@ -940,6 +941,7 @@ impl Checker {
                         node,
                         Some(diag::Type_0_is_not_assignable_to_type_1_as_implied_by_variance_annotation),
                     );
+                    self.open_variances.markers.truncate(markers);
                     self.variance_type_parameter = type_parameter;
                 }
             }

@@ -7,10 +7,8 @@
 //! `new_diagnostic_for_node`, finish it, then call `self.add_diagnostic` (the
 //! same two steps Go `error` does).
 //!
-//! PORT: Go `module.GetResolutionDiagnostic` and a few `core` helpers have
-//! no port in this crate. Private copies that follow the Go code exactly live
-//! in the `module_p17` and `core_p17` modules at the end of this file. The
-//! `tspath_p17` module there names the tspath functions this unit uses.
+//! PORT: the pattern helpers of Go `core` for ambient modules are in the
+//! `core_p17` module at the end of this file.
 //!
 //! PORT: Go `c.program.X(...)` methods are free functions with the Go snake
 //! names (see `PORTING.md`, Program section). `*module.ResolvedModule` is
@@ -18,6 +16,7 @@
 
 use crate::diagnostics::Message;
 use crate::frontend::core_nodemodules::is_node_core_module;
+use crate::frontend::module::get_resolution_diagnostic;
 use crate::frontend::tspath;
 use crate::prelude::*;
 
@@ -369,7 +368,7 @@ impl Checker {
             error_message = Some(diag::Cannot_find_module_0_or_its_corresponding_type_declarations);
         }
         let ignore_errors = ignore_errors || self.compiler_options.no_check.is_true();
-        let errors = self.job.errors;
+        let changes = self.job.changes();
         let module = self.resolve_external_module_name_worker(
             location,
             module_reference_expression,
@@ -384,8 +383,8 @@ impl Checker {
             && self.serialization_level < MAX_SERIALIZATION_LEVEL
             && self.globals_complete
             // In a store each fact and each run of a statement must find its
-            // errors itself (`Checker::add_error`).
-            && (self.job.errors == errors || !self.has_frames())
+            // errors itself.
+            && self.job.changes() == changes
         {
             self.resolved_specifiers.insert(
                 module_reference_expression,
@@ -574,10 +573,10 @@ impl Checker {
 
         let mut resolution_diagnostic: Option<&'static Message> = None;
         if error_node.is_some() && is_resolved_p17(resolved_module) {
-            resolution_diagnostic = module_p17::get_resolution_diagnostic(
+            resolution_diagnostic = get_resolution_diagnostic(
                 self.compiler_options,
                 resolved_module.unwrap(),
-                importing_source_file,
+                with_source_file_info(importing_source_file, |info| info.is_declaration_file),
             );
         }
 
@@ -621,15 +620,15 @@ impl Checker {
                 .is_some();
                 let check_declaration_rewrite = self.compiler_options.get_emit_declarations()
                     && mapped_specifier
-                    && tspath_p17::path_is_relative(module_reference)
+                    && tspath::path_is_relative(module_reference)
                     && !with_source_file_info(importing_source_file, |info| {
                         info.is_declaration_file
                     });
                 if rm.resolved_using_ts_extension
-                    && tspath_p17::is_declaration_file_name(module_reference)
+                    && tspath::is_declaration_file_name(module_reference)
                 {
                     if find_ancestor(location, is_emittable_import).is_some() {
-                        let ts_extension = tspath_p17::try_extract_ts_extension(module_reference);
+                        let ts_extension = tspath::try_extract_ts_extension(module_reference);
                         if ts_extension.is_empty() {
                             panic!(
                                 "should be able to extract TS extension from string that passes IsDeclarationFileName"
@@ -649,13 +648,12 @@ impl Checker {
                     )
                 {
                     if find_ancestor(location, is_emittable_import).is_some() {
-                        let mut ts_extension =
-                            tspath_p17::try_extract_ts_extension(module_reference);
+                        let mut ts_extension = tspath::try_extract_ts_extension(module_reference);
                         if ts_extension.is_empty() {
                             // Fallback: do a best-effort extraction using strings.Contains.
                             // This handles cases where a wildcard pattern matches a TS extension that's
                             // not at the end of the module module_reference, e.g., "#/foo.ts.omg" through "#/*.omg": "./src/*"
-                            for &ext in tspath_p17::SUPPORTED_TS_EXTENSIONS_FLAT {
+                            for &ext in tspath::SUPPORTED_TS_EXTENSIONS_FLAT {
                                 if module_reference.contains(ext) {
                                     ts_extension = ext;
                                     break;
@@ -679,7 +677,7 @@ impl Checker {
                     .is_true()
                     && (!location.flags().intersects(NodeFlags::AMBIENT)
                         || check_declaration_rewrite)
-                    && !tspath_p17::is_declaration_file_name(module_reference)
+                    && !tspath::is_declaration_file_name(module_reference)
                     && (!is_literal_import_type_node(location)
                         && !is_part_of_type_only_import_or_export_declaration(location)
                         || check_declaration_rewrite)
@@ -709,7 +707,7 @@ impl Checker {
                     if !resolved_using_rewritable_extension && should_rewrite {
                         // ts#64159 (checker.go:15600): the path relative to the importing
                         // file, or the resolved name when the two have different roots.
-                        let relative_to_source_file = tspath_p17::relative_path_from_file(
+                        let relative_to_source_file = tspath::relative_path_from_file(
                             source_file_file_name(importing_source_file),
                             &rm.resolved_file_name,
                             use_case_sensitive_file_names(),
@@ -728,7 +726,7 @@ impl Checker {
                         && (mapped_source || source_file_may_be_emitted(source_file, false))
                     {
                         let mut extension =
-                            tspath_p17::get_any_extension_from_path(module_reference, &[], false);
+                            tspath::get_any_extension_from_path(module_reference, &[], false);
                         if mapped_source
                             && let Some(rewrite) = tspath::get_file_extension_rewrite(
                                 source_file_file_name(source_file),
@@ -751,7 +749,7 @@ impl Checker {
                             let case_sensitive = use_case_sensitive_file_names();
 
                             // ts#64159 (checker.go:15631): `None` is Go `rootsCompatible == false`.
-                            let root_dir_path = tspath_p17::relative_path_from_directory(
+                            let root_dir_path = tspath::relative_path_from_directory(
                                 &own_root_dir,
                                 &other_root_dir,
                                 case_sensitive,
@@ -766,7 +764,7 @@ impl Checker {
                             if other_out_dir.is_empty() {
                                 other_out_dir = other_root_dir;
                             }
-                            let out_dir_path = tspath_p17::relative_path_from_directory(
+                            let out_dir_path = tspath::relative_path_from_directory(
                                 &own_out_dir,
                                 &other_out_dir,
                                 case_sensitive,
@@ -829,13 +827,13 @@ impl Checker {
                             } else {
                                 // CJS file resolving to an ESM file
                                 let mut diagnostic_details: Option<Diagnostic> = None;
-                                let ext = tspath_p17::try_get_extension_from_path(
+                                let ext = tspath::try_get_extension_from_path(
                                     source_file_file_name(importing_source_file),
                                 );
-                                if ext == tspath_p17::EXTENSION_TS
-                                    || ext == tspath_p17::EXTENSION_JS
-                                    || ext == tspath_p17::EXTENSION_TSX
-                                    || ext == tspath_p17::EXTENSION_JSX
+                                if ext == tspath::EXTENSION_TS
+                                    || ext == tspath::EXTENSION_JS
+                                    || ext == tspath::EXTENSION_TSX
+                                    || ext == tspath::EXTENSION_JSX
                                 {
                                     diagnostic_details = Some(self.create_mode_mismatch_details(
                                         importing_source_file,
@@ -962,13 +960,13 @@ impl Checker {
                 );
             } else {
                 let is_extensionless_relative_path_import =
-                    tspath_p17::path_is_relative(module_reference)
-                        && !tspath_p17::has_extension(module_reference);
+                    tspath::path_is_relative(module_reference)
+                        && !tspath::has_extension(module_reference);
                 let resolution_is_node16_or_next = self.module_resolution_kind
                     == ModuleResolutionKind::NODE16
                     || self.module_resolution_kind == ModuleResolutionKind::NODE_NEXT;
                 if !self.compiler_options.get_resolve_json_module()
-                    && tspath_p17::file_extension_is(module_reference, tspath_p17::EXTENSION_JSON)
+                    && tspath::file_extension_is(module_reference, tspath::EXTENSION_JSON)
                 {
                     self.error(
                         error_node,
@@ -1123,7 +1121,7 @@ impl Checker {
 
 // Go: checker/checker.go:15833 resolutionExtensionIsTSOrJson
 pub fn resolution_extension_is_ts_or_json(ext: &str) -> bool {
-    tspath_p17::extension_is_ts(ext) || ext == tspath_p17::EXTENSION_JSON
+    tspath::extension_is_ts(ext) || ext == tspath::EXTENSION_JSON
 }
 
 impl Checker {
@@ -1135,19 +1133,19 @@ impl Checker {
         mode: ResolutionMode,
     ) -> String {
         let import_source_without_extension =
-            tspath_p17::remove_extension(module_reference, ts_extension);
+            tspath::remove_extension(module_reference, ts_extension);
 
         // Direct users to import source with .js extension if outputting an ES module.
         // @see https://github.com/microsoft/TypeScript/issues/42151
         if self.module_kind.is_non_node_esm() || mode == ModuleKind::ES_NEXT {
-            let prefer_ts = tspath_p17::is_declaration_file_name(module_reference)
+            let prefer_ts = tspath::is_declaration_file_name(module_reference)
                 && self.compiler_options.get_allow_importing_ts_extensions();
-            let ext = if ts_extension == tspath_p17::EXTENSION_MTS
-                || ts_extension == tspath_p17::EXTENSION_DMTS
+            let ext = if ts_extension == tspath::EXTENSION_MTS
+                || ts_extension == tspath::EXTENSION_DMTS
             {
                 if prefer_ts { ".mts" } else { ".mjs" }
-            } else if ts_extension == tspath_p17::EXTENSION_CTS
-                || ts_extension == tspath_p17::EXTENSION_DCTS
+            } else if ts_extension == tspath::EXTENSION_CTS
+                || ts_extension == tspath::EXTENSION_DCTS
             {
                 if prefer_ts { ".cts" } else { ".cjs" }
             } else if prefer_ts {
@@ -1218,7 +1216,7 @@ impl Checker {
         }
 
         let mut error_info: Option<Diagnostic> = None;
-        if !tspath_p17::is_external_module_name_relative(module_reference)
+        if !tspath::is_external_module_name_relative(module_reference)
             && !resolved_module.package_id.name.is_empty()
         {
             error_info = Some(self.create_module_not_found_chain(
@@ -1298,7 +1296,7 @@ impl Checker {
         module_name: &str,
         with_augmentations: bool,
     ) -> SymbolId {
-        if tspath_p17::is_external_module_name_relative(module_name) {
+        if tspath::is_external_module_name_relative(module_name) {
             return SymbolId::NIL;
         }
         // PERF: Go concatenates the three strings; `format!`
@@ -1704,6 +1702,13 @@ impl Checker {
         if node.is_nil() {
             return SymbolId::NIL;
         }
+        if self.has_frames() && is_misplaced_alias(node) {
+            return self.report_to_reader(|c| c.find_target_of_alias_declaration(node));
+        }
+        self.find_target_of_alias_declaration(node)
+    }
+
+    fn find_target_of_alias_declaration(&mut self, node: Node) -> SymbolId {
         match node.kind() {
             SyntaxKind::ImportEqualsDeclaration | SyntaxKind::VariableDeclaration => {
                 return self.get_target_of_import_equals_declaration(node);
@@ -1873,189 +1878,6 @@ impl Checker {
     }
 }
 
-/// Go `tspath` names that this unit and `declarations` use.
-// PORT: these were private copies of Go tspath. ts#64544 and ts#64159 changed
-// the root rules (dynamic file names, file URLs without case), so the path
-// functions now come from the tspath port. Only the base name helpers stay
-// here: they return slices of the name (PERF).
-pub(crate) mod tspath_p17 {
-    use crate::frontend::stringutil_ls::{
-        equate_string_case_insensitive, get_string_equality_comparer,
-    };
-    pub use crate::frontend::tspath::{
-        EXTENSION_CJS, EXTENSION_CTS, EXTENSION_DCTS, EXTENSION_DMTS, EXTENSION_DTS, EXTENSION_JS,
-        EXTENSION_JSON, EXTENSION_JSX, EXTENSION_MJS, EXTENSION_MTS, EXTENSION_TS, EXTENSION_TSX,
-        SUPPORTED_TS_EXTENSIONS_FLAT, extension_is_ts, file_extension_is,
-        get_any_extension_from_path, has_ts_file_extension, is_external_module_name_relative,
-        path_is_relative, remove_extension, try_extract_ts_extension, try_get_extension_from_path,
-    };
-    use crate::frontend::tspath::{
-        SUPPORTED_DECLARATION_EXTENSIONS, get_directory_path, get_encoded_root_length,
-        get_path_components, get_path_from_path_components, get_root_length,
-        is_encoded_dynamic_file_name, normalize_slashes, remove_trailing_directory_separator,
-    };
-
-    // Go: tspath/path.go:883 GetBaseFileName
-    // PERF: returns a slice of `path`. NormalizeSlashes swaps one byte for
-    // one byte, and the base name has no separator, so the same byte range
-    // of `path` holds the same text. Only a path with a backslash builds the
-    // normalized copy.
-    fn get_base_file_name(path: &str) -> &str {
-        let range = if path.contains('\\') {
-            base_file_name_range(&normalize_slashes(path))
-        } else {
-            base_file_name_range(path)
-        };
-        &path[range]
-    }
-
-    // The byte range of the Go GetBaseFileName result in the normalized `path`.
-    fn base_file_name_range(path: &str) -> std::ops::Range<usize> {
-        // if the path provided is itself the root, then it has no file name.
-        let root_length = get_root_length(path);
-        if root_length == path.len() {
-            return 0..0;
-        }
-
-        // return the trailing portion of the path starting after the last (non-terminal) directory
-        // separator but not including any trailing directory separator.
-        let path = remove_trailing_directory_separator(path);
-        let after_last = path.rfind('/').map_or(0, |i| i + 1);
-        get_root_length(path).max(after_last)..path.len()
-    }
-
-    // Go: tspath/path.go:1180 HasExtension
-    pub fn has_extension(file_name: &str) -> bool {
-        get_base_file_name(file_name).contains('.')
-    }
-
-    // Go: tspath/extension.go:113 IsDeclarationFileName
-    pub fn is_declaration_file_name(file_name: &str) -> bool {
-        !get_declaration_file_extension(file_name).is_empty()
-    }
-
-    // Go: tspath/extension.go:121 GetDeclarationFileExtension
-    // PERF: returns a slice of `file_name` or a constant, not a copy.
-    fn get_declaration_file_extension(file_name: &str) -> &str {
-        let base = get_base_file_name(file_name);
-        for ext in SUPPORTED_DECLARATION_EXTENSIONS {
-            if base.ends_with(ext) {
-                return ext;
-            }
-        }
-        if base.ends_with(EXTENSION_TS) {
-            if let Some(index) = base.find(".d.") {
-                return &base[index..];
-            }
-        }
-        ""
-    }
-
-    // Go: tspath/relative_path.go:82 CaseSensitivity.RelativePathFromPath (ts#64159)
-    // RelativePathFromPath returns the normalized path from directory to path.
-    // It returns false when the paths have different roots.
-    // PORT: Go `(RelativePath, bool)` is `Option<String>`; the case
-    // sensitivity is the bool. Go RelativePathFromDirectory (:76) is the same
-    // function for a file, so it is not a second function here.
-    pub fn relative_path_from_directory(
-        directory: &str,
-        path: &str,
-        use_case_sensitive_file_names: bool,
-    ) -> Option<String> {
-        let relative =
-            relative_path_from_normalized_paths(directory, path, use_case_sensitive_file_names);
-        if get_encoded_root_length(&relative) != 0 {
-            return None;
-        }
-        Some(relative)
-    }
-
-    // Go: tspath/relative_path.go:94 CaseSensitivity.RelativePathFromFileToPath (ts#64159)
-    // PORT: Go RelativePathFromFile (:90) only turns its `to` into a path, so
-    // it is this function. `from.Directory()` is `get_directory_path` for a
-    // normalized rooted name.
-    pub fn relative_path_from_file(
-        from: &str,
-        to: &str,
-        use_case_sensitive_file_names: bool,
-    ) -> Option<String> {
-        relative_path_from_directory(&get_directory_path(from), to, use_case_sensitive_file_names)
-    }
-
-    // Go: tspath/rooted_path.go:607 relativePathFromNormalizedPaths (ts#64159)
-    // PORT: Go `pathComponents(p, GetRootLength(p))` is
-    // `get_path_components(p, "")` for a normalized path. When one name is
-    // an encoded dynamic name, Go trims the trailing separator of both root
-    // components in place, compares them exactly, and then gives the trimmed
-    // components to getPathComponentsRelativeTo, which compares index 0
-    // again. So a bare dynamic root ("^/~ts-uri~/scheme/authority") and the
-    // same root with its separator are one root.
-    fn relative_path_from_normalized_paths(
-        from: &str,
-        to: &str,
-        mut use_case_sensitive_file_names: bool,
-    ) -> String {
-        let mut from_components = get_path_components(from, "");
-        let mut to_components = get_path_components(to, "");
-        if is_encoded_dynamic_file_name(from) || is_encoded_dynamic_file_name(to) {
-            for root in [&mut from_components[0], &mut to_components[0]] {
-                if root.ends_with('/') {
-                    root.pop();
-                }
-            }
-            if from_components[0] != to_components[0] {
-                return to.to_string();
-            }
-            use_case_sensitive_file_names = true;
-        }
-        get_path_from_path_components(&path_components_relative_to(
-            from_components,
-            to_components,
-            use_case_sensitive_file_names,
-        ))
-    }
-
-    // Go: tspath/path.go:754 getPathComponentsRelativeTo
-    // PORT: the tspath port has this loop only inside the string form
-    // `get_path_components_relative_to` (path.go:738), which builds and
-    // reduces the components itself. relativePathFromNormalizedPaths needs
-    // the form that takes its own (trimmed) components.
-    fn path_components_relative_to(
-        from_components: Vec<String>,
-        to_components: Vec<String>,
-        use_case_sensitive_file_names: bool,
-    ) -> Vec<String> {
-        let mut start = 0;
-        let max_common_components = from_components.len().min(to_components.len());
-        let string_equaler = get_string_equality_comparer(!use_case_sensitive_file_names);
-        while start < max_common_components {
-            let from_component = &from_components[start];
-            let to_component = &to_components[start];
-            if start == 0 {
-                if !equate_string_case_insensitive(from_component, to_component) {
-                    break;
-                }
-            } else if !string_equaler(from_component, to_component) {
-                break;
-            }
-            start += 1;
-        }
-
-        if start == 0 {
-            return to_components;
-        }
-
-        let num_dot_dot_slashes = from_components.len() - start;
-        let mut result = Vec::with_capacity(1 + num_dot_dot_slashes + to_components.len() - start);
-        result.push(String::new());
-        // Add all the relative components until we hit a common directory.
-        result.extend(std::iter::repeat_n("..".to_string(), num_dot_dot_slashes));
-        // Now add all the remaining components of the "to" path.
-        result.extend(to_components.into_iter().skip(start));
-        result
-    }
-}
-
 /// Private copies of Go `core` helpers used by this unit.
 mod core_p17 {
     use crate::prelude::*;
@@ -2106,90 +1928,11 @@ mod core_p17 {
     }
 }
 
-/// Private copy of Go `module.GetResolutionDiagnostic`.
-mod module_p17 {
-    use super::tspath_p17::*;
-    use crate::diagnostics::Message;
-    use crate::prelude::*;
-
-    // Go: module/util.go:132 GetResolutionDiagnostic
-    pub fn get_resolution_diagnostic(
-        options: &CompilerOptions,
-        resolved_module: &ResolvedModule,
-        file: Node,
-    ) -> Option<&'static Message> {
-        let need_jsx = || -> Option<&'static Message> {
-            if options.jsx != JsxEmit::NONE {
-                return None;
-            }
-            Some(diag::Module_0_was_resolved_to_1_but_jsx_is_not_set)
-        };
-
-        let need_allow_js = || -> Option<&'static Message> {
-            if options.get_allow_js()
-                || !options
-                    .no_implicit_any
-                    .default_if_unknown(options.strict)
-                    .is_true()
-            {
-                return None;
-            }
-            Some(diag::Could_not_find_a_declaration_file_for_module_0_1_implicitly_has_an_any_type)
-        };
-
-        let need_resolve_json_module = || -> Option<&'static Message> {
-            if options.get_resolve_json_module() {
-                return None;
-            }
-            Some(diag::Module_0_was_resolved_to_1_but_resolveJsonModule_is_not_used)
-        };
-
-        let need_allow_arbitrary_extensions = || -> Option<&'static Message> {
-            if with_source_file_info(file, |info| info.is_declaration_file)
-                || options.allow_arbitrary_extensions.is_true()
-            {
-                return None;
-            }
-            Some(diag::Module_0_was_resolved_to_1_but_allowArbitraryExtensions_is_not_set)
-        };
-
-        // tsgo#4712: a content mapper extension is always allowed.
-        if resolved_module.resolved_using_extra_extensions {
-            return None;
-        }
-
-        let ext = resolved_module.extension.as_str();
-        if ext == EXTENSION_TS
-            || ext == EXTENSION_DTS
-            || ext == EXTENSION_MTS
-            || ext == EXTENSION_DMTS
-            || ext == EXTENSION_CTS
-            || ext == EXTENSION_DCTS
-        {
-            // These are always allowed.
-            None
-        } else if ext == EXTENSION_TSX {
-            need_jsx()
-        } else if ext == EXTENSION_JSX {
-            if let Some(message) = need_jsx() {
-                return Some(message);
-            }
-            need_allow_js()
-        } else if ext == EXTENSION_JS || ext == EXTENSION_MJS || ext == EXTENSION_CJS {
-            need_allow_js()
-        } else if ext == EXTENSION_JSON {
-            need_resolve_json_module()
-        } else {
-            need_allow_arbitrary_extensions()
-        }
-    }
-}
-
-// The Go tests of the typed paths that the `tspath_p17` relative path
-// helpers port (ts#64159). Only their asserts on these helpers are here.
+// The Go tests of the typed paths that the relative path helpers of
+// `frontend::tspath` port (ts#64159). Only their asserts on these helpers are here.
 #[cfg(test)]
 mod relative_path_tests {
-    use super::tspath_p17::{relative_path_from_directory, relative_path_from_file};
+    use crate::frontend::tspath::{relative_path_from_directory, relative_path_from_file};
 
     // Go: tspath/typed_paths_test.go:459 TestTryRelativePathBetweenFilePaths
     #[test]

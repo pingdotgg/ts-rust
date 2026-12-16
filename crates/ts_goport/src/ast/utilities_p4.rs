@@ -666,58 +666,38 @@ pub fn get_external_module_import_equals_declaration_expression(node: Node) -> N
     node.module_reference().expression()
 }
 
-// Go: ast/utilities.go:3371 CreateModifiersFromModifierFlags
-pub fn create_modifiers_from_modifier_flags(
-    flags: ModifierFlags,
-    create_modifier: &mut dyn FnMut(SyntaxKind) -> Node,
-) -> Vec<Node> {
-    let mut result: Vec<Node> = Vec::new();
-    if flags.intersects(ModifierFlags::EXPORT) {
-        result.push(create_modifier(SyntaxKind::ExportKeyword));
+/// The modifiers in the order of a declaration.
+static MODIFIERS: [(ModifierFlags, SyntaxKind); 15] = [
+    (ModifierFlags::EXPORT, SyntaxKind::ExportKeyword),
+    (ModifierFlags::AMBIENT, SyntaxKind::DeclareKeyword),
+    (ModifierFlags::DEFAULT, SyntaxKind::DefaultKeyword),
+    (ModifierFlags::CONST, SyntaxKind::ConstKeyword),
+    (ModifierFlags::PUBLIC, SyntaxKind::PublicKeyword),
+    (ModifierFlags::PRIVATE, SyntaxKind::PrivateKeyword),
+    (ModifierFlags::PROTECTED, SyntaxKind::ProtectedKeyword),
+    (ModifierFlags::ABSTRACT, SyntaxKind::AbstractKeyword),
+    (ModifierFlags::STATIC, SyntaxKind::StaticKeyword),
+    (ModifierFlags::OVERRIDE, SyntaxKind::OverrideKeyword),
+    (ModifierFlags::READONLY, SyntaxKind::ReadonlyKeyword),
+    (ModifierFlags::ACCESSOR, SyntaxKind::AccessorKeyword),
+    (ModifierFlags::ASYNC, SyntaxKind::AsyncKeyword),
+    (ModifierFlags::IN, SyntaxKind::InKeyword),
+    (ModifierFlags::OUT, SyntaxKind::OutKeyword),
+];
+
+impl NodeFactory {
+    // Go: ast/utilities.go:3371 CreateModifiersFromModifierFlags
+    /// Go `CreateModifiersFromModifierFlags(flags, f.NewModifier)`.
+    #[must_use]
+    pub fn new_modifiers(&self, flags: ModifierFlags) -> Nodes {
+        let mut modifiers = Nodes::new();
+        for &(flag, kind) in &MODIFIERS {
+            if flags.intersects(flag) {
+                modifiers.push(self, self.new_modifier(kind));
+            }
+        }
+        modifiers
     }
-    if flags.intersects(ModifierFlags::AMBIENT) {
-        result.push(create_modifier(SyntaxKind::DeclareKeyword));
-    }
-    if flags.intersects(ModifierFlags::DEFAULT) {
-        result.push(create_modifier(SyntaxKind::DefaultKeyword));
-    }
-    if flags.intersects(ModifierFlags::CONST) {
-        result.push(create_modifier(SyntaxKind::ConstKeyword));
-    }
-    if flags.intersects(ModifierFlags::PUBLIC) {
-        result.push(create_modifier(SyntaxKind::PublicKeyword));
-    }
-    if flags.intersects(ModifierFlags::PRIVATE) {
-        result.push(create_modifier(SyntaxKind::PrivateKeyword));
-    }
-    if flags.intersects(ModifierFlags::PROTECTED) {
-        result.push(create_modifier(SyntaxKind::ProtectedKeyword));
-    }
-    if flags.intersects(ModifierFlags::ABSTRACT) {
-        result.push(create_modifier(SyntaxKind::AbstractKeyword));
-    }
-    if flags.intersects(ModifierFlags::STATIC) {
-        result.push(create_modifier(SyntaxKind::StaticKeyword));
-    }
-    if flags.intersects(ModifierFlags::OVERRIDE) {
-        result.push(create_modifier(SyntaxKind::OverrideKeyword));
-    }
-    if flags.intersects(ModifierFlags::READONLY) {
-        result.push(create_modifier(SyntaxKind::ReadonlyKeyword));
-    }
-    if flags.intersects(ModifierFlags::ACCESSOR) {
-        result.push(create_modifier(SyntaxKind::AccessorKeyword));
-    }
-    if flags.intersects(ModifierFlags::ASYNC) {
-        result.push(create_modifier(SyntaxKind::AsyncKeyword));
-    }
-    if flags.intersects(ModifierFlags::IN) {
-        result.push(create_modifier(SyntaxKind::InKeyword));
-    }
-    if flags.intersects(ModifierFlags::OUT) {
-        result.push(create_modifier(SyntaxKind::OutKeyword));
-    }
-    result
 }
 
 // Go: ast/utilities.go:3421 GetThisParameter
@@ -735,269 +715,36 @@ pub fn get_this_parameter(signature: Node) -> Node {
 // Go: ast/utilities.go:3432 ReplaceModifiers
 pub fn replace_modifiers(factory: &NodeFactory, node: Node, modifier_array: ModifierList) -> Node {
     match node.kind() {
-        SyntaxKind::TypeParameter => {
-            return factory.update_type_parameter_declaration(
-                node,
-                modifier_array,
-                node.name(),
-                node.constraint(),
-                node.expression(),
-                node.default_type(),
-            );
-        }
-        SyntaxKind::Parameter => {
-            return factory.update_parameter_declaration(
-                node,
-                modifier_array,
-                node.dot_dot_dot_token(),
-                node.name(),
-                node.question_token(),
-                node.type_(),
-                node.initializer(),
-            );
-        }
-        SyntaxKind::ConstructorType => {
-            return factory.update_constructor_type_node(
-                node,
-                modifier_array,
-                node.type_parameter_list(),
-                node.parameter_list(),
-                node.type_(),
-            );
-        }
-        SyntaxKind::PropertySignature => {
-            return factory.update_property_signature_declaration(
-                node,
-                modifier_array,
-                node.name(),
-                node.postfix_token(),
-                node.type_(),
-                node.initializer(),
-            );
-        }
-        SyntaxKind::PropertyDeclaration => {
-            return factory.update_property_declaration(
-                node,
-                modifier_array,
-                node.name(),
-                node.postfix_token(),
-                node.type_(),
-                node.initializer(),
-            );
-        }
-        SyntaxKind::MethodSignature => {
-            return factory.update_method_signature_declaration(
-                node,
-                modifier_array,
-                node.name(),
-                node.postfix_token(),
-                node.type_parameter_list(),
-                node.parameter_list(),
-                node.type_(),
-            );
-        }
-        SyntaxKind::MethodDeclaration => {
-            return factory.update_method_declaration(
-                node,
-                modifier_array,
-                node.asterisk_token(),
-                node.name(),
-                node.postfix_token(),
-                node.type_parameter_list(),
-                node.parameter_list(),
-                node.type_(),
-                node.full_signature(),
-                node.body(),
-            );
-        }
-        SyntaxKind::Constructor => {
-            return factory.update_constructor_declaration(
-                node,
-                modifier_array,
-                node.type_parameter_list(),
-                node.parameter_list(),
-                node.type_(),
-                node.full_signature(),
-                node.body(),
-            );
-        }
-        SyntaxKind::GetAccessor => {
-            return factory.update_get_accessor_declaration(
-                node,
-                modifier_array,
-                node.name(),
-                node.type_parameter_list(),
-                node.parameter_list(),
-                node.type_(),
-                node.full_signature(),
-                node.body(),
-            );
-        }
-        SyntaxKind::SetAccessor => {
-            return factory.update_set_accessor_declaration(
-                node,
-                modifier_array,
-                node.name(),
-                node.type_parameter_list(),
-                node.parameter_list(),
-                node.type_(),
-                node.full_signature(),
-                node.body(),
-            );
-        }
-        SyntaxKind::IndexSignature => {
-            return factory.update_index_signature_declaration(
-                node,
-                modifier_array,
-                node.parameter_list(),
-                node.type_(),
-            );
-        }
-        SyntaxKind::FunctionExpression => {
-            return factory.update_function_expression(
-                node,
-                modifier_array,
-                node.asterisk_token(),
-                node.name(),
-                node.type_parameter_list(),
-                node.parameter_list(),
-                node.type_(),
-                node.full_signature(),
-                node.body(),
-            );
-        }
-        SyntaxKind::ArrowFunction => {
-            return factory.update_arrow_function(
-                node,
-                modifier_array,
-                node.type_parameter_list(),
-                node.parameter_list(),
-                node.type_(),
-                node.full_signature(),
-                node.equals_greater_than_token(),
-                node.body(),
-            );
-        }
-        SyntaxKind::ClassExpression => {
-            return factory.update_class_expression(
-                node,
-                modifier_array,
-                node.name(),
-                node.type_parameter_list(),
-                node.heritage_clauses(),
-                node.member_list(),
-            );
-        }
-        SyntaxKind::VariableStatement => {
-            return factory.update_variable_statement(
-                node,
-                modifier_array,
-                node.declaration_list(),
-            );
-        }
-        SyntaxKind::FunctionDeclaration => {
-            return factory.update_function_declaration(
-                node,
-                modifier_array,
-                node.asterisk_token(),
-                node.name(),
-                node.type_parameter_list(),
-                node.parameter_list(),
-                node.type_(),
-                node.full_signature(),
-                node.body(),
-            );
-        }
-        SyntaxKind::ClassDeclaration => {
-            return factory.update_class_declaration(
-                node,
-                modifier_array,
-                node.name(),
-                node.type_parameter_list(),
-                node.heritage_clauses(),
-                node.member_list(),
-            );
-        }
-        SyntaxKind::InterfaceDeclaration => {
-            return factory.update_interface_declaration(
-                node,
-                modifier_array,
-                node.name(),
-                node.type_parameter_list(),
-                node.heritage_clauses(),
-                node.member_list(),
-            );
-        }
-        SyntaxKind::TypeAliasDeclaration => {
-            return factory.update_type_alias_declaration(
-                node,
-                modifier_array,
-                node.name(),
-                node.type_parameter_list(),
-                node.type_(),
-            );
-        }
-        SyntaxKind::EnumDeclaration => {
-            return factory.update_enum_declaration(
-                node,
-                modifier_array,
-                node.name(),
-                node.member_list(),
-            );
-        }
-        SyntaxKind::ModuleDeclaration => {
-            return factory.update_module_declaration(
-                node,
-                modifier_array,
-                node.keyword(),
-                node.name(),
-                node.attributes(),
-                node.body(),
-            );
-        }
-        SyntaxKind::ImportEqualsDeclaration => {
-            return factory.update_import_equals_declaration(
-                node,
-                modifier_array,
-                node.is_type_only(),
-                node.name(),
-                node.module_reference(),
-            );
-        }
-        SyntaxKind::ImportDeclaration => {
-            return factory.update_import_declaration(
-                node,
-                modifier_array,
-                node.import_clause(),
-                node.module_specifier(),
-                node.attributes(),
-            );
-        }
-        SyntaxKind::ExportAssignment => {
-            return factory.update_export_assignment(
-                node,
-                modifier_array,
-                node.is_export_equals(),
-                node.type_(),
-                node.expression(),
-            );
-        }
-        SyntaxKind::ExportDeclaration => {
-            return factory.update_export_declaration(
-                node,
-                modifier_array,
-                node.is_type_only(),
-                node.export_clause(),
-                node.module_specifier(),
-                node.attributes(),
-            );
-        }
-        _ => {}
+        SyntaxKind::TypeParameter
+        | SyntaxKind::Parameter
+        | SyntaxKind::ConstructorType
+        | SyntaxKind::PropertySignature
+        | SyntaxKind::PropertyDeclaration
+        | SyntaxKind::MethodSignature
+        | SyntaxKind::MethodDeclaration
+        | SyntaxKind::Constructor
+        | SyntaxKind::GetAccessor
+        | SyntaxKind::SetAccessor
+        | SyntaxKind::IndexSignature
+        | SyntaxKind::FunctionExpression
+        | SyntaxKind::ArrowFunction
+        | SyntaxKind::ClassExpression
+        | SyntaxKind::VariableStatement
+        | SyntaxKind::FunctionDeclaration
+        | SyntaxKind::ClassDeclaration
+        | SyntaxKind::InterfaceDeclaration
+        | SyntaxKind::TypeAliasDeclaration
+        | SyntaxKind::EnumDeclaration
+        | SyntaxKind::ModuleDeclaration
+        | SyntaxKind::ImportEqualsDeclaration
+        | SyntaxKind::ImportDeclaration
+        | SyntaxKind::ExportAssignment
+        | SyntaxKind::ExportDeclaration => factory.update_modifiers(node, modifier_array),
+        kind => panic!(
+            "Node that does not have modifiers tried to have modifier replaced: {}",
+            i32::from(kind.0)
+        ),
     }
-    panic!(
-        "Node that does not have modifiers tried to have modifier replaced: {}",
-        i32::from(node.kind().0)
-    )
 }
 
 // Go: ast/utilities.go:3670 IsLateVisibilityPaintedStatement

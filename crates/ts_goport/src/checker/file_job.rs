@@ -9,14 +9,29 @@
 //! and each file is a job of its own (`begin_file`, `end_file`). The result
 //! is what Go says with one checker for each file:
 //! - the job starts with the errors that the start found in the file;
-//! - an error in another file is dropped. The job of that file finds it, too,
-//!   because a fact with an error is never final (`Checker::add_error`);
 //! - a computation can find work for the job of another file: a node to
 //!   check later (`ForeignNodes`);
+//! - a job can find an error in another file (`Reach`);
 //! - a use of a private member in another file counts only when Go checks
 //!   that file first, with the same checker (`ForeignNodes::hidden_uses`).
+//!
+//! # The errors of a fact
+//!
+//! Who reads a public fact does not meet the errors of its computation. So they
+//! are a part of what it gives away: each waits among the private values
+//! (`Report`), and it is public when the values are. From then on it stays,
+//! also when a computation around the fact is lost. After the last job the
+//! program adds it to the errors of its file (`fast_check::Pass`). The check of
+//! that file needs the fact too, so in Go it finds the error.
+//!
+//! When two threads compute a fact, both can keep its error: equal ones are
+//! dropped at the end. A fact stays private when its error is not the same for
+//! all jobs: an error of a cycle or of a limit, one that only who asks finds,
+//! or one that belongs to the first place in a file (`Checker::only_for_job`).
 
+use crate::checker::frames::{Found, Report};
 use crate::checker::store_stats::Stats;
+use crate::effect::RelationError;
 use crate::prelude::*;
 use goport_cell::index_map::Entry;
 use goport_cell::list::Word;
@@ -26,8 +41,20 @@ use std::sync::{Arc, Mutex, PoisonError};
 #[derive(Default)]
 pub struct FileJob {
     pub diagnostics: DiagnosticsCollection,
+    /// Who needs each error of `diagnostics`, in a store.
+    reach: Vec<Reach>,
     pub suggestion_diagnostics: DiagnosticsCollection,
-    pub deferred_diagnostic_callbacks: Vec<Rc<dyn Fn(&mut Checker)>>,
+    pub deferred_diagnostic_callbacks: Vec<Callback>,
+    /// The reach of the callback that runs. All its errors have it.
+    callback: Option<Reach>,
+    /// The errors of this callback that all need. When the callback has ended:
+    /// it can be lost.
+    reported: Vec<usize>,
+    /// The number of `Report`s.
+    reports: u32,
+    /// Who needs the errors of the code that runs, when their file does not
+    /// find each of them (`Checker::report_to_reader`, `report_first`).
+    special: Option<Reach>,
     pub renamed_binding_elements_in_types: Vec<Node>,
     pub reported_unreachable_nodes: FxIndexSet<Node>,
     /// Go `AssertionLinks.exprType`, for `check_assertion_deferred`: the last
@@ -36,10 +63,14 @@ pub struct FileJob {
     pub assertion_types: FxHashMap<Node, TypeId>,
     /// The number of errors before each check.
     checked: FxIndexMap<(Once, u32), usize>,
-    /// How many errors the job has given in all files that are checked.
-    pub(crate) errors: usize,
-    /// Go `sourceFileLinks`.
-    files: FxHashMap<Node, SourceFileLinks>,
+    /// How many errors in other files the job has found that were not public at
+    /// once.
+    errors: usize,
+    files: FileLinks,
+    /// Effect-TS/tsgo patches 002 and 004 `SourceFileLinks.relationErrors`:
+    /// the relation errors of each source file, for Effect rules. Kept only
+    /// when the program has Effect diagnostics options.
+    pub relation_errors: FxHashMap<Node, Vec<RelationError>>,
     /// How many of the nodes in `ForeignNodes` this job has.
     taken: usize,
     /// How to take back each change of a running computation, in a store.
@@ -57,6 +88,61 @@ pub struct FileJob {
     pub(super) is_lost: bool,
 }
 
+/// Go `sourceFileLinks`.
+#[derive(Default)]
+struct FileLinks {
+    places: FxHashMap<Node, usize>,
+    links: Vec<SourceFileLinks>,
+    /// The file of the last `get`, and its place.
+    // PERF: nearly all calls are for the file of the call before.
+    last: (Node, usize),
+}
+
+impl FileLinks {
+    fn get(&mut self, file: Node) -> &mut SourceFileLinks {
+        if self.last.0 != file || self.links.is_empty() {
+            let place = *self.places.entry(file).or_insert(self.links.len());
+            if place == self.links.len() {
+                self.links.push(SourceFileLinks::default());
+            }
+            self.last = (file, place);
+        }
+        &mut self.links[self.last.1]
+    }
+
+    fn find(&self, file: Node) -> Option<&SourceFileLinks> {
+        Some(&self.links[*self.places.get(&file)?])
+    }
+}
+
+/// Who needs an error of a job, or what a callback reports.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+enum Reach {
+    /// This job. When the error is in another file, the job of that file finds
+    /// it itself, because each fact that has met it is private.
+    Job,
+    /// A statement has found it: also the file of the error, when it comes
+    /// after the file of this job. In Go it shows when one checker has both
+    /// files: the errors of a file are taken right after its check.
+    #[default]
+    Later,
+    /// The file of the error in any case: a public fact has met it.
+    All,
+}
+
+/// Go `deferredDiagnosticCallbacks`. It belongs to the computation that has
+/// added it, as an error does.
+pub struct Callback {
+    run: Rc<dyn Fn(&mut Checker)>,
+    reach: Reach,
+}
+
+/// The errors of a cycle. A checker reports a cycle where it enters it, so the
+/// place depends on what it has checked before.
+pub(crate) const CYCLE_CODES: [i32; 14] = [
+    1062, 2303, 2310, 2313, 2456, 2502, 2506, 2577, 2716, 4109, 4110, 7022, 7023, 7024,
+];
+
 /// The step that takes back one change of a job.
 #[derive(Clone, Copy, Debug)]
 enum Undo {
@@ -73,6 +159,8 @@ enum Undo {
     MetLoop,
     /// The requested and the missing helpers of the file.
     Helpers(Node, ExternalEmitHelpers, ExternalEmitHelpers),
+    /// A new relation error in the file.
+    RelationError(Node),
 }
 
 /// A check that runs once for each symbol or node.
@@ -95,8 +183,16 @@ pub(crate) enum Once {
     /// Go `NodeCheckFlagsTypeChecked`, and `Checker.nonExistentProperties`,
     /// which says the same of the name of a property.
     Node,
+    /// `Node`, for a callback that reports for all. It must report also what
+    /// the job has reported only for itself.
+    PublicNode,
+    /// Go `SourceFileLinks.externalHelpersModule` has a value.
+    HelpersModule,
     /// Go `NodeLinks.hasReportedStatementInAmbientContext`.
     AmbientStatement,
+    /// Not in Go, and no check: the job has asked for the variances of the
+    /// symbol before those of the other types of its group.
+    Variances,
     /// The signature of a function expression (checker.go:10430).
     Signature,
 }
@@ -130,7 +226,7 @@ impl ForeignNodes {
             if nodes.len() <= index {
                 nodes.resize_with(index + 1, || None);
             }
-            let found = start.files.get(&file);
+            let found = start.files.find(file);
             let found = found.map(|links| links.deferred_nodes.clone());
             nodes[index] = Some(Mutex::new(NodesOfFile {
                 nodes: found.unwrap_or_default(),
@@ -161,19 +257,52 @@ impl ForeignNodes {
 }
 
 impl FileJob {
-    pub fn with_errors<'a>(errors: impl Iterator<Item = &'a Diagnostic>) -> Self {
+    pub fn with_errors(errors: impl IntoIterator<Item = Diagnostic>) -> Self {
         let mut job = Self::default();
-        for error in errors {
-            job.diagnostics.add(error.clone());
-        }
+        job.add_public_errors(errors);
         job
     }
 
-    /// The number of changes that `undo` can take back. Each
-    /// computation keeps the one of its start.
+    /// Adds errors that their file has in any case.
+    fn add_public_errors(&mut self, errors: impl IntoIterator<Item = Diagnostic>) {
+        for error in errors {
+            let count = self.diagnostics.all().len();
+            let at = self.diagnostics.add_at(error);
+            if at == count {
+                self.log.push(Undo::Error);
+            }
+            self.reach.resize(self.diagnostics.all().len(), Reach::Job);
+            self.reach[at] = Reach::All;
+        }
+    }
+
+    /// The errors that other jobs need, and true for each that its file has in
+    /// any case (`Reach::All`). The others are for a file that comes later.
+    pub(crate) fn shared_errors(&self) -> impl Iterator<Item = (&Diagnostic, bool)> {
+        (self.diagnostics.all().iter().zip(&self.reach))
+            .filter(|&(_, &reach)| reach != Reach::Job)
+            .map(|(error, &reach)| (error, reach == Reach::All))
+    }
+
+    /// The fact that has found an error or added a callback is public.
+    pub(super) fn make_public(&mut self, found: Found) {
+        match found {
+            Found::Error(at) => self.reach[at] = Reach::All,
+            Found::Callback(at) => self.deferred_diagnostic_callbacks[at].reach = Reach::All,
+        }
+    }
+
+    /// The number of changes that `undo` can take back. Each computation keeps
+    /// the one of its start. A memo that `undo` does not know keeps nothing of
+    /// a call that has moved it.
     #[inline(always)]
     pub(super) fn changes(&self) -> u32 {
         self.log.len() as u32
+    }
+
+    /// How many errors and callbacks the job has found.
+    pub(super) fn found(&self) -> usize {
+        self.diagnostics.all().len() + self.deferred_diagnostic_callbacks.len()
     }
 
     /// No computation runs, so nothing is taken back any more.
@@ -181,8 +310,9 @@ impl FileJob {
         self.log.clear();
     }
 
-    /// Takes back all changes but the first `mark` ones. Returns how many
-    /// errors these were.
+    /// Takes back all changes but the first `mark` ones, and not what a public
+    /// fact has reported: nobody computes it again. Returns how many errors are
+    /// gone.
     pub(super) fn undo(&mut self, mark: u32) -> usize {
         let mark = mark as usize;
         if self.log.len() <= mark {
@@ -190,6 +320,7 @@ impl FileJob {
         }
         let errors = self.diagnostics.all().len();
         let (mut kept, mut suggestions) = (errors, self.suggestion_diagnostics.all().len());
+        let mut callbacks = self.deferred_diagnostic_callbacks.len();
         for undo in self.log.split_off(mark).into_iter().rev() {
             match undo {
                 Undo::Error => kept -= 1,
@@ -200,9 +331,7 @@ impl FileJob {
                     let related = error.related_information()[..related].to_vec();
                     error.set_related_info(related);
                 }
-                Undo::Callback => {
-                    self.deferred_diagnostic_callbacks.pop();
-                }
+                Undo::Callback => callbacks -= 1,
                 Undo::UnreachableNode => {
                     let nodes = &mut self.reported_unreachable_nodes;
                     nodes.truncate(nodes.len() - 1);
@@ -210,15 +339,30 @@ impl FileJob {
                 Undo::Check => self.checked.truncate(self.checked.len() - 1),
                 Undo::MetLoop => self.met_loops.truncate(self.met_loops.len() - 1),
                 Undo::Helpers(file, requested, missing) => {
-                    let links = self.files.entry(file).or_default();
+                    let links = self.files.get(file);
                     links.requested_external_emit_helpers = requested;
                     links.missing_external_emit_helpers = missing;
                 }
+                Undo::RelationError(file) => {
+                    self.relation_errors.entry(file).or_default().pop();
+                }
             }
         }
+        let public = (kept..errors).filter(|&at| self.reach.get(at) == Some(&Reach::All));
+        let public: Vec<_> = public
+            .map(|at| self.diagnostics.all()[at].clone())
+            .collect();
         self.diagnostics.truncate(kept);
+        self.reach.truncate(kept);
+        self.add_public_errors(public);
+        for callback in self.deferred_diagnostic_callbacks.split_off(callbacks) {
+            if callback.reach == Reach::All {
+                self.deferred_diagnostic_callbacks.push(callback);
+                self.log.push(Undo::Callback);
+            }
+        }
         self.suggestion_diagnostics.truncate(suggestions);
-        errors - kept
+        errors - self.diagnostics.all().len()
     }
 }
 
@@ -230,25 +374,51 @@ impl Checker {
             self.recheck = super::recheck::Recheck::new();
         }
         let errors = self.start_errors.iter();
-        self.job = FileJob::with_errors(errors.filter(|error| error.file == file));
+        let errors = errors.filter(|error| error.file == file).cloned();
+        self.job = FileJob::with_errors(errors);
+    }
+
+    /// As `begin_file`, for a file that has been checked and has these errors.
+    pub(crate) fn begin_checked_file(&mut self, file: Node, diagnostics: DiagnosticsCollection) {
+        self.job = FileJob {
+            diagnostics,
+            ..FileJob::default()
+        };
+        let links = self.source_file_links(file);
+        links.type_checked = true;
+        links.unused_checked = true;
+        links.effect_checked = true;
+    }
+
+    /// As `begin_file`, for the second check of the file of `first`. The facts
+    /// of the first check are there, so it does not find their errors.
+    pub(crate) fn begin_file_again(&mut self, file: Node, first: &FileJob) {
+        self.begin_file(file);
+        let errors = first.shared_errors().filter(|(_, is_public)| *is_public);
+        let errors = errors.map(|(error, _)| error.clone());
+        self.job.add_public_errors(errors);
     }
 
     /// The job of `file` is lost. It begins again, and finds the values of the
     /// other threads.
     #[cold]
-    pub(super) fn begin_file_again(&mut self, file: Node) {
+    pub(super) fn begin_lost_file(&mut self, file: Node) {
         Stats::add(|stats| &stats.lost_files, 1);
         let mut old = std::mem::take(&mut self.job);
         self.end_file();
-        self.begin_file(file);
+        self.begin_file_again(file, &old);
         self.job.backwards = old.backwards;
-        // As for a lost statement (`FileJob::log`).
+        // As for a lost statement (`FileJob::undo`, `FileJob::log`).
+        let callbacks = old.deferred_diagnostic_callbacks.into_iter();
+        let callbacks = callbacks.filter(|callback| callback.reach == Reach::All);
+        self.job.deferred_diagnostic_callbacks.extend(callbacks);
         self.job.renamed_binding_elements_in_types = old.renamed_binding_elements_in_types;
-        if let Some(links) = old.files.remove(&file) {
-            let mine = self.source_file_links(file);
-            mine.deferred_nodes = links.deferred_nodes;
-            mine.identifier_check_nodes = links.identifier_check_nodes;
-        }
+        let links = old.files.get(file);
+        let deferred_nodes = std::mem::take(&mut links.deferred_nodes);
+        let identifier_check_nodes = std::mem::take(&mut links.identifier_check_nodes);
+        let mine = self.source_file_links(file);
+        mine.deferred_nodes = deferred_nodes;
+        mine.identifier_check_nodes = identifier_check_nodes;
         self.was_canceled = false;
         self.limit_decides.set(false);
         self.first_file_decides = false;
@@ -263,6 +433,7 @@ impl Checker {
     /// The job ends. Nothing that only this job can know stays in the checker.
     pub(crate) fn end_file(&mut self) {
         self.job = FileJob::default();
+        self.open_variances = OpenVariances::default();
         self.frames.drop_private_values();
         // These memos can have types of the private values.
         self.flow_type_cache.clear();
@@ -274,8 +445,7 @@ impl Checker {
         self.popped_contextual_info = Default::default();
     }
 
-    /// The running computation needs something that each job must find itself:
-    /// an error, or work for the end of the file.
+    /// The running computation needs something that each job must find itself.
     // A checker that is no worker has one job for all its files, and no
     // `end_file`. There each such value would stay private until the end.
     pub(crate) fn only_for_job(&self) {
@@ -284,10 +454,38 @@ impl Checker {
         }
     }
 
+    /// Runs a check that reports only the first place of its file, and what is
+    /// first depends on the job. So each job must find these errors itself.
+    pub(crate) fn report_first<T>(&mut self, check: impl FnOnce(&mut Self) -> T) -> T {
+        self.with_special_errors(Reach::Job, check)
+    }
+
+    /// Runs code with errors in the file of a declaration that only who uses
+    /// the declaration finds, not each check of that file. So each job that
+    /// needs the fact must find them.
+    pub(crate) fn report_to_reader<T>(&mut self, compute: impl FnOnce(&mut Self) -> T) -> T {
+        self.with_special_errors(Reach::Later, compute)
+    }
+
+    fn with_special_errors<T>(&mut self, reach: Reach, run: impl FnOnce(&mut Self) -> T) -> T {
+        let outer = self.job.special.replace(reach);
+        let result = run(self);
+        self.job.special = outer;
+        result
+    }
+
     /// True when the job did not run this check of a symbol or node before.
-    pub(crate) fn first_check(&mut self, check: Once, object: impl Word) -> bool {
+    pub(crate) fn first_check(&mut self, mut check: Once, object: impl Word) -> bool {
         let job = &mut self.job;
-        match job.checked.entry((check, object.to_bits())) {
+        let object = object.to_bits();
+        if check == Once::Node {
+            if job.callback == Some(Reach::All) {
+                check = Once::PublicNode;
+            } else if job.checked.contains_key(&(Once::PublicNode, object)) {
+                return false;
+            }
+        }
+        match job.checked.entry((check, object)) {
             Entry::Vacant(entry) => {
                 entry.insert(job.errors);
                 self.log_change(Undo::Check);
@@ -295,7 +493,7 @@ impl Checker {
             }
             Entry::Occupied(entry) => {
                 // An error of the check belongs to each fact that needs the
-                // check (`add_error`).
+                // check, and this one does not find it.
                 if *entry.into_mut() != job.errors {
                     self.only_for_job();
                 }
@@ -304,29 +502,24 @@ impl Checker {
         }
     }
 
+    /// `first_check` was called before. A read, so it leaves no note.
+    pub(crate) fn has_checked(&self, check: Once, object: impl Word) -> bool {
+        self.job.checked.contains_key(&(check, object.to_bits()))
+    }
+
     /// Go `sourceFileLinks.Get(file)`.
     pub fn source_file_links(&mut self, file: Node) -> &mut SourceFileLinks {
-        self.job.files.entry(file).or_default()
+        self.job.files.get(file)
     }
 
     /// Go `sourceFileLinks.TryGet(file)`.
     #[must_use]
     pub fn find_source_file_links(&self, file: Node) -> Option<&SourceFileLinks> {
-        self.job.files.get(&file)
+        self.job.files.find(file)
     }
 
     /// Go `c.diagnostics.Add(diagnostic)`.
-    // The thread that checks the file of the error must find it. So it must
-    // compute the fact itself.
     pub(crate) fn add_error(&mut self, diagnostic: Diagnostic) -> &mut Diagnostic {
-        // PERF: nobody looks for the errors of a library that is not checked,
-        // and one of them can keep most types private.
-        let file = diagnostic.file();
-        if file.is_nil() || !crate::program::skip_type_checking(file, false) {
-            self.only_for_job();
-            self.job.errors += 1;
-            self.log_change(Undo::ErrorCount);
-        }
         let errors = self.job.diagnostics.all().len();
         let at = self.job.diagnostics.add_at(diagnostic);
         if at == errors {
@@ -334,7 +527,66 @@ impl Checker {
         } else {
             self.log_more_text(at);
         }
+        if self.foreign_nodes.is_some() {
+            self.share_error(at);
+        }
         self.job.diagnostics.at_mut(at)
+    }
+
+    /// Decides who needs error `at`, which the running computation has found.
+    #[inline(never)]
+    fn share_error(&mut self, at: usize) {
+        let error = &self.job.diagnostics.all()[at];
+        let (file, code) = (error.file(), error.code);
+        let job = &mut self.job;
+        job.reach.resize(job.diagnostics.all().len(), Reach::Job);
+        // PERF: nobody looks for the errors of a library that is not checked,
+        // and one of them can keep most types private.
+        if job.reach[at] == Reach::All
+            || file.is_some() && crate::program::skip_type_checking(file, false)
+        {
+            return;
+        }
+        // An error without a file is in the result of the job, too.
+        let is_foreign = file.is_some() && file != self.checking_file;
+        let special = if CYCLE_CODES.contains(&code) {
+            Some(Reach::Job)
+        } else {
+            job.special
+        };
+        let in_statement = self.frames.runs_only_statements();
+        // The file of this job has all its errors. But it must find each one
+        // of the first place again when the computation around it is lost.
+        if let Some(reach) = special.filter(|&reach| is_foreign || reach == Reach::Job) {
+            job.reach[at] = job.reach[at].max(reach);
+            self.only_for_job();
+        } else if in_statement && job.callback == Some(Reach::All) {
+            return job.reported.push(at);
+        } else if in_statement && is_foreign {
+            job.reach[at] = job.reach[at].max(job.callback.unwrap_or_default());
+            self.only_for_job();
+        } else {
+            self.wait_to_share(Found::Error(at));
+        }
+        if is_foreign && self.job.reach[at] != Reach::All {
+            self.job.errors += 1;
+            self.log_change(Undo::ErrorCount);
+        }
+    }
+
+    /// `found` belongs to the running computation, and is public when that one
+    /// is. Also in a statement: it can have set a value that is public then, and
+    /// so it would not find the error again.
+    // Each time in a new place: a fact inside of this one can have found the
+    // same error, and it can be public before this one.
+    fn wait_to_share(&mut self, found: Found) {
+        // An error of such a type is there or not by who asks first. So each
+        // file has only the ones that its own check finds.
+        if self.can_know_loop() {
+            self.only_for_job();
+        }
+        self.job.reports += 1;
+        let _ = self.set(Report(self.job.reports), found);
     }
 
     /// Go `c.suggestionDiagnostics.Add(diagnostic)`.
@@ -355,6 +607,18 @@ impl Checker {
         Some(self.job.diagnostics.at_mut(at))
     }
 
+    /// Keeps a relation error in `file` for the Effect rules.
+    // They run in the job of the file. So it must compute the fact itself, also
+    // when nothing reports the error.
+    pub(crate) fn add_relation_error(&mut self, file: Node, error: RelationError) {
+        if !crate::program::skip_type_checking(file, false) {
+            self.only_for_job();
+        }
+        let errors = self.job.relation_errors.entry(file);
+        errors.or_default().push(error);
+        self.log_change(Undo::RelationError(file));
+    }
+
     fn log_more_text(&mut self, at: usize) {
         let related = self.job.diagnostics.all()[at].related_information();
         self.log_change(Undo::MoreText(at, related.len()));
@@ -367,9 +631,52 @@ impl Checker {
         }
     }
 
-    pub(crate) fn add_callback(&mut self, callback: Rc<dyn Fn(&mut Checker)>) {
-        self.job.deferred_diagnostic_callbacks.push(callback);
+    // Go: checker/checker.go:14243 addDeferredDiagnostic
+    pub fn add_deferred_diagnostic(&mut self, callback: Rc<dyn Fn(&mut Checker)>) {
+        let at = self.job.deferred_diagnostic_callbacks.len();
+        let in_statement = self.frames.runs_only_statements();
+        self.job.deferred_diagnostic_callbacks.push(Callback {
+            run: callback,
+            reach: if in_statement {
+                Reach::Later
+            } else {
+                Reach::Job
+            },
+        });
         self.log_change(Undo::Callback);
+        // Go drops a callback that another one adds. So who needs the same fact
+        // in a statement must add it again.
+        if in_statement || self.job.callback.is_some() {
+            self.only_for_job();
+        } else if self.foreign_nodes.is_some() {
+            self.wait_to_share(Found::Callback(at));
+        }
+    }
+
+    // Go: checker/checker.go:14247 produceDeferredDiagnostics
+    pub fn produce_deferred_diagnostics(&mut self) {
+        self.job.keep_changes();
+        let callbacks = std::mem::take(&mut self.job.deferred_diagnostic_callbacks);
+        // First the ones that report for all (`first_check`).
+        let (public, others): (Vec<_>, Vec<_>) = callbacks
+            .into_iter()
+            .partition(|callback| callback.reach == Reach::All);
+        for callback in public.into_iter().chain(others) {
+            self.job.callback = Some(callback.reach);
+            self.run_statement(|c| {
+                c.job.reported.clear();
+                (callback.run)(c);
+            });
+            for at in std::mem::take(&mut self.job.reported) {
+                self.job.reach[at] = Reach::All;
+            }
+        }
+        self.job.callback = None;
+        // The errors that these callbacks added are lost, as in Go.
+        if !self.job.deferred_diagnostic_callbacks.is_empty() {
+            self.cycle_decides();
+            self.job.deferred_diagnostic_callbacks = Vec::new();
+        }
     }
 
     /// True when the job meets the loop for the first time (`flow_order.rs`).
@@ -420,7 +727,10 @@ impl Checker {
         if file == self.checking_file {
             return false;
         }
-        if let Some(mut found) = foreign.of(file)
+        if self.can_know_loop() {
+            // As for an error (`wait_to_share`).
+            self.only_for_job();
+        } else if let Some(mut found) = foreign.of(file)
             && found.nodes.insert(node)
             && found.has_ended
         {

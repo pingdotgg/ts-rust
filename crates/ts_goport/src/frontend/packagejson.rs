@@ -256,9 +256,7 @@ fn unmarshal_any(dec: &mut JsonDecoder<'_>, value: &mut JsonAny) -> Result<(), J
             _ => {
                 // An invalid kind: ReadValue reports the syntax error.
                 dec.read_value()?;
-                Err(JsonError {
-                    message: "invalid JSON value".to_string(),
-                })
+                Err(JsonError::new("invalid JSON value"))
             }
         },
         JsonAny::String(s) => s.unmarshal_json_from(dec),
@@ -271,9 +269,9 @@ fn unmarshal_any(dec: &mut JsonDecoder<'_>, value: &mut JsonAny) -> Result<(), J
             // The slice arshaler and `OrderedMap.UnmarshalJSONFrom` both
             // reject a scalar after they consume it.
             dec.skip_value()?;
-            Err(JsonError {
-                message: "cannot unmarshal JSON scalar into existing array or object".to_string(),
-            })
+            Err(JsonError::new(
+                "cannot unmarshal JSON scalar into existing array or object",
+            ))
         }
     }
 }

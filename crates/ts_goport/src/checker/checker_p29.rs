@@ -128,6 +128,7 @@ impl Checker {
         if type_set.len() == 1 {
             return type_set[0];
         }
+        let reads = self.unfinished_reads();
         if type_set.len() == 2 && !flags.intersects(IntersectionFlags::NO_CONSTRAINT_REDUCTION) {
             let mut type_var_index = 0;
             if !type_set[0].flags().intersects(TypeFlags::TYPE_VARIABLE) {
@@ -180,7 +181,13 @@ impl Checker {
         if result.is_nil() {
             #[cfg(debug_assertions)]
             self.note_call(slot, Call::Intersection(types.to_vec(), flags, alias));
+            // The flag is not in the key. It can come from a constraint that is
+            // in work, a circle.
+            let is_open = self.unfinished_reads() != reads && self.has_read_unfinished();
             let frame = self.begin_fact(slot);
+            if is_open {
+                self.never_final();
+            }
             if includes.intersects(TypeFlags::UNION) {
                 let reduced = self.intersect_unions_of_primitive_types(&mut type_set);
                 let every_union_with_undefined =

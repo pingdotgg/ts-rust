@@ -915,9 +915,14 @@ pub struct Checker {
     pub(crate) constraint_cycle: usize,
     pub resolution_start: i32,
     pub variance_stack: Vec<VarianceStackEntry>,
+    /// Where the stack of Go starts: Go takes an empty one when it starts a
+    /// circular computation again.
+    pub variance_start: usize,
     /// Fast mode: the types whose variances the outermost computation of the
-    /// stack has found so far (`share_variances`).
-    pub variance_group: Vec<SymbolId>,
+    /// stack has found so far (`share_variances`, `settle_variances`).
+    pub variance_group: Vec<VarianceStackEntry>,
+    /// In a store: what the variances need beside this stack.
+    pub(crate) open_variances: OpenVariances,
     #[cfg(debug_assertions)]
     pub(crate) recheck: Option<Box<super::recheck::Recheck>>,
     pub call_resolution_stack: Vec<Node>,
@@ -1038,10 +1043,6 @@ pub struct Checker {
     /// Effect-TS/tsgo patch 023 `EffectLinks`: the Effect type parser caches
     /// (`effect::typeparser`). None until a rule first runs.
     pub effect_links: Option<Box<crate::effect::typeparser::EffectLinks>>,
-    /// Effect-TS/tsgo patches 002 and 004 `SourceFileLinks.relationErrors`:
-    /// the relation errors of each source file, for Effect rules. Kept only
-    /// when the program has Effect diagnostics options.
-    pub effect_relation_errors: FxHashMap<Node, Vec<crate::effect::RelationError>>,
     /// Rust-only: the work stack of `check_binary_like_expression` (issue
     /// #99). Go checks each operand that is a BinaryExpression by
     /// recursion; here it gets a frame. Empty between checks, and it keeps
@@ -1094,7 +1095,7 @@ impl Checker {
             comparable_relation,
             identity_relation,
         ] = relations.map(|relation| Rc::new(RefCell::new(relation)));
-        let job = FileJob::with_errors(errors.iter());
+        let job = FileJob::with_errors(errors.iter().cloned());
         let merges_at_start = if fixed.globals_complete { 0 } else { u64::MAX };
         let flow_bit = crate::ast::checker_bit(links.number());
         Checker {
@@ -1159,7 +1160,9 @@ impl Checker {
             constraint_cycle: usize::MAX,
             resolution_start: 0,
             variance_stack: Vec::new(),
+            variance_start: 0,
             variance_group: Vec::new(),
+            open_variances: OpenVariances::default(),
             #[cfg(debug_assertions)]
             recheck: None,
             call_resolution_stack: Vec::new(),
@@ -1228,7 +1231,6 @@ impl Checker {
             inference_heap: Bump::new(),
             tracer: None,
             effect_links: None,
-            effect_relation_errors: FxHashMap::default(),
             binary_frames: Vec::new(),
         }
     }
