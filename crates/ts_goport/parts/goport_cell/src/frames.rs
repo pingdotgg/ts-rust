@@ -902,17 +902,6 @@ impl<P: Copy + PartialEq> Frames<P> {
         is_quiet
     }
 
-    /// The place of the value `mixed` (`first_mixed`) when a statement that has
-    /// ended before the running one has made it. The two have used two values
-    /// for the place, and all values of the statements before are dropped.
-    #[inline]
-    #[must_use]
-    pub fn mixed_with_older(&self, mixed: usize) -> Option<P> {
-        let is_outermost = self.running.len() == 1;
-        let is_older = is_outermost && mixed != NONE && mixed < self.running[0].older as usize;
-        is_older.then(|| self.privates[mixed].place)
-    }
-
     /// The statement ends. What it has read says nothing about the code around
     /// it. `mixed` is the answer of `first_mixed`.
     ///
