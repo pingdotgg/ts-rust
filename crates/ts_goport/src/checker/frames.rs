@@ -1284,15 +1284,7 @@ impl Checker {
         self.open_part();
     }
 
-    /// As `show_part`, when who reads the value now gets another answer than
-    /// who reads it later: a cycle (`set_unfinished_cycle`).
-    #[inline]
-    pub(crate) fn show_cycle<S: Slot>(&mut self, slot: S, value: S::Value) {
-        self.set_unfinished_cycle(slot, value);
-        self.open_part();
-    }
-
-    /// The end of `show_part` and `show_cycle`, as `finish`.
+    /// The end of `show_part`, as `finish`.
     #[inline]
     #[must_use = "the slot can have another value"]
     pub(crate) fn settle_part<S: Slot>(
@@ -1707,15 +1699,13 @@ impl Checker {
         self.frames.values.end_loop(time);
     }
 
-    /// As `depends_on`, for a read that the memos of exact mode must know too
-    /// (`touches`).
+    /// As `depends_on`, for the read of something that is open: a mark, a
+    /// stack or a context. When it is closed, the same question has another
+    /// answer. So the memos must know it too (`touches`).
     #[inline]
     pub(crate) fn sees_unfinished(&self, time: Time) {
-        if self.has_frames() {
-            self.depends_on(time);
-        } else {
-            lazy::touch();
-        }
+        lazy::touch();
+        self.depends_on(time);
     }
 
     /// True when other threads see the slots, so `depends_on` has an effect.

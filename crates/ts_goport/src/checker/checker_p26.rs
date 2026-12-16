@@ -1015,7 +1015,7 @@ impl Checker {
     pub fn get_declared_type_of_type_alias(&mut self, symbol: SymbolId) -> TypeId {
         let links = self.type_alias_links(symbol);
         if self.get(links.declared_type()).is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(links.declared_type());
             // Note that we use the links object as the target here because the symbol object is used as the unique
             // identity for resolution of the 'type' property in SymbolLinks.
             if !self.push_type_resolution(

@@ -43,7 +43,7 @@ impl Checker {
         let slot = InitializerIsUndefined(declaration);
         let mut known = self.get(slot);
         if known == NodeCheckFlags::NONE {
-            let frame = self.begin();
+            let frame = self.begin_fact(slot);
             let contains_undefined = self.compute_initializer_contains_undefined(declaration);
             known = self.get(slot);
             if let Some(contains_undefined) = contains_undefined

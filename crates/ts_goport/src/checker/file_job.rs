@@ -412,7 +412,7 @@ impl Checker {
         // The job checks each type node where it is. Others leave the ones of
         // another file to its job (`check_source_element`).
         if !is_type_node(node) {
-            debug_assert!(false, "a node came after the end of its file");
+            debug_assert!(self.is_canceled(), "a node came after the end of its file");
             self.stop_workers("a node came after the end of its file");
         }
     }

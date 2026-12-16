@@ -97,9 +97,9 @@ impl Checker {
     /// contextual types and the inference contexts on the stacks are the same.
     /// So it does not have to run.
     ///
-    /// In a store it does not move when the evaluation reads unfinished state
-    /// (`frames`): the kept answer needs its `low`. An answer that lives
-    /// longer than the running computation needs `lasting_effects`.
+    /// In a store it does not move when the evaluation reads a value that is
+    /// not final (`frames`): the kept answer needs its `low`. An answer that
+    /// lives longer than the running computation needs `lasting_effects`.
     #[inline]
     pub(crate) fn effects(&self) -> u64 {
         u64::from(self.type_count)
@@ -858,6 +858,11 @@ impl Checker {
     }
 
     /// The part of Go `getAwaitedTypeNoAliasEx` after the cache.
+    ///
+    /// Each nil result here is an error, but only when the caller gives a node.
+    /// A union around it hides it: the awaited type of `T | Bad` is `T`, and who
+    /// finds that one in its slot reports nothing. So it is never final, and
+    /// each file asks for itself.
     fn compute_awaited_type_no_alias(
         &mut self,
         t: TypeId,
@@ -867,7 +872,8 @@ impl Checker {
     ) -> TypeId {
         // For a union, get a union of the awaited types of each constituent.
         if t.flags().intersects(TypeFlags::UNION) {
-            if self.is_awaited_type_on_stack(t) {
+            if self.awaited_type_stack.contains(&t) {
+                self.never_final();
                 if error_node.is_some() {
                     self.error(
                         error_node,
@@ -877,7 +883,7 @@ impl Checker {
                 }
                 return TypeId::NIL;
             }
-            self.awaited_type_stack.push((t, self.now()));
+            self.awaited_type_stack.push(t);
             let mapped = self.map_type(t, &mut |c: &mut Checker, t: TypeId| {
                 c.get_awaited_type_no_alias_ex(t, error_node, diagnostic_message, args.clone())
             });
@@ -895,7 +901,8 @@ impl Checker {
             Some(&mut this_type_for_error),
         );
         if promised_type.is_some() {
-            if t == promised_type || self.is_awaited_type_on_stack(promised_type) {
+            if t == promised_type || self.awaited_type_stack.contains(&promised_type) {
+                self.never_final();
                 // Verify that we don't have a bad actor in the form of a promise whose
                 // promised type is the same as the promise type, or a mutually recursive
                 // promise. If so, we return undefined as we cannot guess the shape. If this
@@ -940,7 +947,7 @@ impl Checker {
             }
             // Keep track of the type we're about to unwrap to avoid bad recursive promise types.
             // See the comments above for more information.
-            self.awaited_type_stack.push((t, self.now()));
+            self.awaited_type_stack.push(t);
             let awaited_type = self.get_awaited_type_no_alias_ex(
                 promised_type,
                 error_node,
@@ -966,6 +973,7 @@ impl Checker {
         // function, they would need to wrap it in some other value. If they want it to
         // be treated as a promise, they can cast to <any>.
         if self.is_thenable_type(t) {
+            self.never_final();
             if error_node.is_some() {
                 let mut diagnostic: Option<Diagnostic> = None;
                 if this_type_for_error.is_some() {
@@ -987,15 +995,6 @@ impl Checker {
             return TypeId::NIL;
         }
         t
-    }
-
-    /// Go `slices.Contains(c.awaitedTypeStack, t)`.
-    fn is_awaited_type_on_stack(&self, t: TypeId) -> bool {
-        let entry = self.awaited_type_stack.iter().find(|entry| entry.0 == t);
-        if let Some(&(_, time)) = entry {
-            self.depends_on(time);
-        }
-        entry.is_some()
     }
 
     // Go: checker/checker.go:32028 isAwaitedTypeInstantiation
