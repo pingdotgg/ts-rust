@@ -29,7 +29,7 @@
 //! all jobs: an error of a cycle or of a limit, one that only who asks finds,
 //! or one that belongs to the first place in a file (`Checker::only_for_job`).
 
-use crate::checker::frames::{Found, Report};
+use crate::checker::frames::{Found, PropertyReported, Report};
 use crate::checker::store_stats::Stats;
 use crate::checker::worker::keep_heap;
 use crate::effect::RelationError;
@@ -38,6 +38,7 @@ use crate::prelude::*;
 use goport_cell::index_map::Entry;
 use goport_cell::list::Word;
 use goport_cell::store_only::StoreOnly;
+use std::cell::Cell;
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// What the check of a file makes, and what it has checked.
@@ -78,6 +79,8 @@ pub struct FileJob {
     /// How often the job has found an error or added a callback, also one that
     /// it had before. It only grows.
     pub(super) finds: u32,
+    /// How often `only_for_job` was called.
+    only_for_job: Cell<u32>,
     files: FileLinks,
     /// Effect-TS/tsgo patches 002 and 004 `SourceFileLinks.relationErrors`:
     /// the relation errors of each source file, for Effect rules. Kept only
@@ -99,7 +102,7 @@ pub struct FileJob {
     met_loops: FxIndexSet<FlowLoopKey>,
     /// The check of the file must begin again (`Ended::AllLost`).
     pub(super) is_lost: bool,
-    /// In Go this job can lose an error that another job finds: in a print
+    /// The check of the file can lose an error that others find: in a print
     /// inside of a print, or of a callback that a callback has added.
     pub hides_errors: bool,
     /// `Checker::report_first` has reported an error.
@@ -394,6 +397,11 @@ impl FileJob {
         }
     }
 
+    /// Moves when the running computation finds something for the list of a file.
+    pub(super) fn found(&self) -> (u32, u32) {
+        (self.finds, self.only_for_job.get())
+    }
+
     /// The number of changes that `undo` can take back. Each computation keeps
     /// the one of its start. A memo that `undo` does not know keeps nothing of
     /// a call that has moved it.
@@ -599,6 +607,8 @@ impl Checker {
     // `end_file`. There each such value would stay private until the end.
     pub(crate) fn only_for_job(&self) {
         if self.foreign_nodes.is_some() {
+            let calls = &self.job.only_for_job;
+            calls.set(calls.get() + 1);
             self.never_final();
         }
     }
@@ -752,6 +762,21 @@ impl Checker {
         }
     }
 
+    /// Adds an error that Go has one time for each name: the first one. The mark
+    /// of the name goes out with the error. So who takes the fact from another
+    /// job, and checks the name again with another type, is silent.
+    pub(crate) fn report_once(&mut self, name: Node, report: impl FnOnce(&mut Self)) {
+        let mark = PropertyReported(name);
+        if self.has_frames() && self.get(mark) != NodeCheckFlags::NONE {
+            return;
+        }
+        let reports = self.job.reports;
+        report(self);
+        if self.has_frames() && self.job.reports != reports {
+            let _ = self.set(mark, NodeCheckFlags::TYPE_CHECKED);
+        }
+    }
+
     /// `found` belongs to the running computation, and is public when that one
     /// is. Also in a statement: it can have set a value that is public then, and
     /// so it would not find the error again.
@@ -853,7 +878,6 @@ impl Checker {
         self.job.callback = None;
         // The errors that these callbacks added are lost, as in Go.
         if !self.job.deferred_diagnostic_callbacks.is_empty() {
-            self.cycle_decides();
             self.job.hides_errors = true;
             self.job.deferred_diagnostic_callbacks = Vec::new();
         }
@@ -929,7 +953,7 @@ impl Checker {
         // The job checks each type node where it is. Others leave the ones of
         // another file to its job (`check_source_element`).
         if !is_type_node(node) {
-            self.never_final();
+            self.only_for_job();
         }
     }
 
