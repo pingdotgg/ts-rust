@@ -1255,12 +1255,12 @@ impl Checker {
     }
 
     /// Go `core.Same` of the equal signature lists of two types: are they one
-    /// slice? A type can take the slice of its base type. An intersection or a
-    /// union makes its own.
+    /// slice? A type can have the slice of its base type (`inherit_signatures`).
     fn share_signatures(&mut self, a: TypeId, b: TypeId) -> bool {
         let a = self.get_reduced_apparent_type(a);
         let b = self.get_reduced_apparent_type(b);
-        a == b || !(a.flags() | b.flags()).intersects(TypeFlags::UNION_OR_INTERSECTION)
+        let list = |t: TypeId| t.as_structured_type().signatures();
+        a == b || list(a).same(list(b))
     }
 
     // Go: checker/checker.go:21624 combineUnionOrIntersectionMemberSignatures

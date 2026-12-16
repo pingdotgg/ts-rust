@@ -1193,12 +1193,16 @@ impl Checker {
                 );
             }
             bases.push(self.layout_base(instantiated_base_type));
-            let inherited_calls =
-                self.get_signatures_of_type(instantiated_base_type, SignatureKind::CALL);
-            call_signatures = self.append_to_list(call_signatures, &inherited_calls);
-            let inherited_constructs =
-                self.get_signatures_of_type(instantiated_base_type, SignatureKind::CONSTRUCT);
-            construct_signatures = self.append_to_list(construct_signatures, &inherited_constructs);
+            call_signatures = self.inherit_signatures(
+                call_signatures,
+                instantiated_base_type,
+                SignatureKind::CALL,
+            );
+            construct_signatures = self.inherit_signatures(
+                construct_signatures,
+                instantiated_base_type,
+                SignatureKind::CONSTRUCT,
+            );
             let inherited_index_infos = if instantiated_base_type != self.any_type {
                 self.get_index_infos_of_type(instantiated_base_type)
             } else {
@@ -1219,6 +1223,27 @@ impl Checker {
         set_members_resolved(t);
         t.clear_weak_bits();
         self.augment_members_set(t);
+    }
+
+    /// Go `core.Concatenate(list, c.getSignaturesOfType(base, kind))`. An empty
+    /// `list` gives the list of `base` itself, so that both types have one list
+    /// as in Go (`get_union_signatures` asks). A type with signatures of both
+    /// kinds makes its own list in any case.
+    fn inherit_signatures(
+        &mut self,
+        list: List<SignatureId>,
+        base: TypeId,
+        kind: SignatureKind,
+    ) -> List<SignatureId> {
+        let inherited = self.get_signatures_of_type(base, kind);
+        if list.is_empty() && !inherited.is_empty() {
+            let base = self.get_reduced_apparent_type(base);
+            let all = base.as_structured_type().signatures();
+            if all.len() == inherited.len() {
+                return all;
+            }
+        }
+        self.append_to_list(list, &inherited)
     }
 
     /// Go `core.Concatenate(list, items)`.
