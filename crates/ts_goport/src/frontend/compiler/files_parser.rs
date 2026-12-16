@@ -151,7 +151,7 @@ impl HasFileName for ParseTask {
 }
 
 impl ParseTask {
-    // Go: filesparser.go:103 (*parseTask).load
+    // Go: filesparser.go:63 (*parseTask).load (ts#65047, ts#64085)
     pub fn load(&mut self, loader: &FileLoader) {
         self.loaded = true;
         let mut worker_load = take_file_load(loader, self);
@@ -186,6 +186,20 @@ impl ParseTask {
         }
 
         if self.kind == TaskKind::File && has_extension(&self.normalized_file_path) {
+            // ts#65047
+            if loader
+                .content_mapper_file_matcher
+                .as_ref()
+                .is_some_and(|matcher| matcher.is_unclaimed(&self.normalized_file_path))
+            {
+                self.used_include_reason = true;
+                self.processing_diagnostics.push(new_explaining_processing_diagnostic(
+                    self.include_reason.clone(),
+                    diag::File_0_has_a_registered_content_mapper_extension_but_does_not_match_any_content_mapper_s_include,
+                    args![self.normalized_file_path.as_str().to_string()],
+                ));
+                return;
+            }
             let compiler_options = loader.opts.config.compiler_options();
             let allow_non_ts_extensions = compiler_options.allow_non_ts_extensions.is_true();
             if !allow_non_ts_extensions {
