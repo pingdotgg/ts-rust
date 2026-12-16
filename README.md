@@ -124,13 +124,12 @@ effect-tsgo 0.51.1. See [the Effect diagnostics doc](docs/effect-diagnostics.md#
 ## Status
 
 The port is pinned to one upstream revision, microsoft/TypeScript
-[`3e9236361fa9`](https://github.com/microsoft/TypeScript/commit/3e9236361fa97a9e6c685f4833ac457ae2d8c50a)
-(2026-10-19, TypeScript 7.1.0-beta; [UPSTREAM.md](UPSTREAM.md)), and compared with Go at that
-revision. To compare, use `typescript@7.1.0-beta` (the same commit), not 7.0.x or
+[`37bcb0e907ba`](https://github.com/microsoft/TypeScript/commit/37bcb0e907ba5311a7f012e9d105a3fbe6da7922)
+(2026-12-08, TypeScript 7.2.0-dev; [UPSTREAM.md](UPSTREAM.md)), and compared with Go at that
+revision. To compare, use `typescript@7.2.0-dev.20261208.1` (the same commit), not 7.0.x or
 `@typescript/native-preview`. A difference that this build also shows is upstream behavior, and it
-goes away when the port moves to a newer pin. tsc-rs 0.4.0 to 0.8.0 used the 2026-10-08 pin
-(`typescript@7.1.0-dev.20261008.1`), and 0.3.0 and earlier the 2026-09-29 pin
-(`typescript@7.1.0-dev.20260929.1`).
+goes away when the port moves to a newer pin. [UPSTREAM.md](UPSTREAM.md#earlier-pins) lists the
+pins of the earlier releases.
 
 - **Same results.** TanStack Query core and Hono check with diagnostics identical to Go's. All
   186,890 tests pass (ported Go tests and our own). The language server and API answers match Go
@@ -359,8 +358,8 @@ with `tsc-rs` 0.1.0 and R179 on Linux.
   about edit 20 it stays below `tsc`'s. After 10,000 edits (two sessions each) it was 232 and 249
   MiB against `tsc`'s 291 and 305 MiB on Query core, and 314 and 324 MiB against 417 and 422 MiB on
   Hono.
-- `tsc-rs --version` prints the TypeScript version that it ports (7.1.0-beta), not the npm
-  version. The compiler matches `typesVersions` against it.
+- `tsc-rs --version` prints the TypeScript version that it ports (7.2.0-dev.20261208.1), not the
+  npm version. The compiler matches `typesVersions` against it.
 
 ## Development
 

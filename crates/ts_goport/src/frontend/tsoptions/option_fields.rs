@@ -48,10 +48,8 @@ impl OptionField<'_> {
         is_zero(&self.value.view())
     }
 
-    /// The field in a Go `any`.
-    // PORT: Go `[]T` fields are `Option<Vec<T>>` in Rust, and `None` is an
-    // empty list here, so nil and empty compare equal. Go nil and empty slices
-    // differ under `reflect.DeepEqual`.
+    /// The field in a Go `any`. A list that is not set is `NilList`: Go
+    /// compares nil and an empty list as different.
     pub fn value(&self) -> V {
         match (self.name(), self.value.view()) {
             ("paths", _) => V::Paths(self.options.paths.clone()),
@@ -82,14 +80,14 @@ impl OptionField<'_> {
                 }))
             }
             (_, View::Option(list)) => {
-                let mut texts = Vec::new();
-                if let Some(View::List(list)) = list.map(Ref::view) {
-                    texts.extend(list.items().map(|item| match item.view() {
-                        View::Str(text) => text.to_string(),
-                        _ => unreachable!("a Go []string"),
-                    }));
-                }
-                V::StringList(texts)
+                let Some(View::List(list)) = list.map(Ref::view) else {
+                    return V::NilList;
+                };
+                let texts = list.items().map(|item| match item.view() {
+                    View::Str(text) => text.to_string(),
+                    _ => unreachable!("a Go []string"),
+                });
+                V::StringList(texts.collect())
             }
             _ => unreachable!("no field has another type"),
         }
