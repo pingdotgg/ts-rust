@@ -854,8 +854,16 @@ impl Checker {
     /// (`test_restrictive_form`).
     #[inline(never)]
     pub fn need_distributive_constraint(&mut self, t: TypeId) {
-        if self.job_order.restrictive.get(t).is_some() {
-            // Another job can have asked for the form first.
+        let form = CachedTypeKey {
+            kind: CachedTypeKind::RESTRICTIVE_INSTANTIATION,
+            type_id: t,
+        };
+        if self.job_order.restrictive.get(t).is_some()
+            || self.shared_rules.known && self.get(CachedType(form)) == t
+        {
+            // Another job has asked for the form, or can have asked for it first.
+            // PERF: with the mark all later jobs that ask would get a sign, and
+            // each keeps what it finds for itself.
             self.never_final();
         } else if self.shared_rules.known
             && !t.needs_constraint()
