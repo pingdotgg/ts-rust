@@ -336,52 +336,16 @@ pub(super) fn build_lazy_shared_state() {
     let Some(frontend) = FRONTENDS.with(|frontends| frontends.borrow().get(&id).cloned()) else {
         return;
     };
-    if !with_go(GoSharedState::is_without_symlinks) {
+    let ready = with_go(|go| go.known_symlinks.get().is_some() || go.symlink_seed.is_set());
+    if ready {
         return;
     }
     match SymlinkSeed::of(&frontend) {
-        Some(seed) => with_go(|go| go.symlink_seed.set(SeedState::Ready(seed))),
+        Some(seed) => with_go(|go| go.symlink_seed.set(seed)),
         None => {
             let _ = known_symlinks();
         }
     }
-}
-
-/// Runs `start`, which seeds checker threads and gives them work, and makes
-/// the seed of the symlink cache after it. A thread that needs the cache
-/// before that waits for the seed (`SymlinkSeedSlot::finish`), so `start` must
-/// not wait for a checker thread.
-// PERF: the first check waits for `start`. Few checks need the symlinks, and
-// their seed takes 4 ms for VS Code.
-pub(super) fn with_later_symlink_seed<R>(start: impl FnOnce() -> R) -> R {
-    /// After a panic of the loading thread, no thread waits for the seed.
-    struct NoSeed;
-    impl Drop for NoSeed {
-        fn drop(&mut self) {
-            with_go(|go| {
-                if matches!(*go.symlink_seed.lock(), SeedState::Coming) {
-                    let text = "the loading thread made no symlink cache seed";
-                    let panic = PanicCopy::Text(text.to_string());
-                    go.symlink_seed.set(SeedState::Panicked(panic));
-                }
-            });
-        }
-    }
-    let frontend = super::loading_thread_frontend().filter(|frontend| {
-        !cfg!(target_family = "wasm")
-            && SymlinkSeed::is_possible(frontend)
-            && with_go(GoSharedState::is_without_symlinks)
-    });
-    let Some(frontend) = frontend else {
-        return start();
-    };
-    with_go(|go| go.symlink_seed.set(SeedState::Coming));
-    let _no_seed = NoSeed;
-    let result = start();
-    if let Some(seed) = SymlinkSeed::of(&frontend) {
-        with_go(|go| go.symlink_seed.set(SeedState::Ready(seed)));
-    }
-    result
 }
 
 /// The symlink cache seed of a program (`SymlinkSeed`), until the first
@@ -392,11 +356,7 @@ pub(super) fn with_later_symlink_seed<R>(start: impl FnOnce() -> R) -> R {
 /// when the program's shared state drops.
 // PORT: not in Go (see `SymlinkSeed`).
 #[derive(Default)]
-pub(super) struct SymlinkSeedSlot {
-    state: std::sync::Mutex<SeedState>,
-    /// The state is not `SeedState::Coming` any more.
-    came: std::sync::Condvar,
-}
+pub(super) struct SymlinkSeedSlot(std::sync::Mutex<SeedState>);
 
 #[derive(Default)]
 enum SeedState {
@@ -404,8 +364,6 @@ enum SeedState {
     /// finished it, or the loading thread built the cache.
     #[default]
     Empty,
-    /// The loading thread makes the seed soon (`with_later_symlink_seed`).
-    Coming,
     Ready(SymlinkSeed),
     /// The finish of the seed panicked, and this is a copy of its payload.
     /// The seed is gone, so each later user of the cache raises it again.
@@ -414,20 +372,19 @@ enum SeedState {
 
 impl SymlinkSeedSlot {
     fn lock(&self) -> std::sync::MutexGuard<'_, SeedState> {
-        self.state
+        self.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// True when the loading thread made the seed or makes it soon: it is
-    /// here, it is coming, or its finish panicked.
+    /// True when the loading thread made the seed: it is here, or its
+    /// finish panicked.
     fn is_set(&self) -> bool {
         !matches!(*self.lock(), SeedState::Empty)
     }
 
-    fn set(&self, state: SeedState) {
-        *self.lock() = state;
-        self.came.notify_all();
+    fn set(&self, seed: SymlinkSeed) {
+        *self.lock() = SeedState::Ready(seed);
     }
 
     /// The symlink cache: the seed finished with `finish`, for the first
@@ -439,10 +396,7 @@ impl SymlinkSeedSlot {
         finish: impl FnOnce(SymlinkSeed) -> crate::modulespecifiers::symlinks::KnownSymlinks,
     ) -> crate::modulespecifiers::symlinks::KnownSymlinks {
         let seed = {
-            let mut state = self
-                .came
-                .wait_while(self.lock(), |state| matches!(state, SeedState::Coming))
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut state = self.lock();
             match std::mem::take(&mut *state) {
                 SeedState::Ready(seed) => seed,
                 SeedState::Panicked(panic) => {
@@ -451,7 +405,7 @@ impl SymlinkSeedSlot {
                     drop(state);
                     again.raise()
                 }
-                SeedState::Empty | SeedState::Coming => {
+                SeedState::Empty => {
                     drop(state);
                     panic!(
                         "the loading thread made the symlink cache seed (`build_lazy_shared_state`)"
@@ -554,15 +508,6 @@ pub(super) struct SymlinkSeed {
 }
 
 impl SymlinkSeed {
-    /// Whether `of` gives a seed.
-    fn is_possible(frontend: &NewProgram) -> bool {
-        let options = frontend.options();
-        frontend.host().is_plain_os_fs()
-            && frontend.get_resolved_project_references().is_empty()
-            && frontend.content_mapper_extensions().is_empty()
-            && !(options.get_emit_declarations() && !options.no_emit.is_true())
-    }
-
     /// The seed of `frontend`. `None` where the loading thread builds the
     /// cache itself: a host that does not show the plain OS file system (a
     /// new resolver of another thread would not see its files), project
@@ -588,7 +533,12 @@ impl SymlinkSeed {
             .stat_cache()
             .map(HostStatCache::Build)
             .or_else(|| frontend.load_stats.take());
-        if !Self::is_possible(frontend) {
+        let options = frontend.options();
+        if !frontend.host().is_plain_os_fs()
+            || !frontend.get_resolved_project_references().is_empty()
+            || !frontend.content_mapper_extensions().is_empty()
+            || (options.get_emit_declarations() && !options.no_emit.is_true())
+        {
             if let Some(stats) = stats {
                 stats.free();
             }
@@ -596,7 +546,7 @@ impl SymlinkSeed {
         }
         Some(SymlinkSeed {
             seed: frontend.symlink_cache_seed(),
-            options: frontend.options().clone(),
+            options: options.clone(),
             typings_location: frontend.get_global_typings_cache_location(),
             project_name: frontend.opts.project_name.clone(),
             current_directory: frontend.host().get_current_directory(),
@@ -1138,12 +1088,10 @@ impl GoSharedState {
 
     // Go: compiler/program.go:1776 GetSourceFileMetaData
     pub(super) fn get_source_file_meta_data(&self, path: &Path) -> &SourceFileMetaData {
-        static MISSING: SourceFileMetaData = SourceFileMetaData {
-            package_json_type: String::new(),
-            package_json_directory: String::new(),
-            implied_node_format: ModuleKind::NONE,
-        };
-        self.source_file_meta_datas.get(path).unwrap_or(&MISSING)
+        static MISSING: goport_cell::once::LazyLock<SourceFileMetaData> =
+            goport_cell::once::LazyLock::new(SourceFileMetaData::default);
+        let found = self.source_file_meta_datas.get(path);
+        found.unwrap_or_else(|| &MISSING)
     }
 
     // Go: compiler/program.go:1817 IsSourceFileDefaultLibrary
@@ -1242,11 +1190,6 @@ impl GoSharedState {
         &self,
     ) -> Option<Arc<crate::modulespecifiers::symlinks::KnownSymlinks>> {
         self.known_symlinks.get().cloned()
-    }
-
-    /// Whether there is no symlink cache and no seed of it.
-    fn is_without_symlinks(&self) -> bool {
-        self.known_symlinks.get().is_none() && !self.symlink_seed.is_set()
     }
 
     // Go: compiler/program.go:237 GetParseFileRedirect

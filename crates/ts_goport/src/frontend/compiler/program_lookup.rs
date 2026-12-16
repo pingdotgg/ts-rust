@@ -513,24 +513,22 @@ impl NewProgram {
 
         // Check other dependencies for symlinks
         let mut seen_package_jsons: FxHashSet<Path> = FxHashSet::default();
-        // PERF: most files have the directory of a file before them. Go asks
-        // this last, after the lookup of the file.
-        let mut seen_directories: FxHashSet<&str> = FxHashSet::default();
+        // PERF: most files share the text of their directory with a file
+        // before them. Go asks this last, after the lookup of the file.
+        let mut seen_texts: FxHashSet<*const str> = FxHashSet::default();
         let mut packages = Vec::new();
-        // PORT: Go ranges over `sourceFileMetaDatas`, in random order.
-        for file in self.get_source_files() {
-            let meta = self.processed_files.source_file_meta_datas.get(file.path());
-            let Some(meta) = meta else {
-                continue;
-            };
-            let directory = meta.package_json_directory.as_str();
-            if directory.is_empty()
-                || seen_directories.contains(directory)
-                || !self.source_file_may_be_emitted(file, false)
-            {
+        for (file_path, meta) in self.processed_files.source_file_meta_datas.iter() {
+            let directory = &meta.package_json_directory;
+            let text = Arc::as_ptr(directory);
+            if directory.is_empty() || seen_texts.contains(&text) {
                 continue;
             }
-            seen_directories.insert(directory);
+            // PORT: Go passes a possibly nil file to `SourceFileMayBeEmitted`.
+            let source_file = self.get_source_file_by_path(file_path);
+            if !source_file.is_some_and(|f| self.source_file_may_be_emitted(&f, false)) {
+                continue;
+            }
+            seen_texts.insert(text);
             if !seen_package_jsons.insert(self.to_path(directory)) {
                 continue;
             }
@@ -540,11 +538,13 @@ impl NewProgram {
                 continue;
             };
             packages.push(SymlinkCachePackage {
-                directory: meta.package_json_directory.clone(),
+                directory: directory.to_string(),
                 package_json_name,
                 dependencies: contents.get_runtime_dependency_names(),
             });
         }
+        // The order of the files in the map is not the same in two runs.
+        packages.sort_by(|a, b| a.directory.cmp(&b.directory));
         SymlinkCacheSeed {
             known_symlinks,
             resolutions: self.noted_resolutions.clone(),

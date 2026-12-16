@@ -2159,7 +2159,7 @@ pub(crate) fn meta_of_package_scope(
     let module_resolution_kind = options.get_module_resolution_kind();
 
     let mut package_json_type = String::new();
-    let mut package_json_directory = String::new();
+    let mut package_json_directory = Arc::default();
     if let Some(scope) = package_json_scope {
         package_json_directory = scope.package_directory;
         if let Some(value) = scope.type_
