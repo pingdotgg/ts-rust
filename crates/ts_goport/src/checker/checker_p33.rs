@@ -317,21 +317,24 @@ impl Checker {
     // Go: checker/checker.go:30767 getSpreadIndices
     pub fn get_spread_indices(&mut self, node: Node) -> (i32, i32) {
         let links = self.array_literal_links(node);
-        if links.spread_indices() == 0 {
-            let (mut first, mut last) = (-1i32, -1i32);
-            for (i, element) in node.elements().iter().enumerate() {
-                if is_spread_element(element) {
-                    if first < 0 {
-                        first = i as i32;
-                    }
-                    last = i as i32;
-                }
-            }
-            let indices = ((first + 2) as u64) << 32 | (last + 2) as u64;
-            allow(|| links.set_spread_indices(indices));
+        let (first, last) = (links.first_spread(), links.last_spread());
+        if first != 0 && last != 0 {
+            return (first - 2, last - 2);
         }
-        let indices = links.spread_indices();
-        ((indices >> 32) as i32 - 2, indices as u32 as i32 - 2)
+        let (mut first, mut last) = (-1i32, -1i32);
+        for (i, element) in node.elements().iter().enumerate() {
+            if is_spread_element(element) {
+                if first < 0 {
+                    first = i as i32;
+                }
+                last = i as i32;
+            }
+        }
+        allow(|| {
+            links.set_first_spread(first + 2);
+            links.set_last_spread(last + 2);
+        });
+        (first, last)
     }
 
     // Returns the synthetic argument list for a decorator invocation.

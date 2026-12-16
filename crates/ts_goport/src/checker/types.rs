@@ -196,10 +196,8 @@ heap_struct! {
 
     // Go: checker/types.go:336 ArrayLiteralLinks
     pub struct ArrayLiteralLinks: (16) {
-        /// The index of the first and of the last spread expression (or -1 if
-        /// none), each + 2. 0: not computed. In one word, because the threads
-        /// of a store read them while one of them writes.
-        spread_indices, set_spread_indices: u64 = 8;
+        first_spread, set_first_spread: i32 = 8; // Index of first spread expression (or -1 if none) + 2
+        last_spread, set_last_spread: i32 = 12; // Index of last spread expression (or -1 if none) + 2
     }
 
     // Links for late-binding containers
