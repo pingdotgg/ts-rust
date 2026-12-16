@@ -18,8 +18,9 @@ struct ExportWalk {
     /// The modules. 1 for one that a path without `export type *` reaches.
     visited: HMap<SymbolId, u32>,
     found: Frees<Vec<FoundExport>>,
-    /// The number of the last export with each name.
-    last: HMap<Name, u32>,
+    /// The number of the last export with each name. The key is the bits of
+    /// the name plus 1: the bits of the empty name are 0, which is no key.
+    last: HMap<u32, u32>,
     /// The numbers of the exports whose name has an earlier export. A visit
     /// takes out each one that no table above its module can have.
     repeats: Frees<Vec<u32>>,
@@ -47,7 +48,7 @@ fn checker_entity_name_to_string(name: Node) -> String {
 impl ExportWalk {
     fn add(&mut self, name: Name, symbol: SymbolId) {
         let number = self.found.len() as u32 + 1;
-        let before = self.last.insert(name, number).unwrap_or(0);
+        let before = self.last.insert(name.0.bits() + 1, number).unwrap_or(0);
         if before != 0 {
             self.repeats.push(number);
         }
