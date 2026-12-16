@@ -1920,7 +1920,10 @@ impl Checker {
     }
 
     fn run_shared_statement(&mut self, run: &dyn Fn(&mut Self)) {
-        if self.frames.values.is_lost() {
+        // It runs again, with the statement around it or with the whole check.
+        // What a lost check finds is wrong (`note_instantiations`), and others
+        // would get it.
+        if self.frames.values.is_lost() || self.job.is_lost {
             return;
         }
         if self.frames.values.is_idle() {
