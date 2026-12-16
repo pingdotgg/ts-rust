@@ -161,6 +161,7 @@ impl<R: Send + 'static> FileJobs<R> {
 fn in_job_of<T>(me: usize, file: Node, work: impl FnOnce() -> T) -> T {
     with_checker_at(me, |checker| {
         checker.begin_file(file);
+        checker.end_check();
         checker.forget_signs();
     });
     // The emit asks the checker of its file (`new_emit_host`).
@@ -170,10 +171,7 @@ fn in_job_of<T>(me: usize, file: Node, work: impl FnOnce() -> T) -> T {
         checkers[file.file_index()].store(me, Ordering::Relaxed);
     });
     let result = work();
-    with_checker_at(me, |checker| {
-        checker.keep_errors();
-        checker.end_file();
-    });
+    with_checker_at(me, Checker::end_file);
     result
 }
 

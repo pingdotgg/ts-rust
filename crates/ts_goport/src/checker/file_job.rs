@@ -636,6 +636,14 @@ impl Checker {
         self.forget_signs();
     }
 
+    /// The check of the file is over, and the job makes its outputs now. Go does
+    /// that after the check of all files. So nobody sees an error of it, and a
+    /// node to check later stays unchecked. A check that needs such a fact, too,
+    /// must find them.
+    pub(crate) fn end_check(&mut self) {
+        self.job.special = Some(Reach::Job);
+    }
+
     /// The job has worked for a file before or after the check of the file. So
     /// this keeps the errors of the facts that are public now, for the check of
     /// their files (`ForeignNodes::errors`).
@@ -706,6 +714,16 @@ impl Checker {
     /// needs the fact must find them.
     pub(crate) fn report_to_reader<T>(&mut self, compute: impl FnOnce(&mut Self) -> T) -> T {
         self.with_special_errors(Reach::Later, compute)
+    }
+
+    /// True when only this job finds that `symbol`, of another file, is used
+    /// (`report_to_reader`). The check of that file does not count the use.
+    pub(crate) fn is_use_of_reader(&self, symbol: SymbolId) -> bool {
+        self.job.special == Some(Reach::Later)
+            && symbol
+                .declarations()
+                .first()
+                .is_some_and(|&it| get_source_file_of_node(it) != self.checking_file)
     }
 
     /// Runs `check` for a parameter or a part of its pattern. Without a body the
