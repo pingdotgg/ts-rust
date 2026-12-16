@@ -306,7 +306,7 @@ impl Checker {
             if !results.is_empty() {
                 self.symbol_container_links(symbol)
                     .extended_containers_by_file
-                    .insert(containing_file, results.clone());
+                    .insert(lasting(containing_file), results.clone());
                 return results;
             }
             if keep_import_miss {
