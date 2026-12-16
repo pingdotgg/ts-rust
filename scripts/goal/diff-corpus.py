@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""diff-corpus.py: compares a tsc build with the Go tsc (npm typescript@7.1.0-beta, linux-x64) on a large corpus.
+"""diff-corpus.py: compares a tsc build with the Go tsc (npm package typescript, linux-x64) on a large corpus.
 
 Each run compares stdout, stderr, the exit code and every written file (path, mode, bytes) with the stored
-output of the Go tsc. So a run needs only your binary. The data is in the Boat snapshot `goal-diff2` (~/diff), with
-this script. (`goal-diff` has no `strict` and no `extra`.)
+output of the Go tsc. So a run needs only your binary. The data is in a Boat snapshot (~/diff), with this script:
+`goal-diff72` for the target pin of UPSTREAM.json (typescript@7.2.0-dev.20261208.1), `goal-diff2` for 7.1.0-beta.
+~/diff/pin.json names the version of the data. (`goal-diff` is 7.1.0-beta without `strict` and `extra`.)
 
   diff-corpus.py run --bin TSC [--quick]     compare a build; exit 0 = no new difference, else 1
   diff-corpus.py show ID                     print the differences of one run of the last `run` (--out DIR)
@@ -12,12 +13,13 @@ this script. (`goal-diff` has no `strict` and no `extra`.)
   diff-corpus.py list [--quick]              print the run IDs
   diff-corpus.py baseline OUT_DIR...         write known.json from the results of one or more `run`s
   diff-corpus.py setup                       make files.sqfs and edits/ from public sources, in 15 minutes. Run it from
-                                             a checkout of the repo, on a box of the snapshot goal-bench
+                                             a checkout of the repo, on a box of the snapshot goal-bench. The version
+                                             is the pin GOPORT_PIN of UPSTREAM.json, else its target
   diff-corpus.py oracle [--rounds N]         run the Go tsc and store its output (after setup; 3 rounds: 36 minutes)
 
 From a worktree to a result, on one box (16 vCPU: 1 minute for the box and the copy, 2 for the build, then 3 to 5 for
 --quick or 14 to 20 for all; Boat hosts differ in speed, and a host that is busy with other boxes takes longer):
-  id=$(boat new --name diff-LANE --type xlarge --from goal-diff2 --ttl 14400 --json | jq -r 'select(.event=="ready").id')
+  id=$(boat new --name diff-LANE --type xlarge --from goal-diff72 --ttl 14400 --json | jq -r 'select(.event=="ready").id')
   boat push $id WORKTREE --to /home/user/src
   boat exec $id --timeout 0 --cwd src -- 'cargo +1.95.0 build --release --locked -p ts_goport --features noembed --bin tsgo'
   boat exec $id --timeout 0 -- 'python3 ~/diff/diff-corpus.py run --quick --bin ~/src/target/release/tsgo'
@@ -112,8 +114,6 @@ DATA = Path(os.environ.get("DIFF_DATA", str(Path.home() / "diff")))
 IMAGE, FILES = DATA / "files.sqfs", Path("/var/tmp/diff-files")  # all input files and where they are mounted
 BENCH = Path(os.environ.get("BENCH_DATA", str(Path.home() / "bench")))
 REPO = Path(__file__).resolve().parents[2] if len(Path(__file__).resolve().parents) > 2 else Path("/")
-TS_COMMIT = "3e9236361fa97a9e6c685f4833ac457ae2d8c50a"
-TS_NPM = "7.1.0-beta"
 T0 = 1_600_000_000 * 10**9  # the mtime of every input file (build mode compares mtimes)
 RESERVED = {".tsc", ".lib", ".io", ".up", "proc", "dev", "lib64"}
 SMALL_TIMEOUT, BIG_TIMEOUT = 60, 300  # seconds for one command, but at least 30 times the time of the Go tsc
@@ -135,6 +135,7 @@ allowImportingTsExtensions rewriteRelativeImportExtensions resolvePackageJsonExp
 noUncheckedSideEffectImports inlineSources experimentalDecorators emitDecoratorMetadata resolveJsonModule
 allowArbitraryExtensions skipDefaultLibCheck emitBOM noErrorTruncation noLib noResolve stripInternal disableSizeLimit
 disableSourceOfProjectReferenceRedirect disableSolutionSearching disableReferencedProjectLoad noEmitHelpers
+disableDynamicImportExtensionRewriting
 noEmitOnError preserveConstEnums skipLibCheck allowUnusedLabels allowUnreachableCode forceConsistentCasingInFileNames
 useDefineForClassFields
 locale project outFile outDir rootDir tsBuildInfoFile baseUrl sourceRoot mapRoot jsxFactory jsxFragmentFactory
@@ -163,7 +164,7 @@ VARY = (BOOLS - {"help", "watch", "runexternalcode", "showconfig", "listfilesonl
 # Options of Go's test harness that are not tsc options (or that tsc does not know).
 HARNESS = set("""usecasesensitivefilenames baselinefile includebuiltfile filename libfiles noimplicitreferences
 currentdirectory symlink link notypesandsymbols fullemitpaths reportdiagnostics capturesuggestions typescriptversion
-allownontsextensions suppressoutputpathcheck""".split())
+allownontsextensions suppressoutputpathcheck checkorder""".split())
 LOCALES = "cs de es fr it ja ko pl pt-br ru tr zh-cn zh-tw".split()
 
 
@@ -498,6 +499,7 @@ def scenario_tasks(watch=False):
 
 
 def scenario(text, rel, watch):
+    # The line of a command starts with `tsc`, in the baselines up to 7.1 with `tsgo`.
     m = re.match(r"currentDirectory::(.*)\nuseCaseSensitiveFileNames::(\w+)\nInput::\n", text)
     if not m or not m[1].startswith("/"):
         return None  # a Windows root
@@ -506,7 +508,7 @@ def scenario(text, rel, watch):
     parts = re.split(r"^Edit \[\d+\]:: .*\n", text[m.end():], flags=re.M)
     steps, files, links = [], {}, {}
     for n, part in enumerate(parts):
-        c = re.search(r"^\nOutput::()$" if watch and n else r"^tsgo( .*)?$", part, re.M)
+        c = re.search(r"^\nOutput::()$" if watch and n else r"^ts(?:c|go)( .*)?$", part, re.M)
         if not c:
             return None
         edit = {}
@@ -1657,7 +1659,7 @@ def group(tasks):
 def cmd_oracle(a):
     store = Store(DATA / "oracle.db", write=True)
     lib, sha = make_lib(oracle_lib(), WORK)
-    store.meta("oracle", {"sha256": sha, "npm": f"typescript@{TS_NPM}", "commit": TS_COMMIT})
+    store.meta("oracle", {"sha256": sha, "npm": f"typescript@{pin()['npm']}", "commit": pin()["commit"]})
     areas = a.area.split(",") if a.area else None
     for phase in ("main", "locale"):
         if phase == "locale":
@@ -1867,7 +1869,7 @@ def cmd_run(a):
         sys.exit(f"NO VERDICT: {len(lost)} runs of the store have no input, first: {lost[0]}. Take a new box. If the "
                  "input files changed: `oracle`")
     if older := {"corpus#strict", "extra#check"} - have:
-        print(f"NOT RUN: {' '.join(sorted(older))}: this box has older answers than this script. Use the snapshot goal-diff2")
+        print(f"NOT RUN: {' '.join(sorted(older))}: this box has older answers than this script. Use a newer snapshot")
     small, fold, watch, big = group(tasks)
     total = sum(len(t["runs"]) for t in tasks)
     if not total and not results and not stale:
@@ -2225,9 +2227,20 @@ def mount_files():
     if os.path.ismount(FILES):
         return
     if not IMAGE.exists():
-        sys.exit(f"no {IMAGE}: start the box from the snapshot goal-diff2, or run `setup` and `oracle`")
+        sys.exit(f"no {IMAGE}: start the box from the snapshot goal-diff72, or run `setup` and `oracle`")
     FILES.mkdir(parents=True, exist_ok=True)
     subprocess.run([*SUDO, "mount", "-t", "squashfs", "-o", "loop,ro,threads=multi", IMAGE, FILES], check=True)
+
+
+def pin():
+    """The version of the data: ~/diff/pin.json. `setup` copies it from UPSTREAM.json of the checkout."""
+    f = DATA / "pin.json"
+    if not f.exists():
+        key = os.environ.get("GOPORT_PIN") or "target"
+        got = json.loads(subprocess.run([sys.executable, REPO / "scripts/upstream/pin.py", "show", key], check=True,
+                                        capture_output=True, text=True).stdout)
+        f.write_text(json.dumps({k: got[k] for k in ("key", "commit", "npm")}, indent=2) + "\n")
+    return json.loads(f.read_text())
 
 
 def make_image():
@@ -2237,7 +2250,8 @@ def make_image():
     if not (npm / "node_modules/ts6").exists():
         npm.mkdir(parents=True, exist_ok=True)
         (npm / "package.json").write_text('{ "private": true }\n')
-        sh(["npm", "i", "-q", "--no-audit", "--no-fund", "--ignore-scripts", f"typescript@{TS_NPM}", "ts6@npm:typescript@6.0.3"],
+        sh(["npm", "i", "-q", "--no-audit", "--no-fund", "--ignore-scripts", f"typescript@{pin()['npm']}",
+            "ts6@npm:typescript@6.0.3"],
            cwd=npm)
     if not (src / "tsc/testdata/tests/cases").exists():
         shutil.rmtree(src, ignore_errors=True)
@@ -2246,7 +2260,7 @@ def make_image():
            "git sparse-checkout set --no-cone '/tsc/testdata/tests/' '/tsc/testdata/baselines/reference/tsbuild/' "
            "'/tsc/testdata/baselines/reference/tsc/' '/tsc/testdata/baselines/reference/tsbuildWatch/' "
            "'/tsc/testdata/baselines/reference/tscWatch/' && "
-           f"git fetch -q --depth 1 --filter=blob:none origin {TS_COMMIT} && "
+           f"git fetch -q --depth 1 --filter=blob:none origin {pin()['commit']} && "
            "git -c advice.detachedHead=false checkout -q FETCH_HEAD", cwd=src)
     # The lib files and the message catalogs for a build without its own.
     if not (build / "lib/lib.d.ts").exists():
