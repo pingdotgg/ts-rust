@@ -405,8 +405,8 @@ impl Checker {
             && self.job.changes() == changes
         {
             self.resolved_specifiers.insert(
-                module_reference_expression,
-                (location, module, self.merge_version),
+                lasting(module_reference_expression),
+                (lasting(location), module, self.merge_version),
             );
         }
         module

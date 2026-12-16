@@ -589,9 +589,9 @@ impl Checker {
             }
             Place::CachedSignature(slot) => {
                 let (sig, key) = (slot.0.sig, slot.0.key);
-                let get = if key == *SIGNATURE_KEY_ERASED {
+                let get = if key == SIGNATURE_KEY_ERASED {
                     Self::get_erased_signature
-                } else if key == *SIGNATURE_KEY_BASE {
+                } else if key == SIGNATURE_KEY_BASE {
                     Self::get_base_signature
                 } else {
                     // It depends only on its key.
@@ -651,6 +651,8 @@ impl Checker {
             // For a function the value has a context that the slot does not
             // name (`check_function_expression_or_object_literal_method`).
             Place::ContextFreeType(slot) if is_function_like(slot.0) => {}
+            // The same for the operand of an assertion.
+            Place::AssertedType(_) => {}
             Place::ContextFreeType(slot) => {
                 test!(slot, Subject::Node(slot.0), |c| c
                     .get_context_free_type_of_expression(slot.0));

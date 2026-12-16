@@ -343,6 +343,21 @@ pub fn is_synthetic_node(node: Node) -> bool {
     node.is_some() && heap::owner(node.bits()) == 0
 }
 
+/// `node`, as the key or the value of a table that lives longer than one emit
+/// or one to-string call. A debug build stops for a node that such a job made:
+/// a later job uses its place again, and the table would give it the answer of
+/// the old node. Ask with the parsed node (`EmitContext::most_original`).
+#[inline(always)]
+#[must_use]
+pub fn lasting(node: Node) -> Node {
+    debug_assert!(
+        !heap::is_of_job(node.bits()),
+        "a table keeps a {:?} that ends with its job",
+        node.kind()
+    );
+    node
+}
+
 // ── Setters ───────────────────────────────────────────────────────────
 
 /// Go `node.Parent = parent`.

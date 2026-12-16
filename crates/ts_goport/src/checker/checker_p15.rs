@@ -348,8 +348,11 @@ impl Checker {
                 );
                 let t = self.get_reduced_type(expr_type);
                 if self.is_valid_spread_type(t) {
-                    let merged_type =
-                        self.try_merge_union_of_object_type_and_empty_object(t, in_const_context);
+                    let merged_type = self.try_merge_union_of_object_type_and_empty_object(
+                        t,
+                        in_const_context,
+                        0,
+                    );
                     if all_properties_table.is_some() {
                         self.check_spread_prop_overrides(
                             merged_type,
@@ -442,10 +445,13 @@ impl Checker {
             // remap the raw emptyObjectType fed in at the top into a fresh empty object literal type, unique to this use site
             let st_ref = &st;
             return self.map_type(spread, &mut |c: &mut Checker, t: TypeId| {
-                if t == c.empty_object_type {
-                    return c.check_object_literal_create_type(st_ref);
+                if t != c.empty_object_type {
+                    return t;
                 }
-                t
+                let fresh = c.check_object_literal_create_type(st_ref);
+                let last = c.last_made_place(spread, node_symbol);
+                c.keep_sources(fresh, TypeId::NIL, TypeId::NIL, last + 1);
+                fresh
             });
         }
         self.check_object_literal_create_type(&st)
@@ -594,7 +600,8 @@ impl Checker {
         object_flags: ObjectFlags,
         readonly: bool,
     ) -> TypeId {
-        let outer = std::mem::take(&mut self.made_types);
+        let last = self.last_made_place(left, symbol);
+        let outer = std::mem::replace(&mut self.made_types, last);
         let result = self.get_spread_type_worker(left, right, symbol, object_flags, readonly);
         self.made_types = outer;
         result
@@ -624,7 +631,8 @@ impl Checker {
         if right.flags().intersects(TypeFlags::NEVER) {
             return left;
         }
-        left = self.try_merge_union_of_object_type_and_empty_object(left, readonly);
+        let place = self.next_made_place();
+        left = self.try_merge_union_of_object_type_and_empty_object(left, readonly, place);
         if left.flags().intersects(TypeFlags::UNION) {
             if self.check_cross_product_union(&[left, right]) {
                 return self.map_type(left, &mut |c: &mut Checker, t: TypeId| {
@@ -633,7 +641,8 @@ impl Checker {
             }
             return self.error_type;
         }
-        right = self.try_merge_union_of_object_type_and_empty_object(right, readonly);
+        let place = self.next_made_place();
+        right = self.try_merge_union_of_object_type_and_empty_object(right, readonly, place);
         if right.flags().intersects(TypeFlags::UNION) {
             if self.check_cross_product_union(&[left, right]) {
                 return self.map_type(right, &mut |c: &mut Checker, t: TypeId| {
@@ -865,10 +874,12 @@ impl Checker {
     }
 
     // Go: checker/checker.go:13781 tryMergeUnionOfObjectTypeAndEmptyObject
+    // PORT: `place` is the `MadeFrom::place` of a new type, 0 outside of a spread.
     pub fn try_merge_union_of_object_type_and_empty_object(
         &mut self,
         t: TypeId,
         readonly: bool,
+        place: u32,
     ) -> TypeId {
         if !t.flags().intersects(TypeFlags::UNION) {
             return t;
@@ -953,7 +964,7 @@ impl Checker {
         }
         let index_infos = self.get_index_infos_of_type(first_type);
         let spread = self.new_anonymous_type(first_type.symbol(), members, &[], &[], &index_infos);
-        self.keep_sources(spread, first_type, TypeId::NIL, 0);
+        self.keep_sources(spread, first_type, TypeId::NIL, place);
         spread.set_object_flags(
             spread.object_flags()
                 | ObjectFlags::OBJECT_LITERAL

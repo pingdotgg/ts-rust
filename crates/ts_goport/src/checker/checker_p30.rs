@@ -1030,6 +1030,9 @@ impl Checker {
             self.never_final();
             return self.no_constraint_type;
         }
+        if self.shared_rules.depth {
+            self.count_ask();
+        }
         let level = chain.stack.len();
         if let Some((index, own)) = self.job_order.constraints.find(t) {
             // The note does not say what its value has read.

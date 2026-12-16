@@ -50,7 +50,7 @@
 use crate::checker::checker_p01::{
     AssignmentReducedKey, CachedSignatureKey, CachedTypeKey, DiscriminatedContextualTypeKey,
     EnumRelationKey, FlowLoopKey, InstantiationExpressionKey, IterationTypesKey, NarrowedTypeKey,
-    PropertiesTypesKey, ReverseMappedTypeKey, UnionOfUnionKey,
+    PropertiesTypesKey, ResolutionMark, ReverseMappedTypeKey, UnionOfUnionKey,
 };
 use crate::checker::checker_p21::SHOWS_PART;
 use crate::checker::costs::Costs;
@@ -293,7 +293,8 @@ slot_kinds! {
     // Maps.
     Instantiation CachedType CachedSignature Intersection SubtypeReduction UnionOfUnion
     NarrowedType AssignmentReduced ReverseMapped ReverseHomomorphicMapped PropertiesType
-    IterationTypesOf FlowLoopType FlowLoopTrail ContextFreeType DiscriminatedContextualType
+    IterationTypesOf FlowLoopType FlowLoopTrail ContextFreeType AssertedType
+    DiscriminatedContextualType
     InstantiationExpressionType ModuleImportAttributes EnumRelation Merged Related UnionProperty
     // Flags of a type.
     Members ReducedIntersection GenericKind UnknownLikeUnion
@@ -441,6 +442,10 @@ fact_maps! {
     /// Go `contextFreeTypes`.
     ContextFreeType(Node) -> TypeId, context_free_types: FxHashMap<Node, TypeId>,
         |node| object_code(Kind::ContextFreeType, node.bits());
+    /// Go `AssertionLinks.exprType` of an assertion in the file of another job,
+    /// which checks it later (`FileJob::assertion_types`).
+    AssertedType(Node) -> TypeId, asserted_types: FxHashMap<Node, TypeId>,
+        |node| object_code(Kind::AssertedType, node.bits());
     /// Go `discriminatedContextualTypes`.
     DiscriminatedContextualType(DiscriminatedContextualTypeKey) -> TypeId,
         discriminated_contextual_types: FxHashMap<DiscriminatedContextualTypeKey, TypeId>,
@@ -945,10 +950,7 @@ impl Slot for Related {
     }
     #[inline(always)]
     fn code(self) -> u64 {
-        let hash = match self.1 {
-            RelationKey::Plain(key) => key.flat_hash(),
-            RelationKey::Generic(key) => key.lo,
-        };
+        let hash = self.1.flat_hash();
         hash.wrapping_add(object_code(Kind::Related, self.0 as u32))
     }
 }
@@ -1093,7 +1095,7 @@ impl FlowTypeCache {
     }
 
     fn insert(&mut self, node: Node, t: TypeId, low: Time, now: Time) {
-        self.types.insert(node, (t, low));
+        self.types.insert(lasting(node), (t, low));
         if low != FINAL {
             self.unfinished.push((node, now));
         }
@@ -1142,6 +1144,7 @@ impl FlowTypeCache {
 
 /// See `Checker::try_out`.
 struct OlderState {
+    mark: ResolutionMark,
     /// The result of each entry of `type_resolutions`.
     resolutions: Vec<bool>,
     /// The contexts of the running computations.
@@ -1235,6 +1238,7 @@ pub(crate) struct EmitStatement {
     lookups: usize,
     /// `Outputs::visible` at the start.
     visible: Visible,
+    resolutions: ResolutionMark,
 }
 
 // PERF: in exact mode each call here is one test and at most one store. What
@@ -1842,7 +1846,9 @@ impl Checker {
     #[inline]
     fn lose_memos(&mut self, start: Time) {
         self.open_variances.lose(start);
-        self.job_order.lose(start);
+        if self.job_order.lose(start) {
+            self.infer_memo.end_job();
+        }
         if self.frames.values.has_cached(start) {
             self.clear_unfinished_caches(start);
         }
@@ -1922,6 +1928,7 @@ impl Checker {
             Self::push_inferences(context.inferences(), &mut inferences);
         }
         OlderState {
+            mark: self.resolution_mark(),
             resolutions: self.type_resolutions.iter().map(|it| it.result).collect(),
             inferences,
             instantiations: (self.instantiation_count, self.total_instantiation_count),
@@ -1930,6 +1937,7 @@ impl Checker {
 
     fn set_back(&mut self, older: OlderState) {
         (self.instantiation_count, self.total_instantiation_count) = older.instantiations;
+        self.drop_lost_resolutions(older.mark);
         for (resolution, result) in self.type_resolutions.iter_mut().zip(older.resolutions) {
             resolution.result = result;
         }
@@ -1990,6 +1998,7 @@ impl Checker {
             self.type_resolutions.clear();
         }
         let mark = self.job.changes();
+        let resolutions = self.resolution_mark();
         let lookups = lookup_count();
         let found = self.job.found();
         for round in 0.. {
@@ -2022,6 +2031,7 @@ impl Checker {
                 return;
             }
             self.undo_job(mark);
+            self.drop_lost_resolutions(resolutions);
             forget_lookups(lookups);
             // The statement counts from 0 again, also what it has paid.
             self.frames.costs.get_mut().forget();
@@ -2043,6 +2053,7 @@ impl Checker {
                 self.check_lost_file();
             }
             self.job.keep_changes();
+            self.drop_ended_resolutions();
         }
         let outputs = self.job.outputs();
         outputs.is_emitting = true;
@@ -2051,6 +2062,7 @@ impl Checker {
             changes: self.job.changes(),
             lookups: lookup_count(),
             visible,
+            resolutions: self.resolution_mark(),
             statement: self.frames.values.begin_statement(round == 10),
         }
     }
@@ -2062,6 +2074,7 @@ impl Checker {
             self.end_quiet_statement(&emit.statement) || !self.end_statement(emit.statement);
         if !is_good {
             self.undo_changes(emit.changes);
+            self.drop_lost_resolutions(emit.resolutions);
             self.job.outputs().visible = emit.visible;
             self.forget_specifiers(emit.lookups);
             self.frames.costs.get_mut().forget();
@@ -2646,24 +2659,38 @@ impl Checker {
 
     /// As `linked_signature`, for a call: Go `resolvingSignature` while the call
     /// is resolved. In a store the running computation is that mark, so what
-    /// is found inside of the call does not have to wait for its end.
+    /// is found inside of the call does not have to wait for its end. The mark
+    /// hides a signature that another job has made public since then. Go does
+    /// not know it here, and the type of `this` in an argument depends on it.
     #[inline(always)]
     pub(crate) fn linked_call(&self, node: Node) -> SignatureId {
-        let signature = self.linked_signature(node);
-        if signature.is_nil() && self.shares() {
-            return self.running_call(node);
+        if self.shares()
+            && let Some(start) = (self.frames.values).running_since(NodeSignature(node).code())
+        {
+            return self.running_call(node, start);
         }
-        signature
+        self.linked_signature(node)
     }
 
+    /// `linked_call`, when this job has begun with the call at `start`.
     #[inline(never)]
-    fn running_call(&self, node: Node) -> SignatureId {
-        let code = NodeSignature(node).code();
-        let Some(start) = self.frames.values.running_since(code) else {
-            return SignatureId::NIL;
-        };
+    fn running_call(&self, node: Node, start: Time) -> SignatureId {
+        let own = self.own_signature(node);
+        if own.is_some() {
+            return own;
+        }
         self.sees_unfinished(start);
         self.resolving_signature
+    }
+
+    /// The signature that a computation of this job has found for a call that
+    /// is still resolved, or nil.
+    pub fn own_signature(&self, node: Node) -> SignatureId {
+        let slot = NodeSignature(node);
+        if self.frames.values.has(slot.code()) {
+            return self.get_own(slot);
+        }
+        SignatureId::NIL
     }
 
     #[inline]
@@ -2708,7 +2735,12 @@ impl Checker {
     /// and so it would not meet a circle in the type.
     #[inline]
     pub(crate) fn link_before_type(&mut self, node: Node, property: SymbolId) -> bool {
-        let is_open = self.shares() && self.known_type_of_symbol(property).is_none();
+        let is_open = self.shares() && {
+            if property.flags().intersects(SymbolFlags::MODULE_EXPORTS) {
+                self.ask_module_exports(property);
+            }
+            self.known_type_of_symbol(property).is_none()
+        };
         if is_open {
             self.frames.open_links.push((node, property));
         } else {

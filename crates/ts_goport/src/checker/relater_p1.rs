@@ -7,7 +7,7 @@ use crate::checker::relater_p2::{OrderTest, SMALL};
 use crate::checker::tables::Table;
 use crate::diagnostics::Message;
 use crate::prelude::*;
-use goport_cell::shared::{PairMap, pair};
+use goport_cell::shared::PairMap;
 use goport_cell::store_only::StoreOnly;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -119,65 +119,66 @@ impl FlatKey for CacheHashKey {
 // PORT: perf. Not in Go. Go keys every relation result by the xxh3 hash of
 // the key bytes. A plain key has only 12 bytes of content (Go writes `'s'`,
 // the source and target ids and the intersection state), so the port keeps
-// those values as the key: it needs no xxh3 and compares exactly. A generic
-// key (`'g'`, with type references) stays Go's xxh3 hash. Go's xxh3 keys
-// collide with a chance of about 2^-128; plain keys here never do.
+// those values as the key: it needs no hash and compares exactly. A generic
+// key (`'g'`, with type references) is a hash.
 /// Go `getRelationKey` result: the key of a `Relation` result.
+// PERF: two words, so a key is always in registers. With three 32-bit fields
+// in memory, the read of two of them at once waited for both stores (2.4% of
+// the time of a large inference).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum RelationKey {
-    /// A key without generic type references, as its key bytes.
-    Plain(PlainRelationKey),
-    /// Go's xxh3 hash of a key with generic type references.
-    Generic(CacheHashKey),
+pub struct RelationKey {
+    /// 0 for a plain key that fits in `lo`.
+    hi: u64,
+    lo: u64,
 }
 
-/// The content of a plain relation key (Go `getRelationKey` writes `'s'`,
-/// then these three values).
-#[allow(clippy::derived_hash_with_manual_eq)]
-#[derive(Clone, Copy, Debug, Eq, Hash)]
-pub struct PlainRelationKey {
-    pub source: u32,
-    pub target: u32,
-    pub intersection_state: u32,
-}
-
-// PERF: at opt level z the derived code calls `memcmp` for 12 bytes.
-impl PartialEq for PlainRelationKey {
-    #[inline]
-    fn eq(&self, other: &Self) -> bool {
-        (self.source ^ other.source)
-            | (self.target ^ other.target)
-            | (self.intersection_state ^ other.intersection_state)
-            == 0
-    }
-}
-
-/// Bits of the source and of the target id in a packed plain key.
+/// Bits of the source and of the target id in `lo` of a plain key.
 const PACKED_ID_BITS: u32 = 28;
 
-impl PlainRelationKey {
-    /// The key in 58 bits for `PlainResultTable`: the source and target ids
-    /// in 28 bits each and the intersection state in 2. `None` when a value
-    /// does not fit, or when the packed key is 0 (an empty slot).
-    #[inline]
-    fn packed(&self) -> Option<u64> {
-        if (self.source | self.target) >> PACKED_ID_BITS != 0 || self.intersection_state >> 2 != 0 {
-            return None;
-        }
-        let p = u64::from(self.source)
-            | u64::from(self.target) << PACKED_ID_BITS
-            | u64::from(self.intersection_state) << (2 * PACKED_ID_BITS);
-        (p != 0).then_some(p)
-    }
-}
+impl RelationKey {
+    /// A bit of `hi` of a plain key that does not fit in `lo`.
+    const WIDE: u64 = 1 << 62;
+    /// A bit of `hi` of a generic key.
+    const GENERIC: u64 = 1 << 63;
 
-impl FlatKey for PlainRelationKey {
-    // A 64x64 to 128-bit multiply folded to 64 bits puts every key bit into
-    // the low bits that pick the slot.
+    /// A key without generic type references: its content, in 58 bits when
+    /// both type ids have at most 28.
     #[inline]
-    fn flat_hash(&self) -> u64 {
-        let ids = u64::from(self.source) | u64::from(self.target) << 32;
-        fold_mul(ids, u64::from(self.intersection_state))
+    pub fn plain(source: TypeId, target: TypeId, state: IntersectionState) -> Self {
+        Self::of_ids(source.id().into(), target.id().into(), state.0.into())
+    }
+
+    /// `plain` of the types with these ids.
+    #[inline]
+    pub(super) fn of_ids(source: u64, target: u64, state: u64) -> Self {
+        debug_assert!(source | target != 0 && state < 4);
+        if (source | target) >> PACKED_ID_BITS == 0 {
+            let lo = source | target << PACKED_ID_BITS | state << (2 * PACKED_ID_BITS);
+            return Self { hi: 0, lo };
+        }
+        // `mix` has an inverse, so this is still the content.
+        Self {
+            hi: Self::WIDE | state,
+            lo: mix(source | target << 32),
+        }
+    }
+
+    /// The hash of a key with generic type references.
+    #[inline]
+    pub fn generic(hash: CacheHashKey) -> Self {
+        Self {
+            hi: hash.hi | Self::GENERIC,
+            lo: hash.lo,
+        }
+    }
+
+    /// The key for `Relation::wide`.
+    #[inline]
+    fn words(self) -> CacheHashKey {
+        CacheHashKey {
+            hi: self.hi,
+            lo: self.lo,
+        }
     }
 }
 
@@ -192,10 +193,7 @@ pub(crate) fn fold_mul(x: u64, y: u64) -> u64 {
 impl FlatKey for RelationKey {
     #[inline]
     fn flat_hash(&self) -> u64 {
-        match self {
-            RelationKey::Plain(key) => key.flat_hash(),
-            RelationKey::Generic(key) => key.lo,
-        }
+        fold_mul(self.lo, self.hi)
     }
 }
 
@@ -214,7 +212,7 @@ const _: () = assert!(
 );
 
 // PORT: perf. Not in Go. The plain results of one relation, each in one
-// `u64`: the packed key (`PlainRelationKey::packed`) in the high 58 bits and
+// `u64`: the packed key (`RelationKey::lo`) in the high 58 bits and
 // the result in the low 6 bits, so a cache line holds 8 results (a table of
 // 12-byte keys and 4-byte results holds 4). Open addressing with linear
 // probing, a power-of-two slot count and a load of at most 1/2; 0 is an
@@ -331,16 +329,14 @@ fn empty_slots(len: usize) -> Box<[u64]> {
 }
 
 // Go: checker/relater.go:98 Relation
-// PORT: Go has one map of xxh3 keys. Here plain keys are in `plain` (or in
-// `plain_wide` when they do not pack) and generic keys in `generic` (see
-// `RelationKey`). There is no iteration, so this cannot change any output.
+// PORT: Go has one map of xxh3 keys. Here `plain` has the plain keys that
+// fit in one word and `wide` has all others (see `RelationKey`). There is no
+// iteration, so this cannot change any output.
 #[derive(Default)]
 pub struct Relation {
     plain: PlainResultTable,
-    /// Plain keys with an id of 2^28 or more.
-    plain_wide: FlatMap<PlainRelationKey, RelationComparisonResult>,
-    generic: Table<FlatMap<CacheHashKey, RelationComparisonResult>>,
-    /// In a store, instead of `plain` and `plain_wide`.
+    wide: Table<CacheKeyMap<RelationComparisonResult>>,
+    /// In a store, instead of `plain`.
     store: StoreOnly<Arc<StoreResults>>,
     /// The results that `Checker::managed_attributes` did not make again. In a
     /// store all results of this checker (`StoreResults::count`).
@@ -381,8 +377,8 @@ impl RelationComparisonResult {
 
 /// The plain results that all checkers of a store have together.
 struct StoreResults {
-    /// By intersection state.
-    plain: [PairMap<RelationComparisonResult>; 4],
+    /// By `RelationKey::lo`.
+    plain: PairMap<RelationComparisonResult>,
     size: AtomicUsize,
 }
 
@@ -391,11 +387,11 @@ impl Relation {
     #[must_use]
     pub fn new(shared: bool) -> Self {
         let store = || StoreResults {
-            plain: [const { PairMap::shared() }; 4],
+            plain: PairMap::shared(),
             size: AtomicUsize::new(0),
         };
         Self {
-            generic: Table::new(shared),
+            wide: Table::new(shared),
             store: StoreOnly::new(shared, || Arc::new(store())),
             ..Self::default()
         }
@@ -405,7 +401,7 @@ impl Relation {
     #[must_use]
     pub fn share(&self) -> Self {
         Self {
-            generic: self.generic.share(),
+            wide: self.wide.share(),
             store: self.store.clone(),
             ..Self::default()
         }
@@ -420,10 +416,29 @@ impl Relation {
         {
             return result;
         }
-        match key {
-            RelationKey::Plain(key) => self.get_plain(key),
-            RelationKey::Generic(key) => without_maker(self.generic.get(key).unwrap_or_default()),
+        if self.store.is_some() {
+            return without_maker(self.get_shared(key));
         }
+        self.get_own(key)
+    }
+
+    /// `get` when this is no relation of a store.
+    #[inline]
+    fn get_own(&self, key: RelationKey) -> RelationComparisonResult {
+        if key.hi == 0 {
+            return self.plain.get(key.lo);
+        }
+        self.wide.get(key.words()).unwrap_or_default()
+    }
+
+    /// The result of `key` as the store has it.
+    #[inline]
+    fn get_shared(&self, key: RelationKey) -> RelationComparisonResult {
+        let known = match self.store.get() {
+            Some(store) if key.hi == 0 => store.plain.get(key.lo),
+            _ => self.wide.get(key.words()),
+        };
+        known.unwrap_or_default()
     }
 
     /// The check of the file with the number `file` begins.
@@ -435,17 +450,11 @@ impl Relation {
 
     /// In a store: has another job made this failure?
     pub fn is_failure_of_other(&self, key: RelationKey) -> bool {
-        let Some(store) = self.store.get() else {
+        if !self.store.is_some() {
             return false;
-        };
-        let result = match key {
-            RelationKey::Plain(key) => {
-                store.plain[key.intersection_state as usize].get(pair(key.source, key.target))
-            }
-            RelationKey::Generic(key) => self.generic.get(key),
-        };
+        }
         // Each checker has the ones of the start.
-        let maker = result.map_or(0, |result| result.0 >> MAKER_SHIFT);
+        let maker = self.get_shared(key).0 >> MAKER_SHIFT;
         maker != 0 && maker != self.maker
     }
 
@@ -455,19 +464,6 @@ impl Relation {
             RelationComparisonResult(result.0 | self.maker << MAKER_SHIFT)
         } else {
             result
-        }
-    }
-
-    #[inline]
-    fn get_plain(&self, key: PlainRelationKey) -> RelationComparisonResult {
-        if let Some(store) = self.store.get() {
-            let result =
-                store.plain[key.intersection_state as usize].get(pair(key.source, key.target));
-            return without_maker(result.unwrap_or_default());
-        }
-        match key.packed() {
-            Some(packed) => self.plain.get(packed),
-            None => self.plain_wide.get(&key).copied().unwrap_or_default(),
         }
     }
 
@@ -488,44 +484,27 @@ impl Relation {
             *first = result;
             return result;
         }
-        let old = match key {
-            RelationKey::Plain(key) => return self.set_plain(key, result),
-            RelationKey::Generic(key) => {
-                if let Some(store) = self.store.get() {
-                    store.count(&mut self.counted, 1);
-                    let known = self.generic.insert(heap, key, self.with_maker(result));
-                    return without_maker(known);
-                }
-                self.generic.insert_own(key, result)
-            }
-        };
-        if let Some(old) = old {
-            lazy::overwrites(old, result);
+        if let Some(store) = self.store.get() {
+            store.count(&mut self.counted, 1);
+            let result = self.with_maker(result);
+            return without_maker(if key.hi == 0 {
+                store.plain.insert(key.lo, result)
+            } else {
+                self.wide.insert(heap, key.words(), result)
+            });
         }
+        self.set_own(key, result);
         result
     }
 
+    /// `set` when this is no relation of a store.
     #[inline]
-    fn set_plain(
-        &mut self,
-        key: PlainRelationKey,
-        result: RelationComparisonResult,
-    ) -> RelationComparisonResult {
-        if let Some(store) = self.store.get() {
-            store.count(&mut self.counted, 1);
-            let map = &store.plain[key.intersection_state as usize];
-            let known = map.insert(pair(key.source, key.target), self.with_maker(result));
-            return without_maker(known);
+    fn set_own(&mut self, key: RelationKey, result: RelationComparisonResult) {
+        if key.hi == 0 {
+            self.plain.insert(key.lo, result);
+        } else if let Some(old) = self.wide.insert_own(key.words(), result) {
+            lazy::overwrites(old, result);
         }
-        match key.packed() {
-            Some(packed) => self.plain.insert(packed, result),
-            None => {
-                if let Some(old) = self.plain_wide.insert(key, result) {
-                    lazy::overwrites(old, result);
-                }
-            }
-        }
-        result
     }
 
     // Go: checker/relater.go:113 Relation.size
@@ -536,8 +515,8 @@ impl Relation {
         if let Some(store) = self.store.get() {
             return store.size(self.counted);
         }
-        let plain = self.plain.used + self.plain_wide.len();
-        (plain + self.generic.own().len() + self.counted) as i32
+        let results = self.plain.used + self.wide.own().len();
+        (results + self.counted) as i32
     }
 
     /// `size` with the results of this checker only.
@@ -2808,20 +2787,18 @@ mod tests {
         for n in 0..20_000u64 {
             let v = next();
             let key = match v % 8 {
-                0 => RelationKey::Generic(CacheHashKey {
+                0 => RelationKey::generic(CacheHashKey {
                     hi: v >> 8 & 0xff,
                     lo: v >> 16 & 0x3ff,
                 }),
-                1 => RelationKey::Plain(PlainRelationKey {
-                    source: (1 << PACKED_ID_BITS) + (v >> 8 & 0x3f) as u32,
-                    target: (v >> 16 & 0x3f) as u32,
-                    intersection_state: 0,
-                }),
-                _ => RelationKey::Plain(PlainRelationKey {
-                    source: (v >> 8 & 0x3f) as u32,
-                    target: (v >> 16 & 0x3f) as u32 | if v % 16 == 2 { 0xfff_ffc0 } else { 0 },
-                    intersection_state: (v >> 24 & 3) as u32,
-                }),
+                1 => {
+                    RelationKey::of_ids((1 << PACKED_ID_BITS) + (v >> 8 & 0x3f), v >> 16 & 0x3f, 0)
+                }
+                _ => RelationKey::of_ids(
+                    1 + (v >> 8 & 0x3f),
+                    v >> 16 & 0x3f | if v % 16 == 2 { 0xfff_ffc0 } else { 0 },
+                    v >> 24 & 3,
+                ),
             };
             if n % 3 == 0 {
                 let result = results[(v >> 32) as usize % results.len()];
@@ -2833,23 +2810,20 @@ mod tests {
             assert_eq!(got, want.get(&key).copied().unwrap_or_default());
         }
     }
+
     /// Many threads use one relation of a store. The first result of a key
     /// stays, for all kinds of keys.
     #[test]
     fn checkers_of_a_store_have_one_relation() {
         const COUNT: u32 = if cfg!(miri) { 40 } else { 6000 };
         let key = |i: u32| {
-            let (source, target) = (i / 40 + 1, u32::MAX - i % 40);
+            let (source, last) = (i / 40 + 1, if i % 2 == 0 { u32::MAX } else { 99 });
             match i % 5 {
-                4 => RelationKey::Generic(CacheHashKey {
+                4 => RelationKey::generic(CacheHashKey {
                     hi: source.into(),
                     lo: (i % 3).into(),
                 }),
-                state => RelationKey::Plain(PlainRelationKey {
-                    source,
-                    target,
-                    intersection_state: state,
-                }),
+                state => RelationKey::of_ids(source.into(), (last - i % 40).into(), state.into()),
             }
         };
         let results = [

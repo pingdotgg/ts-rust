@@ -326,7 +326,14 @@ impl Checker {
         // of `name` for each constituent that has index infos and lacks the
         // property. Here the first such constituent does it.
         let mut name_literal_type = TypeId::NIL;
+        let key = name.name();
         for current in containing_type.types() {
+            // PERF: most constituents of a large intersection do not have the
+            // name (`packages/core/src/setup.ts` of xstate: 78% of 5.6 M).
+            if !is_union && self.lacks_property(current, key, skip_object_function_property_augment)
+            {
+                continue;
+            }
             let t = self.get_apparent_type(current);
             if !self.is_error_type(t) && !t.flags().intersects(TypeFlags::NEVER) {
                 let prop = self.get_property_of_type_ex(
@@ -1156,13 +1163,14 @@ impl Checker {
 
     // Go: checker/checker.go:22341 getReducedUnionType
     pub fn get_reduced_union_type(&mut self, union_type: TypeId) -> TypeId {
-        // PORT: Go `core.SameMap` returns the input slice when no element
-        // changes, so `core.Same` is "no element changed" (`None`) here.
-        let Some(reduced_types) =
-            self.map_types_if_changed(&union_type.types(), Checker::get_reduced_type)
-        else {
+        let mut reduced_types = SmallVec::new();
+        if !self.map_types_if_changed(
+            &union_type.types(),
+            &mut reduced_types,
+            Checker::get_reduced_type,
+        ) {
             return union_type;
-        };
+        }
         let mut reduced = self.get_union_type(&reduced_types);
         if reduced.flags().intersects(TypeFlags::UNION) {
             reduced = self.set(reduced.as_union_type().resolved_reduced_type(), reduced);
@@ -1297,30 +1305,32 @@ impl Checker {
     }
 
     /// Go `core.SameMap` + `core.Same` over a type list: each element is
-    /// mapped once, in order, and `None` means no element changed. Callers
-    /// only read the result as a slice, so a short list stays on the stack.
+    /// mapped once, in order. False means no element changed; else `out`,
+    /// which is empty before, has the new list.
+    // PERF: `out` and not the return value, as in `map_type_parameters`.
     fn map_types_if_changed(
         &mut self,
         types: &[TypeId],
+        out: &mut SmallVec<[TypeId; 8]>,
         mut map: impl FnMut(&mut Checker, TypeId) -> TypeId,
-    ) -> Option<SmallVec<[TypeId; 8]>> {
+    ) -> bool {
         for (i, &t) in types.iter().enumerate() {
             let mapped = map(self, t);
             if mapped != t {
-                let mut result: SmallVec<[TypeId; 8]> = SmallVec::with_capacity(types.len());
-                // PERF: a push loop; the prefix is short, and
-                // `extend_from_slice` calls memmove and memcpy.
+                // PERF: not `extend_from_slice`: the prefix is short, and
+                // that one calls memmove and memcpy.
+                out.reserve(types.len());
                 for &t in &types[..i] {
-                    result.push(t);
+                    out.push(t);
                 }
-                result.push(mapped);
+                out.push(mapped);
                 for &t in &types[i + 1..] {
-                    result.push(map(self, t));
+                    out.push(map(self, t));
                 }
-                return Some(result);
+                return true;
             }
         }
-        None
+        false
     }
 
     /// `map_types_if_changed` with `instantiate_type`.
@@ -1328,8 +1338,9 @@ impl Checker {
         &mut self,
         types: &[TypeId],
         m: MapperId,
-    ) -> Option<SmallVec<[TypeId; 8]>> {
-        self.map_types_if_changed(types, |c, t| c.instantiate_type(t, m))
+        out: &mut SmallVec<[TypeId; 8]>,
+    ) -> bool {
+        self.map_types_if_changed(types, out, |c, t| c.instantiate_type(t, m))
     }
 
     // Go: checker/checker.go:22390 getTypeArguments
@@ -1676,7 +1687,53 @@ impl Checker {
     // tests.
     #[inline(never)]
     pub fn instantiate_type(&mut self, t: TypeId, m: MapperId) -> TypeId {
+        if t.flags().intersects(TypeFlags::TYPE_PARAMETER) && m.is_plain() {
+            return self.instantiate_type_parameter(t, m);
+        }
         self.instantiate_type_with_alias_impl(t, m, TypeAliasId::NIL /*alias*/)
+    }
+
+    /// `instantiate_type` of a type parameter, for a plain mapper
+    /// (`MapperId::is_plain`).
+    // PERF: about half of all instantiations. Go puts the mapper and the type
+    // on the stacks and the result in the cache of the mapper. Nothing can
+    // read the stacks here, and the cache only tells whether the call counts.
+    // In a store the result reads nothing that can change, so the cache keeps
+    // its `low`.
+    #[inline(never)]
+    fn instantiate_type_parameter(&mut self, t: TypeId, m: MapperId) -> TypeId {
+        // As in `instantiate_type_with_alias_impl`.
+        if (self.instantiation_stack.len() >= self.deepest_instantiation
+            || is_time_to_count(self.instantiation_count))
+            && !self.instantiate_deeper()
+        {
+            return self.instantiation_depth_limit(t);
+        }
+        let source = self.get_non_distributed_type_parameter(t);
+        let (place, result) = m.map_plain(source);
+        let index = self.find_active_mapper(m);
+        if index != -1 {
+            let cache = &mut self.active_type_mappers_caches[index as usize];
+            let is_cached = if place < 64 && source == t {
+                let bit = 1 << place;
+                let is_cached = cache.sources & bit != 0;
+                cache.sources |= bit;
+                is_cached
+            } else if cache.plain.get(&t).is_some() {
+                true
+            } else {
+                cache.plain.insert(t, result);
+                false
+            };
+            if is_cached {
+                // The cache ends with the mapper: a later call counts.
+                lazy::touch();
+                return result;
+            }
+        }
+        self.total_instantiation_count += 1;
+        self.instantiation_count += 1;
+        result
     }
 
     // Go: checker/checker.go:22893 instantiateTypeWithAlias
@@ -1687,6 +1744,9 @@ impl Checker {
         m: MapperId,
         alias: TypeAliasId,
     ) -> TypeId {
+        if alias.is_nil() {
+            return self.instantiate_type(t, m);
+        }
         self.instantiate_type_with_alias_impl(t, m, alias)
     }
 
@@ -2003,13 +2063,14 @@ impl Checker {
                     && t.as_type_reference().node().is_nil()
                 {
                     let type_arguments = self.get(t.as_type_reference().resolved_type_arguments());
-                    // PORT: Go `core.Same` on the `instantiateTypes` result
-                    // is "no element changed" (`None`) here.
-                    let Some(new_type_arguments) =
-                        self.instantiate_types_if_changed(&type_arguments, m)
-                    else {
+                    let mut new_type_arguments = SmallVec::new();
+                    if !self.instantiate_types_if_changed(
+                        &type_arguments,
+                        m,
+                        &mut new_type_arguments,
+                    ) {
                         return t;
-                    };
+                    }
                     return self.create_normalized_type_reference(t.target(), &new_type_arguments);
                 }
                 if object_flags.intersects(ObjectFlags::REVERSE_MAPPED) {
@@ -2027,11 +2088,12 @@ impl Checker {
                 }
             }
             let types = source.types();
-            let changed = self.instantiate_types_if_changed(&types, m);
-            if changed.is_none() && alias.symbol() == t.alias().symbol() {
+            let mut new_types = SmallVec::new();
+            let changed = self.instantiate_types_if_changed(&types, m, &mut new_types);
+            if !changed && alias.symbol() == t.alias().symbol() {
                 return t;
             }
-            let new_types = changed.as_ref().map_or(&types[..], |list| &list[..]);
+            let new_types: &[TypeId] = if changed { &new_types } else { &types };
             if alias.is_nil() {
                 alias = self.instantiate_type_alias(t.alias(), m);
             }

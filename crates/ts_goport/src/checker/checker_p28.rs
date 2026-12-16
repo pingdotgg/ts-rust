@@ -138,6 +138,25 @@ impl Checker {
         }
     }
 
+    /// The largest number (`MadeFrom::place`) of the types in `spread` that the
+    /// spreads of the literal `symbol` have made so far.
+    pub fn last_made_place(&self, spread: TypeId, symbol: SymbolId) -> u32 {
+        if !self.shared_rules.type_order && !self.shared_rules.nesting {
+            return 0;
+        }
+        let place = |t: TypeId| {
+            let is_made = t.symbol() == symbol && t.kind() == TypeKind::Object;
+            let from = if is_made {
+                t.made_from()
+            } else {
+                MadeFrom::NIL
+            };
+            if from.is_some() { from.place() } else { 0 }
+        };
+        let places = spread.distributed().into_iter().map(place);
+        places.max().unwrap_or(0)
+    }
+
     /// The number of the next type of a spread or rest
     /// (`MadeFrom::place`).
     pub fn next_made_place(&mut self) -> u32 {
@@ -1267,11 +1286,12 @@ impl Checker {
         // PORT: the set is built in a stack `TypeSet` and reduced in place.
         // `get_union_type_from_sorted_list` copies it only when it creates
         // the union.
-        let (mut type_set, includes, ordered) = self.add_types_to_union(types);
+        let mut type_set = TypeSet::new();
+        let (includes, ordered) = self.add_types_to_union(types, &mut type_set);
         // PERF: the set before the reductions, for `types_not_in_named_unions`.
         let mut full_set = TypeSet::new();
         if ordered && origin.is_nil() && includes.intersects(TypeFlags::UNION) {
-            full_set = type_set.clone();
+            full_set.extend_from_slice(&type_set);
         }
         if union_reduction != UnionReduction::NONE {
             if includes.intersects(TypeFlags::ANY_OR_UNKNOWN) {
@@ -1423,10 +1443,14 @@ impl Checker {
     }
 
     // Go: checker/checker.go:26362 addTypesToUnion
-    // PORT: the last value is true when `CompareTypes` is a strict total
-    // order on the types (see `union_runs`).
-    pub fn add_types_to_union(&mut self, source_types: &[TypeId]) -> (TypeSet, TypeFlags, bool) {
-        let mut types = TypeSet::with_capacity(source_types.len());
+    // PORT: `types` is empty before. The last value is true when
+    // `CompareTypes` is a strict total order on the types (see `union_runs`).
+    pub fn add_types_to_union(
+        &mut self,
+        source_types: &[TypeId],
+        types: &mut TypeSet,
+    ) -> (TypeFlags, bool) {
+        types.reserve(source_types.len());
         let mut includes = TypeFlags::NONE;
         // The places of the members of each union in `types`.
         let mut unions: SmallVec<[(usize, usize); 4]> = SmallVec::new();
@@ -1454,13 +1478,13 @@ impl Checker {
             }
         }
         // Sort and deduplicate types
-        let ordered = self.merge_sorted_runs(&mut types, &unions);
+        let ordered = self.merge_sorted_runs(types, &unions);
         if !ordered {
             // Go: checker/checker.go:26410 slices.SortStableFunc(types, CompareTypes)
-            crate::gostd::slices::sort_stable_func(&mut types, |&a, &b| self.compare_types(a, b));
+            crate::gostd::slices::sort_stable_func(types, |&a, &b| self.compare_types(a, b));
             types.dedup();
         }
-        (types, includes, ordered)
+        (includes, ordered)
     }
 
     // Go: checker/checker.go:26424 addNamedUnions
