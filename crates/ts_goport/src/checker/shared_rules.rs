@@ -283,7 +283,9 @@ impl Relater {
     /// The doubt of a part of this comparison that began with `questions`.
     #[inline]
     pub fn doubt_since(&mut self, questions: u32) -> Option<&mut Doubt> {
-        self.doubt.as_deref_mut().filter(|_| self.questions != questions)
+        self.doubt
+            .as_deref_mut()
+            .filter(|_| self.questions != questions)
     }
 }
 
@@ -742,11 +744,7 @@ impl Checker {
         r.questions += 1;
         let doubt = r.doubt.get_or_insert_default();
         doubt.has_unsure = true;
-        if doubt.relates_more {
-            most
-        } else {
-            fewest
-        }
+        if doubt.relates_more { most } else { fewest }
     }
 
     /// The file of `specifier` asks for the type of `import()`. `t` is the
