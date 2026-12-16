@@ -2085,6 +2085,11 @@ impl Checker {
         self.frames.values.low_for_cache()
     }
 
+    /// How many values only this job knows.
+    pub(crate) fn private_values(&self) -> usize {
+        self.frames.values.len()
+    }
+
     /// Moves when unfinished state is read. A cache that is not a fact and
     /// lives longer than a computation keeps a value only when this did not
     /// move while the value was computed: a time says nothing later.
