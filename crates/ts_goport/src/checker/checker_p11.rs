@@ -1569,8 +1569,12 @@ impl Checker {
     // Go: checker/checker.go:10434 checkFunctionExpressionOrObjectLiteralMethodDeferred
     pub fn check_function_expression_or_object_literal_method_deferred(&mut self, node: Node) {
         // In a store the job of another file can have given the function its
-        // contextual types. The errors in the signature are for this job.
-        if self.has_frames() && self.first_check(Once::Signature, node) {
+        // contextual types. The errors in the signature are for this job. When
+        // the call around the function fails before that, Go does not check it.
+        if self.has_frames()
+            && self.get(ContextChecked(node)) != NodeCheckFlags::NONE
+            && self.first_check(Once::Signature, node)
+        {
             self.check_signature_declaration(node);
         }
         let function_flags = get_function_flags(node);
