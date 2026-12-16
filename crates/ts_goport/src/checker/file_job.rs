@@ -862,14 +862,13 @@ impl Checker {
     /// the type of the member that a parameter property declares, not for that
     /// of the parameter. When the member has another declaration before this one,
     /// only who uses the parameter finds the error.
-    pub(crate) fn report_declaration(
-        &mut self,
-        declaration: Node,
-        report: impl FnOnce(&mut Self),
-    ) {
+    pub(crate) fn report_declaration(&mut self, declaration: Node, report: impl FnOnce(&mut Self)) {
         if self.has_frames()
             && is_parameter_property_declaration(declaration, declaration.parent())
-            && self.get_symbol_of_declaration(declaration).value_declaration() != declaration
+            && self
+                .get_symbol_of_declaration(declaration)
+                .value_declaration()
+                != declaration
         {
             self.report_to_reader(report);
         } else {
@@ -1016,7 +1015,11 @@ impl Checker {
         }
         let mut directions = (foreign.directions.lock()).unwrap_or_else(PoisonError::into_inner);
         let is_ordered = source.bits() < target.bits();
-        let types = if is_ordered { (source, target) } else { (target, source) };
+        let types = if is_ordered {
+            (source, target)
+        } else {
+            (target, source)
+        };
         let asked = directions.entry(types).or_default();
         if asked.iter().any(|&(other, _)| other == file) {
             return;
