@@ -28,7 +28,8 @@ tool uses to read the test cases. The binary must have `--features noembed`, as 
                   packages and imports), big (long lists of types, members, cases and overloads), names (members whose names
                   are nearly the same: 1, "+1", [+1], 0x1), jsx (typed components and elements), clean (gen and batch
                   without the statements that have an error: valid code, mostly for the fast modes), config (config files
-                  with extends, patterns, references and wrong values, and all kinds of command lines)
+                  with extends, patterns, references and wrong values, and all kinds of command lines), edits (small files that
+                  use each other, with an edit between two incremental runs: only with --modes again,build)
   -j N            worker processes (default: the core count)
   --modes M,..    only these modes
   --probe TSC --switches NAME,NAME=VALUE,..
@@ -1962,6 +1963,183 @@ class Configs:
         return ["raw", *out]
 
 
+# Edits (kind `edits`): small files that use each other, and an edit between two incremental runs. {k} is the number of the
+# file, {o} the number of another one, {v} a value, {t} a type, {i} a number.
+
+EDIT_VALUES = ["1", "2", '"s"', '"r"', "true", "[1]", "{{ p: 1 }}", '{{ p: "s" }}', "() => 1", "(x: string) => x", "null!", "a{o}", "a{o}", "f{o}", "C{o}", "E{o}.A",
+               "CE{o}.A", "new C{o}()", "f{o}(1)", "gv", "gs", "GE.A", "class {{ q = 1 }}", "Symbol()"]
+EDIT_TYPES = ["1", "2", "string", "number", '"s" | 1', "{{ p: number }}", "() => number", "any", "T{o}", "T{o}", "I{o}", "I{o}", "typeof a{o}", "keyof I{o}", "E{o}", "CE{o}",
+              "C{o}", 'I{o}["p"]', 'import("{path}").T{o}', "G", "GE", "GT", "typeof gv", "Partial<I{o}>", "T{k}[]"]
+EDIT_LINES = {  # by the kind of file: a share and a line
+    "module": """5 export const a{k} = {v};
+2 export let a{k}: {t} = {v};
+3 export type T{k} = {t};
+4 export interface I{k} {{ p: {t}; q?: {t} }}
+1 export interface I{k} extends I{o} {{ z: {t} }}
+2 export enum E{k} {{ A = {i}, B }}
+3 export const enum CE{k} {{ A = {i}, B = {i} }}
+3 export class C{k} {{ p = {v}; m(x: {t}) {{ return {v}; }} private r = {v}; }}
+2 export class C{k} extends C{o} {{ q = {v}; }}
+3 export function f{k}(x: {t}) {{ return {v}; }}
+2 export function f{k}<T>(x: T, y?: {t}) {{ return {{ x, y }}; }}
+2 export default {v};
+1 export default class {{ p = {v}; }}
+1 export namespace N{k} {{ export const n = {v}; export const enum NE {{ A = {i} }} }}
+3 export {{ a{o} as b{k}, T{o} as U{k} }} from "{path}";
+2 export {{ CE{o} as CE{k} }} from "{path}";
+4 export * from "{path}";
+2 export * as ns{k} from "{path}";
+2 import * as S{k} from "{path}"; export const s{k} = S{k}.a{o};
+1 import d{k} from "{path}"; export const e{k} = d{k};
+1 import r{k} = require("{path}"); export const h{k} = r{k};
+1 export const y{k} = import("{path}");
+3 const bad{k}: string = a{o};
+2 let bad{k}: I{o} = {{ p: {v} }};
+2 export const c{k} = CE{o}.A;
+1 declare global {{ interface G {{ g{k}: {t} }} }}
+1 declare global {{ const enum GE {{ A = {i} }} }}
+1 declare global {{ var gv: {t}; }}
+2 declare module "{path}" {{ interface I{o} {{ z{k}: {t} }} }}
+1 declare module "amb" {{ interface Q {{ z{k}: {t} }} }}
+2 import {{ q, Q }} from "amb"; export const am{k} = q; export type AM{k} = Q;
+1 import {{ pk }} from "pk"; export const p{k} = pk;
+1 import j{k} from "./j.json"; export const j{k}2 = j{k};
+1 // note {i}
+1 let unused{k} = {v};""",
+    "script": """3 interface G {{ s{k}: {t} }}
+2 const enum GE {{ A = {i} }}
+3 var gs = {v};
+2 declare var gv: {t};
+2 type GT = {t};
+2 function gf{k}(x: {t}) {{ return {v}; }}
+2 const sbad{k}: string = gv;
+1 namespace GN {{ export const z{k} = {v}; }}
+1 // note {i}""",
+    "global": """3 interface G {{ d{k}: {t} }}
+2 declare var gv: {t};
+2 declare const enum GE {{ A = {i} }}
+2 type GT = {t};
+4 declare module "amb" {{ export const q: {t}; export interface Q {{ p: {t} }} }}
+2 declare module "Map" {{ export const q: {t}; }}
+1 declare module "*.x" {{ const x: {t}; export default x; }}
+1 /// <reference types="pk" />""",
+    "types": """4 export declare const a{k}: {t};
+3 export type T{k} = {t};
+3 export interface I{k} {{ p: {t} }}
+2 export declare const enum CE{k} {{ A = {i} }}
+2 export declare class C{k} {{ p: {t}; private r; }}
+2 export * from "{path}";
+2 export {{ a{o} as b{k} }} from "{path}";
+1 declare global {{ interface G {{ g{k}: {t} }} }}""",
+    "js": """3 exports.a{k} = {v};
+2 module.exports = {{ a{k}: {v}, b: {v} }};
+2 const y{k} = require("{path}"); exports.z{k} = y{k}.a{o};
+3 export const a{k} = {v};
+2 /** @typedef {{{t}}} T{k} */
+2 /** @param {{{t}}} x */ export function f{k}(x) {{ return {v}; }}
+1 export class C{k} {{ constructor() {{ this.p = {v}; }} }}""",
+}
+EDIT_LINES = {k: [(x.split(" ", 1)[1], int(x.split(" ", 1)[0])) for x in v.split("\n")] for k, v in EDIT_LINES.items()}
+EDIT_NAME = re.compile(r"(?<![\w.])(CE|[aTIECf])(\d+)\b")
+EDIT_EXT = {"module": ".ts", "script": ".ts", "global": ".d.ts", "types": ".d.ts", "js": ".js"}
+
+
+class Edits:
+    def __init__(self, rng, parts):
+        self.rng, self.parts = rng, parts  # parts: the directories of the projects
+        n = rng.randint(2, 9)
+        self.kinds = [weighted(rng, [("module", 14), ("script", 2), ("global", 2), ("types", 2), ("js", 1)]) for _ in range(n)]
+        self.dirs = [choose(rng, parts) for _ in range(n)]
+        self.lines = [[self.line(k) for _ in range(rng.choice([1, 2, 2, 3, 4, 6]))] for k in range(n)]
+        self.files = {self.name(k): self.text(k) for k in range(n)}
+        self.files["node_modules/pk/index.d.ts"] = "export declare const pk: 1;\ndeclare global { var gp: string; }\n"
+        for d in set(self.dirs):
+            self.files[d + "j.json"] = '{ "p": 1 }\n'
+
+    def name(self, k):
+        return f"{self.dirs[k]}m{k}{EDIT_EXT[self.kinds[k]]}"
+
+    def path(self, k, o):
+        path = posixpath.relpath(f"/{self.dirs[o]}m{o}", f"/{self.dirs[k]}")
+        return path if path.startswith(".") else "./" + path
+
+    def line(self, k, form=None):
+        rng = self.rng
+        before = [o for o in range(len(self.kinds)) if self.dirs[o] <= self.dirs[k]]  # the projects that this one refers to
+        o = choose(rng, before) if rng.random() < 0.97 else rng.randrange(len(self.kinds))
+        form = form or weighted(rng, EDIT_LINES[self.kinds[k]])
+        at = {"k": k, "o": o, "path": self.path(k, o)}
+        text = re.sub(r"(?<!\{)\{([vti])\}(?!\})|(?<=\{\{)\{([vti])\}(?=\}\})", lambda m: {"v": lambda: choose(rng, EDIT_VALUES), "t": lambda: choose(rng, EDIT_TYPES),
+                      "i": lambda: str(rng.randint(1, 4))}[m[1] or m[2]](), form)
+        return form, text.format(**at)
+
+    def text(self, k):
+        lines, names = [t for _, t in self.lines[k]], collections.defaultdict(set)
+        if self.kinds[k] in ("module", "types", "js"):
+            for t in lines:
+                for name, o in EDIT_NAME.findall(t) if not re.search(r"\bfrom\b.*;$", t) or "import" in t else ():
+                    if int(o) != k and int(o) < len(self.kinds):
+                        names[int(o)].add(name + o)
+        head = [f'import {"type " if self.rng.random() < 0.1 else ""}{{ {", ".join(sorted(v))} }} from "{self.path(k, o)}";' for o, v in sorted(names.items())]
+        if self.kinds[k] in ("module", "types") and not head and not any(re.match(r"import|export", t) for t in lines):
+            lines.append("export {};")
+        return "\n".join(head + lines) + "\n"
+
+    def edit(self):
+        """The second state: {name: text} of the changed files."""
+        rng, new = self.rng, {}
+        for k in rng.sample(range(len(self.kinds)), min(len(self.kinds), rng.choice([0, 1, 1, 1, 2, 2, 3]))):
+            r, lines, old = rng.random(), self.lines[k], self.name(k)
+            i = rng.randrange(len(lines))
+            if r < 0.45:
+                lines[i] = self.line(k, lines[i][0])
+            elif r < 0.6:
+                lines.insert(i, self.line(k))
+            elif r < 0.7:
+                del lines[i]
+            elif r < 0.76:
+                lines.insert(0, ("", choose(rng, ["", "// note", "/** doc */"])))
+            elif r < 0.8:
+                lines.append(("", choose(rng, ["import", "export const = 1;", "let", "@"])))
+            elif r < 0.84:
+                self.kinds[k] = choose(rng, sorted(EDIT_LINES))
+                self.lines[k] = [self.line(k) for _ in lines]
+            elif r < 0.88:
+                new[old] = GONE
+                continue
+            elif r < 0.92:
+                self.kinds.append(weighted(rng, [("module", 3), ("script", 1), ("global", 1), ("types", 1)]))
+                self.dirs.append(choose(rng, self.parts))
+                self.lines.append([self.line(len(self.kinds) - 1) for _ in range(2)])
+                new[self.name(len(self.kinds) - 1)] = self.text(len(self.kinds) - 1)
+            else:
+                new[self.dirs[k] + "j.json"] = choose(rng, ['{ "p": "s" }\n', '{ "p": 2 }\n', "{"])
+            if self.name(k) != old:
+                new[old] = GONE
+            new[self.name(k)] = self.text(k)
+        if rng.random() < 0.05:
+            new["node_modules/pk/index.d.ts"] = "export declare const pk: string;\n"
+        return {n: t for n, t in new.items() if t != self.files.get(n)}
+
+
+def edit_options(rng, build):
+    o = {"module": choose(rng, ["esnext", "esnext", "preserve", "commonjs", "nodenext"]), "target": choose(rng, TARGETS), "lib": ["es2015"], "types": [], "strict": rng.random() < 0.8}
+    if o["module"] != "nodenext":
+        o["moduleResolution"] = "bundler"
+    for name, share in {"declaration": 0.6, "declarationMap": 0.2, "sourceMap": 0.15, "isolatedModules": 0.2, "assumeChangesOnlyAffectDirectDependencies": 0.12,
+                        "skipLibCheck": 0.4, "skipDefaultLibCheck": 0.1, "noEmitOnError": 0.15, "allowJs": 0.4, "checkJs": 0.1, "resolveJsonModule": 0.5,
+                        "noUnusedLocals": 0.2, "noCheck": 0.05, "verbatimModuleSyntax": 0.05, "preserveConstEnums": 0.1, "emitDeclarationOnly": 0.07,
+                        "esModuleInterop": 0.2, "removeComments": 0.1, "stripInternal": 0.05, "allowUnreachableCode": 0.1}.items():
+        if rng.random() < share:
+            o[name] = True
+    if not o.get("declaration"):
+        o.pop("declarationMap", None), o.pop("emitDeclarationOnly", None)
+    if rng.random() < 0.3 and not build:
+        o["noEmit"] = True
+    o["composite" if build and rng.random() < 0.7 else "incremental"] = True
+    return o
+
+
 # ---------------------------------------------------------------------------------------------------------------
 # Long lists. Tables, unions and sorts of the compiler change their method with the size.
 
@@ -3243,6 +3421,35 @@ class Fuzz:
                 program = self.then(rng, program, mode)
             if program.root_files():
                 self.compare(rng, program, mode, "project")
+
+    def block_edits(self, rng):
+        for _ in range(20):
+            mode = self.a_mode(rng) if {"again", "build"} & set(self.modes) else "again"
+            many = mode == "build" and rng.random() < 0.6
+            parts = ["a/", "b/", "c/"][:rng.randint(2, 3)] if many else [""]
+            e, o = Edits(rng, parts), edit_options(rng, mode == "build")
+            files, again = e.files, dict(o)
+            if rng.random() < 0.2:
+                name = choose(rng, "strict declaration noEmit skipLibCheck noEmitOnError isolatedModules sourceMap declarationMap allowJs noUnusedLocals noCheck composite removeComments".split())
+                again[name] = not o.get(name)
+            args = rng.choice([[], ["--listEmittedFiles"], ["--extendedDiagnostics"], ["--explainFiles"] if many or rng.random() < 0.3 else ["--pretty"]])
+            if many:  # each project refers to those before it
+                own = {d: {**o, "composite": True, "outDir": f"../out/{d[0]}", **({} if o["module"] == "nodenext" else {"rootDir": "."} if rng.random() < 0.3 else {})} for d in parts}
+                refs = {d: [{"path": "../" + p[0]} for p in parts[:i] if rng.random() < 0.97] for i, d in enumerate(parts)}
+                config = lambda d, more: json.dumps({"compilerOptions": {**own[d], **more}, "include": ["*"], "references": refs[d]}) + "\n"
+                files.update({d + "tsconfig.json": config(d, {}) for d in parts})
+                files["tsconfig.json"] = json.dumps({"files": [], "references": [{"path": d[0]} for d in parts]}) + "\n"
+                new = e.edit()
+                if again != o:
+                    d = choose(rng, parts)
+                    new[d + "tsconfig.json"] = config(d, {k: v for k, v in again.items() if o.get(k) != v and k != "composite"})
+                program = Program({**files, **{n + THEN: t for n, t in new.items()}}, {}, args=args)
+            else:
+                new = {n + THEN: t for n, t in e.edit().items()}
+                if again != o:
+                    new["tsconfig.json" + THEN] = json.dumps({k: v for k, v in again.items() if o.get(k) != v})
+                program = Program({**files, **new}, {**o, "outDir": "out"}, args=args)
+            self.compare(rng, program, mode, "edits")
 
     def block_config(self, rng):
         for _ in range(25):
