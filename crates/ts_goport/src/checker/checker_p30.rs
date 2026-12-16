@@ -973,6 +973,8 @@ impl Checker {
         }
         let level = chain.stack.len();
         if let Some((index, own)) = self.job_order.constraints.find(t) {
+            // The note does not say what its value has read.
+            let _ = self.get(t.resolved_base_constraint());
             let deepest = level + usize::from(own.depth);
             chain.deepest = chain.deepest.max(deepest);
             chain.needs_order |=

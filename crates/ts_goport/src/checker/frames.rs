@@ -2044,6 +2044,11 @@ impl Checker {
                 lost
             }
             Ended::Lost => true,
+            Ended::LostAround => {
+                // What still runs of the statement around it must not find them.
+                self.lose_memos(start);
+                return false;
+            }
             Ended::AllLost => {
                 self.lose_memos(0);
                 self.job.is_lost = self.checking_file.is_some();
