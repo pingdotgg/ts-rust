@@ -988,11 +988,28 @@ impl Checker {
 
     /// Somebody asks for the type of `import()` of a module with the type `t`.
     /// Whether it gets a synthetic default depends on the module and on the
-    /// module kind of the file that asks, but in Go each type `t` has the one
-    /// answer that the first asker gets (checker.go:16057). Two modules have
-    /// one type when one is `export = other`.
-    pub fn ask_import_default(&mut self, t: TypeId, has_default: bool) {
-        if self.asks_first((t, TypeId::NIL), has_default.into()) {
+    /// module kind of the file with the import, but in Go each type `t` has the
+    /// one answer that the first asker gets (checker.go:16057). When both kinds
+    /// import the module and have two answers, no answer is public. So each file
+    /// that needs one asks itself. `modules` has the module, and the one that it
+    /// has its type from when it is `export = other`.
+    pub fn ask_import_default(&mut self, t: TypeId, has_default: bool, modules: [SymbolId; 2]) {
+        if !self.has_frames() {
+            return;
+        }
+        let is_open = modules.into_iter().any(|module| {
+            let files = module.declarations();
+            let mut files = files.iter().copied().filter(|&file| is_source_file(file));
+            let Some(file) = files.find(|&file| has_rare_import(file)) else {
+                return false;
+            };
+            let mut answer = |kind| self.can_have_synthetic_default_in(kind, file, module, false);
+            answer(ModuleKind::ES_NEXT) != answer(ModuleKind::COMMON_JS)
+        });
+        if is_open {
+            self.never_final();
+        }
+        if self.asks_first((t, TypeId::NIL), has_default.into(), !is_open) && !is_open {
             self.first_decides();
         }
     }
