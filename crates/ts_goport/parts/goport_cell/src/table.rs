@@ -9,7 +9,7 @@
 #![allow(clippy::inline_always, clippy::cast_possible_truncation)]
 
 use crate::atom::Atom;
-use crate::heap::{Bump, NIL, raw, units};
+use crate::heap::{Bump, NIL, check_len, raw, units};
 use crate::list::{Column, Scalar, Word, debug_handle};
 use std::marker::PhantomData;
 
@@ -186,6 +186,7 @@ impl<V: Word> NameMap<V> {
     pub fn fill(self, heap: &Bump, n: usize, mut entry: impl FnMut(usize) -> (Atom, V)) {
         let map = self.0;
         assert!(raw::load64(map, LEN) == 0, "the map is not new");
+        check_len(n, 8);
         let entries = heap.alloc_bytes(n * 8);
         for i in 0..n {
             let (name, value) = entry(i);
@@ -206,7 +207,8 @@ impl<V: Word> NameMap<V> {
         (entry != NIL).then(|| ((entry - raw::load32(self.0, ENTRIES)) / ENTRY) as usize)
     }
 
-    /// The entry that was inserted as number `i`, from 0.
+    /// The entry that was inserted as number `i`, from 0. Only debug builds
+    /// check `i`.
     #[inline]
     #[must_use]
     pub fn entry_at(self, i: usize) -> (Atom, V) {

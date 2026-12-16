@@ -850,7 +850,7 @@ impl<T: Word + Scalar> Slots<T> {
         self.0.is_some()
     }
 
-    /// The element, or nil when it is not set.
+    /// Element `i`, or nil when it is not set. Only debug builds check `i`.
     #[inline(always)]
     #[must_use]
     pub fn get(self, i: usize) -> T {
@@ -858,22 +858,27 @@ impl<T: Word + Scalar> Slots<T> {
         T::load(self.0.0, List::<T>::FIRST + i * T::SIZE)
     }
 
-    /// Sets an element that is nil.
+    /// Sets element `i`.
     ///
     /// # Panics
     ///
-    /// When there is no element `i`.
+    /// When it is set, or when there is none.
     #[inline]
     pub fn set(self, i: usize, value: T) {
-        assert!(i < self.0.len(), "no such slot");
-        debug_assert!(self.get(i).to_bits() == heap::NIL, "slot {i} is set");
+        let is_free = i < self.0.len() && self.get(i).to_bits() == heap::NIL;
+        assert!(is_free, "a slot is set twice, or there is none");
         T::store(self.0.0, List::<T>::FIRST + i * T::SIZE, value);
     }
 
-    /// The elements as a list. Only when each one is set.
+    /// The elements as a list: they do not change any more.
+    ///
+    /// # Panics
+    ///
+    /// When one is not set.
     #[must_use]
     pub fn as_list(self) -> List<T> {
-        debug_assert!((0..self.0.len()).all(|i| self.get(i).to_bits() != heap::NIL));
+        let is_set = |i| self.get(i).to_bits() != heap::NIL;
+        assert!((0..self.0.len()).all(is_set), "a slot is not set");
         self.0
     }
 }

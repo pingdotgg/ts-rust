@@ -457,10 +457,12 @@ impl Checker {
             self.symbol_count -= 1;
             member
         };
-        if lazy.slots().is_nil() {
-            lazy.set_slots(Slots::new(&self.heap, layout.members().slots()));
+        let mut slots = lazy.slots();
+        if slots.is_nil() {
+            slots = Slots::new(&self.heap, layout.members().slots());
+            lazy.set_slots(slots);
         }
-        lazy.slots().set(i, member);
+        slots.set(i, member);
         member
     }
 }
