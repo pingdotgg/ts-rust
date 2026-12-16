@@ -1,41 +1,36 @@
-# ts_goport porting contract
+# ts_goport: rules for the port
 
-This crate is a line-by-line port of pinned typescript-go
-`dc37b5249ab60e2bbce936f71b883e6c8136167e`
-(`~/.explore/repos/microsoft__typescript-go/internal`). About 70 agents port
-separate Go ranges at the same time. Nobody can see the other files while
-writing. The rules below make every file agree on names and types without
-coordination. Follow them exactly. When a rule does not cover a case, choose
-the most literal port and add a `// PORT:` comment that explains the choice.
+This crate is a port of TypeScript-Go, function by function. [UPSTREAM.md](../../UPSTREAM.md) names the
+revision (the pin). Read this page before you write or change code in the crate.
 
-## Ownership
+- [Rules](#rules), [Names](#names) and [Types](#types): how Go code becomes Rust code.
+- [The heap](#the-heap): the objects of the compiler and their handles.
+- [Checker data](#checker-data-checkertype_objectsrs), [AST](#ast-owned-by-ast), [Program](#program-owned-by-programrs)
+  and [Threads](#threads): who owns what.
+- [The store of `--fast`](#the-store-of---fast): what new checker code must do, because threads share types.
 
-- You own exactly one new file (two for the program unit). Write only that file.
-- Do not edit `lib.rs`, `core.rs`, `prelude.rs`, `flags*.rs`, `diag.rs`,
-  any `mod.rs`, `Cargo.toml`, or any other crate.
-- Do not run `cargo`. Root runs builds and sends compile errors back later.
-- Start every file with `use crate::prelude::*;`. Everything in the crate is
-  glob-exported through the prelude.
-- Port every Go function in your range, in Go order, with the Go logic intact.
-  Keep Go comments that explain behavior. Do not simplify, merge, or "improve".
-  Behavior must match Go exactly, including diagnostic order and type creation
-  order (type ids decide union order).
-- If you cannot port something (a missing dependency such as the node builder,
-  printer, or node factory), call `unported!("goFunctionName")` at that point.
-  Never return a guessed value.
-- Skip Go code only for: tracing, language-service-only exported APIs
-  (`GetXxx` wrappers used only by `ls`/`services`), and concurrency (mutexes,
-  `sync.Once` become plain code).
+When a rule does not cover a case, choose the form that is nearest to Go. Add a `// PORT:` comment that tells
+what you chose and why.
+
+## Rules
+
+- Start each file with `use crate::prelude::*;`. The prelude has everything in the crate.
+- Port the whole Go function, in the order of the Go file, with its logic. Keep the comments of Go that explain
+  behavior. Do not simplify, merge or "improve". The behavior must be Go's, also the order of the diagnostics and
+  the order in which types are made (the ids of types decide the order of a union).
+- If you cannot port something, call `unported!("goFunctionName")` at that point. Never return a guessed value.
+- Three comments have a fixed start:
+  - `// Go: file.go:LINE funcName` stands above each ported function.
+  - `// PORT:` tells a difference from Go, and why no output changes.
+  - `// PERF:` tells about a form that is only for speed or size.
 - Port a Go `debug.*` call (`debug.Assert`, `debug.Fail`, `debug.AssertNever`,
   `debug.FailBadSyntaxKind`) with `gostd/debug.rs` (`go_assert!` and
   `debug::*`): the check stays on in release builds and fails with Go's
   "panic: Debug failure. ..." text and exit 2. A check that only the port
-  has stays `debug_assert!`. Older ports keep `debug_assert!` at some Go
-  `debug.Assert` sites (46 checker, 15 ls, 3 compiler, 5 parser
-  (`parser_p3.rs`, `parser_p4.rs`) and 2 class fields transform
-  (`class_fields.rs`, `class_fields_p2.rs`, Go `debug.AssertNever`) sites,
-  state notes `sweepN3-go-assert-2026-10-01` and
-  `portgaps1-decisions-2026-10-04`).
+  has stays `debug_assert!`. 26 older sites still have `debug_assert!` for a Go
+  `debug.Assert`: change them when you touch the function.
+- Do not edit a generated file by hand. Its first lines name the generator (`ast/ast_generated.rs`,
+  `astdata/syntax_kind.rs`, `diagnostics/catalog.rs`, `diag.rs`, the protocol types and others).
 
 ## Names
 
@@ -118,7 +113,64 @@ of a field borrows nothing, so a loop over a list can call `&mut self`
 methods. Do not copy a list to a `Vec` for it. Only the caches of `Checker`
 are borrowed: do not hold a reference into one across a call.
 
-## Checker data (owned by checker_p01 and type_objects)
+## The heap
+
+AST nodes, symbols, types, signatures, mappers, links, lists and names are objects in one heap of
+the process (`parts/goport_cell/src/heap.rs`; its head tells why it is correct). The heap is a range of
+32 GiB of addresses at a fixed start. A handle is a `u32`: the distance from this start in units of
+8 bytes. So it is half the size of a pointer, and a read of a field is one instruction. On wasm a handle
+counts bytes.
+
+- **Nil** is handle 0. It reads as zeros: no flags, nil handles, empty lists. A write through it ends
+  the process with Go's nil dereference.
+- **Owners.** A `Bump` is one owner of memory in the heap: a parsed file, a checker, an emit. An object
+  lives as long as its `Bump`. Its memory is then used again. A handle that lives longer does not panic: it
+  reads zeros or another object. So nothing may keep a handle longer than the owner lives.
+- **Defining an object.** `heap_struct!` (`list.rs`) makes the handle type and its fields:
+
+  ```rust
+  heap_struct! {
+      /// Go `*ast.FlowNode`.
+      pub struct FlowNode: (16) {
+          flags, set_flags: FlowFlags = 0;
+          node, set_node: Node = 4;
+          antecedent, set_antecedent: FlowNode = 8;
+      }
+  }
+  ```
+
+  The number after the name is the size in bytes, and the number after a field is its offset. The compiler
+  checks that a field is inside of the object and on its alignment. It does not check that two fields are apart.
+  A field in brackets before the braces (`[ name, publish_name: Type = 16; ]`) is a *fact*: it is nil until a
+  thread publishes a value, and other threads read it at that time (`fact.rs`).
+- **Fields of some kinds.** All kinds of a type share `TypeId`, and the size of the object depends on the kind.
+  `kind_fields!` and `kind_facts!` (`checker/type_objects.rs`) make such fields. The last part says which kinds
+  have the field: `long_text, set_long_text: Str = 36, |k| k == K::Literal;`. Two kinds can use one offset.
+  A debug build stops when the kind does not have the field. A release build then reads the value of another
+  field, so test the kind first.
+- **Small values in a field.** Numbers, flags and handles work as they are. For a `u8` enum use `scalar_enum!`:
+  - `scalar_enum!(Kind: A B; C)` for a field that is written before the handle is known and never again. The
+    variants are in the order of their numbers, and the last one is after the `;`.
+  - `scalar_enum!(Kind, [A, B, C])` for a field that can change.
+
+  `scalar_newtype!` is for a struct with one such field.
+- **Lists and texts.** `List<T>` is a Go slice that nobody changes: one handle. `Str` is a text, and `Name` is an
+  interned text: two equal names have the same handle. The value of a string literal type is a `Name`, but a long
+  one is a `Str` until the first read. So read it with `literal_text()`.
+- **Tables.** Rust makes a copy of the table code for each type of a map. So use a table that has one copy:
+  - `FxHashMap` and `FxHashSet` are the normal maps. They run one copy of a changed `hashbrown`
+    ([crates/vendor](../vendor/README.md)). Do not use the maps of `std`.
+  - `FlatMap` and `ClearMap` (`checker/flat_map.rs`) are for the hot caches of a checker.
+  - `goport_cell::table::NameMap` maps a name to a handle, in the heap. It is Go's `SymbolTable`.
+  - `goport_cell::record::RecordTable` has a value for each number of a dense index.
+  - `goport_cell::map::{HMap, HSet, PairMap}` have a handle or a number as the key, for one thread.
+  - `goport_cell::shared::{HandleSet, PairMap}` are for many threads: a read takes no lock.
+  - `goport_cell::index_map::{IndexMap, IndexSet}` keep the order of insertion: for output.
+  - `goport_cell::sorted_map::SortedMap` is a small map in the order of its keys.
+- **Memory outside of the heap** (`Vec`, `String`, `Box`, `Rc`) comes from the allocator in `alloc.rs`.
+- `unsafe` is only in `goport_cell`. `Cargo.toml` forbids it in `ts_goport` and in the other parts crates.
+
+## Checker data (`checker/type_objects.rs`)
 
 `checker/type_objects.rs` has the Go structs `Type` with its kinds,
 `Signature`, `CompositeSignature`, `TypePredicate`, `IndexInfo`, `TypeAlias`,
@@ -133,8 +185,9 @@ every object.
   (`core::go_nil_dereference_at`).
 - Kinds: all kinds of `Type` share `TypeId`. A field has one place in every
   kind that has it, so `t.as_union_type().origin()` and `t.origin()` are the
-  same read, and a cast checks the kind only in a debug build. Do not read a
-  field that the kind does not have: it is the value of another field.
+  same read. A cast (`as_union_type`) checks the kind also in a release build,
+  and ends with Go's "Invalid type cast" (exit 2). A read of a field does not:
+  see "The heap".
 - Lists: `List<T>` is a Go slice: a handle of an immutable shared list.
   `Span<T>` is a part of one. `self.list(&vec)` makes one. `a.same(b)`
   compares the identity (Go `core.Same`), `*a == *b` the elements.
@@ -746,7 +799,11 @@ process (bin/tsgo.rs `unblock_go_signals`, `go_runtime_start`).
 - PORT: `GOTRACEBACK` does nothing. With `GOTRACEBACK=crash`, Go ends a
   thrown signal or a fatal panic with SIGABRT (`crash`, a core dump) after
   the goroutines; the port exits 2 as with the default setting.
-- The launcher (`launch`) drops the same signals and sends SIGINT,
+- The launcher (`launch`) runs the work in a second process and exits when
+  the output is written, so nobody waits until the kernel has unmapped the
+  memory. By default it starts only on Linux before 5.9. On a newer kernel
+  `goport_cell::exit` does the same with a child that shares the memory.
+- The launcher drops the same signals and sends SIGINT,
   SIGTERM, SIGHUP and the thrown signals on to its worker. It takes
   SIGHUP only after the worker has started, so the worker gets the
   caller's action for it (an exec keeps an ignored signal and gives a
@@ -840,10 +897,12 @@ process (bin/tsgo.rs `unblock_go_signals`, `go_runtime_start`).
   memory of its file: the symbols, the flow nodes and the bind fields of
   the nodes. A file binds once (Go `BindOnce`), so a later program version
   binds only its new files.
-- Each program has its own checker pool. Each checker is made on its own
-  worker thread and stays there (Go `checkerPool`: 4 checkers, file `i`
-  goes to checker `i % 4`). The loading thread sends jobs and merges the
-  results in file order. `program::release_program` joins the workers of
+- Each program has its own checker pool. Without `--fast` each checker is
+  made on its own worker thread and stays there (Go `checkerPool`: 4
+  checkers, file `i` goes to checker `i % 4`). With `--fast` the checkers are
+  workers of one store of types and take the files from one queue: see
+  [The store of `--fast`](#the-store-of---fast). The loading thread sends jobs
+  and merges the results in file order. `program::release_program` joins the workers of
   the pool; the released program must not be current on the calling thread.
 - Every thread can read the nodes of every parsed file, and of a synthetic
   tree while its owner lives (`ast/heaps.rs` has the owners). A worker
@@ -997,6 +1056,109 @@ process (bin/tsgo.rs `unblock_go_signals`, `go_runtime_start`).
   fields with `update_source_file_info`. A read of a factory SourceFile
   takes a global lock, so do not do it for each node.
 
+## The store of `--fast`
+
+With `--fast` the checkers of a program are *workers*: they share one store of types (`checker/worker.rs`). A
+type, a relation or a signature that one worker has made is there for all of them. They take the files from one
+queue, and each file is a *job* (`checker/file_job.rs`, `program/fast_check.rs`). The answer for a file must not
+depend on the worker, on the other files, or on time.
+
+The code of the checker is the same in both modes. Without `--fast` (*exact mode*) each checker shares nothing,
+and each value goes to its field at once, as in Go. So new checker code always follows the rules below. To test
+the mode, ask `self.is_fast()`, not `fast_mode::enabled()`: a second check runs in exact mode.
+
+Four words:
+
+- A **fact** is a value that the checker computes at the first read and then keeps: the type of a symbol, the
+  members of a type, the result of a comparison. Its place is a **slot**.
+- **Unfinished state** is a thing that is still being computed: a mark "in work", a type on the resolution stack,
+  the contextual type of an outer expression, a comparison that is assumed to be true.
+- A fact is **final** when it does not depend on unfinished state. Only final facts go to the other workers. The
+  others stay **private** until the outer computation ends.
+- A computation is **lost** when another worker was faster. It leaves nothing, and its caller goes on with the
+  value of the other worker.
+
+`checker/frames.rs` and `goport_cell/src/frames.rs` have the details in their heads.
+
+### A fact
+
+```rust
+let mut t = self.get(slot);
+if t.is_nil() {
+    let frame = self.begin_fact(slot);
+    let value = self.compute(..);
+    t = self.finish(frame, slot, value);   // from here on use `t`, never `value`
+}
+```
+
+| The fact | Calls |
+|---|---|
+| can read unfinished state | `begin_fact(slot)` before the first mark or read, `finish(frame, slot, value)`, or `end(frame)` where there is no value. Each way out ends the frame, also an early `return` |
+| has a mark in Go ("in work") | `begin()`, `set_unfinished(slot, mark)`, then `settle(frame, slot, value)`, not `finish` |
+| has a mark, and who reads it gets another answer (a circle) | the same with `set_unfinished_cycle(slot, mark)` |
+| makes an identity: a declared type, a type parameter, a type reference | `finish_final(frame, slot, value)`, or `set_final(slot, value)` without a frame |
+| reads only syntax, its key and final facts | no frame, `set_final(slot, value)`. This is the cheapest form |
+| makes no mark, no error and no stack entry | `begin_light()`, `set(slot, value)`, `end_light(light)` |
+| is mostly nil | read it with `get_optional(slot)` |
+
+### Rules
+
+1. Go on with the value that the call gives back. It can be the one of another worker.
+2. Code that reads something open (a mark, a stack, a context) calls `sees_unfinished(time)` with the time of that
+   thing.
+3. An object has all its fields before its handle goes into a slot or a table. After that nobody writes to it, but
+   to its slots. A list or a table that others can see never gets a new entry: make a new one and publish it.
+4. An object that is found by its content has nothing that its key does not decide.
+5. Report an error with `add_error`, and before `finish`. Each other change of the job goes through `FileJob` too:
+   when the computation is lost, `FileJob::undo` takes the change back. A push to another list of the checker
+   inside of a computation is a bug.
+6. A change of open state that is older than the computation (an inference in the context of an outer call) needs
+   `changes_older(time)` before it.
+7. Where Go writes a field in several steps, a run inside of the computation changes the same field. Keep that.
+8. Nothing is ordered by `id()` or by a handle, and no text shows one. Where Go does this, see `job_order.rs` and
+   `shared_rules.rs`.
+9. A cache that is not a fact is one of two kinds:
+   - It ends with the computation: it keeps `low_for_cache()` with its value, gives it to `depends_on` at each
+     hit, and is in `clear_unfinished_caches`.
+   - It lives longer: it keeps a value only when `unfinished_reads()` did not move while the value was computed.
+     `infer_memo`, `union_calls` and `applicable_index_infos` are of this kind.
+10. A cache that gives back an instantiation must count it (`checker/costs.rs`), or TS2589 gets lost.
+
+### When the answer can depend on other files
+
+First try to settle the question where it is: when both answers end in the same result, there is no question
+(`settle_doubt`, and `try_out` runs a computation and takes it back). If not:
+
+| Case | Call | What happens |
+|---|---|---|
+| A limit of Go, or an error that only the first asker gets | `reach_limit()` | all workers stop, and the whole program is checked again as in exact mode |
+| A limit where Go reports no error | `reach_silent_limit()` | this file is checked again, alone, by a new checker |
+| Which file asked first, or made an object first, decides | `first_decides()` | the same |
+| A value needs itself | `cycle_decides()` | the file is checked again from the end, see `fast_check.rs` |
+| The result is right only for this job | `never_final()` | nobody else gets it |
+
+### Find a wrong fact
+
+All switches are for tests. Use the small program that fails, `--fast`, and a build with debug assertions
+(`CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true`). Such a build stops at a frame that nobody ends, at a write to an
+object that others can see, and at two equal objects with other fields.
+
+1. `GOPORT_STORE_THREADS=1`, then also `GOPORT_STORE_ORDER=rev` or `=<seed>` (another order of the files). A fault
+   here is a missing call, not a race.
+2. `GOPORT_STORE_THREADS=1 GOPORT_STORE_WORKERS=2`: two workers take turns in one thread, so each run is the same.
+3. `GOPORT_STORE_THREADS=16`, at least 20 runs. A fault only here is a race. With `--features stress`,
+   `GOPORT_STORE_PAUSE=<seed>` stops the threads at random places, and `GOPORT_STORE_LOSE=<n>` loses one of `n`
+   statements.
+4. `GOPORT_STORE_PRIVATE=<kind>,<kind>` keeps the values of these kinds in each worker. Take half of the kinds,
+   then half of that, until you have the kind that is wrong. The kinds are the names of `Place` in `frames.rs`.
+5. `GOPORT_RECHECK=<part>:<seed>` computes one of `part` final facts again at the end and compares it.
+6. `GOPORT_STORE_STATS=1` prints the lost computations, the private values, and why a file or the program was
+   checked again.
+
+The real projects of the benchmark are not enough to test a change here. Random programs with circles of types over
+several files found faults that no project showed. So also run all test cases of TypeScript with
+`GOPORT_STORE_THREADS=16` (a program of one file uses no store without it), and random programs against Go.
+
 ## Release builds
 
 - Correctness evidence (gate, bound runs, sweeps, corpus, oracle checks) uses
@@ -1077,9 +1239,8 @@ Not tested:
 
 ## Style
 
-- No `unsafe` outside `parts/goport_cell` (the compiler heap). No new
+- No `unsafe` outside `parts/goport_cell` (the kernel). No new
   dependencies. Lints are relaxed crate-wide; still write clean Rust.
-- Keep a `// Go: file.go:LINE funcName` comment above each ported function.
 - Use `#[allow]` sparingly; do not add crate attributes.
 
 ## Language service
