@@ -208,6 +208,10 @@ impl ExpandingFlags {
     /// too many levels (`Nesting::Cut`).
     pub const CUT: ExpandingFlags = ExpandingFlags(16);
 
+    /// Not in Go. A side is unsure because of the order of the types, and not
+    /// only because of the first creators.
+    pub const BY_ORDER: ExpandingFlags = ExpandingFlags(128);
+
     /// Not in Go. The order of this job says if `SOURCE` or `TARGET` is set
     /// (`Nesting::YesHere`, `Nesting::NoHere`). Another job can have another
     /// order.
@@ -227,7 +231,7 @@ impl ExpandingFlags {
     #[inline]
     #[must_use]
     pub fn is_only_here(self) -> bool {
-        self.0 > 31 && (self.0 | self.0 >> 2 | self.0 >> 5) & 3 == 3 && !self.is_unsure()
+        self.0 >> 5 & 3 != 0 && self.has_question() && !self.is_unsure()
     }
 
     /// True when an answer to an open question makes this `BOTH`.
@@ -262,7 +266,10 @@ impl InferencePriority {
     /// circularity (`ExpandingFlags::is_only_here`).
     pub const ONLY_HERE: InferencePriority = InferencePriority(1 << 17);
 
-    const QUESTIONS: i32 = Self::UNSURE.0 | Self::ONLY_HERE.0;
+    /// Not in Go. `UNSURE` because of `ExpandingFlags::BY_ORDER`.
+    pub const BY_ORDER: InferencePriority = InferencePriority(1 << 18);
+
+    const QUESTIONS: i32 = Self::UNSURE.0 | Self::ONLY_HERE.0 | Self::BY_ORDER.0;
 
     /// The lower one, with the questions of both. A circularity that is sure
     /// is one in each order.
@@ -584,11 +591,12 @@ impl Checker {
     /// one for types that are not nested. When the check of the file ends in the
     /// same way with nested types, that is no sign
     /// (`fast_check::check_in_other_order`). When the value of an import has the
-    /// question, too, the check of the import answers it.
+    /// question, too, the check of the import answers it. `by_order`: as
+    /// `ExpandingFlags::BY_ORDER`.
     #[cold]
     #[inline(never)]
     #[track_caller]
-    pub fn order_is_open(&self) {
+    pub fn order_is_open(&self, by_order: bool) {
         if !self.has_frames() {
             self.first_decides();
         }
@@ -597,6 +605,9 @@ impl Checker {
             self.job_order.open_imports.borrow_mut().insert(import);
         } else {
             self.has_open_order.set(true);
+        }
+        if by_order {
+            self.job_order.is_open_by_order.set(true);
         }
         Stats::add_sign_place(|| self.checked_file_index(), Location::caller());
         self.never_final();

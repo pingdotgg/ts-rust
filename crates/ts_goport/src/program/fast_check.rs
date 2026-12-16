@@ -162,9 +162,9 @@ struct Checked {
     is_as_go: bool,
 }
 
-/// A doubt about the order of types is not worth more
-/// (`Checker::order_is_open`): alone, a file that uses Effect takes a second.
-/// The number is the same in each run.
+/// When only the first creator of a type decides (`JobOrder::is_open_by_order`),
+/// a doubt is not worth more. Files that use Effect have many of them, and a
+/// check of one can take some seconds. The number is the same in each run.
 const MOST_TYPES: u32 = 8_000;
 
 /// How much `Checker::all_work` the checks after a sign can do in a program with
@@ -563,6 +563,7 @@ impl Pass {
             checker.job_order.own_order_decides.take() && !line_before(file).is_empty();
         let mut has_sign = checker.first_file_decides.take() || has_limit || own_order_decides;
         let open_imports = checker.job_order.open_imports.take();
+        let by_order = checker.job_order.is_open_by_order.take();
         let is_open = checker.has_open_order.take() || !self.know_order(i, open_imports);
         let mut has_doubt = is_open && !has_sign;
         let private = checker.private_values();
@@ -611,10 +612,11 @@ impl Pass {
         }
         let mut cause = None;
         if has_sign {
-            let most_types = if has_doubt { MOST_TYPES } else { 0 };
+            let is_limited = has_doubt && !by_order;
+            let most_types = if is_limited { MOST_TYPES } else { 0 };
             match self.check_alone(me, checker, i, most_types, check) {
                 // Both answers are of some order. This one is the same in each run.
-                Err(ENDS_EARLY) if has_doubt && !self.is_stopped() => {}
+                Err(ENDS_EARLY) if is_limited && !self.is_stopped() => {}
                 Ok(found) if has_limit => {
                     let mut globals = checker.start_global_diagnostics();
                     globals.extend_from_slice(&checked.globals);
