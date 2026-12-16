@@ -350,7 +350,6 @@ impl FactIn<'_> {
 pub fn commit(group: &mut [Write<'_>], fill: impl FnOnce()) -> bool {
     for write in &*group {
         write.fact.check(write.value);
-        writers::note(write.value);
     }
     // Stable: the last write of a fact stays the last.
     group.sort_by_key(|write| write.fact.key());
@@ -372,6 +371,11 @@ pub fn commit(group: &mut [Write<'_>], fill: impl FnOnce()) -> bool {
             }
             return false;
         }
+    }
+    // Not before: nobody has seen the values of a lost group, so its job can
+    // still take back what it has changed in them.
+    for write in &group[..taken] {
+        writers::note(write.value);
     }
     pause_at(Place::Taken);
     {
