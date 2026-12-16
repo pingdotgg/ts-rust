@@ -66,8 +66,6 @@ pub struct FileJob {
     /// In a store: the types of `assertion_types` that come from the first
     /// pass over the arguments of a call. They count only when the call fails.
     pub early_assertion_types: FxHashMap<Node, TypeId>,
-    /// In a store: `Checker::link_property`.
-    last_properties: FxHashMap<Node, SymbolId>,
     /// The number of errors before each check.
     checked: FxIndexMap<(Once, u32), usize>,
     /// How many errors in other files the job has found that were not public at
@@ -96,6 +94,11 @@ pub struct FileJob {
     met_loops: FxIndexSet<FlowLoopKey>,
     /// The check of the file must begin again (`Ended::AllLost`).
     pub(super) is_lost: bool,
+    /// In Go this job can lose an error that another job finds: in a print
+    /// inside of a print, or of a callback that a callback has added.
+    pub hides_errors: bool,
+    /// `Checker::report_first` has reported an error.
+    has_first_place: bool,
     outputs: StoreOnly<Outputs>,
 }
 
@@ -196,8 +199,6 @@ enum Undo {
     Helpers(Node, ExternalEmitHelpers, ExternalEmitHelpers),
     /// A new relation error in the file.
     RelationError(Node),
-    /// What `FileJob::last_properties` had for the node.
-    Property(Node, Option<SymbolId>),
 }
 
 /// A check that runs once for each symbol or node.
@@ -380,30 +381,6 @@ impl FileJob {
         }
     }
 
-    /// The access `node` has named `property`, and its slot has `known`.
-    #[inline]
-    pub(super) fn keep_property(&mut self, node: Node, property: SymbolId, known: SymbolId) {
-        if property != known || !self.last_properties.is_empty() {
-            self.keep_other_property(node, (property != known).then_some(property));
-        }
-    }
-
-    #[cold]
-    fn keep_other_property(&mut self, node: Node, property: Option<SymbolId>) {
-        let old = match property {
-            Some(property) => self.last_properties.insert(node, property),
-            None => self.last_properties.remove(&node),
-        };
-        if old != property {
-            self.log.push(Undo::Property(node, old));
-        }
-    }
-
-    #[inline]
-    pub(super) fn last_property(&self, node: Node) -> Option<SymbolId> {
-        self.last_properties.get(&node).copied()
-    }
-
     /// The number of changes that `undo` can take back. Each computation keeps
     /// the one of its start. A memo that `undo` does not know keeps nothing of
     /// a call that has moved it.
@@ -452,12 +429,6 @@ impl FileJob {
                 }
                 Undo::RelationError(file) => {
                     self.relation_errors.entry(file).or_default().pop();
-                }
-                Undo::Property(node, Some(property)) => {
-                    self.last_properties.insert(node, property);
-                }
-                Undo::Property(node, None) => {
-                    self.last_properties.remove(&node);
                 }
             }
         }
@@ -604,7 +575,23 @@ impl Checker {
     /// Runs a check that reports only the first place of its file, and what is
     /// first depends on the job. So each job must find these errors itself.
     pub(crate) fn report_first<T>(&mut self, check: impl FnOnce(&mut Self) -> T) -> T {
-        self.with_special_errors(Reach::Job, check)
+        let errors = self.job.diagnostics.all().len();
+        let result = self.with_special_errors(Reach::Job, check);
+        if self.job.diagnostics.all().len() > errors {
+            self.job.has_first_place = true;
+        } else {
+            self.is_not_first();
+        }
+        result
+    }
+
+    /// As `report_first`, for a place that is not the first one of this job. The
+    /// nodes that other jobs have left come last here, and Go checks them
+    /// between the others. So this place can be the first one in Go.
+    pub(crate) fn is_not_first(&mut self) {
+        if self.job.has_first_place && self.job.taken > 0 {
+            self.first_decides();
+        }
     }
 
     /// Runs code with errors in the file of a declaration that only who uses
@@ -836,6 +823,7 @@ impl Checker {
         // The errors that these callbacks added are lost, as in Go.
         if !self.job.deferred_diagnostic_callbacks.is_empty() {
             self.cycle_decides();
+            self.job.hides_errors = true;
             self.job.deferred_diagnostic_callbacks = Vec::new();
         }
     }

@@ -222,14 +222,22 @@ impl Checker {
             return false;
         }
         // A call hides the resolutions around it from the search above, so a
-        // value can be asked for again in itself.
-        if !self.open_tables.is_empty()
+        // value can be asked for again in itself. When the text of an error
+        // asks, the text depends on the value that was asked for first.
+        let in_table = !self.open_tables.is_empty();
+        let in_text = self.serialization_level > 0;
+        if (in_table || in_text)
             && self
                 .type_resolutions
                 .iter()
                 .any(|r| r.target == target && r.property_name == property_name)
         {
-            self.cycle_decides();
+            if in_table {
+                self.cycle_decides();
+            }
+            if in_text {
+                self.first_decides();
+            }
         }
         // In a store the caller has begun the computation. Where the circle
         // starts decides its values and its errors.

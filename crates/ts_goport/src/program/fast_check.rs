@@ -201,6 +201,8 @@ struct Checked {
     /// In a store: the errors of the job in the file, before a comment turns
     /// one off.
     own: Vec<Diagnostic>,
+    /// `FileJob::hides_errors`.
+    hides_errors: bool,
 }
 
 /// In a store: checks `file` from its last statement to the first, in the job
@@ -602,7 +604,11 @@ impl Pass {
         } else {
             Vec::new()
         };
-        let checked = Checked { diagnostics, own };
+        let checked = Checked {
+            diagnostics,
+            own,
+            hides_errors: checker.job.hides_errors,
+        };
         // The errors do not tell each cycle.
         let has_cycle = std::mem::take(&mut checker.cycle_decides);
         let mut depends_on_order = !self.workers && (limit || first || has_cycle);
@@ -748,7 +754,8 @@ impl Pass {
 
     /// In a store: true when no file needs what the job of another file knows,
     /// but for the errors that `add_later_errors` adds. The errors of a cycle can
-    /// have another place in Go. `goes_before`: the one of `wait`.
+    /// have another place in Go, and Go can lose an error of a public fact.
+    /// `goes_before`: the one of `wait`.
     fn owners_agree(&self, state: &State, goes_before: impl Fn(usize, usize) -> bool) -> bool {
         let name = |i: usize| source_file_file_name(self.files[i]);
         for &(job, file, code, pos) in &state.cycles {
@@ -758,6 +765,19 @@ impl Pass {
                 });
                 return false;
             }
+        }
+        let hidden = |e: &&LaterError| {
+            let result = state.results[e.file].as_ref();
+            e.is_public
+                && result.is_some_and(|result| {
+                    result.hides_errors && !result.own.iter().any(|own| is_same(own, &e.error))
+                })
+        };
+        if let Some(LaterError { job, file, .. }) = state.later_errors.iter().find(hidden) {
+            Stats::add_redo(|| {
+                format!("{}: hides an error that {} met", name(*file), name(*job))
+            });
+            return false;
         }
         // The emit asks for the errors again, when all files are checked.
         if options().no_emit_on_error.is_true() {
