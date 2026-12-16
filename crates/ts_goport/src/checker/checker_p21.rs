@@ -211,6 +211,9 @@ impl Checker {
         target: TypeSystemEntity,
         property_name: TypeSystemPropertyName,
     ) -> bool {
+        if self.resolution_log.is_some() {
+            self.log_resolution(target, property_name);
+        }
         let resolution_cycle_start_index =
             self.find_resolution_cycle_start_index(target, property_name);
         if resolution_cycle_start_index >= 0 {
@@ -233,6 +236,11 @@ impl Checker {
                 self.cycle_decides();
             }
         }
+        // In a store the caller has begun the computation. Where the circle
+        // starts decides its values and its errors.
+        if self.has_frames() && self.is_in_itself() && !self.is_own_context(target) {
+            self.never_final();
+        }
         self.type_resolutions.push(TypeResolution {
             time: self.now(),
             target,
@@ -240,6 +248,18 @@ impl Checker {
             result: true,
         });
         true
+    }
+
+    /// The return type of a function expression asks for itself: a call in the
+    /// body takes its contextual type from it. This circle has one start,
+    /// because each checker comes to the function from the code around it.
+    fn is_own_context(&self, target: TypeSystemEntity) -> bool {
+        let TypeSystemEntity::Signature(signature) = target else {
+            return false;
+        };
+        let outer = self.type_resolutions.last();
+        outer.is_some_and(|outer| outer.target == target)
+            && is_function_expression_or_arrow_function(signature.declaration())
     }
 
     /// Fast mode: the last value that is computed needs the value at `start`

@@ -831,10 +831,14 @@ impl Checker {
             }
             rb.expanding_flags = save_expanding_flags;
             // Go does not look into types that are nested too deep.
+            // PERF: without a store a doubt can cost a second check of the
+            // program, so there only `False` is one (vscode: 2.8 to 1.0 s).
             if expanding_flags.is_unsure()
                 && !save_expanding_flags.is_unsure()
-                && (result != Ternary::TRUE
-                    || propagating_variance_flags != RelationComparisonResult::NONE)
+                && (result == Ternary::FALSE
+                    || self.has_frames()
+                        && (result != Ternary::TRUE
+                            || propagating_variance_flags != RelationComparisonResult::NONE))
             {
                 self.open_doubt(rb);
             }
