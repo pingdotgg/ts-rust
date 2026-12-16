@@ -95,10 +95,8 @@ pub struct JobOrder {
     /// first.
     pub is_open_by_order: Cell<bool>,
     /// The check ends when it has made so many types, and this is not 0
-    /// (`Checker::is_too_long`).
+    /// (`Checker::end_long_check`).
     pub most_types: u32,
-    /// It has. All that is found from then on is wrong, and nobody reads it.
-    pub has_ended: bool,
     /// Pays for this check (`Checker::is_over_budget`).
     pub budget: Option<OfThreads<Budget>>,
     /// `Checker::tell_sign` has told that the file has a sign.
@@ -506,21 +504,21 @@ impl Checker {
         }
     }
 
-    /// Ends a check that has made `JobOrder::most_types`, or that nobody can pay.
-    /// The instantiations ask for it.
-    pub fn is_too_long(&mut self) -> bool {
+    /// Ends a check that has made `JobOrder::most_types`, that nobody can pay, or
+    /// that nobody waits for. The instantiations ask for it.
+    pub fn end_long_check(&self) {
+        if self.job_order.budget.is_none() {
+            return;
+        }
         let most = self.job_order.most_types;
         let is_long = most > 0 && self.type_count >= most;
-        if !is_long && !self.is_over_budget() {
-            return false;
+        if !is_long && !self.is_canceled() {
+            return;
         }
         if let Some(is_stopped) = &self.is_stopped {
             is_stopped.store(true, Ordering::Relaxed);
         }
-        self.job_order.has_ended = true;
-        // Each instantiation from now on asks for the limit.
-        self.deepest_instantiation = 0;
-        true
+        self.leave_job();
     }
 
     /// The types, symbols and instantiations that this checker has made. It

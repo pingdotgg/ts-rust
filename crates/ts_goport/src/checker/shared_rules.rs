@@ -488,8 +488,9 @@ impl Checker {
         if self.has_frames() && is_time_to_count(self.instantiation_count) {
             self.note_instantiations();
         }
+        self.end_long_check();
         let depth = self.instantiation_stack.len();
-        if depth == 100 || self.instantiation_count >= INSTANTIATION_LIMIT || self.is_too_long() {
+        if depth == 100 || self.instantiation_count >= INSTANTIATION_LIMIT {
             return false;
         }
         if depth >= self.deepest_instantiation {

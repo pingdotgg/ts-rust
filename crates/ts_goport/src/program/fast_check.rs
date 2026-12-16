@@ -229,6 +229,15 @@ fn new_checker(me: usize, file: Node, budget: &OfThreads<Budget>) -> Checker {
     checker
 }
 
+/// Runs a check that can leave (`Checker::leave_job`). None when it did.
+fn run_to_end<T>(run: impl FnOnce() -> T) -> Option<T> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| with_lookups(run))) {
+        Ok((found, _)) => Some(found),
+        Err(panic) if panic.is::<JobEnds>() => None,
+        Err(panic) => std::panic::resume_unwind(panic),
+    }
+}
+
 /// Checks `file` from its last statement to the first, in the job of `checker`.
 /// A new worker does it, so it enters each cycle again, and most of them at
 /// another place. It stays there (`Outputs::others`).
@@ -800,23 +809,17 @@ impl Pass {
         alone.job_order.most_types = most_types;
         let has_ended =
             || self.is_stopped() || is_stopped.load(Ordering::Relaxed) || self.budget.is_over();
-        let run = std::panic::AssertUnwindSafe(|| {
-            with_lookups(|| {
-                for &file in &line {
-                    check(&mut alone, file);
-                    // Then the checker can check nothing more.
-                    if has_ended() {
-                        return None;
-                    }
+        let found = run_to_end(|| {
+            for &file in &line {
+                check(&mut alone, file);
+                // Then the checker can check nothing more.
+                if has_ended() {
+                    return None;
                 }
-                Some(AsGo::new(&mut alone, file, check))
-            })
+            }
+            Some(AsGo::new(&mut alone, file, check))
         });
-        let found = match std::panic::catch_unwind(run) {
-            Ok((found, _)) => found,
-            Err(panic) if panic.is::<JobEnds>() => None,
-            Err(panic) => std::panic::resume_unwind(panic),
-        };
+        let found = found.flatten();
         // The start of `alone`, which shares nothing, has ended this for the
         // thread.
         goport_cell::writers::begin();
@@ -935,12 +938,15 @@ impl Pass {
         let jobs = lines.into_iter().enumerate().map(|(at, (line, wanted))| {
             let me = at % workers;
             let budget = OfThreads::clone(&self.budget);
+            let is_stopped = OfThreads::clone(&self.stopped);
             send_thread_job(me, move || {
                 let last = *line.last().expect("not empty");
                 let mut checker = new_checker(me, last, &budget);
-                let (results, _) = with_lookups(|| {
+                checker.is_stopped = Some(OfThreads::clone(&is_stopped));
+                let results = run_to_end(|| {
                     // Then the checker can check nothing more.
-                    let files = line.into_iter().take_while(|_| !budget.is_over());
+                    let has_ended = || is_stopped.load(Ordering::Relaxed) || budget.is_over();
+                    let files = line.into_iter().take_while(|_| !has_ended());
                     let results = files.filter_map(|file| {
                         if wanted.contains(&file) {
                             return Some(AsGo::new(&mut checker, file, check));
@@ -953,7 +959,7 @@ impl Pass {
                 // The start of `checker`, which shares nothing, has ended this
                 // for the thread.
                 goport_cell::writers::begin();
-                results
+                results.unwrap_or_default()
             })
         });
         let results = wait_jobs(jobs.collect()).into_iter().flatten().collect();
