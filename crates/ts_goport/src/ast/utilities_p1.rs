@@ -23,11 +23,11 @@ pub fn give_node_ids(count: u32) -> u32 {
 // PORT: a Go symbol has one 64-bit id. Go uses it as a key, and it shows the
 // order and the text of a few ids. Here these are two things:
 // - the key is the place of the symbol in memory (`get_symbol_id`);
-// - the number that Go shows (`symbol_number`) is `SymbolId::go_id`, with 32
-//   bits. Its ranges are below, in the order of Go's ids. A language server
-//   gives 559,616 for one edit of a large file, so it leaves the numbers of Go
-//   after 950 edits. Two symbols can have the same number then: it only
-//   decides the order of symbols with the same name and declaration.
+// - the number that Go shows is `SymbolId::go_id`, with 32 bits. Its ranges
+//   are below, in the order of Go's ids. A language server gives 559,616 for
+//   one edit of a large file, so it leaves the numbers of Go after 950 edits.
+//   Two symbols can have the same number then. So `symbol_number` only decides
+//   an order, and a name or a client gets `symbol_handle_number`.
 
 /// From 1: the symbols that get an id from `get_symbol_id`.
 static NEXT_SYMBOL_ID: AtomicU32 = AtomicU32::new(1);
@@ -66,8 +66,8 @@ pub fn get_symbol_id(symbol: SymbolId) -> u64 {
     u64::from(symbol.bits())
 }
 
-/// The value of Go `GetSymbolId`, where Go shows it: in a text, or in the
-/// order of symbols. It gives an id as `get_symbol_id` does.
+/// The value of Go `GetSymbolId`, for the order of symbols. It gives an id as
+/// `get_symbol_id` does.
 #[inline(always)]
 pub fn symbol_number(symbol: SymbolId) -> u64 {
     get_symbol_id(symbol);
@@ -78,9 +78,9 @@ pub fn symbol_number(symbol: SymbolId) -> u64 {
     }
 }
 
-/// A number that no other symbol has, for a client of the API. It is
-/// `symbol_number` for the ids of Go: such a client can find that number in
-/// the name of a late-bound member.
+/// A number that no other symbol has, for the name of a late-bound member and
+/// for a client of the API, which can find its handle in that name. It is
+/// `symbol_number` for the ids of Go.
 pub fn symbol_handle_number(symbol: SymbolId) -> u64 {
     let number = symbol_number(symbol);
     match symbol.go_id() {

@@ -209,7 +209,7 @@ impl DoCycleCh {
             state = wait.unwrap().0;
             if waits(&mut state) {
                 drop(state);
-                crate::alloc::trim();
+                crate::alloc::trim(&|| false);
                 state = self.state.lock().unwrap();
                 state = self.cond.wait_while(state, waits).unwrap();
             }

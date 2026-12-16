@@ -539,7 +539,7 @@ impl LanguageService {
             item_seen += item.len() as i32;
         }
 
-        debug_assert!(selected_item_index != -1);
+        crate::go_assert!(selected_item_index != -1);
         let mut flattened_signatures: Vec<SignatureInformation> = Vec::new();
         for item in items {
             flattened_signatures.extend(item);
@@ -1385,9 +1385,9 @@ pub fn get_containing_argument_info(
     while !is_source_file(n) && (is_manually_invoked || !is_block(n)) {
         // If the node is not a subspan of its parent, this is a big problem.
         // There have been crashes that might be caused by this violation.
-        debug_assert!(
+        crate::go_assert!(
             range_contains_range(n.parent().loc(), n.loc()),
-            "Not a subspan. Child: {:?}, parent: {:?}",
+            "Not a subspan. Child: Kind{:?}, parent: Kind{:?}",
             n.kind(),
             n.parent().kind()
         );
@@ -1600,7 +1600,7 @@ pub fn get_argument_index_for_template_piece(
     // Example: f  `# abcd $#{#  1 + 1#  }# efghi ${ #"#hello"#  }  #  `
     //              ^       ^ ^       ^   ^          ^ ^      ^     ^
     // Case:        1       1 3       2   1          3 2      2     1
-    debug_assert!(
+    crate::go_assert!(
         position >= node.loc().pos(),
         "Assumed 'position' could not occur before node."
     );
@@ -2049,7 +2049,7 @@ pub fn get_argument_list_info_for_template(
         argument_count = tag_expression.template().template_spans().nodes().len() as i32 + 1;
     }
     if argument_index != 0 {
-        debug_assert!(argument_index < argument_count);
+        crate::go_assert!(argument_index < argument_count);
     }
     Some(ArgumentListInfo {
         is_type_parameter_list: false,
