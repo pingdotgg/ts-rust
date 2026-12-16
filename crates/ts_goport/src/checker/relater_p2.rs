@@ -18,6 +18,8 @@ pub(crate) struct OpenVariances {
     /// The places in the variance stack of the types whose known variances
     /// are computed again (`Checker::marker_matters`).
     again: Vec<usize>,
+    /// For whose variances this job has made marker types, and when.
+    asked: FxHashMap<SymbolId, Time>,
     test: VarianceTest,
     /// A computation of variances has asked if a type is a marker, and the
     /// answer depends on what the checker did before.
@@ -69,10 +71,20 @@ pub(crate) struct OrderQuestion {
 }
 
 impl OpenVariances {
+    /// The markers from `start` on stay for the rest of the job: Go never
+    /// forgets one (`markerTypes`). So the check of a later variance annotation
+    /// compares them by their structure. What reads one is only for this job.
+    pub(super) fn keep_markers(&mut self, start: usize) {
+        for marker in &mut self.markers[start..] {
+            marker.time = 0;
+        }
+    }
+
     /// What was made since `start` is lost.
     #[inline]
     pub(super) fn lose(&mut self, start: Time) {
         self.markers.retain(|it| it.time < start);
+        self.asked.retain(|_, time| *time < start);
         self.questions.retain(|it| it.time < start);
     }
 }
@@ -1160,10 +1172,19 @@ impl Checker {
             if self.has_frames() {
                 self.sees_open_variances(symbol);
             }
-        } else if self.has_frames()
-            && let Some(first) = self.find_variance_links(symbol).first().ready()
-        {
-            self.sees_variances_after(symbol, first);
+        } else if self.has_frames() {
+            let first = self.find_variance_links(symbol).first();
+            // The note of a group that is not final yet is in this thread. The
+            // variances can be public some time before their note: this waits
+            // for it (`goport_cell::commit`).
+            let first = if slot.published().is_nil() {
+                self.get(first)
+            } else {
+                first.published()
+            };
+            if first.is_some() {
+                self.sees_variances_after(symbol, first);
+            }
         }
         variances
     }
@@ -1308,7 +1329,8 @@ impl Checker {
         }
         let is_known = |(place, it): (usize, &VarianceStackEntry)| {
             let variances = self.find_variance_links(it.symbol).variances();
-            variances.ready().is_some() && !self.open_variances.again.contains(&place)
+            // Waits, because another part of the group is public already.
+            !variances.published().is_nil() && !self.open_variances.again.contains(&place)
         };
         if self.variance_stack.iter().enumerate().any(is_known) {
             // Another thread was faster. This computation has begun without
@@ -1318,7 +1340,7 @@ impl Checker {
             return;
         }
         let same_as_first = self.find_variance_links(symbol).same_as_first();
-        let is_right = first == symbol || same_as_first.ready().is_some();
+        let is_right = first == symbol || self.get(same_as_first) != 0;
         if !is_right {
             self.never_final();
         }
@@ -1346,8 +1368,8 @@ impl Checker {
         let has_question = questions.count() > 0;
         let mut seen = FxHashSet::default();
         group.retain(|it| {
-            let is_open = (self.find_variance_links(it.symbol).variances().ready()).is_none();
-            is_open && seen.insert(it.symbol)
+            let variances = self.find_variance_links(it.symbol).variances();
+            variances.published().is_nil() && seen.insert(it.symbol)
         });
         // Another thread can have been faster.
         let at = group.iter().position(|it| it.symbol == first)?;
@@ -1380,6 +1402,7 @@ impl Checker {
         let slot = |c: &Self, it: &VarianceStackEntry| c.find_variance_links(it.symbol).variances();
         let found: Vec<_> = group.iter().map(|it| self.get(slot(self, it))).collect();
         let mut markers = self.open_variances.markers.clone();
+        let pairs = self.compared_markers(&markers);
         self.forget(frame);
         // True when Go gives these variances after it was asked for `first`.
         let is_same = |c: &mut Self, first: &VarianceStackEntry| {
@@ -1425,6 +1448,11 @@ impl Checker {
         let new = new.map(|it| OpenMarker { time, ..it });
         self.open_variances.markers.extend(new);
         let is_right = right_after.iter().all(|&is_right| is_right);
+        if !is_proved {
+            for (key, result) in pairs {
+                self.set_for_job(Related(RelationKind::Assignable, key), result);
+            }
+        }
         for ((it, &variances), right_after) in group.iter().zip(&found).zip(right_after) {
             let _ = self.set(slot(self, it), variances);
             if !is_right {
@@ -1436,6 +1464,30 @@ impl Checker {
             }
         }
         Ok(frame)
+    }
+
+    /// What the comparisons of `markers` with each other have given.
+    ///
+    /// Go keeps it, and finds it when it compares a type that refers to theirs.
+    /// When the variances are known, the same comparison can say something else
+    /// (`is_proved` in `settle_variances`).
+    fn compared_markers(
+        &mut self,
+        markers: &[OpenMarker],
+    ) -> Vec<(RelationKey, RelationComparisonResult)> {
+        let mut pairs = Vec::new();
+        for (i, source) in markers.iter().enumerate() {
+            let near = markers.iter().enumerate();
+            for (_, target) in near.filter(|&(j, it)| i != j && it.symbol == source.symbol) {
+                let state = IntersectionState::NONE;
+                let (key, _) = self.get_relation_key(source.t, target.t, state, false, false);
+                let result = self.related(RelationKind::Assignable, key);
+                if result != RelationComparisonResult::NONE {
+                    pairs.push((key, result));
+                }
+            }
+        }
+        pairs
     }
 
     /// One part of the proof that no order gives other variances than `found`: the
@@ -1529,6 +1581,7 @@ impl Checker {
                 time,
             };
             self.open_variances.markers.push(marker);
+            self.open_variances.asked.entry(symbol).or_insert(time);
         }
         result
     }
@@ -1559,6 +1612,16 @@ impl Checker {
             t.target().symbol()
         };
         if self.marker_matters(symbol) {
+            if let Some(&time) = self.open_variances.asked.get(&symbol) {
+                // This job has asked. When the running computation has, each
+                // job does it there.
+                if (self.variance_stack.last()).is_some_and(|open| open.time < time) {
+                    self.depends_on(time);
+                } else {
+                    self.never_final();
+                }
+                return true;
+            }
             // Each answer can be right for Go. Say that nobody has asked.
             if let Some(open) = self.variance_stack.last() {
                 self.depends_on(open.time);

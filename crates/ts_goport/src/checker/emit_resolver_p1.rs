@@ -281,6 +281,11 @@ impl Checker {
         }
     }
 
+    /// A transform of this job has marked the declarations of its file.
+    pub(crate) fn has_visible_marks(&mut self) -> bool {
+        self.job.outputs().visible.aliases_marked
+    }
+
     // Go: checker/emitsupport.go:31 determineIfDeclarationIsVisible (ts#64649 moved it from the emit resolver)
     fn determine_if_declaration_is_visible(&mut self, node: Node) -> bool {
         match node.kind() {
