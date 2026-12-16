@@ -8,10 +8,16 @@ use crate::heap::{self, Bump};
 use std::marker::PhantomData;
 
 /// A value that a heap field can hold: a plain number, a flags type, an enum
-/// that is stored as a number, or a handle.
-pub trait Scalar: Copy + 'static {
+/// that is stored as a number, or a handle. Another crate implements it with
+/// the macros of this one: they are correct for each type that they accept.
+///
+/// # Safety
+///
+/// With `PLAIN`, any `SIZE` bytes are a valid value.
+#[allow(unsafe_code)]
+pub unsafe trait Scalar: Copy + 'static {
     /// The stored bytes are the bytes of the value in memory, so a `List`
-    /// gives its elements as a slice. Only the macros of this crate set it.
+    /// gives its elements as a slice.
     const PLAIN: bool = false;
     /// The number that the field holds.
     type Bits: Int;
@@ -48,7 +54,9 @@ pub trait Scalar: Copy + 'static {
 /// `Scalar` for the type `$ty`, stored as a `$bits`.
 macro_rules! scalar {
     ($ty:ty: $bits:ty $([$t:ident])?, $plain:literal, |$value:ident| $to:expr, |$number:ident| $from:expr) => {
-        impl $(<$t: 'static>)? Scalar for $ty {
+        // SAFETY: only numbers and handles are `PLAIN`: any bits are one.
+        #[allow(unsafe_code)]
+        unsafe impl $(<$t: 'static>)? Scalar for $ty {
             const PLAIN: bool = $plain;
             type Bits = $bits;
             #[inline(always)]
@@ -106,16 +114,16 @@ macro_rules! word {
                 Self(bits)
             }
         }
-        $crate::word_scalar!($ty);
+        $crate::scalar_newtype!($ty: u32;);
     )*};
 }
 
-/// Makes `Scalar` for a type that has `Word`.
+/// Makes `Scalar` for a type that has `Word` and is no newtype.
 #[macro_export]
 macro_rules! word_scalar {
     ($ty:ty) => {
-        impl $crate::list::Scalar for $ty {
-            const PLAIN: bool = size_of::<$ty>() == 4;
+        // SAFETY: not `PLAIN`.
+        unsafe impl $crate::list::Scalar for $ty {
             type Bits = u32;
             #[inline(always)]
             fn to_field(self) -> u32 {
@@ -130,10 +138,14 @@ macro_rules! word_scalar {
 }
 
 /// Makes `Scalar` for a newtype of a `Scalar` whose field is visible.
+// The lint `unsafe_code` of the other crates does not see what a macro of this
+// crate makes, and `forbid` refuses an `allow` there.
 #[macro_export]
 macro_rules! scalar_newtype {
     ($($ty:ty: $inner:ty;)*) => {$(
-        impl $crate::list::Scalar for $ty {
+        // SAFETY: as for the inner type. `Self(..)` compiles only for a type
+        // with this one field, so with the same size it has the same bytes.
+        unsafe impl $crate::list::Scalar for $ty {
             const PLAIN: bool = <$inner as $crate::list::Scalar>::PLAIN
                 && size_of::<$ty>() == size_of::<$inner>();
             type Bits = <$inner as $crate::list::Scalar>::Bits;
@@ -147,6 +159,31 @@ macro_rules! scalar_newtype {
             }
         }
     )*};
+}
+
+/// Makes `Scalar` for a `u8` enum. `(Kind: A B; C)` names all variants in the
+/// order of their numbers, the last one after the `;`.
+#[macro_export]
+macro_rules! scalar_enum {
+    ($ty:ident: $($variant:ident)*; $last:ident) => {
+        // SAFETY: not `PLAIN`.
+        unsafe impl $crate::list::Scalar for $ty {
+            type Bits = u8;
+            #[inline(always)]
+            fn to_field(self) -> u8 {
+                self as u8
+            }
+            // PERF: the tests of the caller become tests of the number.
+            #[inline(always)]
+            fn from_field(n: u8) -> Self {
+                const { assert!([$(Self::$variant),*].len() == Self::$last as usize) };
+                $(if n == Self::$variant as u8 {
+                    return Self::$variant;
+                })*
+                Self::$last
+            }
+        }
+    };
 }
 
 /// Defines a handle type and its fields:
@@ -194,17 +231,7 @@ macro_rules! heap_struct {
         #[repr(transparent)]
         $vis struct $name(u32);
 
-        impl $crate::list::Word for $name {
-            #[inline(always)]
-            fn to_bits(self) -> u32 {
-                self.0
-            }
-            #[inline(always)]
-            fn from_bits(bits: u32) -> Self {
-                Self(bits)
-            }
-        }
-        $crate::word_scalar!($name);
+        $crate::word!($name);
 
         #[allow(dead_code)]
         impl $name {
@@ -641,9 +668,18 @@ impl<T: Scalar> List<T> {
     /// Only for a list that every `push` made and that nothing else holds:
     /// its room is 1, 3, 7, 15, ..., and a copy of the handle would see the
     /// new element.
+    ///
+    /// # Panics
+    ///
+    /// When another object is where the room must be.
+    #[inline]
     #[must_use]
-    pub fn push(self, heap: &Bump, item: T) -> Self {
+    pub fn push(self, heap: &Bump, item: T) -> Self
+    where
+        T: Word,
+    {
         let n = self.len();
+        let at = Self::FIRST + n * T::SIZE;
         let mut list = self;
         // An empty list of `push` (`clear`) has room.
         if (n + 1).is_power_of_two() && (n > 0 || self.0 <= heap::EMPTY) {
@@ -654,15 +690,24 @@ impl<T: Scalar> List<T> {
             for (i, &old) in self.iter().enumerate() {
                 T::store(list.0, Self::FIRST + i * T::SIZE, old);
             }
+        } else {
+            // New memory is zero.
+            assert!(raw::load32(self.0, at) == 0, "the list has no room");
         }
-        T::store(list.0, Self::FIRST + n * T::SIZE, item);
+        T::store(list.0, at, item);
         raw::store32(list.0, 0, n as u32 + 1);
         list
     }
 
     /// Go `s = s[:0]` for a list that `push` made and that nothing else
     /// holds: the next `push` uses its room.
-    pub fn clear(self) {
+    pub fn clear(self)
+    where
+        T: Word,
+    {
+        for i in 0..self.len() {
+            raw::store32(self.0, Self::FIRST + i * T::SIZE, 0);
+        }
         if !self.is_empty() {
             raw::store32(self.0, 0, 0);
         }
@@ -829,8 +874,13 @@ impl<T: Word + Scalar> Slots<T> {
     }
 
     /// Sets an element that is nil.
+    ///
+    /// # Panics
+    ///
+    /// When there is no element `i`.
     #[inline]
     pub fn set(self, i: usize, value: T) {
+        assert!(i < self.0.len(), "no such slot");
         debug_assert!(self.get(i).to_bits() == heap::NIL, "slot {i} is set");
         T::store(self.0.0, self.offset(i), value);
     }
@@ -921,6 +971,7 @@ impl std::fmt::Display for Str {
 }
 
 #[cfg(test)]
+#[allow(unsafe_code)] // `heap_struct!`
 mod tests {
     use super::*;
 

@@ -24,7 +24,7 @@
 //! `osvfs_fs()` (see `write_file`).
 
 use crate::execute::incremental::emit_files::fs_error_text;
-use crate::frontend::json_ext::append_float;
+use crate::frontend::json_ext::{append_float, append_int};
 use crate::prelude::*;
 
 use goport_cell::once::OnceLock;
@@ -46,25 +46,18 @@ pub fn get() -> Option<&'static Tracing> {
     TRACING.get()
 }
 
-// Go: tracing/tracing.go:72 TraceRecord
-#[derive(Clone, Debug, Default)]
-pub struct TraceRecord {
-    pub config_file_path: String,
-    pub trace_path: String,
-    pub types_path: String,
-    pub checker_id: i64,
-}
-
 // Go: tracing/tracing.go:79 traceEvent
+// PORT: Go `PID` is 1 in each event, and `S` (the scope) is "g" (global) in
+// each instant event and empty in the others.
 struct TraceEvent<'a> {
-    pid: i64,
     tid: i64,
-    ph: &'static str,
+    /// 'M' for metadata, 'I' for an instant event, 'B' and 'E' for the begin
+    /// and the end of a separate event, 'X' for a sampled one.
+    ph: char,
+    // The categories and the names are text that JSON does not escape.
     cat: &'static str,
     ts: f64,
     name: &'static str,
-    /// scope, only set for instant events ("g" = global)
-    s: &'static str,
     dur: Option<f64>,
     args: &'a [(&'static str, Arg)],
 }
@@ -85,13 +78,10 @@ const FIRST_FILE_THREAD_ID: i64 = 1_000_000;
 const FILE_THREAD_ID_HASH_RANGE: u64 = 1_000_000_000;
 
 // Go: tracing/tracing.go:105 traceThreadArgKeys
-const TRACE_THREAD_ARG_KEYS: [&str; 5] = [
-    "path",
-    "fileName",
-    "containingFileName",
-    "jsFilePath",
-    "declarationFilePath",
-];
+// PORT: Go lists `containingFileName`, `jsFilePath` and `declarationFilePath`
+// too. Their values have the type `tspath.RootedFilePath`, and Go takes only a
+// plain `string`, so those events stay on the main thread.
+const TRACE_THREAD_ARG_KEYS: [&str; 2] = ["path", "fileName"];
 
 // flushThreshold is the size at which buffered trace content is flushed to disk
 // via AppendFile. Keeps peak memory bounded for long-running compilations while
@@ -117,11 +107,15 @@ pub struct Tracing {
     state: Mutex<TracingState>,
 }
 
+#[derive(Default)]
 struct TracingState {
-    legend: Vec<TraceRecord>,
+    /// The types file and the index of each checker. The other fields of Go
+    /// `TraceRecord` are the same for all checkers.
+    legend: Vec<(String, i64)>,
     trace_content: String,
-    thread_ids: FxHashMap<TraceThreadKey, i64>,
-    thread_keys: FxHashMap<i64, TraceThreadKey>,
+    /// The id of each thread, by name (`trace_thread`), and the ids in use.
+    thread_ids: FxHashMap<String, i64>,
+    used_thread_ids: FxHashSet<i64>,
     /// only used in deterministic mode
     timestamp_counter: u64,
     // flushErr holds the first error encountered while appending the trace buffer
@@ -129,6 +123,20 @@ struct TracingState {
     // surfaced from StopTracing so that transient I/O failures (disk full,
     // permission denied, etc.) don't crash the compiler.
     flush_err: Option<String>,
+}
+
+/// `Tracing::push` in the session of the process, for an event whose
+/// arguments are text. Without a session it does nothing.
+pub fn push(
+    phase: Phase,
+    name: &'static str,
+    args: &[(&'static str, &str)],
+    separate_begin_and_end: bool,
+) -> Option<Pop> {
+    let tracing = get()?;
+    let text_arg = |&(key, text): &(_, &str)| (key, Arg::from(text.to_string()));
+    let args = args.iter().map(text_arg).collect();
+    Some(tracing.push(phase, name, args, separate_begin_and_end))
 }
 
 // Go: tracing/tracing.go:137 Phase
@@ -269,93 +277,47 @@ pub fn start_tracing(
     config_file_path: &str,
     deterministic: bool,
 ) -> Result<&'static Tracing, String> {
+    let already_started = || "tracing already started".to_string();
     if TRACING.get().is_some() {
-        return Err("tracing already started".to_string());
+        return Err(already_started());
     }
     let trace_path = crate::frontend::tspath::combine_paths(trace_dir, &[TRACE_FILE_NAME]);
-    let mut state = TracingState {
-        legend: Vec::new(),
-        trace_content: String::new(),
-        thread_ids: FxHashMap::default(),
-        thread_keys: FxHashMap::default(),
-        timestamp_counter: 0,
-        flush_err: None,
-    };
+    let mut state = TracingState::default();
     let start_time = std::time::Instant::now();
 
-    // Write the trace file header with metadata events
-    state.trace_content.push_str("[\n");
-
-    // Write metadata events (matching TypeScript's format)
-    let meta_ts = timestamp(deterministic, start_time, &mut state);
-    let name_arg = |name: &'static str| -> Args { vec![("name", name.into())] };
-    let process_name = name_arg("tsgo");
-    write_event(
-        &mut state.trace_content,
-        &TraceEvent {
-            pid: 1,
-            tid: MAIN_THREAD_ID,
-            ph: "M",
-            cat: "__metadata",
-            ts: meta_ts,
-            name: "process_name",
-            s: "",
-            dur: None,
-            args: &process_name,
-        },
-    );
-    state.trace_content.push_str(",\n");
-    let thread_name = name_arg("Main");
-    write_event(
-        &mut state.trace_content,
-        &TraceEvent {
-            pid: 1,
-            tid: MAIN_THREAD_ID,
-            ph: "M",
-            cat: "__metadata",
-            ts: meta_ts,
-            name: "thread_name",
-            s: "",
-            dur: None,
-            args: &thread_name,
-        },
-    );
-    state.trace_content.push_str(",\n");
-    write_event(
-        &mut state.trace_content,
-        &TraceEvent {
-            pid: 1,
-            tid: MAIN_THREAD_ID,
-            ph: "M",
-            cat: "disabled-by-default-devtools.timeline",
-            ts: meta_ts,
-            name: "TracingStartedInBrowser",
-            s: "",
-            dur: None,
-            args: &[],
-        },
-    );
+    // Write the trace file header with metadata events (matching TypeScript's format)
+    let metadata_ts = timestamp(deterministic, start_time, &mut state);
+    state.write_metadata(MAIN_THREAD_ID, metadata_ts, "process_name", "tsgo".into());
+    state.write_metadata(MAIN_THREAD_ID, metadata_ts, "thread_name", "Main".into());
+    state.write_event(&TraceEvent {
+        tid: MAIN_THREAD_ID,
+        ph: 'M',
+        cat: "disabled-by-default-devtools.timeline",
+        ts: metadata_ts,
+        name: "TracingStartedInBrowser",
+        dur: None,
+        args: &[],
+    });
 
     // Truncate any existing trace file with the header so subsequent AppendFile
-    // calls extend a clean file.
-    if let Err(err) = write_file(&trace_path, &state.trace_content) {
-        return Err(format!("failed to write trace file header: {err}"));
-    }
+    // calls extend a clean file. The bracket of the list is in the place of
+    // the comma of the first event.
+    write_file(&trace_path, &format!("[{}", &state.trace_content[1..]))
+        .map_err(|err| format!("failed to write trace file header: {err}"))?;
     state.trace_content.clear();
 
-    let tr = Tracing {
-        trace_dir: trace_dir.to_string(),
-        trace_path,
-        config_file_path: config_file_path.to_string(),
-        trace_started: AtomicBool::new(true),
-        metadata_ts: meta_ts,
-        deterministic,
-        start_time,
-        state: Mutex::new(state),
-    };
-    if TRACING.set(tr).is_err() {
-        return Err("tracing already started".to_string());
-    }
+    TRACING
+        .set(Tracing {
+            trace_dir: trace_dir.to_string(),
+            trace_path,
+            config_file_path: config_file_path.to_string(),
+            trace_started: AtomicBool::new(true),
+            metadata_ts,
+            deterministic,
+            start_time,
+            state: Mutex::new(state),
+        })
+        .map_err(|_| already_started())?;
     Ok(TRACING.get().expect("tracing session set above"))
 }
 
@@ -379,31 +341,45 @@ fn micros(d: std::time::Duration) -> f64 {
     d.as_nanos() as u64 as f64 / 1000.0
 }
 
-// Go: tracing/tracing.go:201 writeEventTo
-fn write_event(buf: &mut String, event: &TraceEvent<'_>) {
-    let _ = write!(buf, "{{\"pid\":{},\"tid\":{},\"ph\":", event.pid, event.tid);
-    write_json_string(buf, event.ph);
-    buf.push_str(",\"cat\":");
-    write_json_string(buf, event.cat);
-    buf.push_str(",\"ts\":");
-    append_float(buf, event.ts);
-    if !event.name.is_empty() {
-        buf.push_str(",\"name\":");
-        write_json_string(buf, event.name);
+impl TracingState {
+    // Go: tracing/tracing.go:201 writeEventTo, :207 (*Tracing).writeEvent
+    /// Adds an event to the trace, after a comma.
+    fn write_event(&mut self, event: &TraceEvent<'_>) {
+        let buf = &mut self.trace_content;
+        let (tid, ph, cat) = (event.tid, event.ph, event.cat);
+        let _ = write!(
+            buf,
+            ",\n{{\"pid\":1,\"tid\":{tid},\"ph\":\"{ph}\",\"cat\":\"{cat}\",\"ts\":"
+        );
+        append_float(buf, event.ts);
+        let _ = write!(buf, ",\"name\":\"{}\"", event.name);
+        if ph == 'I' {
+            buf.push_str(",\"s\":\"g\"");
+        }
+        if let Some(dur) = event.dur {
+            buf.push_str(",\"dur\":");
+            append_float(buf, dur);
+        }
+        if !event.args.is_empty() {
+            buf.push_str(",\"args\":");
+            write_args(buf, event.args);
+        }
+        buf.push('}');
     }
-    if !event.s.is_empty() {
-        buf.push_str(",\"s\":");
-        write_json_string(buf, event.s);
+
+    /// Adds the metadata event that names the process or a thread (Go
+    /// `writeThreadNameEventLocked`, tracing/tracing.go:348).
+    fn write_metadata(&mut self, tid: i64, ts: f64, name: &'static str, value: Arg) {
+        self.write_event(&TraceEvent {
+            tid,
+            ph: 'M',
+            cat: "__metadata",
+            ts,
+            name,
+            dur: None,
+            args: &[("name", value)],
+        });
     }
-    if let Some(dur) = event.dur {
-        buf.push_str(",\"dur\":");
-        append_float(buf, dur);
-    }
-    if !event.args.is_empty() {
-        buf.push_str(",\"args\":");
-        write_args(buf, event.args);
-    }
-    buf.push('}');
 }
 
 /// Go `json.Deterministic(true)` map output: the keys in byte order.
@@ -443,15 +419,6 @@ impl Tracing {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn timestamp(&self, state: &mut TracingState) -> f64 {
-        timestamp(self.deterministic, self.start_time, state)
-    }
-
-    // Go: tracing/tracing.go:207 (*Tracing).writeEvent
-    fn write_event_locked(state: &mut TracingState, event: &TraceEvent<'_>) {
-        write_event(&mut state.trace_content, event);
-    }
-
     // Go: tracing/tracing.go:215 (*Tracing).maybeFlushLocked
     // maybeFlushLocked appends the buffered trace content to disk if it has grown
     // past the flush threshold. Caller must hold tr.mu. If a previous flush failed,
@@ -471,40 +438,54 @@ impl Tracing {
         state.trace_content.clear();
     }
 
-    // Go: tracing/tracing.go:231 (*Tracing).Instant
-    // Instant records an instant event in the trace.
-    pub fn instant(&self, phase: Phase, name: &'static str, args: Args) {
-        if !self.trace_started.load(Ordering::Acquire) {
-            return;
-        }
-
+    /// Writes an event to the trace and returns its thread. `tid` is the
+    /// thread of an event that ends; other events get theirs from the args.
+    /// `sample` is the start and the duration of a sampled event.
+    // PORT: the part that Go `Instant`, `Push` and the functions that `Push`
+    // returns have in common.
+    fn write(
+        &self,
+        ph: char,
+        event: &Event,
+        tid: Option<i64>,
+        sample: Option<(f64, f64)>,
+    ) -> Option<i64> {
         let mut state = self.lock();
 
-        // Re-check under the lock: StopTracing may have run between the load above
+        // Re-check under the lock: StopTracing may have run between the load of the caller
         // and acquiring the lock. Once stopped, further writes would land in a buffer
         // that has already been flushed and the closing "]" written.
         if !self.trace_started.load(Ordering::Acquire) {
-            return;
+            return None;
         }
 
-        let ts = self.timestamp(&mut state);
-        let tid = self.thread_id_locked(&mut state, &args);
-        state.trace_content.push_str(",\n");
-        Self::write_event_locked(
-            &mut state,
-            &TraceEvent {
-                pid: 1,
-                tid,
-                ph: "I",
-                cat: phase.as_str(),
-                ts,
-                name,
-                s: "g",
-                dur: None,
-                args: &args,
-            },
-        );
+        let ts = match sample {
+            Some((start, _)) => start,
+            None => timestamp(self.deterministic, self.start_time, &mut state),
+        };
+        let tid = match tid {
+            Some(tid) => tid,
+            None => self.thread_id_locked(&mut state, &event.args),
+        };
+        state.write_event(&TraceEvent {
+            tid,
+            ph,
+            cat: event.phase.as_str(),
+            ts,
+            name: event.name,
+            dur: sample.map(|(_, dur)| dur),
+            args: &event.args,
+        });
         self.maybe_flush_locked(&mut state);
+        Some(tid)
+    }
+
+    // Go: tracing/tracing.go:231 (*Tracing).Instant
+    // Instant records an instant event in the trace.
+    pub fn instant(&self, phase: Phase, name: &'static str, args: Args) {
+        if self.trace_started.load(Ordering::Acquire) {
+            self.write('I', &Event { phase, name, args }, None, None);
+        }
     }
 
     // Go: tracing/tracing.go:267 (*Tracing).Push
@@ -528,101 +509,46 @@ impl Tracing {
         args: Args,
         separate_begin_and_end: bool,
     ) -> Pop {
-        if !self.trace_started.load(Ordering::Acquire) {
-            return Pop(None);
-        }
-
-        if separate_begin_and_end {
-            let mut state = self.lock();
-            if !self.trace_started.load(Ordering::Acquire) {
-                return Pop(None);
-            }
-            let ts = self.timestamp(&mut state);
-            let tid = self.thread_id_locked(&mut state, &args);
-            state.trace_content.push_str(",\n");
-            Self::write_event_locked(
-                &mut state,
-                &TraceEvent {
-                    pid: 1,
-                    tid,
-                    ph: "B",
-                    cat: phase.as_str(),
-                    ts,
-                    name,
-                    s: "",
-                    dur: None,
-                    args: &args,
-                },
-            );
-            self.maybe_flush_locked(&mut state);
-            drop(state);
-
-            return Pop(Some(Box::new(PopState {
-                tracing: self,
-                phase,
-                name,
-                args,
-                kind: PopKind::End { tid },
-            })));
-        }
-
         // Sampled event: only record if duration crosses a sampling boundary.
         // In deterministic mode, sampled events are skipped entirely to avoid flaky baselines,
         // so avoid the cost of cloning args / capturing the start time.
-        if self.deterministic {
+        if !self.trace_started.load(Ordering::Acquire)
+            || (self.deterministic && !separate_begin_and_end)
+        {
             return Pop(None);
         }
-        let start_time = std::time::Instant::now();
+        let event = Event { phase, name, args };
+        let kind = if separate_begin_and_end {
+            let Some(tid) = self.write('B', &event, None, None) else {
+                return Pop(None);
+            };
+            PopKind::End { tid }
+        } else {
+            let start_time = std::time::Instant::now();
+            PopKind::Sampled { start_time }
+        };
         Pop(Some(Box::new(PopState {
             tracing: self,
-            phase,
-            name,
-            args,
-            kind: PopKind::Sampled { start_time },
+            event,
+            kind,
         })))
     }
 
     // Go: tracing/tracing.go:325 (*Tracing).threadIDLocked
     fn thread_id_locked(&self, state: &mut TracingState, args: &[(&'static str, Arg)]) -> i64 {
-        let Some(key) = trace_thread_key_from_args(args) else {
+        let Some((name, default_id)) = trace_thread(args) else {
             return MAIN_THREAD_ID;
         };
-
-        if let Some(&tid) = state.thread_ids.get(&key) {
+        if let Some(&tid) = state.thread_ids.get(&name) {
             return tid;
         }
-
-        let mut tid = key.default_thread_id();
-        loop {
-            match state.thread_keys.get(&tid) {
-                Some(existing_key) if *existing_key != key => tid += 1,
-                _ => break,
-            }
+        let mut tid = default_id;
+        while !state.used_thread_ids.insert(tid) {
+            tid += 1;
         }
-        state.thread_ids.insert(key.clone(), tid);
-        state.thread_keys.insert(tid, key.clone());
-        self.write_thread_name_event_locked(state, tid, key.display_name());
+        state.thread_ids.insert(name.clone(), tid);
+        state.write_metadata(tid, self.metadata_ts, "thread_name", name.into());
         tid
-    }
-
-    // Go: tracing/tracing.go:348 (*Tracing).writeThreadNameEventLocked
-    fn write_thread_name_event_locked(&self, state: &mut TracingState, tid: i64, name: String) {
-        state.trace_content.push_str(",\n");
-        let args: Args = vec![("name", name.into())];
-        Self::write_event_locked(
-            state,
-            &TraceEvent {
-                pid: 1,
-                tid,
-                ph: "M",
-                cat: "__metadata",
-                ts: self.metadata_ts,
-                name: "thread_name",
-                s: "",
-                dur: None,
-                args: &args,
-            },
-        );
     }
 
     // Go: tracing/tracing.go:415 (*Tracing).NewTypeTracer
@@ -645,13 +571,8 @@ impl Tracing {
             types: Mutex::new(Vec::new()),
         }));
         let checker_id = checker_index as i64;
-        if !state.legend.iter().any(|r| r.checker_id == checker_id) {
-            state.legend.push(TraceRecord {
-                config_file_path: self.config_file_path.clone(),
-                trace_path: self.trace_path.clone(),
-                types_path,
-                checker_id,
-            });
+        if !state.legend.iter().any(|(_, id)| *id == checker_id) {
+            state.legend.push((types_path, checker_id));
         }
         tracer
     }
@@ -683,28 +604,53 @@ impl Tracing {
                 return Err(err);
             }
             // Flush any remaining buffered content and close the JSON array.
-            let content = format!("{}\n]\n", state.trace_content);
-            if let Err(err) = append_file(&self.trace_path, &content) {
-                return Err(format!("failed to write trace file: {err}"));
-            }
+            state.trace_content.push_str("\n]\n");
+            append_file(&self.trace_path, &state.trace_content)
+                .map_err(|err| format!("failed to write trace file: {err}"))?;
             state.trace_content.clear();
             self.trace_started.store(false, Ordering::Release);
         }
 
         // Sort legend entries by typesPath for deterministic output
         // Go: tracing/tracing.go:467 slices.SortFunc(tr.legend, ...)
-        crate::gostd::slices::sort_func(&mut state.legend, |a, b| {
-            a.types_path.as_str().cmp(b.types_path.as_str()) as i32
-        });
+        crate::gostd::slices::sort_func(&mut state.legend, |(a, _), (b, _)| a.cmp(b) as i32);
 
         // Write the legend file
         let legend_path = crate::frontend::tspath::combine_paths(&self.trace_dir, &["legend.json"]);
-        let legend_data = marshal_legend(&state.legend);
-        if let Err(err) = write_file(&legend_path, &legend_data) {
-            return Err(format!("failed to write legend file: {err}"));
-        }
+        write_file(&legend_path, &self.marshal_legend(&state.legend))
+            .map_err(|err| format!("failed to write legend file: {err}"))
+    }
 
-        Ok(())
+    // Go: tracing/tracing.go:473 json.MarshalIndent(tr.legend, "", "  ")
+    // PORT: the Go v2 JSON indent output of the `TraceRecord`s
+    // (tracing/tracing.go:72), written by hand.
+    fn marshal_legend(&self, legend: &[(String, i64)]) -> String {
+        if legend.is_empty() {
+            return "[]".to_string();
+        }
+        let mut out = String::new();
+        for (types_path, checker_id) in legend {
+            out.push_str(if out.is_empty() {
+                "[\n  {\n"
+            } else {
+                ",\n  {\n"
+            });
+            for (key, value) in [
+                ("configFilePath", &self.config_file_path),
+                ("tracePath", &self.trace_path),
+                ("typesPath", types_path),
+            ] {
+                // `omitzero`
+                if !value.is_empty() {
+                    let _ = write!(out, "    \"{key}\": ");
+                    write_json_string(&mut out, value);
+                    out.push_str(",\n");
+                }
+            }
+            let _ = write!(out, "    \"checkerId\": {checker_id}\n  }}");
+        }
+        out.push_str("\n]");
+        out
     }
 }
 
@@ -719,10 +665,15 @@ pub struct Pop(Option<Box<PopState>>);
 
 struct PopState {
     tracing: &'static Tracing,
+    event: Event,
+    kind: PopKind,
+}
+
+/// The parts of an event that its caller gives.
+struct Event {
     phase: Phase,
     name: &'static str,
     args: Args,
-    kind: PopKind,
 }
 
 enum PopKind {
@@ -737,7 +688,7 @@ impl Pop {
     /// "variances" to its args map before it ends the event; the "E" event
     /// shows it. None when the event is not recorded.
     pub fn args_mut(&mut self) -> Option<&mut Args> {
-        self.0.as_mut().map(|state| &mut state.args)
+        self.0.as_mut().map(|state| &mut state.event.args)
     }
 }
 
@@ -751,179 +702,44 @@ impl Drop for Pop {
         let tr = pop.tracing;
         match pop.kind {
             PopKind::End { tid } => {
-                let mut state = tr.lock();
-                if !tr.trace_started.load(Ordering::Acquire) {
-                    return;
-                }
-                let end_ts = tr.timestamp(&mut state);
-                state.trace_content.push_str(",\n");
-                Tracing::write_event_locked(
-                    &mut state,
-                    &TraceEvent {
-                        pid: 1,
-                        tid,
-                        ph: "E",
-                        cat: pop.phase.as_str(),
-                        ts: end_ts,
-                        name: pop.name,
-                        s: "",
-                        dur: None,
-                        args: &pop.args,
-                    },
-                );
-                tr.maybe_flush_locked(&mut state);
+                tr.write('E', &pop.event, Some(tid), None);
             }
             PopKind::Sampled { start_time } => {
                 let dur = micros(start_time.elapsed());
                 let start_micros = micros(start_time.saturating_duration_since(tr.start_time));
                 let interval_micros = micros(SAMPLE_INTERVAL);
-                if interval_micros - start_micros % interval_micros > dur {
-                    return;
+                if interval_micros - start_micros % interval_micros <= dur {
+                    tr.write('X', &pop.event, None, Some((start_micros, dur)));
                 }
-                let mut state = tr.lock();
-                if !tr.trace_started.load(Ordering::Acquire) {
-                    return;
-                }
-                let tid = tr.thread_id_locked(&mut state, &pop.args);
-                state.trace_content.push_str(",\n");
-                Tracing::write_event_locked(
-                    &mut state,
-                    &TraceEvent {
-                        pid: 1,
-                        tid,
-                        ph: "X",
-                        cat: pop.phase.as_str(),
-                        ts: start_micros,
-                        name: pop.name,
-                        s: "",
-                        dur: Some(dur),
-                        args: &pop.args,
-                    },
-                );
-                tr.maybe_flush_locked(&mut state);
             }
         }
     }
 }
 
-// Go: tracing/tracing.go:353 traceThreadKind
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-enum TraceThreadKind {
-    Checker,
-    File,
-}
-
-impl TraceThreadKind {
-    fn as_str(self) -> &'static str {
-        match self {
-            TraceThreadKind::Checker => "checker",
-            TraceThreadKind::File => "file",
-        }
-    }
-}
-
-// Go: tracing/tracing.go:360 traceThreadKey
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
-struct TraceThreadKey {
-    kind: TraceThreadKind,
-    text: String,
-    index: i64,
-    has_index: bool,
-}
-
-// Go: tracing/tracing.go:367 traceThreadKeyFromArgs
-fn trace_thread_key_from_args(args: &[(&'static str, Arg)]) -> Option<TraceThreadKey> {
-    if args.is_empty() {
-        return None;
-    }
-
+// Go: tracing/tracing.go:367 traceThreadKeyFromArgs, :387 traceThreadKey.defaultThreadID,
+// :394 traceThreadKey.displayName, :401 stableTraceThreadID
+/// The name of the thread that shows an event with these args, and the id
+/// that it gets if no other thread has it. `None` is the main thread.
+// PORT: Go keys the threads by a struct (`traceThreadKey`). The name has all
+// its parts, so it is the key here. Go writes the parts of the name into a
+// streaming xxh3 hasher (seed 0); the hash of the name is the same. Go also
+// hashes the name of a checker with a negative index, which no checker has.
+fn trace_thread(args: &[(&'static str, Arg)]) -> Option<(String, i64)> {
     if let Some(Arg::Int(checker_id)) = find_arg(args, "checkerId") {
-        return Some(TraceThreadKey {
-            kind: TraceThreadKind::Checker,
-            text: String::new(),
-            index: *checker_id,
-            has_index: true,
-        });
+        let id = FIRST_SYNTHETIC_THREAD_ID + checker_id;
+        return Some((format!("checker:{checker_id}"), id));
     }
-
     for key in TRACE_THREAD_ARG_KEYS {
-        if let Some(Arg::Str(path)) = find_arg(args, key) {
-            if !path.is_empty() {
-                return Some(TraceThreadKey {
-                    kind: TraceThreadKind::File,
-                    text: path.to_string(),
-                    index: 0,
-                    has_index: false,
-                });
-            }
+        if let Some(Arg::Str(path)) = find_arg(args, key)
+            && !path.is_empty()
+        {
+            let name = format!("file:{path}");
+            let hash = xxhash_rust::xxh3::xxh3_64(name.as_bytes());
+            let id = FIRST_FILE_THREAD_ID + (hash % FILE_THREAD_ID_HASH_RANGE) as i64;
+            return Some((name, id));
         }
     }
-
     None
-}
-
-impl TraceThreadKey {
-    // Go: tracing/tracing.go:387 traceThreadKey.defaultThreadID
-    fn default_thread_id(&self) -> i64 {
-        if self.kind == TraceThreadKind::Checker && self.has_index && self.index >= 0 {
-            return FIRST_SYNTHETIC_THREAD_ID + self.index;
-        }
-        stable_trace_thread_id(self)
-    }
-
-    // Go: tracing/tracing.go:394 traceThreadKey.displayName
-    fn display_name(&self) -> String {
-        if self.has_index {
-            return format!("{}:{}", self.kind.as_str(), self.index);
-        }
-        format!("{}:{}", self.kind.as_str(), self.text)
-    }
-}
-
-// Go: tracing/tracing.go:401 stableTraceThreadID
-// PORT: Go writes the parts into a streaming xxh3 hasher (seed 0); the hash
-// of the joined bytes is the same.
-fn stable_trace_thread_id(key: &TraceThreadKey) -> i64 {
-    let text = if key.has_index {
-        format!("{}:{}", key.kind.as_str(), key.index)
-    } else {
-        format!("{}:{}", key.kind.as_str(), key.text)
-    };
-    let hash = xxhash_rust::xxh3::xxh3_64(text.as_bytes());
-    FIRST_FILE_THREAD_ID + (hash % FILE_THREAD_ID_HASH_RANGE) as i64
-}
-
-// Go: tracing/tracing.go:473 json.MarshalIndent(tr.legend, "", "  ")
-// PORT: the Go v2 JSON indent output, written by hand.
-fn marshal_legend(legend: &[TraceRecord]) -> String {
-    if legend.is_empty() {
-        return "[]".to_string();
-    }
-    let mut out = String::from("[\n");
-    for (i, record) in legend.iter().enumerate() {
-        if i > 0 {
-            out.push_str(",\n");
-        }
-        out.push_str("  {\n");
-        let mut fields: Vec<String> = Vec::new();
-        for (key, value) in [
-            ("configFilePath", &record.config_file_path),
-            ("tracePath", &record.trace_path),
-            ("typesPath", &record.types_path),
-        ] {
-            // `omitzero`
-            if !value.is_empty() {
-                let mut field = format!("    \"{key}\": ");
-                write_json_string(&mut field, value);
-                fields.push(field);
-            }
-        }
-        fields.push(format!("    \"checkerId\": {}", record.checker_id));
-        out.push_str(&fields.join(",\n"));
-        out.push_str("\n  }");
-    }
-    out.push_str("\n]");
-    out
 }
 
 // ---------------------------------------------------------------------------
@@ -966,20 +782,12 @@ impl TypeTracer {
         }
 
         let mut sb = String::new();
-        // Write opening bracket (no newline so type ID matches line number)
-        sb.push('[');
-
         let mut recursion_identity_map: FxHashMap<RecursionId, i64> = FxHashMap::default();
-
         for (i, &t) in types.iter().enumerate() {
-            let descriptor = build_type_descriptor(checker, t, &mut recursion_identity_map);
-            descriptor.write_json(&mut sb);
-
-            if i < types.len() - 1 {
-                sb.push_str(",\n");
-            }
+            // Write opening bracket (no newline so type ID matches line number)
+            sb.push_str(if i == 0 { "[" } else { ",\n" });
+            write_type_descriptor(&mut sb, checker, t, &mut recursion_identity_map);
         }
-
         sb.push_str("]\n");
 
         write_file(&self.types_path, &sb)
@@ -999,203 +807,115 @@ fn dump_checker_types(index: usize, checker: &mut Checker) -> Result<(), String>
 }
 
 // Go: tracing/tracing.go:534 TypeDescriptor
-// TypeDescriptor represents a type in the output JSON
-// PORT: Go `omitzero` fields: an empty `Vec`, an empty `String` and `None`
-// are left out.
-#[derive(Default)]
-struct TypeDescriptor {
-    id: u32,
-    intrinsic_name: String,
-    symbol_name: String,
-    recursion_id: Option<i64>,
-    is_tuple: bool,
-    union_types: Vec<u32>,
-    intersection_types: Vec<u32>,
-    alias_type_arguments: Vec<u32>,
-    keyof_type: Option<i64>,
-    indexed_access_object_type: Option<i64>,
-    indexed_access_index_type: Option<i64>,
-    conditional_check_type: Option<i64>,
-    conditional_extends_type: Option<i64>,
-    // ConditionalTrueType and ConditionalFalseType can be -1: unresolved
-    // conditional branches are serialized as -1, matching TypeScript's behavior.
-    conditional_true_type: Option<i64>,
-    conditional_false_type: Option<i64>,
-    substitution_base_type: Option<i64>,
-    constraint_type: Option<i64>,
-    instantiated_type: Option<i64>,
-    type_arguments: Vec<u32>,
-    reference_location: Option<Location>,
-    reverse_mapped_source_type: Option<i64>,
-    reverse_mapped_mapped_type: Option<i64>,
-    reverse_mapped_constraint_type: Option<i64>,
-    evolving_array_element_type: Option<i64>,
-    evolving_array_final_type: Option<i64>,
-    destructuring_pattern: Option<Location>,
-    first_declaration: Option<Location>,
-    flags: Vec<String>,
-    display: String,
-}
+/// Writes the fields of a type into its JSON object. An empty text, an empty
+/// list and a nil type have no field (Go `omitzero`).
+struct TypeFields<'a>(&'a mut String);
 
-// Go: tracing/tracing.go:569 Location
-// Location represents a source code location
-struct Location {
-    path: String,
-    start: Option<LineAndChar>,
-    end: Option<LineAndChar>,
-}
+impl TypeFields<'_> {
+    fn key(&mut self, key: &str) {
+        let _ = write!(self.0, ",\"{key}\":");
+    }
 
-// Go: tracing/tracing.go:576 LineAndChar
-// LineAndChar represents a line and character position (1-indexed)
-struct LineAndChar {
-    line: i32,
-    character: i32,
-}
+    fn int(&mut self, key: &str, value: i64) {
+        self.key(key);
+        append_int(self.0, value);
+    }
 
-impl TypeDescriptor {
-    /// Go `json.MarshalWrite(&sb, descriptor)`: the fields in Go order.
-    fn write_json(&self, out: &mut String) {
-        let _ = write!(out, "{{\"id\":{}", self.id);
-        if !self.intrinsic_name.is_empty() {
-            out.push_str(",\"intrinsicName\":");
-            write_json_string(out, &self.intrinsic_name);
+    fn text(&mut self, key: &str, text: &str) {
+        if !text.is_empty() {
+            self.key(key);
+            write_json_string(self.0, text);
         }
-        if !self.symbol_name.is_empty() {
-            out.push_str(",\"symbolName\":");
-            write_json_string(out, &self.symbol_name);
+    }
+
+    /// Go `if x != nil { desc.X = new(x.Id()) }`.
+    fn id(&mut self, key: &str, t: TypeId) {
+        if t.is_some() {
+            self.int(key, i64::from(t.id()));
         }
-        write_opt_int(out, "recursionId", self.recursion_id);
-        if self.is_tuple {
-            out.push_str(",\"isTuple\":true");
-        }
-        write_id_list(out, "unionTypes", &self.union_types);
-        write_id_list(out, "intersectionTypes", &self.intersection_types);
-        write_id_list(out, "aliasTypeArguments", &self.alias_type_arguments);
-        write_opt_int(out, "keyofType", self.keyof_type);
-        write_opt_int(
-            out,
-            "indexedAccessObjectType",
-            self.indexed_access_object_type,
-        );
-        write_opt_int(
-            out,
-            "indexedAccessIndexType",
-            self.indexed_access_index_type,
-        );
-        write_opt_int(out, "conditionalCheckType", self.conditional_check_type);
-        write_opt_int(out, "conditionalExtendsType", self.conditional_extends_type);
-        write_opt_int(out, "conditionalTrueType", self.conditional_true_type);
-        write_opt_int(out, "conditionalFalseType", self.conditional_false_type);
-        write_opt_int(out, "substitutionBaseType", self.substitution_base_type);
-        write_opt_int(out, "constraintType", self.constraint_type);
-        write_opt_int(out, "instantiatedType", self.instantiated_type);
-        write_id_list(out, "typeArguments", &self.type_arguments);
-        write_opt_location(out, "referenceLocation", self.reference_location.as_ref());
-        write_opt_int(
-            out,
-            "reverseMappedSourceType",
-            self.reverse_mapped_source_type,
-        );
-        write_opt_int(
-            out,
-            "reverseMappedMappedType",
-            self.reverse_mapped_mapped_type,
-        );
-        write_opt_int(
-            out,
-            "reverseMappedConstraintType",
-            self.reverse_mapped_constraint_type,
-        );
-        write_opt_int(
-            out,
-            "evolvingArrayElementType",
-            self.evolving_array_element_type,
-        );
-        write_opt_int(
-            out,
-            "evolvingArrayFinalType",
-            self.evolving_array_final_type,
-        );
-        write_opt_location(
-            out,
-            "destructuringPattern",
-            self.destructuring_pattern.as_ref(),
-        );
-        write_opt_location(out, "firstDeclaration", self.first_declaration.as_ref());
-        // `flags` has no `omitzero`: Go writes it always (a nil slice as `[]`).
-        out.push_str(",\"flags\":[");
-        for (i, flag) in self.flags.iter().enumerate() {
-            if i > 0 {
-                out.push(',');
+    }
+
+    // Go: tracing/tracing.go:726 mapTypeIds
+    // Go: a nil type maps to 0, which is the id of nil.
+    fn ids(&mut self, key: &str, types: &[TypeId]) {
+        for (i, t) in types.iter().enumerate() {
+            if i == 0 {
+                self.key(key);
             }
-            write_json_string(out, flag);
+            self.0.push(if i == 0 { '[' } else { ',' });
+            append_int(self.0, i64::from(t.id()));
         }
-        out.push(']');
-        if !self.display.is_empty() {
-            out.push_str(",\"display\":");
-            write_json_string(out, &self.display);
+        if !types.is_empty() {
+            self.0.push(']');
         }
-        out.push('}');
     }
-}
 
-fn write_opt_int(out: &mut String, key: &str, value: Option<i64>) {
-    if let Some(value) = value {
-        let _ = write!(out, ",\"{key}\":{value}");
-    }
-}
-
-fn write_id_list(out: &mut String, key: &str, ids: &[u32]) {
-    if ids.is_empty() {
-        return;
-    }
-    let _ = write!(out, ",\"{key}\":[");
-    for (i, id) in ids.iter().enumerate() {
-        if i > 0 {
-            out.push(',');
+    // Go: tracing/tracing.go:739 getLocation, :569 Location, :576 LineAndChar
+    /// The place of a node: its file, and its start and end with lines and
+    /// characters that start at 1.
+    fn location(&mut self, key: &str, node: Node) {
+        if node.is_nil() {
+            return;
         }
-        let _ = write!(out, "{id}");
-    }
-    out.push(']');
-}
-
-fn write_opt_location(out: &mut String, key: &str, location: Option<&Location>) {
-    let Some(location) = location else {
-        return;
-    };
-    let _ = write!(out, ",\"{key}\":{{\"path\":");
-    write_json_string(out, &location.path);
-    for (name, position) in [("start", &location.start), ("end", &location.end)] {
-        if let Some(position) = position {
+        let file = get_source_file_of_node(node);
+        if file.is_nil() {
+            return;
+        }
+        self.key(key);
+        self.0.push_str("{\"path\":");
+        let path = crate::frontend::tspath::to_path(source_file_file_name(file), "", false);
+        write_json_string(self.0, path.as_str());
+        let start = get_token_pos_of_node(node, file, false);
+        for (name, pos) in [("start", start), ("end", node.end())] {
+            let (line, character) = get_ecma_line_and_utf16_character_of_position(file, pos);
+            let (line, character) = (line + 1, character + 1);
             let _ = write!(
-                out,
-                ",\"{name}\":{{\"line\":{},\"character\":{}}}",
-                position.line, position.character
+                self.0,
+                ",\"{name}\":{{\"line\":{line},\"character\":{character}}}"
             );
         }
+        self.0.push('}');
     }
-    out.push('}');
 }
 
 // Go: tracing/tracing.go:581 (*typeTracer).buildTypeDescriptor
-// PORT: Go reads the type through the `TracedType` adapter
-// (checker/tracer.go). The adapter methods are inlined here, each marked
-// with its Go name.
-fn build_type_descriptor(
+// PORT: Go fills a `TypeDescriptor` and marshals it. This writes the fields
+// at once, in the same order. Go reads the type through the `TracedType`
+// adapter (checker/tracer.go). The adapter methods are inlined here, each
+// marked with its Go name.
+fn write_type_descriptor(
+    out: &mut String,
     checker: &mut Checker,
     t: TypeId,
     recursion_identity_map: &mut FxHashMap<RecursionId, i64>,
-) -> TypeDescriptor {
+) {
     let (flags, object_flags, symbol) = (t.flags(), t.object_flags(), t.symbol());
-    // Go: checker/tracer.go:97 AliasSymbol
-    let alias_symbol = t.alias().symbol();
-
-    // Go: checker/tracer.go:81 Id and :85 FormatFlags
-    let mut desc = TypeDescriptor {
-        id: t.id(),
-        flags: format_type_flags(flags),
-        ..TypeDescriptor::default()
+    let is_object = |object_flag: ObjectFlags| {
+        flags.intersects(TypeFlags::OBJECT) && object_flags.intersects(object_flag)
     };
+    // Go: checker/tracer.go:97 AliasSymbol
+    let alias = t.alias();
+    // prefer aliasSymbol, matching TypeScript's `aliasSymbol ?? symbol`
+    let name_symbol = if alias.symbol().is_some() {
+        alias.symbol()
+    } else {
+        symbol
+    };
+
+    // Go: checker/tracer.go:81 Id
+    let _ = write!(out, "{{\"id\":{}", t.id());
+    let mut fields = TypeFields(out);
+
+    // Go: checker/tracer.go:111 IntrinsicName
+    if flags.intersects(TypeFlags::INTRINSIC) && t.kind() == TypeKind::Intrinsic {
+        fields.text("intrinsicName", t.name().as_str());
+    }
+
+    // Symbol name - escape the internal symbol name prefix for valid JSON
+    if name_symbol.is_some() {
+        let name = escape_all_internal_symbol_names(&go_symbol_name(name_symbol));
+        fields.text("symbolName", &name);
+    }
 
     // Assign a unique integer token per recursion identity, matching TypeScript's behavior.
     // This lets trace analysis tools detect which types share the same recursion identity.
@@ -1205,140 +925,121 @@ fn build_type_descriptor(
     let identity = checker.get_recursion_identity(t);
     let next_token = recursion_identity_map.len() as i64;
     let token = *recursion_identity_map.entry(identity).or_insert(next_token);
-    desc.recursion_id = Some(token);
+    fields.int("recursionId", token);
 
-    // Intrinsic name
-    // Go: checker/tracer.go:111 IntrinsicName
-    if flags.intersects(TypeFlags::INTRINSIC) {
-        if t.kind() == TypeKind::Intrinsic {
-            desc.intrinsic_name = t.name().to_string();
-        }
-    }
-
-    // Symbol name - escape the internal symbol name prefix for valid JSON
-    if alias_symbol.is_some() {
-        desc.symbol_name = escape_all_internal_symbol_names(&go_symbol_name(alias_symbol));
-    } else if symbol.is_some() {
-        desc.symbol_name = escape_all_internal_symbol_names(&go_symbol_name(symbol));
-    }
-
-    // Tuple flag
     // Go: checker/tracer.go:314 IsTuple
     if object_flags.intersects(ObjectFlags::TUPLE) {
-        desc.is_tuple = true;
+        fields.0.push_str(",\"isTuple\":true");
     }
 
-    // Union types
     // Go: checker/tracer.go:121 UnionTypes
     if flags.intersects(TypeFlags::UNION) {
-        desc.union_types = map_type_ids(&t.as_union_type().types());
+        fields.ids("unionTypes", &t.as_union_type().types());
     }
 
-    // Intersection types
     // Go: checker/tracer.go:128 IntersectionTypes
     if flags.intersects(TypeFlags::INTERSECTION) {
-        desc.intersection_types = map_type_ids(&t.as_intersection_type().types());
+        fields.ids("intersectionTypes", &t.as_intersection_type().types());
     }
 
-    // Alias type arguments
     // Go: checker/tracer.go:104 AliasTypeArguments
-    if t.alias().is_some() {
-        desc.alias_type_arguments = map_type_ids(&t.alias().type_arguments());
+    if alias.is_some() {
+        fields.ids("aliasTypeArguments", &alias.type_arguments());
     }
 
     // Index type (keyof)
     // Go: checker/tracer.go:135 IndexType
     if flags.intersects(TypeFlags::INDEX) {
-        desc.keyof_type = opt_id(t.as_index_type().target());
+        fields.id("keyofType", t.as_index_type().target());
     }
 
-    // Indexed access type
     // Go: checker/tracer.go:146 IndexedAccessObjectType and :157 IndexedAccessIndexType
     if flags.intersects(TypeFlags::INDEXED_ACCESS) {
         let data = t.as_indexed_access_type();
-        desc.indexed_access_object_type = opt_id(data.object_type());
-        desc.indexed_access_index_type = opt_id(data.index_type());
+        fields.id("indexedAccessObjectType", data.object_type());
+        fields.id("indexedAccessIndexType", data.index_type());
     }
 
-    // Conditional type
     // Go: checker/tracer.go:89 IsConditional and :168-:210 Conditional*Type
     if flags.intersects(TypeFlags::CONDITIONAL) {
         let data = t.as_conditional_type();
-        desc.conditional_check_type = opt_id(data.check_type());
-        desc.conditional_extends_type = opt_id(data.extends_type());
-        desc.conditional_true_type = Some(if checker.get(data.resolved_true_type()).is_some() {
-            i64::from(checker.get(data.resolved_true_type()).id())
-        } else {
-            -1
-        });
-        desc.conditional_false_type = Some(if checker.get(data.resolved_false_type()).is_some() {
-            i64::from(checker.get(data.resolved_false_type()).id())
-        } else {
-            -1
-        });
+        fields.id("conditionalCheckType", data.check_type());
+        fields.id("conditionalExtendsType", data.extends_type());
+        // ConditionalTrueType and ConditionalFalseType can be -1: unresolved
+        // conditional branches are serialized as -1, matching TypeScript's behavior.
+        for (key, branch) in [
+            ("conditionalTrueType", data.resolved_true_type()),
+            ("conditionalFalseType", data.resolved_false_type()),
+        ] {
+            let branch = checker.get(branch);
+            let resolved = branch.is_some();
+            fields.int(key, if resolved { i64::from(branch.id()) } else { -1 });
+        }
     }
 
-    // Substitution type
     // Go: checker/tracer.go:212 SubstitutionBaseType and :223 SubstitutionConstraintType
     if flags.intersects(TypeFlags::SUBSTITUTION) {
         let data = t.as_substitution_type();
-        desc.substitution_base_type = opt_id(data.base_type());
-        desc.constraint_type = opt_id(data.constraint());
+        fields.id("substitutionBaseType", data.base_type());
+        fields.id("constraintType", data.constraint());
     }
 
-    // Reference type
     // Go: checker/tracer.go:234 ReferenceTarget, :245 ReferenceTypeArguments
     // and :252 ReferenceNode
-    let mut reference_node = Node::NIL;
-    if flags.intersects(TypeFlags::OBJECT) && object_flags.intersects(ObjectFlags::REFERENCE) {
+    if is_object(ObjectFlags::REFERENCE) {
         let data = t.as_type_reference();
-        desc.instantiated_type = opt_id(data.target());
-        desc.type_arguments = map_type_ids(&checker.get(data.resolved_type_arguments()));
-        reference_node = data.node();
-    }
-    if reference_node.is_some() {
-        desc.reference_location = get_location(reference_node);
+        fields.id("instantiatedType", data.target());
+        fields.ids(
+            "typeArguments",
+            &checker.get(data.resolved_type_arguments()),
+        );
+        fields.location("referenceLocation", data.node());
     }
 
-    // Reverse mapped type
     // Go: checker/tracer.go:259-:290 ReverseMapped*Type
-    if flags.intersects(TypeFlags::OBJECT) && object_flags.intersects(ObjectFlags::REVERSE_MAPPED) {
+    if is_object(ObjectFlags::REVERSE_MAPPED) {
         let data = t.as_reverse_mapped_type();
-        desc.reverse_mapped_source_type = opt_id(data.source());
-        desc.reverse_mapped_mapped_type = opt_id(data.mapped_type());
-        desc.reverse_mapped_constraint_type = opt_id(data.constraint_type());
+        fields.id("reverseMappedSourceType", data.source());
+        fields.id("reverseMappedMappedType", data.mapped_type());
+        fields.id("reverseMappedConstraintType", data.constraint_type());
     }
 
-    // Evolving array type
     // Go: checker/tracer.go:292 EvolvingArrayElementType and :303 EvolvingArrayFinalType
-    if flags.intersects(TypeFlags::OBJECT) && object_flags.intersects(ObjectFlags::EVOLVING_ARRAY) {
+    if is_object(ObjectFlags::EVOLVING_ARRAY) {
         let data = t.as_evolving_array_type();
-        desc.evolving_array_element_type = opt_id(data.element_type());
-        desc.evolving_array_final_type = opt_id(data.final_array_type().published());
+        fields.id("evolvingArrayElementType", data.element_type());
+        fields.id(
+            "evolvingArrayFinalType",
+            data.final_array_type().published(),
+        );
     }
 
     // Pattern (destructuring)
     // Go: checker/tracer.go:318 Pattern
     if let Some(pattern) = checker.tables.pattern_for_type.get(t) {
-        desc.destructuring_pattern = get_location(pattern);
+        fields.location("destructuringPattern", pattern);
     }
 
-    // First declaration - prefer aliasSymbol, matching TypeScript's `aliasSymbol ?? symbol`
-    let first_decl_symbol = if alias_symbol.is_some() {
-        alias_symbol
-    } else {
-        symbol
-    };
-    if first_decl_symbol.is_some() {
-        if let Some(&declaration) = first_decl_symbol.declarations().first() {
-            desc.first_declaration = get_location(declaration);
+    if name_symbol.is_some()
+        && let Some(&declaration) = name_symbol.declarations().first()
+    {
+        fields.location("firstDeclaration", declaration);
+    }
+
+    // Go: checker/tracer.go:85 FormatFlags
+    // `flags` has no `omitzero`: Go writes it always (a nil slice as `[]`).
+    fields.key("flags");
+    fields.0.push('[');
+    for (i, flag) in format_type_flags(flags).iter().enumerate() {
+        if i > 0 {
+            fields.0.push(',');
         }
+        write_json_string(fields.0, flag);
     }
+    fields.0.push(']');
 
-    // Display text
-    desc.display = display(checker, t, flags, object_flags);
-
-    desc
+    fields.text("display", &display(checker, t, flags, object_flags));
+    fields.0.push('}');
 }
 
 // Go: checker/tracer.go:329 Display
@@ -1370,45 +1071,6 @@ fn display(
         .unwrap_or_default();
     }
     String::new()
-}
-
-// Go: tracing/tracing.go:726 mapTypeIds
-fn map_type_ids(types: &[TypeId]) -> Vec<u32> {
-    // Go: a nil type maps to 0, which is the id of nil.
-    types.iter().map(|t| t.id()).collect()
-}
-
-/// Go `if x != nil { desc.X = new(x.Id()) }`.
-fn opt_id(t: TypeId) -> Option<i64> {
-    t.is_some().then_some(i64::from(t.id()))
-}
-
-// Go: tracing/tracing.go:739 getLocation
-fn get_location(node: Node) -> Option<Location> {
-    if node.is_nil() {
-        return None;
-    }
-    let file = get_source_file_of_node(node);
-    if file.is_nil() {
-        return None;
-    }
-
-    let start_pos = get_token_pos_of_node(node, file, false);
-    let (start_line, start_char) = get_ecma_line_and_utf16_character_of_position(file, start_pos);
-    let (end_line, end_char) = get_ecma_line_and_utf16_character_of_position(file, node.end());
-
-    Some(Location {
-        path: crate::frontend::tspath::to_path(source_file_file_name(file), "", false)
-            .into_string(),
-        start: Some(LineAndChar {
-            line: start_line + 1,
-            character: start_char + 1,
-        }),
-        end: Some(LineAndChar {
-            line: end_line + 1,
-            character: end_char + 1,
-        }),
-    })
 }
 
 // ---------------------------------------------------------------------------

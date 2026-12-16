@@ -1,6 +1,8 @@
 //! Port of typescript-go `checker/relater.go` lines 1827-2795.
 
 use super::checker_p32::as_strs;
+use super::relater_p2::last_parameter;
+use super::shared_rules::Doubt;
 use crate::diagnostics::Message;
 use crate::prelude::*;
 use smallvec::SmallVec;
@@ -66,7 +68,7 @@ impl Checker {
     // Go: checker/relater.go:1899 getEffectiveRestType
     pub fn get_effective_rest_type(&mut self, signature: SignatureId) -> TypeId {
         if self.signature_has_rest_parameter(signature) {
-            let last = *signature.parameters().last().expect("rest parameter");
+            let last = last_parameter(signature);
             let rest_type = self.get_type_of_symbol(last);
             if !self.is_tuple_type(rest_type) {
                 if self.is_type_any(rest_type) {
@@ -289,21 +291,29 @@ impl Checker {
         let slot = sig.resolved_type_predicate();
         let mut resolved = self.get(slot);
         if resolved.is_nil() {
-            let frame = self.begin_fact(slot);
-            if self.infers_type_predicate(sig) {
-                // avoid infinite loop
-                self.show_record(slot, self.no_type_predicate, sig.bits());
-                resolved = self.get_type_predicate_from_body(sig.declaration());
-                if resolved.is_nil() {
-                    resolved = self.no_type_predicate;
+            if Self::can_infer_type_predicate(sig) {
+                let frame = self.begin_fact(slot);
+                resolved = self.no_type_predicate;
+                if self.infers_type_predicate(sig) {
+                    // avoid infinite loop
+                    self.set_unfinished_cycle(slot, self.no_type_predicate);
+                    self.open_record(sig.bits());
+                    let inferred = self.get_type_predicate_from_body(sig.declaration());
+                    if inferred.is_some() {
+                        resolved = inferred;
+                    }
+                    resolved = self.settle_record(frame, slot, resolved);
+                } else {
+                    resolved = self.finish(frame, slot, resolved);
                 }
-                resolved = self.settle_record(frame, slot, resolved);
             } else {
+                let light = self.begin_light();
                 resolved = self.compute_type_predicate_of_signature(sig);
                 if resolved.is_nil() {
                     resolved = self.no_type_predicate;
                 }
-                resolved = self.finish(frame, slot, resolved);
+                resolved = self.set(slot, resolved);
+                self.end_light(light);
             }
         }
         self.infer_memo.read(sig.bits());
@@ -313,24 +323,26 @@ impl Checker {
         resolved
     }
 
-    /// Does the body of the function give its type predicate?
-    fn infers_type_predicate(&mut self, sig: SignatureId) -> bool {
+    /// Is it a function without a return type, so that its body can give its
+    /// type predicate?
+    fn can_infer_type_predicate(sig: SignatureId) -> bool {
         let declaration = sig.declaration();
-        if sig.target().is_some()
-            || sig.composite().is_some()
-            || declaration.is_nil()
-            || declaration.type_().is_some()
-            || !is_function_like_declaration(declaration)
-        {
-            return false;
-        }
+        sig.target().is_nil()
+            && sig.composite().is_nil()
+            && declaration.is_some()
+            && declaration.type_().is_nil()
+            && is_function_like_declaration(declaration)
+    }
+
+    /// Does the body give it? After `can_infer_type_predicate`.
+    fn infers_type_predicate(&mut self, sig: SignatureId) -> bool {
         let resolved_return_type = self.get(sig.resolved_return_type());
         (resolved_return_type.is_nil()
             || resolved_return_type.flags().intersects(TypeFlags::BOOLEAN))
             && self.get_parameter_count(sig) > 0
     }
 
-    /// The type predicate of a signature without `infers_type_predicate`.
+    /// The type predicate of a signature without `can_infer_type_predicate`.
     fn compute_type_predicate_of_signature(&mut self, sig: SignatureId) -> TypePredicateId {
         let target = sig.target();
         let composite = sig.composite();
@@ -474,10 +486,18 @@ impl Checker {
         TypePredicateId::new(&self.heap, kind, parameter_index, parameter_name, t)
     }
 
+    /// `asker` is the function whose return expressions ask for the return type
+    /// of their context. This can be the signature of the function itself, when
+    /// a call around it infers its type arguments from it. Then the evaluation
+    /// is the one of `asker`, for each checker.
     // Go: checker/relater.go:2146 isResolvingReturnTypeOfSignature
-    pub fn is_resolving_return_type_of_signature(&mut self, signature: SignatureId) -> bool {
+    pub fn is_resolving_return_type_of_signature(
+        &mut self,
+        signature: SignatureId,
+        asker: Node,
+    ) -> bool {
         for s in signature.composite().signatures() {
-            if self.is_resolving_return_type_of_signature(s) {
+            if self.is_resolving_return_type_of_signature(s, asker) {
                 return true;
             }
         }
@@ -486,6 +506,10 @@ impl Checker {
                 TypeSystemEntity::Signature(signature),
                 TypeSystemPropertyName::RESOLVED_RETURN_TYPE,
             ) >= 0;
+        if resolving && (asker.is_nil() || signature.declaration() != asker) {
+            // Who asks after the evaluation gets the type.
+            self.never_final();
+        }
         resolving
     }
 
@@ -936,7 +960,7 @@ impl Checker {
         target: TypeId,
         kind: RelationKind,
     ) -> bool {
-        if crate::fast_mode::enabled() {
+        if self.is_fast() {
             return true;
         }
         let is_template = source.flags().intersects(TypeFlags::TEMPLATE_LITERAL);
@@ -1402,6 +1426,12 @@ pub struct Relater {
     pub relation_count: i32,
     /// Not in Go: the texts of `Checker::relation_text` in this run.
     pub texts: FxHashMap<(u32, u32), (u64, [String; 2])>,
+    /// Not in Go, for `Checker::settle_doubt`: the flags of the checker before
+    /// this comparison. Set in a store (`Checker::related_in_run`).
+    pub flags_before: RelationComparisonResult,
+    /// Not in Go: only the first creator of a type decides what this
+    /// comparison finds (`Checker::settle_doubt`).
+    pub doubt: Option<Box<Doubt>>,
 }
 
 // PORT: perf. Up to this many maybe keys, membership is a linear scan of
@@ -1415,6 +1445,7 @@ const MAYBE_KEYS_SET_KEEP_CAPACITY: usize = 256;
 
 // Empties the maybe keys set. Drops a large allocation instead of keeping it,
 // so an empty set never holds more than the keep capacity.
+#[inline(always)]
 fn clear_maybe_keys_set(set: &mut RelationKeySet) {
     // Clearing an empty set still costs time in its capacity.
     if set.is_empty() {
@@ -1470,6 +1501,8 @@ impl Relater {
     // PORT: perf. Replaces the `maybeKeysSet.Delete` calls and the
     // `maybeKeys[:maybeStart]` cut of Go resetMaybeStack (relater.go:3201).
     // A cut to the scan limit or less clears the set in one step.
+    // `inline(always)`: else it is a call, 0.1% of all instructions.
+    #[inline(always)]
     pub fn truncate_maybe_keys(&mut self, maybe_start: usize) {
         if maybe_start <= MAYBE_KEYS_SCAN_LIMIT {
             clear_maybe_keys_set(&mut self.maybe_keys_set);
@@ -1546,6 +1579,9 @@ impl Checker {
             overflow,
             relation_count,
             texts,
+            // The next user sets them first.
+            flags_before: _,
+            doubt,
         } = &mut *rb;
         *error_node = Node::NIL;
         *error_chain = None;
@@ -1566,6 +1602,7 @@ impl Checker {
         if !texts.is_empty() {
             *texts = FxHashMap::default();
         }
+        debug_assert!(doubt.is_none());
     }
 }
 

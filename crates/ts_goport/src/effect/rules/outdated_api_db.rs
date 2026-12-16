@@ -3,7 +3,7 @@
 
 use super::prelude::*;
 use goport_cell::once::LazyLock;
-use goport_util::packed;
+use goport_util::packed::OUTDATED_APIS;
 
 /// Go `EffectModuleMigrationDb`: the Effect v3 APIs that v4 renamed or
 /// removed, with what Go `migrationHintText` says of each one.
@@ -12,6 +12,6 @@ use goport_util::packed;
 // v4 are not in the map: Go skips them (`MigrationTagUnchanged`), as it skips
 // a name that is not in its table.
 pub static MIGRATION_HINTS: LazyLock<FxHashMap<&'static str, &'static str>> = LazyLock::new(|| {
-    let lines = packed::unpack(packed::OUTDATED_APIS).leak().lines();
+    let lines = OUTDATED_APIS.texts().iter();
     lines.filter_map(|line| line.split_once('\t')).collect()
 });

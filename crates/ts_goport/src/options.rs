@@ -24,21 +24,7 @@ pub enum Tristate {
     True = 2,
 }
 
-impl goport_cell::list::Scalar for Tristate {
-    type Bits = u8;
-    #[inline(always)]
-    fn to_field(self) -> u8 {
-        self as u8
-    }
-    #[inline(always)]
-    fn from_field(bits: u8) -> Self {
-        match bits {
-            0 => Self::Unknown,
-            1 => Self::False,
-            _ => Self::True,
-        }
-    }
-}
+goport_cell::scalar_enum!(Tristate: Unknown False; True);
 
 impl goport_cell::list::Word for Tristate {
     #[inline(always)]

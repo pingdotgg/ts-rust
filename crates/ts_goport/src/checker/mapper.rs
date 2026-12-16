@@ -56,23 +56,9 @@ pub enum MapperData {
     Inference,
 }
 
-crate::checker::type_objects::scalar_enum!(
-    MapperData,
-    [
-        MapperData::Base,
-        MapperData::Simple,
-        MapperData::Array,
-        MapperData::ArrayToSingle,
-        MapperData::Deferred,
-        MapperData::UniqueLiteral,
-        MapperData::ReportUnreliable,
-        MapperData::ReportUnmeasurable,
-        MapperData::Restrictive,
-        MapperData::Permissive,
-        MapperData::Merged,
-        MapperData::Composite,
-        MapperData::Inference,
-    ]
+goport_cell::scalar_enum!(
+    MapperData: Base Simple Array ArrayToSingle Deferred UniqueLiteral ReportUnreliable
+        ReportUnmeasurable Restrictive Permissive Merged Composite; Inference
 );
 
 goport_cell::heap_struct! {
@@ -463,7 +449,7 @@ impl Checker {
                     // Before we commit to a particular inference (and thus lock out any further inferences),
                     // we infer from any intra-expression inference sites we have collected.
                     self.infer_from_intra_expression_sites(n);
-                    clear_cached_inferences(n.inferences());
+                    self.clear_cached_inferences(n.inferences());
                     inference.set_is_fixed(true);
                 }
                 return self.get_inferred_type(n, i);

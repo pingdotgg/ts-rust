@@ -1303,8 +1303,7 @@ impl Checker {
         // If control flow analysis was required to determine the type, it is worth caching.
         if self.flow_invocation_count != start_invocation_count {
             // PORT: Go lazily makes the nil map; the Rust map always exists.
-            let low = self.low_for_cache();
-            self.flow_type_cache.insert(node, t, low);
+            self.keep_flow_type(node, t);
         }
         t
     }

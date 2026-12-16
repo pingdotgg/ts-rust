@@ -220,13 +220,16 @@ heap_struct! {
     // Links for variances of type aliases and interface types
 
     // Go: checker/types.go:362 VarianceLinks
-    pub struct VarianceLinks: (20) [
+    pub struct VarianceLinks: (24) [
         variances: List<VarianceFlags> = 8;
         /// Not in Go. The variances depend on which type of a group is asked
         /// first. These are right after this one (`Checker::settle_variances`).
         first: SymbolId = 12;
         /// Not in Go. 1 or 2: `Checker::marker_matters` says no or yes.
         marker: u32 = 16;
+        /// Not in Go. 1: the group has the same variances when this type is
+        /// asked first, and not `first`.
+        same_as_first: u32 = 20;
     ] {}
 
     // Go: checker/types.go:380 MarkedAssignmentSymbolLinks
@@ -270,7 +273,7 @@ heap_struct! {
         declaration_requires_scope_change, set_declaration_requires_scope_change: Tristate = 5, shared; // Set by `useOuterVariableScopeInParameter` in checker when downlevel emit would change the name resolution scope inside of a parameter.
         // Go: checker/emitresolver.go:26 DeclarationLinks
         /// PORT: Go has a store of its own for this one.
-        is_visible, set_is_visible: Tristate = 7, shared; // if declaration is depended upon by exported declarations
+        is_visible, set_is_visible: Tristate = 7; // if declaration is depended upon by exported declarations
     }
 
     // PORT: Go `SymbolNodeLinks` (types.go:436) is `Checker::linked_symbol`.

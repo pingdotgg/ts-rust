@@ -133,7 +133,7 @@ pub enum RelationKey {
 /// The content of a plain relation key (Go `getRelationKey` writes `'s'`,
 /// then these three values).
 #[allow(clippy::derived_hash_with_manual_eq)]
-#[derive(Clone, Copy, Debug, Default, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Eq, Hash)]
 pub struct PlainRelationKey {
     pub source: u32,
     pub target: u32,
@@ -186,13 +186,6 @@ impl FlatKey for PlainRelationKey {
 pub(crate) fn fold_mul(x: u64, y: u64) -> u64 {
     let p = u128::from(x ^ 0x243f_6a88_85a3_08d3) * u128::from(0x9e37_79b9_7f4a_7c15 ^ y);
     (p >> 64) as u64 ^ p as u64
-}
-
-/// The key that no pair has: it marks an empty slot of `FlatMap`.
-impl Default for RelationKey {
-    fn default() -> Self {
-        RelationKey::Plain(PlainRelationKey::default())
-    }
 }
 
 impl FlatKey for RelationKey {
@@ -729,10 +722,10 @@ impl Checker {
         let mut source = source;
         let mut target = target;
         if self.is_fresh_literal_type(source) {
-            source = source.as_literal_type().regular_type();
+            source = source.regular_type();
         }
         if self.is_fresh_literal_type(target) {
-            target = target.as_literal_type().regular_type();
+            target = target.regular_type();
         }
         if source == target {
             return true;
@@ -860,7 +853,7 @@ impl Checker {
         let t = target.flags();
         // Two enum members of one kind: only the enum literal rule can hold.
         if s == t && (s == NUMBER_ENUM || s == STRING_ENUM) {
-            return source.literal_value() == target.literal_value()
+            return source.has_value_of(target)
                 && self.is_enum_type_related_to(source.symbol(), target.symbol(), error_reporter);
         }
         // A target union: only the last rule can hold.
@@ -903,8 +896,7 @@ impl Checker {
                 && s.intersects(TypeFlags::ENUM_LITERAL)
                 && t.intersects(TypeFlags::STRING_LITERAL)
                 && !t.intersects(TypeFlags::ENUM_LITERAL)
-                && source.as_literal_type().literal_value()
-                    == target.as_literal_type().literal_value()
+                && source.has_value_of(target)
             {
                 return true;
             }
@@ -915,8 +907,7 @@ impl Checker {
                 && s.intersects(TypeFlags::ENUM_LITERAL)
                 && t.intersects(TypeFlags::NUMBER_LITERAL)
                 && !t.intersects(TypeFlags::ENUM_LITERAL)
-                && source.as_literal_type().literal_value()
-                    == target.as_literal_type().literal_value()
+                && source.has_value_of(target)
             {
                 return true;
             }
@@ -955,8 +946,7 @@ impl Checker {
                 }
                 if s.intersects(TypeFlags::LITERAL)
                     && t.intersects(TypeFlags::LITERAL)
-                    && source.as_literal_type().literal_value()
-                        == target.as_literal_type().literal_value()
+                    && source.has_value_of(target)
                     && self.is_enum_type_related_to(
                         source_symbol,
                         target_symbol,
@@ -1008,8 +998,7 @@ impl Checker {
                 && (t.intersects(TypeFlags::ENUM)
                     || t.intersects(TypeFlags::NUMBER_LITERAL)
                         && t.intersects(TypeFlags::ENUM_LITERAL)
-                        && source.as_literal_type().literal_value()
-                            == target.as_literal_type().literal_value())
+                        && source.has_value_of(target))
             {
                 return true;
             }
@@ -1256,10 +1245,17 @@ impl Checker {
             head_message,
             IntersectionState::NONE,
         );
-        let (overflow, has_error_chain) = {
+        // PERF: one borrow for the three tests.
+        let ends = |r: &RefCell<Relater>| {
             let rb = r.borrow();
-            (rb.overflow, rb.error_chain.is_some())
+            let has_error_chain = rb.error_chain.is_some();
+            (rb.overflow, has_error_chain, rb.doubt.is_some())
         };
+        let (mut overflow, mut has_error_chain, has_doubt) = ends(&r);
+        if has_doubt {
+            self.settle_doubt(&r, source, target, head_message, result);
+            (overflow, has_error_chain, _) = ends(&r);
+        }
         if overflow {
             // Record this relation as having failed such that we don't attempt the overflowing operation again.
             let is_identity = Rc::ptr_eq(relation, &self.identity_relation);
@@ -2581,8 +2577,7 @@ impl Checker {
     // literal) and thus avoid appearing deeply nested.
     pub fn get_recursion_identity_target(&mut self, t: TypeId) -> TypeId {
         if t.flags().intersects(TypeFlags::INDEXED_ACCESS) {
-            let object_type = t.as_indexed_access_type().object_type();
-            return self.get_recursion_identity_target(object_type);
+            return self.get_recursion_identity_target(t.object_type());
         }
         if t.object_flags().contains(ObjectFlags::INSTANTIATED_MAPPED) {
             return self.get_recursion_identity_target_of_mapped_type(t);
@@ -2629,13 +2624,11 @@ impl Checker {
         let symbol = t.symbol();
         // Object and array literals are known not to contain recursive references and don't need a recursion identity.
         if flags.intersects(TypeFlags::OBJECT) && !self.is_object_or_array_literal_type(t) {
-            if object_flags.intersects(ObjectFlags::REFERENCE)
-                && t.as_type_reference().node().is_some()
-            {
+            if object_flags.intersects(ObjectFlags::REFERENCE) && t.node().is_some() {
                 // Deferred type references are tracked through their associated AST node. This gives us finer
                 // granularity than using their associated target because each manifest type reference has a
                 // unique AST node.
-                return as_recursion_id(t.as_type_reference().node());
+                return as_recursion_id(t.node());
             }
             if symbol.is_some()
                 && !(object_flags.intersects(ObjectFlags::ANONYMOUS)

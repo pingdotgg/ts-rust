@@ -42,13 +42,16 @@
 //! # Caches
 //!
 //! A cache of the user can keep a value with the `low` of its computation
-//! (`low_for_cache`). It must drop its values that are not final and were made
-//! since the start of a computation (`has_cached`) when
-//! - the computation or its group is lost: they can refer to lost values;
-//! - its caller does not hear what it has read, and that was something older:
-//!   a statement, or `end_final`. The `low` of a value can be the start of a
-//!   computation inside of this one, which has read that, too;
-//! - it is a statement in no other computation: a time says nothing after it.
+//! (`low_for_cache`). When a computation ends, the values that are not final
+//! and were made since its start (`has_cached`)
+//! - go away when the computation or its group is lost: they can refer to lost
+//!   values;
+//! - get its `low` or go away when its caller does not hear what it has read,
+//!   and that was something older: a statement, or `end_final`. The `low` of a
+//!   value can be the start of a computation inside of this one, which has read
+//!   that, too;
+//! - are final or go away when it is a statement in no other computation: a
+//!   time says nothing after it. But a `low` of 0 stays: never final.
 //!
 //! A statement or `end_final` can read a cached value with the `low` of a
 //! computation that has ended. The values that it leaves then go out at the end
@@ -60,7 +63,8 @@
 //! A computation that stops at a limit or reports an error is never final. Its
 //! values are in no commit, so nobody would see that another thread has
 //! published other ones for the same places. The statement can then have read
-//! both: `first_mixed` finds that, and the statement is lost.
+//! both: `first_mixed` finds that, and the statement is lost. When a statement
+//! before it has made that value, all statements are (`Ended::AllLost`).
 //!
 //! A statement that is lost many times runs with `keep`: all its values stay
 //! private, so it comes to an end.
@@ -176,6 +180,11 @@ pub enum Ended<P> {
     Group(Group<P>),
     /// The errors of the statement can be wrong. It must run again.
     Lost,
+    /// The statement has used a value that a statement before it has made, and
+    /// another thread has another one now. No private value is left, also none
+    /// from before. So all statements must run again, in their order: what the
+    /// first one computes can depend on it.
+    AllLost,
 }
 
 /// The state of the frames of one thread.
@@ -199,6 +208,8 @@ pub struct Frames<P> {
     /// `time` when a cache got its last value that is not final.
     cached: Cell<Time>,
     running: Vec<Running>,
+    /// How many computations were lost.
+    losses: u32,
     /// See `changes_older`: when a change was, and when its state was made.
     /// Both numbers grow. An older change of younger state says nothing more.
     changes: Vec<(Time, Time)>,
@@ -248,6 +259,7 @@ impl<P: Copy + PartialEq> Frames<P> {
             time: if on { 0 } else { FINAL },
             cached: Cell::new(0),
             running: Vec::new(),
+            losses: 0,
             changes: Vec::new(),
             marks: [0; MARKS],
             privates: Vec::new(),
@@ -483,6 +495,18 @@ impl<P: Copy + PartialEq> Frames<P> {
         }
     }
 
+    /// True when the running computation is inside of another one of the same
+    /// place (`begin_place`).
+    #[inline]
+    #[must_use]
+    pub fn is_in_itself(&self) -> bool {
+        self.running.split_last().is_some_and(|(running, around)| {
+            running.code != 0
+                && self.marks[place_mark(running.code)] > 1
+                && around.iter().any(|outer| outer.code == running.code)
+        })
+    }
+
     /// The computation that has begun now is a part of an outer one of the
     /// same place, when there is one.
     #[cold]
@@ -673,6 +697,27 @@ impl<P: Copy + PartialEq> Frames<P> {
         running.mark
     }
 
+    /// Begins a computation of which only the result is looked at. It leaves
+    /// nothing, and its caller sets back what it has changed of older state.
+    /// Gives what `end_trial` needs.
+    #[must_use]
+    pub fn begin_trial(&mut self, mark: u32) -> Vec<(Time, Time)> {
+        self.begin(mark);
+        std::mem::take(&mut self.changes)
+    }
+
+    /// As `lose_running`, for `begin_trial`. Also true when the trial has
+    /// changed older state.
+    ///
+    /// # Panics
+    ///
+    /// See `start`.
+    pub fn end_trial(&mut self, changes: Vec<(Time, Time)>) -> (u32, bool) {
+        let has_changed = self.has_changed_older(self.start());
+        self.changes = changes;
+        (self.lose_running(), has_changed)
+    }
+
     /// The commit of `group` has failed, and its head has a value of another
     /// thread. So its computation, which has ended, was lost and leaves
     /// nothing. Before anything else happens. Gives back the mark of its
@@ -690,7 +735,14 @@ impl<P: Copy + PartialEq> Frames<P> {
         self.drop_from(group.older as usize);
     }
 
+    /// Moves when a computation is lost.
+    #[must_use]
+    pub fn losses(&self) -> u32 {
+        self.losses
+    }
+
     fn leave_nothing(&mut self, start: Time, older: usize) {
+        self.losses += 1;
         self.drop_from(older);
         let notes = self.notes.get_mut();
         notes.truncate(notes.partition_point(|&(time, _)| time < start));
@@ -862,9 +914,12 @@ impl<P: Copy + PartialEq> Frames<P> {
             self.lose();
             return Ended::Final;
         }
+        if mixed < older {
+            self.drop_from(0);
+            return Ended::AllLost;
+        }
         if is_lost {
-            // Before `older`: a statement before this one has made it.
-            self.drop_from(if mixed < older { 0 } else { older });
+            self.drop_from(older);
             return Ended::Lost;
         }
         // A computation that stopped at a limit is never final, and so is each
@@ -1026,6 +1081,12 @@ impl<P: Copy + PartialEq> Frames<P> {
     /// is final and goes to its place at once, not here.
     pub fn put(&mut self, code: u64, place: P, value: u32) {
         self.put_with(code, place, value, self.low(), false);
+    }
+
+    /// As `put`, for a value that never goes to its place. The running
+    /// computation does not depend on it, but who reads it does.
+    pub fn put_for_job(&mut self, code: u64, place: P, value: u32) {
+        self.put_with(code, place, value, 0, false);
     }
 
     /// Sets a value that says "this is being computed", until `put` changes it.

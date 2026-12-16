@@ -30,10 +30,13 @@
 //! or one that belongs to the first place in a file (`Checker::only_for_job`).
 
 use crate::checker::frames::{Found, Report};
+use crate::checker::store_stats::Stats;
+use crate::checker::worker::keep_heap;
 use crate::effect::RelationError;
 use crate::prelude::*;
 use goport_cell::index_map::Entry;
 use goport_cell::list::Word;
+use goport_cell::store_only::StoreOnly;
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// What the check of a file makes, and what it has checked.
@@ -68,6 +71,9 @@ pub struct FileJob {
     /// How many errors in other files the job has found that were not public at
     /// once.
     errors: usize,
+    /// How often the job has found an error or added a callback, also one that
+    /// it had before. It only grows.
+    pub(super) finds: u32,
     files: FileLinks,
     /// Effect-TS/tsgo patches 002 and 004 `SourceFileLinks.relationErrors`:
     /// the relation errors of each source file, for Effect rules. Kept only
@@ -82,8 +88,37 @@ pub struct FileJob {
     // again. A second entry does nothing: equal errors are dropped.
     log: Vec<Undo>,
     /// Each list of statements is checked from its end
-    /// (`Pass::is_same_backwards`).
-    pub backwards: bool,
+    /// (`fast_check::check_backwards`).
+    pub(super) backwards: bool,
+    /// The flow loops with a trail that the job has met (`flow_order.rs`).
+    met_loops: FxIndexSet<FlowLoopKey>,
+    /// The check of the file must begin again (`Ended::AllLost`).
+    pub(super) is_lost: bool,
+    outputs: StoreOnly<Outputs>,
+}
+
+/// What the job of a file in a store needs to make the outputs of the file.
+#[derive(Default)]
+pub(crate) struct Outputs {
+    /// The checkers that have checked the file again, in another order or as
+    /// Go. They do not run. When there is one, the outputs of the file can
+    /// depend on what is checked before (`file_jobs::answer_in_job`).
+    pub others: Vec<Box<Checker>>,
+    pub(super) visible: Visible,
+    /// The aliases that the running emit has marked
+    /// (`Checker::mark_alias_symbol_as_referenced`). None when no emit runs.
+    pub(super) marked_aliases: Option<FxHashSet<SymbolId>>,
+}
+
+/// What an emit knows about the declarations. An export of another file can
+/// make one visible, and it must not depend on time if this file sees that
+/// (`Checker::make_visible`).
+#[derive(Clone, Default)]
+pub(super) struct Visible {
+    /// Go `DeclarationLinks.isVisible`.
+    pub nodes: FxHashMap<Node, bool>,
+    /// Go `DeclarationFileLinks.aliasesMarked` of the file of the job.
+    pub aliases_marked: bool,
 }
 
 /// Go `sourceFileLinks`.
@@ -154,6 +189,7 @@ enum Undo {
     Callback,
     UnreachableNode,
     Check,
+    MetLoop,
     /// The requested and the missing helpers of the file.
     Helpers(Node, ExternalEmitHelpers, ExternalEmitHelpers),
     /// A new relation error in the file.
@@ -208,6 +244,8 @@ struct NodesOfFile {
     uses: FxHashSet<(SymbolId, usize)>,
     /// The private members that are not used here. Each has an error.
     unused: FxHashSet<SymbolId>,
+    /// The errors here of public facts that no check has found.
+    errors: Vec<Diagnostic>,
 }
 
 impl ForeignNodes {
@@ -238,6 +276,30 @@ impl ForeignNodes {
         Some(nodes.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
+    fn keep_errors(&self, job: &FileJob) {
+        for (error, is_public) in job.shared_errors() {
+            if is_public
+                && error.file().is_some()
+                && let Some(mut found) = self.of(error.file())
+            {
+                found.errors.push(error.clone());
+            }
+        }
+    }
+
+    /// The errors of the public facts that jobs have found before or after the
+    /// check of their file. The check of the file of the error does not find
+    /// them again.
+    pub fn errors(&self) -> Vec<Diagnostic> {
+        let files = self.0.iter().flatten();
+        files
+            .flat_map(|found| {
+                let found = found.lock().unwrap_or_else(PoisonError::into_inner);
+                found.errors.clone()
+            })
+            .collect()
+    }
+
     /// The files with an unused private member that another file uses: the
     /// index of the other file, then the one of the class.
     pub fn hidden_uses(&self) -> Vec<(usize, usize)> {
@@ -254,6 +316,23 @@ impl ForeignNodes {
 }
 
 impl FileJob {
+    pub(crate) fn outputs(&mut self) -> &mut Outputs {
+        if !self.outputs.is_some() {
+            self.outputs = StoreOnly::new(true, Outputs::default);
+        }
+        self.outputs.get_mut().expect("a program with a store")
+    }
+
+    /// The outputs of the file are made now (`Checker::begin_emit`). Go does
+    /// that after the check of all files, so nobody sees an error of it.
+    pub(crate) fn emits(&self) -> bool {
+        self.marked_aliases().is_some()
+    }
+
+    pub(super) fn marked_aliases(&self) -> Option<&FxHashSet<SymbolId>> {
+        self.outputs.get()?.marked_aliases.as_ref()
+    }
+
     pub fn with_errors(errors: impl IntoIterator<Item = Diagnostic>) -> Self {
         let mut job = Self::default();
         job.add_public_errors(errors);
@@ -276,9 +355,17 @@ impl FileJob {
     /// The errors that other jobs need, and true for each that its file has in
     /// any case (`Reach::All`). The others are for a file that comes later.
     pub(crate) fn shared_errors(&self) -> impl Iterator<Item = (&Diagnostic, bool)> {
-        (self.diagnostics.all().iter().zip(&self.reach))
+        let others = self.outputs.get().into_iter();
+        let others = others.flat_map(|outputs| outputs.others.iter().map(|other| &other.job));
+        (std::iter::once(self).chain(others))
+            .flat_map(|job| job.diagnostics.all().iter().zip(&job.reach))
             .filter(|&(_, &reach)| reach != Reach::Job)
             .map(|(error, &reach)| (error, reach == Reach::All))
+    }
+
+    /// The `shared_errors` that their files have in any case.
+    pub(crate) fn public_errors(&self) -> impl Iterator<Item = (&Diagnostic, bool)> {
+        self.shared_errors().filter(|&(_, is_public)| is_public)
     }
 
     /// The fact that has found an error or added a callback is public.
@@ -329,6 +416,7 @@ impl FileJob {
                     nodes.truncate(nodes.len() - 1);
                 }
                 Undo::Check => self.checked.truncate(self.checked.len() - 1),
+                Undo::MetLoop => self.met_loops.truncate(self.met_loops.len() - 1),
                 Undo::Helpers(file, requested, missing) => {
                     let links = self.files.get(file);
                     links.requested_external_emit_helpers = requested;
@@ -381,18 +469,78 @@ impl Checker {
         links.effect_checked = true;
     }
 
+    /// As `begin_file`, for a check of the file of `first` from its end
+    /// (`fast_check::check_backwards`). Nobody reports what it finds, so no other
+    /// job gets a fact with an error from it.
+    pub(crate) fn begin_file_backwards(&mut self, file: Node, first: &FileJob) {
+        self.begin_file_again(file, first);
+        self.job.backwards = true;
+        self.job.special = Some(Reach::Job);
+    }
+
     /// As `begin_file`, for the second check of the file of `first`. The facts
     /// of the first check are there, so it does not find their errors.
-    pub(crate) fn begin_file_again(&mut self, file: Node, first: &FileJob) {
+    fn begin_file_again(&mut self, file: Node, first: &FileJob) {
         self.begin_file(file);
-        let errors = first.shared_errors().filter(|(_, is_public)| *is_public);
-        let errors = errors.map(|(error, _)| error.clone());
+        let errors = first.public_errors().map(|(error, _)| error.clone());
         self.job.add_public_errors(errors);
+    }
+
+    /// The job of `file` is lost. It begins again, and finds the values of the
+    /// other threads.
+    #[cold]
+    pub(super) fn begin_lost_file(&mut self, file: Node) {
+        Stats::add(|stats| &stats.lost_files, 1);
+        let mut old = std::mem::take(&mut self.job);
+        self.end_file();
+        self.begin_file_again(file, &old);
+        self.job.backwards = old.backwards;
+        self.job.special = old.special;
+        // As for a lost statement (`FileJob::undo`, `FileJob::log`).
+        let callbacks = old.deferred_diagnostic_callbacks.into_iter();
+        let callbacks = callbacks.filter(|callback| callback.reach == Reach::All);
+        self.job.deferred_diagnostic_callbacks.extend(callbacks);
+        self.job.renamed_binding_elements_in_types = old.renamed_binding_elements_in_types;
+        let links = old.files.get(file);
+        let deferred_nodes = std::mem::take(&mut links.deferred_nodes);
+        let identifier_check_nodes = std::mem::take(&mut links.identifier_check_nodes);
+        let mine = self.source_file_links(file);
+        mine.deferred_nodes = deferred_nodes;
+        mine.identifier_check_nodes = identifier_check_nodes;
+        self.was_canceled = false;
+        self.limit_decides.set(false);
+        self.first_file_decides = false;
+        self.cycle_decides = false;
+        let foreign = self.foreign_nodes.get();
+        if let Some(mut found) = foreign.and_then(|foreign| foreign.of(file)) {
+            found.has_ended = false;
+            found.unused.clear();
+        }
+    }
+
+    /// The job has worked for a file before or after the check of the file. So
+    /// this keeps the errors of the facts that are public now, for the check of
+    /// their files (`ForeignNodes::errors`).
+    pub(crate) fn keep_errors(&mut self) {
+        for other in &mut self.job.outputs().others {
+            other.produce_deferred_diagnostics();
+        }
+        self.produce_deferred_diagnostics();
+        if let Some(foreign) = self.foreign_nodes.get() {
+            foreign.keep_errors(&self.job);
+        }
     }
 
     /// The job ends. Nothing that only this job can know stays in the checker.
     pub(crate) fn end_file(&mut self) {
-        self.job = FileJob::default();
+        let mut job = std::mem::take(&mut self.job);
+        if let Some(outputs) = job.outputs.get_mut() {
+            // The heap of a worker holds objects that all use.
+            let others = outputs.others.drain(..);
+            others
+                .filter(|other| other.has_frames())
+                .for_each(keep_heap);
+        }
         self.open_variances = OpenVariances::default();
         self.frames.drop_private_values();
         // These memos can have types of the private values.
@@ -404,7 +552,9 @@ impl Checker {
         self.applicable_index_infos.clear();
         self.popped_contextual_info = Default::default();
         // It keeps the texts of types. Who prints a type asks for the types of
-        // its parts, and what comes after that can depend on it.
+        // its parts, and what comes after that can depend on it. It also has
+        // the module specifiers of the texts, and each job must look them up
+        // itself (`modulespecifiers::host::Lookups`).
         self.type_to_string_nodebuilder = None;
     }
 
@@ -428,6 +578,17 @@ impl Checker {
     /// needs the fact must find them.
     pub(crate) fn report_to_reader<T>(&mut self, compute: impl FnOnce(&mut Self) -> T) -> T {
         self.with_special_errors(Reach::Later, compute)
+    }
+
+    /// Runs a trial (`try_out`): Go does not always do this work here. So no
+    /// other job gets a fact with an error, a callback or a node for its file.
+    pub(super) fn find_alone<T>(&mut self, run: impl FnOnce(&mut Self) -> T) -> T {
+        self.with_special_errors(Reach::Job, run)
+    }
+
+    /// `find_alone` or `report_first` runs.
+    fn finds_alone(&self) -> bool {
+        self.job.special == Some(Reach::Job)
     }
 
     fn with_special_errors<T>(&mut self, reach: Reach, run: impl FnOnce(&mut Self) -> T) -> T {
@@ -483,6 +644,7 @@ impl Checker {
 
     /// Go `c.diagnostics.Add(diagnostic)`.
     pub(crate) fn add_error(&mut self, diagnostic: Diagnostic) -> &mut Diagnostic {
+        self.job.finds += 1;
         let errors = self.job.diagnostics.all().len();
         let at = self.job.diagnostics.add_at(diagnostic);
         if at == errors {
@@ -510,9 +672,10 @@ impl Checker {
         {
             return;
         }
-        // An error without a file is in the result of the job, too.
         let is_foreign = file.is_some() && file != self.checking_file;
-        let special = if CYCLE_CODES.contains(&code) {
+        // Each checker of Go that needs a missing global type has the error. A
+        // job that is lost must not have it, when nobody else needs the type.
+        let special = if file.is_nil() || CYCLE_CODES.contains(&code) {
             Some(Reach::Job)
         } else {
             job.special
@@ -596,6 +759,7 @@ impl Checker {
 
     // Go: checker/checker.go:14243 addDeferredDiagnostic
     pub fn add_deferred_diagnostic(&mut self, callback: Rc<dyn Fn(&mut Checker)>) {
+        self.job.finds += 1;
         let at = self.job.deferred_diagnostic_callbacks.len();
         let in_statement = self.frames.runs_only_statements();
         self.job.deferred_diagnostic_callbacks.push(Callback {
@@ -609,7 +773,7 @@ impl Checker {
         self.log_change(Undo::Callback);
         // Go drops a callback that another one adds. So who needs the same fact
         // in a statement must add it again.
-        if in_statement || self.job.callback.is_some() {
+        if in_statement || self.job.callback.is_some() || self.finds_alone() {
             self.only_for_job();
         } else if self.foreign_nodes.is_some() {
             self.wait_to_share(Found::Callback(at));
@@ -640,6 +804,15 @@ impl Checker {
             self.cycle_decides();
             self.job.deferred_diagnostic_callbacks = Vec::new();
         }
+    }
+
+    /// True when the job meets the loop for the first time (`flow_order.rs`).
+    pub(super) fn is_new_loop(&mut self, key: FlowLoopKey) -> bool {
+        let is_new = self.job.met_loops.insert(key);
+        if is_new {
+            self.log_change(Undo::MetLoop);
+        }
+        is_new
     }
 
     pub(crate) fn add_unreachable_node(&mut self, node: Node) {
@@ -681,7 +854,7 @@ impl Checker {
         if file == self.checking_file {
             return false;
         }
-        if self.can_know_loop() {
+        if self.can_know_loop() || self.finds_alone() {
             // As for an error (`wait_to_share`).
             self.only_for_job();
         } else if let Some(mut found) = foreign.of(file)
