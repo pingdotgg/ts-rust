@@ -148,7 +148,7 @@ struct Checked {
 /// A doubt about the order of types is not worth more
 /// (`Checker::order_is_open`): alone, a file that uses Effect takes a second.
 /// The number is the same in each run.
-const MOST_INSTANTIATIONS: u32 = 10_000;
+const MOST_TYPES: u32 = 8_000;
 
 /// Why `check_alone` has no answer.
 const ENDS_EARLY: &str = "the check has ended";
@@ -187,8 +187,6 @@ type InLine = (Node, Vec<Node>);
 /// A checker of Go checks the files of `line`. A thread of a checker calls it.
 fn check_line(me: usize, line: Vec<InLine>, check: Check) -> Vec<AsGo> {
     let mut checker = Checker::as_go(me);
-    // The start of `checker` has ended this for the thread.
-    goport_cell::writers::begin();
     let mut checked = FxHashSet::default();
     let (results, _) = with_lookups(|| {
         let results = line.into_iter().map(|(file, imports)| {
@@ -202,6 +200,8 @@ fn check_line(me: usize, line: Vec<InLine>, check: Check) -> Vec<AsGo> {
         });
         results.collect()
     });
+    // The start of `checker`, which shares nothing, has ended this for the thread.
+    goport_cell::writers::begin();
     results
 }
 
@@ -572,9 +572,9 @@ impl Pass {
         }
         let mut cause = None;
         if has_sign {
-            let most_instantiations = if has_doubt { MOST_INSTANTIATIONS } else { 0 };
+            let most_types = if has_doubt { MOST_TYPES } else { 0 };
             let answer = &checked.diagnostics;
-            match self.check_alone(me, checker, i, answer, most_instantiations, check) {
+            match self.check_alone(me, checker, i, answer, most_types, check) {
                 // Both answers are of some order. This one is the same in each run.
                 Err(ENDS_EARLY) if has_doubt && !self.is_stopped() => {}
                 Ok(found) if has_limit => {
@@ -672,7 +672,7 @@ impl Pass {
         checker: &mut Checker,
         i: usize,
         answer: &[Diagnostic],
-        most_instantiations: u32,
+        most_types: u32,
         check: Check,
     ) -> Result<Checked, &'static str> {
         let signs = {
@@ -688,21 +688,22 @@ impl Pass {
         let mut answer = answer.to_vec();
         for round in 1.. {
             let mut alone = Box::new(Checker::of_one_file(me, file));
-            let is_stopped = if most_instantiations == 0 {
+            let is_stopped = if most_types == 0 {
                 OfThreads::clone(&self.stopped)
             } else {
                 OfThreads::new(AtomicBool::new(false))
             };
             alone.is_stopped = Some(OfThreads::clone(&is_stopped));
-            alone.job_order.most_instantiations = most_instantiations;
-            // The start of `alone` has ended this for the thread.
-            goport_cell::writers::begin();
+            alone.job_order.most_types = most_types;
             let (found, _) = with_lookups(|| {
                 for &import in &imports {
                     check(&mut alone, self.files[import]);
                 }
                 AsGo::new(&mut alone, file, check)
             });
+            // The start of `alone`, which shares nothing, has ended this for the
+            // thread.
+            goport_cell::writers::begin();
             if self.is_stopped() || is_stopped.load(Ordering::Relaxed) {
                 // The check can have ended early.
                 return Err(ENDS_EARLY);
