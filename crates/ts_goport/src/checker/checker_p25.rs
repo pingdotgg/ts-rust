@@ -84,15 +84,15 @@ impl Checker {
                 t_object_flags.intersects(ObjectFlags::SINGLE_SIGNATURE_TYPE),
             ),
         );
+        let is_single = (target.object_flags()).intersects(ObjectFlags::SINGLE_SIGNATURE_TYPE);
+        if is_single && self.has_frames() {
+            // Its mapper holds the `m` of its first creator (checker.go:22899). So
+            // each job makes its own type.
+            self.never_final();
+            self.note_first(key, m);
+        }
         let mut result = self.known_instantiation(key);
         if result.is_some() {
-            // Its mapper holds the `m` of its first creator (checker.go:22899).
-            if target
-                .object_flags()
-                .intersects(ObjectFlags::SINGLE_SIGNATURE_TYPE)
-            {
-                self.first_decides();
-            }
             return result;
         }
         // Go adds the target as the instantiation with its own type
@@ -114,7 +114,7 @@ impl Checker {
         let mut new_mapper =
             self.new_type_mapper_shared(outer_type_parameters, self.list(&type_arguments));
         let target_object_flags = target.object_flags();
-        if target_object_flags.intersects(ObjectFlags::SINGLE_SIGNATURE_TYPE) && m.is_some() {
+        if is_single && m.is_some() {
             new_mapper = self.combine_type_mappers(new_mapper, m);
         }
         let outer = self.begin_instantiation();
@@ -143,31 +143,11 @@ impl Checker {
             };
             self.carry_type_variable_flags(result, &type_arguments);
             let slot = self.end_instantiation(outer, key);
-            let mut is_open = open_list.is_some();
-            if target_object_flags.intersects(ObjectFlags::SINGLE_SIGNATURE_TYPE)
-                && self.has_frames()
-            {
-                // The type has `m`. While an inference context of `m` is open,
-                // the type belongs to the job that makes the inferences.
-                let time = m.open_since();
-                if time != FINAL {
-                    self.sees_unfinished(time);
-                    is_open = true;
-                }
-            }
-            let winner = if is_open {
+            if is_single || open_list.is_some() {
                 self.set(slot, result)
             } else {
                 self.set_final(slot, result)
-            };
-            // Another thread was faster, so the type has the `m` of its job (as
-            // for a hit).
-            if winner != result
-                && target_object_flags.intersects(ObjectFlags::SINGLE_SIGNATURE_TYPE)
-            {
-                self.first_decides();
             }
-            winner
         }
     }
 
