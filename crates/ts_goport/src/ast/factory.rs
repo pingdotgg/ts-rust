@@ -367,7 +367,9 @@ impl NodeFactory {
         if let (Some(memory), true) = (&self.memory, self.sets_parents()) {
             // A factory of a parsed file has no hooks.
             let node = self.make_linked(&memory.nodes, kind, class, bits, flags, slots);
-            if let Parse::Freeable(ids) = &self.parse {
+            if let Parse::Freeable(ids) = &self.parse
+                && kind != SyntaxKind::SourceFile
+            {
                 ids.give(node);
             }
             return node;
