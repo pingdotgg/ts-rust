@@ -612,16 +612,17 @@ fn import_symbols(c: &mut Checker, import_adder: &mut dyn ImportAdder, symbols: 
 // TryGetAutoImportableReferenceFromTypeNode converts import type references in a type node
 // to simple type references and returns the transformed type node and the symbols that need
 // to be imported.
-// PORT: the Go closure appends to the local `symbols` slice; here that list
-// is the visitor's `ctx`. Go `map[*ast.IdentifierNode]*ast.Symbol` is
+// PORT: Go `map[*ast.IdentifierNode]*ast.Symbol` is
 // `FxHashMap<Node, SymbolId>`.
 pub fn try_get_auto_importable_reference_from_type_node(
     import_type_node: Node,
     id_to_symbol: &FxHashMap<Node, SymbolId>,
 ) -> (Node, Vec<SymbolId>) {
-    let factory = NodeFactory::new_with_hooks(NodeFactoryHooks::default());
-    let mut visitor = new_node_visitor(
-        |node: Node, visitor: &mut NodeVisitor<'_, Vec<SymbolId>>| -> Node {
+    let factory = NodeFactory::new();
+    let symbols_to_import = RefCell::new(Vec::new());
+    let mut visitor = VisitWith {
+        factory: &factory,
+        visit: &|visitor, node| {
             if is_literal_import_type_node(node) && node.qualifier().is_some() {
                 // Symbol for the left-most thing after the dot
                 let first_identifier = get_first_identifier(node.qualifier());
@@ -633,7 +634,7 @@ pub fn try_get_auto_importable_reference_from_type_node(
                     // if symbol is missing then this doesn't come from a synthesized import type node
                     // it has to be an import type node authored by the user and thus it has to be valid
                     // it can't refer to reserved internal symbol names and such
-                    return node.visit_each_child(visitor);
+                    return visit_each_child(visitor, node);
                 }
                 let name = get_name_for_exported_symbol(symbol, false /*preferCapitalized*/);
                 let qualifier = if name != first_identifier.text() {
@@ -646,24 +647,20 @@ pub fn try_get_auto_importable_reference_from_type_node(
                 } else {
                     node.qualifier()
                 };
-                visitor.ctx.push(symbol);
-                let type_arguments = visitor.visit_nodes(node.type_argument_list());
+                symbols_to_import.borrow_mut().push(symbol);
+                let type_arguments = visit_nodes(visitor, node.type_argument_list());
                 return factory.new_type_reference_node(qualifier, type_arguments);
             }
-            visitor.visit_each_child(node)
+            visit_each_child(visitor, node)
         },
-        Some(&factory),
-        NodeVisitorHooks::default(),
-        Vec::new(),
-    );
+    };
 
     let type_node = visitor.visit_node(import_type_node);
     crate::go_assert!(
         type_node.is_nil() || is_type_node(type_node),
         "expected a type node"
     );
-    let symbols_to_import = std::mem::take(&mut visitor.ctx);
-    (type_node, symbols_to_import)
+    (type_node, symbols_to_import.into_inner())
 }
 
 // Go: ls/autoimport/import_adder.go:465 getNameForExportedSymbol

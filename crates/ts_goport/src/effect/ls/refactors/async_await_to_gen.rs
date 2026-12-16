@@ -43,12 +43,13 @@ fn rewrite(ctx: &ActionContext<'_, '_>, description: &str, as_fn: bool, with_fai
             let errors = RefCell::new(&mut errors);
             let data = find_module_identifier(sf, "Data");
             let is_exported = is_exported(function);
-            let mut visitor = new_node_visitor(
-                |node: Node, v| {
+            let mut visitor = VisitWith {
+                factory: f,
+                visit: &|v, node| {
                     if node.kind() != SyntaxKind::AwaitExpression {
-                        return v.visit_each_child(node);
+                        return visit_each_child(v, node);
                     }
-                    let promise = arrow(f, &[], v.visit_node(node.expression()));
+                    let promise = arrow(f, &[], visit_node(v, node.expression()));
                     let (method, argument) = if with_failures {
                         let mut errors = errors.borrow_mut();
                         let name = format!("Error{}", errors.len() + 1);
@@ -61,10 +62,7 @@ fn rewrite(ctx: &ActionContext<'_, '_>, description: &str, as_fn: bool, with_fai
                     let made = call(f, made, &[argument]);
                     f.new_yield_expression(f.new_token(SyntaxKind::AsteriskToken), made)
                 },
-                Some(f),
-                NodeVisitorHooks::default(),
-                (),
-            );
+            };
             f.deep_clone_node(visitor.visit_node(get_function_like_body(function)))
         };
         set_parent_in_children(body);

@@ -60,6 +60,9 @@ pub struct FileJob {
     /// type of the expression that was found. It can come from an inference
     /// that runs. So another thread of a store must not see it.
     pub assertion_types: FxHashMap<Node, TypeId>,
+    /// In a store: the types of `assertion_types` that come from the first
+    /// pass over the arguments of a call. They count only when the call fails.
+    pub early_assertion_types: FxHashMap<Node, TypeId>,
     /// The number of errors before each check.
     checked: FxIndexMap<(Once, u32), usize>,
     /// How many errors in other files the job has found that were not public at
@@ -404,6 +407,9 @@ impl Checker {
         self.aliases_in_exports.clear();
         self.applicable_index_infos.clear();
         self.popped_contextual_info = Default::default();
+        // It keeps the texts of types. Who prints a type asks for the types of
+        // its parts, and what comes after that can depend on it.
+        self.type_to_string_nodebuilder = None;
     }
 
     /// The running computation needs something that each job must find itself.

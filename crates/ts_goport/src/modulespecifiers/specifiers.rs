@@ -4,11 +4,11 @@ use crate::prelude::*;
 
 use super::compare::count_path_components;
 use super::deps;
-use super::packagejson::{ExportsOrImports, JSONValue, VersionPaths};
 use super::preferences::{ModuleSpecifierPreferences, get_module_specifier_preferences};
 use super::tspath;
 use super::types::*;
 use super::util::*;
+use crate::frontend::packagejson::{ExportsOrImports, JSONValueType, JsonAny, VersionPaths};
 
 // Go: modulespecifiers/specifiers.go:19 GetModuleSpecifiers
 // PORT: `checker` is `&mut` because the Rust checker methods take `&mut self`.
@@ -1209,14 +1209,17 @@ fn try_directory_with_package_json(
         let conditions = deps::get_conditions(options, import_mode);
 
         let mut from_exports = String::new();
-        if let Some(content) = package_json_content.filter(|c| c.fields.exports.is_present()) {
+        let exports = package_json_content
+            .map(|content| &content.fields.path_fields.exports)
+            .filter(|exports| exports.is_present());
+        if let Some(exports) = exports {
             from_exports = try_get_module_name_from_exports(
                 options,
                 host,
                 &path_obj.file_name,
                 &package_root_path,
                 &package_name,
-                &content.fields.exports,
+                exports,
                 &conditions,
             );
         }
@@ -1227,7 +1230,7 @@ fn try_directory_with_package_json(
                 ..Default::default()
             };
         }
-        if package_json_content.is_some_and(|c| c.fields.exports.is_present()) {
+        if exports.is_some() {
             return PkgJsonDirAttemptResult {
                 module_file_to_try: path_obj.file_name.clone(),
                 blocked_by_exports: true,
@@ -1238,12 +1241,12 @@ fn try_directory_with_package_json(
 
     let mut version_paths = VersionPaths::default();
     if let Some(content) = package_json_content {
-        if matches!(content.fields.types_versions, JSONValue::Object(_)) {
-            version_paths = content.get_version_paths().clone();
+        if content.fields.path_fields.types_versions.type_ == JSONValueType::OBJECT {
+            version_paths = content.get_version_paths(None);
         }
     }
     let version_paths_paths = version_paths.get_paths();
-    if let Some(paths) = &version_paths_paths {
+    if let Some(paths) = version_paths_paths {
         let sub_module_name = &path_obj.file_name[package_root_path.len() + 1..];
         let from_paths = try_get_module_name_from_paths(
             sub_module_name,
@@ -1269,19 +1272,19 @@ fn try_directory_with_package_json(
     // If the file is the main module, it can be imported by the package name
     let mut main_file_relative = "index.js".to_string();
     if let Some(content) = package_json_content {
-        if content.fields.typings.valid {
-            main_file_relative = content.fields.typings.value.clone();
-        } else if content.fields.types.valid {
-            main_file_relative = content.fields.types.value.clone();
-        } else if content.fields.main.valid {
-            main_file_relative = content.fields.main.value.clone();
+        let paths = &content.fields.path_fields;
+        if let Some(main) = [&paths.typings, &paths.types, &paths.main]
+            .into_iter()
+            .find(|main| main.valid)
+        {
+            main_file_relative = main.value.clone();
         }
     }
 
     if !main_file_relative.is_empty()
         && !(maybe_blocked_by_types_versions
             && deps::match_pattern_or_exact(
-                &deps::try_parse_patterns(version_paths_paths.as_ref()),
+                &deps::try_parse_patterns(version_paths_paths),
                 &main_file_relative,
             ) != deps::Pattern::default())
     {
@@ -1291,7 +1294,8 @@ fn try_directory_with_package_json(
         // package got pulled into the program anyway, e.g. transitively through a file that *is* reachable. It
         // happens very easily in fourslash tests though, since every test file listed gets included. See
         // importNameCodeFix_typesVersions.ts for an example.)
-        let package_type = package_json_content.map_or("", |c| c.fields.type_.value.as_str());
+        let package_type =
+            package_json_content.map_or("", |c| c.fields.header_fields.type_.value.as_str());
         if is_package_main_file(
             &module_file_to_try,
             &package_root_path,
@@ -1450,14 +1454,12 @@ fn try_get_module_name_from_package_json_imports(
         .get_contents()
         .expect("package.json contents")
         .fields
+        .path_fields
         .imports;
-    match imports {
-        JSONValue::NotPresent | JSONValue::Array(_) | JSONValue::String(_) => {
-            return String::new(); // not present or invalid for imports
-        }
-        JSONValue::Object(top) => {
+    match &imports.value {
+        JsonAny::ExportsObject(top) => {
             let conditions = deps::get_conditions(options, import_mode);
-            for (k, value) in top {
+            for (k, value) in top.iter() {
                 if k == "#" || k == "#/" || !k.starts_with('#') {
                     continue; // invalid imports entry
                 }
@@ -1490,7 +1492,7 @@ fn try_get_module_name_from_package_json_imports(
                 }
             }
         }
-        _ => {}
+        _ => {} // not present or invalid for imports
     }
 
     String::new()
@@ -1630,9 +1632,8 @@ fn try_get_module_name_from_exports_or_imports(
     is_imports: bool,
     prefer_ts_extension: bool,
 ) -> String {
-    match exports {
-        JSONValue::NotPresent => String::new(),
-        JSONValue::String(str_value) => {
+    match &exports.value {
+        JsonAny::String(str_value) => {
             // possible strada bug? Always uses compilerOptions of the host project, not those applicable to the targeted package.json!
             let mut output_file = String::new();
             let mut declaration_file = String::new();
@@ -1879,8 +1880,8 @@ fn try_get_module_name_from_exports_or_imports(
             }
             String::new()
         }
-        JSONValue::Array(arr) => {
-            for e in arr {
+        JsonAny::ExportsArray(arr) => {
+            for e in arr.iter() {
                 let result = try_get_module_name_from_exports_or_imports(
                     options,
                     host,
@@ -1899,9 +1900,9 @@ fn try_get_module_name_from_exports_or_imports(
             }
             String::new()
         }
-        JSONValue::Object(obj) => {
+        JsonAny::ExportsObject(obj) => {
             // conditional mapping
-            for (key, value) in obj {
+            for (key, value) in obj.iter() {
                 if key == "default"
                     || conditions.iter().any(|c| c == key)
                     || conditions.iter().any(|c| c == "types")
@@ -1926,7 +1927,6 @@ fn try_get_module_name_from_exports_or_imports(
             }
             String::new()
         }
-        JSONValue::Null => String::new(),
         _ => String::new(),
     }
 }
@@ -2047,7 +2047,7 @@ fn get_module_specifier_with_preferences(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modulespecifiers::packagejson::InfoCacheEntry;
+    use crate::frontend::packagejson::{self, InfoCacheEntry};
     use crate::modulespecifiers::symlinks::KnownSymlinks;
     use std::sync::Arc;
 
@@ -2161,13 +2161,15 @@ mod tests {
             ("./SRC/", "pkg/SRC/a.js"),
             ("./src/", "pkg/src/a.js"),
         ] {
+            let package_json = format!(r#"{{ "exports": "{target}" }}"#);
+            let fields = packagejson::parse(package_json.as_bytes()).unwrap();
             let got = try_get_module_name_from_exports_or_imports(
                 &CompilerOptions::default(),
                 &host,
                 "/project/node_modules/pkg/src/a.js",
                 "/project/node_modules/pkg",
                 "pkg",
-                &JSONValue::String(target.to_string()),
+                &fields.path_fields.exports,
                 &[],
                 MatchingMode::Directory,
                 false,
