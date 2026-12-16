@@ -557,6 +557,7 @@ impl Pass {
         let file = self.files[i];
         checker.forget_signs();
         let (diagnostics, lookups) = with_lookups(|| check(checker, file));
+        checker.end_restrictive_forms();
         let firsts = checker.job_order.firsts.take();
         let has_limit = checker.limit_decides.take();
         let own_order_decides = checker.job_order.own_order_decides.take();
