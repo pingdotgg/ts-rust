@@ -1048,7 +1048,7 @@ impl Binder<'_> {
     // Go: binder/binder.go:567 finishFlowLabel
     //
     // PORT: a label with fewer than two antecedents is not in the flow graph.
-    // The next `create_branch_label` uses it and its list again.
+    // The next `create_branch_label` uses it again, with a new list.
     pub(super) fn finish_flow_label(&mut self, label: FlowNodeId) -> FlowNodeId {
         let antecedents = label.antecedents();
         let flow = match *antecedents {
