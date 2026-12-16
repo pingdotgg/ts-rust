@@ -40,7 +40,6 @@ use goport_cell::index_map::Entry;
 use goport_cell::list::Word;
 use goport_cell::store_only::StoreOnly;
 use std::cell::Cell;
-use std::cmp::Reverse;
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// What the check of a file makes, and what it has checked.
@@ -525,6 +524,22 @@ impl FileJob {
         self.log.push(Undo::Kept(at));
         true
     }
+}
+
+/// Adds `node` to `mine`, and before it the functions around it that are in
+/// `nodes`. Go meets a function before the ones in it. Other jobs can leave the
+/// inner one first (`Checker::finds_alone`), and a check that starts there
+/// resolves the call around it inside of itself.
+fn add_after_outer(mine: &mut FxIndexSet<Node>, nodes: &FxIndexSet<Node>, node: Node) {
+    let mut outer = get_containing_function(node);
+    while outer.is_some() {
+        if nodes.contains(&outer) && !mine.contains(&outer) {
+            add_after_outer(mine, nodes, outer);
+            break;
+        }
+        outer = get_containing_function(outer);
+    }
+    mine.insert(node);
 }
 
 impl Checker {
@@ -1124,14 +1139,11 @@ impl Checker {
             return false;
         };
         let taken = std::mem::replace(&mut self.job.taken, found.nodes.len());
-        // Go meets a function before the ones in it. Other jobs can leave the
-        // inner one first (`finds_alone`), and a check that starts there
-        // resolves the call around it inside of itself.
-        let mut nodes: Vec<_> = found.nodes.iter().skip(taken).copied().collect();
-        nodes.sort_by_key(|node| (node.pos(), Reverse(node.end())));
         let mine = &mut self.source_file_links(file).deferred_nodes;
         let old = mine.len();
-        mine.extend(nodes);
+        for &node in found.nodes.iter().skip(taken) {
+            add_after_outer(mine, &found.nodes, node);
+        }
         if mine.len() > old {
             return true;
         }
