@@ -209,6 +209,9 @@ enum Undo {
     Helpers(Node, ExternalEmitHelpers, ExternalEmitHelpers),
     /// A new relation error in the file.
     RelationError(Node),
+    /// The signature of a function has got more from the context. It had these
+    /// type parameters and this `this` before (`FileJob::late_signatures`).
+    Signature(SignatureId, List<TypeId>, SymbolId),
 }
 
 /// A check that runs once for each symbol or node.
@@ -410,6 +413,19 @@ impl FileJob {
         self.log.len() as u32
     }
 
+    /// The signatures that have got more from a context since `changes` was
+    /// `mark`, with the type parameters and the `this` that they had before.
+    pub(super) fn late_signatures(&self, mark: u32) -> Vec<(SignatureId, List<TypeId>, SymbolId)> {
+        let changes = self.log.iter().skip(mark as usize);
+        let late = changes.filter_map(|change| match *change {
+            Undo::Signature(signature, type_parameters, this) => {
+                Some((signature, type_parameters, this))
+            }
+            _ => None,
+        });
+        late.collect()
+    }
+
     /// No computation runs, so nothing is taken back any more.
     pub(super) fn keep_changes(&mut self) {
         self.log.clear();
@@ -452,6 +468,8 @@ impl FileJob {
                 Undo::RelationError(file) => {
                     self.relation_errors.entry(file).or_default().pop();
                 }
+                // `Checker::undo_changes` has done it.
+                Undo::Signature(..) => {}
             }
         }
         let public = (kept..errors).filter(|&at| self.reach.get(at) == Some(&Reach::All));
@@ -833,6 +851,16 @@ impl Checker {
         if self.has_frames() {
             self.job.log.push(undo);
         }
+    }
+
+    /// `signature` gets type parameters or a `this` from the context of its
+    /// function. It can be older than the running computation.
+    pub(super) fn change_signature(&mut self, signature: SignatureId) {
+        self.log_change(Undo::Signature(
+            signature,
+            signature.type_parameters(),
+            signature.this_parameter(),
+        ));
     }
 
     // Go: checker/checker.go:14243 addDeferredDiagnostic

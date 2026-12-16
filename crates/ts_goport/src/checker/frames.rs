@@ -1596,7 +1596,7 @@ impl Checker {
         if self.shares() {
             let start = self.frames.values.start();
             let mark = self.frames.values.lose_running();
-            let _ = self.job.undo(mark);
+            let _ = self.undo_changes(mark);
             self.lose_memos(start);
         }
     }
@@ -1633,8 +1633,23 @@ impl Checker {
 
     /// Takes back what a lost computation has changed in the job.
     fn undo_job(&mut self, mark: u32) {
-        Stats::add(|stats| &stats.undone_errors, self.job.undo(mark));
+        let errors = self.undo_changes(mark);
+        Stats::add(|stats| &stats.undone_errors, errors);
         self.forget_printed_types();
+    }
+
+    /// The part of `undo_job` that a trial needs, too. Returns how many errors
+    /// are gone.
+    fn undo_changes(&mut self, mark: u32) -> usize {
+        for (signature, type_parameters, this) in self.job.late_signatures(mark) {
+            // All threads see the signature when its function is checked.
+            let checked = ContextChecked(signature.declaration());
+            if self.get(checked) == NodeCheckFlags::NONE {
+                signature.set_type_parameters(type_parameters);
+                signature.set_this_parameter(this);
+            }
+        }
+        self.job.undo(mark)
     }
 
     /// The values go to their slots in one step, or none of them does because
@@ -1828,7 +1843,7 @@ impl Checker {
         let start = self.frames.values.start();
         self.close_inference_contexts(start);
         let (mark, has_changed) = self.frames.values.end_trial(changes);
-        self.job.undo(mark);
+        self.undo_changes(mark);
         self.lose_memos(start);
         self.set_back(older);
         (result, has_changed)
@@ -1969,7 +1984,7 @@ impl Checker {
         let is_good =
             self.end_quiet_statement(&emit.statement) || !self.end_statement(emit.statement);
         if !is_good {
-            self.job.undo(emit.changes);
+            self.undo_changes(emit.changes);
             self.job.outputs().visible = emit.visible;
             self.forget_specifiers(emit.lookups);
             self.frames.costs.get_mut().forget();
