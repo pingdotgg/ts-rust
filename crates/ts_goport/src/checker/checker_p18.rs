@@ -666,8 +666,6 @@ impl Checker {
         let nested = walk.found.len() as u32;
         // For each star, the length of the list before it.
         let mut star_starts: Frees<Vec<u32>> = frees(Vec::new());
-        // The first export with a name, and a later star that has another symbol for it.
-        let mut collisions: Frees<Vec<(u32, Node)>> = frees(Vec::new());
         for node in export_stars {
             // PORT: Go `node.ModuleSpecifier()` panics for other kinds,
             // and the port `module_specifier()` returns nil. An export
@@ -714,27 +712,23 @@ impl Checker {
                 }
                 walk.found[number as usize - 1].before = first;
                 let (target, source) = (walk.export(first).symbol, walk.export(number).symbol);
-                if self.resolve_symbol(target) != self.resolve_symbol(source) {
-                    collisions.push((first, node));
+                let is_same = self.resolve_symbol(target) == self.resolve_symbol(source);
+                let FoundExport { name, before, .. } = *walk.export(first);
+                // It's not an error if the file with multiple `export *`s with duplicate names exports a member with that name itself
+                if is_same || name == INTERNAL_SYMBOL_NAME_EXPORT_EQUALS || before > start {
+                    continue;
                 }
+                // PORT: Go reports after the last star, in the random order of
+                // its map. Diagnostics are sorted later.
+                let star = export_stars[star_starts.partition_point(|&at| at < first) - 1];
+                let diagnostic = create_diagnostic_for_node(
+                    node,
+                    diag::Module_0_has_already_exported_a_member_named_1_Consider_explicitly_re_exporting_to_resolve_the_ambiguity,
+                    args![&get_text_of_node(star.module_specifier()), name],
+                );
+                self.add_diagnostic(diagnostic);
             }
             walk.repeats.truncate(kept);
-        }
-        // PORT: Go reports in the random order of its map. Diagnostics are sorted later.
-        collisions.sort_by_key(|&(first, _)| first);
-        for &(first, node) in &collisions {
-            let FoundExport { name, before, .. } = *walk.export(first);
-            // It's not an error if the file with multiple `export *`s with duplicate names exports a member with that name itself
-            if name == INTERNAL_SYMBOL_NAME_EXPORT_EQUALS || before > start {
-                continue;
-            }
-            let star = export_stars[star_starts.partition_point(|&at| at < first) - 1];
-            let diagnostic = create_diagnostic_for_node(
-                node,
-                diag::Module_0_has_already_exported_a_member_named_1_Consider_explicitly_re_exporting_to_resolve_the_ambiguity,
-                args![&get_text_of_node(star.module_specifier()), name],
-            );
-            self.add_diagnostic(diagnostic);
         }
         if is_type_only_star {
             let star = StarExport::alloc(&self.heap);
