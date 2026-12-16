@@ -336,9 +336,11 @@ impl Checker {
             }
             resolved = self.combine_symbol_tables(early_symbols, late_symbols);
             self.open_tables.pop();
-            // A merged member has more declarations than before.
+            // A merged member has more declarations than before. So its errors
+            // depend on who has asked for this table before the class is
+            // checked, and the check backwards does not show it.
             if late_symbols.is_some() && resolved.len() < early_symbols.len() + late_symbols.len() {
-                self.cycle_decides();
+                self.reach_limit();
             }
             resolved = self.settle_part(frame, table, resolved);
         } else if !self.open_tables.is_empty()
