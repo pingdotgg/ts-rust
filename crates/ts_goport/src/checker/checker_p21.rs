@@ -312,8 +312,8 @@ impl Checker {
             }
             i -= 1;
         }
-        // An older entry can be the one that this looks for. In a store the
-        // `begin_fact` of the caller finds that.
+        // An older entry can be the one that this looks for: see
+        // `push_type_resolution`.
         -1
     }
 
