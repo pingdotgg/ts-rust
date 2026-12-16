@@ -4,6 +4,27 @@ use crate::diagnostics::Message;
 use crate::gostd::Context;
 use crate::prelude::*;
 
+/// The type of a chain of spreads: `{ ...a, b, ...c }`.
+// PERF: in Go the type of a step is garbage after the next step. The heap of a
+// checker frees nothing by itself, so n spreads left n * n / 2 members there.
+// Here a step gives the table of the step before it back, and the properties
+// of a step are in Rust memory until the chain ends.
+pub(crate) struct Spread {
+    pub t: TypeId,
+    /// The properties of `t` when a step made it: `finish_spread` gives them
+    /// to the type. Only the chain knows such a type.
+    properties: Option<Vec<SymbolId>>,
+}
+
+impl From<TypeId> for Spread {
+    fn from(t: TypeId) -> Self {
+        Self {
+            t,
+            properties: None,
+        }
+    }
+}
+
 // PORT: Go `checkObjectLiteral` builds its result with a closure
 // (`createObjectLiteralType`) that reads these locals by reference. The
 // locals live in this struct so the closure can become a method.
@@ -177,7 +198,7 @@ impl Checker {
             all_properties_table = SymbolTable::new(&self.heap);
         }
         let properties_table = SymbolTable::new(&self.heap);
-        let mut spread = self.empty_object_type;
+        let mut spread = Spread::from(self.empty_object_type);
         self.push_cached_contextual_type(node);
         let contextual_type = self.get_apparent_type_of_contextual_type(node, ContextFlags::NONE);
         let mut contextual_type_has_pattern = false;
@@ -327,7 +348,7 @@ impl Checker {
             } else if member_decl.kind() == SyntaxKind::SpreadAssignment {
                 if !st.properties_array.is_empty() {
                     let object_literal_type = self.check_object_literal_create_type(&st);
-                    spread = self.get_spread_type(
+                    spread = self.add_spread(
                         spread,
                         object_literal_type,
                         node_symbol,
@@ -356,10 +377,10 @@ impl Checker {
                         );
                     }
                     st.offset = st.properties_array.len();
-                    if self.is_error_type(spread) {
+                    if self.is_error_type(spread.t) {
                         continue;
                     }
-                    spread = self.get_spread_type(
+                    spread = self.add_spread(
                         spread,
                         merged_type,
                         node_symbol,
@@ -372,7 +393,7 @@ impl Checker {
                         diag::Spread_types_may_only_be_created_from_object_types,
                         args![],
                     );
-                    spread = self.error_type;
+                    spread = self.error_type.into();
                 }
                 continue;
             } else {
@@ -419,13 +440,13 @@ impl Checker {
             st.properties_array.push(member);
         }
         self.pop_contextual_type();
-        if self.is_error_type(spread) {
+        if self.is_error_type(spread.t) {
             return self.error_type;
         }
-        if spread != self.empty_object_type {
+        if spread.t != self.empty_object_type {
             if !st.properties_array.is_empty() {
                 let object_literal_type = self.check_object_literal_create_type(&st);
-                spread = self.get_spread_type(
+                spread = self.add_spread(
                     spread,
                     object_literal_type,
                     node_symbol,
@@ -439,6 +460,7 @@ impl Checker {
             }
             // remap the raw emptyObjectType fed in at the top into a fresh empty object literal type, unique to this use site
             let st_ref = &st;
+            let spread = self.finish_spread(spread);
             return self.map_type(spread, &mut |c: &mut Checker, t: TypeId| {
                 if t == c.empty_object_type {
                     return c.check_object_literal_create_type(st_ref);
@@ -586,43 +608,73 @@ impl Checker {
     // Go: checker/checker.go:13638 getSpreadType
     pub fn get_spread_type(
         &mut self,
-        mut left: TypeId,
-        mut right: TypeId,
+        left: TypeId,
+        right: TypeId,
         symbol: SymbolId,
         object_flags: ObjectFlags,
         readonly: bool,
     ) -> TypeId {
+        let spread = self.add_spread(left.into(), right, symbol, object_flags, readonly);
+        self.finish_spread(spread)
+    }
+
+    /// The type of a chain of `add_spread`, complete.
+    pub(crate) fn finish_spread(&mut self, spread: Spread) -> TypeId {
+        if let Some(properties) = spread.properties {
+            spread.t.set_properties(self.list(&properties));
+        }
+        spread.t
+    }
+
+    /// `left = getSpreadType(left, right, ..)` for one step of a chain.
+    pub(crate) fn add_spread(
+        &mut self,
+        mut spread: Spread,
+        mut right: TypeId,
+        symbol: SymbolId,
+        object_flags: ObjectFlags,
+        readonly: bool,
+    ) -> Spread {
+        let mut left = spread.t;
         if left.flags().intersects(TypeFlags::ANY) || right.flags().intersects(TypeFlags::ANY) {
-            return self.any_type;
+            return self.any_type.into();
         }
         if left.flags().intersects(TypeFlags::UNKNOWN)
             || right.flags().intersects(TypeFlags::UNKNOWN)
         {
-            return self.unknown_type;
+            return self.unknown_type.into();
         }
         if left.flags().intersects(TypeFlags::NEVER) {
-            return right;
+            return right.into();
         }
         if right.flags().intersects(TypeFlags::NEVER) {
-            return left;
+            return spread;
         }
         left = self.try_merge_union_of_object_type_and_empty_object(left, readonly);
+        if left != spread.t {
+            spread = left.into();
+        }
         if left.flags().intersects(TypeFlags::UNION) {
             if self.check_cross_product_union(&[left, right]) {
-                return self.map_type(left, &mut |c: &mut Checker, t: TypeId| {
-                    c.get_spread_type(t, right, symbol, object_flags, readonly)
-                });
+                return self
+                    .map_type(left, &mut |c: &mut Checker, t: TypeId| {
+                        c.get_spread_type(t, right, symbol, object_flags, readonly)
+                    })
+                    .into();
             }
-            return self.error_type;
+            return self.error_type.into();
         }
         right = self.try_merge_union_of_object_type_and_empty_object(right, readonly);
         if right.flags().intersects(TypeFlags::UNION) {
+            left = self.finish_spread(spread);
             if self.check_cross_product_union(&[left, right]) {
-                return self.map_type(right, &mut |c: &mut Checker, t: TypeId| {
-                    c.get_spread_type(left, t, symbol, object_flags, readonly)
-                });
+                return self
+                    .map_type(right, &mut |c: &mut Checker, t: TypeId| {
+                        c.get_spread_type(left, t, symbol, object_flags, readonly)
+                    })
+                    .into();
             }
-            return self.error_type;
+            return self.error_type.into();
         }
         if right.flags().intersects(
             TypeFlags::BOOLEAN_LIKE
@@ -633,11 +685,12 @@ impl Checker {
                 | TypeFlags::NON_PRIMITIVE
                 | TypeFlags::INDEX,
         ) {
-            return left;
+            return spread;
         }
         if self.is_generic_object_type(left) || self.is_generic_object_type(right) {
+            left = self.finish_spread(spread);
             if self.is_empty_object_type(left) {
-                return right;
+                return right.into();
             }
             // When the left type is an intersection, we may need to merge the last constituent of the
             // intersection with the right type. For example when the left type is 'T & { a: string }'
@@ -652,10 +705,13 @@ impl Checker {
                     let last = new_types.len() - 1;
                     new_types[last] =
                         self.get_spread_type(last_left, right, symbol, object_flags, readonly);
-                    return self.get_intersection_type(&new_types);
+                    return self.get_intersection_type(&new_types).into();
                 }
             }
-            return self.get_intersection_type(&[left, right]);
+            return self.get_intersection_type(&[left, right]).into();
+        }
+        if spread.properties.is_some() {
+            left.layout_members().clear(&self.heap);
         }
         let members = SymbolTable::new(&self.heap);
         // PERF: names are `Name`s, so the set and the member
@@ -684,7 +740,15 @@ impl Checker {
         if of_right != 0 {
             in_order = self.has_plain_property_order(right);
         }
-        for left_prop in self.get_properties_of_type(left) {
+        let known;
+        let left_properties: &[SymbolId] = match &spread.properties {
+            Some(properties) => properties,
+            None => {
+                known = self.get_properties_of_type(left);
+                &known
+            }
+        };
+        for &left_prop in left_properties {
             let left_name = left_prop.name();
             if skipped_private_members.contains(&left_name)
                 || !self.is_spreadable_property(left_prop)
@@ -742,15 +806,36 @@ impl Checker {
         if members.slots() != of_right {
             in_order = of_right == 0 && self.has_plain_property_order(left);
         }
-        let spread =
-            self.new_anonymous_type_ex(symbol, members, in_order, &[], &[], &spread_index_infos);
-        spread.set_object_flags(
-            spread.object_flags()
+        let t = self.new_anonymous_type_ex(
+            symbol,
+            SymbolTable::NIL, /*members*/
+            in_order,
+            &[],
+            &[],
+            &spread_index_infos,
+        );
+        t.set_object_flags(
+            t.object_flags()
                 | ObjectFlags::OBJECT_LITERAL
                 | ObjectFlags::CONTAINS_OBJECT_OR_ARRAY_LITERAL
                 | ObjectFlags::CONTAINS_SPREAD
                 | object_flags,
         );
+        t.as_structured_type().set_members(members);
+        let properties: Vec<SymbolId> = if in_order {
+            members.values().collect()
+        } else {
+            self.get_named_members_vec(members, symbol)
+        };
+        debug_assert!(!in_order || properties == self.get_named_members_vec(members, symbol));
+        let spread = Spread {
+            t,
+            properties: Some(properties),
+        };
+        if self.tracer.is_some() {
+            // `--generateTrace` prints each type at the end.
+            return self.finish_spread(spread).into();
+        }
         spread
     }
 

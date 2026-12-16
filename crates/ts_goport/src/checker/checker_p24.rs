@@ -1579,6 +1579,31 @@ impl Checker {
         if members.is_empty() {
             return List::NIL;
         }
+        let scratch = self.find_named_members(members, container);
+        let result = self.list(&scratch.symbols);
+        self.named_members_scratch = scratch;
+        result
+    }
+
+    /// `get_named_members` for a list that no type keeps.
+    pub fn get_named_members_vec(
+        &mut self,
+        members: SymbolTable,
+        container: SymbolId,
+    ) -> Vec<SymbolId> {
+        let scratch = self.find_named_members(members, container);
+        let result = scratch.symbols.clone();
+        self.named_members_scratch = scratch;
+        result
+    }
+
+    /// The buffers of `get_named_members` with the result in `symbols`. The
+    /// caller puts them back into the checker.
+    fn find_named_members(
+        &mut self,
+        members: SymbolTable,
+        container: SymbolId,
+    ) -> NamedMembersScratch {
         // The buffers are reused across calls. They are taken out of the
         // checker so `symbol_is_value` can take it; a nested call (through
         // alias resolution) finds them empty and uses its own.
@@ -1607,9 +1632,7 @@ impl Checker {
             symbols.clear();
             symbols.extend(keys.iter().map(|key| key.symbol));
         }
-        let result = self.list(&scratch.symbols);
-        self.named_members_scratch = scratch;
-        result
+        scratch
     }
 
     /// The order of Go `getNamedMembers` for `scratch.symbols`, which are
