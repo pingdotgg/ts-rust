@@ -3901,8 +3901,8 @@ fn get_declaration_diagnostics_for_file(source_file: Node) -> Vec<Diagnostic> {
     }
 
     let host = new_emit_host(source_file);
-    let find = |_| get_declaration_diagnostics_worker(host.clone(), source_file);
-    let work = || run_as_statement(source_file, find);
+    let work =
+        || run_as_statement(|_| get_declaration_diagnostics_worker(host.clone(), source_file));
     let (diagnostics, lookups) = with_lookups(|| {
         file_jobs::answer_in_job(source_file, work, |a, b| fast_check::is_equal(a, b))
     });

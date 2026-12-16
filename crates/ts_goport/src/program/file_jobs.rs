@@ -243,19 +243,19 @@ pub(crate) fn answer_in_job<R>(
     answer
 }
 
-/// Runs `work`, which asks the checker of a worker of a store about `file`, the
-/// one that it has checked, as one statement (`Checker::begin_emit`). When it
-/// is lost, some answers can be wrong. Then it runs again, and gets back what
-/// it has made.
-pub(crate) fn run_as_statement<R>(file: Node, mut work: impl FnMut(Option<R>) -> R) -> R {
+/// Runs `work`, which asks the checker of a worker of a store about the file
+/// that it has checked, as one statement (`Checker::begin_emit`). When it is
+/// lost, some answers can be wrong. Then it runs again, and gets back what it
+/// has made.
+pub(crate) fn run_as_statement<R>(mut work: impl FnMut(Option<R>) -> R) -> R {
     if worker_index().is_none() || !with_worker_checker(|checker| checker.has_frames()) {
         return work(None);
     }
     let mut lost = None;
     for round in 0.. {
-        let statement = with_worker_checker(|checker| checker.begin_emit(file, round));
+        let statement = with_worker_checker(|checker| checker.begin_emit(round));
         let result = work(lost);
-        if with_worker_checker(|checker| checker.end_emit(file, statement)) {
+        if with_worker_checker(|checker| checker.end_emit(statement)) {
             return result;
         }
         lost = Some(result);

@@ -662,7 +662,7 @@ impl<P: Copy + PartialEq> Frames<P> {
             self.depends_on(low);
             return None;
         }
-        self.take(running, low)
+        self.take(&running, low)
     }
 
     /// The running computation ends. All threads see its value, so its caller
@@ -682,7 +682,7 @@ impl<P: Copy + PartialEq> Frames<P> {
         if made.is_empty() {
             return None;
         }
-        self.take(running, low)
+        self.take(&running, low)
     }
 
     /// True when the running computation depends on nothing but itself, and no
@@ -819,8 +819,8 @@ impl<P: Copy + PartialEq> Frames<P> {
     /// Takes the private values of `running` out of the list. Those that depend
     /// on something before its start stay there: a statement inside of it has
     /// left them, or the computation depends on it (`low`).
-    fn take(&mut self, running: Running, low: Time) -> Option<Group<P>> {
-        let Running { start, mark, .. } = running;
+    fn take(&mut self, running: &Running, low: Time) -> Option<Group<P>> {
+        let Running { start, mark, .. } = *running;
         let older = running.older as usize;
         let mut values = Vec::with_capacity(self.privates.len() - older);
         while self.privates.len() > older {
@@ -959,7 +959,7 @@ impl<P: Copy + PartialEq> Frames<P> {
         // value that was made in it: `low` lowers theirs. But a statement
         // inside can have left values that depend on this one, and `low` does
         // not say so.
-        match self.take(running, low) {
+        match self.take(&running, low) {
             Some(group) => Ended::Group(group),
             None => Ended::Final,
         }
@@ -1007,7 +1007,7 @@ impl<P: Copy + PartialEq> Frames<P> {
             mark: 0,
             code: 0,
         };
-        self.take(all, FINAL)
+        self.take(&all, FINAL)
     }
 
     /// No computation runs.

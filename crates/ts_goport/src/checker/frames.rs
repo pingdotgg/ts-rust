@@ -1913,7 +1913,7 @@ impl Checker {
             if is_last {
                 self.reach_limit();
             }
-            // After the check of a file only `end_emit` can check it again.
+            // After the check of a file only `begin_emit` can check it again.
             let is_late = self.checking_file.is_nil() && self.frames.values.is_idle();
             let statement = self.frames.values.begin_statement(is_last || is_late);
             // `run` begins to count at 0 (`Checker::expression`).
@@ -1954,16 +1954,16 @@ impl Checker {
         pin_print_scope();
     }
 
-    /// `run_statement` in two parts, for the transforms of an emit of `file`: they
-    /// borrow the checker for each question. `round`: how many times they were
-    /// lost.
-    pub(crate) fn begin_emit(&mut self, file: Node, round: usize) -> EmitStatement {
+    /// `run_statement` in two parts, for the transforms of an emit: they borrow
+    /// the checker for each question. `round`: how many times they were lost.
+    pub(crate) fn begin_emit(&mut self, round: usize) -> EmitStatement {
         if self.frames.values.is_idle() {
+            if std::mem::take(&mut self.job.outputs().is_check_lost) {
+                self.check_lost_file();
+            }
             self.job.keep_changes();
         }
-        let is_unchecked = !self.source_file_links(file).type_checked;
         let outputs = self.job.outputs();
-        outputs.is_unchecked = is_unchecked;
         outputs.marked_aliases = Some(FxHashSet::default());
         let visible = outputs.visible.clone();
         EmitStatement {
@@ -1974,17 +1974,13 @@ impl Checker {
         }
     }
 
-    /// False when the statement is lost: the transforms of `file` must run
-    /// again.
-    pub(crate) fn end_emit(&mut self, file: Node, emit: EmitStatement) -> bool {
+    /// False when the statement is lost: the transforms must run again.
+    pub(crate) fn end_emit(&mut self, emit: EmitStatement) -> bool {
         self.job.outputs().marked_aliases = None;
         let is_good =
             self.end_quiet_statement(&emit.statement) || !self.end_statement(emit.statement);
         if !is_good {
             self.job.undo(emit.changes);
-            if self.job.is_lost {
-                self.check_again(file);
-            }
             self.job.outputs().visible = emit.visible;
             self.forget_specifiers(emit.lookups);
             self.frames.costs.get_mut().forget();
@@ -2029,8 +2025,9 @@ impl Checker {
             Ended::Lost => true,
             Ended::AllLost => {
                 self.lose_memos(0);
-                self.job.is_lost = true;
-                true
+                self.job.is_lost = self.checking_file.is_some();
+                self.job.outputs().is_check_lost = !self.job.is_lost;
+                !self.job.is_lost
             }
         };
         if lost {

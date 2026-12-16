@@ -34,6 +34,7 @@ use crate::checker::store_stats::Stats;
 use crate::checker::worker::keep_heap;
 use crate::effect::RelationError;
 use crate::effect::flow_types::FlowTypes;
+use crate::gostd::context;
 use crate::prelude::*;
 use goport_cell::index_map::Entry;
 use goport_cell::list::Word;
@@ -113,16 +114,19 @@ pub struct FileJob {
 /// What the job of a file in a store needs to make the outputs of the file.
 #[derive(Default)]
 pub(crate) struct Outputs {
+    /// The file of the job. `Checker::checking_file` is it only while the check
+    /// of the file runs.
+    pub(super) file: Node,
     /// The checkers that have checked the file again, in another order or as
     /// Go. They do not run. When there is one, the outputs of the file can
     /// depend on what is checked before (`file_jobs::answer_in_job`).
     pub others: Others,
+    /// A print has lost the values of the check (`Ended::AllLost`).
+    pub(super) is_check_lost: bool,
     pub(super) visible: Visible,
     /// The aliases that the running emit has marked
     /// (`Checker::mark_alias_symbol_as_referenced`). None when no emit runs.
     pub(super) marked_aliases: Option<FxHashSet<SymbolId>>,
-    /// The running emit is for a file that this job did not check.
-    pub(super) is_unchecked: bool,
 }
 
 /// Checkers beside the one of the thread. The heap of a worker holds objects
@@ -360,12 +364,6 @@ impl FileJob {
         self.marked_aliases().is_some()
     }
 
-    pub(super) fn emits_unchecked(&self) -> bool {
-        self.outputs
-            .get()
-            .is_some_and(|outputs| outputs.is_unchecked)
-    }
-
     pub(super) fn marked_aliases(&self) -> Option<&FxHashSet<SymbolId>> {
         self.outputs.get()?.marked_aliases.as_ref()
     }
@@ -522,6 +520,9 @@ impl Checker {
         let errors = self.start_errors.iter();
         let errors = errors.filter(|error| error.file == file).cloned();
         self.job = FileJob::with_errors(errors);
+        if self.has_frames() {
+            self.job.outputs().file = file;
+        }
         let has_rules = self.has_frames() && self.compiler_options.effect.is_some();
         self.job.flow_types = FlowTypes::new(has_rules, FxHashMap::default);
     }
@@ -555,10 +556,51 @@ impl Checker {
         self.job.add_public_errors(errors);
     }
 
-    /// The job of `file` is lost. It begins again, and finds the values of the
+    /// The check of `file` is lost. It begins again, and finds the values of the
     /// other threads.
     #[cold]
     pub(super) fn begin_lost_file(&mut self, file: Node) {
+        self.begin_lost_job(file);
+        let foreign = self.foreign_nodes.get();
+        if let Some(mut found) = foreign.and_then(|foreign| foreign.of(file)) {
+            found.has_ended = false;
+            found.unused.clear();
+        }
+    }
+
+    /// This job has checked its file. It can print the file without that
+    /// (`FileJobs::run_rest`).
+    pub(super) fn has_checked_file(&self) -> bool {
+        let outputs = self.job.outputs.get();
+        let links = outputs.and_then(|outputs| self.find_source_file_links(outputs.file));
+        links.is_some_and(|links| links.type_checked)
+    }
+
+    /// A print has lost the values of the check of its file. Some of them are
+    /// right only when the check makes them, so the file is checked again. Its
+    /// errors are known. When it finds others, the order of the jobs decides.
+    #[cold]
+    pub(super) fn check_lost_file(&mut self) {
+        if !self.has_checked_file() || self.is_canceled() {
+            return;
+        }
+        let file = self.job.outputs().file;
+        let ctx = context::background();
+        let errors = self.get_diagnostics_exported(&ctx, file).len();
+        let outputs = std::mem::take(self.job.outputs());
+        // The first check has told its signs. In this one, a loop that the first
+        // one has walked counts as a loop of another job.
+        let limit = self.limit_decides.get();
+        let (first, cycle) = (self.first_file_decides, self.cycle_decides);
+        self.begin_lost_job(file);
+        let again = self.get_diagnostics_exported(&ctx, file).len();
+        self.limit_decides.set(limit);
+        self.first_file_decides = first || again != errors;
+        self.cycle_decides = cycle;
+        *self.job.outputs() = outputs;
+    }
+
+    fn begin_lost_job(&mut self, file: Node) {
         Stats::add(|stats| &stats.lost_files, 1);
         let mut old = std::mem::take(&mut self.job);
         self.end_file();
@@ -580,28 +622,6 @@ impl Checker {
         self.limit_decides.set(false);
         self.first_file_decides = false;
         self.cycle_decides = false;
-    }
-
-    /// The check of `file` begins again, so others can leave it nodes again.
-    pub(super) fn open_file(&mut self, file: Node) {
-        let foreign = self.foreign_nodes.get();
-        if let Some(mut found) = foreign.and_then(|foreign| foreign.of(file)) {
-            found.has_ended = false;
-            found.unused.clear();
-        }
-    }
-
-    /// After the check of `file` its values are lost. Some of them only the
-    /// check finds: a statement inside of a computation closes a circle, and the
-    /// job runs each statement once. So all of it runs again. Its errors are
-    /// known, and other nodes still come late.
-    #[cold]
-    pub(super) fn check_again(&mut self, file: Node) {
-        let was_checked = self.source_file_links(file).type_checked;
-        self.begin_lost_file(file);
-        if was_checked {
-            self.get_diagnostics_exported(&crate::gostd::context::background(), file);
-        }
     }
 
     /// The job has worked for a file before or after the check of the file. So

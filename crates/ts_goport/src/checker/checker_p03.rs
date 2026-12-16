@@ -218,7 +218,6 @@ impl Checker {
                 return self.reach_limit();
             }
             self.begin_lost_file(source_file);
-            self.open_file(source_file);
             self.forget_specifiers(lookups);
         }
     }
