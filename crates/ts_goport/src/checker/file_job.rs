@@ -118,7 +118,7 @@ pub struct FileJob {
     /// Nodes that other jobs have left came last here (`take_foreign_nodes`). Go
     /// checks them between the others.
     pub(crate) has_late_nodes: bool,
-    pub(crate) doubts: Vec<Doubt>,
+    pub(crate) doubts: Vec<FileDoubt>,
     /// A callback of a public fact has read what only this job knows. In Go who
     /// needs the fact makes that text itself. So it also finds there what only a
     /// reader finds (`report_to_reader`).
@@ -231,7 +231,7 @@ enum Reach {
 /// Why the check of another file can have another result than its job. The job
 /// does not see it when it takes the fact from this one.
 #[derive(Clone, Debug)]
-pub(crate) enum Doubt {
+pub(crate) enum FileDoubt {
     /// The file has an error from a callback of this job, with a text that only
     /// this job knows. The text in Go is the one of its own check.
     Text(Node),
@@ -1043,7 +1043,7 @@ impl Checker {
         let Some(declaration) = first else {
             return false;
         };
-        self.job.doubts.push(Doubt::Use(declaration));
+        self.job.doubts.push(FileDoubt::Use(declaration));
         if !is_printed {
             self.only_for_job();
         }
@@ -1244,13 +1244,13 @@ impl Checker {
             job.reach[at] = job.reach[at].max(reach);
             if is_foreign && job.callback == Some(Reach::All) {
                 let error = job.diagnostics.all()[at].clone();
-                job.doubts.push(Doubt::Error(error));
+                job.doubts.push(FileDoubt::Error(error));
             }
             self.only_for_job();
         } else if in_statement && job.callback == Some(Reach::All) {
             job.reported.push(at);
             if is_foreign && self.has_read_unfinished() {
-                self.job.doubts.push(Doubt::Text(file));
+                self.job.doubts.push(FileDoubt::Text(file));
             }
             return;
         } else if in_statement && is_foreign {
@@ -1376,7 +1376,7 @@ impl Checker {
             if !found.makers.contains(&reader) {
                 let callbacks = self.job.callback.map(|_| &found.callbacks);
                 let dropped = in_text.into_iter().chain(callbacks).flatten();
-                let doubts = dropped.map(|&file| Doubt::Dropped(file, reader));
+                let doubts = dropped.map(|&file| FileDoubt::Dropped(file, reader));
                 self.job.doubts.extend(doubts);
             }
         }
@@ -1470,7 +1470,7 @@ impl Checker {
     /// finds it.
     fn note_dropped(&mut self, file: Node) {
         if self.is_for_other_job(file) {
-            let doubt = Doubt::Dropped(file, self.who_drops());
+            let doubt = FileDoubt::Dropped(file, self.who_drops());
             self.job.doubts.push(doubt);
         }
     }
