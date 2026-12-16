@@ -477,12 +477,7 @@ impl Checker {
     /// program is checked as Go does. True when this job had another one before.
     #[cold]
     #[inline(never)]
-    pub fn note_first_of(
-        &self,
-        question: impl Hash,
-        answer: impl Hash,
-        is_public: bool,
-    ) -> bool {
+    pub fn note_first_of(&self, question: impl Hash, answer: impl Hash, is_public: bool) -> bool {
         // A guess leaves nothing.
         if !self.has_frames() || self.job_order.guess.get().is_some() {
             return false;
@@ -699,9 +694,7 @@ impl Checker {
             true => self.nesting(t, stack, max_depth),
             false => Nesting::No,
         };
-        if nesting != Nesting::No
-            || !self.shared_rules.creators
-            || flags.intersects(side.unsure())
+        if nesting != Nesting::No || !self.shared_rules.creators || flags.intersects(side.unsure())
         {
             return self.flags_of(nesting, side);
         }
