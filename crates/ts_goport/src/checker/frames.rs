@@ -963,10 +963,11 @@ pub enum Found {
 }
 
 impl Word for Found {
+    // `from_bits(0)`, no value, is an index that no job has. It wraps to 0.
     fn to_bits(self) -> u32 {
         match self {
-            Self::Error(at) => at as u32 * 2 + 1,
-            Self::Callback(at) => at as u32 * 2 + 2,
+            Self::Error(at) => (at as u32).wrapping_mul(2).wrapping_add(1),
+            Self::Callback(at) => (at as u32).wrapping_mul(2).wrapping_add(2),
         }
     }
     fn from_bits(bits: u32) -> Self {
