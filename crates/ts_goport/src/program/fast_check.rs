@@ -448,7 +448,11 @@ impl Pass {
             let file = self.files[i];
             with_checker_at(me, |checker| {
                 #[cfg(debug_assertions)]
-                checker.ask_random(file, &self.files);
+                if let Some(mut job) = checker.ask_random(file, &self.files) {
+                    self.add_errors_for_others(&job, usize::MAX, false);
+                    let globals = job.diagnostics.get_global_diagnostics();
+                    self.lock().globals.extend(globals);
+                }
                 checker.begin_file(file);
                 // The types of all other files are there. So another worker
                 // gives no other answer: only a new store does.
