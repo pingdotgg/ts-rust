@@ -212,7 +212,7 @@ impl TscCompilationHooks for CheckBin {
         if options.pretty.is_unknown() && !options.show_config.is_true() {
             let mut options = (**options).clone();
             options.pretty = Tristate::False;
-            command_line.set_compiler_options(Rc::new(options));
+            command_line.set_compiler_options(Arc::new(options));
         }
     }
 
@@ -231,7 +231,7 @@ impl TscCompilationHooks for CheckBin {
     ) -> Result<(), ExitStatus> {
         let mut options = (**config.compiler_options()).clone();
         options.no_emit = Tristate::True;
-        config.set_compiler_options(Rc::new(options));
+        config.set_compiler_options(Arc::new(options));
         Ok(())
     }
 

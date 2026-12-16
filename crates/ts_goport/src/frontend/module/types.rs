@@ -246,7 +246,7 @@ impl Eq for dyn ModeAwareKey + '_ {}
 // the resolution state compares them by pointer with the resolver options.
 pub trait ModuleResolvedProjectReference {
     fn config_name(&self) -> &str;
-    fn compiler_options(&self) -> Option<Rc<CompilerOptions>>;
+    fn compiler_options(&self) -> Option<Arc<CompilerOptions>>;
 }
 
 // Go: module/types.go:29 NodeResolutionFeatures

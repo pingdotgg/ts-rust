@@ -505,7 +505,11 @@ impl Pass {
             let file = self.files[i];
             with_checker_at(me, |checker| {
                 #[cfg(debug_assertions)]
-                checker.ask_random(file, &self.files);
+                if let Some(mut job) = checker.ask_random(file, &self.files) {
+                    self.add_errors_for_others(usize::MAX, job.public_errors());
+                    let globals = job.diagnostics.get_global_diagnostics();
+                    self.lock().globals.extend(globals);
+                }
                 checker.begin_file(file);
                 // The types of all other files are there. So another worker
                 // gives no other answer: only a new store does.
@@ -621,10 +625,17 @@ impl Pass {
                 }
             }
         }
+        let is_silent = has_cycle && cycles.is_empty();
         let has_cycle = has_cycle || cycles.iter().any(|&(_, place, ..)| place == i);
         let has_sign = self.workers && (limit || first);
         let redo = |why| Stats::add_redo(|| format!("{}: {why}", source_file_file_name(file)));
-        if has_cycle
+        if is_silent && self.workers {
+            // Go keeps what a value inside of the cycle had when the cycle
+            // closed, and no error tells it. This job or another one can have
+            // made that value again, without the cycle.
+            depends_on_order = true;
+            redo("a cycle without an error");
+        } else if has_cycle
             && self.workers
             && !is_equal(&check_backwards(checker, file, check), &checked.diagnostics)
         {
@@ -729,6 +740,10 @@ impl Pass {
         let (found, _) = with_lookups(|| check(&mut alone, self.files[i]));
         // The start of `alone` has ended this for the thread.
         goport_cell::writers::begin();
+        if alone.was_canceled() {
+            // The pass has ended, and the program is checked again.
+            return Ok(());
+        }
         let errors = alone.job.diagnostics.all().iter();
         self.add_errors_for_others(i, errors.map(|error| (error, false)));
         let mut mine = checker.start_global_diagnostics();
@@ -770,9 +785,7 @@ impl Pass {
                 })
         };
         if let Some(LaterError { job, file, .. }) = state.later_errors.iter().find(hidden) {
-            Stats::add_redo(|| {
-                format!("{}: hides an error that {} met", name(*file), name(*job))
-            });
+            Stats::add_redo(|| format!("{}: hides an error that {} met", name(*file), name(*job)));
             return false;
         }
         // The emit asks for the errors again, when all files are checked.

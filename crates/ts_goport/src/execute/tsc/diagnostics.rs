@@ -248,7 +248,7 @@ pub fn create_builder_status_reporter(
 pub fn create_watch_status_reporter(
     sys: Rc<dyn System>,
     locale: &Locale,
-    options: Rc<CompilerOptions>,
+    options: Arc<CompilerOptions>,
     testing: Option<Rc<dyn CommandLineTesting>>,
 ) -> DiagnosticReporter {
     let format_opts = get_format_opts_of_sys(sys.as_ref(), locale);

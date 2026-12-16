@@ -1338,7 +1338,7 @@ impl ProjectLease {
     /// Whether the lease is for `spec`: Go keys the leases by the name of
     /// the config file and the pointers of the options and the mappers.
     fn is_for(&self, spec: &ProjectSpec) -> bool {
-        let options = |spec: &ProjectSpec| spec.compiler_options.as_ref().map(Rc::as_ptr);
+        let options = |spec: &ProjectSpec| spec.compiler_options.as_ref().map(Arc::as_ptr);
         options(&self.spec) == options(spec)
             && self.spec.config_file_name == spec.config_file_name
             && self.spec.mappers.len() == spec.mappers.len()
@@ -2528,8 +2528,8 @@ mod tests {
         }
     }
 
-    fn default_options() -> Option<Rc<CompilerOptions>> {
-        Some(Rc::new(CompilerOptions::default()))
+    fn default_options() -> Option<Arc<CompilerOptions>> {
+        Some(Arc::new(CompilerOptions::default()))
     }
 
     fn assert_error_contains<T>(result: std::result::Result<T, GoError>, text: &str) {
@@ -3683,7 +3683,7 @@ mod tests {
     fn project_spec(
         config_file_name: &str,
         mappers: &[&Rc<Mapper>],
-        compiler_options: &Option<Rc<CompilerOptions>>,
+        compiler_options: &Option<Arc<CompilerOptions>>,
     ) -> ProjectSpec {
         ProjectSpec {
             config_file_name: config_file_name.to_string(),
@@ -3752,7 +3752,7 @@ mod tests {
             .project(project_spec(
                 "/repo/options/tsconfig.json",
                 &[&dynamic_a],
-                &Some(Rc::new(CompilerOptions {
+                &Some(Arc::new(CompilerOptions {
                     jsx: JsxEmit::REACT,
                     ..Default::default()
                 })),
@@ -4124,7 +4124,7 @@ mod tests {
             },
             ..Default::default()
         });
-        let compiler_options = Rc::new(CompilerOptions {
+        let compiler_options = Arc::new(CompilerOptions {
             target: ScriptTarget::ES2020,
             strict: Tristate::True,
             ..Default::default()
