@@ -619,6 +619,11 @@ impl NewProgram {
         } else {
             new_file = new_host.get_source_file(&self.parse_options_of(&old_file));
         }
+        // Go binds each file in the parse cache (parsecache.go:80). The binder
+        // finds a CommonJS module, which `can_replace_file_in_program` reads.
+        if let Some(new_file) = &new_file {
+            crate::program::bind_file_outside_program(new_file.root);
+        }
 
         // If this file is part of a package redirect group (same package installed in multiple
         // node_modules locations), we need to rebuild the program because the redirect targets
