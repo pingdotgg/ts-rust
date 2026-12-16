@@ -299,8 +299,9 @@ impl Checker {
     #[cold]
     fn close_resolution_cycle(&mut self, start: usize) {
         self.note_cycle(start);
-        self.never_final();
-        self.changes_older(self.type_resolutions[start].time);
+        let time = self.type_resolutions[start].time;
+        self.close_cycle(time);
+        self.changes_older(time);
         for resolution in &mut self.type_resolutions[start..] {
             resolution.result = false;
         }

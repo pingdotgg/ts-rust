@@ -13,6 +13,7 @@ use super::node::{HEADER, hook};
 use crate::prelude::*;
 use SubtreeFacts as F;
 use SyntaxKind as K;
+use goport_cell::list::Scalar;
 
 // Go: subtreefacts.go SubtreeExclusions*
 const EXCL_NODE: F = F::COMPUTED;
@@ -173,16 +174,18 @@ impl Node {
     /// For nil, as Go.
     #[must_use]
     pub fn subtree_facts(self) -> SubtreeFacts {
-        if KNOWN_FACTS[self.class()] == 0 {
+        let offset = usize::from(KNOWN_FACTS[self.class()]);
+        if offset == 0 {
             return compute(self);
         }
-        let known = self.known_facts();
+        // Any thread can compute the facts of a node of a file. All write the
+        // same word.
+        let known = F::load_shared(self.bits(), offset);
         if known.intersects(F::COMPUTED) {
             return known.without(F::COMPUTED);
         }
-        // Two threads can both compute the facts: they write the same word.
         let facts = compute(self).without(F::COMPUTED);
-        self.set_known_facts(facts | F::COMPUTED);
+        F::store_shared(self.bits(), offset, facts | F::COMPUTED);
         facts
     }
 }

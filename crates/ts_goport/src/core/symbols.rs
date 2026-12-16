@@ -538,20 +538,19 @@ heap_struct! {
         go_id, publish_go_id: u32 = LINKS;
         /// `ValueSymbolLinks::state`: 0 until a checker takes `links`.
         links_state, publish_links_state: u32 = LINKS + 4;
+        /// `declarations`. A worker of a store can add some to a public symbol.
         declarations_slot: List<Node> = DECLARATIONS;
-        rare_slot: SymbolRare = RARE;
-    ] {
-        flags, set_flags: SymbolFlags = FLAGS;
-        /// Go: non-zero only in transient symbols created by Checker. All
-        /// symbols can have the marks of `CheckFlags::NOT_IN_GO`.
-        check_flags, set_check_flags: CheckFlags = CHECK_FLAGS;
-        name, set_name: Name = 8;
-        declarations, store_declarations: List<Node> = DECLARATIONS;
-        parent, set_parent: SymbolId = 16;
         /// The record of the other fields, or nil. A symbol whose value
         /// declaration is its first declaration and that has no other field
         /// of the record needs none: this is then its list of declarations.
-        rare, set_rare: SymbolRare = RARE;
+        rare_slot: SymbolRare = RARE;
+    ] {
+        flags, set_flags: SymbolFlags = FLAGS, bits;
+        /// Go: non-zero only in transient symbols created by Checker. All
+        /// symbols can have the marks of `CheckFlags::NOT_IN_GO`.
+        check_flags, set_check_flags: CheckFlags = CHECK_FLAGS, bits;
+        name, set_name: Name = 8;
+        parent, set_parent: SymbolId = 16;
         // From `LINKS` to the end: `links`.
     }
 
@@ -588,6 +587,27 @@ impl SymbolId {
     pub fn value_declaration(self) -> Node {
         self.rare().value_declaration()
     }
+    #[inline(always)]
+    #[must_use]
+    pub fn declarations(self) -> List<Node> {
+        self.declarations_slot().plain()
+    }
+    #[inline(always)]
+    fn rare(self) -> SymbolRare {
+        self.rare_slot().plain()
+    }
+
+    // The writes to a symbol that no other thread can find.
+    #[inline(always)]
+    #[cfg_attr(debug_assertions, track_caller)]
+    fn store_declarations(self, declarations: List<Node>) {
+        raw::store32(self.bits(), DECLARATIONS, declarations.to_bits());
+    }
+    #[inline(always)]
+    #[cfg_attr(debug_assertions, track_caller)]
+    fn set_rare(self, rare: SymbolRare) {
+        raw::store32(self.bits(), RARE, rare.bits());
+    }
 
     /// The record, or nil.
     #[inline(always)]
@@ -604,8 +624,8 @@ impl SymbolId {
     /// them the other way round: a new list is never seen with an old `rare`.
     #[inline(always)]
     fn declarations_and_rare(self) -> (List<Node>, SymbolRare) {
-        let declarations = raw::load32_acquire(self.bits(), DECLARATIONS);
-        (List::from_bits(declarations), self.rare())
+        let declarations = self.declarations();
+        (declarations, self.rare())
     }
 
     pub fn set_members(self, heap: &Bump, members: SymbolTable) {

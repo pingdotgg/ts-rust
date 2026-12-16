@@ -2,10 +2,11 @@
 //!
 //! The workers of a store share their objects. A new object belongs to the
 //! worker that makes it until it is public: a fact, a group or a table has it.
-//! From then on others can read it at any time, so only facts and single bits
-//! change it. A plain write (a setter of `heap_struct!`, `Fact::init`,
-//! `raw::store32`) to an object of another worker, or to a public one, is a
-//! fault, and this module stops the program there.
+//! From then on others can read it at any time, so only facts, single bits and
+//! `shared` fields change it (the rule is in `heap.rs`). A plain write (a setter
+//! of `heap_struct!`, `Fact::init`, `raw::store32`) to an object of another
+//! worker, or to a public one, is a data race, and this module stops the
+//! program there.
 //!
 //! It does not know that an object is public because a public one refers to
 //! it. There it finds only the writes of other workers.
@@ -19,8 +20,11 @@
 /// A step that writes to the objects of all workers, as long as this lives.
 pub(crate) struct Shared(());
 
-/// Plain writes that are right for the objects of all threads: each thread
-/// writes an equal value, or a lock keeps them apart.
+/// Writes that are right, and the check does not know why: a lock keeps the
+/// other threads away, none of them can find the object yet, or the write is
+/// atomic (`Fact::init`) and each thread writes an equal value. A plain field
+/// that two threads write is wrong also when the values are equal: it needs the
+/// word `shared`.
 #[inline(always)]
 pub fn allow<T>(write: impl FnOnce() -> T) -> T {
     let _all = Shared::new();

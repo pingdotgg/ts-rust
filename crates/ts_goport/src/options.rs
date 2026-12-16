@@ -24,10 +24,7 @@ pub enum Tristate {
     True = 2,
 }
 
-goport_cell::scalar_enum!(
-    Tristate,
-    [Tristate::Unknown, Tristate::False, Tristate::True]
-);
+goport_cell::scalar_enum!(Tristate: Unknown False; True);
 
 impl goport_cell::list::Word for Tristate {
     #[inline(always)]

@@ -588,6 +588,7 @@ impl Pass {
         checker.limit_decides.set(false);
         checker.first_file_decides = false;
         checker.cycle_decides = false;
+        checker.job.hides_errors = false;
         checker.unsettled = None;
         let (diagnostics, lookups) = with_lookups(|| check(checker, file));
         let limit = checker.limit_decides.take();
@@ -611,7 +612,8 @@ impl Pass {
         };
         // The errors do not tell each cycle.
         let has_cycle = std::mem::take(&mut checker.cycle_decides);
-        let mut depends_on_order = !self.workers && (limit || first || has_cycle);
+        let is_open = limit || first || has_cycle || checked.hides_errors;
+        let mut depends_on_order = !self.workers && is_open;
         let mut asked = Vec::new();
         let mut cycles = Vec::new();
         for found in &checker.job.diagnostics.all()[seen..] {

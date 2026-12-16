@@ -3,7 +3,8 @@
 // As in `heap.rs`.
 #![allow(clippy::inline_always, clippy::cast_possible_truncation)]
 
-use crate::heap::{self, Bump, raw};
+use crate::heap::raw::{self, Int};
+use crate::heap::{self, Bump};
 use std::marker::PhantomData;
 
 /// A value that a heap field can hold: a plain number, a flags type, an enum
@@ -12,97 +13,75 @@ use std::marker::PhantomData;
 ///
 /// # Safety
 ///
-/// `load` and `store` access only the `SIZE` bytes at the offset. With
-/// `PLAIN`, any bytes there are a valid value.
+/// With `PLAIN`, any `SIZE` bytes are a valid value.
 #[allow(unsafe_code)]
 pub unsafe trait Scalar: Copy + 'static {
     /// The stored bytes are the bytes of the value in memory, so a `List`
     /// gives its elements as a slice.
     const PLAIN: bool = false;
+    /// The number that the field holds.
+    type Bits: Int;
     /// Bytes of the field: 1, 2, 4 or 8.
-    const SIZE: usize;
-    fn load(h: u32, offset: usize) -> Self;
-    #[cfg_attr(debug_assertions, track_caller)]
-    fn store(h: u32, offset: usize, value: Self);
-}
+    const SIZE: usize = size_of::<Self::Bits>();
+    fn to_field(self) -> Self::Bits;
+    fn from_field(bits: Self::Bits) -> Self;
 
-macro_rules! scalar_int {
-    ($($int:ty, $load:ident, $store:ident;)*) => {$(
-        // SAFETY: the field has the size of the number.
-        #[allow(unsafe_code)]
-        unsafe impl Scalar for $int {
-            const SIZE: usize = size_of::<$int>();
-            const PLAIN: bool = true;
-            #[inline(always)]
-            fn load(h: u32, offset: usize) -> Self {
-                raw::$load(h, offset)
-            }
-            #[inline(always)]
-            #[cfg_attr(debug_assertions, track_caller)]
-            fn store(h: u32, offset: usize, value: Self) {
-                raw::$store(h, offset, value);
-            }
-        }
-    )*};
-}
-scalar_int! {
-    u8, load8, store8;
-    u16, load16, store16;
-    u32, load32, store32;
-    u64, load64, store64;
-}
-
-macro_rules! scalar_signed {
-    ($($int:ty: $unsigned:ty;)*) => {$(
-        // SAFETY: as for the unsigned number, which has the same size.
-        #[allow(unsafe_code)]
-        unsafe impl Scalar for $int {
-            const SIZE: usize = size_of::<$int>();
-            const PLAIN: bool = true;
-            #[inline(always)]
-            fn load(h: u32, offset: usize) -> Self {
-                <$unsigned>::load(h, offset).cast_signed()
-            }
-            #[inline(always)]
-            #[cfg_attr(debug_assertions, track_caller)]
-            fn store(h: u32, offset: usize, value: Self) {
-                <$unsigned>::store(h, offset, value.cast_unsigned());
-            }
-        }
-    )*};
-}
-scalar_signed! { i8: u8; i16: u16; i32: u32; i64: u64; }
-
-// SAFETY: as for `u64`. Any bits are an `f64`.
-#[allow(unsafe_code)]
-unsafe impl Scalar for f64 {
-    const SIZE: usize = 8;
-    const PLAIN: bool = true;
+    /// The value of a field that does not change now.
     #[inline(always)]
+    #[must_use]
     fn load(h: u32, offset: usize) -> Self {
-        Self::from_bits(raw::load64(h, offset))
+        Self::from_field(Self::Bits::load(h, offset))
     }
+    /// Only while no other thread can find the object.
     #[inline(always)]
     #[cfg_attr(debug_assertions, track_caller)]
     fn store(h: u32, offset: usize, value: Self) {
-        raw::store64(h, offset, value.to_bits());
+        Self::Bits::store(h, offset, value.to_field());
+    }
+    /// The value of a field that other threads can write now (`shared` and
+    /// `bits` in `heap_struct!`).
+    #[inline(always)]
+    #[must_use]
+    fn load_shared(h: u32, offset: usize) -> Self {
+        Self::from_field(Self::Bits::load_shared(h, offset))
+    }
+    #[inline(always)]
+    fn store_shared(h: u32, offset: usize, value: Self) {
+        Self::Bits::store_shared(h, offset, value.to_field());
     }
 }
 
-// SAFETY: as for `u8`, and not `PLAIN`.
-#[allow(unsafe_code)]
-unsafe impl Scalar for bool {
-    const SIZE: usize = 1;
-    #[inline(always)]
-    fn load(h: u32, offset: usize) -> Self {
-        raw::load8(h, offset) != 0
-    }
-    #[inline(always)]
-    #[cfg_attr(debug_assertions, track_caller)]
-    fn store(h: u32, offset: usize, value: Self) {
-        raw::store8(h, offset, u8::from(value));
-    }
+/// `Scalar` for the type `$ty`, stored as a `$bits`.
+macro_rules! scalar {
+    ($ty:ty: $bits:ty $([$t:ident])?, $plain:literal, |$value:ident| $to:expr, |$number:ident| $from:expr) => {
+        // SAFETY: only numbers and handles are `PLAIN`: any bits are one.
+        #[allow(unsafe_code)]
+        unsafe impl $(<$t: 'static>)? Scalar for $ty {
+            const PLAIN: bool = $plain;
+            type Bits = $bits;
+            #[inline(always)]
+            fn to_field(self) -> $bits {
+                let $value = self;
+                $to
+            }
+            #[inline(always)]
+            fn from_field($number: $bits) -> Self {
+                $from
+            }
+        }
+    };
 }
+scalar! { u8: u8, true, |n| n, |n| n }
+scalar! { u16: u16, true, |n| n, |n| n }
+scalar! { u32: u32, true, |n| n, |n| n }
+scalar! { u64: u64, true, |n| n, |n| n }
+scalar! { i8: u8, true, |n| n.cast_unsigned(), |n| n.cast_signed() }
+scalar! { i16: u16, true, |n| n.cast_unsigned(), |n| n.cast_signed() }
+scalar! { i32: u32, true, |n| n.cast_unsigned(), |n| n.cast_signed() }
+scalar! { i64: u64, true, |n| n.cast_unsigned(), |n| n.cast_signed() }
+scalar! { f64: u64, true, |x| x.to_bits(), |bits| Self::from_bits(bits) }
+scalar! { bool: u8, false, |b| u8::from(b), |n| n != 0 }
+pub(crate) use scalar;
 
 /// A `Scalar` of 4 bytes: a handle or another `u32` newtype. Lists hold them.
 pub trait Word: Copy + 'static {
@@ -143,17 +122,16 @@ macro_rules! word {
 #[macro_export]
 macro_rules! word_scalar {
     ($ty:ty) => {
-        // SAFETY: as for `u32`, and not `PLAIN`.
+        // SAFETY: not `PLAIN`.
         unsafe impl $crate::list::Scalar for $ty {
-            const SIZE: usize = 4;
+            type Bits = u32;
             #[inline(always)]
-            fn load(h: u32, offset: usize) -> Self {
-                $crate::list::Word::from_bits($crate::heap::raw::load32(h, offset))
+            fn to_field(self) -> u32 {
+                $crate::list::Word::to_bits(self)
             }
             #[inline(always)]
-            #[cfg_attr(debug_assertions, track_caller)]
-            fn store(h: u32, offset: usize, value: Self) {
-                $crate::heap::raw::store32(h, offset, $crate::list::Word::to_bits(value));
+            fn from_field(bits: u32) -> Self {
+                $crate::list::Word::from_bits(bits)
             }
         }
     };
@@ -168,61 +146,41 @@ macro_rules! scalar_newtype {
         // SAFETY: as for the inner type. `Self(..)` compiles only for a type
         // with this one field, so with the same size it has the same bytes.
         unsafe impl $crate::list::Scalar for $ty {
-            const SIZE: usize = <$inner as $crate::list::Scalar>::SIZE;
             const PLAIN: bool = <$inner as $crate::list::Scalar>::PLAIN
                 && size_of::<$ty>() == size_of::<$inner>();
+            type Bits = <$inner as $crate::list::Scalar>::Bits;
             #[inline(always)]
-            fn load(h: u32, offset: usize) -> Self {
-                Self(<$inner as $crate::list::Scalar>::load(h, offset))
+            fn to_field(self) -> Self::Bits {
+                <$inner as $crate::list::Scalar>::to_field(self.0)
             }
             #[inline(always)]
-            #[cfg_attr(debug_assertions, track_caller)]
-            fn store(h: u32, offset: usize, value: Self) {
-                <$inner as $crate::list::Scalar>::store(h, offset, value.0);
+            fn from_field(bits: Self::Bits) -> Self {
+                Self(<$inner as $crate::list::Scalar>::from_field(bits))
             }
         }
     )*};
 }
 
-/// Makes `Scalar` for a `u8` enum. `(Kind: A B; C)` names the variants in the
-/// order of their numbers, the last one after the `;`: for a field that is
-/// written before the handle is known and never again. `(Kind, [..])` is for
-/// a field that can change; a number that no variant has is the first one.
+/// Makes `Scalar` for a `u8` enum. `(Kind: A B; C)` names all variants in the
+/// order of their numbers, the last one after the `;`.
 #[macro_export]
 macro_rules! scalar_enum {
     ($ty:ident: $($variant:ident)*; $last:ident) => {
-        // SAFETY: as for `u8`, and not `PLAIN`.
+        // SAFETY: not `PLAIN`.
         unsafe impl $crate::list::Scalar for $ty {
-            const SIZE: usize = 1;
+            type Bits = u8;
+            #[inline(always)]
+            fn to_field(self) -> u8 {
+                self as u8
+            }
             // PERF: the tests of the caller become tests of the number.
             #[inline(always)]
-            fn load(h: u32, offset: usize) -> Self {
+            fn from_field(n: u8) -> Self {
                 const { assert!([$(Self::$variant),*].len() == Self::$last as usize) };
-                let n = $crate::heap::raw::constant8(h, offset);
                 $(if n == Self::$variant as u8 {
                     return Self::$variant;
                 })*
                 Self::$last
-            }
-            #[inline(always)]
-            fn store(h: u32, offset: usize, value: Self) {
-                <u8 as $crate::list::Scalar>::store(h, offset, value as u8);
-            }
-        }
-    };
-    ($ty:ty, $all:expr) => {
-        // SAFETY: as for `u8`, and not `PLAIN`.
-        unsafe impl $crate::list::Scalar for $ty {
-            const SIZE: usize = 1;
-            #[inline(always)]
-            fn load(h: u32, offset: usize) -> Self {
-                let n = <u8 as $crate::list::Scalar>::load(h, offset) as usize;
-                const ALL: &[$ty] = &$all;
-                if n < ALL.len() { ALL[n] } else { ALL[0] }
-            }
-            #[inline(always)]
-            fn store(h: u32, offset: usize, value: Self) {
-                <u8 as $crate::list::Scalar>::store(h, offset, value as u8);
             }
         }
     };
@@ -250,14 +208,23 @@ macro_rules! scalar_enum {
 /// read them: `name()` sees all that the value refers to, and
 /// `publish_name` keeps the first value. A third name
 /// (`[ name, publish_name, name_fact: Type = 16; ]`) gives the field as a
-/// `Fact`, which can be in a group (`fact::commit`). A field with `lazy`
-/// after its offset (`t, set_t: Type = 8, lazy;`) is nil until its value is
-/// computed: see `lazy.rs`.
+/// `Fact`, which can be in a group (`fact::commit`).
+///
+/// Every other field gets its last write before another thread can find the
+/// object, so its getter is a plain read (`heap.rs`). A word after the offset
+/// (`depth, set_depth: u8 = 21, shared;`) says that a field is not like that:
+/// - `shared`: each thread can write it at any time. They write equal values, or
+///   each value is right. It is no handle of a new object: who reads it does
+///   not see what the other thread wrote before (a slot does that);
+/// - `bits`: other threads add bits to the word (`raw::or32`). The setter
+///   writes the whole word, so only the maker of the object calls it;
+/// - `lazy`: nil until its value is computed, for objects of one thread
+///   (`lazy.rs`).
 #[macro_export]
 macro_rules! heap_struct {
     ($($(#[$meta:meta])* $vis:vis struct $name:ident : ($size:expr)
         $([ $($(#[$lmeta:meta])* $lget:ident $(, $publish:ident $(, $fact:ident)?)? : $lty:ty = $loffset:expr;)* ])?
-        { $($(#[$fmeta:meta])* $get:ident, $set:ident : $ty:ty = $offset:expr $(, $lazy:ident)?;)* }
+        { $($(#[$fmeta:meta])* $get:ident, $set:ident : $ty:ty = $offset:expr $(, $word:ident)?;)* }
     )*) => {$(
         $(#[$meta])*
         #[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -301,13 +268,13 @@ macro_rules! heap_struct {
                 #[inline(always)]
                 pub fn $get(self) -> $ty {
                     const { $crate::list::check_field::<$ty>($offset, $size) };
-                    $crate::load_field!($ty, self.0, $offset $(, $lazy)?)
+                    $crate::load_field!($ty, self.0, $offset $(, $word)?)
                 }
                 #[inline(always)]
                 #[cfg_attr(debug_assertions, track_caller)]
                 pub fn $set(self, value: $ty) {
                     const { $crate::list::check_field::<$ty>($offset, $size) };
-                    $crate::store_field!($ty, self.0, $offset, value $(, $lazy)?);
+                    $crate::store_field!($ty, self.0, $offset, value $(, $word)?);
                 }
             )*
             $($(
@@ -335,6 +302,9 @@ macro_rules! load_field {
     ($ty:ty, $h:expr, $offset:expr, lazy) => {
         $crate::lazy::load::<$ty>($h, $offset)
     };
+    ($ty:ty, $h:expr, $offset:expr, $shared_or_bits:ident) => {
+        <$ty as $crate::list::Scalar>::load_shared($h, $offset)
+    };
 }
 
 /// The write of a field of `heap_struct!`.
@@ -346,6 +316,12 @@ macro_rules! store_field {
     };
     ($ty:ty, $h:expr, $offset:expr, $value:expr, lazy) => {
         $crate::lazy::store::<$ty>($h, $offset, $value)
+    };
+    ($ty:ty, $h:expr, $offset:expr, $value:expr, shared) => {
+        <$ty as $crate::list::Scalar>::store_shared($h, $offset, $value)
+    };
+    ($ty:ty, $h:expr, $offset:expr, $value:expr, bits) => {
+        $crate::list::store_bits::<$ty>($h, $offset, $value)
     };
 }
 
@@ -414,14 +390,14 @@ macro_rules! heap_bits {
                 $(#[$meta])*
                 #[inline(always)]
                 pub fn $get(self) -> bool {
-                    $crate::heap::raw::load16(self.bits(), $offset) & (1 << $bit) != 0
+                    $crate::heap::raw::load16_shared(self.bits(), $offset) & (1 << $bit) != 0
                 }
                 #[inline]
                 #[cfg_attr(debug_assertions, track_caller)]
                 pub fn $set(self, value: bool) {
                     const { $crate::list::check_field::<u16>($offset, $name::BYTES) };
-                    let bits = $crate::heap::raw::load16(self.bits(), $offset);
-                    $crate::heap::raw::store16(
+                    let bits = $crate::heap::raw::load16_shared(self.bits(), $offset);
+                    $crate::list::store_bits::<u16>(
                         self.bits(),
                         $offset,
                         if value { bits | 1 << $bit } else { bits & !(1 << $bit) },
@@ -444,6 +420,16 @@ macro_rules! heap_bits {
             )*
         }
     };
+}
+
+/// The write of a word of `bits` in `heap_struct!`: only while no other thread
+/// can find the object.
+#[doc(hidden)]
+#[inline(always)]
+#[cfg_attr(debug_assertions, track_caller)]
+pub fn store_bits<T: Scalar>(h: u32, offset: usize, value: T) {
+    crate::writers::check(h);
+    T::store_shared(h, offset, value);
 }
 
 /// Compile-time check of a field of `heap_struct!`.
@@ -582,21 +568,7 @@ impl<T: 'static> Word for List<T> {
         Self(bits, PhantomData)
     }
 }
-// SAFETY: as for `u32`.
-#[allow(unsafe_code)]
-unsafe impl<T: 'static> Scalar for List<T> {
-    const SIZE: usize = 4;
-    const PLAIN: bool = true;
-    #[inline(always)]
-    fn load(h: u32, offset: usize) -> Self {
-        Self::from_bits(raw::load32(h, offset))
-    }
-    #[inline(always)]
-    #[cfg_attr(debug_assertions, track_caller)]
-    fn store(h: u32, offset: usize, value: Self) {
-        raw::store32(h, offset, value.0);
-    }
-}
+scalar! { List<T>: u32 [T], true, |list| list.0, |bits| Self(bits, PhantomData) }
 
 impl<T> List<T> {
     pub const NIL: Self = Self(heap::NIL, PhantomData);
@@ -874,20 +846,7 @@ impl<T: 'static> Word for Slots<T> {
         Self(List::from_bits(bits))
     }
 }
-// SAFETY: as for `List`.
-#[allow(unsafe_code)]
-unsafe impl<T: 'static> Scalar for Slots<T> {
-    const SIZE: usize = 4;
-    #[inline(always)]
-    fn load(h: u32, offset: usize) -> Self {
-        Self(List::load(h, offset))
-    }
-    #[inline(always)]
-    #[cfg_attr(debug_assertions, track_caller)]
-    fn store(h: u32, offset: usize, value: Self) {
-        List::store(h, offset, value.0);
-    }
-}
+scalar! { Slots<T>: u32 [T], false, |slots| slots.0.0, |bits| Self(List::from_bits(bits)) }
 
 impl<T: Word + Scalar> Slots<T> {
     /// `n` nil elements.
@@ -985,20 +944,7 @@ impl Str {
     }
 }
 
-// SAFETY: as for `u32`.
-#[allow(unsafe_code)]
-unsafe impl Scalar for Str {
-    const SIZE: usize = 4;
-    #[inline(always)]
-    fn load(h: u32, offset: usize) -> Self {
-        Self(raw::load32(h, offset))
-    }
-    #[inline(always)]
-    #[cfg_attr(debug_assertions, track_caller)]
-    fn store(h: u32, offset: usize, value: Self) {
-        raw::store32(h, offset, value.0);
-    }
-}
+scalar! { Str: u32, false, |s| s.0, |bits| Self(bits) }
 
 impl std::ops::Deref for Str {
     type Target = str;
