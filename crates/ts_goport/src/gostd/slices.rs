@@ -32,7 +32,7 @@ pub use by_index::{sort_func, sort_slice, sort_stable_func, stable_sort_by, stab
 /// std's stable sort. A slice of under 2 elements returns at once: no
 /// algorithm compares there.
 mod by_index {
-    use super::{bits_len, pdqsort_cmp_func, stable_cmp_func};
+    use super::{Frees, bits_len, frees, pdqsort_cmp_func, stable_cmp_func};
     use std::cmp::Ordering;
 
     // Go: slices/sort.go:30 SortFunc
@@ -89,13 +89,12 @@ mod by_index {
         if x.len() < 2 {
             return;
         }
-        let old = x.to_vec();
+        let old = frees(x.to_vec());
         let keys = old.iter().map(key).zip(0u32..);
-        let mut order: Vec<u64> = keys
-            .map(|(k, i)| u64::from(k) << 32 | u64::from(i))
-            .collect();
+        let keys = keys.map(|(k, i)| u64::from(k) << 32 | u64::from(i));
+        let mut order: Frees<Vec<u64>> = frees(keys.collect());
         order.sort_unstable();
-        for (item, i) in x.iter_mut().zip(order) {
+        for (item, &i) in x.iter_mut().zip(&order) {
             *item = old[i as u32 as usize];
         }
     }
@@ -150,7 +149,7 @@ mod by_index {
             return;
         }
         let len = u32::try_from(len).expect("a slice of under 4G elements");
-        let mut order: Vec<u32> = (0..len).collect();
+        let mut order: Frees<Vec<u32>> = frees((0..len).collect());
         sort_indexes(&mut order, items);
         for start in 0..order.len() {
             let mut current = start;

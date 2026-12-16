@@ -220,7 +220,7 @@ impl Checker {
         // context. `inferTypes` reads only the inference list.
         let inferences = InferenceContextId(self.inference_contexts.len() as u32);
         self.inference_contexts.push(InferenceContext {
-            inferences: Box::new([inference]),
+            inferences: frees(Box::new([inference])),
             ..InferenceContext::default()
         });
         self.infer_types(
@@ -873,7 +873,7 @@ impl Checker {
         // PERF: every field is set here. `..InferenceContext::default()`
         // would allocate the nil comparer (an `Rc`) and drop it again.
         self.inference_contexts.push(InferenceContext {
-            inferences: inferences.into_boxed_slice(),
+            inferences: frees(inferences.into_boxed_slice()),
             signature,
             flags,
             compare_types,
@@ -1585,7 +1585,7 @@ impl Checker {
     // that owns the list.
     // Go: checker/inference.go:1655 clearCachedInferences
     pub fn clear_cached_inferences(&mut self, inferences: InferenceContextId) {
-        for inference in &mut self.inference_context_mut(inferences).inferences {
+        for inference in self.inference_context_mut(inferences).inferences.iter_mut() {
             if !inference.is_fixed {
                 inference.inferred_type = TypeId::NIL;
             }

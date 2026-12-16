@@ -1385,7 +1385,7 @@ pub struct Relater {
     pub overflow: bool,
     pub relation_count: i32,
     /// Not in Go: the texts of `Checker::relation_text` in this run.
-    pub texts: FxHashMap<(u32, u32), (u64, [String; 2])>,
+    pub texts: FxHashMap<(u32, u32), (u64, Rc<[String; 2]>)>,
     pub next: Option<Rc<RefCell<Relater>>>,
 }
 

@@ -135,8 +135,8 @@ impl Checker {
         ) {
             // The unknownType indicates that an error already occurred (and was reported).  No
             // need to report another error in this case.
-            // PORT: Go `node.TypeArguments() != nil` is nil only when the list is nil.
-            if !self.is_error_type(func_type) && node.type_argument_list().is_some() {
+            // PORT: Go `node.TypeArguments() != nil`. The nodes of an empty list are nil in Go.
+            if !self.is_error_type(func_type) && !node.type_arguments().is_empty() {
                 self.error(
                     node,
                     diag::Untyped_function_calls_may_not_accept_type_arguments,
@@ -1001,7 +1001,7 @@ impl Checker {
                         false, /*reportErrors*/
                         None,
                     ) {
-                        Some(types) => type_argument_types = SmallVec::from_vec(types),
+                        Some(types) => type_argument_types = SmallVec::from_slice(&types),
                         None => {
                             s.candidate_for_type_argument_error = candidate;
                             continue;
@@ -1301,10 +1301,10 @@ impl Checker {
         type_argument_nodes: &[Node],
         report_errors: bool,
         head_message: Option<&'static crate::diagnostics::Message>,
-    ) -> Option<Vec<TypeId>> {
+    ) -> Option<Frees<Vec<TypeId>>> {
         let is_java_script = is_in_js_file(signature.declaration());
         let type_parameters = signature.type_parameters();
-        let mut mapped: Vec<TypeId> = Vec::with_capacity(type_argument_nodes.len());
+        let mut mapped: Frees<Vec<TypeId>> = frees(Vec::with_capacity(type_argument_nodes.len()));
         for &n in type_argument_nodes {
             mapped.push(self.get_type_from_type_node(n));
         }

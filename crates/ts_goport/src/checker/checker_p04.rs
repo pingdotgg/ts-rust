@@ -54,7 +54,16 @@ impl Checker {
             if node.type_arguments().len() != 0 {
                 let type_parameters = self.get_type_parameters_for_type_reference_or_import(node);
                 if !type_parameters.is_empty() {
-                    self.check_type_argument_constraints(node, &type_parameters);
+                    // PERF, fast mode: only the checker of a file reports its
+                    // errors, and each checker that needs the type of a
+                    // function in it checks the signature. On Excalidraw the
+                    // constraints of one signature were 70% of the work of 16
+                    // checkers. They wait for the check of their file.
+                    if self.is_foreign_file_node(node) {
+                        self.check_node_deferred(node);
+                    } else {
+                        self.check_type_argument_constraints(node, &type_parameters);
+                    }
                 }
             }
             let symbol = self.get_resolved_symbol_or_nil(node);
@@ -78,7 +87,7 @@ impl Checker {
         type_parameters: &[TypeId],
     ) -> bool {
         // PORT: Go nil slice `typeArguments` is `None` until first computed.
-        let mut type_arguments: Option<Vec<TypeId>> = None;
+        let mut type_arguments: Option<Frees<Vec<TypeId>>> = None;
         let mut mapper = MapperId::NIL;
         let mut result = true;
         for (i, &type_parameter) in type_parameters.iter().enumerate() {

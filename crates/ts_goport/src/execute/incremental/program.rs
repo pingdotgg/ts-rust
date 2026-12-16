@@ -296,6 +296,12 @@ impl Program {
     #[must_use]
     pub fn into_snapshot(self) -> Option<Snapshot> {
         let Program { snapshot, .. } = self;
+        // In the wasm module an `Rc` never says that it is the last one
+        // (scripts/wasm/std.patch). It is, in the build that calls this.
+        if cfg!(target_family = "wasm") {
+            let options = snapshot.borrow().options;
+            return Some(snapshot.replace(Snapshot::new(options)));
+        }
         Rc::try_unwrap(snapshot).ok().map(RefCell::into_inner)
     }
 
@@ -782,7 +788,7 @@ impl Program {
                 }
             };
         let text = match marshal_build_info(&build_info) {
-            Ok(text) => text,
+            Ok(text) => frees(text),
             Err(err) => panic!("Failed to marshal build info: {err}"),
         };
         let err = if let Some(write_file) = &options.write_file {
@@ -1003,7 +1009,7 @@ pub fn handle_no_emit_options(
         let diagnostics = get_diagnostics_of_any_program(
             files,
             true,
-            &mut |file| program.get_bind_diagnostics(file),
+            &mut || program.bind_source_files(),
             &mut |file| program.get_semantic_diagnostics(file),
             &mut || program.get_global_diagnostics(),
             &mut |file| program.get_declaration_diagnostics(file),
@@ -1042,8 +1048,8 @@ impl ProgramLike for Program {
     fn as_incremental_program(&self) -> Option<&Program> {
         Some(self)
     }
-    fn get_bind_diagnostics(&self, file: Node) -> Vec<Diagnostic> {
-        Program::get_bind_diagnostics(self, file)
+    fn bind_source_files(&self) {
+        bind_all();
     }
     fn get_global_diagnostics(&self) -> Vec<Diagnostic> {
         Program::get_global_diagnostics(self)

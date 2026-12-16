@@ -282,7 +282,7 @@ impl<'t> FormatSpanWorker<'t> {
             (*opt).clone(),
         ));
         // formatting context is used by rules provider
-        // PORT: the Go visitor is built here; see `new_format_span_visitor`.
+        // PORT: Go builds its visitor here.
 
         self.formatting_scanner().advance();
 

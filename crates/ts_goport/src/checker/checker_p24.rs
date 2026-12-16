@@ -1345,7 +1345,7 @@ impl Checker {
                     type_arguments = target.outer_type_parameters().to_vec();
                     let effective =
                         self.get_effective_type_arguments(node, &target.local_type_parameters());
-                    type_arguments.extend(effective);
+                    type_arguments.extend(&effective);
                 }
                 SyntaxKind::ArrayType => {
                     type_arguments = vec![self.get_type_from_type_node(node.element_type())];
@@ -1401,8 +1401,8 @@ impl Checker {
         &mut self,
         node: Node,
         type_parameters: &[TypeId],
-    ) -> Vec<TypeId> {
-        let mut type_arguments: Vec<TypeId> = Vec::new();
+    ) -> Frees<Vec<TypeId>> {
+        let mut type_arguments: Frees<Vec<TypeId>> = frees(Vec::new());
         for a in node.type_arguments() {
             let at = self.get_type_from_type_node(a);
             type_arguments.push(at);
@@ -1445,14 +1445,14 @@ impl Checker {
         type_parameters: &[TypeId],
         min_type_argument_count: i32,
         is_java_script_implicit_any: bool,
-    ) -> Vec<TypeId> {
+    ) -> Frees<Vec<TypeId>> {
         let num_type_parameters = type_parameters.len();
         if num_type_parameters == 0 {
-            return Vec::new();
+            return frees(Vec::new());
         }
         let num_type_arguments = type_arguments.len();
         if is_java_script_implicit_any || num_type_arguments < num_type_parameters {
-            let mut result = vec![TypeId::NIL; num_type_parameters];
+            let mut result = frees(vec![TypeId::NIL; num_type_parameters]);
             // PORT: Go `copy` copies min(len(dst), len(src)) elements.
             let copied = num_type_arguments.min(num_type_parameters);
             result[..copied].copy_from_slice(&type_arguments[..copied]);
@@ -1485,7 +1485,7 @@ impl Checker {
             }
             return result;
         }
-        type_arguments.to_vec()
+        frees(type_arguments.to_vec())
     }
 
     // Go: checker/checker.go:22483 getDefaultTypeArgumentType
@@ -1628,9 +1628,9 @@ impl Checker {
             && container
                 .flags()
                 .intersects(SymbolFlags::CLASS | SymbolFlags::INTERFACE);
-        // `is_declaration_contained_by` reads the container's declaration
-        // ranges for each member. They do not change during the loop, so they
-        // are read once here and each member range is tested against them.
+        // Go `isDeclarationContainedBy` reads the ranges of the container's
+        // declarations for each member. They do not change during the loop, so
+        // they are read once here.
         if is_class_or_interface_container {
             container_ranges.extend(container.declarations().iter().map(|d| d.loc()));
         }
@@ -1666,8 +1666,8 @@ impl Checker {
                     .intersects(SymbolFlags::CLASS | SymbolFlags::INTERFACE))
     }
 
-    /// `is_declaration_contained_by` with the container's declaration ranges
-    /// already read (`get_named_members`).
+    /// Go `isDeclarationContainedBy`, with the ranges of the container's
+    /// declarations (`get_named_members`).
     fn is_declaration_contained_in(
         &self,
         symbol: SymbolId,

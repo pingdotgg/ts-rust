@@ -21,6 +21,7 @@
 use std::sync::OnceLock;
 use std::time::{Duration, SystemTime};
 
+use ts_goport::alloc::give_back;
 use ts_goport::frontend::vfs::{
     Common, DirEntry, DirEntryInfo, Entries, FileInfo, FileMode, Fs, FsError, IoFs,
 };
@@ -220,12 +221,16 @@ impl IoFs for HostRoot {
     }
 }
 
-/// `path`, NUL, `data`: the request of `Write` and `Append`.
-fn path_and_data(path: &str, data: &str) -> Vec<u8> {
+/// Runs `op`, `Write` or `Append`. The request is `path`, NUL, `data`.
+fn write(op: Op, path: &str, data: &str) -> Result<(), FsError> {
     let mut request = bytes(path);
     request.push(0);
     request.extend_from_slice(&go_string_bytes(data));
-    request
+    let result = call(op, &request);
+    give_back(request);
+    result
+        .map(drop)
+        .map_err(|text| host_error("open", path, text))
 }
 
 fn ns_since_epoch(time: Option<SystemTime>) -> String {
@@ -248,15 +253,11 @@ impl Fs for HostFs {
     }
 
     fn write_file(&self, path: &str, data: &str) -> Result<(), FsError> {
-        call(Op::Write, &path_and_data(path, data))
-            .map(drop)
-            .map_err(|text| host_error("open", path, text))
+        write(Op::Write, path, data)
     }
 
     fn append_file(&self, path: &str, data: &str) -> Result<(), FsError> {
-        call(Op::Append, &path_and_data(path, data))
-            .map(drop)
-            .map_err(|text| host_error("open", path, text))
+        write(Op::Append, path, data)
     }
 
     fn remove(&self, path: &str) -> Result<(), FsError> {

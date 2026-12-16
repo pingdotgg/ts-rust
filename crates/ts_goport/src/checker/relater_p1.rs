@@ -224,7 +224,7 @@ const _: () = assert!(
 #[derive(Clone, Debug, Default)]
 pub struct PlainResultTable {
     /// Empty (no allocation) until the first insert; else a power of two.
-    slots: Box<[u64]>,
+    slots: Frees<Box<[u64]>>,
     used: usize,
 }
 
@@ -321,8 +321,8 @@ impl PlainResultTable {
 /// faults per run). One store per 4 KiB page, and one on the last slot,
 /// makes the first touch a write. Linux only: it was measured only there,
 /// and wasm has no page faults.
-fn empty_slots(len: usize) -> Box<[u64]> {
-    let mut slots = vec![0_u64; len].into_boxed_slice();
+fn empty_slots(len: usize) -> Frees<Box<[u64]>> {
+    let mut slots = frees(vec![0_u64; len].into_boxed_slice());
     if cfg!(target_os = "linux") && size_of_val(&*slots) >= 16 << 10 {
         for i in (0..len).step_by(4096 / size_of::<u64>()).chain([len - 1]) {
             // black_box: LLVM removes a plain store of 0 into calloc memory.
@@ -2271,16 +2271,35 @@ impl Checker {
             return self.get_recursion_identity_target(object_type);
         }
         if t.object_flags().contains(ObjectFlags::INSTANTIATED_MAPPED) {
-            let target = self.get_modifiers_type_from_mapped_type(t);
-            if target.is_some()
-                && (target.symbol().is_some()
-                    || target.flags().intersects(TypeFlags::INTERSECTION)
-                        && target.types().into_iter().any(|t| t.symbol().is_some()))
-            {
-                return self.get_recursion_identity_target(target);
-            }
+            return self.get_recursion_identity_target_of_mapped_type(t);
         }
         t
+    }
+
+    // PORT: the second half of Go `getRecursionIdentityTarget`. Go calls
+    // itself. The modifiers type of a circular mapped type can be the type
+    // itself, and then the Go stack ends.
+    #[inline(never)]
+    fn get_recursion_identity_target_of_mapped_type(&mut self, mut t: TypeId) -> TypeId {
+        for _ in 0..1_000_000 {
+            if t.flags().intersects(TypeFlags::INDEXED_ACCESS) {
+                t = t.as_indexed_access_type().object_type();
+                continue;
+            }
+            if !t.object_flags().contains(ObjectFlags::INSTANTIATED_MAPPED) {
+                return t;
+            }
+            let target = self.get_modifiers_type_from_mapped_type(t);
+            if target.is_nil()
+                || target.symbol().is_nil()
+                    && !(target.flags().intersects(TypeFlags::INTERSECTION)
+                        && target.types().into_iter().any(|t| t.symbol().is_some()))
+            {
+                return t;
+            }
+            t = target;
+        }
+        crate::core::go_panic("stack overflow".to_string())
     }
 
     // Go: checker/relater.go:840 getRecursionIdentityFromTarget

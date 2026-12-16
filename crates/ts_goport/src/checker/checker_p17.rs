@@ -1310,7 +1310,7 @@ impl Checker {
 
     // Go: checker/checker.go:15944 GetAmbientModules
     // PORT: Go `sync.Once` becomes the `ambient_modules_once` flag.
-    pub fn get_ambient_modules(&mut self) -> Vec<SymbolId> {
+    pub fn get_ambient_modules(&mut self) -> Frees<Vec<SymbolId>> {
         if !self.ambient_modules_once {
             self.ambient_modules_once = true;
             let mut seen: FxHashSet<SymbolId> = FxHashSet::default();
@@ -1327,7 +1327,7 @@ impl Checker {
                 }
             }
         }
-        self.ambient_modules.clone()
+        frees(self.ambient_modules.clone())
     }
 
     // Go: checker/checker.go:15964 resolveExternalModuleSymbol
@@ -1860,19 +1860,16 @@ impl Checker {
 // functions now come from the tspath port. Only the base name helpers stay
 // here: they return slices of the name (PERF).
 pub(crate) mod tspath_p17 {
-    use crate::frontend::stringutil_ls::{
-        equate_string_case_insensitive, get_string_equality_comparer,
-    };
     pub use crate::frontend::tspath::{
         EXTENSION_CJS, EXTENSION_CTS, EXTENSION_DCTS, EXTENSION_DMTS, EXTENSION_DTS, EXTENSION_JS,
         EXTENSION_JSON, EXTENSION_JSX, EXTENSION_MJS, EXTENSION_MTS, EXTENSION_TS, EXTENSION_TSX,
         SUPPORTED_TS_EXTENSIONS_FLAT, extension_is_ts, file_extension_is,
         get_any_extension_from_path, has_ts_file_extension, is_external_module_name_relative,
-        path_is_relative, remove_extension, try_extract_ts_extension, try_get_extension_from_path,
+        path_is_relative, relative_path_from_directory, remove_extension, try_extract_ts_extension,
+        try_get_extension_from_path,
     };
     use crate::frontend::tspath::{
-        SUPPORTED_DECLARATION_EXTENSIONS, get_directory_path, get_encoded_root_length,
-        get_path_components, get_path_from_path_components, get_root_length,
+        SUPPORTED_DECLARATION_EXTENSIONS, get_directory_path, get_root_length,
         is_encoded_dynamic_file_name, normalize_slashes, remove_trailing_directory_separator,
     };
 
@@ -1932,25 +1929,6 @@ pub(crate) mod tspath_p17 {
         ""
     }
 
-    // Go: tspath/relative_path.go:82 CaseSensitivity.RelativePathFromPath (ts#64159)
-    // RelativePathFromPath returns the normalized path from directory to path.
-    // It returns false when the paths have different roots.
-    // PORT: Go `(RelativePath, bool)` is `Option<String>`; the case
-    // sensitivity is the bool. Go RelativePathFromDirectory (:76) is the same
-    // function for a file, so it is not a second function here.
-    pub fn relative_path_from_directory(
-        directory: &str,
-        path: &str,
-        use_case_sensitive_file_names: bool,
-    ) -> Option<String> {
-        let relative =
-            relative_path_from_normalized_paths(directory, path, use_case_sensitive_file_names);
-        if get_encoded_root_length(&relative) != 0 {
-            return None;
-        }
-        Some(relative)
-    }
-
     // Go: tspath/relative_path.go:94 CaseSensitivity.RelativePathFromFileToPath (ts#64159)
     // PORT: Go RelativePathFromFile (:90) only turns its `to` into a path, so
     // it is this function. `from.Directory()` is `get_directory_path` for a
@@ -1961,79 +1939,6 @@ pub(crate) mod tspath_p17 {
         use_case_sensitive_file_names: bool,
     ) -> Option<String> {
         relative_path_from_directory(&get_directory_path(from), to, use_case_sensitive_file_names)
-    }
-
-    // Go: tspath/rooted_path.go:607 relativePathFromNormalizedPaths (ts#64159)
-    // PORT: Go `pathComponents(p, GetRootLength(p))` is
-    // `get_path_components(p, "")` for a normalized path. When one name is
-    // an encoded dynamic name, Go trims the trailing separator of both root
-    // components in place, compares them exactly, and then gives the trimmed
-    // components to getPathComponentsRelativeTo, which compares index 0
-    // again. So a bare dynamic root ("^/~ts-uri~/scheme/authority") and the
-    // same root with its separator are one root.
-    fn relative_path_from_normalized_paths(
-        from: &str,
-        to: &str,
-        mut use_case_sensitive_file_names: bool,
-    ) -> String {
-        let mut from_components = get_path_components(from, "");
-        let mut to_components = get_path_components(to, "");
-        if is_encoded_dynamic_file_name(from) || is_encoded_dynamic_file_name(to) {
-            for root in [&mut from_components[0], &mut to_components[0]] {
-                if root.ends_with('/') {
-                    root.pop();
-                }
-            }
-            if from_components[0] != to_components[0] {
-                return to.to_string();
-            }
-            use_case_sensitive_file_names = true;
-        }
-        get_path_from_path_components(&path_components_relative_to(
-            from_components,
-            to_components,
-            use_case_sensitive_file_names,
-        ))
-    }
-
-    // Go: tspath/path.go:754 getPathComponentsRelativeTo
-    // PORT: the tspath port has this loop only inside the string form
-    // `get_path_components_relative_to` (path.go:738), which builds and
-    // reduces the components itself. relativePathFromNormalizedPaths needs
-    // the form that takes its own (trimmed) components.
-    fn path_components_relative_to(
-        from_components: Vec<String>,
-        to_components: Vec<String>,
-        use_case_sensitive_file_names: bool,
-    ) -> Vec<String> {
-        let mut start = 0;
-        let max_common_components = from_components.len().min(to_components.len());
-        let string_equaler = get_string_equality_comparer(!use_case_sensitive_file_names);
-        while start < max_common_components {
-            let from_component = &from_components[start];
-            let to_component = &to_components[start];
-            if start == 0 {
-                if !equate_string_case_insensitive(from_component, to_component) {
-                    break;
-                }
-            } else if !string_equaler(from_component, to_component) {
-                break;
-            }
-            start += 1;
-        }
-
-        if start == 0 {
-            return to_components;
-        }
-
-        let num_dot_dot_slashes = from_components.len() - start;
-        let mut result = Vec::with_capacity(1 + num_dot_dot_slashes + to_components.len() - start);
-        result.push(String::new());
-        // Add all the relative components until we hit a common directory.
-        result.extend(std::iter::repeat_n("..".to_string(), num_dot_dot_slashes));
-        // Now add all the remaining components of the "to" path.
-        result.extend(to_components.into_iter().skip(start));
-        result
     }
 }
 

@@ -14,7 +14,7 @@ pub use {crate::smallvec, wasm::SmallVec};
 
 #[cfg(target_family = "wasm")]
 mod wasm {
-    use crate::alloc::give_back;
+    use crate::frees::{Frees, frees};
     use std::borrow::Borrow;
     use std::fmt;
     use std::hash::{Hash, Hasher};
@@ -32,22 +32,22 @@ mod wasm {
     }
 
     /// The part of `smallvec::SmallVec` that the port uses. The rest is `Vec`.
-    pub struct SmallVec<A: Array>(Vec<A::Item>);
+    pub struct SmallVec<A: Array>(Frees<Vec<A::Item>>);
 
     impl<A: Array> SmallVec<A> {
         #[must_use]
         pub const fn new() -> Self {
-            Self(Vec::new())
+            Self(frees(Vec::new()))
         }
 
         #[must_use]
         pub fn with_capacity(n: usize) -> Self {
-            Self(Vec::with_capacity(n))
+            Self(frees(Vec::with_capacity(n)))
         }
 
         #[must_use]
         pub const fn from_vec(list: Vec<A::Item>) -> Self {
-            Self(list)
+            Self(frees(list))
         }
 
         #[must_use]
@@ -55,7 +55,7 @@ mod wasm {
         where
             A::Item: Copy,
         {
-            Self(list.to_vec())
+            Self(frees(list.to_vec()))
         }
 
         #[must_use]
@@ -63,25 +63,18 @@ mod wasm {
         where
             A::Item: Clone,
         {
-            Self(vec![value; n])
+            Self(frees(vec![value; n]))
         }
 
         #[must_use]
         pub fn into_vec(mut self) -> Vec<A::Item> {
-            std::mem::take(&mut self.0)
+            std::mem::take(&mut *self.0)
         }
 
         /// The number of elements that a native list has in place.
         #[must_use]
         pub const fn inline_size(&self) -> usize {
             A::LEN
-        }
-    }
-
-    /// The memory of these lists goes back at once: there are many of them.
-    impl<A: Array> Drop for SmallVec<A> {
-        fn drop(&mut self) {
-            give_back(std::mem::take(&mut self.0));
         }
     }
 
@@ -139,7 +132,7 @@ mod wasm {
 
     impl<A: Array> FromIterator<A::Item> for SmallVec<A> {
         fn from_iter<I: IntoIterator<Item = A::Item>>(items: I) -> Self {
-            Self(items.into_iter().collect())
+            Self(frees(items.into_iter().collect()))
         }
     }
 

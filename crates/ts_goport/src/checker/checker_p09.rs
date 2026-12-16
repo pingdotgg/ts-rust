@@ -238,7 +238,7 @@ impl Checker {
             // `inferences`, so the fresh list lives in a scratch context cloned from
             // `context`. `inferTypes` reads only the inference list.
             let mut scratch = self.inference_context(context).clone();
-            scratch.inferences = fresh_inferences.into_boxed_slice();
+            scratch.inferences = frees(fresh_inferences.into_boxed_slice());
             let inferences = InferenceContextId(self.inference_contexts.len() as u32);
             self.inference_contexts.push(scratch);
             self.apply_to_parameter_types(

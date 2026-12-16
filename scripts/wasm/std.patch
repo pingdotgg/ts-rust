@@ -1,0 +1,327 @@
+Changes to the standard library of Rust 1.100.1 for the wasm module. scripts/wasm/build.sh applies
+them to a copy of its source. Each change has a `ts-rust` comment.
+
+Nothing is freed. Each run of `tsc` has its own instance of the module, and all its memory goes
+away with it. So a `Vec`, `Box`, `Rc`, `Arc`, `VecDeque` and `BTreeMap` has no drop code: it does
+not free its memory, and it does not drop what it holds. For the code of the compiler this means:
+* What a run must have back goes through `give_back` or `Slots` (goport_cell/src/alloc.rs).
+* A `Drop` that does more than free memory must not be inside of one of these types.
+* `Rc::get_mut`, `make_mut`, `try_unwrap` and `strong_count` say "shared" after the first clone,
+  and `Weak::upgrade` gives the value also after the last owner went away. The same for `Arc`.
+
+One loop fills a list from an iterator. std has a copy of a faster loop for each iterator that
+knows its length.
+
+Three smaller changes: a plain search for a text in a text, no texts for the errors of the system,
+and thread locals without a destructor.
+
+--- a/alloc/src/boxed.rs
++++ b/alloc/src/boxed.rs
+@@ -2056,4 +2056,6 @@
+ 
+ #[stable(feature = "rust1", since = "1.0.0")]
++// ts-rust: nothing is freed.
++#[cfg(false)]
+ unsafe impl<#[may_dangle] T: ?Sized, A: Allocator> Drop for Box<T, A> {
+     #[inline]
+--- a/alloc/src/collections/btree/map.rs
++++ b/alloc/src/collections/btree/map.rs
+@@ -204,4 +204,6 @@
+ 
+ #[stable(feature = "btree_drop", since = "1.7.0")]
++// ts-rust: nothing is freed.
++#[cfg(false)]
+ unsafe impl<#[may_dangle] K, #[may_dangle] V, A: AllocatorClone> Drop for BTreeMap<K, V, A> {
+     fn drop(&mut self) {
+@@ -1910,4 +1912,6 @@
+ 
+ #[stable(feature = "btree_drop", since = "1.7.0")]
++// ts-rust: nothing is freed.
++#[cfg(false)]
+ impl<K, V, A: AllocatorClone> Drop for IntoIter<K, V, A> {
+     fn drop(&mut self) {
+--- a/alloc/src/collections/vec_deque/mod.rs
++++ b/alloc/src/collections/vec_deque/mod.rs
+@@ -148,4 +148,6 @@
+ 
+ #[stable(feature = "rust1", since = "1.0.0")]
++// ts-rust: nothing is freed.
++#[cfg(false)]
+ unsafe impl<#[may_dangle] T, A: Allocator> Drop for VecDeque<T, A> {
+     fn drop(&mut self) {
+--- a/alloc/src/raw_vec/mod.rs
++++ b/alloc/src/raw_vec/mod.rs
+@@ -437,4 +437,6 @@
+ 
+ #[rustc_const_unstable(feature = "const_heap", issue = "79597")]
++// ts-rust: nothing is freed.
++#[cfg(false)]
+ const unsafe impl<#[may_dangle] T, A: [const] Allocator + [const] Destruct> Drop for RawVec<T, A> {
+     /// Frees the memory owned by the `RawVec` *without* trying to drop its contents.
+--- a/alloc/src/rc.rs
++++ b/alloc/src/rc.rs
+@@ -2567,4 +2567,6 @@
+ 
+ #[stable(feature = "rust1", since = "1.0.0")]
++// ts-rust: nothing is freed.
++#[cfg(false)]
+ unsafe impl<#[may_dangle] T: ?Sized, A: Allocator> Drop for Rc<T, A> {
+     /// Drops the `Rc`.
+@@ -3764,4 +3766,6 @@
+ 
+ #[stable(feature = "rc_weak", since = "1.4.0")]
++// ts-rust: nothing is freed.
++#[cfg(false)]
+ unsafe impl<#[may_dangle] T: ?Sized, A: Allocator> Drop for Weak<T, A> {
+     /// Drops the `Weak` pointer.
+@@ -3887,5 +3891,7 @@
+         }
+ 
+-        let strong = strong.wrapping_add(1);
++        // ts-rust: no drop counts down. So the count only tells whether there was
++        // ever a second owner. `get_mut` and `make_mut` ask for that.
++        let strong = 2;
+         self.strong_ref().set(strong);
+ 
+--- a/alloc/src/sync.rs
++++ b/alloc/src/sync.rs
+@@ -2530,5 +2530,7 @@
+         //
+         // [1]: (www.boost.org/doc/libs/1_55_0/doc/html/atomic/usage_examples.html)
+-        let old_size = self.inner().strong.fetch_add(1, Relaxed);
++        // ts-rust: see `Rc`: no drop counts down.
++        self.inner().strong.store(2, Relaxed);
++        let old_size = 1;
+ 
+         // However we need to guard against massive refcounts in case someone is `mem::forget`ing
+@@ -2953,4 +2955,6 @@
+ 
+ #[stable(feature = "rust1", since = "1.0.0")]
++// ts-rust: nothing is freed.
++#[cfg(false)]
+ unsafe impl<#[may_dangle] T: ?Sized, A: Allocator> Drop for Arc<T, A> {
+     /// Drops the `Arc`.
+@@ -3629,4 +3633,6 @@
+ 
+ #[stable(feature = "arc_weak", since = "1.4.0")]
++// ts-rust: nothing is freed.
++#[cfg(false)]
+ unsafe impl<#[may_dangle] T: ?Sized, A: Allocator> Drop for Weak<T, A> {
+     /// Drops the `Weak` pointer.
+--- a/alloc/src/vec/into_iter.rs
++++ b/alloc/src/vec/into_iter.rs
+@@ -602,4 +602,6 @@
+ 
+ #[stable(feature = "rust1", since = "1.0.0")]
++// ts-rust: nothing is freed.
++#[cfg(false)]
+ unsafe impl<#[may_dangle] T, A: Allocator> Drop for IntoIter<T, A> {
+     fn drop(&mut self) {
+--- a/alloc/src/vec/mod.rs
++++ b/alloc/src/vec/mod.rs
+@@ -4053,26 +4053,9 @@
+     // they have no further optimizations to apply
+     #[cfg(not(no_global_oom_handling))]
+-    fn extend_desugared<I: Iterator<Item = T>>(&mut self, mut iterator: I) {
+-        // This is the case for a general iterator.
+-        //
+-        // This function should be the moral equivalent of:
+-        //
+-        //      for item in iterator {
+-        //          self.push(item);
+-        //      }
+-        while let Some(element) = iterator.next() {
+-            let len = self.len();
+-            if len == self.capacity() {
+-                let (lower, _) = iterator.size_hint();
+-                self.reserve(lower.saturating_add(1));
+-            }
+-            // ignore-tidy-undocumented-unsafe
+-            unsafe {
+-                ptr::write(self.as_mut_ptr().add(len), element);
+-                // Since next() executes user code which can panic we have to bump the length
+-                // after each step.
+-                // NB can't overflow since we would have had to alloc the address space
+-                self.set_len(len + 1);
+-            }
++    fn extend_desugared<I: Iterator<Item = T>>(&mut self, iterator: I) {
++        // ts-rust: `push` is one function for each type of element, and the
++        // loop is small. Every way to fill a list from an iterator ends here.
++        for element in iterator {
++            self.push(element);
+         }
+     }
+@@ -4315,4 +4298,6 @@
+ #[stable(feature = "rust1", since = "1.0.0")]
+ #[rustc_const_unstable(feature = "const_heap", issue = "79597")]
++// ts-rust: nothing is freed.
++#[cfg(false)]
+ const unsafe impl<#[may_dangle] T: [const] Destruct, A: [const] Allocator + [const] Destruct> Drop
+     for Vec<T, A>
+--- a/alloc/src/vec/spec_extend.rs
++++ b/alloc/src/vec/spec_extend.rs
+@@ -20,4 +20,5 @@
+ }
+ 
++#[cfg(false)] // ts-rust: see `extend_desugared`.
+ impl<T, I, A: Allocator> SpecExtend<T, I> for Vec<T, A>
+ where
+--- a/alloc/src/vec/spec_from_iter.rs
++++ b/alloc/src/vec/spec_from_iter.rs
+@@ -31,5 +31,8 @@
+ {
+     default fn from_iter(iterator: I) -> Self {
+-        SpecFromIterNested::from_iter(iterator)
++        // ts-rust: see `extend_desugared`.
++        let mut vec = Vec::new();
++        vec.spec_extend(iterator);
++        vec
+     }
+ }
+--- a/core/src/str/pattern.rs
++++ b/core/src/str/pattern.rs
+@@ -1454,4 +1454,63 @@
+ 
+ */
++// ts-rust: a search for the first byte and then a compare, in place of the
++// two-way search. It is less code, and the needles of the compiler are short.
++impl TwoWaySearcher {
++    fn new(_: &[u8], end: usize) -> TwoWaySearcher {
++        TwoWaySearcher {
++            crit_pos: 0,
++            crit_pos_back: 0,
++            period: 0,
++            byteset: 0,
++            position: 0,
++            end,
++            memory: 0,
++            memory_back: 0,
++        }
++    }
++
++    fn next<S: TwoWayStrategy>(&mut self, haystack: &[u8], needle: &[u8], _: bool) -> S::Output {
++        let start = self.position;
++        while let Some(i) = haystack.get(self.position..).and_then(|h| memchr::memchr(needle[0], h))
++        {
++            self.position += i;
++            let found = self.position;
++            if S::use_early_reject() && found != start {
++                return S::rejecting(start, found);
++            }
++            if haystack[found..].starts_with(needle) {
++                self.position += needle.len();
++                return S::matching(found, self.position);
++            }
++            self.position += 1;
++        }
++        self.position = haystack.len();
++        S::rejecting(start, self.position)
++    }
++
++    fn next_back<S: TwoWayStrategy>(
++        &mut self,
++        haystack: &[u8],
++        needle: &[u8],
++        _: bool,
++    ) -> S::Output {
++        let end = self.end;
++        while self.end >= needle.len() {
++            if S::use_early_reject() && self.end != end {
++                return S::rejecting(self.end, end);
++            }
++            if haystack[..self.end].ends_with(needle) {
++                let found = self.end;
++                self.end -= needle.len();
++                return S::matching(self.end, found);
++            }
++            self.end -= 1;
++        }
++        self.end = 0;
++        S::rejecting(0, end)
++    }
++}
++
++#[cfg(false)]
+ impl TwoWaySearcher {
+     fn new(needle: &[u8], end: usize) -> TwoWaySearcher {
+--- a/std/src/sys/env/wasi.rs
++++ b/std/src/sys/env/wasi.rs
+@@ -27,8 +27,9 @@
+     _ => {
+         // No need for a lock if we are single-threaded.
+-        pub fn env_read_lock() -> impl Drop {
++        // ts-rust: a `Box` has no drop code.
++        pub fn env_read_lock() -> Box<()> {
+             Box::new(())
+         }
+-        pub fn env_write_lock() -> impl Drop {
++        pub fn env_write_lock() -> Box<()> {
+             Box::new(())
+         }
+--- a/std/src/sys/io/error/unix.rs
++++ b/std/src/sys/io/error/unix.rs
+@@ -197,36 +197,6 @@
+ #[cfg(any(target_family = "unix", target_os = "wasi"))]
+ pub fn format_error(errno: i32, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+-    const TMPBUF_SZ: usize = if cfg!(target_os = "wasi") { 1024 } else { 128 };
+-
+-    unsafe extern "C" {
+-        #[cfg_attr(
+-            all(
+-                any(
+-                    target_os = "linux",
+-                    target_os = "hurd",
+-                    target_env = "newlib",
+-                    target_os = "cygwin",
+-                    target_env = "uclibc",
+-                ),
+-                not(target_env = "ohos")
+-            ),
+-            link_name = "__xpg_strerror_r"
+-        )]
+-        fn strerror_r(errnum: c_int, buf: *mut c_char, buflen: libc::size_t) -> c_int;
+-    }
+-
+-    let mut buf = [0 as c_char; TMPBUF_SZ];
+-
+-    let p = buf.as_mut_ptr();
+-    unsafe {
+-        if strerror_r(errno as c_int, p, buf.len()) < 0 {
+-            panic!("strerror_r failure");
+-        }
+-
+-        let p = p as *const _;
+-        // We can't always expect a UTF-8 environment. When we don't get that luxury,
+-        // it's better to give a low-quality error message than none at all.
+-        write!(f, "{}", CStr::from_ptr(p).display())
+-    }
++    // ts-rust: only the number. The host of the module makes the error texts.
++    fmt::Display::fmt(&errno, f)
+ }
+ 
+--- a/std/src/sys/thread_local/mod.rs
++++ b/std/src/sys/thread_local/mod.rs
+@@ -36,5 +36,6 @@
+ cfg_select! {
+     any(
+-        all(target_family = "wasm", not(target_feature = "atomics"), not(target_os = "wasi")),
++        // ts-rust: also on WASI. A thread local is then a plain static.
++        all(target_family = "wasm", not(target_feature = "atomics")),
+         target_os = "uefi",
+         target_os = "zkvm",
+@@ -67,5 +68,6 @@
+ #[cfg(all(
+     target_thread_local,
+-    not(all(target_family = "wasm", not(target_feature = "atomics"), not(target_os = "wasi")))
++    // ts-rust: as above.
++    not(all(target_family = "wasm", not(target_feature = "atomics")))
+ ))]
+ pub(crate) mod destructors {
+@@ -107,5 +109,6 @@
+         }
+         any(
+-            all(target_family = "wasm", not(target_os = "wasi")),
++            // ts-rust: also WASI. The end of the only thread is the end of the module.
++            target_family = "wasm",
+             target_os = "uefi",
+             target_os = "zkvm",

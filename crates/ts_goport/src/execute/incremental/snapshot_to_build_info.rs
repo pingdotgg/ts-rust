@@ -89,7 +89,7 @@ struct ToBuildInfo<'a> {
     file_name_to_file_id: FxHashMap<Path, BuildInfoFileId>,
     // PORT: Go keys this map by the ids joined with ","; the sorted id list
     // is the same key without the text.
-    file_names_to_file_id_list_id: FxHashMap<Vec<BuildInfoFileId>, BuildInfoFileIdListId>,
+    file_names_to_file_id_list_id: FxHashMap<Frees<Vec<BuildInfoFileId>>, BuildInfoFileIdListId>,
     roots: FxIndexMap<Node, Path>,
 }
 
@@ -125,8 +125,8 @@ impl ToBuildInfo<'_> {
 
     // Go: incremental/snapshottobuildinfo.go:107 toFileIdListId
     fn to_file_id_list_id(&mut self, set: &FxIndexSet<Path>) -> BuildInfoFileIdListId {
-        let mut file_ids: Vec<BuildInfoFileId> =
-            set.iter().map(|path| self.to_file_id(path)).collect();
+        let file_ids = set.iter().map(|path| self.to_file_id(path)).collect();
+        let mut file_ids: Frees<Vec<BuildInfoFileId>> = frees(file_ids);
         crate::gostd::slices::stable_sort_by_u32(&mut file_ids, |id| id.0 as u32);
 
         let mut file_id_list_id = self
@@ -136,7 +136,7 @@ impl ToBuildInfo<'_> {
             .unwrap_or_default();
         if file_id_list_id.0 == 0 {
             let file_ids_list = self.build_info.file_ids_list.get_or_insert_with(Vec::new);
-            file_ids_list.push(file_ids.clone());
+            file_ids_list.push(file_ids.to_vec());
             file_id_list_id = BuildInfoFileIdListId(file_ids_list.len() as i32);
             self.file_names_to_file_id_list_id
                 .insert(file_ids, file_id_list_id);
