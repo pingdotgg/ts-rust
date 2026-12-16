@@ -44,8 +44,9 @@ go_flags!(CheckFlags, u32 {
     NO_MODIFIERS = 0x10000000; // no declaration has combined modifier flags or a private name
     NO_DEPRECATION = 0x20000000; // no declaration has NodeFlags::POSSIBLY_CONTAINS_DEPRECATED_TAG
     PLAIN_DECLARATIONS = 0x30000000;
+    HAS_ID = 0x40000000; // not in Go: `get_merged_symbol` saw the symbol, so it has an id
     MAYBE_MERGED = 0x80000000; // not in Go: a checker merged the symbol into another one
-    NOT_IN_GO = 0xb8000000;
+    NOT_IN_GO = 0xf8000000;
     SYNTHETIC = 6; // CheckFlagsSynthetic
     NON_UNIFORM_AND_LITERAL = 0xc0; // CheckFlagsNonUniformAndLiteral
     PARTIAL = 0x30; // CheckFlagsPartial

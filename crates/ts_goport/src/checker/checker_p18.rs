@@ -623,7 +623,7 @@ impl Checker {
         exports.is_some()
             && exports
                 .values()
-                .all(|export| self.get_merged_symbol(export) == export)
+                .all(|export| self.get_merged_symbol_without_id(export) == export)
     }
 
     // Go: checker/checker.go:16556 getExportsOfModuleWorker

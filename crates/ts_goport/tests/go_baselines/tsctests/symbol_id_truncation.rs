@@ -7,9 +7,10 @@
 //! (checker/nodebuilderimpl.go:2630 addPropertyToElementList). So the
 //! digits of the id move where `... N more ...` starts.
 //!
-//! At the Go pin (ts#64711) a `valueSymbolLinks` read gives a symbol that
-//! has no id a block id (2^48 + n, 15 digits); only explicit
-//! `ast.GetSymbolId` calls give global ids (`Checker::value_symbol_links`,
+//! At the Go pin a `valueSymbolLinks` read (ts#64711) and `getMergedSymbol`
+//! (ts#64869) give a symbol that has no id a block id (2^48 + n, 15 digits);
+//! only explicit `ast.GetSymbolId` calls give global ids
+//! (`Checker::value_symbol_links`, `Checker::get_merged_symbol`,
 //! `ast::SymbolIdGenerator`). The first id of `k4` (and of `u` and `C.s`
 //! below) comes from a link read, so its name always has 15 digits, and
 //! every case here shows the members up to `w12`. Before ts#64711 the key
@@ -250,12 +251,11 @@ fn private_class(name: &str, member: &str) -> String {
 fn private_name_ids_count_on_across_the_projects_of_tsc_b_single_threaded() {
     // linkids1 (privname1 open case L/c/build). A private name holds the
     // symbol id of its class, which Go's bind gives (binder.go:375). p1's
-    // binds give A and B ids 1 and 2. Its check gives no global id: link
-    // reads give block ids (ts#64711), and the check of `t` reads no links
-    // (ts#64739). Its d.ts emit gives the two `t` methods ids 3 and 4
-    // (serializeReturnTypeForSignature). So p2's binds give C and D ids 5
-    // and 6. The texts are the output of `tsgo-oracle-3e9236361fa9 -b
-    // --pretty false --singleThreaded` on the same files.
+    // binds give A and B ids 1 and 2. Its check and its d.ts emit give no
+    // global id: `getMergedSymbol` gave each symbol that they name a block id
+    // (ts#64869). So p2's binds give C and D ids 3 and 4, as
+    // `typescript@7.2.0-dev.20261208.1` printed for `-b --pretty false
+    // --singleThreaded` on the same files. 7.1.0-beta printed 5 and 6.
     let file = |name: &str, text: String| (format!("{PROJECT}/{name}"), text.into());
     let config = r#"{"compilerOptions":{"composite":true,"noLib":true,"skipLibCheck":true,"strict":true,"outDir":"out"},"files":["globals.d.ts","a.ts"]}"#;
     let input = TscInput {
@@ -301,8 +301,8 @@ fn private_name_ids_count_on_across_the_projects_of_tsc_b_single_threaded() {
         diagnostics,
         error("p1/a.ts", 1, "A", 1, "a")
             + &error("p1/a.ts", 2, "B", 2, "b")
-            + &error("p2/a.ts", 1, "C", 5, "c")
-            + &error("p2/a.ts", 2, "D", 6, "d")
+            + &error("p2/a.ts", 1, "C", 3, "c")
+            + &error("p2/a.ts", 2, "D", 4, "d")
     );
 }
 
@@ -433,46 +433,31 @@ fn build_def(extra: &[&str]) -> String {
         .collect()
 }
 
-/// The errors of `build_def` when p1's checkers gave `p1_ids` global ids:
-/// p1's binds give A and B ids 1 and 2, so p2's give C and D the next two.
-fn build_def_expected(p1_ids: usize) -> String {
+/// Go's errors on `build_def`.
+// idcarry1 (R228 reviewer item 1). Go's symbol id counters are per process, so
+// p2 counts on from p1. The binds of p1 give 1 and 2 to A and B. Its checkers
+// give no global id: `getMergedSymbol` gave each symbol that they name a block
+// id (ts#64869). `typescript@7.2.0-dev.20261208.1` printed these ids for `-b
+// --pretty false` on the same files, with each option of the tests in 14 of 14
+// runs. With 7.1.0-beta p1 gave 34 or 35 global ids, by the order of its
+// checkers.
+fn build_def_expected() -> String {
     symbol_class_error("p1/a.ts", 1, "A", 1, "a")
         + &symbol_class_error("p1/a.ts", 2, "B", 2, "b")
-        + &symbol_class_error("p2/b.ts", 1, "C", p1_ids + 3, "c")
-        + &symbol_class_error("p2/b.ts", 2, "D", p1_ids + 4, "d")
+        + &symbol_class_error("p2/b.ts", 1, "C", 3, "c")
+        + &symbol_class_error("p2/b.ts", 2, "D", 4, "d")
 }
 
-// idcarry1 (R228 reviewer item 1). Go's symbol id counters are per process,
-// so p2 counts on from the global ids that p1's checkers gave, in check and
-// d.ts emit. The port's counters are per process too. With 4 checkers one
-// checker reads the links of `SharedArrayBuffer`, which gives it a block id,
-// and another names it (`getNameOfSymbolAsWritten`), which gives it a global
-// id if it has none. The first one wins, so p1 gives 34 global ids in most
-// runs and 35 in the others. With 2 checkers it is the same race, but 35 is
-// the common result. With 1 checker the name comes first and p1 gives 35.
-// The expected texts are
-// the output of `tsgo-oracle-3e9236361fa9 -b --pretty false` (with the same
-// options) on the same files (idcarry1 `build-def`; the default printed
-// `#37 #38` in 51 of 52 runs and `#38 #39` once, `--checkers 2` printed
-// `#38 #39` in 255 of 300 runs and `#37 #38` in 45, `--checkers 1` printed
-// `#38 #39` in 300 of 300).
 #[test]
 fn ids_count_on_across_the_projects_of_tsc_b() {
-    let output = build_def(&[]);
-    assert!(
-        [34, 35].map(build_def_expected).contains(&output),
-        "{output}"
-    );
+    assert_eq!(build_def(&[]), build_def_expected());
 }
 
 #[test]
 fn ids_count_on_across_the_projects_of_tsc_b_with_one_or_two_checkers() {
-    assert_eq!(build_def(&["--checkers", "1"]), build_def_expected(35));
-    let output = build_def(&["--checkers", "2"]);
-    assert!(
-        [34, 35].map(build_def_expected).contains(&output),
-        "{output}"
-    );
+    for checkers in ["1", "2"] {
+        assert_eq!(build_def(&["--checkers", checkers]), build_def_expected());
+    }
 }
 
 #[test]
@@ -480,12 +465,10 @@ fn ids_count_on_across_watch_cycles() {
     run_test_in_child(
         "tsctests::symbol_id_truncation::ids_count_on_across_watch_cycles",
         || {
-            // idcarry1 `w1`: the first build gives 36 global ids after the 2
-            // ids of A and C, and the later builds check only b.ts and give
-            // none. So D gets 39 and E 40. As in the `tsc -b` test above, the
-            // first build can give one id more: D gets 40 and E 41. Go
-            // 7.1.0-beta (3e9236361fa9) `-w --pretty false` on the same files
-            // printed 39 and 40 in 391 of 500 runs, and 40 and 41 in 109.
+            // idcarry1 `w1`: the binds of the first build give 1 and 2 to C
+            // and A, and no checker gives a global id (ts#64869). So D gets 3
+            // and E 4, as `typescript@7.2.0-dev.20261208.1` printed for `-w
+            // --pretty false` on the same files in 8 of 8 runs.
             let b_ts = |class: &str, member: &str| symbol_class(class, member) + "export {};\n";
             let a_ts = symbol_class("A", "a")
                 + "type R = Record<'x' | 'y', number>;
@@ -514,8 +497,7 @@ const bad: string = obj;
             ] {
                 assert!(first.contains(&error), "first build: {first}");
             }
-            let mut more = None;
-            for (class, member, id) in [("D", "d", 39), ("E", "e", 40)] {
+            for (class, member, id) in [("D", "d", 3), ("E", "e", 4)] {
                 sys.set_output_bytes(Vec::new());
                 let b = format!("{PROJECT}/b.ts");
                 let _ = sys.fs_from_file_map().write_file(&b, &b_ts(class, member));
@@ -525,9 +507,10 @@ const bad: string = obj;
                 }]);
                 w.do_cycle(&context::background());
                 let output = sys.output_text();
-                let error = |id| symbol_class_error("b.ts", 1, class, id, member);
-                let more = *more.get_or_insert(usize::from(output.contains(&error(id + 1))));
-                for error in [symbol_class_error("a.ts", 1, "A", 2, "a"), error(id + more)] {
+                for error in [
+                    symbol_class_error("a.ts", 1, "A", 2, "a"),
+                    symbol_class_error("b.ts", 1, class, id, member),
+                ] {
                     assert!(output.contains(&error), "build of {class}: {output}");
                 }
             }

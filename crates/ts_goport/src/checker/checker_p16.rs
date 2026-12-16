@@ -614,20 +614,36 @@ impl Checker {
         result
     }
 
-    // Go: checker/checker.go:14625 getMergedSymbol
+    // Go: checker/checker.go:14667 getMergedSymbol
+    /// Go keys `mergedSymbols` by the id of the symbol, as `value_symbol_links`
+    /// does, so a symbol that has no id gets a block id here. After that only
+    /// a private name (the bind) gives a symbol of a file a global id.
     // PERF: this runs for each use of a name, and few symbols are merged. The
-    // mark is in the symbol (the nil symbol has none), so most calls ask no
-    // map.
+    // marks are in the symbol, so most calls ask no map. `MAYBE_MERGED` is the
+    // sign of the flags: one test for both marks.
     #[inline]
     pub fn get_merged_symbol(&self, symbol: SymbolId) -> SymbolId {
-        if !symbol.check_flags().intersects(CheckFlags::MAYBE_MERGED) {
+        if symbol.check_flags().0.cast_signed() >= CheckFlags::HAS_ID.0.cast_signed() {
             return symbol;
         }
-        self.merged_symbol_of_marked(symbol)
+        self.get_merged_symbol_slow(symbol)
     }
 
     #[inline(never)]
-    fn merged_symbol_of_marked(&self, symbol: SymbolId) -> SymbolId {
+    fn get_merged_symbol_slow(&self, symbol: SymbolId) -> SymbolId {
+        if symbol.is_some() && !symbol.check_flags().intersects(CheckFlags::HAS_ID) {
+            self.links.merged_ids.give_id(symbol);
+            symbol.mark(CheckFlags::HAS_ID);
+        }
+        self.get_merged_symbol_without_id(symbol)
+    }
+
+    /// `get_merged_symbol` that gives no id: for a read that Go does not make.
+    #[inline]
+    pub(super) fn get_merged_symbol_without_id(&self, symbol: SymbolId) -> SymbolId {
+        if !symbol.check_flags().intersects(CheckFlags::MAYBE_MERGED) {
+            return symbol;
+        }
         match self.get(Merged(symbol)) {
             SymbolId::NIL => symbol,
             merged => merged,
@@ -651,7 +667,7 @@ impl Checker {
         self.merge_version == self.merges_at_start
     }
 
-    // Go: checker/checker.go:14642 recordMergedSymbol
+    // Go: checker/checker.go:14683 recordMergedSymbol
     pub fn record_merged_symbol(&mut self, target: SymbolId, source: SymbolId) {
         self.merge_version += 1;
         lazy::change();
@@ -663,7 +679,8 @@ impl Checker {
             // two, also in a store.
             Merged(source).store(self, target);
         }
-        source.mark(CheckFlags::MAYBE_MERGED);
+        self.links.merged_ids.give_id(source);
+        source.mark(CheckFlags::HAS_ID | CheckFlags::MAYBE_MERGED);
         if source
             .flags()
             .intersects(SymbolFlags::CLASS | SymbolFlags::INTERFACE)
@@ -687,7 +704,7 @@ impl Checker {
     fn mark_shared_members(&mut self, mut symbol: SymbolId) {
         // A merge goes to a symbol that this checker made later, so this ends.
         loop {
-            let merged = self.get_merged_symbol(symbol);
+            let merged = self.get_merged_symbol_without_id(symbol);
             if merged == symbol {
                 break;
             }

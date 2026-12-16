@@ -1414,7 +1414,7 @@ impl Checker {
 
     fn same_symbol(&mut self, same: &mut Same, a: SymbolId, b: SymbolId) -> bool {
         // Who reads a symbol asks for the merged one.
-        let (a, b) = (self.get_merged_symbol(a), self.get_merged_symbol(b));
+        let [a, b] = [a, b].map(|symbol| self.get_merged_symbol_without_id(symbol));
         if a == b {
             return true;
         }

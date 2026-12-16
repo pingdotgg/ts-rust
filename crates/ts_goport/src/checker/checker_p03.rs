@@ -185,8 +185,8 @@ impl Checker {
     ) -> SymbolId {
         if meaning.intersects(SymbolFlags::ALL) {
             let found = symbols.get(name);
-            let symbol = self.get_merged_symbol(found);
-            if symbol.is_some() {
+            if found.is_some() {
+                let symbol = self.get_merged_symbol(found);
                 if symbol.flags().intersects(meaning) {
                     return symbol;
                 }
