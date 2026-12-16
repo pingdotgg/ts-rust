@@ -636,6 +636,8 @@ pub(crate) struct VersionTables {
     /// `go_split` by file index, with the place of the file in the program
     /// (`place_in_go`).
     places_in_go: OnceLock<Vec<(usize, usize)>>,
+    /// As `places_in_go`, for Go with more checkers (`line_before`).
+    places_in_lines: OnceLock<Vec<(usize, usize)>>,
     /// `has_rare_import`.
     rare_imports: OnceLock<FxHashSet<Node>>,
     /// Go `Program.declarationDiagnosticCache`.
@@ -687,6 +689,7 @@ impl VersionTables {
             declaration_diagnostic_cache: Mutex::new(FxHashMap::default()),
             go_split: Default::default(),
             places_in_go: OnceLock::new(),
+            places_in_lines: OnceLock::new(),
             rare_imports: OnceLock::new(),
             planned_emit: Mutex::default(),
             host_fs_cache: Default::default(),
@@ -1106,6 +1109,7 @@ pub fn new_alias_resolver_program(
         options: intern_compiler_options(&options),
         state: OnceLock::new(),
         checks_as_go: Default::default(),
+        checks_again: Default::default(),
     }));
     let program_state = ProgramState {
         cwd: intern_program_str(current_directory),
@@ -2881,18 +2885,58 @@ fn create_checkers() -> CheckerPool {
 
 /// Fast mode: the checker of Go that has `file`, and the place of the file in the
 /// program. The checker takes its files in the order of the program.
-pub fn place_in_go(file: Node) -> (usize, usize) {
+fn place_in_go(file: Node) -> (usize, usize) {
     with_tables(|tables| {
-        let places = tables.places_in_go.get_or_init(|| {
-            let mut places = vec![(0, 0); tables.file_id_limit()];
-            let checkers = tables.go_split.checkers().iter();
-            for (at, (file, &checker)) in tables.source_files.iter().zip(checkers).enumerate() {
-                places[file.file_index()] = (checker, at);
+        let places = || places_with(tables, tables.go_split.checkers());
+        tables.places_in_go.get_or_init(places)[file.file_index()]
+    })
+}
+
+/// By file index: the entry of `checkers`, and the place of the file in the
+/// program.
+fn places_with(tables: &VersionTables, checkers: &[usize]) -> Vec<(usize, usize)> {
+    let mut places = vec![(0, 0); tables.file_id_limit()];
+    for (at, (file, &checker)) in tables.source_files.iter().zip(checkers).enumerate() {
+        places[file.file_index()] = (checker, at);
+    }
+    places
+}
+
+/// Fast mode: how many files a checker of Go has at most in a line
+/// (`line_before`), about, in a program with so many files that 16 checkers have
+/// more.
+const FILES_IN_LINE: usize = 16;
+
+/// Fast mode: as `place_in_go`, when Go has many checkers: 16, or more in a large
+/// program. Then a checker has few files, and they belong together. This is its
+/// line. In a program for which Go gives one answer with each number of
+/// checkers, no other file can change what it says about `file`. With
+/// `--checkers` the lines are the ones of that number.
+fn place_in_line(file: Node) -> (usize, usize) {
+    with_tables(|tables| {
+        let places = tables.places_in_lines.get_or_init(|| {
+            if options().checkers.is_some() {
+                return places_with(tables, tables.go_split.checkers());
             }
-            places
+            let files = tables.source_files.iter();
+            let count = files
+                .filter(|&&file| !skip_type_checking(file, false))
+                .count();
+            let count = (count / FILES_IN_LINE).clamp(16, 256);
+            places_with(tables, &tables.go_split.split(count))
         });
         places[file.file_index()]
     })
+}
+
+/// Fast mode: the files that are checked before `file` in its line.
+pub(crate) fn line_before(file: Node) -> Vec<Node> {
+    let (line, at) = place_in_line(file);
+    let before = with_tables(|tables| tables.source_files[..at].to_vec());
+    before
+        .into_iter()
+        .filter(|&other| place_in_line(other).0 == line && !skip_type_checking(other, false))
+        .collect()
 }
 
 /// Fast mode: true when a file imports `module` in the module kind (ESM or
@@ -2943,6 +2987,7 @@ fn restart_checkers() {
     for_each_checker_parallel(|_, _| ());
     goport_cell::writers::stop();
     crate::fast_mode::check_as_go(prog());
+    prog().checks_again.store(true, Ordering::Relaxed);
     let id = prog().id;
     let pool = POOLS.with(|pools| pools.borrow_mut().remove(&id));
     // This waits, so the old checkers do not see the new state.
