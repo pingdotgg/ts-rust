@@ -120,13 +120,27 @@ pub(crate) struct Outputs {
     /// The checkers that have checked the file again, in another order or as
     /// Go. They do not run. When there is one, the outputs of the file can
     /// depend on what is checked before (`file_jobs::answer_in_job`).
-    pub others: Vec<Box<Checker>>,
+    pub others: Others,
     /// A print has lost the values of the check (`Ended::AllLost`).
     pub(super) is_check_lost: bool,
     pub(super) visible: Visible,
     /// The aliases that the running emit has marked
     /// (`Checker::mark_alias_symbol_as_referenced`). None when no emit runs.
     pub(super) marked_aliases: Option<FxHashSet<SymbolId>>,
+}
+
+/// Checkers beside the one of the thread. The heap of a worker holds objects
+/// that all use, so also a panic does not free it.
+#[derive(Default)]
+pub(crate) struct Others(pub Vec<Box<Checker>>);
+
+impl Drop for Others {
+    fn drop(&mut self) {
+        let others = self.0.drain(..);
+        others
+            .filter(|other| other.has_frames())
+            .for_each(keep_heap);
+    }
 }
 
 /// What an emit knows about the declarations. An export of another file can
@@ -379,7 +393,7 @@ impl FileJob {
     pub(crate) fn shared_errors(&self) -> impl Iterator<Item = (&Diagnostic, bool)> {
         let own = self.errors_from(Reach::Later);
         let others = self.outputs.get().into_iter();
-        let others = others.flat_map(|outputs| &outputs.others);
+        let others = others.flat_map(|outputs| &outputs.others.0);
         own.chain(others.flat_map(|other| other.job.errors_from(Reach::All)))
     }
 
@@ -501,6 +515,7 @@ impl Checker {
         {
             self.recheck = super::recheck::Recheck::new();
         }
+        goport_cell::stress::pause_at(goport_cell::stress::Place::Job);
         let errors = self.start_errors.iter();
         let errors = errors.filter(|error| error.file == file).cloned();
         self.job = FileJob::with_errors(errors);
@@ -563,20 +578,26 @@ impl Checker {
         }
     }
 
+    /// This job has checked its file. It can print the file without that
+    /// (`FileJobs::run_rest`).
+    pub(super) fn has_checked_file(&self) -> bool {
+        let outputs = self.job.outputs.get();
+        let links = outputs.and_then(|outputs| self.find_source_file_links(outputs.file));
+        links.is_some_and(|links| links.type_checked)
+    }
+
     /// A print has lost the values of the check of its file. Some of them are
     /// right only when the check makes them, so the file is checked again. Its
     /// errors are known. When it finds others, the order of the jobs decides.
     #[cold]
     pub(super) fn check_lost_file(&mut self) {
-        let file = self.job.outputs().file;
-        // A job can print without a check (`FileJobs::run_rest`).
-        let is_checked = file.is_some() && self.source_file_links(file).type_checked;
-        if !is_checked || self.is_canceled() {
+        if !self.has_checked_file() || self.is_canceled() {
             return;
         }
+        let file = self.job.outputs().file;
         let ctx = context::background();
         let errors = self.get_diagnostics_exported(&ctx, file).len();
-        let others = std::mem::take(&mut self.job.outputs().others);
+        let outputs = std::mem::take(self.job.outputs());
         // The first check has told its signs. In this one, a loop that the first
         // one has walked counts as a loop of another job.
         let limit = self.limit_decides.get();
@@ -590,7 +611,7 @@ impl Checker {
         self.cycle_decides = cycle;
         self.has_open_order.set(has_open_order);
         self.job_order.open_imports.replace(open_imports);
-        self.job.outputs().others = others;
+        *self.job.outputs() = outputs;
     }
 
     fn begin_lost_job(&mut self, file: Node) {
@@ -619,7 +640,7 @@ impl Checker {
     /// this keeps the errors of the facts that are public now, for the check of
     /// their files (`ForeignNodes::errors`).
     pub(crate) fn keep_errors(&mut self) {
-        for other in &mut self.job.outputs().others {
+        for other in &mut self.job.outputs().others.0 {
             other.produce_deferred_diagnostics();
         }
         self.produce_deferred_diagnostics();
@@ -630,14 +651,7 @@ impl Checker {
 
     /// The job ends. Nothing that only this job can know stays in the checker.
     pub(crate) fn end_file(&mut self) {
-        let mut job = std::mem::take(&mut self.job);
-        if let Some(outputs) = job.outputs.get_mut() {
-            // The heap of a worker holds objects that all use.
-            let others = outputs.others.drain(..);
-            others
-                .filter(|other| other.has_frames())
-                .for_each(keep_heap);
-        }
+        self.job = FileJob::default();
         self.open_variances = OpenVariances::default();
         self.frames.drop_private_values();
         // PERF: `infer_memo`, `union_calls` and `applicable_index_infos` stay.

@@ -58,9 +58,8 @@ use std::sync::Condvar;
 use super::file_jobs::FileJobs;
 use super::file_queue::FileQueue;
 use super::*;
-use crate::checker::file_job::{CYCLE_CODES, ForeignNodes};
+use crate::checker::file_job::{CYCLE_CODES, ForeignNodes, Others};
 use crate::checker::store_stats::Stats;
-use crate::checker::worker::keep_heap;
 use crate::emitter::program_emit::PrintedFile;
 use crate::gostd::slices::stable_sort_by;
 
@@ -212,9 +211,10 @@ pub(super) fn check_backwards(checker: &mut Checker, file: Node, check: Check) -
     let mut other = Box::new(checker.worker());
     other.is_stopped.clone_from(&checker.is_stopped);
     other.begin_file_backwards(file, &checker.job);
-    let (diagnostics, _) = with_lookups(|| check(&mut other, file));
-    checker.job.outputs().others.push(other);
-    diagnostics
+    let others = &mut checker.job.outputs().others.0;
+    others.push(other);
+    let other = others.last_mut().expect("the new one");
+    with_lookups(|| check(other, file)).0
 }
 
 /// Checks `file` in the job of `checker` with another order of the types of other
@@ -223,9 +223,10 @@ fn check_in_other_order(checker: &mut Checker, file: Node, check: Check) -> Vec<
     let mut other = Box::new(checker.worker());
     other.is_stopped.clone_from(&checker.is_stopped);
     other.begin_file_in_other_order(file, checker);
-    let (diagnostics, _) = with_lookups(|| check(&mut other, file));
-    checker.job.outputs().others.push(other);
-    diagnostics
+    let others = &mut checker.job.outputs().others.0;
+    others.push(other);
+    let other = others.last_mut().expect("the new one");
+    with_lookups(|| check(other, file)).0
 }
 
 /// One check of files by all checkers of a program.
@@ -413,7 +414,7 @@ impl Pass {
 
     fn run_jobs(&self, me: usize, check: Check) {
         let more = 1..crate::fast_mode::store_workers();
-        let mut more: Vec<_> = with_checker_at(me, |checker| {
+        let mut more = with_checker_at(me, |checker| {
             checker.is_stopped = Some(OfThreads::clone(&self.stopped));
             self.lock().foreign = checker.foreign_nodes.get().cloned();
             let more = more.map(|_| {
@@ -421,7 +422,7 @@ impl Pass {
                 other.is_stopped.clone_from(&checker.is_stopped);
                 other
             });
-            more.collect()
+            Others(more.collect())
         });
         while let Some(i) = self.next() {
             let file = self.files[i];
@@ -445,7 +446,7 @@ impl Pass {
                     checker.keep_errors();
                 }
                 checker.end_file();
-                for other in &mut more {
+                for other in &mut more.0 {
                     std::mem::swap(checker, other);
                 }
             });
@@ -458,8 +459,6 @@ impl Pass {
             // `wait` can still wait.
             self.stop(&mut self.lock());
         }
-        // Their heaps hold objects that the others use.
-        more.into_iter().for_each(keep_heap);
     }
 
     // PERF (sched): the declaration diagnostics of a file that this checker
@@ -720,7 +719,7 @@ impl Pass {
             self.add_errors_for_others(i, found.others.iter().map(|error| (error, false)));
             self.lock().imports.insert(i, imports);
             if self.works_after_check() {
-                checker.job.outputs().others.push(alone);
+                checker.job.outputs().others.0.push(alone);
             }
             return Ok(found.checked);
         }

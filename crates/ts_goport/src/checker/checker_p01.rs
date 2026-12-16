@@ -600,7 +600,7 @@ pub struct Fixed {
     pub(crate) fast_never_order: bool,
     /// The number of the last type that the start made, 0 before its end.
     pub(crate) start_type_count: u32,
-    /// Who asked for the type of `import()`, by the type of the module
+    /// The answers for the default of `import()`, by the type of the module
     /// (`Checker::ask_import_default`). For all workers.
     pub(crate) import_defaults: Arc<PairMap>,
     /// The global types and symbols that are looked up later.
@@ -822,9 +822,6 @@ pub struct Checker {
     /// Not in Go. True when nobody needs the result of the running check of
     /// all files any more (`fast_check::Pass`).
     pub(crate) is_stopped: Option<OfThreads<AtomicBool>>,
-    /// Not in Go: the last file that asked for the type of an `import()`, and
-    /// whether it names `default` (`Checker::ask_import_default`).
-    pub names_default: (Node, bool),
     /// PERF (identmatch1, not in Go): the count of member resolves of
     /// anonymous object types (ObjectFlags `ANONYMOUS`, so also reverse
     /// mapped types) that ended with an empty resolved type. Go's
@@ -1132,7 +1129,6 @@ impl Checker {
             cycle_decides: false,
             open_tables: Vec::new(),
             is_stopped: None,
-            names_default: (Node::NIL, false),
             empty_anonymous_resolves: 0,
             instantiation_count: 0,
             instantiation_stack: Vec::new(),
