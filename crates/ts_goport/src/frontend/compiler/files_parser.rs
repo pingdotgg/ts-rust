@@ -2763,17 +2763,12 @@ impl PrefetchShared {
     }
 
     /// Closes the queue: the workers stop after their current job.
-    // PERF: in a process with one program, the workers that wait for a job
-    // sleep until it ends. Else all of them wake now, free their caches and
-    // unmap their stacks, while the checkers start.
     fn close(&self) {
         let mut queue = lock(&self.queue);
         queue.closed = true;
+        queue.sleepers = 0;
         self.closed.store(true, AtomicOrdering::Relaxed);
-        if !super::file_loader::keeps_loader_state() {
-            queue.sleepers = 0;
-            self.ready.notify_all();
-        }
+        self.ready.notify_all();
     }
 
     fn is_closed(&self) -> bool {
@@ -3178,8 +3173,8 @@ impl PrefetchPool {
     }
 
     /// Waits until no worker runs a job, after `PrefetchShared::close`.
-    // PERF: not until each worker has ended. That needs a wake of each one,
-    // and first they free their caches (2 ms on a web app).
+    // PERF: not until each worker has ended: the workers with no job must wake
+    // first.
     fn wait(&self) {
         drop(
             self.shared
