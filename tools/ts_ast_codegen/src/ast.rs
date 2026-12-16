@@ -66,6 +66,8 @@ pub struct Layout {
     /// The parameters of the factory function, in order. `Kind` and `Flags`
     /// are not in it.
     pub members: Vec<Field>,
+    /// Bit `i` is set when a visit must not remove the child in slot `i`.
+    pub required: usize,
 }
 
 /// `(name, code)`: how `VisitEachChild` visits a child. Codes from 8 on are
@@ -178,6 +180,7 @@ struct RawField {
     list: Option<ListKind>,
     go_only: bool,
     no_factory: bool,
+    optional: bool,
     visit: Option<String>,
 }
 
@@ -298,8 +301,8 @@ impl<'a> Layouts<'a> {
                 go_only,
                 no_go,
                 no_factory,
+                optional,
                 visit,
-                ..
             } = field;
             // `noGo` is a TypeScript-only override of an inherited field.
             if !no_go {
@@ -310,6 +313,7 @@ impl<'a> Layouts<'a> {
                         list: *list,
                         go_only: *go_only,
                         no_factory: *no_factory,
+                        optional: *optional,
                         visit: visit.clone(),
                     },
                 );
@@ -334,6 +338,7 @@ impl<'a> Layouts<'a> {
             order.push(member.name.as_str());
         }
         let mut visited = Vec::new();
+        let mut required = 0;
         let mut params = Vec::new();
         let mut members = Vec::new();
         for &member in &order {
@@ -344,6 +349,9 @@ impl<'a> Layouts<'a> {
             let field = self.field(name, member, raw)?;
             members.push(field.clone());
             if field.hook != 0 {
+                // The elements of a slice are required, not the slice.
+                let is_required = !raw.optional && field.storage != Storage::Nodes;
+                required |= usize::from(is_required) << visited.len();
                 visited.push(field);
             } else if field.storage != Storage::Bool {
                 params.push(field);
@@ -381,6 +389,7 @@ impl<'a> Layouts<'a> {
             slots,
             params,
             members,
+            required,
         })
     }
 
@@ -399,6 +408,7 @@ impl<'a> Layouts<'a> {
             field.list = member.list.or(field.list);
             field.go_only |= member.go_only;
             field.no_factory |= member.no_factory;
+            field.optional = member.optional.unwrap_or(field.optional);
             if member.visit.is_some() {
                 field.visit.clone_from(&member.visit);
             }
@@ -415,6 +425,7 @@ impl<'a> Layouts<'a> {
                 list: member.list,
                 go_only: member.go_only,
                 no_factory: member.no_factory,
+                optional: member.optional.unwrap_or(false),
                 visit: member.visit.clone(),
             },
         );
@@ -518,10 +529,11 @@ impl<'a> Layouts<'a> {
         })
     }
 
-    /// The class of each kind, by number.
-    fn kind_classes(&self) -> Result<Vec<usize>, String> {
+    /// A value of the layout of each kind, by the number of the kind. The table
+    /// has a power of two of rows.
+    fn by_kind(&self, value: impl Fn(&Layout) -> usize) -> Result<Vec<usize>, String> {
         let generator = super::Generator::new(self.schema)?;
-        let mut classes = vec![0; generator.kinds.len()];
+        let mut values = vec![0; generator.kinds.len().next_power_of_two()];
         // The tokens first: a literal or a keyword expression is a token too.
         let mut names: Vec<_> = self.schema.nodes.definitions.iter().collect();
         names.sort_by_key(|(name, _)| name.as_str() != "Token");
@@ -532,10 +544,10 @@ impl<'a> Layouts<'a> {
                     .iter()
                     .position(|known| known.schema_name == kind)
                     .ok_or_else(|| format!("{name} has the unknown kind {kind}"))?;
-                classes[i] = self.class(&self.nodes[name.as_str()].slots);
+                values[i] = value(&self.nodes[name.as_str()]);
             }
         }
-        Ok(classes)
+        Ok(values)
     }
 
     fn generate(&self) -> Result<String, String> {
@@ -581,8 +593,7 @@ use SyntaxKind as K;
              pub(super) const CLASSES: usize = {rows};\n"
         )
         .unwrap();
-        let mut classes = self.kind_classes()?;
-        classes.resize(classes.len().next_power_of_two(), 0);
+        let classes = self.by_kind(|layout| self.class(&layout.slots))?;
         writeln!(
             out,
             "/// The class of each kind.\n\
@@ -622,6 +633,17 @@ use SyntaxKind as K;
              /// (`visitor::hook`). 0 is the end.\n\
              pub(super) static WALK: [u64; CLASSES] = [{}];\n",
             walks.join(", ")
+        )
+        .unwrap();
+        let required = self.by_kind(|layout| layout.required)?;
+        writeln!(
+            out,
+            "/// The children of each kind that a visit must not remove: bit `i` for slot\n\
+             /// `i` (Go `requiredChild`). For a JSDoc parameter tag these are the slots of\n\
+             /// `NAME_FIRST`.\n\
+             pub(super) static REQUIRED: [u16; {}] = [{}];\n",
+            required.len(),
+            bytes(&required)
         )
         .unwrap();
         if let Some(layout) = self.nodes.get("JSDocParameterOrPropertyTag") {
@@ -827,7 +849,7 @@ use SyntaxKind as K;
         };
         writeln!(
             out,
-            "    pub fn new_{function}(&self{}{}) -> Node {{\n        {}{make}\n    }}",
+            "    pub fn new_{function}(&self{}{}) -> Node {{\n        {}{}{make}\n    }}",
             if params.is_empty() { "" } else { ", " },
             params.join(", "),
             if is_text {
@@ -835,6 +857,7 @@ use SyntaxKind as K;
             } else {
                 ""
             },
+            default_token(name),
         )
         .unwrap();
         Ok(())
@@ -885,11 +908,26 @@ use SyntaxKind as K;
         };
         writeln!(
             out,
-            "    pub fn update_{function}(&self, {}) -> Node {{\n        {update}\n    }}",
+            "    pub fn update_{function}(&self, {}) -> Node {{\n        {}{update}\n    }}",
             params.join(", "),
+            default_token(name),
         )
         .unwrap();
     }
+}
+
+/// The statement that makes the arrow of a function without one. Go's
+/// generator has this default too.
+fn default_token(name: &str) -> &'static str {
+    if name != "ArrowFunction" {
+        return "";
+    }
+    "let equals_greater_than_token = if equals_greater_than_token.is_nil() {
+            self.new_token(K::EqualsGreaterThanToken)
+        } else {
+            equals_greater_than_token
+        };
+        "
 }
 
 fn add_class(classes: &mut Vec<Vec<Field>>, params: &mut Vec<usize>, layout: &Layout) {
@@ -1096,10 +1134,31 @@ mod tests {
         all
     }
 
+    /// The body of a Go `VisitEachChild` without `requiredChild`, and the
+    /// fields that this function gets.
+    fn visits(body: &str) -> (Vec<(String, String)>, Vec<String>) {
+        let mut plain = String::new();
+        let mut required = Vec::new();
+        for part in body.split("requiredChild(") {
+            if plain.is_empty() {
+                plain.push_str(part);
+                continue;
+            }
+            // `node.X, v.visitNode(node.X))`: the visit is after the comma.
+            let (field, visit) = part.split_once(", ").expect("two arguments");
+            if let Some(field) = field.strip_prefix("node.") {
+                required.push(field.trim_end_matches("()").to_owned());
+            }
+            plain.push_str(visit);
+        }
+        (reads(&plain), required)
+    }
+
     /// Compares the descriptions and the layouts with the generated Go code:
-    /// the bases of each node, the order of `ForEachChild`, the hooks of
-    /// `VisitEachChild`, and the fields that `New*`, `Update*` and `Clone`
-    /// use. It needs the Go checkout `TS_GO_REPO`, as in CI.
+    /// the bases of each node, the order of `ForEachChild`, the hooks and the
+    /// required children of `VisitEachChild`, and the fields that `New*`,
+    /// `Update*` and `Clone` use. It needs the Go checkout `TS_GO_REPO`, as in
+    /// CI.
     #[test]
     fn layouts_follow_go() {
         let Some(repo) = std::env::var_os("TS_GO_REPO") else {
@@ -1176,7 +1235,16 @@ mod tests {
                     (hook, field.name.clone())
                 })
                 .collect();
-            assert_eq!(reads(visit_each), expected, "VisitEachChild of {name}");
+            let (visits, go_required) = visits(visit_each);
+            assert_eq!(visits, expected, "VisitEachChild of {name}");
+            let required: BTreeSet<_> = visited
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| layout.required >> i & 1 != 0)
+                .map(|(_, field)| field.name.clone())
+                .collect();
+            let go_required = go_required.into_iter().collect();
+            assert_eq!(required, go_required, "the required children of {name}");
 
             let update = &functions[&format!("NodeFactory.Update{name}")];
             let compare = update.lines().nth(1).unwrap_or("");

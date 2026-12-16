@@ -24,7 +24,7 @@ use ts_goport::api::encoder::{
 };
 use ts_goport::ast::{
     ContentMapperSourceFileInfo, FileText, MappedDiagnosticDirective,
-    MappedDiagnosticDirectivePolicy, NodeFactory, NodeVisitor, SourceFile, TextRange, go_data_name,
+    MappedDiagnosticDirectivePolicy, NodeFactory, NodeVisitor, SourceFile, TextRange,
     source_file_file_name, source_file_info, source_file_text,
 };
 use ts_goport::astdata::SyntaxKind;
@@ -931,9 +931,8 @@ fn test_decode_source_file_keyword_expressions() {
     let this_expr = decl.initializer();
     assert_eq!(this_expr.kind(), SyntaxKind::ThisKeyword);
     // This would panic if decoded as Token instead of KeywordExpression
-    // PORT: Go `thisExpr.AsKeywordExpression() != nil` checks the node data
-    // type. Here the kind decides it.
-    assert_eq!(go_data_name(this_expr.kind()), "KeywordExpression");
+    // Go: `thisExpr.AsKeywordExpression() != nil`, which looks at the kind.
+    assert!(this_expr.kind().is_keyword_expression());
 }
 
 // Go: api/encoder/decoder_test.go:336 TestDecodeSourceFile_EmptyModuleBlock

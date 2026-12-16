@@ -186,6 +186,29 @@ pub(super) static WALK: [u64; CLASSES] = [
     0x8111,
 ];
 
+/// The children of each kind that a visit must not remove: bit `i` for slot
+/// `i` (Go `requiredChild`). For a JSDoc parameter tag these are the slots of
+/// `NAME_FIRST`.
+pub(super) static REQUIRED: [u16; 512] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 3, 1, 2, 4, 1, 2, 2, 18, 36, 2, 4, 10, 10, 2, 2, 2, 2, 1, 6, 12, 1, 1, 1,
+    1, 1, 1, 1, 1, 15, 1, 1, 0, 1, 3, 2, 1, 10, 3, 3, 1, 1, 1, 0, 1, 1, 5, 5, 9, 1, 9, 3, 1, 144,
+    100, 1, 1, 1, 1, 1, 1, 26, 31, 3, 0, 1, 16, 0, 1, 3, 1, 1, 0, 3, 3, 0, 1, 0, 2, 1, 3, 3, 3, 8,
+    14, 14, 0, 0, 0, 3, 3, 3, 1, 1, 0, 1, 1, 16, 16, 18, 10, 6, 2, 1, 1, 2, 6, 4, 0, 1, 1, 2, 4, 0,
+    1, 1, 2, 0, 1, 7, 5, 5, 1, 7, 0, 0, 1, 1, 1, 0, 3, 3, 1, 1, 2, 1, 3, 18, 2, 1, 1, 3, 1, 1, 0,
+    1, 1, 1, 1, 1, 0, 0, 2, 0, 0, 0, 1, 3, 3, 1, 1, 1, 1, 1, 1, 3, 3, 3, 1, 3, 3, 5, 1, 1, 3, 1, 3,
+    5, 0, 10, 4, 0, 1, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+];
+
 /// The classes of a JSDoc parameter or property tag: `IsNameFirst`, or not.
 pub(super) const NAME_FIRST: u8 = 63;
 pub(super) const TYPE_FIRST: u8 = 127;
@@ -1190,6 +1213,11 @@ impl NodeFactory {
         equals_greater_than_token: Node,
         body: Node,
     ) -> Node {
+        let equals_greater_than_token = if equals_greater_than_token.is_nil() {
+            self.new_token(K::EqualsGreaterThanToken)
+        } else {
+            equals_greater_than_token
+        };
         self.make(
             K::ArrowFunction,
             &[
@@ -1214,6 +1242,11 @@ impl NodeFactory {
         equals_greater_than_token: Node,
         body: Node,
     ) -> Node {
+        let equals_greater_than_token = if equals_greater_than_token.is_nil() {
+            self.new_token(K::EqualsGreaterThanToken)
+        } else {
+            equals_greater_than_token
+        };
         self.update(
             node,
             &[
