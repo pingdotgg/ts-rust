@@ -24,7 +24,7 @@ pub use goport_cell::heap::Bump;
 pub use goport_cell::heap::nil_is_zero;
 pub use goport_cell::index_map::{IndexMap, IndexSet};
 pub use goport_cell::lazy;
-pub use goport_cell::list::{List, Span};
+pub use goport_cell::list::{Grow, List, Span};
 pub use rustc_hash::{FxHashMap, FxHashSet};
 pub use std::cell::RefCell;
 pub use std::rc::Rc;

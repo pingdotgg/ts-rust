@@ -76,6 +76,9 @@ pub(crate) fn panic_message(payload: &(dyn Any + Send)) -> String {
     if let Some(s) = payload.downcast_ref::<String>() {
         return s.clone();
     }
+    if let Some(panic) = payload.downcast_ref::<ts_goport::core::GoPanic>() {
+        return panic.message.clone();
+    }
     "<non-string panic payload>".to_string()
 }
 

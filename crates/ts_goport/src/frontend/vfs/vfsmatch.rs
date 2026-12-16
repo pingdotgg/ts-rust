@@ -155,9 +155,14 @@ fn get_base_paths(
             // Append the literal and canonical candidate base paths.
             // ts#64159: Go `tspath.ToRootedDirectoryPath(getIncludeBasePath(absolute), path)`:
             // resolved against `path`, with no trailing separator except on a root.
+            let base_path = get_include_base_path(&absolute);
+            if base_path.is_empty() {
+                // Go: tspath/rooted_path.go:31. An include of a file in the root ("/a.ts").
+                crate::core::go_panic("path must not be empty".to_string());
+            }
             include_base_paths.push(resolve_path_without_trailing_directory_separator(
                 path,
-                &[&get_include_base_path(&absolute)],
+                &[&base_path],
             ));
         }
 

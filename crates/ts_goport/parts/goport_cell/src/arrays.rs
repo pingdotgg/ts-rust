@@ -8,7 +8,7 @@
 //! pages of its own, which go back to the heap.
 
 use crate::heap::{self, Bump, NIL, raw, units};
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// An array of this many bytes is large. Miri has only small tables.
@@ -43,24 +43,24 @@ struct Spare {
 // PERF: the threads of a check start with hundreds of tables, whose arrays all
 // grow in the first milliseconds. With one place for all threads, and 16 of
 // them, a check of TypeORM waited 15,000 times. Now it is 1,800.
-static SPARE: [Mutex<Spare>; PLACES as usize] = [const {
+static SPARE: [Mutex<Spare>; PLACES] = [const {
     Mutex::new(Spare {
         lists: Vec::new(),
         heap: Bump::new(),
     })
-}; PLACES as usize];
+}; PLACES];
 /// wasm has one thread.
-const PLACES: u32 = if cfg!(target_family = "wasm") { 1 } else { 32 };
+const PLACES: usize = if cfg!(target_family = "wasm") { 1 } else { 32 };
 
 /// The place of this thread.
 fn place() -> u32 {
-    static THREADS: AtomicU32 = AtomicU32::new(0);
+    static THREADS: AtomicUsize = AtomicUsize::new(0);
     thread_local! {
-        static THREAD: u32 = THREADS.fetch_add(1, Relaxed);
+        static THREAD: usize = THREADS.fetch_add(1, Relaxed);
     }
     // A thread that ends has no number.
     let thread = THREAD.try_with(|thread| *thread).unwrap_or(0);
-    thread % PLACES
+    u32::try_from(thread % PLACES).unwrap_or(0)
 }
 
 fn spare(place: u32) -> MutexGuard<'static, Spare> {

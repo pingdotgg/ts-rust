@@ -570,7 +570,7 @@ pub(crate) fn get_trace_from_sys(
 // the current directory cannot be read, and that ends the run.
 pub(crate) fn install_program(host: Rc<dyn CompilerHost>, config: Rc<ParsedCommandLine>) {
     if let Err(message) = crate::program::install_new_program(program_options(host, config)) {
-        panic!("cannot load program: {message}");
+        std::panic!("cannot load program: {message}");
     }
 }
 
