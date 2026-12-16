@@ -1273,6 +1273,7 @@ mod tests {
     #[test]
     fn unexpected_type_parameter_parent_panic_prints_the_kind_number() {
         use crate::frontend::parser::{SourceFileParseOptions, parse_source_file};
+        use std::panic::AssertUnwindSafe;
         let opts = SourceFileParseOptions {
             file_name: "/mapped.ts".to_string(),
             ..Default::default()
@@ -1280,11 +1281,13 @@ mod tests {
         let root = parse_source_file(&opts, "type M = { [K in string]: K };", ScriptKind::TS).root;
         let alias = root.statements().iter().next().expect("the alias");
         let type_parameter = alias.type_().type_parameter();
+        let payload = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            get_containing_node_array(type_parameter)
+        }))
+        .expect_err("no panic");
         assert_eq!(
-            crate::core::go_panic_text(|| {
-                get_containing_node_array(type_parameter);
-            }),
-            "Unexpected TypeParameter parent: 202"
+            payload.downcast_ref::<String>().map(String::as_str),
+            Some("Unexpected TypeParameter parent: 202")
         );
     }
 
