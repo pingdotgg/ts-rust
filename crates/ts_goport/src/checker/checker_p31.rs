@@ -163,6 +163,8 @@ impl Checker {
                 .map(|u| self.get_normalized_type(u, writing))
                 .collect();
             if types[..] != normalized_types[..] {
+                // The new type can be a union with `t` in it.
+                self.end_deep_job();
                 return self.get_intersection_type(&normalized_types);
             }
         }

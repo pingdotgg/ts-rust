@@ -636,6 +636,8 @@ pub(crate) struct VersionTables {
     /// `go_split` by file index, with the place of the file in the program
     /// (`place_in_go`).
     places_in_go: OnceLock<Vec<(usize, usize)>>,
+    /// `has_rare_import`.
+    rare_imports: OnceLock<FxHashSet<Node>>,
     /// Go `Program.declarationDiagnosticCache`.
     declaration_diagnostic_cache: Mutex<DeclarationDiagnostics>,
     /// In a program with a store: see `file_jobs::plan_emit`.
@@ -685,6 +687,7 @@ impl VersionTables {
             declaration_diagnostic_cache: Mutex::new(FxHashMap::default()),
             go_split: Default::default(),
             places_in_go: OnceLock::new(),
+            rare_imports: OnceLock::new(),
             planned_emit: Mutex::default(),
             host_fs_cache: Default::default(),
             package_json_cache: Arc::default(),
@@ -2882,7 +2885,7 @@ fn create_checkers() -> CheckerPool {
 
 /// Fast mode: the checker of Go that has `file`, and the place of the file in the
 /// program. The checker takes its files in the order of the program.
-fn place_in_go(file: Node) -> (usize, usize) {
+pub fn place_in_go(file: Node) -> (usize, usize) {
     with_tables(|tables| {
         let places = tables.places_in_go.get_or_init(|| {
             let mut places = vec![(0, 0); tables.file_id_limit()];
@@ -2893,6 +2896,31 @@ fn place_in_go(file: Node) -> (usize, usize) {
             places
         });
         places[file.file_index()]
+    })
+}
+
+/// Fast mode: true when a file imports `module` in the module kind (ESM or
+/// CommonJS) that fewer imports of the program have.
+pub fn has_rare_import(module: Node) -> bool {
+    with_tables(|tables| {
+        let rare = tables.rare_imports.get_or_init(|| {
+            let go = tables.go();
+            let (mut esm, mut common_js) = (Vec::new(), Vec::new());
+            for (mode, module) in go.resolved_modules_by_mode() {
+                match mode {
+                    ModuleKind::ES_NEXT => esm.push(module),
+                    ModuleKind::COMMON_JS => common_js.push(module),
+                    _ => {}
+                }
+            }
+            let is_esm = esm.len() < common_js.len();
+            let rare = if is_esm { esm } else { common_js };
+            let file = |module: &ResolvedModule| {
+                go.get_source_file_with_redirect(&module.resolved_file_name, &module.resolved_path)
+            };
+            rare.into_iter().map(file).collect()
+        });
+        rare.contains(&module)
     })
 }
 

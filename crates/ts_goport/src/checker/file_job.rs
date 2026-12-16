@@ -307,11 +307,21 @@ pub(crate) struct ForeignNodes {
     /// ones that an incremental check leaves out.
     without_job: Vec<AtomicBool>,
     /// The questions that the first file of a checker of Go answers for its
-    /// other files, too: the files that have asked, each with the answer that
-    /// it gave (`Checker::asks_first`).
-    questions: Mutex<FxHashMap<(TypeId, TypeId), Vec<(Node, u32)>>>,
+    /// other files, too: the files that have asked (`Checker::asks_first`).
+    questions: Mutex<FxHashMap<(TypeId, TypeId), Vec<Asker>>>,
     /// The facts with an error, by `Slot::code` (`Checker::read_in_text`).
     facts_with_error: Mutex<FxHashSet<u64>>,
+}
+
+/// A file that has asked a question, and the answer that its job gave first.
+#[derive(Clone, Copy)]
+struct Asker {
+    file: Node,
+    answer: u32,
+    /// The job has given another answer later, for another import.
+    has_both: bool,
+    /// The answer can be in a public fact. Who reads that one does not ask.
+    is_public: bool,
 }
 
 #[derive(Default)]
@@ -359,6 +369,44 @@ impl ForeignNodes {
             }
         }
         nodes
+    }
+
+    fn questions(&self) -> MutexGuard<'_, FxHashMap<(TypeId, TypeId), Vec<Asker>>> {
+        let questions = self.questions.lock();
+        questions.unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The files with an answer to a question that is not the one of Go, because
+    /// they have given another one before, or a file before them in the same
+    /// checker has. Each with the first file that has asked, so one checker that
+    /// checks these files answers as Go. None when the answer of a file that has
+    /// not asked can be wrong, too.
+    pub fn answered_before(&self) -> Option<Vec<Node>> {
+        let mut files = Vec::new();
+        for asked in self.questions().values() {
+            let first = asked[0].answer;
+            if (asked.iter()).all(|asker| asker.answer == first && !asker.has_both) {
+                continue;
+            }
+            // All public facts have the answer of the first job.
+            let has_public = asked.iter().any(|asker| asker.is_public);
+            let mut asked = asked.clone();
+            asked.sort_unstable_by_key(|asker| place_in_go(asker.file));
+            let checker = |asker: &Asker| place_in_go(asker.file).0;
+            for line in asked.chunk_by(|a, b| checker(a) == checker(b)) {
+                let answer = line[0].answer;
+                let is_wrong = |asker: &&Asker| asker.answer != answer || asker.has_both;
+                if !line.iter().any(|asker| is_wrong(&asker)) {
+                    continue;
+                }
+                if has_public && answer != first {
+                    return None;
+                }
+                files.push(line[0].file);
+                files.extend(line.iter().filter(is_wrong).map(|asker| asker.file));
+            }
+        }
+        Some(files)
     }
 
     fn facts_with_error(&self) -> MutexGuard<'_, FxHashSet<u64>> {
@@ -1078,14 +1126,19 @@ impl Checker {
         } else {
             (target, source)
         };
-        self.asks_first(types, source.bits());
+        self.asks_first(types, source.bits(), false);
     }
 
     /// This job gives `answer` to a question about `types`. In Go the file that
-    /// asks first answers it for all files of its checker. When two of them
-    /// have another answer, the program is checked as Go does. True when any
-    /// two files have.
-    pub(crate) fn asks_first(&mut self, types: (TypeId, TypeId), answer: u32) -> bool {
+    /// asks first answers it for all files of its checker
+    /// (`ForeignNodes::answered_before`). True when the first job that asked has
+    /// another answer. Then this one must not be in a public fact.
+    pub(crate) fn asks_first(
+        &mut self,
+        types: (TypeId, TypeId),
+        answer: u32,
+        is_public: bool,
+    ) -> bool {
         let file = self.job_order.file;
         let Some(foreign) = self.foreign_nodes.get() else {
             return false;
@@ -1093,22 +1146,21 @@ impl Checker {
         if file.is_nil() || self.job.is_lost {
             return false;
         }
-        let mut questions = (foreign.questions.lock()).unwrap_or_else(PoisonError::into_inner);
+        let mut questions = foreign.questions();
         let asked = questions.entry(types).or_default();
-        let others = asked.iter().filter(|&&(_, first)| first != answer);
-        let (mut differs, mut decides) = (false, false);
-        for &(other, _) in others {
-            differs = true;
-            decides |= goes_before(other, file) || goes_before(file, other);
+        match asked.iter_mut().find(|asker| asker.file == file) {
+            Some(asker) => {
+                asker.has_both |= asker.answer != answer;
+                asker.is_public |= is_public;
+            }
+            None => asked.push(Asker {
+                file,
+                answer,
+                has_both: false,
+                is_public,
+            }),
         }
-        if asked.iter().all(|&(other, _)| other != file) {
-            asked.push((file, answer));
-        }
-        drop(questions);
-        if decides {
-            self.stop_workers("the first of two files answers a question for both");
-        }
-        differs
+        asked[0].answer != answer
     }
 
     /// Adds an error that Go has one time for each name: the first one. The mark

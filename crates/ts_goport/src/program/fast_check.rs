@@ -64,6 +64,7 @@ use super::file_jobs::{FileJobs, as_worker, set_checker_of};
 use super::file_queue::FileQueue;
 use super::*;
 use crate::checker::file_job::{CYCLE_CODES, ForeignNodes, Others};
+use crate::checker::frames::JobEnds;
 use crate::checker::store_stats::Stats;
 use crate::emitter::program_emit::PrintedFile;
 use crate::frontend::compiler::ImportGraph;
@@ -443,29 +444,33 @@ impl Pass {
 
     /// The work of checker `me`, on its thread: checks files while there are any.
     pub(super) fn run(&self, me: usize, check: Check) {
-        if cfg!(debug_assertions) {
-            let run = std::panic::AssertUnwindSafe(|| self.run_jobs(me, check));
-            if let Err(panic) = std::panic::catch_unwind(run) {
-                let mut state = self.lock();
-                // The first one is the reason. The others have waited for it.
-                state.panic.get_or_insert(panic);
-                self.stop(&mut state);
-                goport_cell::shared::give_up();
-            }
-            return;
-        }
         // The second check of the program prints the panic when it has it too.
         // For who looks for faults: a debug build, `GOPORT_STORE_STATS=1`, or
         // `GOPORT_TRACE=1`.
-        if let Err(panic) = crate::core::go_recover(|| self.run_jobs(me, check)) {
-            drop(panic);
+        let jobs = || self.run_jobs(me, check);
+        let ended = if cfg!(debug_assertions) {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(jobs))
+        } else {
+            crate::core::go_recover(jobs)
+        };
+        let Err(panic) = ended else {
+            return;
+        };
+        let mut state = self.lock();
+        // A job that leaves is not in the middle of a step.
+        if !panic.is::<JobEnds>() {
+            if cfg!(debug_assertions) {
+                // The first one is the reason. The others have waited for it.
+                state.panic.get_or_insert(panic);
+            }
             goport_cell::shared::give_up();
             Stats::add_redo(|| format!("checker {me} has a panic"));
-            self.stop(&mut self.lock());
         }
+        self.stop(&mut state);
     }
 
     fn run_jobs(&self, me: usize, check: Check) {
+        crate::gostd::stack::begin_depth();
         let more = 1..crate::fast_mode::store_workers();
         let mut more = with_checker_at(me, |checker| {
             checker.is_stopped = Some(OfThreads::clone(&self.stopped));
@@ -748,11 +753,18 @@ impl Pass {
             alone.job_order.most_types = most_types;
             // The check can end early. A checker that has ended checks nothing.
             let has_ended = || self.is_stopped() || is_stopped.load(Ordering::Relaxed);
-            let is_done = imports.iter().all(|&import| {
-                with_lookups(|| check(&mut alone, self.files[import]));
-                !has_ended()
+            let run = std::panic::AssertUnwindSafe(|| {
+                let is_done = imports.iter().all(|&import| {
+                    with_lookups(|| check(&mut alone, self.files[import]));
+                    !has_ended()
+                });
+                is_done.then(|| AsGo::new(&mut alone, file, check))
             });
-            let found = is_done.then(|| AsGo::new(&mut alone, file, check));
+            let found = match std::panic::catch_unwind(run) {
+                Ok(found) => found,
+                Err(panic) if panic.is::<JobEnds>() => None,
+                Err(panic) => std::panic::resume_unwind(panic),
+            };
             // The start of `alone`, which shares nothing, has ended this for the
             // thread.
             goport_cell::writers::begin();
@@ -955,7 +967,13 @@ impl Pass {
         };
         let order_shows = errors.iter().any(is_after_other);
         state.order_shows |= order_shows;
+        let answered = foreign.as_ref().map(|foreign| foreign.answered_before());
+        let Some(answered) = answered.unwrap_or_else(|| Some(Vec::new())) else {
+            Stats::add_redo(|| "the first of two files answers a question for both".to_owned());
+            return None;
+        };
         let mut again = Self::files_with_cycles(&mut state);
+        again.extend((answered.iter()).filter_map(|file| self.position[file.file_index()]));
         again.extend(self.files_with_circles(&mut state));
         // In Go the check of the file can lose the error, too. Also when the job
         // has it: it can come from a check that the job does only because another
