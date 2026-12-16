@@ -944,6 +944,7 @@ impl Checker {
         // the module specifiers of the texts, and each job must look them up
         // itself (`modulespecifiers::host::Lookups`).
         self.type_to_string_nodebuilder = None;
+        self.forget_texts();
     }
 
     /// The running computation needs something that each job must find itself.
