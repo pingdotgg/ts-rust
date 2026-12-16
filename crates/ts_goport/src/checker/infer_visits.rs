@@ -28,6 +28,10 @@ use crate::prelude::*;
 /// Walks with at most this number of calls look through all of them.
 const FEW: usize = 8;
 
+/// A walk with more calls is not kept for the next one, and saves memory. One
+/// walk of elysia has 3 million calls.
+const MANY: usize = 1 << 20;
+
 // Go: checker/inference.go:11 InferenceKey
 // ts#64553 (Go N' inference.go:11 InferenceKey): the key also holds the
 // priority and the variance of the inference state, so a cached inference
@@ -141,6 +145,8 @@ pub struct Visits {
     slots: Vec<Slot>,
     /// The slots in use, less one.
     mask: usize,
+    /// The most calls for these slots.
+    most: usize,
     /// In the high 12 bits of `Slot::tag`, never 0.
     generation: u32,
     /// The calls of the open actions.
@@ -153,6 +159,10 @@ impl Visits {
     const GENERATION: u32 = 1 << 20;
 
     pub fn clear(&mut self) {
+        if self.list.capacity() > MANY {
+            *self = Self::default();
+            return;
+        }
         self.list.clear();
         self.few = 0;
         self.open.clear();
@@ -169,6 +179,11 @@ impl Visits {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.list.is_empty()
+    }
+
+    #[must_use]
+    pub fn are_too_many(&self) -> bool {
+        self.list.len() > MANY
     }
 
     #[inline]
@@ -231,7 +246,7 @@ impl Visits {
         });
         if self.list.len() <= FEW {
             self.few |= 1 << (hash >> 58);
-        } else if self.list.len() == FEW + 1 || self.list.len() > self.mask / 2 {
+        } else if self.list.len() == FEW + 1 || self.list.len() > self.most {
             self.fill_slots();
         } else {
             self.slots[slot] = Slot {
@@ -246,6 +261,12 @@ impl Visits {
     #[cold]
     fn fill_slots(&mut self) {
         self.mask = (self.list.len() * 4).next_power_of_two() - 1;
+        self.most = self.mask / 2;
+        if self.most > MANY {
+            // More full, and no copy of the list while it grows.
+            self.most += self.mask / 4;
+            self.list.reserve_exact(self.most + 1 - self.list.len());
+        }
         if self.slots.len() <= self.mask {
             self.slots.resize(self.mask + 1, Slot::default());
         }
@@ -308,6 +329,8 @@ impl Visits {
     pub fn close(&mut self, visit: usize, first: usize, priority: InferencePriority, same: bool) {
         let calls = if same {
             Visit::SAME
+        } else if self.are_too_many() {
+            0
         } else {
             self.keep_calls(first)
         };

@@ -145,6 +145,9 @@ pub struct InferMemo {
 /// The number of a job for work that each job can use. The first job has 1.
 const ALL_JOBS: u32 = 0;
 
+/// The most calls of kept actions (8 MB). One walk of elysia has 3 million.
+const MANY_CALLS: usize = 1 << 19;
+
 impl InferMemo {
     /// The check of a file ends, or it has lost some notes.
     pub fn end_job(&mut self) {
@@ -434,7 +437,7 @@ impl Checker {
             if second.is_whole() && second.first.changes == changes {
                 self.infer_memo.last = Some(second.first);
             }
-        } else if steps >= MIN_LAST_STEPS {
+        } else if steps >= MIN_LAST_STEPS && !s.visited.are_too_many() {
             let mut last = self.infer_memo.last.take().unwrap_or_default();
             Self::set_blind_key(s, source, target, &mut last.key);
             last.set(&mut s.visited);
@@ -693,6 +696,10 @@ impl Checker {
         {
             self.infer_memo.forget_changed();
             let memo = &mut self.infer_memo;
+            if memo.calls.len() > MANY_CALLS && memo.replays == 0 {
+                memo.actions.clear();
+                memo.calls.clear();
+            }
             let job = if own.for_job == 0 {
                 ALL_JOBS
             } else {
