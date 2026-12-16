@@ -1191,6 +1191,10 @@ pub struct Checker {
     /// `global_spelling_suggestions`, `aliases_in_exports`).
     pub(crate) merge_version: u64,
     pub(crate) own_declarations: OwnDeclarations,
+    /// PERF: not in Go. The symbols without a deprecated type declaration,
+    /// with the number of their declarations then
+    /// (`has_deprecated_type_declaration`).
+    pub(crate) not_deprecated_types: HMap<SymbolId, u32>,
     /// PERF: not in Go. `merge_version` when the globals were complete, or
     /// `u64::MAX` before that (`names_are_final`).
     pub(crate) merges_at_start: u64,
@@ -1633,6 +1637,7 @@ impl Checker {
             managed_memo: Default::default(),
             merge_version: 0,
             own_declarations: OwnDeclarations::default(),
+            not_deprecated_types: HMap::new(),
             merges_at_start: u64::MAX,
             weak_bits_off: false,
             union_subset_answers: FxHashMap::default(),
