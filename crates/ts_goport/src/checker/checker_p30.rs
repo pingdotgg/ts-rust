@@ -1131,8 +1131,8 @@ impl Checker {
         self.set_final(t.resolved_base_constraint(), constraint)
     }
 
-    /// The base constraint of `t`, which Go does not ask for here: a cycle
-    /// through the open type resolutions is none.
+    /// The base constraint of `t` or nil, which Go does not ask for here: a
+    /// cycle through the open type resolutions is none.
     #[cold]
     #[inline(never)]
     pub fn try_base_constraint(&mut self, t: TypeId) -> TypeId {
@@ -1140,6 +1140,14 @@ impl Checker {
         let constraint = self.get_resolved_base_constraint(t);
         for (resolution, result) in self.type_resolutions.iter_mut().zip(results) {
             resolution.result = result;
+        }
+        self.base_constraint_or_nil(constraint)
+    }
+
+    /// Nil when `constraint` says that a type has no base constraint.
+    pub fn base_constraint_or_nil(&self, constraint: TypeId) -> TypeId {
+        if constraint == self.no_constraint_type || constraint == self.circular_constraint_type {
+            return TypeId::NIL;
         }
         constraint
     }
@@ -1316,10 +1324,7 @@ impl Checker {
             return TypeId::NIL;
         }
         let constraint = self.base_constraint_in_chain(t, chain);
-        if constraint == self.no_constraint_type || constraint == self.circular_constraint_type {
-            return TypeId::NIL;
-        }
-        constraint
+        self.base_constraint_or_nil(constraint)
     }
 
     // Return true if type might be of the given kind. A union or intersection type might be of a given

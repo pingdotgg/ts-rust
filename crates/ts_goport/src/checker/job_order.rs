@@ -592,7 +592,7 @@ impl Checker {
         if form.needs_constraint()
             || known.is_some() && {
                 let default = self.get_default_constraint_of_conditional_type(form);
-                self.try_base_constraint(default) != known
+                self.try_base_constraint(default) != self.base_constraint_or_nil(known)
             }
         {
             self.first_decides();
