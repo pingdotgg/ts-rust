@@ -390,6 +390,41 @@ pub struct InferenceState {
     pub next: Option<Rc<RefCell<InferenceState>>>,
 }
 
+/// The types that Go `inferFromMatchingTypes` found a match for. Go returns
+/// the other types of both lists: see `unmatched_types`.
+// PERF: not a return value (see `Checker::map_type_parameters`). Most calls
+// match no type, and then no list is copied.
+#[derive(Default)]
+pub struct MatchedTypes {
+    pub sources: SmallVec<[TypeId; 8]>,
+    pub targets: SmallVec<[TypeId; 8]>,
+}
+
+impl MatchedTypes {
+    fn add(&mut self, source: TypeId, target: TypeId) {
+        if !self.sources.contains(&source) {
+            self.sources.push(source);
+        }
+        if !self.targets.contains(&target) {
+            self.targets.push(target);
+        }
+    }
+}
+
+// Go: checker/inference.go:411-416 inferFromMatchingTypes: the tail.
+/// The types of `list` that are not in `matched`. A new list goes to `rest`.
+fn unmatched_types<'a>(
+    list: &'a [TypeId],
+    matched: &[TypeId],
+    rest: &'a mut SmallVec<[TypeId; 8]>,
+) -> &'a [TypeId] {
+    if matched.is_empty() {
+        return list;
+    }
+    rest.extend(list.iter().copied().filter(|t| !matched.contains(t)));
+    rest
+}
+
 impl Checker {
     // Go: checker/inference.go:35 getInferenceState
     pub fn get_inference_state(&mut self) -> Rc<RefCell<InferenceState>> {
@@ -530,22 +565,37 @@ impl Checker {
             // PORT: perf (identmatch1). Go calls inferFromMatchingTypes with isTypeOrBaseIdenticalTo and sort
             // false. `infer_from_identical_types` is that call.
             let target_types = target.types();
-            let (temp_sources, temp_targets) =
-                self.infer_from_identical_types(n, source_types, &target_types, true /*base*/);
+            let mut identical = MatchedTypes::default();
+            self.infer_from_identical_types(
+                n,
+                source_types,
+                &target_types,
+                true, /*base*/
+                &mut identical,
+            );
+            let mut rest = MatchedTypes::default();
+            let temp_sources = unmatched_types(source_types, &identical.sources, &mut rest.sources);
+            let temp_targets =
+                unmatched_types(&target_types, &identical.targets, &mut rest.targets);
             // Next, infer between closely matching source and target constituents and remove
             // the matching types. Types closely match when they are instantiations of the same
             // object type or instantiations of the same type alias.
-            let (sources, targets) = self.infer_from_matching_types(
+            let mut close = MatchedTypes::default();
+            self.infer_from_matching_types(
                 n,
-                &temp_sources,
-                &temp_targets,
+                temp_sources,
+                temp_targets,
                 &mut |c: &mut Checker, s: TypeId, t: TypeId| c.is_type_closely_matched_by(s, t),
                 true, /*sort*/
+                &mut close,
             );
+            let mut rest = MatchedTypes::default();
+            let sources = unmatched_types(temp_sources, &close.sources, &mut rest.sources);
+            let targets = unmatched_types(temp_targets, &close.targets, &mut rest.targets);
             if targets.is_empty() {
                 return;
             }
-            target = self.get_union_type(&targets);
+            target = self.get_union_type(targets);
             if sources.is_empty() {
                 // All source constituents have been matched and there is nothing further to infer from.
                 // However, simply making no inferences is undesirable because it could ultimately mean
@@ -555,7 +605,7 @@ impl Checker {
                 self.infer_with_priority(n, source, target, InferencePriority::NAKED_TYPE_VARIABLE);
                 return;
             }
-            source = self.get_union_type(&sources);
+            source = self.get_union_type(sources);
         } else if target.flags().intersects(TypeFlags::INTERSECTION)
             && !target
                 .types()
@@ -580,17 +630,22 @@ impl Checker {
                 // PORT: perf (identmatch1). Go calls inferFromMatchingTypes with isTypeIdenticalTo and sort
                 // false. `infer_from_identical_types` is that call.
                 let target_types = target.types();
-                let (sources, targets) = self.infer_from_identical_types(
+                let mut identical = MatchedTypes::default();
+                self.infer_from_identical_types(
                     n,
                     source_types,
                     &target_types,
                     false, /*base*/
+                    &mut identical,
                 );
+                let mut rest = MatchedTypes::default();
+                let sources = unmatched_types(source_types, &identical.sources, &mut rest.sources);
+                let targets = unmatched_types(&target_types, &identical.targets, &mut rest.targets);
                 if sources.is_empty() || targets.is_empty() {
                     return;
                 }
-                source = self.get_intersection_type(&sources);
-                target = self.get_intersection_type(&targets);
+                source = self.get_intersection_type(sources);
+                target = self.get_intersection_type(targets);
             }
         }
         if target
@@ -1239,23 +1294,15 @@ impl Checker {
         targets: &[TypeId],
         matches: &mut dyn FnMut(&mut Checker, TypeId, TypeId) -> bool,
         sort: bool,
-    ) -> (SmallVec<[TypeId; 8]>, SmallVec<[TypeId; 8]>) {
-        // PORT: perf. The matched and returned lists are short temporaries,
-        // so they live on the stack up to 8 entries.
-        let mut matched_sources: SmallVec<[TypeId; 8]> = SmallVec::new();
-        let mut matched_targets: SmallVec<[TypeId; 8]> = SmallVec::new();
+        matched: &mut MatchedTypes,
+    ) {
         for &t in targets {
             for &s in sources {
                 if matches(self, s, t) {
                     if !sort {
                         self.infer_from_types(n, s, t);
                     }
-                    if !matched_sources.contains(&s) {
-                        matched_sources.push(s);
-                    }
-                    if !matched_targets.contains(&t) {
-                        matched_targets.push(t);
-                    }
+                    matched.add(s, t);
                 }
             }
         }
@@ -1270,21 +1317,17 @@ impl Checker {
             // pdqsort), so the comparisons, and the type arguments that
             // `get_type_depth` resolves, come in Go's order.
             crate::gostd::slices::sort_func(
-                &mut matched_targets[..],
+                &mut matched.targets[..],
                 |&t1: &TypeId, &t2: &TypeId| self.compare_types_and_depth(t1, t2),
             );
-            for &t in &matched_targets {
-                for &s in &matched_sources {
+            for &t in &matched.targets {
+                for &s in &matched.sources {
                     if matches(self, s, t) {
                         self.infer_from_types(n, s, t);
                     }
                 }
             }
         }
-        (
-            Self::unmatched_types(sources, &matched_sources),
-            Self::unmatched_types(targets, &matched_targets),
-        )
     }
 
     // Go: checker/inference.go:381 inferFromMatchingTypes with sort false and the matcher isTypeOrBaseIdenticalTo
@@ -1301,9 +1344,8 @@ impl Checker {
         sources: &[TypeId],
         targets: &[TypeId],
         base: bool,
-    ) -> (SmallVec<[TypeId; 8]>, SmallVec<[TypeId; 8]>) {
-        let mut matched_sources: SmallVec<[TypeId; 8]> = SmallVec::new();
-        let mut matched_targets: SmallVec<[TypeId; 8]> = SmallVec::new();
+        matched: &mut MatchedTypes,
+    ) {
         // The normalized source members (writing false), by index. A slot is empty until a type is kept.
         let mut source_slots: SmallVec<[NormalizedSlot; 8]> =
             SmallVec::from_elem(NormalizedSlot::EMPTY, sources.len());
@@ -1312,38 +1354,17 @@ impl Checker {
             let mut target_slot = NormalizedSlot::EMPTY;
             for (i, &s) in sources.iter().enumerate() {
                 let slots = (&mut source_slots[i], &mut target_slot);
-                let matched = if base {
+                let is_identical = if base {
                     self.is_type_or_base_identical_to(s, t, slots)
                 } else {
                     self.is_type_identical_in_matching(s, t, slots)
                 };
-                if matched {
+                if is_identical {
                     self.infer_from_types(n, s, t);
-                    if !matched_sources.contains(&s) {
-                        matched_sources.push(s);
-                    }
-                    if !matched_targets.contains(&t) {
-                        matched_targets.push(t);
-                    }
+                    matched.add(s, t);
                 }
             }
         }
-        (
-            Self::unmatched_types(sources, &matched_sources),
-            Self::unmatched_types(targets, &matched_targets),
-        )
-    }
-
-    // Go: checker/inference.go:411-416 inferFromMatchingTypes: the tail. It copies the list once, without the
-    // matched types.
-    fn unmatched_types(list: &[TypeId], matched: &[TypeId]) -> SmallVec<[TypeId; 8]> {
-        if matched.is_empty() {
-            return SmallVec::from_slice(list);
-        }
-        list.iter()
-            .copied()
-            .filter(|t| !matched.contains(t))
-            .collect()
     }
 
     // Compare two types first by depth and then by the regular type ordering.

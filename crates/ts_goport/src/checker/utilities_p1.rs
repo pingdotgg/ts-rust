@@ -2046,7 +2046,8 @@ type T76 = typeof f<boolean> | [string] | {} | { x: 1 };
                     list[middle..].sort_by(|&a, &b| c.compare_types(a, b).cmp(&0));
                 }
                 let go = go_union_members(c, &list);
-                let (set, _, ordered) = c.add_types_to_union(&list);
+                let mut set = TypeSet::new();
+                let (_, ordered) = c.add_types_to_union(&list, &mut set);
                 assert_eq!((&set[..], ordered), (&go[..], true), "round {round}");
                 for &t in types {
                     let want = binary_search_func(&go[..], t, |&a, &b| c.compare_types(a, b));
@@ -2120,7 +2121,8 @@ type Copy = ReturnType<typeof spread>;
                 [n, s, copy],
             ] {
                 let go = go_union_members(c, &list);
-                let (set, _, ordered) = c.add_types_to_union(&list);
+                let mut set = TypeSet::new();
+                let (_, ordered) = c.add_types_to_union(&list, &mut set);
                 assert_eq!((&set[..], ordered), (&go[..], false), "{list:?}");
             }
         });
@@ -2137,7 +2139,8 @@ type Copy = ReturnType<typeof spread>;
                     .map(|_| types[next_random(&mut state) % types.len()])
                     .collect();
                 let go = go_union_members(c, &list);
-                let (set, _, ordered) = c.add_types_to_union(&list);
+                let mut set = TypeSet::new();
+                let (_, ordered) = c.add_types_to_union(&list, &mut set);
                 assert_eq!((&set[..], ordered), (&go[..], true), "n {n}");
             }
         });
@@ -2219,10 +2222,12 @@ type Copy = ReturnType<typeof spread>;
                     .collect();
                 assert!(bare.iter().all(|symbol| symbol.go_id() == 0));
                 let members = if merge {
-                    let (members, _, ordered) = c.add_types_to_union(&list);
+                    let mut members = TypeSet::new();
+                    let (_, ordered) = c.add_types_to_union(&list, &mut members);
                     assert!(!ordered, "the merge gave up");
-                    let again = c.add_types_to_union(&list);
-                    assert_eq!((&again.0, again.2), (&members, true));
+                    let mut again = TypeSet::new();
+                    let (_, ordered) = c.add_types_to_union(&list, &mut again);
+                    assert_eq!((&again, ordered), (&members, true));
                     members.to_vec()
                 } else {
                     go_union_members(c, &list)

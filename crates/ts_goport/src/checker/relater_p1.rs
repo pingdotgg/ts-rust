@@ -114,65 +114,65 @@ impl FlatKey for CacheHashKey {
 // PORT: perf. Not in Go. Go keys every relation result by the xxh3 hash of
 // the key bytes. A plain key has only 12 bytes of content (Go writes `'s'`,
 // the source and target ids and the intersection state), so the port keeps
-// those values as the key: it needs no xxh3 and compares exactly. A generic
-// key (`'g'`, with type references) stays Go's xxh3 hash. Go's xxh3 keys
-// collide with a chance of about 2^-128; plain keys here never do.
+// those values as the key: it needs no hash and compares exactly. A generic
+// key (`'g'`, with type references) is a hash.
 /// Go `getRelationKey` result: the key of a `Relation` result.
+// PERF: two words, so a key is always in registers. With three 32-bit fields
+// in memory, the read of two of them at once waited for both stores (2.4% of
+// the time of a large inference).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum RelationKey {
-    /// A key without generic type references, as its key bytes.
-    Plain(PlainRelationKey),
-    /// Go's xxh3 hash of a key with generic type references.
-    Generic(CacheHashKey),
+pub struct RelationKey {
+    /// 0 for a plain key that fits in `lo`.
+    hi: u64,
+    lo: u64,
 }
 
-/// The content of a plain relation key (Go `getRelationKey` writes `'s'`,
-/// then these three values).
-#[allow(clippy::derived_hash_with_manual_eq)]
-#[derive(Clone, Copy, Debug, Eq, Hash)]
-pub struct PlainRelationKey {
-    pub source: u32,
-    pub target: u32,
-    pub intersection_state: u32,
-}
-
-// PERF: at opt level z the derived code calls `memcmp` for 12 bytes.
-impl PartialEq for PlainRelationKey {
-    #[inline]
-    fn eq(&self, other: &Self) -> bool {
-        (self.source ^ other.source)
-            | (self.target ^ other.target)
-            | (self.intersection_state ^ other.intersection_state)
-            == 0
-    }
-}
-
-/// Bits of the source and of the target id in a packed plain key.
+/// Bits of the source and of the target id in `lo` of a plain key.
 const PACKED_ID_BITS: u32 = 28;
 
-impl PlainRelationKey {
-    /// The key in 58 bits for `PlainResultTable`: the source and target ids
-    /// in 28 bits each and the intersection state in 2. `None` when a value
-    /// does not fit, or when the packed key is 0 (an empty slot).
-    #[inline]
-    fn packed(&self) -> Option<u64> {
-        if (self.source | self.target) >> PACKED_ID_BITS != 0 || self.intersection_state >> 2 != 0 {
-            return None;
-        }
-        let p = u64::from(self.source)
-            | u64::from(self.target) << PACKED_ID_BITS
-            | u64::from(self.intersection_state) << (2 * PACKED_ID_BITS);
-        (p != 0).then_some(p)
-    }
-}
+impl RelationKey {
+    /// A bit of `hi` of a plain key that does not fit in `lo`.
+    const WIDE: u64 = 1 << 62;
+    /// A bit of `hi` of a generic key.
+    const GENERIC: u64 = 1 << 63;
 
-impl FlatKey for PlainRelationKey {
-    // A 64x64 to 128-bit multiply folded to 64 bits puts every key bit into
-    // the low bits that pick the slot.
+    /// A key without generic type references: its content, in 58 bits when
+    /// both type ids have at most 28.
     #[inline]
-    fn flat_hash(&self) -> u64 {
-        let ids = u64::from(self.source) | u64::from(self.target) << 32;
-        fold_mul(ids, u64::from(self.intersection_state))
+    pub fn plain(source: TypeId, target: TypeId, state: IntersectionState) -> Self {
+        Self::of_ids(source.id().into(), target.id().into(), state.0.into())
+    }
+
+    #[inline]
+    fn of_ids(source: u64, target: u64, state: u64) -> Self {
+        debug_assert!(source | target != 0 && state < 4);
+        if (source | target) >> PACKED_ID_BITS == 0 {
+            let lo = source | target << PACKED_ID_BITS | state << (2 * PACKED_ID_BITS);
+            return Self { hi: 0, lo };
+        }
+        // `mix` has an inverse, so this is still the content.
+        Self {
+            hi: Self::WIDE | state,
+            lo: mix(source | target << 32),
+        }
+    }
+
+    /// The hash of a key with generic type references.
+    #[inline]
+    pub fn generic(hash: CacheHashKey) -> Self {
+        Self {
+            hi: hash.hi | Self::GENERIC,
+            lo: hash.lo,
+        }
+    }
+
+    /// The key for `Relation::wide`.
+    #[inline]
+    fn words(self) -> CacheHashKey {
+        CacheHashKey {
+            hi: self.hi,
+            lo: self.lo,
+        }
     }
 }
 
@@ -187,10 +187,7 @@ fn fold_mul(x: u64, y: u64) -> u64 {
 impl FlatKey for RelationKey {
     #[inline]
     fn flat_hash(&self) -> u64 {
-        match self {
-            RelationKey::Plain(key) => key.flat_hash(),
-            RelationKey::Generic(key) => key.lo,
-        }
+        fold_mul(self.lo, self.hi)
     }
 }
 
@@ -209,7 +206,7 @@ const _: () = assert!(
 );
 
 // PORT: perf. Not in Go. The plain results of one relation, each in one
-// `u64`: the packed key (`PlainRelationKey::packed`) in the high 58 bits and
+// `u64`: the packed key (`RelationKey::lo`) in the high 58 bits and
 // the result in the low 6 bits, so a cache line holds 8 results (a table of
 // 12-byte keys and 4-byte results holds 4). Open addressing with linear
 // probing, a power-of-two slot count and a load of at most 1/2; 0 is an
@@ -326,15 +323,13 @@ fn empty_slots(len: usize) -> Box<[u64]> {
 }
 
 // Go: checker/relater.go:98 Relation
-// PORT: Go has one map of xxh3 keys. Here plain keys are in `plain` (or in
-// `plain_wide` when they do not pack) and generic keys in `generic` (see
-// `RelationKey`). There is no iteration, so this cannot change any output.
+// PORT: Go has one map of xxh3 keys. Here `plain` has the plain keys that
+// fit in one word and `wide` has all others (see `RelationKey`). There is no
+// iteration, so this cannot change any output.
 #[derive(Clone, Debug, Default)]
 pub struct Relation {
     pub plain: PlainResultTable,
-    /// Plain keys with an id of 2^28 or more.
-    pub plain_wide: FlatMap<PlainRelationKey, RelationComparisonResult>,
-    pub generic: FlatMap<CacheHashKey, RelationComparisonResult>,
+    pub wide: CacheKeyMap<RelationComparisonResult>,
     /// The results of a string or template literal type and the template
     /// literal types of 64 ids, by source id and target id / 64.
     // PERF: Sentry has 1.4 M failed pairs of this kind, more than half of its
@@ -357,11 +352,7 @@ struct TemplateResults {
 }
 
 fn template_key(source: TypeId, target: TypeId) -> RelationKey {
-    RelationKey::Plain(PlainRelationKey {
-        source: source.id(),
-        target: target.id(),
-        intersection_state: 0,
-    })
+    RelationKey::plain(source, target, IntersectionState::NONE)
 }
 
 impl Relation {
@@ -408,25 +399,19 @@ impl Relation {
     // Go: checker/relater.go:102 Relation.get
     #[inline]
     pub fn get(&self, key: RelationKey) -> RelationComparisonResult {
-        match key {
-            RelationKey::Plain(key) => match key.packed() {
-                Some(packed) => self.plain.get(packed),
-                None => self.plain_wide.get(&key).copied().unwrap_or_default(),
-            },
-            RelationKey::Generic(key) => self.generic.get(&key).copied().unwrap_or_default(),
+        if key.hi == 0 {
+            return self.plain.get(key.lo);
         }
+        self.wide.get(&key.words()).copied().unwrap_or_default()
     }
 
     // Go: checker/relater.go:106 Relation.set
     #[inline]
     pub fn set(&mut self, key: RelationKey, result: RelationComparisonResult) {
-        let old = match key {
-            RelationKey::Plain(key) => match key.packed() {
-                Some(packed) => return self.plain.insert(packed, result),
-                None => self.plain_wide.insert(key, result),
-            },
-            RelationKey::Generic(key) => self.generic.insert(key, result),
-        };
+        if key.hi == 0 {
+            return self.plain.insert(key.lo, result);
+        }
+        let old = self.wide.insert(key.words(), result);
         if old.is_some_and(|old| old != result) {
             lazy::change();
         }
@@ -434,11 +419,7 @@ impl Relation {
 
     // Go: checker/relater.go:113 Relation.size
     pub fn size(&self) -> i32 {
-        (self.plain.used
-            + self.plain_wide.len()
-            + self.generic.len()
-            + self.failed_templates
-            + self.skipped) as i32
+        (self.plain.used + self.wide.len() + self.failed_templates + self.skipped) as i32
     }
 }
 
@@ -2430,20 +2411,18 @@ mod tests {
         for n in 0..20_000u64 {
             let v = next();
             let key = match v % 8 {
-                0 => RelationKey::Generic(CacheHashKey {
+                0 => RelationKey::generic(CacheHashKey {
                     hi: v >> 8 & 0xff,
                     lo: v >> 16 & 0x3ff,
                 }),
-                1 => RelationKey::Plain(PlainRelationKey {
-                    source: (1 << PACKED_ID_BITS) + (v >> 8 & 0x3f) as u32,
-                    target: (v >> 16 & 0x3f) as u32,
-                    intersection_state: 0,
-                }),
-                _ => RelationKey::Plain(PlainRelationKey {
-                    source: (v >> 8 & 0x3f) as u32,
-                    target: (v >> 16 & 0x3f) as u32 | if v % 16 == 2 { 0xfff_ffc0 } else { 0 },
-                    intersection_state: (v >> 24 & 3) as u32,
-                }),
+                1 => {
+                    RelationKey::of_ids((1 << PACKED_ID_BITS) + (v >> 8 & 0x3f), v >> 16 & 0x3f, 0)
+                }
+                _ => RelationKey::of_ids(
+                    1 + (v >> 8 & 0x3f),
+                    v >> 16 & 0x3f | if v % 16 == 2 { 0xfff_ffc0 } else { 0 },
+                    v >> 24 & 3,
+                ),
             };
             if n % 3 == 0 {
                 let result = results[(v >> 32) as usize % results.len()];

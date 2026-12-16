@@ -435,7 +435,8 @@ impl Checker {
 
     // Go: checker/checker.go:17475 hasNonCircularBaseConstraint
     pub fn has_non_circular_base_constraint(&mut self, t: TypeId) -> bool {
-        self.get_resolved_base_constraint(t, &[]) != self.circular_constraint_type
+        self.get_resolved_base_constraint(t, &mut ConstraintStack::new())
+            != self.circular_constraint_type
     }
 
     // This is a worker function. Use getConstraintOfTypeParameter which guards against circular constraints
@@ -1348,11 +1349,7 @@ impl Checker {
             );
         }
         (
-            RelationKey::Plain(PlainRelationKey {
-                source: source.id(),
-                target: target.id(),
-                intersection_state: intersection_state.0,
-            }),
+            RelationKey::plain(source, target, intersection_state),
             false,
         )
     }
@@ -1370,7 +1367,7 @@ impl Checker {
         b.write_byte(b'g');
         let constrained = b.write_generic_type_references(self, source, target, ignore_constraints);
         b.write_uint32(intersection_state.0);
-        (RelationKey::Generic(b.hash()), constrained)
+        (RelationKey::generic(b.hash()), constrained)
     }
 
     // Go: checker/checker.go:18072 isTypeReferenceWithGenericArguments

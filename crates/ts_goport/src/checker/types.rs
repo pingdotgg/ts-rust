@@ -536,6 +536,8 @@ impl<T> ChunkedArena<T> {
         self.len() == 0
     }
 
+    // PERF: inline, so the fields go to their place and not over the stack.
+    #[inline(always)]
     pub fn push(&mut self, value: T) {
         let last = self.chunks.len() - 1;
         if self.chunks[last].len() < ARENA_CHUNK_LEN {

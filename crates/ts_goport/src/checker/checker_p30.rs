@@ -13,6 +13,10 @@ const BASE_CONSTRAINT_FLAGS: TypeFlags = TypeFlags::INSTANTIABLE_NON_PRIMITIVE
     .union(TypeFlags::STRING_MAPPING)
     .union(TypeFlags::INDEX);
 
+/// The types whose base constraint is being computed. Go appends to a slice;
+/// here one list grows and shrinks. It has at most 50 types.
+pub type ConstraintStack = SmallVec<[RecursionId; 16]>;
+
 impl Checker {
     // Go: checker/checker.go:27606 getPropertyTypeForIndexType
     pub fn get_property_type_for_index_type(
@@ -880,7 +884,7 @@ impl Checker {
     #[inline(never)]
     fn get_base_constraint_of_type_slow(&mut self, t: TypeId) -> TypeId {
         if t.flags().intersects(BASE_CONSTRAINT_FLAGS) || self.is_generic_tuple_type(t) {
-            let constraint = self.get_resolved_base_constraint(t, &[]);
+            let constraint = self.get_resolved_base_constraint(t, &mut ConstraintStack::new());
             if constraint != self.no_constraint_type && constraint != self.circular_constraint_type
             {
                 return constraint;
@@ -902,7 +906,11 @@ impl Checker {
     }
 
     // Go: checker/checker.go:28052 getResolvedBaseConstraint
-    pub fn get_resolved_base_constraint(&mut self, t: TypeId, stack: &[RecursionId]) -> TypeId {
+    pub fn get_resolved_base_constraint(
+        &mut self,
+        t: TypeId,
+        stack: &mut ConstraintStack,
+    ) -> TypeId {
         // Go `t.AsConstrainedType()` is nil.
         if matches!(
             t.kind(),
@@ -931,13 +939,9 @@ impl Checker {
         let identity = self.get_recursion_identity(t);
         if stack.len() < 10 || stack.len() < 50 && !stack.contains(&identity) {
             let simplified = self.get_simplified_type(t, false /*writing*/);
-            // PERF: the stack is at most 50 deep and usually short, so it
-            // lives inline on the call stack instead of in a new heap `Vec`.
-            let mut new_stack: SmallVec<[RecursionId; 16]> =
-                SmallVec::with_capacity(stack.len() + 1);
-            new_stack.extend_from_slice(stack);
-            new_stack.push(identity);
-            constraint = self.compute_base_constraint(simplified, &new_stack);
+            stack.push(identity);
+            constraint = self.compute_base_constraint(simplified, stack);
+            stack.pop();
         } else {
             self.order_signs.cut_constraint = true;
         }
@@ -986,7 +990,7 @@ impl Checker {
     }
 
     // Go: checker/checker.go:28095 computeBaseConstraint
-    pub fn compute_base_constraint(&mut self, t: TypeId, stack: &[RecursionId]) -> TypeId {
+    pub fn compute_base_constraint(&mut self, t: TypeId, stack: &mut ConstraintStack) -> TypeId {
         let flags = t.flags();
         if flags.intersects(TypeFlags::TYPE_PARAMETER) {
             let constraint = self.get_constraint_from_type_parameter(t);
@@ -1117,7 +1121,7 @@ impl Checker {
     }
 
     // Go: checker/checker.go:28198 getNextBaseConstraint
-    pub fn get_next_base_constraint(&mut self, t: TypeId, stack: &[RecursionId]) -> TypeId {
+    pub fn get_next_base_constraint(&mut self, t: TypeId, stack: &mut ConstraintStack) -> TypeId {
         if t.is_nil() {
             return TypeId::NIL;
         }
