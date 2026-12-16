@@ -32,9 +32,12 @@ impl Checker {
         } else {
             target.instantiation_parameters()
         };
+        let mut is_first = false;
         if outer_type_parameters.is_nil() {
-            outer_type_parameters = self.outer_type_parameters_of_declaration(t, target);
+            (outer_type_parameters, is_first) =
+                self.outer_type_parameters_of_declaration(t, target);
             if !is_reference {
+                is_first = true;
                 // `pad_object_literal_type` copies the flags of an instantiated
                 // type, but not its target. Go stops when it needs the target.
                 if target.is_nil() && outer_type_parameters.is_empty() {
@@ -48,14 +51,19 @@ impl Checker {
         if outer_type_parameters.is_empty() {
             return t;
         }
+        if is_first {
+            // Go adds the target as the instantiation with its own type
+            // parameters when it makes the map of the target.
+            let own_key = instantiation_key(
+                target.bits(),
+                get_type_instantiation_key(&outer_type_parameters, target.alias(), false),
+            );
+            self.instantiations.insert(own_key, target);
+        }
         // We are instantiating an anonymous type that has one or more type parameters in scope. Apply the
         // mapper to the type parameters to produce the effective list of type arguments, and compute the
         // instantiation cache key from the type IDs of the type arguments.
-        let t_mapper = t.mapper();
-        let type_arguments: SmallVec<[TypeId; 8]> = outer_type_parameters
-            .iter()
-            .map(|&tp| self.map_type_with_composite_mapper(tp, t_mapper, m))
-            .collect();
+        let type_arguments = self.map_type_parameters(outer_type_parameters, t.mapper(), m);
         // Go `c.instantiateTypeAlias(t.alias, m)` when `alias` is nil. The
         // alias itself is made only on a cache miss.
         let mut alias_symbol = alias.symbol();
@@ -79,16 +87,6 @@ impl Checker {
         );
         if let Some(&result) = self.instantiations.get(&key) {
             return result;
-        }
-        // Go adds the target as the instantiation with its own type
-        // parameters when it makes the map.
-        let own_key = instantiation_key(
-            target.bits(),
-            get_type_instantiation_key(&outer_type_parameters, target.alias(), false),
-        );
-        self.instantiations.insert(own_key, target);
-        if key == own_key {
-            return target;
         }
         let new_alias = if alias.is_nil() && alias_symbol.is_some() {
             TypeAliasId::new(&self.heap, alias_symbol, self.list(&alias_type_arguments))
@@ -144,8 +142,13 @@ impl Checker {
     }
 
     /// The part of Go `getObjectTypeInstantiation` that finds the type
-    /// parameters of the declaration of `t`, whose target is `target`.
-    fn outer_type_parameters_of_declaration(&mut self, t: TypeId, target: TypeId) -> List<TypeId> {
+    /// parameters of the declaration of `t`, whose target is `target`. True
+    /// when they were not known.
+    fn outer_type_parameters_of_declaration(
+        &mut self,
+        t: TypeId,
+        target: TypeId,
+    ) -> (List<TypeId>, bool) {
         let t_object_flags = t.object_flags();
         let declaration = if t_object_flags
             .intersects(ObjectFlags::REFERENCE | ObjectFlags::INSTANTIATION_EXPRESSION_TYPE)
@@ -157,7 +160,8 @@ impl Checker {
         };
         let links = self.type_node_links(declaration);
         let mut outer_type_parameters = links.outer_type_parameters();
-        if outer_type_parameters.is_nil() {
+        let is_first = outer_type_parameters.is_nil();
+        if is_first {
             // The first time an anonymous type is instantiated we compute and store a list of the type
             // parameters that are in scope (and therefore potentially referenced). For type literals that
             // aren't the right hand side of a generic type alias declaration we optimize by reducing the
@@ -187,7 +191,7 @@ impl Checker {
             outer_type_parameters = self.list_non_nil(&type_parameters);
             links.set_outer_type_parameters(outer_type_parameters);
         }
-        outer_type_parameters
+        (outer_type_parameters, is_first)
     }
 
     // Go: checker/checker.go:22929 isTypeParameterPossiblyReferenced
@@ -358,10 +362,7 @@ impl Checker {
             // We are instantiating a conditional type that has one or more type parameters in scope. Apply the
             // mapper to the type parameters to produce the effective list of type arguments, and compute the
             // instantiation cache key from the type IDs of the type arguments.
-            let type_arguments: SmallVec<[TypeId; 8]> = outer_type_parameters
-                .iter()
-                .map(|&tp| self.map_type_with_composite_mapper(tp, m1, m2))
-                .collect();
+            let type_arguments = self.map_type_parameters(outer_type_parameters, m1, m2);
             let key = instantiation_key(
                 root.bits(),
                 get_conditional_type_key(&type_arguments, alias, for_constraint),

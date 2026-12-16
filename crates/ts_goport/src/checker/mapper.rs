@@ -6,6 +6,7 @@
 
 use crate::prelude::*;
 use goport_cell::list::{List, Word};
+use smallvec::SmallVec;
 
 // TypeMapperKind
 
@@ -267,20 +268,51 @@ impl Checker {
     }
 
     // Go: checker/mapper.go:110 mapTypeWithCompositeMapper
-    pub fn map_type_with_composite_mapper(
+    /// Go `mapTypeWithCompositeMapper` of each type parameter of a
+    /// declaration.
+    pub fn map_type_parameters(
         &mut self,
-        t: TypeId,
+        type_parameters: List<TypeId>,
         m1: MapperId,
         m2: MapperId,
-    ) -> TypeId {
-        if m1.is_nil() {
-            return self.get_mapped_type(t, m2);
+    ) -> SmallVec<[TypeId; 8]> {
+        let mut result = SmallVec::with_capacity(type_parameters.len());
+        let (mut next1, mut next2) = (0, 0);
+        for t in type_parameters {
+            debug_assert_eq!(t, self.get_non_distributed_type_parameter(t));
+            let t1 = if m1.is_some() {
+                self.map_in_order(m1, t, &mut next1)
+            } else {
+                t
+            };
+            result.push(if t1 != t {
+                self.instantiate_type(t1, m2)
+            } else {
+                self.map_in_order(m2, t, &mut next2)
+            });
         }
-        let t1 = self.get_mapped_type(t, m1);
-        if t1 != t {
-            return self.instantiate_type(t1, m2);
+        result
+    }
+
+    /// `mapper_map` for a caller that maps the type parameters of a
+    /// declaration, one after the other. `next` starts at 0: the place after
+    /// the last hit.
+    // PERF: most mappers have these type parameters in the same order.
+    #[inline]
+    fn map_in_order(&mut self, m: MapperId, t: TypeId, next: &mut usize) -> TypeId {
+        if m.data() != MapperData::Array {
+            return self.mapper_map(m, t);
         }
-        self.get_mapped_type(t, m2)
+        let sources = m.sources();
+        if sources.get(*next) != Some(&t) {
+            match sources.iter().position(|&s| s == t) {
+                Some(i) => *next = i,
+                None => return t,
+            }
+        }
+        debug_assert_eq!(sources.iter().position(|&s| s == t), Some(*next));
+        *next += 1;
+        m.targets()[*next - 1]
     }
 
     // Go: checker/mapper.go:121 mergeTypeMappers

@@ -216,6 +216,13 @@ impl Checker {
             root.set_check_type(check_type);
             root.set_extends_type(extends_type);
             root.set_is_distributive(is_distributive);
+            let check_type_node = skip_type_parentheses(node.check_type());
+            let extends_type_node = skip_type_parentheses(node.extends_type());
+            root.set_checks_tuples(
+                self.is_simple_tuple_type(check_type_node)
+                    && self.is_simple_tuple_type(extends_type_node)
+                    && check_type_node.elements().len() == extends_type_node.elements().len(),
+            );
             root.set_infer_type_parameters(self.list(&infer_type_parameters));
             root.set_outer_type_parameters(outer_type_parameters);
             root.set_alias(alias);
@@ -278,14 +285,10 @@ impl Checker {
             if check_type == self.wildcard_type || extends_type == self.wildcard_type {
                 return self.wildcard_type;
             }
-            let check_type_node = skip_type_parentheses(root.node().check_type());
-            let extends_type_node = skip_type_parentheses(root.node().extends_type());
             // When the check and extends types are simple tuple types of the same arity, we defer resolution of the
             // conditional type when any tuple elements are generic. This is such that non-distributable conditional
             // types can be written `[X] extends [Y] ? ...` and be deferred similarly to `X extends Y ? ...`.
-            let check_tuples = self.is_simple_tuple_type(check_type_node)
-                && self.is_simple_tuple_type(extends_type_node)
-                && check_type_node.elements().len() == extends_type_node.elements().len();
+            let check_tuples = root.checks_tuples();
             let check_type_deferred = self.is_deferred_type(check_type, check_tuples);
             let mut combined_mapper = MapperId::NIL;
             if !root.infer_type_parameters().is_empty() {
@@ -379,7 +382,7 @@ impl Checker {
                                 )
                             };
                     if include_true {
-                        let true_type = self.get_type_from_type_node(root.node().true_type());
+                        let true_type = self.branch_type(root, true);
                         let true_mapper = if combined_mapper.is_some() {
                             combined_mapper
                         } else {
@@ -390,7 +393,7 @@ impl Checker {
                     }
                     // If falseType is an immediately nested conditional type that isn't distributive or has an
                     // identical checkType, switch to that type and loop.
-                    let false_type = self.get_type_from_type_node(root.node().false_type());
+                    let false_type = self.branch_type(root, false);
                     if false_type.flags().intersects(TypeFlags::CONDITIONAL) {
                         let new_root = false_type.as_conditional_type().root();
                         if new_root.node().parent() == root.node()
@@ -430,7 +433,7 @@ impl Checker {
                         self.is_type_assignable_to(restrictive_check, restrictive_extends)
                     };
                 if definitely_true {
-                    let true_type = self.get_type_from_type_node(root.node().true_type());
+                    let true_type = self.branch_type(root, true);
                     let true_mapper = if combined_mapper.is_some() {
                         combined_mapper
                     } else {
@@ -481,13 +484,12 @@ impl Checker {
             let new_root = new_type.as_conditional_type().root();
             let outer_type_parameters = new_root.outer_type_parameters();
             if !outer_type_parameters.is_empty() {
-                let type_param_mapper =
-                    self.combine_type_mappers(new_type.as_conditional_type().mapper(), new_mapper);
-                let mut type_arguments: Vec<TypeId> =
-                    Vec::with_capacity(outer_type_parameters.len());
-                for t in outer_type_parameters {
-                    type_arguments.push(self.mapper_map(type_param_mapper, t));
-                }
+                // PERF: the combined mapper is applied and not made.
+                let type_arguments = self.map_type_parameters(
+                    outer_type_parameters,
+                    new_type.as_conditional_type().mapper(),
+                    new_mapper,
+                );
                 let type_arguments = self.list(&type_arguments);
                 let new_root_mapper =
                     self.new_type_mapper_shared(outer_type_parameters, type_arguments);
@@ -631,11 +633,49 @@ impl Checker {
         t
     }
 
+    /// Go `c.getTypeFromTypeNode` of the true or the false type of the node of
+    /// `root`.
+    // PERF: each evaluation of a conditional type asks for it, and Go goes up
+    // the parents of the node each time (`getConditionalFlowTypeOfType`). The
+    // answer is kept when a repeat would read the same final values and make
+    // nothing.
+    fn branch_type(&mut self, root: ConditionalRootId, of_true: bool) -> TypeId {
+        let changes = lazy::changes() as u32;
+        if root.branch_changes() != changes {
+            root.set_branch_changes(changes);
+            root.set_true_type(TypeId::NIL);
+            root.set_false_type(TypeId::NIL);
+        }
+        let kept = if of_true {
+            root.true_type()
+        } else {
+            root.false_type()
+        };
+        if kept.is_some() {
+            return kept;
+        }
+        let effects = self.effects();
+        let node = if of_true {
+            root.node().true_type()
+        } else {
+            root.node().false_type()
+        };
+        let t = self.get_type_from_type_node(node);
+        if self.effects() == effects && lazy::changes() as u32 == changes {
+            if of_true {
+                root.set_true_type(t);
+            } else {
+                root.set_false_type(t);
+            }
+        }
+        t
+    }
+
     // Go: checker/checker.go:25111 getTrueTypeFromConditionalType
     pub fn get_true_type_from_conditional_type(&mut self, t: TypeId) -> TypeId {
         let d = t.as_conditional_type();
         if d.resolved_true_type().is_nil() {
-            let true_type = self.get_type_from_type_node(d.root().node().true_type());
+            let true_type = self.branch_type(d.root(), true);
             d.set_resolved_true_type(self.instantiate_type(true_type, d.mapper()));
         }
         d.resolved_true_type()
@@ -645,7 +685,7 @@ impl Checker {
     pub fn get_false_type_from_conditional_type(&mut self, t: TypeId) -> TypeId {
         let d = t.as_conditional_type();
         if d.resolved_false_type().is_nil() {
-            let false_type = self.get_type_from_type_node(d.root().node().false_type());
+            let false_type = self.branch_type(d.root(), false);
             d.set_resolved_false_type(self.instantiate_type(false_type, d.mapper()));
         }
         d.resolved_false_type()
@@ -656,7 +696,7 @@ impl Checker {
         let d = t.as_conditional_type();
         if d.resolved_inferred_true_type().is_nil() {
             let resolved = if d.combined_mapper().is_some() {
-                let true_type = self.get_type_from_type_node(d.root().node().true_type());
+                let true_type = self.branch_type(d.root(), true);
                 self.instantiate_type(true_type, d.combined_mapper())
             } else {
                 self.get_true_type_from_conditional_type(t)
