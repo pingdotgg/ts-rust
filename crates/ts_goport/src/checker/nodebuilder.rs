@@ -571,6 +571,17 @@ impl Checker {
         nb
     }
 
+    /// A lost computation has printed types. Their texts are kept for each
+    /// declaration around them, and they can have parts that nobody has now.
+    pub(crate) fn forget_printed_types(&self) {
+        let Some(nb) = &self.type_to_string_nodebuilder else {
+            return;
+        };
+        for links in nb.borrow().impl_.borrow_mut().links.values_mut() {
+            links.serialized_types.clear();
+        }
+    }
+
     // Go: checker/nodebuilder.go:299 Checker.getNodeBuilderEx
     pub fn get_node_builder_ex(
         &mut self,

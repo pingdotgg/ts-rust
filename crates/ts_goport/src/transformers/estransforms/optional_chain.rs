@@ -336,6 +336,10 @@ fn flatten_chain(f: &NodeFactory, mut chain: Node) -> (Node, Nodes) {
         go_assert!(!is_non_null_chain(chain));
         links.push(f, chain);
     }
+    if is_tagged_template_expression(chain) {
+        // It has a tag and no expression. Go's accessor stops.
+        go_panic("Unhandled case in Node.Expression: KindTaggedTemplateExpression".to_string());
+    }
     (chain.expression(), links)
 }
 
