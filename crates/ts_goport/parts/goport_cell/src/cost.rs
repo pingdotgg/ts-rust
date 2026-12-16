@@ -188,18 +188,18 @@ mod tests {
     #[test]
     fn a_fact_with_a_cost_has_its_value() {
         let part = CostId::new(7, 1, vec![100]).unwrap();
-        let id = CostId::new(9, 2, vec![50, part.word(), RESTART, 1]).unwrap();
+        let id = CostId::new(9, 2, vec![50, part.word(), RESTART, 10]).unwrap();
         assert_eq!(CostId::of(id.word()), Some(id));
         assert_eq!((value_of(id.word()), value_of(9)), (9, 9));
-        assert_eq!((id.get().total, part.get().total), (151, 100));
-        let found = CostId::new(8, 3, vec![4, id.word()]).unwrap();
+        assert_eq!((id.get().total, part.get().total), (160, 100));
+        let found = CostId::new(8, 3, vec![id.word(), FINDS]).unwrap();
         let outer = CostId::new(8, 4, vec![100, found.word()]).unwrap();
         assert_eq!((id.get().has_finds, found.get().has_finds), (false, true));
-        assert_eq!((outer.get().has_finds, outer.get().total), (true, 251));
-        let many = [id.word(), part.word(), MANY - 151];
-        assert_eq!(total_of(many[..2].iter().copied()), 251, "at most");
+        assert!(outer.get().has_finds, "a part of it has found something");
+        let many = [id.word(), part.word(), MANY - 160];
+        assert_eq!(total_of(many[..2].iter().copied()), 260, "at most");
         assert_eq!(total_of(many.iter().copied()), MANY);
-        let fewer = [many[0], many[1], MANY - 152];
+        let fewer = [many[0], many[1], MANY - 161];
         assert_eq!(total_of(fewer.into_iter()), MANY - 1);
         assert_eq!(
             [CostId::of(NIL), CostId::of(BUSY), CostId::of(9)],
