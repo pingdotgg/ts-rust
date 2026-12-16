@@ -595,6 +595,36 @@ export function get() {{ return options; }}
     fs::remove_dir_all(&dir).unwrap();
 }
 
+/// The text of a program without `--fast`. With it the text is the same when each
+/// file has its own checker, and in random orders.
+fn text_in_each_order(name: &str, files: &[(&str, &str)], root: &str) -> String {
+    let files: Vec<(String, String)> = files
+        .iter()
+        .map(|&(name, text)| (name.into(), text.into()))
+        .collect();
+    let dir = scratch(name, &files);
+    let args = [
+        "--noEmit",
+        "--strict",
+        "--target",
+        "esnext",
+        "--module",
+        "esnext",
+        "--moduleResolution",
+        "bundler",
+        root,
+        "--fast",
+    ];
+    let text = stdout(&tsgo(&dir, &args[..args.len() - 1], &[]));
+    for split in ["", "alone", "random:1", "random:2", "random:3", "random:4"] {
+        let vars = [("GOPORT_FAST_SPLIT", split)];
+        let vars = if split.is_empty() { &[] } else { &vars[..] };
+        assert_eq!(stdout(&tsgo(&dir, &args, vars)), text, "{name}: {split}");
+    }
+    fs::remove_dir_all(&dir).unwrap();
+    text
+}
+
 /// `w` has an error only when a check comes to the circle through `w`, as that
 /// of `d.ts` does. Go gives `d.ts` and `b.ts` to two checkers, so this error
 /// does not show.
@@ -608,18 +638,60 @@ fn an_error_of_a_circle_shows_as_in_go() {
         ),
         ("d.ts", "import { w } from './b';\nexport const n = w;\n"),
     ];
-    let files = files.map(|(name, text)| (name.into(), text.into()));
-    let dir = scratch("circle_error", &files);
-    let args = ["--noEmit", "--strict", "a.ts", "--fast"];
-    let expected = stdout(&tsgo(&dir, &args[..3], &[]));
-    assert_eq!(expected.matches(": error TS").count(), 3, "{expected}");
-    assert!(!expected.contains("b.ts(4,"), "{expected}");
-    for split in ["", "alone", "random:1", "random:2"] {
-        let vars = [("GOPORT_FAST_SPLIT", split)];
-        let vars = if split.is_empty() { &[] } else { &vars[..] };
-        assert_eq!(stdout(&tsgo(&dir, &args, vars)), expected, "{split}");
-    }
-    fs::remove_dir_all(&dir).unwrap();
+    let text = text_in_each_order("circle_error", &files, "a.ts");
+    assert_eq!(text.matches(": error TS").count(), 3, "{text}");
+    assert!(!text.contains("b.ts(4,"), "{text}");
+}
+
+/// `index.ts` gives `ApiModules` a second symbol. Go adds the member with the
+/// computed name to the symbol that is asked first. (The packages of
+/// `@reduxjs/toolkit` have this form.)
+#[test]
+fn a_member_with_a_computed_name_is_added_as_in_go() {
+    let files = [
+        (
+            "api.ts",
+            "import type { CoreModule } from './core';
+export interface ApiModules<A> {}
+export declare type ModuleName = keyof ApiModules<any>;
+export declare type Module<Name extends ModuleName> = { name: Name; init<A>(api: Api<A, ModuleName>): void };
+export declare type Api<A, Enhancers extends ModuleName = CoreModule> = ApiModules<A>[Enhancers] & {
+    inject<N>(_: { over?: N }): Api<A & N, Enhancers>;
+};
+",
+        ),
+        (
+            "core.ts",
+            "import type { Module } from './api';
+export declare const coreName: unique symbol;
+export declare type CoreModule = typeof coreName;
+declare module './api' { interface ApiModules<A> { [coreName]: { reducer: A } } }
+export declare const coreModule: () => Module<CoreModule>;
+",
+        ),
+        (
+            "index.ts",
+            "export type { Api, ApiModules, Module } from './api';\nexport { coreModule, coreName } from './core';\n",
+        ),
+        (
+            "react.ts",
+            "import type { Module } from './api';
+export declare const reactName: unique symbol;
+export declare type ReactModule = typeof reactName;
+declare module './index' { interface ApiModules<A> { [reactName]: { hook: A } } }
+export declare const reactModule: () => Module<ReactModule>;
+",
+        ),
+        (
+            "use.ts",
+            "import type { Api, coreName } from './index';
+import type { reactName } from './react';
+export declare const api: Api<string, typeof coreName | typeof reactName>;
+",
+        ),
+    ];
+    let text = text_in_each_order("late_member", &files, "use.ts");
+    assert_eq!(text.matches(": error TS2344").count(), 3, "{text}");
 }
 
 /// Functions and variables with inferred types of each form that a checker of

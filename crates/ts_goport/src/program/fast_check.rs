@@ -20,9 +20,10 @@
 //!   the import gave. When it is another one, the files that this checker has
 //!   checked since are checked again, after the import.
 //! - The first file that asks for a value decides what all files get: it is
-//!   part of a cycle (`Checker::cycle_decides`), or the order of the types of
-//!   that file is in it (`Checker::leaves_order`). Then the checker checks no
-//!   other file. After the signs above too. When the check of a file with a
+//!   part of a cycle (`Checker::cycle_decides`, also for
+//!   `Checker::shares_late_members`), or the order of the types of that file
+//!   is in it (`Checker::leaves_order`). Then the checker checks no other
+//!   file. After the signs above too. When the check of a file with a
 //!   cycle has an error, all these files are checked again at the end, each one
 //!   after those that its checker checks before in Go (`Pass::cycle_jobs`).
 //! - A checker reported an error in a file that it has not checked, so it does

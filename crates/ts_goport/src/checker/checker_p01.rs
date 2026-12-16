@@ -940,6 +940,8 @@ pub struct Checker {
     pub diagnostics: DiagnosticsCollection,
     pub suggestion_diagnostics: DiagnosticsCollection,
     pub merged_symbols: FxHashMap<SymbolId, SymbolId>,
+    /// Not in Go: the interfaces and classes of `Checker::shares_late_members`.
+    pub merged_twice: Vec<SymbolId>,
     // Go N' checker.go:673 mergedExportsChecked (ts#64566)
     pub merged_exports_checked: FxHashSet<SymbolId>,
     pub factory: NodeFactory,
@@ -1479,6 +1481,7 @@ impl Checker {
             diagnostics: DiagnosticsCollection::default(),
             suggestion_diagnostics: DiagnosticsCollection::default(),
             merged_symbols: FxHashMap::default(),
+            merged_twice: Vec::new(),
             merged_exports_checked: FxHashSet::default(),
             // Go leaves `factory` as the zero `ast.NodeFactory`.
             factory: NodeFactory::new(),

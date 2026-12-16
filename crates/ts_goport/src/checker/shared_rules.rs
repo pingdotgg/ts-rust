@@ -819,6 +819,15 @@ impl Checker {
         lazy::touch();
     }
 
+    /// Has another merged symbol the late bound members of `symbol` too? That is
+    /// so when two modules add to one interface under two names. A member goes
+    /// to the symbol that is asked first (checker.go:16413), and the check of
+    /// the declaration asks another one than a use of the name.
+    pub fn shares_late_members(&self, symbol: SymbolId) -> bool {
+        let is_checked = |node| !skip_type_checking(get_source_file_of_node(node), false);
+        self.merged_twice.contains(&symbol) && symbol.declarations().into_iter().any(is_checked)
+    }
+
     /// `user` uses the private member `prop`, which `mark_property_as_referenced`
     /// notes. At the end of the check of its file, Go reports a member without
     /// a use (checker.go:7313). So a use in another file only counts when Go has

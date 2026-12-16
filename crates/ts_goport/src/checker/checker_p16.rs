@@ -662,6 +662,11 @@ impl Checker {
             if other.is_some() || self.shares_members(target) {
                 self.mark_shared_members(target);
             }
+            // The declarations of `source` still give `source`.
+            let is_merged = source.flags().intersects(SymbolFlags::TRANSIENT);
+            if let Some(other) = other.or(is_merged.then_some(source)) {
+                self.merged_twice.extend([other, target]);
+            }
         }
     }
 

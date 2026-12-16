@@ -302,7 +302,10 @@ impl Checker {
             self.infer_memo.close();
             self.open_tables.pop();
             // A merged member has more declarations than before.
-            if late_symbols.is_some() && combined.len() < early_symbols.len() + late_symbols.len() {
+            if late_symbols.is_some()
+                && (combined.len() < early_symbols.len() + late_symbols.len()
+                    || self.shares_late_members(symbol))
+            {
                 self.cycle_decides();
             }
         } else if !self.open_tables.is_empty()
