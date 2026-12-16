@@ -12,14 +12,22 @@
 //! Go has answers that depend on the files that a checker had before.
 //! `checker/shared_rules.rs` has the rules that find these cases. When one
 //! leaves a sign, a new checker that shares nothing checks the file as Go does
-//! (`Pass::check_alone`):
+//! (`Pass::check_alone`). It checks the files before it first that one checker
+//! of Go has when there are many (`line_before`). So its answer is one of the
+//! answers of Go, and it is the same in each run:
 //! - When the order of types decides (`Checker::first_file_decides`), its answer
-//!   is the result. If an import decides there, one checker of Go has both
-//!   files and checks the import first. So does the next new checker. What it
-//!   says depends only on the file and its imports, so it is the same in each
-//!   run.
+//!   is the result. When only the order of this job decides
+//!   (`Checker::own_order_decides`), the pass has this answer for a file without
+//!   others in its line.
 //! - Near a limit (`Checker::limit_decides`) Go mostly has more than one
 //!   answer. When the new checker finds other errors, the pass gives no result.
+//! - The first file that asks for some values decides them for all later files of
+//!   its checker (`Checker::note_first`). When the jobs do not agree, the files
+//!   that are not the first of their line are checked after the last job
+//!   (`Pass::ask_who_is_first`).
+//!
+//! These checks have a budget (`most_work`). When it is empty, the check of the
+//! whole program takes less time, so it starts at once.
 //!
 //! # A cycle
 //!
@@ -39,9 +47,11 @@
 //!
 //! Then the caller checks the program again with Go's split
 //! (`PendingCheckerGroup::wait`):
-//! - the error of a limit shows, or too many files have a sign: in Go a checker
-//!   that knows more reaches a limit later (`Checker::reach_limit`). Then all
-//!   workers end at their next statement (`Checker::is_stopped`);
+//! - the error of a limit shows: in Go a checker that knows more reaches a limit
+//!   later (`Checker::reach_limit`). Then all workers end at their next statement
+//!   (`Checker::is_stopped`);
+//! - the checks after a sign cost too much, or too many values are for one job
+//!   only (`State::private`);
 //! - an output of a file with a sign or a cycle is not the same in each order
 //!   (`file_jobs::answer_in_job`);
 //! - with `noEmitOnError`, an error is not in each order;
@@ -689,8 +699,7 @@ impl Pass {
 
     /// Checks file `i` after the files before it in its line, with a new checker
     /// that does what Go does. `most_types`: the check ends when it has made so
-    /// many, and this is not 0. An error is the cause for a check of the whole
-    /// program.
+    /// many, and this is not 0. An error says why there is no answer.
     fn check_alone(
         &self,
         me: usize,
@@ -712,9 +721,8 @@ impl Pass {
         };
         alone.is_stopped = Some(OfThreads::clone(&is_stopped));
         alone.job_order.most_types = most_types;
-        let has_ended = || {
-            self.is_stopped() || is_stopped.load(Ordering::Relaxed) || self.budget.is_over()
-        };
+        let has_ended =
+            || self.is_stopped() || is_stopped.load(Ordering::Relaxed) || self.budget.is_over();
         let (found, _) = with_lookups(|| {
             for &file in &line {
                 check(&mut alone, file);
@@ -810,11 +818,7 @@ impl Pass {
     }
 
     /// The results of `files` after the files before them in their lines.
-    fn check_in_lines(
-        &self,
-        files: &BTreeSet<usize>,
-        check: Check,
-    ) -> Option<Vec<(usize, AsGo)>> {
+    fn check_in_lines(&self, files: &BTreeSet<usize>, check: Check) -> Option<Vec<(usize, AsGo)>> {
         if files.is_empty() {
             return Some(Vec::new());
         }

@@ -1937,7 +1937,7 @@ mod tests {
         let b = index_of("/node_modules/b/index.d.ts");
         let pkg = index_of("/node_modules/a/node_modules/pkg/index.d.ts");
         let inputs = SplitInputs::of(&np);
-        let adjacency = inputs.import_adjacency(|_| None);
+        let adjacency = inputs.import_adjacency(inputs.imports(|_| None));
         assert!(adjacency[b].contains(&pkg), "no edge through the redirect");
         for checker_count in 2..=4 {
             assert_eq!(
