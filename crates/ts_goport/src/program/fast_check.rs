@@ -615,7 +615,6 @@ impl Pass {
         // without the cycle.
         let is_silent = has_cycle && cycle_errors.is_empty();
         let order_shows = is_silent
-            || !cycle_errors.is_empty() && checker.job.has_taken_nodes()
             || has_cycle && !is_equal(&check_backwards(checker, file, check), &checked.diagnostics);
         if has_doubt {
             // The outputs are of the types of one order.
