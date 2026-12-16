@@ -1193,12 +1193,19 @@ pub fn parse_config_file_text_to_json(
     (config, errors)
 }
 
-// Go: tsoptions/tsconfigparsing.go:715 ParseConfigHost (at 673a5f17d713; removed by ts#64159)
+// Go: tsoptions/tsconfigparsing.go:645 ParseConfigHost (ts#64837)
 // PORT: Go `FS()` returns the `vfs.FS` interface. This returns a shared
 // `Rc<dyn Fs>`, so the resolver host can keep it.
 pub trait ParseConfigHost {
     fn fs(&self) -> Rc<dyn Fs>;
     fn get_current_directory(&self) -> String;
+
+    /// Whether a config can load the content mapper package in this directory. A host that does not
+    /// answer leaves external code authorization to the runExternalCode option (Go
+    /// `NewDefaultParseConfigHost`, tsoptions/tsconfigparsing.go:655).
+    fn is_content_mapper_package_allowed(&self, _package_directory: &str) -> bool {
+        true
+    }
 
     /// Go `getFileNamesFromConfigSpecs` on `FS()` for the config
     /// `config_file_name`: its file names, and how many of them are

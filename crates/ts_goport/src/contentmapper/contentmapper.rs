@@ -27,14 +27,16 @@ pub static ERR_PROJECT_UNAVAILABLE: LazyLock<GoError> =
 
 // Go: contentmapper/contentmapper.go:33 Definition
 // Definition is a content mapper as declared in a tsconfig's "contentMappers": the npm package that
-// implements the mapper and the otherwise unsupported file extensions it registers.
+// implements the mapper, its effective file extensions, and an optional project-relative include filter.
 // PORT: a Go `map[string]string` is a `SortedMap`, so its keys iterate in the
 // order of Go's `slices.Sorted(maps.Keys(...))`. A nil Go map is `None`: an
 // empty `outputExtensions` object is not the same as no object (ts#64581).
+// A nil `Include` is `None` too: an empty one takes no file (ts#65047).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Definition {
     pub package: String,
     pub extensions: Vec<String>,
+    pub include: Option<Vec<String>>,
     // OutputExtensions contains the resolved mapping after applying manifest defaults and project overrides.
     pub output_extensions: Option<SortedMap<String, String>>,
     pub options: JsonValue,
@@ -44,6 +46,7 @@ pub struct Definition {
 json_struct!("contentmapper" Definition {
     package: "package" plain,
     extensions: "extensions" plain,
+    include: "include" omitzero,
     output_extensions: "outputExtensions" omitzero,
     options: "options" omitempty,
 });
@@ -62,6 +65,7 @@ pub struct Manifest {
     pub compiler_options: Vec<String>,
     pub dynamic_config: bool,
     pub default_output_extensions: Option<SortedMap<String, String>>,
+    pub default_extensions: Option<Vec<String>>,
 }
 
 // Go: contentmapper/contentmapper.go:55 Mapper

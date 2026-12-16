@@ -126,6 +126,7 @@ fn read_content_mapper_manifest(
         compiler_options,
         dynamic_config,
         default_output_extensions: output_extensions,
+        default_extensions: None,
     })
 }
 
