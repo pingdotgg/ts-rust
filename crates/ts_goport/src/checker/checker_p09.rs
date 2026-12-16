@@ -459,6 +459,7 @@ impl Checker {
                 symbol,
                 Node::NIL, /*nodeForCheckWriteOnly*/
                 false,     /*isSelfTypeAccess*/
+                node,
             );
         }
         self.any_type
@@ -756,12 +757,13 @@ impl Checker {
     /// Go `t.AsMappedType().nameType == nil` in checkArrayLiteral
     /// (checker.go:8228). Go means "no `as` clause", but it reads the name type
     /// that is made from the clause when somebody asks for it.
-    fn has_no_as_clause(&self, t: TypeId) -> bool {
-        let mapped = t.as_mapped_type();
-        if self.shared_rules.as_clause {
-            return mapped.declaration().name_type().is_nil();
+    fn has_no_name_type(&self, t: TypeId) -> bool {
+        let is_nil = self.get(t.as_mapped_type().mapped_name_type()).is_nil();
+        if !is_nil && self.shared_rules.known {
+            // Another job can have asked.
+            self.first_decides();
         }
-        self.get(mapped.mapped_name_type()).is_nil()
+        is_nil
     }
 
     // Go: checker/checker.go:8219 checkArrayLiteral
@@ -778,7 +780,7 @@ impl Checker {
             || contextual_type.is_some()
                 && self.some_type(contextual_type, &mut |c: &mut Checker, t: TypeId| {
                     c.is_tuple_like_type(t)
-                        || c.is_generic_mapped_type(t) && c.has_no_as_clause(t) && {
+                        || c.is_generic_mapped_type(t) && c.has_no_name_type(t) && {
                             let target = t.as_mapped_type().target();
                             let base = if target.is_some() { target } else { t };
                             c.get_homomorphic_type_variable(base).is_some()

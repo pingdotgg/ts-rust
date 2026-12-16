@@ -588,11 +588,13 @@ impl Checker {
         });
         let cached = self.get(slot);
         if cached.is_some() {
+            self.ask_restrictive_form(cached);
             return cached;
         }
         let frame = self.begin_fact(slot);
         let restrictive_mapper = self.restrictive_mapper;
         let result = self.instantiate_type(t, restrictive_mapper);
+        self.ask_restrictive_form(result);
         // We set the following so we don't attempt to set the restrictive instance of a restrictive instance
         // which is redundant - we'll produce new type identities, but all type params have already been mapped.
         // This also gives us a way to detect restrictive instances upon comparisons and _disable_ the "distributeive constraint"
@@ -1465,11 +1467,7 @@ impl Checker {
     /// `new_type` for a type that is allocated: sets the header.
     fn add_type(&mut self, t: TypeId, flags: TypeFlags, object_flags: ObjectFlags) {
         self.type_count += 1;
-        if !self.shared_rules.heights {
-            t.set_number(self.type_ids.id(self.type_count));
-        } else if self.start_type_count == 0 {
-            t.set_number(TypeId::IS_HEIGHT | self.type_count);
-        }
+        t.set_number(self.type_ids.id(self.type_count));
         t.set_flags(flags);
         t.set_object_flags(object_flags.without(
             ObjectFlags::COULD_CONTAIN_TYPE_VARIABLES_COMPUTED

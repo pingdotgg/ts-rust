@@ -180,25 +180,21 @@ impl Checker {
         self.reverse_mapped_target_stack.push(target);
         let save_expanding_flags = self.reverse_expanding_flags;
         let source_stack = self.reverse_mapped_source_stack.clone();
-        if self.is_deeply_nested_type(source, &source_stack, 2) {
-            self.reverse_expanding_flags |= ExpandingFlags::SOURCE;
-        } else {
-            let flags = self.reverse_expanding_flags;
-            self.reverse_expanding_flags = flags | self.unsure_source(flags, &source_stack, 2);
-        }
+        let is_nested = self.is_deeply_nested_type(source, &source_stack, 2);
+        let flags = self.reverse_expanding_flags;
+        let flags = flags | self.nested(flags, ExpandingFlags::SOURCE, &source_stack, 2, is_nested);
         let target_stack = self.reverse_mapped_target_stack.clone();
-        if self.is_deeply_nested_type(target, &target_stack, 2) {
-            self.reverse_expanding_flags |= ExpandingFlags::TARGET;
-        } else {
-            let flags = self.reverse_expanding_flags;
-            self.reverse_expanding_flags = flags | self.unsure_target(flags, &target_stack, 2);
-        }
+        let is_nested = self.is_deeply_nested_type(target, &target_stack, 2);
+        let flags = flags | self.nested(flags, ExpandingFlags::TARGET, &target_stack, 2, is_nested);
+        self.reverse_expanding_flags = flags;
         let mut t = TypeId::NIL;
         // The result stays in the cache, but the types around the first
         // question decide if it is cut.
         let expanding = self.reverse_expanding_flags.contains(ExpandingFlags::BOTH);
         if expanding || self.reverse_expanding_flags.is_unsure() {
             self.first_decides();
+        } else if self.reverse_expanding_flags.is_only_here() {
+            self.never_final();
         }
         if !expanding {
             t = self.infer_reverse_mapped_type_worker(source, target, constraint);
@@ -686,6 +682,7 @@ impl Checker {
             rb.kind = RelationKind::Identity;
             rb.error_node = Node::NIL;
             rb.relation_count = (16_000_000 - relation_size) / 8;
+            rb.flags_before = self.reliability_flags;
         }
         self.trace_unions_or_intersections_too_large(&r, normalized_source, normalized_target);
         let result = self.recursive_type_related_to(

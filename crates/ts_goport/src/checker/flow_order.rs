@@ -435,7 +435,7 @@ impl Checker {
         });
         if first != later || first.0.0 != found.t || finds > first.0.1 {
             // In another run the job of the other file comes first.
-            let is_foreign = get_source_file_of_node(f.reference) != self.checking_file;
+            let is_foreign = get_source_file_of_node(f.reference) != self.job.outputs().file;
             if is_foreign || f.loops.is_foreign {
                 self.first_decides();
             }
