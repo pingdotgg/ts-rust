@@ -38,8 +38,8 @@ struct Spare {
 }
 
 // PERF: the threads of a check start with hundreds of tables, whose arrays all
-// grow in the first milliseconds. With one place for all threads they waited for
-// each other: on TypeORM 60,000 times.
+// grow in the first milliseconds. With one place for all threads, and 16 of
+// them, a check of TypeORM waited 15,000 times. Now it is 1,800.
 static SPARE: [Mutex<Spare>; 32] = [const {
     Mutex::new(Spare {
         lists: Vec::new(),
