@@ -150,7 +150,7 @@ struct Checked {
 const MOST_TYPES: u32 = 8_000;
 
 /// EXPERIMENT: the kinds of own orders that need a check after the line.
-const OWN_BITS: u32 = 1 | 2 | 4 | 16 | 32 | 64;
+const OWN_BITS: u32 = 1 | 2 | 4 | 16 | 32 | 64 | 1 << 27;
 
 /// Why `check_alone` has no answer.
 const ENDS_EARLY: &str = "the check has ended";
@@ -518,7 +518,7 @@ impl Pass {
         }
         let has_limit = checker.limit_decides.take();
         // Without a line this job has the order of Go.
-        let own_decides = own & OWN_BITS != 0 && !super::line_before(file).is_empty();
+        let own_decides = own & (OWN_BITS | std::env::var("GOPORT_SIGN_BITS").map_or(0, |it| it.parse().unwrap())) != 0 && !super::line_before(file).is_empty();
         let mut has_sign = checker.first_file_decides.take() || has_limit || own_decides;
         let open_imports = checker.job_order.open_imports.take();
         let is_open = checker.has_open_order.take() || !self.know_order(i, open_imports);
@@ -577,7 +577,7 @@ impl Pass {
         if has_sign {
             let most_types = if has_doubt { MOST_TYPES } else { 0 };
             let line = super::line_before(file);
-            match self.check_alone(me, checker, i, &line, most_types, check) {
+            match self.check_alone(me, checker, i, &line, &checked.diagnostics, most_types, check) {
                 // Both answers are of some order. This one is the same in each run.
                 Err(ENDS_EARLY) if has_doubt && !self.is_stopped() => {}
                 Ok(found) if has_limit => {
@@ -672,6 +672,7 @@ impl Pass {
         checker: &mut Checker,
         i: usize,
         line: &[Node],
+        answer: &[Diagnostic],
         most_types: u32,
         check: Check,
     ) -> Result<Checked, &'static str> {
@@ -693,17 +694,21 @@ impl Pass {
         };
         alone.is_stopped = Some(OfThreads::clone(&is_stopped));
         alone.job_order.most_types = most_types;
+        // The check can end early.
+        let has_ended = || self.is_stopped() || is_stopped.load(Ordering::Relaxed);
         let (found, _) = with_lookups(|| {
             for &file in line {
                 check(&mut alone, file);
+                if has_ended() {
+                    return None;
+                }
             }
-            AsGo::new(&mut alone, file, check)
+            Some(AsGo::new(&mut alone, file, check))
         });
         // The start of `alone`, which shares nothing, has ended this for the
         // thread.
         goport_cell::writers::begin();
-        // The check can have ended early.
-        let has_ended = self.is_stopped() || is_stopped.load(Ordering::Relaxed);
+        let found = found.filter(|_| !has_ended());
         if std::env::var("GOPORT_SIGN_LOG").is_ok() {
             eprintln!(
                 "SIGN alone {} {:.1} ms, {} instantiations, {} types, after {} files, {}",
@@ -712,12 +717,14 @@ impl Pass {
                 alone.total_instantiation_count,
                 alone.type_count,
                 line.len(),
-                if has_ended { "ENDED" } else { "done" },
+                match &found {
+                    None => "ENDED",
+                    Some(found) if is_equal(&found.checked.diagnostics, answer) => "same",
+                    _ => "OTHER",
+                },
             );
         }
-        if has_ended {
-            return Err(ENDS_EARLY);
-        }
+        let found = found.ok_or(ENDS_EARLY)?;
         Stats::add_sign(|| format!("{}, after {} files", self.name(i), line.len()));
         self.add_errors_for_others(i, found.others.iter().map(|error| (error, false)));
         if self.works_after_check() {

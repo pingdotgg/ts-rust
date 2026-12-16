@@ -785,7 +785,7 @@ impl Checker {
                     let reference = f.reference;
                     if self.inline_level >= 5 {
                         // Another job can come here with fewer levels.
-                        self.never_final();
+                        self.own_order_decides(1 << 26);
                     } else if !self.is_matching_reference(f.reference, expr) {
                         let symbol = self.get_resolved_symbol(expr);
                         if self.is_constant_variable(symbol) {

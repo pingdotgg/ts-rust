@@ -673,6 +673,17 @@ impl Checker {
             return;
         }
         let known = self.get(form.resolved_base_constraint());
+        if std::env::var("GOPORT_SIGN_LOG").is_ok_and(|it| it == "3") {
+            let mut texts = [form, constraint].map(|t| self.type_to_string_exported(t));
+            texts.iter_mut().for_each(|t| { let end = t.char_indices().nth(150).map_or(t.len(), |it| it.0); t.truncate(end) });
+            let differs = known.is_some() && {
+                let default = self.get_default_constraint_of_conditional_type(form);
+                self.try_base_constraint(default) != self.base_constraint_or_nil(known)
+            };
+            if form.needs_constraint() || differs {
+                eprintln!("RESTRICTIVE {} needs {} base differs {differs}: {} constraint {}", source_file_file_name(self.job_order.file), form.needs_constraint(), texts[0], texts[1]);
+            }
+        }
         if form.needs_constraint()
             || known.is_some() && {
                 let default = self.get_default_constraint_of_conditional_type(form);

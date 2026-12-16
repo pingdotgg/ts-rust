@@ -295,6 +295,9 @@ impl Checker {
         };
         if decides {
             self.cycle_decides();
+        } else if last.property_name != TypeSystemPropertyName::RESOLVED_BASE_CONSTRAINT {
+            let decides = &self.job_order.own_decides;
+            decides.set(decides.get() | 1 << 28);
         }
     }
 
@@ -1178,7 +1181,7 @@ impl Checker {
         let open = self.open_members.len();
         if let Some(&(_, so_far)) = self.open_members.iter().rfind(|members| members.0 == t) {
             // Who asks after the end gets more members.
-            self.never_final();
+            self.own_order_decides(1 << 15);
             return so_far;
         }
         let frame = self.begin_fact(Members(t));

@@ -2311,6 +2311,8 @@ impl Checker {
                 && let Some(mark) = self.frames.values.mark_before(code, resolution.time)
             {
                 self.frames.values.close_cycle(mark);
+                let decides = &self.job_order.own_decides;
+                decides.set(decides.get() | 1 << 29);
             }
             return S::Value::from_bits(self.read_word(word));
         }

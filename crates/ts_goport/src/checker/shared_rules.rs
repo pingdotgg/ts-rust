@@ -545,6 +545,8 @@ impl Checker {
     #[inline(never)]
     pub fn cycle_decides(&mut self) {
         self.cycle_decides = true;
+        let decides = &self.job_order.own_decides;
+        decides.set(decides.get() | 1 << 30);
         self.never_final();
     }
 

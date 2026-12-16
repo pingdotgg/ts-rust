@@ -594,7 +594,7 @@ impl Checker {
             TypeSystemPropertyName::RESOLVED_BASE_CONSTRAINT,
         ) >= 0;
         if resolves {
-            self.never_final();
+            self.own_order_decides(1 << 18);
         }
         resolves
     }
