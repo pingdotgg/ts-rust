@@ -74,6 +74,19 @@ impl NewProgram {
         self.processed_files.files_by_path.get(path).cloned()
     }
 
+    // Go: program.go:2371 (*Program).GetSourceFileByNodeID
+    // PORT: the root node of the file, or nil.
+    pub fn get_source_file_by_node_id(&self, id: u64) -> Node {
+        self.source_files_by_node_id
+            .get_or_init(|| {
+                let roots = self.get_source_files().iter().map(|file| file.root);
+                roots.map(|root| (get_node_id(root), root)).collect()
+            })
+            .get(&id)
+            .copied()
+            .unwrap_or(Node::NIL)
+    }
+
     // Go: program.go:2134 (*Program).HasSameFileNames
     // PORT: Go `maps.EqualFunc` treats a nil map as empty; a `None`
     // `redirect_files_by_path` is an empty map here.

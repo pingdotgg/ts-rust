@@ -154,6 +154,7 @@ fn new_snapshot_with_host(
         inferred_project: None,
         api_state: APIState::default(),
         open_configured_projects: std::cell::OnceCell::new(),
+        projects_by_handle: std::cell::OnceCell::new(),
     });
     Rc::new(Snapshot {
         host: host.clone(),

@@ -41,6 +41,9 @@ pub struct ProjectCollection {
     // PORT: Go `openConfiguredProjectsOnce sync.Once` and
     // `openConfiguredProjects *collections.Set[tspath.Path]` are one `OnceCell`.
     pub open_configured_projects: OnceCell<Rc<FxHashSet<ConfiguredProjectID>>>,
+
+    // PORT: Go `projectsByHandleOnce` and `projectsByHandle` are one `OnceCell`.
+    pub projects_by_handle: OnceCell<FxHashMap<Handle, Rc<RefCell<Project>>>>,
 }
 
 // Go: project/projectcollection.go:45 APIState
@@ -97,6 +100,25 @@ impl ProjectCollection {
             return self.configured_projects.get(&configured_id).cloned();
         }
         None
+    }
+
+    // Go: project/projectcollection.go:97 GetProjectByHandle
+    // GetProjectByHandle resolves a project identity only within this snapshot's collection.
+    pub fn get_project_by_handle(&self, handle: Handle) -> Option<Rc<RefCell<Project>>> {
+        if handle == Handle(0) {
+            return None;
+        }
+        self.projects_by_handle
+            .get_or_init(|| {
+                let configured = self.configured_projects.values();
+                configured
+                    .chain(self.synthetic_projects.values())
+                    .chain(&self.inferred_project)
+                    .map(|p| (p.borrow().handle(), p.clone()))
+                    .collect()
+            })
+            .get(&handle)
+            .cloned()
     }
 
     // Go: project/projectcollection.go:93 ConfiguredProjects
@@ -445,6 +467,7 @@ impl ProjectCollection {
             file_default_projects: self.file_default_projects.clone(),
             api_state: self.api_state.clone(),
             open_configured_projects: OnceCell::new(),
+            projects_by_handle: OnceCell::new(),
         }
     }
 }
