@@ -55,6 +55,7 @@ pub mod grammarchecks_p1;
 pub mod grammarchecks_p2;
 pub mod grammarchecks_p3;
 pub mod infer_memo;
+pub mod infer_visits;
 pub mod inference_context;
 pub mod inference_p1;
 pub mod inference_p2;

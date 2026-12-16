@@ -84,6 +84,21 @@ impl InferenceContextId {
         Self::BYTES + Inferences::bytes(count)
     }
 
+    /// The bytes of the context of a conditional type.
+    pub(super) const fn conditional_bytes(count: usize) -> usize {
+        Self::bytes(count) + 2 * MapperId::BYTES
+    }
+
+    /// In the context of a conditional type, behind its inferences: the
+    /// objects for its two mappers, combined with the mapper of the type.
+    pub(super) fn combined_mappers(self) -> (MapperId, MapperId) {
+        let first = after(self.bits(), Self::bytes(self.inferences().len()));
+        (
+            MapperId::of(first),
+            MapperId::of(after(first, MapperId::BYTES)),
+        )
+    }
+
     /// Mapper that fixes inferences
     #[inline(always)]
     #[must_use]

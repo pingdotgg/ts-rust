@@ -47,18 +47,28 @@ impl Checker {
     }
 
     // Go: checker/checker.go:26657 getIntersectionTypeEx
-    // PORT: Go `orderedSet[*Type]` is an `OrderedSet` on the stack. The
-    // reductions below change its list in place, and `new_intersection_type`
-    // copies it only when it creates the type.
+    // PORT: Go `orderedSet[*Type]` is a stack `TypeSet` here. It keeps
+    // insertion order, and `contains` and `push` are Go `contains` and `add`
+    // (checker/utilities.go:963, :971). Go `add` appends with no duplicate
+    // test: each caller tests `contains` or a flag first
+    // (addTypeToIntersection, checker.go:26882 and :26865). The map of a
+    // large set is made in `add_types_to_intersection`. The reductions below
+    // change the set in place, and `new_intersection_type` copies it only
+    // when it creates the type.
     pub fn get_intersection_type_ex(
         &mut self,
         types: &[TypeId],
         flags: IntersectionFlags,
         alias: TypeAliasId,
     ) -> TypeId {
-        let mut set = OrderedSet::with_capacity(types.len());
-        let includes = self.add_types_to_intersection(&mut set, TypeFlags::NONE, types, usize::MAX);
-        let type_set = &mut set.values;
+        let mut type_set = TypeSet::with_capacity(types.len());
+        let includes = self.add_types_to_intersection::<false>(
+            &mut type_set,
+            &mut FxHashSet::default(),
+            TypeFlags::NONE,
+            types,
+            usize::MAX,
+        );
         let mut object_flags = ObjectFlags::NONE;
         // An intersection type is considered empty if it contains
         // the type never, or
@@ -81,7 +91,7 @@ impl Checker {
         if includes.intersects(TypeFlags::TEMPLATE_LITERAL | TypeFlags::STRING_MAPPING)
             && includes.intersects(TypeFlags::STRING_LITERAL)
         {
-            let is_empty_set = self.extract_redundant_template_literals(type_set);
+            let is_empty_set = self.extract_redundant_template_literals(&mut type_set);
             if is_empty_set {
                 return self.never_type;
             }
@@ -119,7 +129,7 @@ impl Checker {
                 && includes.intersects(TypeFlags::DEFINITELY_NON_NULLABLE)
         {
             if !flags.intersects(IntersectionFlags::NO_SUPERTYPE_REDUCTION) {
-                self.remove_redundant_supertypes(type_set, includes);
+                self.remove_redundant_supertypes(&mut type_set, includes);
             }
         }
         if includes.intersects(TypeFlags::INCLUDES_MISSING_TYPE) {
@@ -185,7 +195,7 @@ impl Checker {
                 }
             }
         }
-        let slot = Intersection(get_intersection_key(type_set, flags, alias));
+        let slot = Intersection(get_intersection_key(&type_set, flags, alias));
         let mut result = self.get(slot);
         if result.is_nil() {
             #[cfg(debug_assertions)]
@@ -198,18 +208,18 @@ impl Checker {
                 self.never_final();
             }
             if includes.intersects(TypeFlags::UNION) {
-                let reduced = self.intersect_unions_of_primitive_types(type_set);
+                let reduced = self.intersect_unions_of_primitive_types(&mut type_set);
                 let every_union_with_undefined =
                     type_set.iter().all(|&t| self.is_union_with_undefined(t));
                 if reduced {
                     // When the intersection creates a reduced set (which might mean that *all* union types have
                     // disappeared), we restart the operation to get a new set of combined flags. Once we have
                     // reduced we'll never reduce again, so this occurs at most once.
-                    result = self.get_intersection_type_ex(type_set, flags, alias);
+                    result = self.get_intersection_type_ex(&type_set, flags, alias);
                 } else if every_union_with_undefined {
                     let mut contained_undefined_type = self.undefined_type;
                     let mut some_contains_missing = false;
-                    for &t in type_set.iter() {
+                    for &t in &type_set {
                         if self.contains_missing_type(t) {
                             some_contains_missing = true;
                             break;
@@ -218,11 +228,11 @@ impl Checker {
                     if some_contains_missing {
                         contained_undefined_type = self.missing_type;
                     }
-                    self.filter_types(type_set, &mut |c: &mut Checker, t: TypeId| {
+                    self.filter_types(&mut type_set, &mut |c: &mut Checker, t: TypeId| {
                         c.is_not_undefined_type(t)
                     });
                     let inner = self.get_intersection_type_ex(
-                        type_set,
+                        &type_set,
                         flags,
                         TypeAliasId::NIL, /*alias*/
                     );
@@ -233,11 +243,11 @@ impl Checker {
                         TypeId::NIL, /*origin*/
                     );
                 } else if type_set.iter().all(|&t| self.is_union_with_null(t)) {
-                    self.filter_types(type_set, &mut |c: &mut Checker, t: TypeId| {
+                    self.filter_types(&mut type_set, &mut |c: &mut Checker, t: TypeId| {
                         c.is_not_null_type(t)
                     });
                     let inner = self.get_intersection_type_ex(
-                        type_set,
+                        &type_set,
                         flags,
                         TypeAliasId::NIL, /*alias*/
                     );
@@ -269,20 +279,20 @@ impl Checker {
                     // We are attempting to construct a type of the form X & (A | B) & (C | D). Transform this into a type of
                     // the form X & A & C | X & A & D | X & B & C | X & B & D. If the estimated size of the resulting union type
                     // exceeds 100000 constituents, report an error.
-                    if !self.check_cross_product_union(type_set) {
+                    if !self.check_cross_product_union(&type_set) {
                         self.end(frame);
                         return self.error_type;
                     }
-                    let constituents = self.get_cross_product_intersections(type_set, flags);
+                    let constituents = self.get_cross_product_intersections(&type_set, flags);
                     // We attach a denormalized origin type when at least one constituent of the cross-product union is an
                     // intersection (i.e. when the intersection didn't just reduce one or more unions to smaller unions) and
                     // the denormalized origin has fewer constituents than the union itself.
                     let mut origin = TypeId::NIL;
                     if constituents.iter().any(|&t| self.is_intersection_type(t))
                         && self.get_constituent_count_of_types(&constituents)
-                            > self.get_constituent_count_of_types(type_set)
+                            > self.get_constituent_count_of_types(&type_set)
                     {
-                        origin = self.new_intersection_type(ObjectFlags::NONE, type_set);
+                        origin = self.new_intersection_type(ObjectFlags::NONE, &type_set);
                     }
                     result = self.get_union_type_ex(
                         &constituents,
@@ -296,7 +306,7 @@ impl Checker {
                     types,
                     TypeFlags::NULLABLE, /*excludeKinds*/
                 );
-                result = self.new_intersection_type(object_flags | propagating, type_set);
+                result = self.new_intersection_type(object_flags | propagating, &type_set);
                 result.set_alias(alias);
             }
             result = self.finish(frame, slot, result);
@@ -368,24 +378,36 @@ impl Checker {
     // types, duplicates are removed, and nested types of the given kind are flattened into the set.
     // Go: checker/checker.go:26852 addTypesToIntersection
     /// PORT: a duplicate can only be in the first `others` types of the set.
-    fn add_types_to_intersection(
+    /// With `MAP`, `map` has the types of the set, as Go's
+    /// `typeSet.valuesByKey`. A list that needs many comparisons makes it.
+    // PERF: this test is made for a list, not for each type: that costs 2% in a
+    // program with many small intersections.
+    fn add_types_to_intersection<const MAP: bool>(
         &mut self,
-        type_set: &mut OrderedSet,
+        type_set: &mut TypeSet,
+        map: &mut FxHashSet<TypeId>,
         mut includes: TypeFlags,
         types: &[TypeId],
         others: usize,
     ) -> TypeFlags {
+        let len = type_set.len() + types.len();
+        if !MAP && others.min(len) * types.len() > ORDERED_SET_MAP_THRESHOLD * len {
+            let map = &mut type_set.iter().copied().collect();
+            return self.add_types_to_intersection::<true>(type_set, map, includes, types, others);
+        }
         for &t in types {
             let regular = self.get_regular_type_of_literal_type(t);
-            includes = self.add_type_to_intersection(type_set, includes, regular, others);
+            includes =
+                self.add_type_to_intersection::<MAP>(type_set, map, includes, regular, others);
         }
         includes
     }
 
     // Go: checker/checker.go:26859 addTypeToIntersection
-    fn add_type_to_intersection(
+    fn add_type_to_intersection<const MAP: bool>(
         &mut self,
-        type_set: &mut OrderedSet,
+        type_set: &mut TypeSet,
+        map: &mut FxHashSet<TypeId>,
         mut includes: TypeFlags,
         mut t: TypeId,
         others: usize,
@@ -394,15 +416,25 @@ impl Checker {
         if flags.intersects(TypeFlags::INTERSECTION) {
             // PERF: the types of an intersection are distinct. A union of
             // 3,000 functions makes 3,000 of them, each from the one before.
-            let others = type_set.values.len();
-            return self.add_types_to_intersection(type_set, includes, &t.types(), others);
+            let others = type_set.len();
+            return self.add_types_to_intersection::<MAP>(
+                type_set,
+                map,
+                includes,
+                &t.types(),
+                others,
+            );
         }
         if self.is_empty_anonymous_object_type(t) {
             if !includes.intersects(TypeFlags::INCLUDES_EMPTY_OBJECT) {
                 includes |= TypeFlags::INCLUDES_EMPTY_OBJECT;
-                // `add` has no duplicate test. The flag test above keeps a
-                // second empty object out.
-                type_set.add(t);
+                // Go `typeSet.add(t)`: the checker's `orderedSet.add`
+                // appends with no duplicate test. The flag test above keeps
+                // a second empty object out.
+                type_set.push(t);
+                if MAP {
+                    map.insert(t);
+                }
             }
         } else {
             if flags.intersects(TypeFlags::ANY_OR_UNKNOWN) {
@@ -417,14 +449,19 @@ impl Checker {
                     includes |= TypeFlags::INCLUDES_MISSING_TYPE;
                     t = self.undefined_type;
                 }
-                if !type_set.contains(t, others) {
+                let is_new = if MAP {
+                    map.insert(t)
+                } else {
+                    !type_set[..others.min(type_set.len())].contains(&t)
+                };
+                if is_new {
                     if t.flags().intersects(TypeFlags::UNIT) && includes.intersects(TypeFlags::UNIT)
                     {
                         // We have seen two distinct unit types which means we should reduce to an
                         // empty intersection. Adding TypeFlags.NonPrimitive causes that to happen.
                         includes |= TypeFlags::NON_PRIMITIVE;
                     }
-                    type_set.add(t);
+                    type_set.push(t);
                 }
             }
             includes |= flags & TypeFlags::INCLUDES_MASK;
