@@ -114,7 +114,7 @@ impl SpareMemory {
 
     /// The emit context of the next file.
     pub(super) fn new_emit_context(&self) -> Rc<EmitContext> {
-        let memory = self.list().pop().unwrap_or_default();
+        let memory = self.list().pop().unwrap_or_else(NodeMemory::of_job);
         new_emit_context_with_memory(memory)
     }
 

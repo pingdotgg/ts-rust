@@ -464,7 +464,7 @@ impl Checker {
 
         let contains_arguments = self.contains_arguments_reference_visit(node.body());
         self.cached_arguments_referenced
-            .insert(node, contains_arguments);
+            .insert(lasting(node), contains_arguments);
         contains_arguments
     }
 

@@ -69,7 +69,8 @@ pub struct FileJob {
     pub reported_unreachable_nodes: FxIndexSet<Node>,
     /// Go `AssertionLinks.exprType`, for `check_assertion_deferred`: the last
     /// type of the expression that was found. It can come from an inference
-    /// that runs. So another thread of a store must not see it.
+    /// that runs. So another job must not see it, but in a public fact
+    /// (`AssertedType`).
     pub assertion_types: FxHashMap<Node, TypeId>,
     /// In a store: the types of `assertion_types` that come from the first
     /// pass over the arguments of a call. They count only when the call fails.
@@ -111,10 +112,17 @@ pub struct FileJob {
     pub hides_errors: bool,
     /// A computation that has lost an error in this way is lost itself. When it
     /// runs again, it can report the error: Go keeps the value of the first run.
-    pub(crate) has_lost_hidden: bool,
+    has_lost_hidden: bool,
+    /// The job has dropped an error in a print inside of a print.
+    drops_errors: bool,
+    /// Other jobs have left nodes that this one has not found itself. They come
+    /// last here, and Go checks them between the others.
+    has_late_nodes: bool,
     /// The files that get an error from a callback of this job with a text that
     /// only this job knows. The text in Go is the one of their own check.
     pub(crate) open_texts: Vec<Node>,
+    /// For `Checker::ask_module_exports`.
+    pub(super) asked_exports: Vec<SymbolId>,
     /// `Checker::report_first` has reported an error.
     has_first_place: bool,
     /// `Checker::end_check` was called.
@@ -189,8 +197,7 @@ struct FileLinks {
 impl FileLinks {
     fn get(&mut self, file: Node) -> &mut SourceFileLinks {
         if self.last.0 != file || self.links.is_empty() {
-            debug_assert!(is_parse_tree_node(file), "a file of an emit has an end");
-            let place = *self.places.entry(file).or_insert(self.links.len());
+            let place = *self.places.entry(lasting(file)).or_insert(self.links.len());
             if place == self.links.len() {
                 self.links.push(SourceFileLinks::default());
             }
@@ -426,6 +433,12 @@ impl ForeignNodes {
 }
 
 impl FileJob {
+    /// True when Go can report an error that the job has dropped, because it
+    /// does the same work in another order.
+    pub(crate) fn drops_other_errors(&self) -> bool {
+        self.has_lost_hidden || self.drops_errors && self.has_late_nodes
+    }
+
     pub(crate) fn outputs(&mut self) -> &mut Outputs {
         if !self.outputs.is_some() {
             self.outputs = StoreOnly::new(true, Outputs::default);
@@ -439,6 +452,16 @@ impl FileJob {
         self.outputs
             .get()
             .is_some_and(|outputs| outputs.is_emitting)
+    }
+
+    /// True for the first question of this job for the type of `symbol`, the
+    /// `module` or the `exports` of a JS file.
+    pub(super) fn asks_for_exports(&mut self, symbol: SymbolId) -> bool {
+        let is_first = !self.asked_exports.contains(&symbol);
+        if is_first {
+            self.asked_exports.push(symbol);
+        }
+        is_first
     }
 
     pub fn with_errors(errors: impl IntoIterator<Item = Diagnostic>) -> Self {
@@ -627,10 +650,77 @@ impl Checker {
         self.job = FileJob::with_errors(errors);
         if self.has_frames() {
             self.job.outputs().file = file;
+            self.drop_ended_resolutions();
+            #[cfg(debug_assertions)]
+            self.check_rest();
         }
         self.begin_order(file);
         let has_rules = self.has_frames() && self.compiler_options.effect.is_some();
         self.job.flow_types = FlowTypes::new(has_rules, FxHashMap::default);
+    }
+
+    /// A job starts with nothing of the last one on the stacks: the values there
+    /// are gone with their job.
+    #[cfg(debug_assertions)]
+    fn check_rest(&self) {
+        for (name, left) in [
+            ("open_iifes", self.open_iifes.len()),
+            ("open_tables", self.open_tables.len()),
+            ("open_members", self.open_members.len()),
+            ("instantiation_stack", self.instantiation_stack.len()),
+            ("in_check_identifier", self.in_check_identifier.len()),
+            (
+                "contextual_binding_patterns",
+                self.contextual_binding_patterns.len(),
+            ),
+            ("type_resolutions", self.type_resolutions.len()),
+            ("variance_stack", self.variance_stack.len()),
+            ("variance_group", self.variance_group.len()),
+            ("call_resolution_stack", self.call_resolution_stack.len()),
+            ("flow_loop_stack", self.flow_loop_stack.len()),
+            ("contextual_infos", self.contextual_infos.len()),
+            (
+                "inference_context_infos",
+                self.inference_context_infos.len(),
+            ),
+            ("awaited_type_stack", self.awaited_type_stack.len()),
+            (
+                "reverse_mapped_source_stack",
+                self.reverse_mapped_source_stack.len(),
+            ),
+            (
+                "reverse_mapped_target_stack",
+                self.reverse_mapped_target_stack.len(),
+            ),
+            ("active_mappers", self.active_mappers.len()),
+            ("shared_flows", self.shared_flows.len()),
+            ("antecedent_types", self.antecedent_types.len()),
+            (
+                "conditional_constraint_depth",
+                self.conditional_constraint_depth as usize,
+            ),
+            ("generic_mapped_depth", self.generic_mapped_depth as usize),
+            ("constant_depth", self.constant_depth as usize),
+            ("inline_level", self.inline_level as usize),
+            ("serialization_level", self.serialization_level as usize),
+            ("members_in_progress", self.members_in_progress as usize),
+            ("resolution_start", self.resolution_start as usize),
+            (
+                "is_inference_partially_blocked",
+                usize::from(self.is_inference_partially_blocked),
+            ),
+            (
+                "within_unreachable_code",
+                usize::from(self.within_unreachable_code),
+            ),
+            ("was_canceled", usize::from(self.was_canceled)),
+            (
+                "flow_analysis_disabled",
+                usize::from(self.flow_analysis_disabled),
+            ),
+        ] {
+            assert!(left == 0, "a job has left {name}: {left}");
+        }
     }
 
     /// As `begin_file`, for a file that has been checked and has these errors.
@@ -657,6 +747,9 @@ impl Checker {
     /// An output asks for a type. A job without a check keeps the question for
     /// `ask_backwards`.
     pub(super) fn note_question(&mut self, question: Question) {
+        let (Question::Declaration(node) | Question::ReturnType(node) | Question::Expression(node)) =
+            question;
+        let _ = lasting(node);
         if self.has_frames() && !self.has_checked_file() {
             self.job.outputs().questions.push(question);
         }
@@ -760,6 +853,7 @@ impl Checker {
         Stats::add(|stats| &stats.lost_files, 1);
         let mut old = std::mem::take(&mut self.job);
         self.end_file();
+        self.was_canceled = false;
         self.begin_file_again(file, &old);
         self.job.backwards = old.backwards;
         self.job.special = old.special;
@@ -776,7 +870,6 @@ impl Checker {
         let mine = self.source_file_links(file);
         mine.deferred_nodes = deferred_nodes;
         mine.identifier_check_nodes = identifier_check_nodes;
-        self.was_canceled = false;
         self.forget_signs();
     }
 
@@ -1147,7 +1240,7 @@ impl Checker {
         if !crate::program::skip_type_checking(file, false) {
             self.only_for_job();
         }
-        let errors = self.job.relation_errors.entry(file);
+        let errors = self.job.relation_errors.entry(lasting(file));
         errors.or_default().push(error);
         self.log_change(Undo::RelationError(file));
     }
@@ -1196,6 +1289,7 @@ impl Checker {
     /// The caller drops an error, as Go does. Each job must have the chance to
     /// report it.
     pub(super) fn hide_error(&mut self) {
+        self.job.drops_errors = true;
         self.only_for_job();
         self.log_change(Undo::Hidden);
     }
@@ -1327,7 +1421,7 @@ impl Checker {
 
     /// The nodes of `file` that this job finds are for another one: only a fact
     /// has brought it there, and the job of the file finds only the fact.
-    fn is_for_other_job(&self, file: Node) -> bool {
+    pub(super) fn is_for_other_job(&self, file: Node) -> bool {
         self.foreign_nodes.is_some() && file != self.checking_file
     }
 
@@ -1444,6 +1538,7 @@ impl Checker {
             add_after_outer(mine, &found.nodes, node);
         }
         if mine.len() > old {
+            self.job.has_late_nodes = true;
             return true;
         }
         found.nodes = std::mem::take(mine);
