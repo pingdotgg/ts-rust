@@ -980,17 +980,15 @@ impl Pass {
             files.entry(error.file).or_default().push(error);
         }
         for (i, mut errors) in files {
-            let mut all = DiagnosticsCollection::default();
-            let own = std::mem::take(&mut results[i].own);
-            let count = own.len() as i32;
-            for error in own {
+            let mut own = std::mem::take(&mut results[i].own);
+            let count = own.len();
+            own.retain(|error| {
                 let is_used =
-                    |(file, other): &(usize, Diagnostic)| *file == i && is_same(other, &error);
-                if !used.iter().any(is_used) {
-                    all.add(error);
-                }
-            }
-            let mut is_changed = all.count < count;
+                    |(file, other): &(usize, Diagnostic)| *file == i && is_same(other, error);
+                !used.iter().any(is_used)
+            });
+            let mut is_changed = own.len() < count;
+            let mut all = DiagnosticsCollection::with(own);
             let own = all.count;
             stable_sort_by(&mut errors, |a, b| {
                 (!a.is_public, a.job).cmp(&(!b.is_public, b.job))
