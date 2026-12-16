@@ -177,6 +177,11 @@ pub fn enabled() -> bool {
     }
 }
 
+/// False for `tsc -b`: there the threads can have the work of other programs.
+pub(crate) fn has_one_program() -> bool {
+    ONE_PROGRAM.load(Ordering::Relaxed)
+}
+
 /// Tests of the store: the number of its threads, also with `--checkers`.
 pub fn store_threads() -> Option<usize> {
     let threads = crate::switch::var("GOPORT_STORE_THREADS")?;
