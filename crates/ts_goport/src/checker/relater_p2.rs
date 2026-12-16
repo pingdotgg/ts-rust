@@ -7,6 +7,7 @@ use goport_cell::small::{SmallVec, smallvec};
 
 use super::checker_p21::{augment_filter_bits, augment_filter_has};
 use super::member_layout::Properties;
+use super::variances_in_work::CircleTests;
 
 /// What the variances of a store need beside the stack of Go.
 #[derive(Default)]
@@ -1372,22 +1373,6 @@ impl Checker {
         let found: Vec<_> = group.iter().map(|it| self.get(slot(self, it))).collect();
         let mut markers = self.open_variances.markers.clone();
         self.forget(frame);
-        // With all types open, each gets the largest variances that it can
-        // have. When these are also right for the group itself, no order gives
-        // others.
-        let is_right = |c: &mut Self, i: usize, all_open: bool, order: Option<OrderTest>| {
-            for (it, &variances) in group.iter().zip(&found) {
-                let slot = slot(c, it);
-                if all_open {
-                    c.set_unfinished(slot, c.list_non_nil(&[]));
-                } else {
-                    let _ = c.set(slot, variances);
-                }
-            }
-            let VarianceStackEntry { symbol, type_parameters, .. } = &group[i];
-            c.compute_variances(*symbol, type_parameters, order, |_| false)[..]
-                == found[i][..]
-        };
         // True when Go gives these variances after it was asked for `first`.
         let is_same = |c: &mut Self, first: &VarianceStackEntry| {
             let outer = std::mem::replace(&mut c.open_variances.settles_each, true);
@@ -1398,25 +1383,14 @@ impl Checker {
             c.open_variances.settles_each = outer;
             is_same
         };
-        let prove = |c: &mut Self, orders: [Option<OrderTest>; 2]| {
-            let is_proved = [true, false].into_iter().zip(orders).all(|(all_open, order)| {
-                c.open_variances.results.clear();
-                (0..group.len()).all(|i| {
-                    c.try_variances(VarianceTest::None, |c| is_right(c, i, all_open, order))
-                })
-            });
-            c.open_variances.results.clear();
-            is_proved & !std::mem::take(&mut c.open_variances.has_failed)
-        };
-        // The ends of the order of the types fit to these two rounds: in the
-        // first one more types are related than in all others.
-        let ends = [Some(OrderTest::Most), Some(OrderTest::Fewest)];
-        let mut is_proved = prove(self, ends);
+        let mut is_proved = self.prove_variances(CircleTests::new(group, &found));
         if !is_proved {
             if has_question {
                 return Err(self.begin());
             }
-            is_proved = prove(self, [None; 2]);
+            is_proved = [true, false].iter().all(|&all_open| {
+                (0..group.len()).all(|i| self.is_right_variance(group, &found, i, all_open, None))
+            });
         }
         let mut right_after = vec![is_proved; group.len()];
         // Few groups need this. A large one takes too long: 20 ms for 17 types
@@ -1455,16 +1429,49 @@ impl Checker {
         Ok(frame)
     }
 
-    /// Runs a test and forgets all that it did.
+    /// One part of the proof that no order gives other variances than `found`: the
+    /// comparisons for `group[i]`, with the variances of all types open or known.
+    ///
+    /// With all types open, each gets the largest variances that it can have. When
+    /// these are also right for the group itself, no order in which the types are
+    /// asked gives others. The ends of the order of the types fit to these two
+    /// rounds: in the first one more types are related than in all others.
+    pub(super) fn is_right_variance(
+        &mut self,
+        group: &[VarianceStackEntry],
+        found: &[List<VarianceFlags>],
+        i: usize,
+        all_open: bool,
+        order: Option<OrderTest>,
+    ) -> bool {
+        self.try_variances(VarianceTest::None, |c| {
+            for (it, &variances) in group.iter().zip(found) {
+                let slot = c.find_variance_links(it.symbol).variances();
+                if all_open {
+                    c.set_unfinished(slot, c.list_non_nil(&[]));
+                } else {
+                    let _ = c.set(slot, variances);
+                }
+            }
+            let entry = &group[i];
+            let new = c.compute_variances(entry.symbol, &entry.type_parameters, order, |_| false);
+            new[..] == found[i][..]
+        })
+    }
+
+    /// Runs a test and forgets all that it did. Go does not make it, so its
+    /// instantiations do not count.
     fn try_variances(&mut self, kind: VarianceTest, test: impl FnOnce(&mut Self) -> bool) -> bool {
         let outer = std::mem::replace(&mut self.open_variances.test, kind);
         let reads_marker = std::mem::take(&mut self.open_variances.reads_marker);
         let group_len = self.variance_group.len();
         let questions = self.open_variances.questions.len();
+        let counts = (self.instantiation_count, self.total_instantiation_count);
         let frame = self.begin();
         self.depends_on(self.now());
         let result = test(self);
         self.forget(frame);
+        (self.instantiation_count, self.total_instantiation_count) = counts;
         self.variance_group.truncate(group_len);
         self.open_variances.questions.truncate(questions);
         self.open_variances.reads_marker = reads_marker;
