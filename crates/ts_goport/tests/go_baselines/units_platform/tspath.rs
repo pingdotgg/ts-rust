@@ -1599,3 +1599,70 @@ fn test_path_contains_path_is_path_key() {
         );
     }
 }
+
+// Go: typed_paths_test.go:781 TestTryResolveDirectoryRejectsURLQueryOrFragment
+#[test]
+fn test_try_resolve_directory_rejects_url_query_or_fragment() {
+    const DISK_DIRECTORY: &str = "/project/src";
+    const URL_DIRECTORY: &str = "http://server/base";
+    for (directory, path) in [
+        (DISK_DIRECTORY, "https://example.com/a?b/"),
+        (DISK_DIRECTORY, "http://localhost/#/routes/"),
+        (DISK_DIRECTORY, "./foo https://example.com/?x/"),
+        (URL_DIRECTORY, "./dir?query/"),
+        (URL_DIRECTORY, "dir#fragment/"),
+    ] {
+        let resolved = tspath::try_resolve_directory(directory, path);
+        assert_eq!(resolved, None, "{directory} + {path}");
+    }
+
+    let resolved = tspath::try_resolve_directory(DISK_DIRECTORY, "./dir?query/");
+    assert_eq!(resolved.as_deref(), Some("/project/src/dir?query"));
+    let resolved = tspath::try_resolve_directory(URL_DIRECTORY, "../other/");
+    assert_eq!(resolved.as_deref(), Some("http://server/other"));
+}
+
+// Go: leading_dot_segments_test.go:13 TestResolveLeadingDotSegments
+// PORT: `resolve_directory` has no path of its own for leading dot segments
+// (Go `appendPathWithLeadingDotSegments`, which gives the same text), so
+// there are no hits to count.
+#[test]
+fn test_resolve_leading_dot_segments() {
+    let mut level = vec![String::new()];
+    let mut specs: Vec<String> = Vec::new();
+    for depth in 0..5 {
+        level = level
+            .iter()
+            .flat_map(|prefix| {
+                [".", "..", "x", "y.ts", ""].map(|segment| match depth {
+                    0 => segment.to_string(),
+                    _ => format!("{prefix}/{segment}"),
+                })
+            })
+            .collect();
+        specs.extend_from_slice(&level);
+    }
+    specs.retain(|spec| tspath::get_encoded_root_length(spec) == 0);
+
+    for directory in [
+        "/",
+        "/a",
+        "/a/b/c",
+        "c:/",
+        "c:/a/b",
+        "//server/share",
+        "//server/share/a/b",
+        "file:///c:/a/b",
+        "http://server/base/a",
+        "^/untitled/ts-nul-authority/a/b",
+    ] {
+        let separator = if directory.ends_with('/') { "" } else { "/" };
+        for spec in &specs {
+            assert_eq!(
+                tspath::resolve_directory(directory, spec),
+                tspath::get_normalized_absolute_path(&[directory, separator, spec].concat(), ""),
+                "{directory} + {spec}"
+            );
+        }
+    }
+}

@@ -192,6 +192,7 @@ fn is_other_child_tag(child: Node, name: Node) -> bool {
         && !name.is_nil()
         && (child.kind() == SyntaxKind::JsDocParameterTag
             || child.kind() == SyntaxKind::JsDocPropertyTag)
+        && !node_is_missing(child.name())
         && (is_identifier(child.name()) || !texts_equal(name, child.name().left()))
 }
 
@@ -1102,7 +1103,10 @@ impl<'a> Parser<'a> {
     // Go: jsdoc.go:784 tryParseTypeExpression
     fn try_parse_type_expression(&mut self) -> Node {
         self.skip_whitespace_or_asterisk();
-        if self.token == SyntaxKind::OpenBraceToken {
+        // An inline link starts the tag's description, not a type annotation.
+        if self.token == SyntaxKind::OpenBraceToken
+            && self.look_ahead(|p: &mut Parser<'a>| p.parse_js_doc_link_prefix().is_none())
+        {
             self.parse_js_doc_type_expression(false /*mayOmitBraces*/)
         } else {
             Node::NIL
@@ -1143,7 +1147,7 @@ impl<'a> Parser<'a> {
         (name, is_bracketed)
     }
 
-    // Go: jsdoc.go:833 parseParameterOrPropertyTag
+    // Go: jsdoc.go:834 parseParameterOrPropertyTag
     fn parse_parameter_or_property_tag(
         &mut self,
         start: i32,
@@ -1158,9 +1162,7 @@ impl<'a> Parser<'a> {
         let (name, is_bracketed) = self.parse_bracket_name_in_property_and_param_tag(target);
         let indent_text = self.skip_whitespace_or_asterisk();
 
-        if is_name_first
-            && self.look_ahead(|p: &mut Parser<'a>| p.parse_js_doc_link_prefix().is_none())
-        {
+        if is_name_first {
             type_expression = self.try_parse_type_expression();
         }
 
@@ -1323,7 +1325,7 @@ impl<'a> Parser<'a> {
         self.finish_node(n, start)
     }
 
-    // Go: jsdoc.go:918 parseImplementsTag
+    // Go: jsdoc.go:919 parseImplementsTag
     fn parse_implements_tag(
         &mut self,
         start: i32,
@@ -1331,7 +1333,7 @@ impl<'a> Parser<'a> {
         margin: i32,
         indent_text: &'a str,
     ) -> Node {
-        let class_name = self.parse_expression_with_type_arguments_for_augments();
+        let class_name = self.parse_js_doc_heritage_type_reference();
         let pos = self.node_pos();
         let comment = self.parse_trailing_tag_comments(start, pos, margin, indent_text);
         let n = self
@@ -1340,7 +1342,7 @@ impl<'a> Parser<'a> {
         self.finish_node(n, start)
     }
 
-    // Go: jsdoc.go:923 parseAugmentsTag
+    // Go: jsdoc.go:924 parseAugmentsTag
     fn parse_augments_tag(
         &mut self,
         start: i32,
@@ -1348,7 +1350,7 @@ impl<'a> Parser<'a> {
         margin: i32,
         indent_text: &'a str,
     ) -> Node {
-        let class_name = self.parse_expression_with_type_arguments_for_augments();
+        let class_name = self.parse_js_doc_heritage_type_reference();
         let pos = self.node_pos();
         let comment = self.parse_trailing_tag_comments(start, pos, margin, indent_text);
         let n = self
@@ -1427,35 +1429,26 @@ impl<'a> Parser<'a> {
         self.finish_node(n, start)
     }
 
-    // Go: jsdoc.go:956 parseExpressionWithTypeArgumentsForAugments
-    fn parse_expression_with_type_arguments_for_augments(&mut self) -> Node {
+    // Go: jsdoc.go:957 parseJSDocHeritageTypeReference
+    fn parse_js_doc_heritage_type_reference(&mut self) -> Node {
         let used_brace = self.parse_optional(SyntaxKind::OpenBraceToken);
         let pos = self.node_pos();
-        let expression = self.parse_property_access_entity_name_expression();
+        let mut type_name = self.parse_js_doc_identifier_name(Some(diag::Identifier_expected));
+        while self.parse_optional(SyntaxKind::DotToken) {
+            let name = self.parse_js_doc_identifier_name(Some(diag::Identifier_expected));
+            let n = self.factory.new_qualified_name(type_name, name);
+            type_name = self.finish_node(n, pos);
+        }
         self.scanner.set_skip_js_doc_leading_asterisks(true);
         let type_arguments = self.parse_type_arguments();
         self.scanner.set_skip_js_doc_leading_asterisks(false);
         let n = self
             .factory
-            .new_expression_with_type_arguments(expression, type_arguments);
+            .new_type_reference_node(type_name, type_arguments);
         let node = self.finish_node(n, pos);
         if used_brace {
             self.skip_whitespace();
             self.parse_expected(SyntaxKind::CloseBraceToken);
-        }
-        node
-    }
-
-    // Go: jsdoc.go:971 parsePropertyAccessEntityNameExpression
-    fn parse_property_access_entity_name_expression(&mut self) -> Node {
-        let pos = self.node_pos();
-        let mut node = self.parse_js_doc_identifier_name(Some(diag::Identifier_expected));
-        while self.parse_optional(SyntaxKind::DotToken) {
-            let name = self.parse_js_doc_identifier_name(Some(diag::Identifier_expected));
-            let n =
-                self.factory
-                    .new_property_access_expression(node, Node::NIL, name, NodeFlags::NONE);
-            node = self.finish_node(n, pos);
         }
         node
     }

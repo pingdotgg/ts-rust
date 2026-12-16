@@ -456,6 +456,7 @@ fn test_remainder() {
 // Go: jsnum_test.go:640 TestExponentiate
 #[test]
 fn test_exponentiate() {
+    const TWO_63: f64 = 9_223_372_036_854_775_808.0;
     let nan = f64::NAN;
     let inf = f64::INFINITY;
     let tests = &[
@@ -482,6 +483,14 @@ fn test_exponentiate() {
         (-1.0, inf, nan),
         (-1.0, -inf, nan),
         (1.0, nan, nan),
+        // 0x1p63, 0x1p126, 0x1p189 and 0x1.fffffffffffffp62
+        (TWO_63, 1.0, TWO_63),
+        (TWO_63, 2.0, f64::from_bits(0x47d0000000000000)),
+        (TWO_63, 3.0, f64::from_bits(0x4bc0000000000000)),
+        (-TWO_63, 1.0, -TWO_63),
+        (-TWO_63, 2.0, f64::from_bits(0x47d0000000000000)),
+        (-TWO_63, 3.0, f64::from_bits(0xcbc0000000000000)),
+        (TWO_63.next_down(), 1.0, TWO_63.next_down()),
         (10.0, 308.0, f64::from_bits(0x7fe1ccf385ebc8a0)),
         (5.0, 210.0, f64::from_bits(0x5e68557f31326bbb)),
         (10.0, 200.0, f64::from_bits(0x6974e718d7d7625a)),

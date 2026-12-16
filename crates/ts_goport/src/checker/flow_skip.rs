@@ -2089,7 +2089,7 @@ mod tests {
         let result = crate::program::with_type_checker_for_file(file, move |checker| {
             checker.flow_skip.verify.is_on = true;
             // A late checker of the test process has no bit of its own.
-            checker.flow_bit = crate::ast::checker_bit(19);
+            checker.flow_bit = crate::ast::checker_bit(18);
             let ctx = crate::gostd::context::background();
             let codes: Vec<i32> = checker
                 .get_diagnostics(&ctx, file, false)

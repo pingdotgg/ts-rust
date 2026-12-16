@@ -890,19 +890,6 @@ pub fn is_dotted_name(node: Node) -> bool {
     }
 }
 
-// Go: ast/utilities.go:1697 HasSamePropertyAccessName
-pub fn has_same_property_access_name(node1: Node, node2: Node) -> bool {
-    if node1.kind() == SyntaxKind::Identifier && node2.kind() == SyntaxKind::Identifier {
-        return node1.text() == node2.text();
-    } else if node1.kind() == SyntaxKind::PropertyAccessExpression
-        && node2.kind() == SyntaxKind::PropertyAccessExpression
-    {
-        return node1.name().text() == node2.name().text()
-            && has_same_property_access_name(node1.expression(), node2.expression());
-    }
-    false
-}
-
 // Go: ast/utilities.go:1707 IsAmbientModule
 pub fn is_ambient_module(node: Node) -> bool {
     is_module_declaration(node)

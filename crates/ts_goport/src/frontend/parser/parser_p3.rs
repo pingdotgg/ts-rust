@@ -269,11 +269,16 @@ impl<'a> Parser<'a> {
         self.factory.new_identifier_of(text)
     }
 
-    // Go: parser/parser.go:3029 createMissingIdentifier
+    // Go: parser/parser.go:3123 createMissingIdentifier
     pub fn create_missing_identifier(&mut self) -> Node {
-        let id = self.new_identifier(Name::EMPTY);
         let pos = self.node_pos();
-        self.finish_node(id, pos)
+        self.create_missing_identifier_at(pos)
+    }
+
+    // Go: parser/parser.go:3127 createMissingIdentifierAt
+    pub fn create_missing_identifier_at(&mut self, pos: i32) -> Node {
+        let id = self.new_identifier(Name::EMPTY);
+        self.finish_node_with_end(id, pos, pos)
     }
 
     // Go: parser/parser.go:3033 parsePrivateIdentifier

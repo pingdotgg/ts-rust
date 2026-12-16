@@ -485,8 +485,10 @@ pub fn resolve<R: NameResolver>(
                                 || last_location.kind() == SyntaxKind::JsDocReturnTag
                                 || last_location.kind() == SyntaxKind::TypeParameter);
                     }
-                    if (meaning & result_flags).intersects(SymbolFlags::VARIABLE) {
-                        // expression inside parameter will lookup as normal variable scope when targeting es2015+
+                    if (meaning & result_flags)
+                        .intersects(SymbolFlags::VARIABLE | SymbolFlags::FUNCTION)
+                    {
+                        // Expressions inside parameters use the outer scope for declarations in the function body.
                         if use_outer_variable_scope_in_parameter(c, result, location, last_location)
                         {
                             use_result = false;

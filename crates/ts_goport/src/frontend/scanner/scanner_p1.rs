@@ -1773,9 +1773,8 @@ impl<'a> Scanner<'a> {
                         if is_white_space_single_line(rune_to_char(ch)) {
                             self.scanner_state.pos += size;
 
-                            // If we get here and it's not 0x0085 (nextLine), then we're handling non-ASCII whitespace.
                             // Handle skipTrivia like we do in the space case above.
-                            if ch == 0x0085 || self.skip_trivia {
+                            if self.skip_trivia {
                                 continue 'scan;
                             }
 

@@ -22,6 +22,39 @@ pub fn from_string(text: &str) -> Number {
     Number::from_string(text)
 }
 
+// Go: jsnum/string.go:100 IsNumericLiteralName
+/// Reports whether `name` is the canonical string form of a number.
+#[must_use]
+pub fn is_numeric_literal_name(name: &str) -> bool {
+    // The intent of numeric names is that
+    //     - they are names with text in a numeric form, and that
+    //     - setting properties/indexing with them is always equivalent to doing so with the numeric literal 'numLit',
+    //         acquired by applying the abstract 'ToNumber' operation on the name's text.
+    //
+    // The subtlety is in the latter portion, as we cannot reliably say that anything that looks like a numeric literal is a numeric name.
+    // In fact, it is the case that the text of the name must be equal to 'ToString(numLit)' for this to hold.
+    //
+    // Consider the property name '"0xF00D"'. When one indexes with '0xF00D', they are actually indexing with the value of 'ToString(0xF00D)'
+    // according to the ECMAScript specification, so it is actually as if the user indexed with the string '"61453"'.
+    // Thus, the text of all numeric literals equivalent to '61543' such as '0xF00D', '0xf00D', '0170015', etc. are not valid numeric names
+    // because their 'ToString' representation is not equal to their original text.
+    // This is motivated by ECMA-262 sections 9.3.1, 9.8.1, 11.1.5, and 11.2.1.
+    //
+    // Here, we test whether 'ToString(ToNumber(name))' is exactly equal to 'name'.
+    // The '+' prefix operator is equivalent here to applying the abstract ToNumber operation.
+    // Applying the 'toString()' method on a number gives us the abstract ToString operation on a number.
+    //
+    // Note that this accepts the values 'Infinity', '-Infinity', and 'NaN', and that this is intentional.
+    // This is desired behavior, because when indexing with them as numeric entities, you are indexing
+    // with the strings '"Infinity"', '"-Infinity"', and '"NaN"' respectively.
+    //
+    // PERF: each number text starts with one of these bytes.
+    matches!(
+        name.as_bytes().first(),
+        Some(b'0'..=b'9' | b'-' | b'I' | b'N')
+    ) && from_string(name).to_string() == name
+}
+
 /// A JavaScript IEEE-754 `Number` value.
 #[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
 #[repr(transparent)]
@@ -143,7 +176,7 @@ impl Number {
 
     /// ECMAScript Number exponentiation operation, as the evaluator folds `**`.
     ///
-    /// Go: jsnum/jsnum.go:147 Number.Exponentiate. The result is Go's to the
+    /// Go: jsnum/jsnum.go:149 Number.Exponentiate. The result is Go's to the
     /// bit: Go's `math.Pow` (ported in `go_math`) and not the C library's
     /// `pow`, which can differ in the last bit (`10 ** -23`).
     #[must_use]
@@ -155,12 +188,13 @@ impl Number {
         }
 
         // Integer base and exponent with a result over 53 bits: exact big.Int
-        // power. `i64::MAX as f64` is 2^63, as Go's `float64(math.MaxInt64)`.
+        // power. The upper bound is exclusive because `i64::MAX` rounds to
+        // 2^63 as an f64.
         if b >= i64::MIN as f64
-            && b <= i64::MAX as f64
+            && b < i64::MAX as f64
             && b == b.trunc()
             && e >= 0.0
-            && e <= i64::MAX as f64
+            && e < i64::MAX as f64
             && e == e.trunc()
             && !e.is_infinite()
         {
@@ -1183,9 +1217,9 @@ mod tests {
             (10_836.0, 43.0, 0x63f4_6d5e_7794_4e7d),
             (2.0, -1074.0, 1),
             (2.0, -1075.0, 0),
-            // Go's int64(2^63) is math.MinInt64 on amd64, so the sign flips.
-            (9_223_372_036_854_775_808.0, 1.0, 0xc3e0_0000_0000_0000),
-            (9_223_372_036_854_775_808.0, 3.0, 0xcbc0_0000_0000_0000),
+            // 2^63 is no i64.
+            (9_223_372_036_854_775_808.0, 1.0, 0x43e0_0000_0000_0000),
+            (9_223_372_036_854_775_808.0, 3.0, 0x4bc0_0000_0000_0000),
             (-9_223_372_036_854_775_808.0, 1.0, 0xc3e0_0000_0000_0000),
         ];
         for (base, exponent, bits) in cases {

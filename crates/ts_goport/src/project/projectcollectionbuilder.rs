@@ -17,7 +17,6 @@ use crate::contentmapper;
 use crate::frontend::core_ext::{ProjectReference, get_script_kind_from_file_name};
 use crate::frontend::{core_bfs, core_ls_ext, core_workgroup};
 use std::cell::Cell;
-use std::collections::VecDeque;
 use std::time::Instant;
 
 // Go: project/projectcollectionbuilder.go:26 projectLoadKind
@@ -1199,15 +1198,9 @@ impl ProjectCollectionBuilder {
 
         let seen_projects: RefCell<FxHashSet<ConfiguredProjectID>> =
             RefCell::new(FxHashSet::default());
-        // PORT: Go `core.NewWorkGroup(false)` is the parallel group, which
-        // starts every queued function at once. On the dispatch thread the
-        // port runs them serially in queue order (first in, first out), so
-        // it builds the port's FIFO group, not `new_work_group` (LIFO).
-        let wg: Rc<dyn core_workgroup::WorkGroup<'_> + '_> =
-            Rc::new(core_workgroup::ParallelWorkGroup {
-                done: Cell::new(false),
-                wg: RefCell::new(VecDeque::new()),
-            });
+        // PORT: Go starts every queued function at once. On the dispatch
+        // thread they run one by one in queue order.
+        let wg = core_workgroup::new_work_group(0);
         for project_id in current_projects {
             let b = self;
             let wg_inner = wg.clone();

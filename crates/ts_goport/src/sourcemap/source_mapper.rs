@@ -511,7 +511,7 @@ fn try_get_source_mapping_url(host: &dyn Host, file_name: &str) -> String {
     crate::sourcemap::util::try_get_source_mapping_url(line_info.as_deref())
 }
 
-// Go: sourcemap/source_mapper.go:290 tryParseBase64Url
+// Go: sourcemap/source_mapper.go:379 tryParseBase64Url
 // Equivalent to /^data:(?:application\/json;(?:charset=[uU][tT][fF]-8;)?base64,([A-Za-z0-9+/=]+)$)?/
 fn try_parse_base64_url(url: &str) -> (&str, bool) {
     let Some(mut url) = url.strip_prefix("data:") else {
@@ -522,15 +522,15 @@ fn try_parse_base64_url(url: &str) -> (&str, bool) {
     };
     url = rest;
     if let Some(rest) = url.strip_prefix("charset=") {
-        url = rest;
-        // PORT: Go slices `url[:len("utf-8;")]` by byte (it panics on a shorter
-        // url, as this does) and compares with `strings.EqualFold`. No
-        // non-ASCII rune folds to these ASCII bytes, so an ASCII
-        // case-insensitive byte compare gives the same result.
-        if !url.as_bytes()[.."utf-8;".len()].eq_ignore_ascii_case(b"utf-8;") {
+        const UTF8_CHARSET: &str = "utf-8;";
+        // PORT: Go compares with `strings.EqualFold`. No non-ASCII rune folds
+        // to these ASCII bytes, so an ASCII case-insensitive compare gives the
+        // same result. `get` is None for a shorter url.
+        let charset = rest.get(..UTF8_CHARSET.len());
+        if !charset.is_some_and(|charset| charset.eq_ignore_ascii_case(UTF8_CHARSET)) {
             return ("", true);
         }
-        url = &url["utf-8;".len()..];
+        url = &rest[UTF8_CHARSET.len()..];
     }
     let Some(rest) = url.strip_prefix("base64,") else {
         return ("", true);
@@ -1049,6 +1049,63 @@ mod tests {
             "declare const value: number;\n//# sourceMappingURL=https://example.com/out.d.ts.map?version=1",
         )]);
         assert!(get_document_position_mapper(&host, GENERATED_FILE).is_none());
+    }
+
+    // Go: sourcemap/source_mapper_test.go:290 TestTryParseBase64Url
+    #[test]
+    fn test_try_parse_base64_url() {
+        for (url, payload, matched) in [
+            ("out.d.ts.map", "", false),
+            ("data:", "", true),
+            ("data:text/plain;base64,e30=", "", true),
+            ("data:application/json;charset=", "", true),
+            ("data:application/json;charset=x", "", true),
+            ("data:application/json;charset=ut", "", true),
+            ("data:application/json;charset=utf", "", true),
+            ("data:application/json;charset=utf-", "", true),
+            ("data:application/json;charset=utf-8", "", true),
+            ("data:application/json;charset=utf-8;", "", true),
+            ("data:application/json;charset=ascii;base64,e30=", "", true),
+            ("data:application/json;charset=utf-8;base64,e30=!", "", true),
+            ("data:application/json;base64,e30=", "e30=", true),
+            (
+                "data:application/json;charset=utf-8;base64,e30=",
+                "e30=",
+                true,
+            ),
+            (
+                "data:application/json;charset=UtF-8;base64,e30=",
+                "e30=",
+                true,
+            ),
+        ] {
+            assert_eq!(try_parse_base64_url(url), (payload, matched), "{url}");
+        }
+    }
+
+    // Go: sourcemap/source_mapper_test.go:323 TestSourceMapperSkipsMalformedDataURL
+    #[test]
+    fn test_source_mapper_skips_malformed_data_url() {
+        const GENERATED_FILE: &str = "/project/out/out.d.ts";
+        let mut host = SourceMapperTestHost::new(&[
+            (
+                GENERATED_FILE,
+                "declare const value: number;\n//# sourceMappingURL=data:application/json;charset=x",
+            ),
+            ("/project/out/src.ts", "export const value = 0;"),
+        ]);
+        assert!(get_document_position_mapper(&host, GENERATED_FILE).is_none());
+
+        host.files.insert(
+            format!("{GENERATED_FILE}.map"),
+            r#"{"version":3,"file":"out.d.ts","sources":["src.ts"],"names":[],"mappings":"AAAA"}"#
+                .to_string(),
+        );
+        let mapper = get_document_position_mapper(&host, GENERATED_FILE).expect("mapper");
+        assert_eq!(
+            source_position(&mapper, pos(GENERATED_FILE, 0)),
+            Some(pos("/project/out/src.ts", 0))
+        );
     }
 
     // No Go test: ts#64159 tryResolveSourceMapPath (source_mapper.go:209). A

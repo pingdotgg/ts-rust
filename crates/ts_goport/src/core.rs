@@ -39,8 +39,6 @@ pub struct FileBindData {
     // binder does not collect it.
     pub pattern_ambient_modules: Vec<PatternAmbientModule>,
     pub global_exports: SymbolTable,
-    /// Go `SourceFile.CommonJSModuleIndicator` (set by the binder).
-    pub common_js_module_indicator: Node,
     /// Rust-only: the binder gave an expando assignment (Go
     /// `bindDeferredExpandoAssignment`) a symbol. When false, no node of the
     /// file has an `ASSIGNMENT` symbol, so the declaration transformer skips

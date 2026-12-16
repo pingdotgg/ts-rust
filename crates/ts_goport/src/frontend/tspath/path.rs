@@ -1591,6 +1591,20 @@ pub fn resolve_directory(directory: &str, path: &str) -> String {
     resolved
 }
 
+// Go: tspath/rooted_path.go:811 RootedDirectoryPath.TryResolveDirectory (ts#65342)
+/// `resolve_directory`, but `None` instead of a panic when `path` would
+/// resolve to a URL with a query or fragment.
+pub fn try_resolve_directory(directory: &str, path: &str) -> Option<String> {
+    if has_rooted_url_suffix(path)
+        || get_encoded_root_length(path) == 0
+            && has_url_root(directory)
+            && path.contains(['?', '#'])
+    {
+        return None;
+    }
+    Some(resolve_directory(directory, path))
+}
+
 // Go: tspath/rooted_path.go:575 CaseSensitivity.trimContainedPath (ts#64159)
 /// The rest of `child` below `parent` (both rooted and normalized), with no
 /// leading separator; `Some("")` when they are the same path. `None` when

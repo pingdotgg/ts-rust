@@ -102,6 +102,7 @@ pub struct SourceFileInfo {
     pub check_js_directive: Option<CheckJsDirective>,
     pub node_count: usize,
     pub text_count: usize,
+    pub common_js_module_indicator: Node,
     /// The SourceFile itself when the module was "forced" to be an external
     /// module.
     pub external_module_indicator: Node,
@@ -178,9 +179,6 @@ pub struct SourceFile {
     pub file_bind: OnceLock<FileBindData>,
     /// Go `SourceFile.Hash`, for the parse caches of the language server.
     pub hash: OnceLock<u128>,
-    /// Go `CommonJSModuleIndicator` of the SourceFile that this factory
-    /// SourceFile is a copy of.
-    copied_common_js_module_indicator: Node,
     content_mapper: OnceLock<&'static ContentMapperFileInfo>,
     content_mapper_links: OnceLock<ContentMapperLinks>,
     name_table: OnceLock<FxHashMap<&'static str, i32>>,
@@ -208,7 +206,6 @@ impl SourceFile {
             info,
             file_bind: OnceLock::new(),
             hash: OnceLock::new(),
-            copied_common_js_module_indicator: Node::NIL,
             content_mapper: OnceLock::new(),
             content_mapper_links: OnceLock::new(),
             name_table: OnceLock::new(),
@@ -266,15 +263,10 @@ impl SourceFile {
             .get_or_init(|| compute_ecma_line_starts(&self.text))
     }
 
-    // Go: ast.go:2644 (*SourceFile).CommonJSModuleIndicator
-    /// Nil before the bind.
+    // Go: ast.go:2424 (*SourceFile).CommonJSModuleIndicator
     #[must_use]
     pub fn common_js_module_indicator(&self) -> Node {
-        self.file_bind
-            .get()
-            .map_or(self.copied_common_js_module_indicator, |bind| {
-                bind.common_js_module_indicator
-            })
+        self.info.common_js_module_indicator
     }
 }
 
@@ -306,11 +298,7 @@ static FACTORY_FILES: RwLock<FxHashMap<Node, Arc<SourceFile>>> =
 /// Gives the factory SourceFile `root` its data. `original` is the
 /// SourceFile that it comes from, or nil.
 pub(super) fn set_factory_file(root: Node, info: Arc<SourceFileInfo>, original: Node) {
-    let mut file = SourceFile::new(root, info, FileNodes::default(), false);
-    if original.is_some() {
-        file.copied_common_js_module_indicator =
-            with_source_file(original, SourceFile::common_js_module_indicator);
-    }
+    let file = SourceFile::new(root, info, FileNodes::default(), false);
     if let Some(mapper) = source_file_content_mapper_info(original) {
         file.content_mapper.get_or_init(|| mapper);
     }

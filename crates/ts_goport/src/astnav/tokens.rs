@@ -396,7 +396,7 @@ pub fn find_preceding_token(source_file: Node, position: i32) -> Node {
     find_preceding_token_ex(source_file, position, Node::NIL, false)
 }
 
-// Go: astnav/tokens.go:343 FindPrecedingTokenEx
+// Go: astnav/tokens.go:408 FindPrecedingTokenEx
 pub fn find_preceding_token_ex(
     source_file: Node,
     position: i32,
@@ -436,38 +436,23 @@ pub fn find_preceding_token_ex(
             }
             let nodes = node_list.nodes();
             if !nodes.is_empty() {
-                let (index, match_) =
-                    binary_search_unique_func(&nodes, |middle: i32, _node: Node| -> i32 {
-                        let middle = middle as usize;
-                        // synthetic jsdoc nodes should have jsdocNode.End() <= n.Pos()
-                        if nodes[middle].flags().intersects(NodeFlags::REPARSED) {
-                            return COMPARISON_LESS_THAN;
+                let index = binary_search_non_reparsed(&nodes, |middle| {
+                    if position < nodes[middle].end() {
+                        let previous = previous_non_reparsed(&nodes, middle);
+                        if previous.is_nil() || position >= previous.end() {
+                            return COMPARISON_EQUAL_TO;
                         }
-                        if position < nodes[middle].end() {
-                            if middle == 0 || position >= nodes[middle - 1].end() {
-                                return COMPARISON_EQUAL_TO;
-                            }
-                            return COMPARISON_GREATER_THAN;
-                        }
-                        COMPARISON_LESS_THAN
-                    });
+                        return COMPARISON_GREATER_THAN;
+                    }
+                    COMPARISON_LESS_THAN
+                });
 
-                if match_ {
-                    found_child.set(nodes[index as usize]);
+                if let Some(index) = index {
+                    found_child.set(nodes[index]);
                 }
 
-                let valid_lookup_index = if match_ {
-                    index - 1
-                } else {
-                    nodes.len() as i32 - 1
-                };
-                for i in (0..=valid_lookup_index).rev() {
-                    if nodes[i as usize].flags().intersects(NodeFlags::REPARSED) {
-                        continue;
-                    }
-                    if prev_child.get().is_nil() {
-                        prev_child.set(nodes[i as usize]);
-                    }
+                if prev_child.get().is_nil() {
+                    prev_child.set(previous_non_reparsed(&nodes, index.unwrap_or(nodes.len())));
                 }
             }
         };
@@ -556,6 +541,40 @@ pub fn find_preceding_token_ex(
         panic!("Expected result to be a non-whitespace token.");
     }
     result
+}
+
+// Go: astnav/tokens.go:529 binarySearchNonReparsed
+/// Searches the non-reparsed nodes of a node list. Reparsed nodes are
+/// materialized from JSDoc and are not positioned in order relative to their
+/// siblings.
+// PORT: `None` for a miss. No caller reads the index that Go gives then.
+fn binary_search_non_reparsed(nodes: &[Node], compare: impl Fn(usize) -> i32) -> Option<usize> {
+    let (mut low, mut end) = (0, nodes.len());
+    while low < end {
+        let middle = (low + end - 1) / 2;
+        let Some(index) =
+            (middle..end).find(|&index| !nodes[index].flags().intersects(NodeFlags::REPARSED))
+        else {
+            end = middle;
+            continue;
+        };
+        match compare(index) {
+            COMPARISON_EQUAL_TO => return Some(index),
+            COMPARISON_LESS_THAN => low = index + 1,
+            _ => end = middle,
+        }
+    }
+    None
+}
+
+// Go: astnav/tokens.go:553 previousNonReparsed
+fn previous_non_reparsed(nodes: &[Node], index: usize) -> Node {
+    nodes[..index]
+        .iter()
+        .rev()
+        .copied()
+        .find(|node| !node.flags().intersects(NodeFlags::REPARSED))
+        .unwrap_or(Node::NIL)
 }
 
 // Go: astnav/tokens.go:465 isValidPrecedingNode
@@ -769,7 +788,7 @@ fn find_rightmost_valid_token(
     )
 }
 
-// Go: astnav/tokens.go:622 FindNextToken
+// Go: astnav/tokens.go:719 FindNextToken
 pub fn find_next_token(previous_token: Node, parent: Node, file: Node) -> Node {
     // Go: the recursive closure `find` (tokens.go:613).
     fn find(n: Node, previous_token: Node, file: Node) -> Node {
@@ -790,21 +809,18 @@ pub fn find_next_token(previous_token: Node, parent: Node, file: Node) -> Node {
         let visit_nodes = |node_list: NodeList| {
             let nodes = node_list.nodes();
             if !nodes.is_empty() && found_node.get().is_nil() {
-                let (index, match_) =
-                    binary_search_unique_func(&nodes, |_middle: i32, node: Node| -> i32 {
-                        if node.flags().intersects(NodeFlags::REPARSED) {
-                            return COMPARISON_LESS_THAN;
-                        }
-                        if node.pos() > previous_token.end() {
-                            return COMPARISON_GREATER_THAN;
-                        }
-                        if node.end() <= previous_token.pos() {
-                            return COMPARISON_LESS_THAN;
-                        }
-                        COMPARISON_EQUAL_TO
-                    });
-                if match_ {
-                    found_node.set(nodes[index as usize]);
+                let index = binary_search_non_reparsed(&nodes, |middle| {
+                    let node = nodes[middle];
+                    if node.pos() > previous_token.end() {
+                        return COMPARISON_GREATER_THAN;
+                    }
+                    if node.end() <= previous_token.pos() {
+                        return COMPARISON_LESS_THAN;
+                    }
+                    COMPARISON_EQUAL_TO
+                });
+                if let Some(index) = index {
+                    found_node.set(nodes[index]);
                 }
             }
         };

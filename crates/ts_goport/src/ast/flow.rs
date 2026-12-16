@@ -163,7 +163,7 @@ impl std::ops::BitOr for Mentions {
 /// that no Go flag has. Later checkers have none.
 #[must_use]
 pub fn checker_bit(number: u32) -> FlowFlags {
-    FlowFlags(FlowFlags::SHARED.0.checked_shl(number).unwrap_or(0))
+    FlowFlags(FlowFlags::NON_NULLISH.0.checked_shl(number).unwrap_or(0))
 }
 
 impl FlowNodeId {

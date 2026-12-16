@@ -5,14 +5,12 @@
 //! `t.TempDir()` is `TempDir`, a directory under `TSCTEST_TMP` (default
 //! `DEFAULT_TMP_ROOT`) that is removed on drop.
 
-use super::repo;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use ts_goport::frontend::json::{UnmarshalerFrom, json_unmarshal};
-use ts_goport::frontend::tspath;
 
 /// Root of the temp directories when `TSCTEST_TMP` is not set.
 #[cfg(not(target_os = "macos"))]
@@ -55,52 +53,6 @@ fn is_executable(path: &Path) -> bool {
     std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
 
-// Go: jstest/node.go:31 EvalNodeScript
-/// EvalNodeScript imports a Node.js script that default-exports a single function,
-/// calls it with the provided arguments, and unmarshals the JSON-stringified
-/// awaited return value into T.
-pub(crate) fn eval_node_script<T: UnmarshalerFrom + Default>(
-    script: &str,
-    dir: &Path,
-    args: &[&str],
-) -> Result<T, String> {
-    eval_node_script_with_loader(script, LOADER_SCRIPT, dir, args)
-}
-
-// Go: jstest/node.go:37 EvalNodeScriptWithTS
-/// EvalNodeScriptWithTS is like EvalNodeScript, but provides the TypeScript
-/// library to the script as the first argument.
-// PORT: Go `dir == ""` is `None`.
-pub(crate) fn eval_node_script_with_ts<T: UnmarshalerFrom + Default>(
-    script: &str,
-    dir: Option<&Path>,
-    args: &[&str],
-) -> Result<T, String> {
-    let temp_dir;
-    let dir = match dir {
-        Some(dir) => dir,
-        None => {
-            temp_dir = TempDir::new();
-            temp_dir.path()
-        }
-    };
-    // Go N (microsoft/TypeScript layout): `node_modules` is in the repo root,
-    // the parent of `tsc/`.
-    let ts_src_path = repo::root_path().join("../node_modules/typescript/lib/typescript.js");
-    let mut ts_src = tspath::normalize_path(&ts_src_path.to_string_lossy());
-    if ts_src.starts_with('/') {
-        ts_src = format!("file://{ts_src}");
-    } else {
-        ts_src = format!("file:///{ts_src}");
-    }
-    let ts_loader_script = format!(
-        r#"import script from "./script.mjs";
-import * as ts from "{ts_src}";
-process.stdout.write(JSON.stringify(await script(ts, ...process.argv.slice(2))));"#
-    );
-    eval_node_script_with_loader(script, &ts_loader_script, dir, args)
-}
-
 // Go: jstest/node.go:53 SkipIfNoNodeJS
 /// True (after it prints the skip reason) when the test must return.
 pub(crate) fn skip_if_no_node_js(test: &str) -> bool {
@@ -111,10 +63,13 @@ pub(crate) fn skip_if_no_node_js(test: &str) -> bool {
     false
 }
 
-// Go: jstest/node.go:60 evalNodeScript
-fn eval_node_script_with_loader<T: UnmarshalerFrom + Default>(
+// Go: jstest/node.go:31 EvalNodeScript
+/// EvalNodeScript imports a Node.js script that default-exports a single function,
+/// calls it with the provided arguments, and unmarshals the JSON-stringified
+/// awaited return value into T.
+// PORT: Go `EvalNodeScriptWithTS` has no caller, so there is one loader.
+pub(crate) fn eval_node_script<T: UnmarshalerFrom + Default>(
     script: &str,
-    loader: &str,
     dir: &Path,
     args: &[&str],
 ) -> Result<T, String> {
@@ -122,7 +77,7 @@ fn eval_node_script_with_loader<T: UnmarshalerFrom + Default>(
     let script_path = dir.join("script.mjs");
     std::fs::write(&script_path, script).map_err(|err| err.to_string())?;
     let loader_path = dir.join("loader.mjs");
-    std::fs::write(&loader_path, loader).map_err(|err| err.to_string())?;
+    std::fs::write(&loader_path, LOADER_SCRIPT).map_err(|err| err.to_string())?;
 
     let mut exec_cmd = Command::new(exe);
     exec_cmd.arg(&loader_path).args(args).current_dir(dir);

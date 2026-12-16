@@ -1604,21 +1604,20 @@ impl<'a, 't> RegExpParser<'a, 't> {
                 return encode_js_string_rune_bytes(low);
             }
             let (ch, size) = self.decode_rune_at_pos();
-            if ch == RUNE_ERROR || size == 0 {
+            // PORT: Go tells an invalid byte (RuneError with size 1) from a
+            // real U+FFFD (size 3). Here an invalid byte is one unit of the
+            // port form (see `scanner_util::GO_STRING_MARKER`), and it is
+            // longer than 3 bytes.
+            if size == 0 {
+                return Vec::new();
+            }
+            if ch == RUNE_ERROR && size > 3 {
                 // Not a valid rune; consume one raw byte.
-                // PORT: an invalid byte is one unit of the port form (see
-                // `scanner_util::GO_STRING_MARKER`) that holds the Go byte.
-                if size > 3 {
-                    if let (GoUnit::InvalidByte(byte), unit_size) =
-                        go_unit_at(self.text(), self.pos() as usize)
-                    {
-                        self.inc_pos(unit_size as i32);
-                        return rune_to_bytes(i32::from(byte));
-                    }
-                }
-                self.inc_pos(1);
-                let byte = self.text().as_bytes()[self.pos() as usize - 1];
-                return rune_to_bytes(i32::from(byte));
+                self.inc_pos(size);
+                return match go_unit_at(self.text(), (self.pos() - size) as usize) {
+                    (GoUnit::InvalidByte(byte), _) => rune_to_bytes(i32::from(byte)),
+                    _ => Vec::new(),
+                };
             }
             // Go: utf16.RuneLen(ch) == 2
             if (0x10000..=0x10FFFF).contains(&ch) {
@@ -1635,12 +1634,11 @@ impl<'a, 't> RegExpParser<'a, 't> {
         if size == 0 {
             return Vec::new();
         }
-        if ch == RUNE_ERROR {
+        self.inc_pos(size);
+        if ch == RUNE_ERROR && size > 3 {
             // Invalid UTF-8; consume the byte to avoid infinite loops.
-            self.inc_pos(size);
             return Vec::new();
         }
-        self.inc_pos(size);
         rune_to_bytes(ch)
     }
 

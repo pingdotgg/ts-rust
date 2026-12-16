@@ -183,6 +183,10 @@ pub struct Parser<'a> {
 
     pub current_parent: Node,
     pub reparsed_clones: Vec<Node>,
+
+    pub common_js_module_indicator: Node,
+    pub jsdoc_has_common_js_construct: bool,
+
     /// `SourceFileInfo::has_decorated_parameter`: set when this parse
     /// made a parameter with a decorator (`parse_parameter_ex`).
     pub has_decorated_parameter: bool,
@@ -240,6 +244,8 @@ pub fn new_parser<'a>() -> Parser<'a> {
         declaration_start: (-1, NodeFlags::NONE),
         current_parent: Node::NIL,
         reparsed_clones: Vec::new(),
+        common_js_module_indicator: Node::NIL,
+        jsdoc_has_common_js_construct: false,
         has_decorated_parameter: false,
         has_enum_declaration: false,
         export_statements: 0,
@@ -595,7 +601,7 @@ impl<'a> Parser<'a> {
         self.diagnostics.has_parse_error.set(value);
     }
 
-    // Go: parser.go:352 mark
+    // Go: parser.go:356 mark
     #[must_use]
     pub fn mark(&self) -> ParserState<'a> {
         ParserState {
@@ -607,10 +613,12 @@ impl<'a> Parser<'a> {
             reparsed_clones_len: self.reparsed_clones.len(),
             statement_has_await_identifier: self.statement_has_await_identifier,
             has_parse_error: self.has_parse_error(),
+            common_js_module_indicator: self.common_js_module_indicator,
+            jsdoc_has_common_js_construct: self.jsdoc_has_common_js_construct,
         }
     }
 
-    // Go: parser.go:365 rewind
+    // Go: parser.go:371 rewind
     pub fn rewind(&mut self, state: ParserState<'a>) {
         self.scanner.rewind(state.scanner_state);
         self.token = self.scanner.token();
@@ -623,6 +631,8 @@ impl<'a> Parser<'a> {
         self.jsdoc_infos.truncate(state.jsdoc_infos_len);
         self.reparsed_clones.truncate(state.reparsed_clones_len);
         self.statement_has_await_identifier = state.statement_has_await_identifier;
+        self.common_js_module_indicator = state.common_js_module_indicator;
+        self.jsdoc_has_common_js_construct = state.jsdoc_has_common_js_construct;
     }
 
     // Go: parser.go:377 lookAhead
@@ -721,7 +731,7 @@ impl<'a> Parser<'a> {
         info
     }
 
-    // Go: parser.go:431 parseSourceFileWorker
+    // Go: parser.go:440 parseSourceFileWorker
     pub fn parse_source_file_worker(&mut self) -> (Node, SourceFileInfo) {
         let is_declaration_file = is_declaration_file_name(&self.opts.file_name);
         if is_declaration_file {
@@ -754,6 +764,11 @@ impl<'a> Parser<'a> {
             let reparse = self.reparse_top_level_await(node);
             let reparse = self.finish_node(reparse, pos);
             if node != reparse {
+                // Reparsing can change which CommonJS constructs exist, so recompute from the final tree.
+                if self.context_flags.intersects(NodeFlags::JAVA_SCRIPT_FILE) {
+                    self.common_js_module_indicator =
+                        super::utilities::find_child_node(reparse, is_common_js_module_indicator);
+                }
                 root = reparse;
                 info = self.finish_source_file(root, is_declaration_file);
             }
@@ -779,7 +794,7 @@ impl<'a> Parser<'a> {
         info.reparsed_clones = take(&mut self.reparsed_clones);
     }
 
-    // Go: parser.go:466 finishSourceFile
+    // Go: parser.go:479 finishSourceFile
     fn finish_source_file(&mut self, root: Node, is_declaration_file: bool) -> SourceFileInfo {
         let mut info = SourceFileInfo {
             parse_options: self.opts.clone(),
@@ -807,7 +822,37 @@ impl<'a> Parser<'a> {
             compare_node_positions(*a, *b)
         });
         set_external_module_indicator(root, &mut info, self.opts.external_module_indicator_options);
+        // CommonJS constructs only make a file a module when it has no ES module syntax.
+        if info.external_module_indicator.is_nil() || info.external_module_indicator == root {
+            if self.common_js_module_indicator.is_nil() && self.jsdoc_has_common_js_construct {
+                // Only reparsed JSDoc clones that survive into the tree are bound.
+                self.common_js_module_indicator =
+                    super::utilities::find_child_node(root, is_common_js_module_indicator);
+            }
+            info.common_js_module_indicator = self.common_js_module_indicator;
+        }
         info
+    }
+
+    // Go: parser.go:515 checkCommonJSModuleIndicator
+    /// Records the first CommonJS construct in a JavaScript file (a require
+    /// call, or an assignment or Object.defineProperty on exports or
+    /// module.exports). The binder binds the same constructs as CommonJS
+    /// exports. Nodes parsed within JSDoc are only bound if reparsed, so for
+    /// those we just note that the final tree needs checking.
+    #[inline]
+    pub fn check_common_js_module_indicator(&mut self, node: Node) -> Node {
+        if self.context_flags.intersects(NodeFlags::JAVA_SCRIPT_FILE)
+            && self.common_js_module_indicator.is_nil()
+            && is_common_js_module_indicator(node)
+        {
+            if node.flags().intersects(NodeFlags::JS_DOC) {
+                self.jsdoc_has_common_js_construct = true;
+            } else {
+                self.common_js_module_indicator = node;
+            }
+        }
+        node
     }
 
     // Go: parser.go:489 createJSDocCache
@@ -2176,6 +2221,18 @@ pub struct ParserState<'a> {
     pub reparsed_clones_len: usize,
     pub statement_has_await_identifier: bool,
     pub has_parse_error: bool,
+    pub common_js_module_indicator: Node,
+    pub jsdoc_has_common_js_construct: bool,
+}
+
+// Go: parser.go:540 isCommonJSModuleIndicator
+fn is_common_js_module_indicator(node: Node) -> bool {
+    matches!(
+        get_assignment_declaration_kind(node),
+        JSDeclarationKind::MODULE_EXPORTS
+            | JSDeclarationKind::EXPORTS_PROPERTY
+            | JSDeclarationKind::OBJECT_DEFINE_PROPERTY_EXPORTS
+    ) || is_require_call(node, false /*requireStringLiteralLikeArgument*/)
 }
 
 // Go: parser.go:1193 isDeclareModifier
