@@ -838,6 +838,40 @@ fn pending_emit_covers<'p>(
         })
 }
 
+/// PORT: not in Go. Moves the changed files that affect the global scope to
+/// the front, so that each has its own step before the walk of another changed
+/// file reaches it. Such a walk updates the signature of the file, and its own
+/// step then finds no change and does not affect every file: a file that uses
+/// its global const enum keeps the old value in its JS. With more threads, Go
+/// starts the steps of all changed files at the same time, so nearly every
+/// run has this order. With `--singleThreaded`, Go's order is random, and this
+/// is one of its orders. When every file is pending the full emit kind
+/// already, no JS can be lost, and the order stays: it can need fewer d.ts
+/// emits.
+fn global_files_first(program: &Program, changed_files: &mut Vec<Path>, emit_kind: FileEmitKind) {
+    let snapshot = program.snapshot.borrow();
+    let global = |path: &Path| {
+        snapshot
+            .file_infos
+            .get(path)
+            .is_some_and(|info| info.affects_global_scope)
+    };
+    if changed_files.len() < 2 || !changed_files.iter().any(global) {
+        return;
+    }
+    let files: Vec<(Path, Node)> = source_files()
+        .iter()
+        .map(|&file| (path_of(file), file))
+        .collect();
+    let files = files.iter().map(|(path, file)| (path, *file));
+    if !pending_emit_covers(&snapshot, files, emit_kind) {
+        let (first, rest): (Vec<Path>, Vec<Path>) =
+            std::mem::take(changed_files).into_iter().partition(global);
+        *changed_files = first;
+        changed_files.extend(rest);
+    }
+}
+
 // Go: incremental/affectedfileshandler.go:359 collectAllAffectedFiles
 pub fn collect_all_affected_files(program: &Program) {
     if program.snapshot.borrow().changed_files_set.is_empty() {
@@ -868,6 +902,8 @@ pub fn collect_all_affected_files(program: &Program) {
     if single_threaded {
         changed_files.reverse();
     }
+    let emit_kind = get_file_emit_kind(program.snapshot.borrow().options);
+    global_files_first(program, &mut changed_files, emit_kind);
     for file in &changed_files {
         for affected_file in handler.get_files_affected_by(file) {
             result.insert(affected_file);
@@ -876,7 +912,6 @@ pub fn collect_all_affected_files(program: &Program) {
 
     // For all the affected files, get all the files that would need to change their dts or js files,
     // update their diagnostics
-    let emit_kind = get_file_emit_kind(program.snapshot.borrow().options);
     let mut result: Vec<Node> = result.into_iter().collect();
     if single_threaded {
         result.reverse();
@@ -978,6 +1013,57 @@ mod tests {
             );
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // `a.ts` and `g.ts` change, `g.ts` imports `a.ts` and declares a global
+    // const enum. The walk from `a.ts` must not take `g.ts` away from its own
+    // step: `use.ts` then keeps the old value of the enum in its JS.
+    #[test]
+    fn a_changed_global_const_enum_gives_new_js() {
+        let dir =
+            std::env::temp_dir().join(format!("goport-changed-global-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+        write(
+            "tsconfig.json",
+            r#"{"compilerOptions":{"incremental":true,"declaration":true,"types":[]},"files":["a.ts","g.ts","use.ts"]}"#,
+        );
+        write("use.ts", "export const u = E.X;\n");
+        let config = format!("{}/tsconfig.json", dir.to_string_lossy().replace('\\', "/"));
+        let version = |x: u32, old: Option<&Program>| {
+            write("a.ts", &format!("export const a = {x};\n"));
+            write(
+                "g.ts",
+                &format!(
+                    "import {{ a }} from './a';\nexport const g = a;\ndeclare global {{ const enum E {{ X = {x} }} }}\n"
+                ),
+            );
+            let loaded = try_load_version(&config, |_| {})
+                .unwrap_or_else(|e| panic!("cannot load {config}: {e}"));
+            let _scope = enter_program(Some(loaded));
+            let host = create_host(go_frontend_program().expect("frontend").host().clone());
+            let program = new_program(old, host, None, false);
+            collect_all_affected_files(&program);
+            (loaded, program)
+        };
+        let (first, old) = version(1, None);
+        // As after an emit.
+        let pending = |program: &Program| {
+            std::mem::take(&mut program.snapshot.borrow_mut().affected_files_pending_emit)
+        };
+        pending(&old);
+        let (second, new) = version(2, Some(&old));
+        let kinds = pending(&new);
+        drop((old, new));
+        release_program(first);
+        release_program(second);
+        let _ = std::fs::remove_dir_all(&dir);
+        let (_, kind) = kinds
+            .iter()
+            .find(|(path, _)| path.ends_with("/use.ts"))
+            .expect("use.ts is pending");
+        assert!(kind.intersects(FileEmitKind::ALL_JS), "{kind:?}");
     }
 
     /// The `noEmit` project of `no_emit_change_of_a`: `a.ts`, `importers`

@@ -1,12 +1,9 @@
 //! Go `transformers/estransforms` package.
 //!
 //! PORT: each Go transformer struct embeds `transformers.Transformer` and
-//! builds one or more `*ast.NodeVisitor` fields in its constructor. Here a
-//! visitor holds `&mut` to its transformer (`NodeVisitor::ctx`), so the
-//! visitors are built on demand by `TxVisitors::with_visitor` (see
-//! `utilities.rs`). Go `tx.Visitor().VisitX(n)` is `self.visit_x(n)`; Go
-//! `tx.fooVisitor.VisitX(n)` is
-//! `self.with_visitor(Self::visit_foo, |v| v.visit_x(n))`.
+//! builds one or more `*ast.NodeVisitor` fields in its constructor. Here Go
+//! `tx.Visitor().VisitX(n)` is `self.visit_x(n)`, and Go
+//! `tx.fooVisitor.VisitX(n)` is `self.with(Self::visit_foo).visit_x(n)`.
 
 pub mod class_fields;
 pub mod class_fields_p2;
@@ -37,6 +34,6 @@ pub use use_strict::new_use_strict_transformer;
 pub(crate) mod contract {
     pub(crate) use crate::transformers::chain::chain;
     pub(crate) use crate::transformers::transformer::{
-        TransformOptions, TransformReferenceResolver, Transformer, TransformerBox,
+        TransformOptions, TransformReferenceResolver, TransformerBox, impl_transformer,
     };
 }

@@ -1420,6 +1420,18 @@ pub fn relative_path_from_directory(
     Some(relative)
 }
 
+// Go: tspath/relative_path.go:94 CaseSensitivity.RelativePathFromFileToPath (ts#64159)
+// PORT: Go RelativePathFromFile (:90) only turns its `to` into a path, so
+// it is this function. `from.Directory()` is `get_directory_path` for a
+// normalized rooted name.
+pub fn relative_path_from_file(
+    from: &str,
+    to: &str,
+    use_case_sensitive_file_names: bool,
+) -> Option<String> {
+    relative_path_from_directory(&get_directory_path(from), to, use_case_sensitive_file_names)
+}
+
 // Go: tspath/rooted_path.go:607 relativePathFromNormalizedPaths (ts#64159)
 // When one name is an encoded dynamic name, Go trims one trailing separator
 // of both root components, compares them exactly, and gives the trimmed
@@ -2125,7 +2137,7 @@ impl Path {
 
 // Go: tspath/path.go:1180 HasExtension
 pub fn has_extension(file_name: &str) -> bool {
-    get_base_file_name(file_name).contains('.')
+    get_base_file_name_from_normalized(&normalize_slashes_cow(file_name)).contains('.')
 }
 
 // Go: tspath/path.go:1184 SplitVolumePath
