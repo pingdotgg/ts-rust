@@ -14,13 +14,13 @@ pub(crate) struct OpenVariances {
     /// The marker types that this checker has made for variances that are not
     /// final.
     pub(super) markers: Vec<OpenMarker>,
+    /// The places in the variance stack of the types whose known variances
+    /// are computed again (`Checker::marker_matters`).
+    again: Vec<usize>,
     test: VarianceTest,
     /// A computation of variances has asked if a type is a marker, and the
     /// answer depends on what the checker did before.
     reads_marker: bool,
-    /// The places in the variance stack of the types whose known variances
-    /// are computed again (`Checker::marker_matters`).
-    again: Vec<usize>,
 }
 
 impl OpenVariances {
