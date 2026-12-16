@@ -5,6 +5,7 @@
 
 use crate::checker::member_layout::{LayoutBase, LazyMembers, NamedMembers};
 use crate::prelude::*;
+use goport_cell::writers::allow;
 use smallvec::SmallVec;
 use std::borrow::Cow;
 
@@ -819,10 +820,8 @@ impl Checker {
     /// and :14414), and a type with no late bound members has that map as
     /// its members (`combineSymbolTables` returns it, :14331-14336).
     /// `initialize_checker` calls this after each module augmentation
-    /// merge. No Go counterpart. The layouts read the same maps, so they
-    /// are made again too.
+    /// merge. No Go counterpart.
     pub fn rebuild_augment_filters(&mut self) {
-        self.member_layouts.clear();
         self.long_lists.clear();
         let of = self.augment_filters.of;
         self.augment_filters = AugmentFilters::default();
@@ -1224,7 +1223,7 @@ impl Checker {
         if *type_parameters != *type_arguments {
             mapper = self.new_type_mapper_shared(type_parameters, type_arguments);
             named_members = self.declared_named_members(declared_members);
-            lazy = self.new_lazy_members(named_members, mapper);
+            lazy = self.new_lazy_members(source.symbol(), &mut named_members, mapper);
             call_signatures = self.instantiate_shared_list(
                 call_signatures,
                 mapper,
@@ -1593,9 +1592,12 @@ impl Checker {
                 new_return_signature.set_type_parameters(inferred_type_parameters);
                 let new_return_type = self.get_or_create_type_from_signature(new_return_signature);
                 let instantiated_mapper = instantiated_signature.mapper();
-                new_return_type
-                    .as_object_type()
-                    .set_mapper(instantiated_mapper);
+                // No other thread has the signature, so none has its type.
+                allow(|| {
+                    new_return_type
+                        .as_object_type()
+                        .set_mapper(instantiated_mapper);
+                });
                 let new_instantiated_signature = self.clone_signature(instantiated_signature);
                 new_instantiated_signature
                     .resolved_return_type()

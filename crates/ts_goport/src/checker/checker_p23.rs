@@ -498,6 +498,11 @@ impl Checker {
         // If the type of the symbol is already resolved, and if that type could not possibly
         // be affected by instantiation, simply return the symbol itself.
         if resolved_type.is_some() && !self.could_contain_type_variables(resolved_type) {
+            if self.has_frames() && self.has_variables_in_alias_only(resolved_type) {
+                // `get_type_of_instantiated_symbol` decides. It does not
+                // matter if another thread knows the type.
+                return false;
+            }
             if !symbol.flags().intersects(SymbolFlags::SET_ACCESSOR) {
                 return true;
             }
@@ -575,11 +580,9 @@ impl Checker {
     /// declarations, value declaration, parent, members, exports and export
     /// symbol.
     /// PORT: Go shares one `symbolData`, so a later set on either symbol writes
-    /// both. Here the instance has a part of it (`share_data`). It
-    /// reads the same as the shared data because no Go setter writes these
-    /// fields of a symbol after it can be instantiated: every setter writes a
-    /// symbol that its own function made, or a merge or late-bind target before
-    /// its members are resolved.
+    /// both. Here the instance has a copy of a part of it (`share_data`). Only
+    /// a merge changes these fields of a symbol after it can be instantiated,
+    /// and it gives them to the instances again (`share_data_with_instances`).
     pub(crate) fn instantiated_symbol_of(&mut self, s: SymbolId) -> SymbolId {
         let kept = CheckFlags::READONLY
             | CheckFlags::LATE

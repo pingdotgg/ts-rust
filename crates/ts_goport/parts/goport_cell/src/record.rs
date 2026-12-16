@@ -6,6 +6,7 @@
 use crate::fact::{Fact, FactIn, is_value};
 use crate::heap::{Bump, NIL, raw};
 use crate::list::Word;
+use crate::writers;
 use std::marker::PhantomData;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
@@ -157,6 +158,7 @@ impl Pages {
         if page != NIL {
             return page;
         }
+        let _all = writers::Shared::new();
         // The lock is for the writers of the directory. So no page gets lost
         // when the directory gets a larger place. An old directory stays: a
         // reader in it finds each page that was there when its read began.
