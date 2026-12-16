@@ -18,9 +18,10 @@ pub(crate) struct OpenVariances {
     /// The places in the variance stack of the types whose known variances
     /// are computed again (`Checker::marker_matters`).
     again: Vec<usize>,
-    /// For whose variances this job has asked, and when. Go makes the marker
-    /// types then. Here another job can have made them.
-    asked: FxHashMap<SymbolId, Asked>,
+    /// For whose variances this job has asked, and when: the first time for
+    /// each computation of variances that ran (`Checker::note_ask`). Go makes the
+    /// marker types then. Here another job can have made them.
+    asked: FxHashMap<SymbolId, Vec<Time>>,
     test: VarianceTest,
     /// A computation of variances has asked if a type is a marker, and the
     /// answer depends on what the checker did before.
@@ -87,23 +88,12 @@ impl OpenVariances {
     #[inline]
     pub(super) fn lose(&mut self, start: Time) {
         self.markers.retain(|it| it.time < start);
-        self.asked.retain(|_, asked| {
-            if asked.in_work >= start {
-                asked.in_work = asked.first;
-            }
-            asked.first < start
+        self.asked.retain(|_, times| {
+            times.retain(|&time| time < start);
+            !times.is_empty()
         });
         self.questions.retain(|it| it.time < start);
     }
-}
-
-/// When a job has asked for the variances of a type.
-#[derive(Clone, Copy)]
-struct Asked {
-    first: Time,
-    /// The first time since the computation of variances began that is the
-    /// outermost one now.
-    in_work: Time,
 }
 
 /// A marker type for the variances of `symbol`.
@@ -1619,16 +1609,12 @@ impl Checker {
     /// This job asks for the variances of `symbol` (`is_marker_in_store`).
     fn note_ask(&mut self, symbol: SymbolId, now: Time) {
         // PERF: only a computation of variances compares marker types.
-        let Some(outermost) = self.variance_stack.first() else {
+        let Some(open) = self.variance_stack.last() else {
             return;
         };
-        let asked = self.open_variances.asked.entry(symbol);
-        let asked = asked.or_insert(Asked {
-            first: now,
-            in_work: now,
-        });
-        if asked.in_work < outermost.time {
-            asked.in_work = now;
+        let times = self.open_variances.asked.entry(symbol).or_default();
+        if times.last().is_none_or(|&last| last < open.time) {
+            times.push(now);
         }
     }
 
@@ -1680,16 +1666,17 @@ impl Checker {
         } else {
             t.target().symbol()
         };
-        let asked = self.open_variances.asked.get(&symbol).copied();
-        if let (Some(asked), Some(outermost)) = (asked, self.variance_stack.first())
-            && outermost.time <= asked.in_work
+        let asked = self.open_variances.asked.get(&symbol);
+        let last = asked.and_then(|times| times.last().copied());
+        if let (Some(last), Some(open)) = (last, self.variance_stack.last())
+            && open.time <= last
         {
             // The computation that runs now has asked. Each job does it there.
-            self.depends_on(asked.in_work);
+            self.depends_on(last);
             return true;
         }
         if self.marker_matters(symbol) {
-            if asked.is_some() {
+            if last.is_some() {
                 self.never_final();
                 return true;
             }
