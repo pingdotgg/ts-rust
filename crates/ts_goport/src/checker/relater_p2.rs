@@ -29,6 +29,8 @@ pub(crate) struct OpenVariances {
     /// The ends of the order gave no proof: each comparison has to say itself if
     /// the order matters (`Checker::settle_doubt`).
     settles_each: bool,
+    /// How many computations run after `Checker::begin_variances`.
+    pub(super) in_work: u32,
 }
 
 /// How a comparison for variances answers a question about the order of the types
@@ -1026,7 +1028,7 @@ impl Checker {
         type_parameters: &[TypeId],
     ) -> List<VarianceFlags> {
         let slot = self.variance_links(symbol).variances();
-        if self.get(slot).is_nil() {
+        if self.get(slot).is_nil() && !self.begin_variances(symbol) {
             // No `begin_fact`: a circular computation that starts again is no
             // part of this one. Its value is the first one, and it stays.
             let mut frame = self.begin();
@@ -1140,6 +1142,7 @@ impl Checker {
                 args.push(("variances", formatted.into()));
             }
             drop(trace);
+            self.end_variances(symbol);
         }
         let variances = self.get(slot);
         if variances.is_empty() {
@@ -1157,7 +1160,8 @@ impl Checker {
     }
 
     /// `get_variances_worker` again, and each comparison says itself if the
-    /// order of the types matters. `frame` has made the variances before.
+    /// order of the types matters. `frame` has made the variances before. This is
+    /// the end of the first computation.
     #[cold]
     fn settle_each_variance(
         &mut self,
@@ -1169,6 +1173,7 @@ impl Checker {
         let outer = std::mem::replace(&mut self.open_variances.settles_each, true);
         let variances = self.get_variances_worker(symbol, type_parameters);
         self.open_variances.settles_each = outer;
+        self.end_variances(symbol);
         variances
     }
 
