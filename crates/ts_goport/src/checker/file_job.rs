@@ -187,6 +187,7 @@ struct FileLinks {
 impl FileLinks {
     fn get(&mut self, file: Node) -> &mut SourceFileLinks {
         if self.last.0 != file || self.links.is_empty() {
+            debug_assert!(is_parse_tree_node(file), "a file of an emit has an end");
             let place = *self.places.entry(file).or_insert(self.links.len());
             if place == self.links.len() {
                 self.links.push(SourceFileLinks::default());
