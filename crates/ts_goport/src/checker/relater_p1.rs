@@ -198,8 +198,8 @@ impl FlatKey for RelationKey {
     }
 }
 
-/// A set of `RelationKey` (the relater's maybe keys).
-pub type RelationKeySet = FlatMap<RelationKey, ()>;
+/// The places of the relater's maybe keys in its list.
+pub type RelationKeyPlaces = FlatMap<RelationKey, u32>;
 
 /// Bits of the result in a `PlainResultTable` entry.
 const RESULT_BITS: u32 = 6;
@@ -356,6 +356,23 @@ pub struct Relation {
     /// gets then.
     #[cfg(debug_assertions)]
     pub(super) again: Option<(RelationKey, RelationComparisonResult)>,
+}
+
+/// In a store the bits from here on of a `FAILED` result.
+const FAILURE_DEPTH: u32 = 8;
+
+impl RelationComparisonResult {
+    /// The comparison fails `depth` levels below the two types.
+    #[must_use]
+    pub fn with_failure_depth(self, depth: usize) -> Self {
+        Self(self.0 | (depth as u32) << FAILURE_DEPTH)
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn failure_depth(self) -> usize {
+        (self.0 >> FAILURE_DEPTH) as usize
+    }
 }
 
 /// The plain results that all checkers of a store have together.

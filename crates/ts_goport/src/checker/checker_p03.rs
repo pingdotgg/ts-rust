@@ -214,6 +214,7 @@ impl Checker {
             }
             // A fault, as in `run_statement`.
             if round == 10 {
+                self.job.is_lost = false;
                 return self.reach_limit();
             }
             self.begin_lost_file(source_file);
@@ -224,6 +225,7 @@ impl Checker {
     fn check_source_file_once(&mut self, ctx: &Context, source_file: Node, check_unused: bool) {
         self.ctx = Some(ctx.clone());
         let save_checking_file = std::mem::replace(&mut self.checking_file, source_file);
+        self.drop_ended_resolutions();
         // Go `defer tr.Push(...)()` inside the block: the event ends when the
         // function returns.
         let mut _trace: Option<crate::tracing::Pop> = None;
@@ -283,7 +285,7 @@ impl Checker {
             }
             self.source_file_links(source_file).unused_checked = true;
         }
-        if run_effect {
+        if run_effect && !self.is_canceled() {
             // Set first as a guard, not a need: `get_relation_errors` checks a file only
             // when `type_checked` is false, and every rule passes this file, which is
             // already type checked here.

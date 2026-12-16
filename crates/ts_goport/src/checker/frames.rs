@@ -1897,6 +1897,9 @@ impl Checker {
         }
         if self.frames.values.is_idle() {
             self.job.keep_changes();
+            // PERF: see `drop_ended_resolutions`. What other statements have
+            // left says nothing here.
+            self.type_resolutions.clear();
         }
         let mark = self.job.changes();
         let lookups = lookup_count();
@@ -1909,6 +1912,8 @@ impl Checker {
                 self.reach_limit();
             }
             let statement = self.frames.values.begin_statement(is_last);
+            // `run` begins to count at 0 (`Checker::expression`).
+            self.infer_memo.checked_expressions += 1;
             run(self);
             let low = self.low();
             #[cfg(feature = "stress")]
@@ -2078,6 +2083,11 @@ impl Checker {
     #[inline(always)]
     pub(crate) fn low_for_cache(&self) -> Time {
         self.frames.values.low_for_cache()
+    }
+
+    /// How many values only this job knows.
+    pub(crate) fn private_values(&self) -> usize {
+        self.frames.values.len()
     }
 
     /// Moves when unfinished state is read. A cache that is not a fact and
@@ -2313,8 +2323,11 @@ impl Checker {
             _ => {
                 let slot = Instantiation(key, 0);
                 let t = self.get_private(slot);
+                if t.is_nil() {
+                    return (t, 0);
+                }
                 let depth = match self.frames.values.place(slot.code()) {
-                    Some(Place::Instantiation(slot)) if t.is_some() => slot.1,
+                    Some(Place::Instantiation(slot)) => slot.1,
                     _ => 0,
                 };
                 (t, depth)
