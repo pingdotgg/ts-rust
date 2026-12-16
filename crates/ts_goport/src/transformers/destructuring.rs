@@ -523,6 +523,10 @@ impl<'a> Flattener<'_, 'a> {
         for (i, element) in elements.iter().enumerate() {
             if get_rest_indicator_of_binding_or_assignment_element(element).is_nil() {
                 let property_name = try_get_property_name_of_binding_or_assignment_element(element);
+                if property_name.is_nil() {
+                    // A name that the parser did not find. Go reads `n.Kind`.
+                    crate::core::go_nil_dereference_at(0x0);
+                }
                 if self.level >= FlattenLevel::ObjectRest
                     && !element.subtree_facts().intersects(rest_facts)
                     && !get_target_of_binding_or_assignment_element(element)

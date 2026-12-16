@@ -6,7 +6,7 @@ use crate::checker::ValueSymbolLinks;
 use crate::flags::{CheckFlags, SymbolFlags};
 use goport_cell::atom::{Atom, Known};
 use goport_cell::heap::Bump;
-use goport_cell::list::{Column, List, Word};
+use goport_cell::list::{Column, Grow, List, Word};
 use goport_cell::table::{NameMap, NameMapIter};
 use goport_cell::{heap_struct, scalar_newtype};
 
@@ -540,7 +540,7 @@ heap_struct! {
         /// symbols can have the marks of `CheckFlags::NOT_IN_GO`.
         check_flags, set_check_flags: CheckFlags = 4;
         name, set_name: Name = 8;
-        declarations, store_declarations: List<Node> = 12;
+        declarations, store_declarations: Grow<Node> = 12;
         parent, set_parent: SymbolId = 16;
         /// The record of the other fields, or nil. A symbol whose value
         /// declaration is its first declaration and that has no other field
@@ -586,7 +586,7 @@ impl SymbolId {
     /// The record, or nil.
     #[inline(always)]
     fn record(self) -> SymbolRare {
-        if self.rare().bits() == self.declarations().to_bits() {
+        if self.rare().bits() == self.declarations().bits() {
             SymbolRare::NIL
         } else {
             self.rare()
@@ -616,20 +616,20 @@ impl SymbolId {
         } else if node.is_nil() {
             self.set_rare(SymbolRare::NIL);
         } else if self.declarations().first() == Some(&node) {
-            self.set_rare(SymbolRare::of(self.declarations().to_bits()));
+            self.set_rare(SymbolRare::of(self.declarations().bits()));
         } else {
             self.rare_record(heap).set_value_declaration(node);
         }
     }
 
     #[inline]
-    pub fn set_declarations(self, declarations: List<Node>) {
+    pub fn set_declarations(self, declarations: Grow<Node>) {
         if self.rare().is_some() && self.record().is_nil() {
             assert!(
                 declarations.first() == Some(&self.value_declaration()),
                 "the value declaration must stay the first declaration"
             );
-            self.set_rare(SymbolRare::of(declarations.to_bits()));
+            self.set_rare(SymbolRare::of(declarations.bits()));
         }
         self.store_declarations(declarations);
     }

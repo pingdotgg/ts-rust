@@ -32,7 +32,7 @@ use crate::jsnum::{Number, PseudoBigInt};
 use crate::prelude::*;
 use TypeKind as K;
 use goport_cell::heap::Bump;
-use goport_cell::list::{List, Scalar, Span, Str};
+use goport_cell::list::{Grow, List, Scalar, Span, Str};
 use goport_cell::small::{SmallVec, smallvec};
 use goport_cell::{heap_bits, heap_struct, scalar_enum};
 
@@ -147,7 +147,7 @@ kind_fields! {
     /// The "this" type (nil if none).
     this_type, set_this_type: TypeId = 72, K::is_interface;
     resolved_base_constructor_type, set_resolved_base_constructor_type: TypeId = 76, K::is_interface, lazy;
-    resolved_base_types, set_resolved_base_types: List<TypeId> = 80, K::is_interface;
+    resolved_base_types, set_resolved_base_types: Grow<TypeId> = 80, K::is_interface;
     declared_members, set_declared_members: SymbolTable = 84, K::is_interface;
     declared_call_signatures, set_declared_call_signatures: List<SignatureId> = 88, K::is_interface;
     declared_construct_signatures, set_declared_construct_signatures: List<SignatureId> = 92, K::is_interface;

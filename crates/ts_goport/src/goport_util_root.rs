@@ -25,9 +25,11 @@
 /// The object heap. The flag macros name it as `$crate::goport_cell`.
 pub use goport_cell;
 
-pub mod astdata;
+// First: the modules after it have its `panic!`.
+#[macro_use]
 #[path = "gopanic.rs"]
 pub mod core;
+pub mod astdata;
 pub mod diag;
 pub mod diagnostics;
 mod flags_macros;

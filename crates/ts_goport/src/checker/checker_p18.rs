@@ -1356,7 +1356,7 @@ impl Checker {
             SyntaxKind::JsxAttribute => self.check_jsx_attribute(declaration, CheckMode::NORMAL),
             SyntaxKind::EnumMember => self.get_type_of_enum_member(symbol),
             kind => panic!(
-                "Unhandled case in getTypeOfVariableOrParameterOrPropertyWorker: {:?}",
+                "Unhandled case in getTypeOfVariableOrParameterOrPropertyWorker: Kind{:?}",
                 kind
             ),
         };

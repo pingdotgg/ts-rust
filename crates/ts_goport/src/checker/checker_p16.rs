@@ -389,7 +389,7 @@ impl Checker {
     /// Go `target.Declarations = append(target.Declarations, declarations...)`.
     // PERF: a list for each merge is n * n / 2 nodes for n augmentations of
     // one interface. So the list of a merged symbol grows in place.
-    fn add_declarations(&mut self, target: SymbolId, declarations: List<Node>) {
+    fn add_declarations(&mut self, target: SymbolId, declarations: Grow<Node>) {
         if self.own_declarations.symbol_count != self.symbol_count {
             self.own_declarations = OwnDeclarations {
                 symbols: HSet::new(),

@@ -152,7 +152,7 @@ pub fn base_types(t: TypeId) -> Option<List<TypeId>> {
     }
     let data = t.as_interface_type();
     data.base_types_resolved()
-        .then(|| data.resolved_base_types())
+        .then(|| data.resolved_base_types().list())
 }
 
 pub fn has_members(t: TypeId) -> bool {

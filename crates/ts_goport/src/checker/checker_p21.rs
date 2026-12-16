@@ -1277,7 +1277,7 @@ impl Checker {
                 TypeSystemEntity::Type(t),
                 TypeSystemPropertyName::RESOLVED_BASE_TYPES,
             ) {
-                return data.resolved_base_types();
+                return data.resolved_base_types().list();
             }
             self.members_in_progress += 1;
             let t_symbol = t.symbol();
@@ -1319,7 +1319,7 @@ impl Checker {
             data.set_base_types_resolved(true);
             self.members_in_progress -= 1;
         }
-        data.resolved_base_types()
+        data.resolved_base_types().list()
     }
 
     // Go: checker/checker.go:19642 getTupleBaseType
