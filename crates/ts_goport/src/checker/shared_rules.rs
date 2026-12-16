@@ -886,6 +886,14 @@ impl Checker {
         for (key, result) in results {
             let slot = Related(kind, key);
             let has_failed = result.intersects(RelationComparisonResult::FAILED);
+            if !has_failed && (self.related(kind, key)).intersects(RelationComparisonResult::FAILED)
+            {
+                // The comparison ran again for the text of its error, and found
+                // none. Go knows that they are related from now on, but the store
+                // keeps the first result.
+                self.first_decides();
+                continue;
+            }
             let (less, more) = (find(&less, &key), find(&more, &key));
             // The guess that could end in another way.
             let (guess, is_known) = match has_failed {
