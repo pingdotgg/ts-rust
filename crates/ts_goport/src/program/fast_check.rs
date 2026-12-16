@@ -817,12 +817,7 @@ impl Pass {
     /// Adds `errors` to the results of their files, without the ones that the
     /// job of the file has found, too. A comment can turn one off, so the
     /// diagnostics of the file are made again.
-    fn add_later_errors(
-        &self,
-        results: &mut [Checked],
-        mut errors: Vec<LaterError>,
-        check: Check,
-    ) {
+    fn add_later_errors(&self, results: &mut [Checked], mut errors: Vec<LaterError>, check: Check) {
         let order = |e: &LaterError| (e.file, !e.is_public, e.job);
         stable_sort_by(&mut errors, |a, b| order(a).cmp(&order(b)));
         for errors in errors.chunk_by(|a, b| a.file == b.file) {

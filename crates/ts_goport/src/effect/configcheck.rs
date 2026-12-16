@@ -7,7 +7,7 @@ use crate::effect::etscore::{EFFECT_PLUGIN_NAME, OverrideOptions, Severity, diag
 use crate::effect::rule::{UNKNOWN_RULE_NAME_NAME, UNUSED_DIRECTIVE_NAME, by_name};
 use crate::effect::rules;
 use crate::frontend::tsoptions::errors::create_diagnostic_for_node_in_source_file_or_compiler_diagnostic;
-use crate::frontend::tsoptions::tsconfig_p2::for_each_tsconfig_prop_array;
+use crate::frontend::tsoptions::tsconfig_p2::find_tsconfig_prop;
 use crate::prelude::*;
 
 // Go: effectconfigcheck.validate
@@ -79,8 +79,7 @@ pub fn validate(options: &CompilerOptions, source_file: Node) -> Vec<Diagnostic>
 }
 
 fn effect_plugin_syntax(source_file: Node) -> Node {
-    let compiler_options =
-        for_each_tsconfig_prop_array(source_file, "compilerOptions", Some).unwrap_or(Node::NIL);
+    let compiler_options = find_tsconfig_prop(source_file, "compilerOptions").unwrap_or(Node::NIL);
     if compiler_options.is_nil() {
         return Node::NIL;
     }

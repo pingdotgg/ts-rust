@@ -1,18 +1,17 @@
 //! Port of Go `transformers/estransforms/exponentiation.go`.
 
-use super::contract::{TransformOptions, TransformerBox};
-use super::utilities::{TxVisitors, impl_es_transformer};
+use super::contract::{TransformOptions, TransformerBox, impl_transformer};
 use crate::prelude::*;
 use crate::printer::EmitContext;
 
 // Go: transformers/estransforms/exponentiation.go:8 exponentiationTransformer
-pub struct ExponentiationTransformer {
-    emit_context: Rc<EmitContext>,
+pub struct ExponentiationTransformer<'a> {
+    emit_context: &'a EmitContext,
 }
 
-impl_es_transformer!(ExponentiationTransformer);
+impl_transformer!(ExponentiationTransformer);
 
-impl ExponentiationTransformer {
+impl ExponentiationTransformer<'_> {
     // Go: transformers/estransforms/exponentiation.go:12 exponentiationTransformer.visit
     fn visit(&mut self, node: Node) -> Node {
         if !node
@@ -42,7 +41,7 @@ impl ExponentiationTransformer {
     fn visit_exponentiation_assignment_expression(&mut self, node: Node) -> Node {
         let left = self.visit_node(node.left());
         let right = self.visit_node(node.right());
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
         let target;
         let value;
@@ -107,7 +106,7 @@ impl ExponentiationTransformer {
     fn visit_exponentiation_expression(&mut self, node: Node) -> Node {
         let left = self.visit_node(node.left());
         let right = self.visit_node(node.right());
-        let ec = self.ec();
+        let ec = self.emit_context;
         let result = ec
             .factory()
             .new_global_method_call("Math", "pow", &[left, right]);
@@ -117,8 +116,10 @@ impl ExponentiationTransformer {
 }
 
 // Go: transformers/estransforms/exponentiation.go:87 newExponentiationTransformer
-pub fn new_exponentiation_transformer(opts: &TransformOptions) -> Option<TransformerBox> {
+pub fn new_exponentiation_transformer<'a>(
+    opts: &TransformOptions<'a>,
+) -> Option<TransformerBox<'a>> {
     Some(Box::new(ExponentiationTransformer {
-        emit_context: opts.context.clone(),
+        emit_context: opts.context,
     }))
 }

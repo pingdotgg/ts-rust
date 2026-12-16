@@ -224,15 +224,15 @@ impl Checker {
     #[cold]
     #[inline(never)]
     pub fn instantiate_deeper(&mut self) -> bool {
+        if self.has_frames() && is_time_to_count(self.instantiation_count) {
+            self.note_instantiations();
+        }
         let depth = self.instantiation_stack.len();
         if depth == 100 || self.instantiation_count >= INSTANTIATION_LIMIT {
             return false;
         }
         if depth >= self.deepest_instantiation {
             self.deepest_instantiation = depth + 1;
-        }
-        if self.has_frames() && is_time_to_count(self.instantiation_count) {
-            self.note_instantiations();
         }
         true
     }
@@ -263,24 +263,29 @@ impl Checker {
     /// So its depth counts.
     #[inline]
     pub fn known_instantiation(&mut self, key: CacheHashKey) -> TypeId {
-        let (t, mut depth) = self.get_with_depth(key);
+        let (t, depth) = self.get_with_depth(key);
         if depth > 0 {
-            if depth >= REPORTS {
-                // `type F<A> = ((...args: A) => void) extends G ? X : Y` with a
-                // marker for `A`: Go gives the flags only to the variances that
-                // need the type first.
-                depth -= REPORTS;
-                self.first_decides();
-            }
-            // A kept answer (`Checker::effects`) would not count it again.
-            lazy::touch();
-            let depth = self.instantiation_stack.len() + usize::from(depth);
-            self.deepest_instantiation = self.deepest_instantiation.max(depth).min(100);
-            if depth > 100 {
-                self.reach_limit();
-            }
+            self.count_known_depth(depth);
         }
         t
+    }
+
+    #[inline(never)]
+    fn count_known_depth(&mut self, mut depth: u8) {
+        if depth >= REPORTS {
+            // `type F<A> = ((...args: A) => void) extends G ? X : Y` with a
+            // marker for `A`: Go gives the flags only to the variances that
+            // need the type first.
+            depth -= REPORTS;
+            self.first_decides();
+        }
+        // A kept answer (`Checker::effects`) would not count it again.
+        lazy::touch();
+        let depth = self.instantiation_stack.len() + usize::from(depth);
+        self.deepest_instantiation = self.deepest_instantiation.max(depth).min(100);
+        if depth > 100 {
+            self.reach_limit();
+        }
     }
 
     /// A limit decides a result here. A checker that knows more or less than

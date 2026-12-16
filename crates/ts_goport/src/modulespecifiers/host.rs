@@ -4,12 +4,11 @@
 
 use crate::prelude::*;
 
-use crate::frontend::packagejson as frontend_packagejson;
+use crate::frontend::packagejson::{self, InfoCacheEntry, PackageJson};
 use crate::frontend::vfs::osvfs_fs;
 use crate::scanner_util::go_string_bytes;
 
 use super::deps::OutputPathsHost;
-use super::packagejson::{InfoCacheEntry, PackageJson};
 use super::symlinks::KnownSymlinks;
 use super::tspath;
 use super::types::ModuleSpecifierGenerationHost;
@@ -41,13 +40,6 @@ pub(crate) struct HostFsCache {
     /// (`get_package_json_info_for_directory`), by the `Path` of the
     /// package.json (Go `InfoCache.Get`).
     package_json_info: RwLock<FxHashMap<tspath::Path, Arc<InfoCacheEntry>>>,
-    /// The copies of the package.json files that module specifier
-    /// generation found in the frontend resolver's cache on the loading
-    /// thread (`frontend_package_json_entry`), by the `Path` of the
-    /// package.json. That cache keeps the first entry of each path, and the
-    /// versions that share this cache share that resolver
-    /// (`VersionTables::package_json_cache`), so a copy stays valid.
-    frontend_package_jsons: RwLock<FxHashMap<tspath::Path, Arc<PackageJson>>>,
     /// The keys of `package_json_info` that only work whose result nobody has
     /// used has asked for (`with_lookups`).
     unused_package_jsons: RwLock<FxHashSet<tspath::Path>>,
@@ -147,23 +139,6 @@ impl HostFsCache {
         }
     }
 
-    /// The copy of `package_json` for `key` (`frontend_package_jsons`):
-    /// the stored one, or a new one, which is then stored.
-    fn frontend_package_json(
-        &self,
-        key: tspath::Path,
-        package_json: &frontend_packagejson::PackageJson,
-    ) -> Arc<PackageJson> {
-        if let Some(copy) = read(&self.frontend_package_jsons).get(&key) {
-            return copy.clone();
-        }
-        let copy = Arc::new(PackageJson::of_frontend(package_json));
-        write(&self.frontend_package_jsons)
-            .entry(key)
-            .or_insert(copy)
-            .clone()
-    }
-
     // Go: packagejson/cache.go:254 Set (the first stored value stays)
     fn set_package_json_info(
         &self,
@@ -247,9 +222,9 @@ fn get_package_json_info_for_directory(package_directory: &str) -> Option<Arc<In
     if directory_exists && fs.file_exists(&package_json_path) {
         // Ignore error
         let (contents, _) = fs.read_file(&package_json_path);
-        let parsed = frontend_packagejson::parse(&go_string_bytes(&contents));
+        let parsed = packagejson::parse(&go_string_bytes(&contents));
         let parseable = parsed.is_ok();
-        let contents = frontend_packagejson::PackageJson {
+        let contents = PackageJson {
             fields: parsed.unwrap_or_default(),
             parseable,
             ..Default::default()
@@ -257,7 +232,7 @@ fn get_package_json_info_for_directory(package_directory: &str) -> Option<Arc<In
         let result = InfoCacheEntry {
             package_directory: package_directory.to_string(),
             directory_exists: true,
-            contents: Some(Arc::new(PackageJson::of_frontend(&contents))),
+            contents: Some(Arc::new(contents)),
         };
         let result =
             crate::program::with_host_fs_cache(|cache| cache.set_package_json_info(key, result));
@@ -274,26 +249,6 @@ fn get_package_json_info_for_directory(package_directory: &str) -> Option<Arc<In
         )
     });
     None
-}
-
-/// The module specifier form of `entry`, a package.json entry of the
-/// frontend resolver.
-fn frontend_package_json_entry(
-    entry: &crate::frontend::packagejson::InfoCacheEntry,
-) -> Arc<InfoCacheEntry> {
-    let contents = entry.contents.as_ref().map(|package_json| {
-        let key = tspath::to_path(
-            &tspath::combine_paths(&entry.package_directory, &["package.json"]),
-            crate::program::get_current_directory(),
-            crate::program::use_case_sensitive_file_names(),
-        );
-        crate::program::with_host_fs_cache(|cache| cache.frontend_package_json(key, package_json))
-    });
-    Arc::new(InfoCacheEntry {
-        package_directory: entry.package_directory.clone(),
-        directory_exists: entry.directory_exists,
-        contents,
-    })
 }
 
 // Go: module/resolver.go:707 getPackageScopeForPath
@@ -410,9 +365,7 @@ impl ModuleSpecifierGenerationHost for ProgramHost {
     // PORT: see `get_nearest_ancestor_directory_with_package_json`.
     fn get_package_json_info(&self, pkg_json_path: &str) -> Option<Arc<InfoCacheEntry>> {
         if let Some(frontend) = crate::program::loading_thread_frontend() {
-            return frontend
-                .get_package_json_info(pkg_json_path)
-                .map(|entry| frontend_package_json_entry(&entry));
+            return frontend.get_package_json_info(pkg_json_path);
         }
         let directory = tspath::get_directory_path(pkg_json_path);
         match get_package_scope_for_path(&directory) {
@@ -542,7 +495,7 @@ mod tests {
         let has_imports = |entry: Option<Arc<InfoCacheEntry>>| {
             entry
                 .and_then(|entry| entry.contents.clone())
-                .map(|contents| contents.fields.imports.is_present())
+                .map(|contents| contents.path_fields.imports.is_present())
         };
         let loading = (
             ProgramHost.get_nearest_ancestor_directory_with_package_json(&format!("{dir}/src")),

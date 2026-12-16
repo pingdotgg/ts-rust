@@ -76,34 +76,6 @@ pub(super) struct Output {
     source_map_url_pos: Option<i32>,
 }
 
-// Go: compiler/emitter.go:57 declarationTransformer (#4712)
-// PORT: renamed, because `DeclarationTransformer` is the declarations
-// transformer struct.
-trait DeclarationTransformerLike {
-    fn transform_source_file(&mut self, source_file: Node) -> Node;
-    fn get_diagnostics(&self) -> Vec<Diagnostic>;
-}
-
-impl DeclarationTransformerLike for DeclarationTransformer {
-    fn transform_source_file(&mut self, source_file: Node) -> Node {
-        self.transform_source_file_root(source_file)
-    }
-
-    fn get_diagnostics(&self) -> Vec<Diagnostic> {
-        DeclarationTransformer::get_diagnostics(self)
-    }
-}
-
-impl DeclarationTransformerLike for SupplementalReferencesTransformer {
-    fn transform_source_file(&mut self, source_file: Node) -> Node {
-        SupplementalReferencesTransformer::transform_source_file(self, source_file)
-    }
-
-    fn get_diagnostics(&self) -> Vec<Diagnostic> {
-        SupplementalReferencesTransformer::get_diagnostics(self)
-    }
-}
-
 impl Emitter {
     /// The emitter of `source_file` that Go `Program.Emit` makes.
     #[must_use]
@@ -154,7 +126,7 @@ impl Emitter {
         host: &Rc<EmitHost>,
         on_js_transformed: impl FnOnce(&EmitContext),
     ) -> EmitResult {
-        let _trace = trace("emit", "path", true, || {
+        let _trace = trace("emit", "path", true, &|| {
             source_file_info(self.source_file).path().to_string()
         });
         // ts#64649 (emitter.go:50-53): one emit context and one emit resolver
@@ -163,7 +135,7 @@ impl Emitter {
         let emit_context = self.spare_memory.new_emit_context();
         let emit_resolver = host.new_emit_resolver(emit_context.clone());
         if self.emits_js() {
-            let _trace = trace("emitJsFileOrBundle", "jsFilePath", true, || {
+            let _trace = trace("emitJsFileOrBundle", "jsFilePath", true, &|| {
                 self.paths.js_file_path().to_string()
             });
             let source_file = self.run_script_transformers(host, &emit_resolver);
@@ -175,9 +147,9 @@ impl Emitter {
                 "emitDeclarationFileOrBundle",
                 "declarationFilePath",
                 true,
-                || self.paths.declaration_file_path().to_string(),
+                &|| self.paths.declaration_file_path().to_string(),
             );
-            let (source_file, diags) = self.run_declaration_transformers(host, emit_resolver);
+            let (source_file, diags) = self.run_declaration_transformers(host, &emit_resolver);
             self.print_declaration_file(source_file, diags, &emit_context);
         }
         let spare_memory = self.spare_memory.clone();
@@ -194,37 +166,9 @@ impl Emitter {
         self.emit_result
     }
 
-    // Go: compiler/emitter.go:62 emitter.getDeclarationTransformers
-    // #4712: takes the source file, and adds the supplemental references
-    // transformer.
-    // ts#64649: takes the emit resolver of this emit.
-    fn get_declaration_transformers(
-        &self,
-        host: &Rc<EmitHost>,
-        emit_resolver: Rc<dyn EmitResolver>,
-    ) -> [Box<dyn DeclarationTransformerLike>; 2] {
-        let force_dts_emit = self.emit_only == EmitOnly::BuilderSignature
-            || self.force_emit && self.emit_only == EmitOnly::Dts;
-        let declaration_file_path = self.paths.declaration_file_path();
-        [
-            Box::new(crate::declarations::new_declaration_transformer(
-                host.clone(),
-                emit_resolver,
-                options(),
-                declaration_file_path,
-            )),
-            Box::new(new_supplemental_references_transformer(
-                host.clone(),
-                self.source_file,
-                declaration_file_path,
-                force_dts_emit,
-            )),
-        ]
-    }
-
     /// Go `tr.Push(tracing.PhaseEmit, "transformNodes", ..)`.
     fn trace_transform(&self) -> Option<crate::tracing::Pop> {
-        trace("transformNodes", "path", false, || {
+        trace("transformNodes", "path", false, &|| {
             source_file_info(self.source_file).path().to_string()
         })
     }
@@ -239,30 +183,43 @@ impl Emitter {
     ) -> Node {
         let _trace = self.trace_transform();
         let mut source_file = self.source_file;
-        for mut transformer in
-            get_script_transformers(emit_resolver.clone(), host.as_ref(), source_file)
-        {
-            source_file = transformer.transform_source_file(source_file);
+        for mut transformer in get_script_transformers(emit_resolver, host.as_ref(), source_file) {
+            source_file = visit_source_file(&mut *transformer, source_file);
         }
         source_file
     }
 
-    // Go: compiler/emitter.go:80 emitter.runDeclarationTransformers
+    // Go: compiler/emitter.go:80 emitter.runDeclarationTransformers,
+    // :62 emitter.getDeclarationTransformers
+    // #4712: the second transformer adds the supplemental references.
     // ts#64649: takes the emit resolver of this emit.
     /// The transformed SourceFile of the declaration output, and the
     /// diagnostics of its transforms.
     pub fn run_declaration_transformers(
         &self,
         host: &Rc<EmitHost>,
-        emit_resolver: Rc<dyn EmitResolver>,
+        emit_resolver: &Rc<dyn EmitResolver>,
     ) -> (Node, Vec<Diagnostic>) {
         let _trace = self.trace_transform();
-        let mut source_file = self.source_file;
-        let mut diags = Vec::new();
-        for mut transformer in self.get_declaration_transformers(host, emit_resolver) {
-            source_file = transformer.transform_source_file(source_file);
-            diags.extend(transformer.get_diagnostics());
-        }
+        let force_dts_emit = self.emit_only == EmitOnly::BuilderSignature
+            || self.force_emit && self.emit_only == EmitOnly::Dts;
+        let declaration_file_path = self.paths.declaration_file_path();
+        let mut declarations = crate::declarations::new_declaration_transformer(
+            host.clone(),
+            emit_resolver,
+            options(),
+            declaration_file_path,
+        );
+        let references = new_supplemental_references_transformer(
+            host.clone(),
+            self.source_file,
+            declaration_file_path,
+            force_dts_emit,
+        );
+        let source_file = visit_source_file(&mut declarations, self.source_file);
+        let mut diags = declarations.get_diagnostics();
+        let source_file = references.transform_source_file(source_file);
+        diags.extend(references.get_diagnostics());
         emit_test_panic(EmitTestPanic::DeclarationTransforms, self.source_file);
         (source_file, diags)
     }
@@ -322,14 +279,18 @@ impl Emitter {
         let source_len = source_file_text(self.source_file).len() as i32;
         let size_hint = source_len.saturating_add(source_len / 8);
 
-        let should_emit_source_maps = should_emit_source_maps(options, source_file);
+        let map_options = SourceMapOptions {
+            source_map: options.source_map.is_true(),
+            inline_source_map: options.inline_source_map.is_true(),
+            source_root: &options.source_root,
+            map_root: &options.map_root,
+        };
         self.print_source_file(
             &self.paths.js_file_path().to_string(),
             &self.paths.source_map_file_path().to_string(),
             source_file,
             &mut printer,
-            options,
-            should_emit_source_maps,
+            &map_options,
             size_hint,
         );
     }
@@ -423,31 +384,24 @@ impl Emitter {
         }
         let mut printer = new_printer(printer_options, print_handlers, Some(emit_context.clone()));
 
-        let declaration_map_options = CompilerOptions {
-            source_map: if emit_declaration_map {
-                Tristate::True
-            } else {
-                Tristate::False
-            },
-            source_root: options.source_root.clone(),
-            map_root: options.map_root.clone(),
+        let declaration_map_options = SourceMapOptions {
+            source_map: emit_declaration_map,
             // Explicitly do not pass through either inline option.
-            ..CompilerOptions::default()
+            inline_source_map: false,
+            source_root: &options.source_root,
+            map_root: &options.map_root,
         };
         // PORT: not in Go. Size the output buffer once. A d.ts file is
         // usually smaller than its source (measured median 0.5 times on
         // hono, 0.7 times on effect).
         let size_hint = source_file_text(self.source_file).len() as i32 / 2;
 
-        let should_emit_source_maps =
-            should_emit_source_maps(&declaration_map_options, source_file);
         self.print_source_file(
             &declaration_file_path,
             &declaration_map_path,
             source_file,
             &mut printer,
             &declaration_map_options,
-            should_emit_source_maps,
             size_hint,
         );
     }
@@ -459,17 +413,16 @@ impl Emitter {
         source_map_file_path: &str,
         source_file: Node,
         printer: &mut Printer,
-        map_options: &CompilerOptions,
-        should_emit_source_maps: bool,
+        map_options: &SourceMapOptions<'_>,
         size_hint: i32,
     ) {
         // !!! sourceMapGenerator
         let options = options();
         let mut source_map_generator: Option<Rc<RefCell<Generator>>> = None;
-        if should_emit_source_maps {
+        if should_emit_source_maps(map_options, source_file) {
             source_map_generator = Some(Rc::new(RefCell::new(new_generator(
                 &get_base_file_name(&normalize_slashes(js_file_path)),
-                &get_source_root(map_options),
+                &get_source_root(map_options.source_root),
                 &self.get_source_map_directory(map_options, js_file_path, source_file),
                 ComparePathsOptions {
                     use_case_sensitive_file_names: use_case_sensitive_file_names(),
@@ -494,7 +447,7 @@ impl Emitter {
 
         let mut source_map_url_pos = -1;
         if let Some(generator) = &source_map_generator {
-            if map_options.source_map.is_true() || map_options.inline_source_map.is_true() {
+            if map_options.source_map || map_options.inline_source_map {
                 let mut generator = generator.borrow_mut();
                 let input_source_file_names = generator.sources();
                 let source_map = generator.raw_source_map();
@@ -623,7 +576,7 @@ impl Emitter {
     // Go: compiler/emitter.go:434 emitter.getSourceMapDirectory
     fn get_source_map_directory(
         &self,
-        map_options: &CompilerOptions,
+        map_options: &SourceMapOptions<'_>,
         file_path: &str,
         source_file: Node,
     ) -> String {
@@ -631,7 +584,7 @@ impl Emitter {
             return common_source_directory().to_string();
         }
         if !map_options.map_root.is_empty() {
-            return get_map_root_directory(&map_options.map_root, source_file);
+            return get_map_root_directory(map_options.map_root, source_file);
         }
         get_directory_path(&normalize_path(file_path))
     }
@@ -639,23 +592,23 @@ impl Emitter {
     // Go: compiler/emitter.go:444 emitter.getSourceMappingURL
     fn get_source_mapping_url(
         &self,
-        map_options: &CompilerOptions,
+        map_options: &SourceMapOptions<'_>,
         source_map_generator: &mut Generator,
         file_path: &str,
         source_map_file_path: &str,
         source_file: Node,
     ) -> String {
-        if map_options.inline_source_map.is_true() {
+        if map_options.inline_source_map {
             // Encode the sourceMap into the sourceMap url
             return source_map_generator.base64_data_url();
         }
 
         let source_map_file = get_base_file_name(&normalize_slashes(source_map_file_path));
         if !map_options.map_root.is_empty() {
-            let source_map_dir = get_map_root_directory(&map_options.map_root, source_file);
+            let source_map_dir = get_map_root_directory(map_options.map_root, source_file);
             // This is where the user expects to see the source map.
             let source_map_path = resolve_directory(&source_map_dir, &source_map_file);
-            if get_root_length(&normalize_slashes(&map_options.map_root)) == 0 {
+            if get_root_length(&normalize_slashes(map_options.map_root)) == 0 {
                 return encode_uri(&get_relative_path_to_directory_or_url(
                     &get_directory_path(&normalize_path(file_path)),
                     &source_map_path,
@@ -695,6 +648,16 @@ fn get_map_root_directory(map_root: &str, source_file: Node) -> String {
     ))
 }
 
+/// The options that the source map of one output file reads.
+// PORT: Go passes a `core.CompilerOptions`. For a declaration file it makes
+// one with these fields only.
+struct SourceMapOptions<'a> {
+    source_map: bool,
+    inline_source_map: bool,
+    source_root: &'a str,
+    map_root: &'a str,
+}
+
 // Go: compiler/emitter.go:298 declarationMapSource
 struct DeclarationMapSource {
     file_name: &'static str,
@@ -728,12 +691,12 @@ impl crate::sourcemap::source::Source for DeclarationMapSource {
 }
 
 // Go: compiler/emitter.go:92 getModuleTransformer
-fn get_module_transformer(opts: &TransformOptions) -> Option<TransformerBox> {
+fn get_module_transformer<'a>(opts: &TransformOptions<'a>) -> TransformerBox<'a> {
     use crate::transformers::moduletransforms;
     match opts.compiler_options.get_emit_module_kind() {
         ModuleKind::PRESERVE => {
             // `ESModuleTransformer` contains logic for preserving CJS input syntax in `--module preserve`
-            into_transformer(moduletransforms::new_es_module_transformer(opts))
+            moduletransforms::new_es_module_transformer(opts)
         }
 
         ModuleKind::ES_NEXT
@@ -744,36 +707,10 @@ fn get_module_transformer(opts: &TransformOptions) -> Option<TransformerBox> {
         | ModuleKind::NODE18
         | ModuleKind::NODE16
         | ModuleKind::NODE_NEXT
-        | ModuleKind::COMMON_JS => {
-            into_transformer(moduletransforms::new_implied_module_transformer(opts))
-        }
+        | ModuleKind::COMMON_JS => moduletransforms::new_implied_module_transformer(opts),
 
-        _ => into_transformer(moduletransforms::new_commonjs_module_transformer(opts)),
+        _ => moduletransforms::new_commonjs_module_transformer(opts),
     }
-}
-
-/// Go appends each constructor result to `tx`. Constructors that never
-/// return nil return a plain `TransformerBox`; the others return an
-/// `Option`. This takes either.
-// PORT: Go would panic later on a nil transformer; a `None` is skipped.
-trait IntoTransformer {
-    fn into_transformer(self) -> Option<TransformerBox>;
-}
-
-impl IntoTransformer for TransformerBox {
-    fn into_transformer(self) -> Option<TransformerBox> {
-        Some(self)
-    }
-}
-
-impl IntoTransformer for Option<TransformerBox> {
-    fn into_transformer(self) -> Option<TransformerBox> {
-        self
-    }
-}
-
-fn into_transformer(t: impl IntoTransformer) -> Option<TransformerBox> {
-    t.into_transformer()
 }
 
 /// The choices Go `getScriptTransformers` makes from the options and the
@@ -829,18 +766,14 @@ pub fn js_emit_needs_checker(source_file: Node) -> bool {
 // panics when the resolver or its context is nil; neither is nil here.
 // PORT: the options and the emit module format come from the program, as
 // Go's emit host returns the program's (emitHost.go:104, :59).
-pub fn get_script_transformers(
-    emit_resolver: Rc<dyn EmitResolver>,
+pub fn get_script_transformers<'a>(
+    emit_resolver: &'a Rc<dyn EmitResolver>,
     host: &dyn crate::printer::EmitHost,
     source_file: Node,
-) -> Vec<TransformerBox> {
+) -> Vec<TransformerBox<'a>> {
     use crate::transformers::{estransforms, inliners, jsxtransforms, tstransforms};
 
-    let emit_context = emit_resolver.emit_context().clone();
-
-    let mut tx: Vec<TransformerBox> = Vec::new();
     let options = options();
-
     let ScriptTransformChoice {
         import_elision_enabled,
         jsx_transform_enabled,
@@ -854,10 +787,10 @@ pub fn get_script_transformers(
     };
 
     let opts = TransformOptions {
-        context: emit_context,
+        context: emit_resolver.emit_context(),
         compiler_options: options,
         resolver: reference_resolver,
-        emit_resolver,
+        emit_resolver: emit_resolver.clone(),
         get_emit_module_format_of_file: Rc::new(|file| {
             get_emit_module_format_of_file(parsed_source_file(file))
         }),
@@ -866,66 +799,48 @@ pub fn get_script_transformers(
         use_case_sensitive_file_names: host.use_case_sensitive_file_names(),
     };
 
-    let mut push = |t: Option<TransformerBox>| {
-        if let Some(t) = t {
-            tx.push(t);
-        }
-    };
+    // PORT: the constructors that can give nil return an `Option`. Go would
+    // panic later on a nil transformer; `extend` skips it.
+    let mut tx: Vec<TransformerBox> = Vec::new();
 
     // transform TypeScript syntax
     {
         // use type nodes to add metadata decorators
         if options.emit_decorator_metadata.is_true() {
-            push(into_transformer(tstransforms::new_metadata_transformer(
-                &opts,
-            )));
+            tx.extend(tstransforms::new_metadata_transformer(&opts));
         }
 
         // erase types
-        push(into_transformer(tstransforms::new_type_eraser_transformer(
-            &opts,
-        )));
+        tx.extend(tstransforms::new_type_eraser_transformer(&opts));
 
         // elide imports
         if import_elision_enabled {
-            push(into_transformer(
-                tstransforms::new_import_elision_transformer(&opts),
-            ));
+            tx.extend(tstransforms::new_import_elision_transformer(&opts));
         }
 
         // transform `enum`, `namespace`, and parameter properties
-        push(into_transformer(
-            tstransforms::new_runtime_syntax_transformer(&opts),
-        ));
+        tx.extend(tstransforms::new_runtime_syntax_transformer(&opts));
 
         if options.experimental_decorators.is_true() {
-            push(into_transformer(
-                tstransforms::new_legacy_decorators_transformer(&opts),
-            ));
+            tx.extend(tstransforms::new_legacy_decorators_transformer(&opts));
         }
     }
 
     if jsx_transform_enabled {
-        push(into_transformer(jsxtransforms::new_jsx_transformer(&opts)));
+        tx.push(jsxtransforms::new_jsx_transformer(&opts));
     }
 
-    let downleveler = into_transformer(estransforms::get_es_transformer(&opts));
-    if downleveler.is_some() {
-        push(downleveler);
-    }
+    // the downleveler
+    tx.extend(estransforms::get_es_transformer(&opts));
 
-    push(into_transformer(estransforms::new_use_strict_transformer(
-        &opts,
-    )));
+    tx.extend(estransforms::new_use_strict_transformer(&opts));
 
     // transform module syntax
-    push(get_module_transformer(&opts));
+    tx.push(get_module_transformer(&opts));
 
     // inlining (formerly done via substitutions)
     if !options.get_isolated_modules() {
-        push(into_transformer(
-            inliners::new_const_enum_inlining_transformer(&opts),
-        ));
+        tx.extend(inliners::new_const_enum_inlining_transformer(&opts));
     }
     tx
 }
@@ -947,29 +862,28 @@ fn trace(
     name: &'static str,
     arg: &'static str,
     separate_begin_and_end: bool,
-    value: impl FnOnce() -> String,
+    value: &dyn Fn() -> String,
 ) -> Option<crate::tracing::Pop> {
-    crate::tracing::get().map(|tr| {
-        tr.push(
-            crate::tracing::Phase::Emit,
-            name,
-            vec![(arg, value().into())],
-            separate_begin_and_end,
-        )
-    })
+    let tr = crate::tracing::get()?;
+    Some(tr.push(
+        crate::tracing::Phase::Emit,
+        name,
+        vec![(arg, value().into())],
+        separate_begin_and_end,
+    ))
 }
 
 // Go: compiler/emitter.go:403 shouldEmitSourceMaps
-fn should_emit_source_maps(map_options: &CompilerOptions, source_file: Node) -> bool {
-    (map_options.source_map.is_true() || map_options.inline_source_map.is_true())
+fn should_emit_source_maps(map_options: &SourceMapOptions<'_>, source_file: Node) -> bool {
+    (map_options.source_map || map_options.inline_source_map)
         && !file_extension_is(source_file_file_name(source_file), ".json")
 }
 
 // Go: compiler/emitter.go:408 getSourceRoot
-fn get_source_root(map_options: &CompilerOptions) -> String {
+fn get_source_root(source_root: &str) -> String {
     // Normalize source root and make sure it has trailing "/" so that it can be used to combine paths with the
     // relative paths of the sources list in the sourcemap
-    let mut source_root = normalize_slashes(&map_options.source_root);
+    let mut source_root = normalize_slashes(source_root);
     if !source_root.is_empty() {
         source_root = ensure_trailing_directory_separator(&source_root);
     }

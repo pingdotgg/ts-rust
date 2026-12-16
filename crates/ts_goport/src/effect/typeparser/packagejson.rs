@@ -2,8 +2,8 @@
 //! a file, its name and the Effect version of the program.
 
 use crate::effect::typeparser::*;
+use crate::frontend::packagejson::PackageJson;
 use crate::modulespecifiers::host::ProgramHost;
-use crate::modulespecifiers::packagejson::PackageJson;
 use crate::modulespecifiers::types::ModuleSpecifierGenerationHost;
 use crate::prelude::*;
 use goport_cell::atom::Atom;
@@ -49,8 +49,9 @@ impl TypeParser<'_> {
     pub fn package_name_of(&mut self, file: Node) -> &'static str {
         let name = self.kept(LinkKey::new(Topic::PackageName, file, 0), &mut |_| {
             let package = package_json_for_source_file(file);
-            let name = package.filter(|package| package.fields.name.valid);
-            name.map_or(0, |package| Atom::new(&package.fields.name.value).to_bits())
+            let name = package.as_ref().map(|package| &package.header_fields.name);
+            let name = name.filter(|name| name.valid);
+            name.map_or(0, |name| Atom::new(&name.value).to_bits())
         });
         Atom::from_bits(name).as_str()
     }
@@ -67,14 +68,14 @@ impl TypeParser<'_> {
             let Some(json) = package_json_for_source_file(file.root) else {
                 continue;
             };
-            let (name, version) = (&json.fields.name, &json.fields.version);
+            let (name, version) = (&json.header_fields.name, &json.header_fields.version);
             let version = version.valid.then_some(version.value.as_str());
             let is_known =
                 |known: &DiscoveredPackage| known.name == name.value && known.version == version;
             if !name.valid || packages.iter().any(is_known) {
                 continue;
             }
-            let peers = &json.fields.peer_dependencies;
+            let peers = &json.dependency_fields.peer_dependencies;
             let meta = get_source_file_meta_data(&source_file_info(file.root).path());
             packages.push(DiscoveredPackage {
                 name: self.text(&name.value),

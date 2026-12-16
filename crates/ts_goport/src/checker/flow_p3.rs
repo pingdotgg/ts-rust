@@ -138,7 +138,8 @@ impl Checker {
                     ExhaustiveState::FALSE
                 };
             }
-            state = self.finish(frame, slot, state);
+            // Who sees the mark writes to the slot, so no memo keeps its answer.
+            state = self.settle(frame, slot, state);
         } else if state == ExhaustiveState::COMPUTING {
             // Resolve circularity to false
             let _ = self.set(slot, ExhaustiveState::FALSE);
