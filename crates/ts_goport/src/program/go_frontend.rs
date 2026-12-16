@@ -54,16 +54,12 @@ pub(super) struct GoSharedState {
     has_emit_blocking_diagnostics: FxHashSet<Path>,
     /// The include processor diagnostics, by file name (Go
     /// `includeProcessor.getDiagnostics(p).fileDiagnostics`). Go builds them
-    /// at the first read, and their file format lines read the bound CommonJS
-    /// indicator. The loading thread builds them at such a read, or after the
-    /// bind that comes before any checker read (`fill_include_diagnostics`).
+    /// at the first read. The loading thread builds them at such a read, or
+    /// before any checker read (`fill_include_diagnostics`).
     include_diagnostics: OnceLock<FxHashMap<&'static str, Vec<Diagnostic>>>,
     /// The frontend `IncludeProcessor::diagnostics_read`: set where Go builds
     /// the include processor diagnostics (`get_include_processor_diagnostics`).
     include_diagnostics_read: Arc<std::sync::atomic::AtomicBool>,
-    /// The frontend `IncludeProcessor::program_bound`: set when the bind of
-    /// this program ran (`mark_program_bound`).
-    program_bound: Arc<std::sync::atomic::AtomicBool>,
     /// Go `Program.knownSymlinks`: set on first use (`known_symlinks`), or
     /// taken from the version that this one was updated from (Go `tryReuse`).
     known_symlinks: OnceLock<Arc<crate::modulespecifiers::symlinks::KnownSymlinks>>,
@@ -1056,7 +1052,6 @@ impl GoSharedState {
             has_emit_blocking_diagnostics: p.has_emit_blocking_diagnostics.clone(),
             include_diagnostics: OnceLock::new(),
             include_diagnostics_read: Arc::clone(&p.include_processor.diagnostics_read),
-            program_bound: Arc::clone(&p.include_processor.program_bound),
             known_symlinks,
             symlink_seed: SymlinkSeedSlot::default(),
             typings_location: p.get_global_typings_cache_location(),
@@ -1325,14 +1320,6 @@ impl GoSharedState {
             .as_ref()
             .and_then(|specifiers| specifiers.get(path).copied())
             .unwrap_or(Node::NIL)
-    }
-
-    /// Marks the bind of this program as run (`program::bind_all`, any
-    /// thread). From then on the file format lines of the include processor
-    /// read the bound CommonJS indicator (`IncludeProcessor::program_bound`).
-    pub(super) fn mark_program_bound(&self) {
-        self.program_bound
-            .store(true, std::sync::atomic::Ordering::Release);
     }
 
     // Go: compiler/program.go:869 GetIncludeProcessorDiagnostics (the

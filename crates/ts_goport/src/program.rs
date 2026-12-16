@@ -1213,13 +1213,6 @@ pub fn bind_all() {
             }
         }
         give_private_name_class_ids(&new_files);
-        // Every program file is bound now, by this program or an earlier
-        // one (a kept parse): mark the program bound, so its include
-        // processor reads the bound CommonJS indicator from here on
-        // (`GoSharedState::mark_program_bound`).
-        if let Some(go) = &tables.go {
-            go.mark_program_bound();
-        }
         BoundFiles::of(all().map(|file| note(file).unwrap_or_else(|| BindNote::of(file))))
     });
 }

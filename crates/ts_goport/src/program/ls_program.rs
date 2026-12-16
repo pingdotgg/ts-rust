@@ -1368,10 +1368,9 @@ impl CompilerCheckerPool {
 // ---------------------------------------------------------------------------
 
 // Go: compiler/program.go:600 BindSourceFiles
-// PORT: Go builds the include processor diagnostics at the first read,
-// which in the project system comes after this bind (project.go:598), so
-// their file format lines read the bound CommonJS indicator. They are built
-// here, for the checker threads (`go_frontend::fill_include_diagnostics`).
+// PORT: Go builds the include processor diagnostics at the first read. They
+// are built here, for the checker threads
+// (`go_frontend::fill_include_diagnostics`).
 pub fn bind_source_files(p: &NewProgram) {
     let _program = enter(p);
     bind_all();
