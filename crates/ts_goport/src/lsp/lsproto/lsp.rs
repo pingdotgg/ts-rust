@@ -13,6 +13,7 @@ use crate::lsp::lsproto::prelude::*;
 
 use crate::frontend::bundled::is_bundled;
 use crate::frontend::json::append_json_quote;
+use crate::frontend::json_ext::{GoType, SemanticError};
 use crate::frontend::json_map::JsonMapKey;
 use crate::frontend::json_shape::write_object;
 use std::marker::PhantomData;
@@ -31,13 +32,17 @@ impl std::fmt::Debug for DocumentUri {
 
 // Go: lsp.go:30 unmarshalURI (ts#64396, ts#65646)
 /// The normalized text of the URI `value` that a JSON string holds.
-/// PORT: Go also reads the JSON string.
-fn unmarshal_uri(value: String) -> Result<String, GoError> {
+/// PORT: Go also reads the JSON string. The error is the one that the caller
+/// of Go `UnmarshalJSONFrom` makes for the type `go_type`.
+fn unmarshal_uri(go_type: &'static str, value: String) -> Result<String, JsonError> {
     let invalid = |suffix: &str| {
-        gostd::errors::new(&format!(
-            "invalid URI {}{suffix}",
-            gostd::strconv::quote(&value)
-        ))
+        SemanticError {
+            wrapped: true,
+            go_type: GoType::Name(go_type),
+            err: format!("invalid URI {}{suffix}", gostd::strconv::quote(&value)).into(),
+            ..SemanticError::default()
+        }
+        .into_json_error()
     };
     let mut parsed = gostd::url::parse(&value).map_err(|_| invalid(""))?;
     // Match vscode-uri's compatibility behavior, which is used by
@@ -320,7 +325,7 @@ macro_rules! uri_type {
             fn read(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
                 let mut value = String::new();
                 json_unmarshal_decode(dec, &mut value)?;
-                self.0 = unmarshal_uri(value).map_err(|err| JsonError::new(err.error()))?;
+                self.0 = unmarshal_uri($name, value)?;
                 Ok(())
             }
 
@@ -375,9 +380,7 @@ impl JsonMapKey for DocumentUri {
     }
 
     fn read_name(name: String) -> Result<String, JsonError> {
-        unmarshal_uri(name).map_err(|err| {
-            json_ext::unmarshal_json_method_error(b"\"", <Self as JsonMapKey>::NAME, &err)
-        })
+        unmarshal_uri(<Self as JsonMapKey>::NAME, name)
     }
 }
 
@@ -772,7 +775,7 @@ mod unmarshal_error_tests {
             params_err_text::<HoverParams>(
                 r#"{"textDocument":{"uri":5},"position":{"line":0,"character":0}}"#
             ),
-            r#"InvalidParams: json: cannot unmarshal JSON number into Go lsproto.DocumentUri within "/textDocument/uri""#
+            r#"InvalidParams: json: cannot unmarshal JSON number into Go string within "/textDocument/uri""#
         );
         assert_eq!(
             params_err_text::<HoverParams>(
@@ -906,6 +909,23 @@ mod unmarshal_error_tests {
                 ),
             ),
             (
+                "we-uri-keys",
+                r#"{"changes":{"file://":[],"x":[],"untitled:a":[]}}"#,
+                ok(r#"{"changes":{"file:///":[],"file:///x":[],"untitled:a":[]}}"#),
+            ),
+            (
+                "we-same-uri",
+                r#"{"changes":{"file:///x":[],"x":[]}}"#,
+                invalid(r#"jsontext: duplicate object member name "x" within "/changes""#),
+            ),
+            (
+                "we-bad-uri",
+                r#"{"changes":{"file:////x":[]}}"#,
+                invalid(
+                    r#"json: cannot unmarshal into Go lsproto.DocumentUri within "/changes/file:~1~1~1~1x": invalid URI "file:////x": path cannot start with // without an authority"#,
+                ),
+            ),
+            (
                 "we-bad-value",
                 r#"{"changeAnnotations":{"a":5}}"#,
                 invalid(
@@ -923,14 +943,14 @@ mod unmarshal_error_tests {
                 "ca-docchange-after",
                 r#"{"title":"t","edit":{"documentChanges":[{"kind":"create","uri":5}]}}"#,
                 invalid(
-                    r#"json: cannot unmarshal JSON number into Go lsproto.DocumentUri within "/edit/documentChanges/0/uri""#,
+                    r#"json: cannot unmarshal JSON number into Go string within "/edit/documentChanges/0/uri""#,
                 ),
             ),
             (
                 "ca-docchange-deferred",
                 r#"{"title":"t","edit":{"documentChanges":[{"uri":5,"kind":"create"}]}}"#,
                 invalid(
-                    r#"json: cannot unmarshal JSON number into Go lsproto.DocumentUri within "/edit/documentChanges/0""#,
+                    r#"json: cannot unmarshal JSON number into Go string within "/edit/documentChanges/0""#,
                 ),
             ),
         ];

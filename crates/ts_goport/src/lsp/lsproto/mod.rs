@@ -10,6 +10,8 @@ pub mod util;
 #[cfg(test)]
 mod baseproto_test;
 #[cfg(test)]
+mod jsonrpc_test;
+#[cfg(test)]
 mod lsp_json_test;
 #[cfg(test)]
 mod lsp_test;
