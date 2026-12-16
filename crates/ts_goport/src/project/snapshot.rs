@@ -33,7 +33,7 @@ pub struct Snapshot {
     pub config_file_registry: Rc<ConfigFileRegistry>,
     pub auto_imports: Option<Rc<autoimport::Registry>>,
     pub auto_imports_watch: Option<Rc<WatchedFiles<FxHashMap<tspath::Path, String>>>>,
-    pub compiler_options_for_inferred_projects: Option<Rc<CompilerOptions>>,
+    pub compiler_options_for_inferred_projects: Option<Arc<CompilerOptions>>,
     pub inferred_project_content_mappers: Vec<Rc<contentmapper::Mapper>>,
     pub inferred_project_content_mapper_extensions: Vec<String>,
     pub user_preferences: lsutil::UserPreferences,
@@ -109,7 +109,7 @@ impl SnapshotHost {
         id: u64,
         fs: Rc<SnapshotFS>,
         config_file_registry: Rc<ConfigFileRegistry>,
-        compiler_options_for_inferred_projects: Option<Rc<CompilerOptions>>,
+        compiler_options_for_inferred_projects: Option<Arc<CompilerOptions>>,
         user_preferences: lsutil::UserPreferences,
         auto_imports: Option<Rc<autoimport::Registry>>,
         auto_imports_watch: Option<Rc<WatchedFiles<FxHashMap<tspath::Path, String>>>>,
@@ -134,7 +134,7 @@ fn new_snapshot_with_host(
     id: u64,
     fs: Rc<SnapshotFS>,
     config_file_registry: Rc<ConfigFileRegistry>,
-    compiler_options_for_inferred_projects: Option<Rc<CompilerOptions>>,
+    compiler_options_for_inferred_projects: Option<Arc<CompilerOptions>>,
     user_preferences: lsutil::UserPreferences,
     auto_imports: Option<Rc<autoimport::Registry>>,
     auto_imports_watch: Option<Rc<WatchedFiles<FxHashMap<tspath::Path, String>>>>,
@@ -558,13 +558,13 @@ impl ls::Host for Snapshot {
 }
 
 // Go: project/snapshot.go:318 APICreateProgramRequest (ts#64204)
-// PORT: Go `*core.CompilerOptions` is `Rc<CompilerOptions>`: every Go
+// PORT: Go `*core.CompilerOptions` is `Arc<CompilerOptions>`: every Go
 // caller (the API session) sets it. A Go nil `[]*core.ProjectReference` is
 // an empty `Vec`.
 #[derive(Clone, Default)]
 pub struct APICreateProgramRequest {
     pub root_file_names: Vec<String>,
-    pub compiler_options: Rc<CompilerOptions>,
+    pub compiler_options: Arc<CompilerOptions>,
     pub project_references: Vec<ProjectReference>,
     pub config_file_parsing_diagnostics: Vec<Diagnostic>,
     // ts#64299. PORT: a Go nil factory is `None`.
@@ -702,7 +702,7 @@ pub struct ResourceRequest {
 // Go: project/snapshot.go:395 SnapshotChange
 // PORT: Go embeds `ResourceRequest`; here it is the field
 // `resource_request`. Go `*core.CompilerOptions` is
-// `Option<Rc<CompilerOptions>>`, Go `*lsutil.UserPreferences` is
+// `Option<Arc<CompilerOptions>>`, Go `*lsutil.UserPreferences` is
 // `Option<lsutil::UserPreferences>`, Go `*APISnapshotRequest` is
 // `Option<APISnapshotRequest>` (nil is `None`).
 #[derive(Clone, Default)]
@@ -720,7 +720,7 @@ pub struct SnapshotChange {
     // compilerOptionsForInferredProjects is the compiler options to use for inferred projects.
     // It should only be set the value in the next snapshot should be changed. If nil, the
     // value from the previous snapshot will be copied to the new snapshot.
-    pub compiler_options_for_inferred_projects: Option<Rc<CompilerOptions>>,
+    pub compiler_options_for_inferred_projects: Option<Arc<CompilerOptions>>,
     // tsgo#4712. PORT: Go nil pointer is `None`.
     pub content_mapper_contributions: Option<ContentMapperContributions>,
     pub new_config: Option<lsutil::UserPreferences>,
