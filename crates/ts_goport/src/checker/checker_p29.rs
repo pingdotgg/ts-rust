@@ -1304,6 +1304,10 @@ impl Checker {
 
 // Go: checker/checker.go:27401 isInvalidComputedPropertyName
 pub fn is_invalid_computed_property_name(node: Node) -> bool {
+    if node.parent().is_nil() {
+        // Go stops: the copy of a name has no parent.
+        crate::core::go_nil_dereference_at(0x18);
+    }
     let grandparent = node.parent().parent();
     (is_type_literal_node(grandparent)
         || is_class_like(grandparent)
