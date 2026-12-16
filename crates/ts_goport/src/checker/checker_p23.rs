@@ -2,7 +2,7 @@
 //! through appendIndexInfo).
 
 use crate::prelude::*;
-use smallvec::SmallVec;
+use goport_cell::small::SmallVec;
 
 impl Checker {
     // Go: checker/checker.go:20888 reportErrorsFromWidening

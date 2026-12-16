@@ -13,7 +13,7 @@
 //! many instantiations Go counts for it.
 
 use crate::prelude::*;
-use smallvec::SmallVec;
+use goport_cell::small::SmallVec;
 
 // PERF: a small union is done before the memo pays.
 const MIN_MEMBERS: usize = 8;

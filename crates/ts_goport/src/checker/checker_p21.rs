@@ -5,8 +5,8 @@
 
 use crate::checker::member_layout::{LayoutBase, LazyMembers, NamedMembers};
 use crate::prelude::*;
+use goport_cell::small::SmallVec;
 use goport_cell::writers::allow;
-use smallvec::SmallVec;
 use std::borrow::Cow;
 
 use super::relater_p3::misses_text_ends;
@@ -467,7 +467,7 @@ impl Checker {
         if properties.is_nil() {
             let frame = self.begin_fact(d.resolved_properties());
             let mut checked: FlatMap<Name, ()> = FlatMap::default();
-            let mut props: Vec<SymbolId> = Vec::new();
+            let mut props: Frees<Vec<SymbolId>> = frees(Vec::new());
             let t_flags = t.flags();
             let types = d.types();
             let has_tables = t_flags.intersects(TypeFlags::INTERSECTION)
@@ -1310,7 +1310,7 @@ impl Checker {
             } else {
                 self.list(&[self.any_base_type_index_info])
             };
-            let new_index_infos: Vec<IndexInfoId> = inherited_index_infos
+            let new_index_infos: SmallVec<[IndexInfoId; 4]> = inherited_index_infos
                 .into_iter()
                 .filter(|info| self.find_index_info(&index_infos, info.key_type()).is_nil())
                 .collect();
