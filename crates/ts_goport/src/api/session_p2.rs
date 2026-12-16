@@ -33,11 +33,9 @@ impl Session {
         params: &GetTypePropertyParams,
         getter: fn(TypeId) -> TypeId,
     ) -> Result<Option<TypeResponse>, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
-        let t = setup
-            .sd
-            .resolve_type_handle(&params.project, params.type_)?;
+        let t = setup.sd.resolve_type_handle(params.project, params.type_)?;
 
         let result = getter(t);
         if result.is_nil() {
@@ -46,7 +44,7 @@ impl Session {
 
         Ok(setup
             .sd
-            .new_type_response(&setup.project_id, &setup.checker, result))
+            .new_type_response(setup.project_id, &setup.checker, result))
     }
 
     // Go: api/session.go:2992 resolveTypeArrayPropertyOfType
@@ -58,26 +56,11 @@ impl Session {
         params: &GetTypePropertyParams,
         getter: fn(TypeId) -> Span<TypeId>,
     ) -> Result<Vec<Option<TypeResponse>>, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
-        let t = setup
-            .sd
-            .resolve_type_handle(&params.project, params.type_)?;
+        let t = setup.sd.resolve_type_handle(params.project, params.type_)?;
 
-        let types = getter(t);
-        if types.is_empty() {
-            return Ok(Vec::new());
-        }
-
-        let mut results = Vec::with_capacity(types.len());
-        for sub in types {
-            results.push(
-                setup
-                    .sd
-                    .new_type_response(&setup.project_id, &setup.checker, sub),
-            );
-        }
-        Ok(results)
+        Ok(setup.new_type_responses(&getter(t)))
     }
 
     // Go: api/session.go:3017 resolveSymbolPropertyOfType
@@ -89,13 +72,13 @@ impl Session {
     ) -> Result<Option<SymbolResponse>, GoError> {
         let sd = self.get_snapshot_data(params.snapshot)?;
 
-        let t = sd.resolve_type_handle(&params.project, params.type_)?;
+        let t = sd.resolve_type_handle(params.project, params.type_)?;
 
         let result = getter(t);
         if result.is_nil() {
             return Ok(None);
         }
-        Ok(sd.new_symbol_response(result, &params.project))
+        Ok(sd.new_symbol_response(result, params.project))
     }
 
     // Go: api/session.go:405 resolveSymbolReference (ts#64518)
@@ -118,7 +101,7 @@ impl Session {
             let Some(file) = reference
                 .file
                 .as_ref()
-                .filter(|_| reference.snapshot.0 == 0 && reference.project.0.is_empty())
+                .filter(|_| reference.snapshot.0 == 0 && reference.project.0 == 0)
             else {
                 return client_error("invalid file symbol reference".to_string());
             };
@@ -135,17 +118,14 @@ impl Session {
             };
             Ok(ResolvedSymbolReference::File { symbol, lease })
         } else if reference.kind == SymbolOwnerKind::SNAPSHOT {
-            if reference.file.is_some()
-                || reference.snapshot.0 == 0
-                || reference.project.0.is_empty()
-            {
+            if reference.file.is_some() || reference.snapshot.0 == 0 || reference.project.0 == 0 {
                 return client_error("invalid snapshot symbol reference".to_string());
             }
             let sd = self.get_snapshot_data(reference.snapshot)?;
             let symbol = sd.resolve_symbol_handle(reference.id)?;
             Ok(ResolvedSymbolReference::Snapshot {
                 sd,
-                project: reference.project.clone(),
+                project: reference.project,
                 symbol,
             })
         } else {
@@ -156,11 +136,11 @@ impl Session {
         }
     }
 
-    // Go: api/session.go:2164 handleGetSymbolOfDeclaration (ts#64571)
+    // Go: api/session.go:2303 handleGetSymbolOfDeclaration (ts#64571)
     pub fn handle_get_symbol_of_declaration(
         &self,
         params: &GetSymbolOfDeclarationParams,
-    ) -> Result<SymbolResponse, GoError> {
+    ) -> Result<Option<SymbolResponse>, GoError> {
         let client_error = |text: String| {
             Err(errors::errorf(
                 format!("{}: {text}", *ERR_CLIENT_ERROR),
@@ -177,17 +157,14 @@ impl Session {
             ));
         }
         let node = table.nodes[params.index as usize];
-        if node.is_nil() || !is_declaration(node) {
-            return client_error(format!("node index {} is not a declaration", params.index));
+        if node.is_nil() {
+            return client_error(format!("node index {} is not a node", params.index));
         }
         let symbol = node.symbol();
         if symbol.is_nil() {
-            return client_error(format!(
-                "declaration node index {} has no binder symbol",
-                params.index
-            ));
+            return Ok(None);
         }
-        Ok(new_file_symbol_response(symbol))
+        Ok(Some(new_file_symbol_response(symbol)))
     }
 
     // Go: api/session.go:3318 resolveSymbolPropertyOfSymbol
@@ -217,7 +194,7 @@ impl Session {
                 if result.is_nil() {
                     return Ok(None);
                 }
-                Ok(sd.new_symbol_response(result, project))
+                Ok(sd.new_symbol_response(result, *project))
             }
         }
     }
@@ -274,13 +251,13 @@ impl Session {
         if symbols.len() <= 1 {
             return Ok(symbols
                 .into_iter()
-                .map(|sub| sd.new_symbol_response(sub, project))
+                .map(|sub| sd.new_symbol_response(sub, *project))
                 .collect());
         }
 
         // Tables of snapshot-owned symbols may contain symbols from several files, so they use the
         // checker's ordering.
-        let setup = self.setup_checker(ctx, params.symbol.snapshot, &params.symbol.project)?;
+        let setup = self.setup_checker(ctx, params.symbol.snapshot, params.symbol.project)?;
 
         // Go: api/session.go:3402 slices.SortFunc(symbols, setup.checker.CompareSymbols)
         // PORT: `CompareSymbols` is not a total order (see
@@ -309,7 +286,7 @@ impl Session {
     ) -> Result<Vec<Option<SymbolResponse>>, GoError> {
         let sd = self.get_snapshot_data(params.snapshot)?;
 
-        let sig = sd.resolve_signature_handle(&params.project, params.signature)?;
+        let sig = sd.resolve_signature_handle(params.project, params.signature)?;
 
         let symbols = getter(sig);
         if symbols.is_empty() {
@@ -318,7 +295,7 @@ impl Session {
 
         let mut results = Vec::with_capacity(symbols.len());
         for sym in symbols {
-            results.push(sd.new_symbol_response(sym, &params.project));
+            results.push(sd.new_symbol_response(sym, params.project));
         }
         Ok(results)
     }
@@ -332,13 +309,13 @@ impl Session {
     ) -> Result<Option<SymbolResponse>, GoError> {
         let sd = self.get_snapshot_data(params.snapshot)?;
 
-        let sig = sd.resolve_signature_handle(&params.project, params.signature)?;
+        let sig = sd.resolve_signature_handle(params.project, params.signature)?;
 
         let result = getter(sig);
         if result.is_nil() {
             return Ok(None);
         }
-        Ok(sd.new_symbol_response(result, &params.project))
+        Ok(sd.new_symbol_response(result, params.project))
     }
 
     // Go: api/session.go:3141 resolveTypeArrayPropertyOfSignature
@@ -349,11 +326,11 @@ impl Session {
         params: &GetSignaturePropertyParams,
         getter: fn(SignatureId) -> List<TypeId>,
     ) -> Result<Vec<Option<TypeResponse>>, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let sig = setup
             .sd
-            .resolve_signature_handle(&params.project, params.signature)?;
+            .resolve_signature_handle(params.project, params.signature)?;
 
         let types = getter(sig);
         if types.is_empty() {
@@ -365,7 +342,7 @@ impl Session {
             results.push(
                 setup
                     .sd
-                    .new_type_response(&setup.project_id, &setup.checker, sub),
+                    .new_type_response(setup.project_id, &setup.checker, sub),
             );
         }
         Ok(results)
@@ -379,13 +356,13 @@ impl Session {
     ) -> Result<Option<SignatureResponse>, GoError> {
         let sd = self.get_snapshot_data(params.snapshot)?;
 
-        let sig = sd.resolve_signature_handle(&params.project, params.signature)?;
+        let sig = sd.resolve_signature_handle(params.project, params.signature)?;
 
         let result = getter(sig);
         if result.is_nil() {
             return Ok(None);
         }
-        Ok(sd.new_signature_response(&params.project, result))
+        Ok(sd.new_signature_response(params.project, result))
     }
 
     // Go: api/session.go:3185 handleGetContextualType
@@ -395,7 +372,7 @@ impl Session {
         ctx: &Context,
         params: &GetContextualTypeParams,
     ) -> Result<Option<TypeResponse>, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let node = setup
             .sd
@@ -414,7 +391,7 @@ impl Session {
 
         Ok(setup
             .sd
-            .new_type_response(&setup.project_id, &setup.checker, t))
+            .new_type_response(setup.project_id, &setup.checker, t))
     }
 
     // Go: api/session.go handleGetContextualTypeForArgument (ts#64264)
@@ -423,7 +400,7 @@ impl Session {
         ctx: &Context,
         params: &GetContextualTypeForArgumentParams,
     ) -> Result<Option<TypeResponse>, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let node = setup
             .sd
@@ -434,7 +411,7 @@ impl Session {
             .get_contextual_type_for_argument_at_index_exported(node, params.index);
         Ok(setup
             .sd
-            .new_type_response(&setup.project_id, &setup.checker, t))
+            .new_type_response(setup.project_id, &setup.checker, t))
     }
 
     // Go: api/session.go handleGetAwaitedType (ts#64264)
@@ -443,13 +420,13 @@ impl Session {
         ctx: &Context,
         params: &CheckerTypeParams,
     ) -> Result<Option<TypeResponse>, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let t = setup.resolve_type_handle(params.type_)?;
         let awaited = setup.checker.borrow_mut().get_awaited_type_exported(t);
         Ok(setup
             .sd
-            .new_type_response(&setup.project_id, &setup.checker, awaited))
+            .new_type_response(setup.project_id, &setup.checker, awaited))
     }
 
     // Go: api/session.go:3239 handleGetBaseTypeOfLiteralType
@@ -459,7 +436,7 @@ impl Session {
         ctx: &Context,
         params: &GetBaseTypeOfLiteralTypeParams,
     ) -> Result<Option<TypeResponse>, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let t = setup.resolve_type_handle(params.type_)?;
 
@@ -469,7 +446,7 @@ impl Session {
             .get_base_type_of_literal_type_exported(t);
         Ok(setup
             .sd
-            .new_type_response(&setup.project_id, &setup.checker, result))
+            .new_type_response(setup.project_id, &setup.checker, result))
     }
 
     // Go: api/session.go:3255 handleGetNonNullableType
@@ -479,14 +456,14 @@ impl Session {
         ctx: &Context,
         params: &GetTypePropertyParams,
     ) -> Result<Option<TypeResponse>, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let t = setup.resolve_type_handle(params.type_)?;
 
         let result = setup.checker.borrow_mut().get_non_nullable_type(t);
         Ok(setup
             .sd
-            .new_type_response(&setup.project_id, &setup.checker, result))
+            .new_type_response(setup.project_id, &setup.checker, result))
     }
 
     // Go: api/session.go:3271 handleGetTypeFromTypeNode
@@ -496,7 +473,7 @@ impl Session {
         ctx: &Context,
         params: &GetTypeFromTypeNodeParams,
     ) -> Result<Option<TypeResponse>, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let node = setup
             .sd
@@ -508,7 +485,7 @@ impl Session {
             .get_type_from_type_node_exported(node);
         Ok(setup
             .sd
-            .new_type_response(&setup.project_id, &setup.checker, t))
+            .new_type_response(setup.project_id, &setup.checker, t))
     }
 
     // Go: api/session.go:3287 handleGetWidenedType
@@ -518,14 +495,14 @@ impl Session {
         ctx: &Context,
         params: &GetWidenedTypeParams,
     ) -> Result<Option<TypeResponse>, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let t = setup.resolve_type_handle(params.type_)?;
 
         let result = setup.checker.borrow_mut().get_widened_type_exported(t);
         Ok(setup
             .sd
-            .new_type_response(&setup.project_id, &setup.checker, result))
+            .new_type_response(setup.project_id, &setup.checker, result))
     }
 
     // Go: api/session.go:3303 handleGetParameterType
@@ -535,7 +512,7 @@ impl Session {
         ctx: &Context,
         params: &GetParameterTypeParams,
     ) -> Result<Option<TypeResponse>, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let sig = setup.resolve_signature_handle(params.signature)?;
 
@@ -552,7 +529,7 @@ impl Session {
             .get_type_at_position_exported(sig, params.index);
         Ok(setup
             .sd
-            .new_type_response(&setup.project_id, &setup.checker, t))
+            .new_type_response(setup.project_id, &setup.checker, t))
     }
 
     // Go: api/session.go:3322 handleGetTypeParameterAtPosition
@@ -561,7 +538,7 @@ impl Session {
         ctx: &Context,
         params: &GetParameterTypeParams,
     ) -> Result<Option<TypeResponse>, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let sig = setup.resolve_signature_handle(params.signature)?;
         if params.index < 0 {
@@ -576,7 +553,7 @@ impl Session {
             .get_type_parameter_at_position(sig, params.index);
         Ok(setup
             .sd
-            .new_type_response(&setup.project_id, &setup.checker, t))
+            .new_type_response(setup.project_id, &setup.checker, t))
     }
 
     // Go: api/session.go:3340 handleIsArrayLikeType
@@ -586,7 +563,7 @@ impl Session {
         ctx: &Context,
         params: &IsArrayLikeTypeParams,
     ) -> Result<bool, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let t = setup.resolve_type_handle(params.type_)?;
 
@@ -601,7 +578,7 @@ impl Session {
         ctx: &Context,
         params: &IsTypeAssignableToParams,
     ) -> Result<bool, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let source = setup.resolve_type_handle(params.source)?;
         let target = setup.resolve_type_handle(params.target)?;
@@ -620,7 +597,7 @@ impl Session {
         ctx: &Context,
         params: &GetTypeAtLocationParams,
     ) -> Result<Option<SymbolResponse>, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let node = setup
             .sd
@@ -647,7 +624,7 @@ impl Session {
         ctx: &Context,
         params: &GetTypeOfSymbolAtLocationParams,
     ) -> Result<Option<TypeResponse>, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let symbol = setup.resolve_symbol_handle(&params.symbol)?;
 
@@ -661,7 +638,7 @@ impl Session {
             .get_type_of_symbol_at_location(symbol, node);
         Ok(setup
             .sd
-            .new_type_response(&setup.project_id, &setup.checker, t))
+            .new_type_response(setup.project_id, &setup.checker, t))
     }
 
     // Go: api/session.go:3424 handleTypeToTypeNode
@@ -671,7 +648,7 @@ impl Session {
         ctx: &Context,
         params: &TypeToTypeNodeParams,
     ) -> Result<Option<AnyValue>, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let t = setup.resolve_type_handle(params.type_)?;
 
@@ -689,7 +666,7 @@ impl Session {
             None,
         );
         if type_node.is_nil() {
-            return Ok(None);
+            return Ok(self.no_node());
         }
 
         let data = match encoder::encode_node(type_node, Node::NIL) {
@@ -716,7 +693,7 @@ impl Session {
         ctx: &Context,
         params: &SignatureToSignatureDeclarationParams,
     ) -> Result<Option<AnyValue>, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let sig = setup.resolve_signature_handle(params.signature)?;
 
@@ -743,7 +720,7 @@ impl Session {
                 NodeBuilderFlags(params.flags as u32),
             );
         if node.is_nil() {
-            return Ok(None);
+            return Ok(self.no_node());
         }
 
         let data = match encoder::encode_node(node, Node::NIL) {
@@ -771,7 +748,7 @@ impl Session {
         ctx: &Context,
         params: &TypeToTypeNodeParams,
     ) -> Result<Option<AnyValue>, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let t = setup.resolve_type_handle(params.type_)?;
 
@@ -799,23 +776,6 @@ impl Session {
             None,
         );
         Ok(to_any(text))
-    }
-
-    // Go: api/session.go:3530 handlePrintNode
-    // handlePrintNode decodes a binary-encoded AST node and prints it to text.
-    pub fn handle_print_node(
-        &self,
-        _ctx: &Context,
-        params: &PrintNodeParams,
-    ) -> Result<String, GoError> {
-        // ts#64320
-        let node = decode_print_node(&params.data)?;
-
-        let mut source_file = Node::NIL;
-        if is_source_file(node) {
-            source_file = node;
-        }
-        Ok(new_printer(params).emit(node, source_file))
     }
 
     // Go: api/session.go:3564 handleEmit (tsgo#4699)
@@ -915,7 +875,7 @@ impl Session {
         params: &SelectedFilesEmitParams,
         emit_only: EmitOnly,
     ) -> Result<EmitOutputResponse, GoError> {
-        let program = self.get_emit_program(params.snapshot, &params.project)?;
+        let program = self.get_emit_program(params.snapshot, params.project)?;
         // Current for the whole handler (session_p1.rs header).
         let _program = ls_program::enter(&program);
         let Some(files) = &params.files else {
@@ -992,7 +952,7 @@ impl Session {
         &self,
         params: &EmitParams,
     ) -> Result<(Rc<compiler::NewProgram>, EmitOptions), GoError> {
-        let program = self.get_emit_program(params.snapshot, &params.project)?;
+        let program = self.get_emit_program(params.snapshot, params.project)?;
         let emit_only = get_emit_only(params.emit_only)?;
         Ok((
             program,
@@ -1007,7 +967,7 @@ impl Session {
     pub fn get_emit_program(
         &self,
         snapshot: SnapshotID,
-        project_id: &project::ID,
+        project_id: project::Handle,
     ) -> Result<Rc<compiler::NewProgram>, GoError> {
         let sd = self.get_snapshot_data(snapshot)?;
         sd.get_program(project_id)
@@ -1064,7 +1024,7 @@ impl Session {
         ctx: &Context,
         params: &GetIntrinsicTypeParams,
     ) -> Result<Option<WellKnownSymbolsResponse>, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let (unknown, undefined, arguments) = {
             let c = setup.checker.borrow();
@@ -1078,9 +1038,9 @@ impl Session {
         for symbol in [unknown, undefined, arguments] {
             go_assert!(symbol.flags().intersects(SymbolFlags::TRANSIENT));
         }
-        let (unknown, _) = setup.sd.register_symbol(unknown, &setup.project_id);
-        let (undefined, _) = setup.sd.register_symbol(undefined, &setup.project_id);
-        let (arguments, _) = setup.sd.register_symbol(arguments, &setup.project_id);
+        let (unknown, _) = setup.sd.register_symbol(unknown, setup.project_id);
+        let (undefined, _) = setup.sd.register_symbol(undefined, setup.project_id);
+        let (arguments, _) = setup.sd.register_symbol(arguments, setup.project_id);
         Ok(Some(WellKnownSymbolsResponse {
             unknown,
             undefined,
@@ -1096,11 +1056,11 @@ impl Session {
         ctx: &Context,
         params: &GetIntrinsicTypeParams,
     ) -> Result<Option<WellKnownSignaturesResponse>, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let unknown = setup.checker.borrow().get_unknown_signature();
         Ok(Some(WellKnownSignaturesResponse {
-            unknown: setup.sd.register_signature(&setup.project_id, unknown),
+            unknown: setup.sd.register_signature(setup.project_id, unknown),
         }))
     }
 
@@ -1114,7 +1074,7 @@ impl Session {
     ) -> Result<String, GoError> {
         let sd = self.get_snapshot_data(params.snapshot)?;
 
-        let program = &sd.get_program(&params.project)?;
+        let program = &sd.get_program(params.project)?;
         // The formatter reads the target file (file header, "Current program").
         let _program = ls_program::enter(program);
 
@@ -1205,7 +1165,7 @@ impl Session {
         params: &GetIntrinsicTypeParams,
         getter: fn(&Checker) -> TypeId,
     ) -> Result<Option<TypeResponse>, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let t = getter(&setup.checker.borrow());
         if t.is_nil() {
@@ -1214,7 +1174,7 @@ impl Session {
 
         Ok(setup
             .sd
-            .new_type_response(&setup.project_id, &setup.checker, t))
+            .new_type_response(setup.project_id, &setup.checker, t))
     }
 
     // Go: api/session.go:3823 handleIsContextSensitive
@@ -1224,7 +1184,7 @@ impl Session {
         ctx: &Context,
         params: &GetContextualTypeParams,
     ) -> Result<bool, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let node = setup
             .sd
@@ -1247,7 +1207,7 @@ impl Session {
         ctx: &Context,
         params: &GetSignaturePropertyParams,
     ) -> Result<Option<TypeResponse>, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let sig = setup.resolve_signature_handle(params.signature)?;
 
@@ -1257,7 +1217,7 @@ impl Session {
             .get_return_type_of_signature_exported(sig);
         Ok(setup
             .sd
-            .new_type_response(&setup.project_id, &setup.checker, t))
+            .new_type_response(setup.project_id, &setup.checker, t))
     }
 
     // Go: api/session.go:3858 handleGetRestTypeOfSignature
@@ -1267,7 +1227,7 @@ impl Session {
         ctx: &Context,
         params: &CheckerSignatureParams,
     ) -> Result<Option<TypeResponse>, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let sig = setup.resolve_signature_handle(params.signature)?;
 
@@ -1277,7 +1237,7 @@ impl Session {
             .get_rest_type_of_signature_exported(sig);
         Ok(setup
             .sd
-            .new_type_response(&setup.project_id, &setup.checker, t))
+            .new_type_response(setup.project_id, &setup.checker, t))
     }
 
     // Go: api/session.go:3875 handleGetTypePredicateOfSignature
@@ -1287,7 +1247,7 @@ impl Session {
         ctx: &Context,
         params: &CheckerSignatureParams,
     ) -> Result<Option<TypePredicateResponse>, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let sig = setup.resolve_signature_handle(params.signature)?;
 
@@ -1306,10 +1266,9 @@ impl Session {
             ..Default::default()
         };
         if pred.type_().is_some() {
-            resp.type_ =
-                setup
-                    .sd
-                    .new_type_response(&setup.project_id, &setup.checker, pred.type_());
+            resp.type_ = setup
+                .sd
+                .new_type_response(setup.project_id, &setup.checker, pred.type_());
         }
 
         Ok(Some(resp))
@@ -1322,7 +1281,7 @@ impl Session {
         ctx: &Context,
         params: &CheckerTypeParams,
     ) -> Result<bool, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let t = setup.resolve_type_handle(params.type_)?;
 
@@ -1338,7 +1297,7 @@ impl Session {
         ctx: &Context,
         params: &GetIndexInfoOfTypeParams,
     ) -> Result<(CheckerSetup, TypeId, TypeId), GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let t = setup.resolve_type_handle(params.type_)?;
 
@@ -1375,7 +1334,7 @@ impl Session {
         ctx: &Context,
         params: &CheckerSymbolParams,
     ) -> Result<Option<SymbolResponse>, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let symbol = setup.resolve_symbol_handle(&params.symbol)?;
         let export_symbol = setup.checker.borrow().get_export_symbol_of_symbol(symbol);
@@ -1389,7 +1348,7 @@ impl Session {
         ctx: &Context,
         params: &CheckerSymbolParams,
     ) -> Result<bool, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let symbol = setup.resolve_symbol_handle(&params.symbol)?;
 
@@ -1407,7 +1366,7 @@ impl Session {
         ctx: &Context,
         params: &CheckerTypeParams,
     ) -> Result<Vec<Option<TypeResponse>>, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let t = setup.resolve_type_handle(params.type_)?;
         // The flags of a tuple are also on the type of `[]` in `f(...[])`, a
@@ -1428,7 +1387,7 @@ impl Session {
             results.push(
                 setup
                     .sd
-                    .new_type_response(&setup.project_id, &setup.checker, bt),
+                    .new_type_response(setup.project_id, &setup.checker, bt),
             );
         }
 
@@ -1442,7 +1401,7 @@ impl Session {
         ctx: &Context,
         params: &CheckerTypeParams,
     ) -> Result<Vec<Option<SymbolResponse>>, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let t = setup.resolve_type_handle(params.type_)?;
 
@@ -1470,7 +1429,7 @@ impl Session {
         ctx: &Context,
         params: &GetTypePropertyParams,
     ) -> Result<Vec<Option<SymbolResponse>>, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let t = setup.resolve_type_handle(params.type_)?;
 
@@ -1489,14 +1448,14 @@ impl Session {
         ctx: &Context,
         params: &GetTypePropertyParams,
     ) -> Result<Option<TypeResponse>, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let t = setup.resolve_type_handle(params.type_)?;
 
         let apparent = setup.checker.borrow_mut().get_apparent_type_exported(t);
         Ok(setup
             .sd
-            .new_type_response(&setup.project_id, &setup.checker, apparent))
+            .new_type_response(setup.project_id, &setup.checker, apparent))
     }
 
     // Go: api/session.go:4029 handleGetReducedType (ts#63899)
@@ -1506,14 +1465,14 @@ impl Session {
         ctx: &Context,
         params: &GetTypePropertyParams,
     ) -> Result<Option<TypeResponse>, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let t = setup.resolve_type_handle(params.type_)?;
 
         let reduced = setup.checker.borrow_mut().get_reduced_type_exported(t);
         Ok(setup
             .sd
-            .new_type_response(&setup.project_id, &setup.checker, reduced))
+            .new_type_response(setup.project_id, &setup.checker, reduced))
     }
 
     // Go: api/session.go:4046 handleGetIndexInfosOfType
@@ -1523,7 +1482,7 @@ impl Session {
         ctx: &Context,
         params: &CheckerTypeParams,
     ) -> Result<Vec<IndexInfoResponse>, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let t = setup.resolve_type_handle(params.type_)?;
 
@@ -1555,7 +1514,7 @@ impl Session {
         ctx: &Context,
         params: &GetTypePropertyParams,
     ) -> Result<Option<TypeResponse>, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let t = setup.resolve_type_handle(params.type_)?;
 
@@ -1569,7 +1528,7 @@ impl Session {
 
         Ok(setup
             .sd
-            .new_type_response(&setup.project_id, &setup.checker, constraint))
+            .new_type_response(setup.project_id, &setup.checker, constraint))
     }
 
     // Go: api/session.go:4130 handleGetDefaultFromTypeParameter
@@ -1579,7 +1538,7 @@ impl Session {
         ctx: &Context,
         params: &GetTypePropertyParams,
     ) -> Result<Option<TypeResponse>, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let t = setup.resolve_type_handle(params.type_)?;
 
@@ -1589,7 +1548,7 @@ impl Session {
             .get_default_from_type_parameter_exported(t);
         Ok(setup
             .sd
-            .new_type_response(&setup.project_id, &setup.checker, result))
+            .new_type_response(setup.project_id, &setup.checker, result))
     }
 
     // Go: api/session.go:4147 handleGetBaseConstraintOfType
@@ -1599,7 +1558,7 @@ impl Session {
         ctx: &Context,
         params: &CheckerTypeParams,
     ) -> Result<Option<TypeResponse>, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let t = setup.resolve_type_handle(params.type_)?;
 
@@ -1613,7 +1572,7 @@ impl Session {
 
         Ok(setup
             .sd
-            .new_type_response(&setup.project_id, &setup.checker, constraint))
+            .new_type_response(setup.project_id, &setup.checker, constraint))
     }
 
     // Go: api/session.go:4169 handleGetPropertyOfType
@@ -1623,7 +1582,7 @@ impl Session {
         ctx: &Context,
         params: &GetPropertyOfTypeParams,
     ) -> Result<Option<SymbolResponse>, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let t = setup.resolve_type_handle(params.type_)?;
 
@@ -1644,7 +1603,7 @@ impl Session {
         ctx: &Context,
         params: &GetPropertyOfTypeParams,
     ) -> Result<Option<TypeResponse>, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let t = setup.resolve_type_handle(params.type_)?;
 
@@ -1654,7 +1613,7 @@ impl Session {
             .get_type_of_property_of_type_exported(t, &params.name);
         Ok(setup
             .sd
-            .new_type_response(&setup.project_id, &setup.checker, prop_type))
+            .new_type_response(setup.project_id, &setup.checker, prop_type))
     }
 
     // Go: api/session.go:4207 handleGetConstantValue
@@ -1664,7 +1623,7 @@ impl Session {
         ctx: &Context,
         params: &CheckerNodeParams,
     ) -> Result<Option<ConstantValueResponse>, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let node = setup
             .sd
@@ -1689,7 +1648,7 @@ impl Session {
         ctx: &Context,
         params: &CheckerNodeParams,
     ) -> Result<Option<SignatureResponse>, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let node = setup
             .sd
@@ -1709,7 +1668,7 @@ impl Session {
         ctx: &Context,
         params: &CheckerNodeParams,
     ) -> Result<Option<SymbolResponse>, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let node = setup
             .sd
@@ -1735,7 +1694,7 @@ impl Session {
         ctx: &Context,
         params: &CheckerSymbolParams,
     ) -> Result<Option<SymbolResponse>, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let symbol = setup.resolve_symbol_handle(&params.symbol)?;
 
@@ -1750,7 +1709,7 @@ impl Session {
         ctx: &Context,
         params: &CheckerNodeParams,
     ) -> Result<Option<SymbolResponse>, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let node = setup
             .sd
@@ -1767,7 +1726,7 @@ impl Session {
         ctx: &Context,
         params: &CheckerNodeParams,
     ) -> Result<Option<SymbolResponse>, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let node = setup
             .sd
@@ -1783,7 +1742,7 @@ impl Session {
         ctx: &Context,
         params: &CheckerSymbolParams,
     ) -> Result<Option<SymbolResponse>, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let symbol = setup.resolve_symbol_handle(&params.symbol)?;
 
@@ -1798,7 +1757,7 @@ impl Session {
         ctx: &Context,
         params: &CheckerSymbolParams,
     ) -> Result<Option<SymbolResponse>, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let symbol = setup.resolve_symbol_handle(&params.symbol)?;
 
@@ -1814,7 +1773,7 @@ impl Session {
         ctx: &Context,
         params: &CheckerSymbolParams,
     ) -> Result<String, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let symbol = setup.resolve_symbol_handle(&params.symbol)?;
         if symbol.is_nil() {
@@ -1836,7 +1795,7 @@ impl Session {
         ctx: &Context,
         params: &CheckerSymbolParams,
     ) -> Result<Vec<Option<SymbolResponse>>, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let symbol = setup.resolve_symbol_handle(&params.symbol)?;
         if symbol.is_nil() {
@@ -1873,7 +1832,7 @@ impl Session {
         ctx: &Context,
         params: &CheckerSymbolParams,
     ) -> Result<Vec<JSDocTagInfo>, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let symbol = setup.resolve_symbol_handle(&params.symbol)?;
         if symbol.is_nil() {
@@ -1901,7 +1860,7 @@ impl Session {
         ctx: &Context,
         params: &CheckerSymbolParams,
     ) -> Result<String, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let symbol = setup.resolve_symbol_handle(&params.symbol)?;
         if symbol.is_nil() {
@@ -1919,7 +1878,7 @@ impl Session {
         ctx: &Context,
         params: &CheckerTypeParams,
     ) -> Result<Vec<Option<TypeResponse>>, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let t = setup.resolve_type_handle(params.type_)?;
         // Go's cast (`AsTypeReference`) is nil, or the target of an interface
@@ -1938,7 +1897,7 @@ impl Session {
             results.push(
                 setup
                     .sd
-                    .new_type_response(&setup.project_id, &setup.checker, ta),
+                    .new_type_response(setup.project_id, &setup.checker, ta),
             );
         }
 
@@ -1952,7 +1911,7 @@ impl Session {
         ctx: &Context,
         params: &CheckerSymbolParams,
     ) -> Result<Option<SymbolResponse>, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let symbol = setup.resolve_symbol_handle(&params.symbol)?;
         if symbol.is_nil() {
@@ -1986,7 +1945,7 @@ impl Session {
         ctx: &Context,
         params: &CheckerSymbolParams,
     ) -> Result<Option<SymbolResponse>, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let symbol = setup.resolve_symbol_handle(&params.symbol)?;
 
@@ -2004,7 +1963,7 @@ impl Session {
         ctx: &Context,
         params: &GetMemberInModuleExportsParams,
     ) -> Result<Option<SymbolResponse>, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let symbol = setup.resolve_symbol_handle(&params.symbol)?;
         if symbol.is_nil() {
@@ -2030,11 +1989,9 @@ impl Session {
         ctx: &Context,
         params: &GetTypePropertyParams,
     ) -> Result<Option<TypeResponse>, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
-        let t = setup
-            .sd
-            .resolve_type_handle(&params.project, params.type_)?;
+        let t = setup.sd.resolve_type_handle(params.project, params.type_)?;
 
         let result = setup
             .checker
@@ -2042,7 +1999,7 @@ impl Session {
             .get_true_type_of_conditional_type(cast_type(t, TypeKind::Conditional));
         Ok(setup
             .sd
-            .new_type_response(&params.project, &setup.checker, result))
+            .new_type_response(params.project, &setup.checker, result))
     }
 
     // Go: api/session.go:4508 handleGetFalseTypeOfConditionalType
@@ -2051,11 +2008,9 @@ impl Session {
         ctx: &Context,
         params: &GetTypePropertyParams,
     ) -> Result<Option<TypeResponse>, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
-        let t = setup
-            .sd
-            .resolve_type_handle(&params.project, params.type_)?;
+        let t = setup.sd.resolve_type_handle(params.project, params.type_)?;
 
         let result = setup
             .checker
@@ -2063,98 +2018,60 @@ impl Session {
             .get_false_type_of_conditional_type(cast_type(t, TypeKind::Conditional));
         Ok(setup
             .sd
-            .new_type_response(&params.project, &setup.checker, result))
+            .new_type_response(params.project, &setup.checker, result))
     }
 }
 
 impl SnapshotData {
-    // Go: api/session.go:4523 resolveNodeHandle
+    // Go: api/session.go:5675 resolveNodeHandle
     pub fn resolve_node_handle(
         &self,
         program: &compiler::NewProgram,
         handle: &NodeHandle,
     ) -> Result<Node, GoError> {
         let s = handle.0.as_str();
-        // Format: "index.kind.path" — we need index and path, kind is informational only.
-        let Some(first_dot) = s.bytes().position(|b| b == b'.') else {
-            return Err(errors::errorf(
+        let error = |before: &str, after: &str, mut wraps: Vec<GoError>| {
+            wraps.insert(0, ERR_CLIENT_ERROR.clone());
+            Err(errors::errorf(
                 format!(
-                    "{}: invalid node handle {}",
+                    "{}: {before}node handle {}{after}",
                     *ERR_CLIENT_ERROR,
                     gostd::strconv::quote(s)
                 ),
-                vec![ERR_CLIENT_ERROR.clone()],
-            ));
+                wraps,
+            ))
         };
-        let Some(second_dot) = s[first_dot + 1..].bytes().position(|b| b == b'.') else {
-            return Err(errors::errorf(
-                format!(
-                    "{}: invalid node handle {}",
-                    *ERR_CLIENT_ERROR,
-                    gostd::strconv::quote(s)
-                ),
-                vec![ERR_CLIENT_ERROR.clone()],
-            ));
+        let invalid = || error("invalid ", "", Vec::new());
+        // Request format: "index.#sourceFileID".
+        let Some((index_text, file_key)) = s.split_once('.') else {
+            return invalid();
         };
-        let second_dot = second_dot + first_dot + 1; // adjust to absolute index
-
-        let idx = match strconv_parse_uint(&s[..first_dot], 10, 32) {
+        let idx = match strconv_parse_uint(index_text, 10, 32) {
             Ok(idx) => idx,
-            Err(err) => {
-                return Err(errors::errorf(
-                    format!(
-                        "{}: invalid node handle {}: {}",
-                        *ERR_CLIENT_ERROR,
-                        gostd::strconv::quote(s),
-                        err
-                    ),
-                    vec![ERR_CLIENT_ERROR.clone(), err],
-                ));
-            }
+            Err(err) => return error("invalid ", &format!(": {err}"), vec![err]),
         };
-        // ts#64159
-        if !try_path_key_from_canonical(&s[second_dot + 1..]) {
-            return Err(errors::errorf(
-                format!(
-                    "{}: invalid node handle {}",
-                    *ERR_CLIENT_ERROR,
-                    gostd::strconv::quote(s)
-                ),
-                vec![ERR_CLIENT_ERROR.clone()],
-            ));
-        }
-        let path = tspath::Path::from(s[second_dot + 1..].to_string());
 
-        let source_file = program
-            .get_source_file_by_path(&path)
-            .map_or(Node::NIL, |f| f.root);
-        if source_file.is_nil() {
-            return Err(errors::errorf(
-                format!(
-                    "{}: node handle {} could not be resolved (file may not be loaded or handle may be stale)",
-                    *ERR_CLIENT_ERROR,
-                    gostd::strconv::quote(s)
-                ),
-                vec![ERR_CLIENT_ERROR.clone()],
-            ));
+        let node_id = file_key
+            .strip_prefix('#')
+            .and_then(|id| strconv_parse_uint(id, 10, 64).ok())
+            .unwrap_or(0);
+        if node_id == 0 {
+            return invalid();
         }
-        let table = encoder::get_node_index_table(source_file);
-
+        let source_file = program.get_source_file_by_node_id(node_id);
         // PORT: Go also checks `table != nil`; the Rust table is never nil.
-        if idx < table.nodes.len() as u64 {
-            let node = table.nodes[idx as usize];
-            if node.is_some() {
+        if source_file.is_some() {
+            let table = encoder::get_node_index_table(source_file);
+            let node = table.nodes.get(idx as usize).copied();
+            if let Some(node) = node.filter(|node| node.is_some()) {
                 return Ok(node);
             }
         }
-        Err(errors::errorf(
-            format!(
-                "{}: node handle {} could not be resolved (file may not be loaded or handle may be stale)",
-                *ERR_CLIENT_ERROR,
-                gostd::strconv::quote(s)
-            ),
-            vec![ERR_CLIENT_ERROR.clone()],
-        ))
+        error(
+            "",
+            " could not be resolved (file may not be loaded or handle may be stale)",
+            Vec::new(),
+        )
     }
 }
 
@@ -2469,7 +2386,7 @@ impl Session {
     ) -> Result<Vec<DiagnosticResponse>, GoError> {
         let sd = self.get_snapshot_data(params.snapshot)?;
 
-        let program = &sd.get_program(&params.project)?;
+        let program = &sd.get_program(params.project)?;
         // Current for the whole handler (session_p1.rs header).
         let _program = ls_program::enter(program);
 
@@ -2544,7 +2461,7 @@ impl Session {
     ) -> Result<Vec<DiagnosticResponse>, GoError> {
         let sd = self.get_snapshot_data(params.snapshot)?;
 
-        let program = &sd.get_program(&params.project)?;
+        let program = &sd.get_program(params.project)?;
         // Current for the whole handler (session_p1.rs header).
         let _program = ls_program::enter(program);
 
@@ -2561,7 +2478,7 @@ impl Session {
     ) -> Result<Vec<DiagnosticResponse>, GoError> {
         let sd = self.get_snapshot_data(params.snapshot)?;
 
-        let program = &sd.get_program(&params.project)?;
+        let program = &sd.get_program(params.project)?;
         // Current for the whole handler (session_p1.rs header).
         let _program = ls_program::enter(program);
 
@@ -2579,7 +2496,7 @@ impl Session {
         let ctx = &core_context::with_checker_lifetime(ctx, CheckerLifetime::DIAGNOSTICS);
         let sd = self.get_snapshot_data(params.snapshot)?;
 
-        let proj = sd.get_project(&params.project)?;
+        let proj = sd.get_project(params.project)?;
 
         let program = proj.borrow().get_program();
         let Some(program) = program else {
@@ -2641,7 +2558,7 @@ impl Session {
         ctx: &Context,
         params: &GetReferencesToSymbolInFileParams,
     ) -> Result<Vec<NodeHandle>, GoError> {
-        let setup = self.setup_checker(ctx, params.snapshot, &params.project)?;
+        let setup = self.setup_checker(ctx, params.snapshot, params.project)?;
 
         let symbol = setup.resolve_symbol_handle(&params.symbol)?;
         if symbol.is_nil() {
@@ -2685,7 +2602,7 @@ impl Session {
         params: &GetSignatureUsagesParams,
     ) -> Result<Vec<SignatureUsageResponse>, GoError> {
         let sd = self.get_snapshot_data(params.snapshot)?;
-        let program = &sd.get_program(&params.project)?;
+        let program = &sd.get_program(params.project)?;
         // Current for the whole handler (session_p1.rs header).
         let _program = ls_program::enter(program);
 
@@ -2695,7 +2612,7 @@ impl Session {
         }
 
         let lang_svc =
-            self.setup_language_service(&sd.snapshot, Rc::clone(program), &params.project, "")?;
+            self.setup_language_service(&sd.snapshot, Rc::clone(program), params.project, "")?;
 
         let usages = lang_svc.get_signature_usages(ctx, signature_decl);
         // PORT: Go `usages == nil`. Go returns a nil slice exactly when there
@@ -2749,7 +2666,7 @@ impl Session {
             let lang_svc = self.setup_language_service(
                 snapshot,
                 Rc::clone(program),
-                &params.project,
+                params.project,
                 source_file_file_name(source_file),
             )?;
             // PORT: Go converts the uint32 position to a 64-bit int, and
@@ -2826,7 +2743,7 @@ impl Session {
             Ok((result, source_file))
         };
 
-        let mut program = sd.get_program(&params.project)?;
+        let mut program = sd.get_program(params.project)?;
         // Current for the whole handler (session_p1.rs header).
         let mut program_guard = ls_program::enter(&program);
         let mut result = run(&sd.snapshot, &program);
@@ -2872,9 +2789,10 @@ impl Session {
             if let Some(err) = ctx.err() {
                 return Err(err);
             }
-            // ts#64319: looked up by project ID.
-            let project_id = &params.project;
-            let proj = prepared_snapshot.project_collection.get_project(project_id);
+            let project_id = params.project;
+            let proj = prepared_snapshot
+                .project_collection
+                .get_project_by_handle(project_id);
             let Some(proj) = proj else {
                 return Err(errors::errorf(
                     format!("{}: project {} not found", *ERR_CLIENT_ERROR, project_id.0),
@@ -2926,7 +2844,7 @@ impl Session {
                 });
             }
             if item.symbol.is_some() {
-                entry.symbol = sd.new_symbol_response(item.symbol, &params.project);
+                entry.symbol = sd.new_symbol_response(item.symbol, params.project);
             }
             entries.push(entry);
         }
@@ -2944,7 +2862,7 @@ impl Session {
         params: &GetReferencedSymbolsForNodeParams,
     ) -> Result<Vec<ReferencedSymbolEntry>, GoError> {
         let sd = self.get_snapshot_data(params.snapshot)?;
-        let program = &sd.get_program(&params.project)?;
+        let program = &sd.get_program(params.project)?;
         // Current for the whole handler (session_p1.rs header).
         let _program = ls_program::enter(program);
 
@@ -2954,7 +2872,7 @@ impl Session {
         }
 
         let lang_svc =
-            self.setup_language_service(&sd.snapshot, Rc::clone(program), &params.project, "")?;
+            self.setup_language_service(&sd.snapshot, Rc::clone(program), params.project, "")?;
 
         let source_files: Vec<Node> = program.get_source_files().iter().map(|f| f.root).collect();
         // PORT: Go passes `params.Position` on unchanged. Its only use is a
@@ -3004,7 +2922,7 @@ impl Session {
                 if symbol_owner_file(sym).is_none() {
                     sd.keep_checker(&checker);
                 }
-                re.symbol = sd.new_symbol_response(sym, &params.project);
+                re.symbol = sd.new_symbol_response(sym, params.project);
             }
             result.push(re);
         }
@@ -3262,46 +3180,6 @@ fn strconv_parse_uint(s: &str, base: u32, bit_size: u32) -> Result<u64, GoError>
     Ok(n)
 }
 
-// Go: api/session.go:3543 decodePrintNode (ts#64320)
-pub fn decode_print_node(encoded: &str) -> Result<Node, GoError> {
-    let data = match base64_std_encoding_decode_string(encoded) {
-        Ok(data) => data,
-        Err(err) => {
-            return Err(errors::errorf(
-                format!("{}: invalid base64 data: {}", *ERR_CLIENT_ERROR, err),
-                vec![ERR_CLIENT_ERROR.clone(), err],
-            ));
-        }
-    };
-
-    let node = match encoder::decode_nodes(&data) {
-        Ok(node) => node,
-        Err(err) => {
-            return Err(errors::errorf(
-                format!("{}: failed to decode AST: {}", *ERR_CLIENT_ERROR, err),
-                vec![ERR_CLIENT_ERROR.clone(), err],
-            ));
-        }
-    };
-    Ok(node)
-}
-
-// Go: api/session.go:3556 newPrinter (ts#64320)
-// PORT: private, so it does not collide with `printer::new_printer` in the
-// api prelude; it calls that one by path.
-fn new_printer(params: &PrintNodeParams) -> crate::printer::Printer {
-    crate::printer::new_printer(
-        PrinterOptions {
-            preserve_source_newlines: params.preserve_source_newlines,
-            never_ascii_escape: params.never_ascii_escape,
-            terminate_unterminated_literals: params.terminate_unterminated_literals,
-            ..Default::default()
-        },
-        PrintHandlers::default(),
-        None,
-    )
-}
-
 /// Whether Go's `getCompletionsAtPosition` (ls/completions.go:402) reads
 /// a position past the text of `file` first in the JSDoc snippet slice
 /// (ls/jsdoc_snippet.go:77), with the trigger character `trigger` and
@@ -3339,7 +3217,7 @@ pub enum ResolvedSymbolReference {
     /// A snapshot-owned symbol.
     Snapshot {
         sd: Rc<SnapshotData>,
-        project: project::ID,
+        project: project::Handle,
         symbol: SymbolId,
     },
 }

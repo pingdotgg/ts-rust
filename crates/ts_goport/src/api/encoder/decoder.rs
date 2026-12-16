@@ -13,6 +13,7 @@ use crate::api::encoder::prelude::*;
 use crate::frontend::parser::{ExternalModuleIndicatorOptions, SourceFileParseOptions};
 use crate::frontend::tspath::Path;
 use crate::gostd::errors;
+use crate::scanner_util::{go_string_from_bytes, go_value_from_bytes};
 
 // Go: api/encoder/decoder.go:14 astDecoder
 /// astDecoder reconstructs real *ast.Node objects from binary-encoded data.
@@ -52,11 +53,20 @@ pub fn decode_source_file(data: &[u8]) -> Result<Node, GoError> {
 // Go: api/encoder/decoder.go:45 DecodeNodes
 /// DecodeNodes decodes binary-encoded AST data into a tree of *ast.Node objects.
 pub fn decode_nodes(data: &[u8]) -> Result<Node, GoError> {
-    let mut d = new_ast_decoder(data)?;
-    d.decode()
+    decode_nodes_with_callback(data, &mut |_, _| {})
 }
 
-// Go: api/encoder/decoder.go:53 newASTDecoder
+// Go: api/encoder/decoder.go:50 DecodeNodesWithCallback
+// PORT: the callback goes to `decode`, not into the decoder.
+pub fn decode_nodes_with_callback(
+    data: &[u8],
+    on_node_decoded: &mut dyn FnMut(Node, usize),
+) -> Result<Node, GoError> {
+    let mut d = new_ast_decoder(data)?;
+    d.decode(on_node_decoded)
+}
+
+// Go: api/encoder/decoder.go:58 newASTDecoder
 pub fn new_ast_decoder(data: &[u8]) -> Result<AstDecoder<'_>, GoError> {
     if data.len() < HEADER_SIZE {
         return Err(errors::errorf(
@@ -116,7 +126,7 @@ pub fn new_ast_decoder(data: &[u8]) -> Result<AstDecoder<'_>, GoError> {
     // Convert entire string data region to a single Go string upfront.
     // Substringing a Go string shares the backing array, so subsequent
     // getString calls produce substrings with zero allocations.
-    d.all_string_data = &data[d.str_data as usize..];
+    d.all_string_data = &data[d.str_data as usize..d.ext_data as usize];
 
     Ok(d)
 }
@@ -131,20 +141,39 @@ impl AstDecoder<'_> {
         )
     }
 
-    // Go: api/encoder/decoder.go:111 (*astDecoder).getString
-    // PORT: Go substrings may hold any bytes. A Rust `String` is UTF-8, so
-    // bytes that are not UTF-8 become U+FFFD. The encoder writes UTF-8 text
-    // only, so its output decodes unchanged. A bad range panics as in Go.
-    pub fn get_string(&self, idx: u32) -> String {
-        String::from_utf8_lossy(self.get_string_bytes(idx)).into_owned()
+    // Go: api/encoder/decoder.go:117 (*astDecoder).getString
+    // PORT: Go substrings may hold any bytes. This is their value form (see
+    // `gostring`): a lone surrogate of the client is one unit.
+    pub fn get_string(&self, idx: u32) -> Result<String, GoError> {
+        self.get_string_bytes(idx)
+            .map(|bytes| go_value_from_bytes(bytes).into_owned())
+    }
+
+    /// PORT: Go `getString(idx)` for the text of a source file. It is in the
+    /// form of a file that was read, which the position map counts in.
+    fn get_file_text(&self, idx: u32) -> Result<String, GoError> {
+        self.get_string_bytes(idx)
+            .map(|bytes| go_string_from_bytes(bytes.to_vec()))
     }
 
     /// PORT: the bytes of Go `getString(idx)`, for a Go `%q` of them.
-    fn get_string_bytes(&self, idx: u32) -> &[u8] {
-        let off_base = self.str_table as i64 + idx as i64 * 4;
+    fn get_string_bytes(&self, idx: u32) -> Result<&[u8], GoError> {
+        let off_base = i64::from(self.str_table) + i64::from(idx) * 4;
+        if off_base + 8 > i64::from(self.str_data) {
+            return Err(errors::new(format!(
+                "invalid string index {idx}: offset pair exceeds string offsets section"
+            )));
+        }
         let start = read_le32(self.raw, off_base);
         let end = read_le32(self.raw, off_base + 4);
-        &self.all_string_data[start as usize..end as usize]
+        self.all_string_data
+            .get(start as usize..end as usize)
+            .ok_or_else(|| {
+                errors::new(format!(
+                    "invalid string offsets for index {idx}: [{start}:{end}] exceeds string data length {}",
+                    self.all_string_data.len()
+                ))
+            })
     }
 
     // Go: api/encoder/decoder.go:120 (*astDecoder).collectChildren
@@ -171,8 +200,11 @@ impl AstDecoder<'_> {
         child_buf
     }
 
-    // Go: api/encoder/decoder.go:138 (*astDecoder).decode
-    pub fn decode(&mut self) -> Result<Node, GoError> {
+    // Go: api/encoder/decoder.go:150 (*astDecoder).decode
+    pub fn decode(
+        &mut self,
+        on_node_decoded: &mut dyn FnMut(Node, usize),
+    ) -> Result<Node, GoError> {
         if self.node_count < 2 {
             return Err(errors::new("no nodes to decode"));
         }
@@ -180,13 +212,21 @@ impl AstDecoder<'_> {
         self.nodes = vec![Node::NIL; self.node_count as usize];
         self.node_lists = vec![NodeList::NIL; self.node_count as usize];
 
+        // Encoded positions are UTF-16 offsets into the root source file's text.
+        let position_map = self.root_position_map()?;
+        // A synthesized position is negative and stays as it is.
+        let position = |encoded: u32| match &position_map {
+            Some(map) if encoded as i32 >= 0 => map.utf16_to_utf8(encoded as i32),
+            _ => encoded as i32,
+        };
+
         // Process bottom-up so children exist before parents.
         for i in (1..self.node_count).rev() {
             let kind = self.node_field(i, NODE_OFFSET_KIND);
             let pos = self.node_field(i, NODE_OFFSET_POS);
             let end = self.node_field(i, NODE_OFFSET_END);
             let data = self.node_field(i, NODE_OFFSET_DATA);
-            let loc = TextRange::new(pos as i32, end as i32);
+            let loc = TextRange::new(position(pos), position(end));
             let child_indices = self.collect_children(i);
 
             if kind == SYNTAX_KIND_NODE_LIST {
@@ -225,10 +265,25 @@ impl AstDecoder<'_> {
                     source_file.is_declaration_file = flags.intersects(NodeFlags::AMBIENT);
                 });
             }
+            on_node_decoded(node, i as usize);
             self.nodes[i as usize] = node;
         }
 
         Ok(self.nodes[1])
+    }
+
+    // Go: api/encoder/decoder.go:219 (*astDecoder).rootPositionMap
+    /// rootPositionMap returns the position map of the root source file's text, or nil if the
+    /// root is not a source file or its UTF-16 and UTF-8 offsets are identical.
+    fn root_position_map(&self) -> Result<Option<PositionMap>, GoError> {
+        if self.node_field(1, NODE_OFFSET_KIND) != u32::from(SyntaxKind::SourceFile.0) {
+            return Ok(None);
+        }
+        let data = self.node_field(1, NODE_OFFSET_DATA) & NODE_DATA_STRING_INDEX_MASK;
+        let ext_off = i64::from(self.ext_data) + i64::from(data);
+        let text = self.get_file_text(read_le32(self.raw, ext_off))?;
+        let position_map = compute_position_map(&text);
+        Ok((!position_map.is_ascii_only()).then_some(position_map))
     }
 
     // Go: api/encoder/decoder.go:183 (*astDecoder).getModifierList
@@ -333,24 +388,23 @@ impl AstDecoder<'_> {
         // ts#64320
         let language_variant = LanguageVariant(read_le32(self.raw, ext_off + 12) as i32);
         let script_kind = ScriptKind(read_le32(self.raw, ext_off + 16) as i32);
-        let text = self.get_string(text_idx);
-        let file_name = self.get_string(file_name_idx);
-        let path = self.get_string(path_idx);
+        let text = self.get_file_text(text_idx)?;
+        let file_name = self.get_string(file_name_idx)?;
+        let path = self.get_string(path_idx)?;
         // ts#64159 (Go N' api/encoder/decoder.go:270): the path is a
         // canonical path key and the file name a rooted normalized path.
         if !crate::api::try_path_key_from_canonical(&path) {
             return Err(errors::new(format!(
                 "invalid source file path {}",
-                crate::gostd::strconv::quote_bytes(self.get_string_bytes(path_idx))
+                crate::gostd::strconv::quote_bytes(self.get_string_bytes(path_idx)?)
             )));
         }
         // ts#64216
         if !crate::api::try_rooted_path_from_normalized(&file_name) {
-            // Go `%q` of the name's bytes (`file_name` has U+FFFD for
-            // bytes that are not valid UTF-8).
+            // Go `%q` of the name's bytes.
             return Err(errors::new(format!(
                 "invalid source file name {}",
-                crate::gostd::strconv::quote_bytes(self.get_string_bytes(file_name_idx))
+                crate::gostd::strconv::quote_bytes(self.get_string_bytes(file_name_idx)?)
             )));
         }
 
@@ -423,7 +477,6 @@ mod tests {
     use super::*;
     use crate::flags::ScriptKind;
     use crate::frontend::parser;
-    use crate::scanner_util::go_string_from_bytes;
 
     // Go `%q` of a bad source file name quotes its bytes (decoder.go:271,
     // wrapped at :172). The encoder writes the Go bytes of the name

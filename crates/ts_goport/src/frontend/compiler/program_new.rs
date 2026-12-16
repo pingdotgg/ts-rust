@@ -177,6 +177,8 @@ pub struct NewProgram {
     pub package_names: LazyValue<Rc<PackageNamesInfo>>,
     // Go `hasTSFileOnce` plus `hasTSFile`.
     pub has_ts_file: OnceCell<bool>,
+    // Go `sourceFilesByNodeIDOnce` plus `sourceFilesByNodeID`: the roots of the files.
+    pub source_files_by_node_id: OnceCell<FxHashMap<u64, Node>>,
 }
 
 impl std::ops::Deref for NewProgram {
@@ -544,6 +546,7 @@ fn new_program_of_parts(
         known_symlinks: LazyValue::default(),
         package_names: LazyValue::default(),
         has_ts_file: OnceCell::new(),
+        source_files_by_node_id: OnceCell::new(),
     };
     p.init_checker_pool();
     p.verify_compiler_options();
@@ -706,6 +709,7 @@ impl NewProgram {
             known_symlinks: LazyValue::default(),
             package_names: LazyValue::default(),
             has_ts_file: OnceCell::new(),
+            source_files_by_node_id: OnceCell::new(),
         };
         result
             .unresolved_imports

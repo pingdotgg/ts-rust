@@ -35,121 +35,175 @@ fn test_compiler_options_input() {
     assert_eq!(compiler_options.out_dir, "/project/dist");
 }
 
-// Go: api/proto_test.go:30 TestDocumentIdentifierUnmarshalJSON (ts#64159 cases)
+// Go: api/proto_test.go:30 TestDocumentIdentifierUnmarshalJSON (ts#64159, ts#65646)
 #[test]
 fn test_document_identifier_unmarshal_json() {
-    struct Test {
-        name: &'static str,
-        input: &'static str,
-        file_name: &'static str,
-        uri: &'static str,
-        err: &'static str,
+    /// What a case gives: Go `fileName`, `uri` with `resolved` ("": not
+    /// tested), or `err`.
+    enum Want {
+        FileName(&'static str),
+        Uri(&'static str, &'static str),
+        Err(&'static str),
     }
+    use Want::{Err as Fails, FileName, Uri};
     let tests = [
-        Test {
-            name: "plain string",
-            input: r#""foo.ts""#,
-            file_name: "foo.ts",
-            uri: "",
-            err: "",
-        },
-        Test {
-            name: "uri object",
-            input: r#"{"uri":"file:///foo.ts"}"#,
-            file_name: "",
-            uri: "file:///foo.ts",
-            err: "",
-        },
-        Test {
-            name: "uri object with unknown fields",
-            input: r#"{"uri":"file:///foo.ts","extra":true}"#,
-            file_name: "",
-            uri: "file:///foo.ts",
-            err: "",
-        },
-        // ts#64159
-        Test {
-            name: "uri object with nested unknown field",
-            input: r#"{"extra":{"nested":true},"uri":"file:///foo.ts"}"#,
-            file_name: "",
-            uri: "file:///foo.ts",
-            err: "",
-        },
-        // ts#64159: was no error.
-        Test {
-            name: "empty object",
-            input: "{}",
-            file_name: "",
-            uri: "",
-            err: "object must contain uri",
-        },
-        // ts#64159
-        Test {
-            name: "empty file name",
-            input: r#""""#,
-            file_name: "",
-            uri: "",
-            err: "file name must not be empty",
-        },
-        Test {
-            name: "empty uri",
-            input: r#"{"uri":""}"#,
-            file_name: "",
-            uri: "",
-            err: "uri must be a non-empty string",
-        },
-        Test {
-            name: "non-string uri",
-            input: r#"{"uri":42}"#,
-            file_name: "",
-            uri: "",
-            err: "uri must be a non-empty string",
-        },
-        Test {
-            name: "duplicate uri",
-            input: r#"{"uri":"file:///foo.ts","uri":"file:///bar.ts"}"#,
-            file_name: "",
-            uri: "",
-            err: r#"duplicate object member name "uri""#,
-        },
-        Test {
-            name: "invalid type",
-            input: "42",
-            file_name: "",
-            uri: "",
-            err: "expected string or object, got number",
-        },
+        ("plain string", r#""foo.ts""#, FileName("foo.ts")),
+        (
+            "uri object",
+            r#"{"uri":"file:///foo.ts"}"#,
+            Uri("file:///foo.ts", ""),
+        ),
+        (
+            "file uri with one slash",
+            r#"{"uri":"file:/workspace/sub/src/index.ts"}"#,
+            Uri(
+                "file:///workspace/sub/src/index.ts",
+                "/workspace/sub/src/index.ts",
+            ),
+        ),
+        (
+            "file uri with opaque path",
+            r#"{"uri":"file:workspace/sub/src/index.ts"}"#,
+            Uri(
+                "file:///workspace/sub/src/index.ts",
+                "/workspace/sub/src/index.ts",
+            ),
+        ),
+        (
+            "uri without scheme",
+            r#"{"uri":"/workspace/sub/src/index.ts"}"#,
+            Uri(
+                "file:///workspace/sub/src/index.ts",
+                "/workspace/sub/src/index.ts",
+            ),
+        ),
+        (
+            "escaped file uri",
+            r#"{"uri":"file:/workspace/file%20name.ts"}"#,
+            Uri(
+                "file:///workspace/file%20name.ts",
+                "/workspace/file name.ts",
+            ),
+        ),
+        (
+            "escaped opaque file uri",
+            r#"{"uri":"file:workspace/file%20name.ts"}"#,
+            Uri(
+                "file:///workspace/file%20name.ts",
+                "/workspace/file name.ts",
+            ),
+        ),
+        (
+            "invalid opaque file uri escape",
+            r#"{"uri":"file:workspace/file%xx.ts"}"#,
+            Fails("invalid URI"),
+        ),
+        (
+            "file uri with authority",
+            r#"{"uri":"file://server/share/index.ts"}"#,
+            Uri("file://server/share/index.ts", "//server/share/index.ts"),
+        ),
+        (
+            "empty file uri path",
+            r#"{"uri":"file://"}"#,
+            Uri("file:///", "/"),
+        ),
+        (
+            "untitled uri",
+            r#"{"uri":"untitled:Untitled-1"}"#,
+            Uri("untitled:Untitled-1", ""),
+        ),
+        (
+            "remote uri",
+            r#"{"uri":"vscode-remote://ssh-remote+host/workspace/file%20name.ts?query#fragment"}"#,
+            Uri(
+                "vscode-remote://ssh-remote+host/workspace/file%20name.ts?query#fragment",
+                "",
+            ),
+        ),
+        (
+            "file uri as plain file name",
+            r#""file:/workspace/sub/src/index.ts""#,
+            FileName("file:/workspace/sub/src/index.ts"),
+        ),
+        (
+            "invalid uri escape",
+            r#"{"uri":"file:///test%xx.ts"}"#,
+            Fails("invalid URI"),
+        ),
+        (
+            "invalid non-file uri",
+            r#"{"uri":"vscode-remote://host/test%xx.ts"}"#,
+            Fails("invalid URI"),
+        ),
+        (
+            "file uri path without authority",
+            r#"{"uri":"file:////server/share"}"#,
+            Fails("invalid URI"),
+        ),
+        (
+            "uri object with unknown fields",
+            r#"{"uri":"file:///foo.ts","extra":true}"#,
+            Uri("file:///foo.ts", ""),
+        ),
+        (
+            "uri object with nested unknown field",
+            r#"{"extra":{"nested":true},"uri":"file:///foo.ts"}"#,
+            Uri("file:///foo.ts", ""),
+        ),
+        ("empty object", "{}", Fails("object must contain uri")),
+        (
+            "empty file name",
+            r#""""#,
+            Fails("file name must not be empty"),
+        ),
+        (
+            "empty uri",
+            r#"{"uri":""}"#,
+            Fails("uri must be a non-empty string"),
+        ),
+        (
+            "null uri",
+            r#"{"uri":null}"#,
+            Fails("uri must be a non-empty string"),
+        ),
+        (
+            "non-string uri",
+            r#"{"uri":42}"#,
+            Fails("uri must be a non-empty string"),
+        ),
+        (
+            "duplicate uri",
+            r#"{"uri":"file:///foo.ts","uri":"file:///bar.ts"}"#,
+            Fails(r#"duplicate object member name "uri""#),
+        ),
+        (
+            "invalid type",
+            "42",
+            Fails("expected string or object, got number"),
+        ),
     ];
 
     let mut t = Subtests::new("TestDocumentIdentifierUnmarshalJSON");
-    for tt in &tests {
-        t.run(tt.name, || {
+    for (name, input, want) in &tests {
+        t.run(name, || {
             let mut d = DocumentIdentifier::default();
-            let err = json_unmarshal(tt.input.as_bytes(), &mut d, &[]);
-            if !tt.err.is_empty() {
-                // Go: assert.ErrorContains(t, err, tt.err)
-                match err {
-                    Ok(()) => {
-                        return Err(format!(
-                            "expected an error containing {:?}, got nil",
-                            tt.err
-                        ));
-                    }
-                    Err(err) if !err.to_string().contains(tt.err) => {
-                        return Err(format!(
-                            "expected error {:?} to contain {:?}",
-                            err.to_string(),
-                            tt.err
-                        ));
-                    }
-                    Err(_) => return Ok(()),
+            let result = json_unmarshal(input.as_bytes(), &mut d, &[]);
+            let (file_name, uri, resolved) = match (want, result) {
+                (Fails(want), Err(err)) if err.to_string().contains(want) => return Ok(()),
+                (Fails(want), result) => {
+                    return Err(format!("{result:?} is no error that contains {want:?}"));
                 }
+                (_, Err(err)) => return Err(format!("error is not nil: {err}")),
+                (FileName(file_name), Ok(())) => (*file_name, "", ""),
+                (Uri(uri, resolved), Ok(())) => ("", *uri, *resolved),
+            };
+            assert_eq!(d.file_name, file_name);
+            assert_eq!(d.uri.0, uri);
+            if !resolved.is_empty() {
+                assert_eq!(d.to_file_name("/cwd"), resolved);
+                assert_eq!(d.to_uri("/cwd").0, uri);
             }
-            if let Err(err) = err {
-                return Err(format!("assertion failed: error is not nil: {err}"));
-            }
-            assert_eq!(d.file_name, tt.file_name);
-            assert_eq!(d.uri.0, tt.uri);
             Ok(())
         });
     }

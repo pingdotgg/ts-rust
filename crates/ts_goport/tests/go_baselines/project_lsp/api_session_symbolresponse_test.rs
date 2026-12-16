@@ -30,7 +30,7 @@ use super::util::bg;
 const CLASS_TEXT: &str = "export class C { property = 1 }";
 
 // Go: session_symbolresponse_test.go:18 parseAndBind
-fn parse_and_bind(file_name: &str, text: &'static str) -> Arc<SourceFile> {
+pub fn parse_and_bind(file_name: &str, text: &'static str) -> Arc<SourceFile> {
     let file = parse(file_name, text);
     bind(&file);
     file
@@ -95,8 +95,8 @@ impl TestSession {
             },
         ))
         .expect("a default project")
-        .id;
-        let setup = nil_error(session.setup_checker(&ctx, snapshot, &project));
+        .handle;
+        let setup = nil_error(session.setup_checker(&ctx, snapshot, project));
         Self {
             project_session,
             session,
@@ -132,10 +132,8 @@ impl TestSession {
     }
 }
 
-/// Go `project.ID("/tsconfig.json")`, the canonical project of the tests.
-fn tsconfig() -> project::ID {
-    project::ID("/tsconfig.json".to_string())
-}
+/// Go `project.Handle(1)`, the canonical project of the tests.
+const PROJECT: project::Handle = project::Handle(1);
 
 child_test! {
     // Go: session_symbolresponse_test.go:37 TestFileSymbolResponseSerializesDescriptorOnce
@@ -156,7 +154,7 @@ child_test! {
         let sd = session.new_test_snapshot_data();
 
         let response = sd
-            .new_symbol_response(first_statement(&source_file).symbol(), &tsconfig())
+            .new_symbol_response(first_statement(&source_file).symbol(), PROJECT)
             .expect("a symbol response");
         assert_eq!(response.reference.kind, SymbolOwnerKind::FILE);
         assert_eq!(sd.symbol_registry.borrow().len(), 0);
@@ -177,7 +175,7 @@ child_test! {
         let sd = session.new_test_snapshot_data();
 
         let response = sd
-            .new_symbol_response(symbol, &tsconfig())
+            .new_symbol_response(symbol, PROJECT)
             .expect("a symbol response");
         assert_eq!(response.reference.kind, SymbolOwnerKind::SNAPSHOT);
         let resolved = nil_error(sd.resolve_symbol_handle(response.reference.id));
@@ -222,7 +220,7 @@ child_test! {
         let sd = session.new_test_snapshot_data();
 
         let response = sd
-            .new_symbol_response(class, &tsconfig())
+            .new_symbol_response(class, PROJECT)
             .expect("a symbol response");
         assert_eq!(response.reference.kind, SymbolOwnerKind::SNAPSHOT);
         assert!(response.reference.file.is_none());

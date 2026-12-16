@@ -21,7 +21,9 @@ use ts_goport::gostd::{Context, GoError};
 use ts_goport::lsp::lsproto;
 use ts_goport::project::{self, FileHandle};
 
-use super::api_util::{doc, nil_error, no_lib, program_params, project_program, snapshot_of};
+use super::api_util::{
+    created_program, doc, nil_error, no_lib, program_params, project_program, snapshot_of,
+};
 use super::projecttestutil::{self, files};
 use super::requestfilesystem_test::{files as request_files, removed};
 use super::util::{bg, path, text, uri};
@@ -703,9 +705,7 @@ child_test! {
         ));
 
         let snapshot = nil_error(session.get_snapshot_data(created.snapshot));
-        let program = nil_error(snapshot.get_program(
-            &created.operation.as_ref().unwrap().created_programs.as_ref().unwrap()[0].as_id(),
-        ));
+        let program = nil_error(snapshot.get_program(created_program(&session, &created)));
         assert!(program.get_source_file("/new.ts").is_some());
         session.close();
         project_session.close();
@@ -992,7 +992,7 @@ child_test! {
 
         let emit_params = EmitParams {
             snapshot: layered.snapshot,
-            project: base.projects[0].id.clone(),
+            project: base.projects[0].handle,
             ..Default::default()
         };
         let emitted = nil_error(session.handle_emit(&ctx, &emit_params));

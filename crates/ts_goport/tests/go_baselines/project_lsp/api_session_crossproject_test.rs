@@ -57,8 +57,8 @@ struct Api {
     session: Rc<api::Session>,
     ctx: Context,
     snapshot: SnapshotID,
-    a: project::ID,
-    b: project::ID,
+    a: project::Handle,
+    b: project::Handle,
 }
 
 impl Api {
@@ -89,8 +89,7 @@ impl Api {
                 .iter()
                 .find(|p| p.config_file_name.as_deref() == Some(config))
                 .unwrap_or_else(|| panic!("no project {config}"))
-                .id
-                .clone()
+                .handle
         };
         let (a, b) = (id(A_CONFIG), id(B_CONFIG));
         Self {
@@ -120,7 +119,7 @@ impl Api {
 
     /// `updateSnapshot` with a layer of `layer` and `ensurePrograms.all`.
     fn edit(&mut self, layer: &[(&str, &str)]) {
-        let b_before = project_program(&snapshot_of(&self.session, self.snapshot), &self.b.0);
+        let b_before = project_program(&snapshot_of(&self.session, self.snapshot), B_CONFIG);
         self.snapshot = nil_error(self.session.handle_update_snapshot(
             &self.ctx,
             &UpdateSnapshotParams {
@@ -145,22 +144,25 @@ impl Api {
         .snapshot;
         let snapshot = snapshot_of(&self.session, self.snapshot);
         assert_eq!(
-            text(&project_program(&snapshot, &self.a.0), X_TS),
+            text(&project_program(&snapshot, A_CONFIG), X_TS),
             layer[0].1
         );
-        assert!(Rc::ptr_eq(
-            &project_program(&snapshot, &self.b.0),
-            &b_before
-        ));
+        assert!(Rc::ptr_eq(&project_program(&snapshot, B_CONFIG), &b_before));
     }
 
     /// The symbol at the first `name` in `file`, on `project`.
-    fn symbol(&self, project: &project::ID, file: &str, text: &str, name: &str) -> SymbolReference {
+    fn symbol(
+        &self,
+        project: project::Handle,
+        file: &str,
+        text: &str,
+        name: &str,
+    ) -> SymbolReference {
         nil_error(self.session.handle_get_symbol_at_position(
             &self.ctx,
             &GetSymbolAtPositionParams {
                 snapshot: self.snapshot,
-                project: project.clone(),
+                project,
                 file: doc(file),
                 position: text.find(name).expect("the name") as u32,
             },
@@ -172,21 +174,21 @@ impl Api {
     /// Go `getTypeOfSymbol(symbol)` on `project`.
     fn type_of(
         &self,
-        project: &project::ID,
+        project: project::Handle,
         symbol: &SymbolReference,
     ) -> Result<Option<api::TypeResponse>, ts_goport::gostd::GoError> {
         self.session.handle_get_type_of_symbol(
             &self.ctx,
             &GetTypeOfSymbolParams {
                 snapshot: self.snapshot,
-                project: project.clone(),
+                project,
                 symbol: symbol.clone(),
             },
         )
     }
 
     /// ts#64518: `project` has no file that owns `symbol`.
-    fn rejects(&self, project: &project::ID, symbol: &SymbolReference) {
+    fn rejects(&self, project: project::Handle, symbol: &SymbolReference) {
         error_contains(
             self.type_of(project, symbol),
             "source file is not part of the requested program",
@@ -194,13 +196,13 @@ impl Api {
     }
 
     /// Go `typeToString(getTypeOfSymbol(symbol))` on `project`.
-    fn type_text(&self, project: &project::ID, symbol: &SymbolReference) -> String {
+    fn type_text(&self, project: project::Handle, symbol: &SymbolReference) -> String {
         let t = nil_error(self.type_of(project, symbol)).expect("a type");
         let text = nil_error(self.session.handle_type_to_string(
             &self.ctx,
             &TypeToTypeNodeParams {
                 snapshot: self.snapshot,
-                project: project.clone(),
+                project,
                 type_: t.id,
                 location: Default::default(),
                 flags: 0,
@@ -213,26 +215,26 @@ impl Api {
     /// Go `getFullyQualifiedName(symbol)` on `project`.
     fn qualified_name(
         &self,
-        project: &project::ID,
+        project: project::Handle,
         symbol: &SymbolReference,
     ) -> Result<String, ts_goport::gostd::GoError> {
         self.session.handle_get_fully_qualified_name(
             &self.ctx,
             &CheckerSymbolParams {
                 snapshot: self.snapshot,
-                project: project.clone(),
+                project,
                 symbol: symbol.clone(),
             },
         )
     }
 
     /// The symbol of source file `file`, on `project`.
-    fn file_symbol(&self, project: &project::ID, file: &str) -> SymbolReference {
+    fn file_symbol(&self, project: project::Handle, file: &str) -> SymbolReference {
         nil_error(self.session.handle_get_symbol_of_source_file(
             &self.ctx,
             &GetSymbolOfSourceFileParams {
                 snapshot: self.snapshot,
-                project: project.clone(),
+                project,
                 file: doc(file),
             },
         ))
@@ -264,10 +266,7 @@ impl Api {
 
     /// The bytes that B's API checker holds.
     fn b_heap_bytes(&self) -> usize {
-        let setup = nil_error(
-            self.session
-                .setup_checker(&self.ctx, self.snapshot, &self.b),
-        );
+        let setup = nil_error(self.session.setup_checker(&self.ctx, self.snapshot, self.b));
         setup.checker.borrow().heap.bytes()
     }
 
@@ -284,11 +283,11 @@ child_test! {
     fn symbol_of_later_file_version_on_new_api_checker() {
         let mut api = Api::new();
         api.edit_x();
-        let f = api.symbol(&api.a, X_TS, X_EDITED, "f =");
+        let f = api.symbol(api.a, X_TS, X_EDITED, "f =");
         assert_eq!(f.kind, SymbolOwnerKind::FILE);
-        api.rejects(&api.b, &f);
-        api.rejects(&api.b, &f);
-        assert_eq!(api.type_text(&api.a, &f), F_TYPE);
+        api.rejects(api.b, &f);
+        api.rejects(api.b, &f);
+        assert_eq!(api.type_text(api.a, &f), F_TYPE);
         api.close();
     }
 }
@@ -299,17 +298,17 @@ child_test! {
     // and `f` as before.
     fn symbol_of_later_file_version_on_older_api_checker() {
         let mut api = Api::new();
-        let g = api.symbol(&api.b, B_TS, B_TEXT, "g =");
-        assert_eq!(api.type_text(&api.b, &g), G_TYPE);
+        let g = api.symbol(api.b, B_TS, B_TEXT, "g =");
+        assert_eq!(api.type_text(api.b, &g), G_TYPE);
         api.edit_x();
-        let f = api.symbol(&api.a, X_TS, X_EDITED, "f =");
+        let f = api.symbol(api.a, X_TS, X_EDITED, "f =");
         // ts#64518: B rejects the file-owned `f` (module header).
         for _ in 0..2 {
-            api.rejects(&api.b, &f);
+            api.rejects(api.b, &f);
         }
-        let g = api.symbol(&api.b, B_TS, B_TEXT, "g =");
-        assert_eq!(api.type_text(&api.b, &g), G_TYPE);
-        assert_eq!(api.type_text(&api.a, &f), F_TYPE);
+        let g = api.symbol(api.b, B_TS, B_TEXT, "g =");
+        assert_eq!(api.type_text(api.b, &g), G_TYPE);
+        assert_eq!(api.type_text(api.a, &f), F_TYPE);
         api.close();
     }
 }
@@ -322,27 +321,27 @@ child_test! {
     // reads its file symbol.
     fn names_of_later_file_version_on_older_api_checker() {
         let mut api = Api::new();
-        let g = api.symbol(&api.b, B_TS, B_TEXT, "g =");
-        assert_eq!(api.type_text(&api.b, &g), G_TYPE);
+        let g = api.symbol(api.b, B_TS, B_TEXT, "g =");
+        assert_eq!(api.type_text(api.b, &g), G_TYPE);
         api.edit_x();
-        let f = api.symbol(&api.a, X_TS, X_EDITED, "f =");
+        let f = api.symbol(api.a, X_TS, X_EDITED, "f =");
         // ts#64518: B rejects the file-owned `f` (module header).
         error_contains(
-            api.qualified_name(&api.b, &f),
+            api.qualified_name(api.b, &f),
             "source file is not part of the requested program",
         );
         assert_eq!(
-            nil_error(api.qualified_name(&api.a, &f)),
+            nil_error(api.qualified_name(api.a, &f)),
             r#""/home/projects/p/x".f"#
         );
-        let x = api.file_symbol(&api.a, X_TS);
+        let x = api.file_symbol(api.a, X_TS);
         let exports = api.table(&x, true);
         let names: Vec<_> = exports.iter().map(|(_, name)| name.as_str()).collect();
         assert_eq!(names, ["f", "K"]);
         // ts#64518: file-owned answers name their file, not a project.
         for (reference, _) in &exports {
             assert_eq!(reference.kind, SymbolOwnerKind::FILE);
-            assert!(reference.project.0.is_empty() && reference.file.is_some());
+            assert!(reference.project.0 == 0 && reference.file.is_some());
         }
         let k = exports[1].0.clone();
         let members = api.table(&k, false);
@@ -350,18 +349,18 @@ child_test! {
         // The name of `#p` holds the id of its class `K`, as on A.
         assert!(members[0].1.ends_with(&format!("#{}@#p", k.id.0)), "{}", members[0].1);
         assert_eq!(api.table(&k, false), members);
-        api.rejects(&api.b, &f);
-        api.rejects(&api.b, &members[1].0);
-        let v = api.symbol(&api.a, M_TS, M_EDITED, "v:");
+        api.rejects(api.b, &f);
+        api.rejects(api.b, &members[1].0);
+        let v = api.symbol(api.a, M_TS, M_EDITED, "v:");
         error_contains(
-            api.qualified_name(&api.b, &v),
+            api.qualified_name(api.b, &v),
             "source file is not part of the requested program",
         );
-        assert_eq!(nil_error(api.qualified_name(&api.a, &v)), r#""m".v"#);
-        assert_eq!(api.type_text(&api.a, &f), F_TYPE);
-        assert_eq!(api.type_text(&api.a, &members[1].0), "number");
-        let g = api.symbol(&api.b, B_TS, B_TEXT, "g =");
-        assert_eq!(api.type_text(&api.b, &g), G_TYPE);
+        assert_eq!(nil_error(api.qualified_name(api.a, &v)), r#""m".v"#);
+        assert_eq!(api.type_text(api.a, &f), F_TYPE);
+        assert_eq!(api.type_text(api.a, &members[1].0), "number");
+        let g = api.symbol(api.b, B_TS, B_TEXT, "g =");
+        assert_eq!(api.type_text(api.b, &g), G_TYPE);
         api.close();
     }
 }
@@ -373,15 +372,15 @@ child_test! {
     // ts#64518: B rejects the file-owned `f`.
     fn older_api_checker_frees_dead_versions_when_it_catches_up() {
         let mut api = Api::new();
-        let g = api.symbol(&api.b, B_TS, B_TEXT, "g =");
-        assert_eq!(api.type_text(&api.b, &g), G_TYPE);
+        let g = api.symbol(api.b, B_TS, B_TEXT, "g =");
+        assert_eq!(api.type_text(api.b, &g), G_TYPE);
         let mut bytes = Vec::new();
         for n in 0..30 {
             let text = format!("{X_EDITED}// {n}\n");
             api.edit_x_and_release(&text);
-            let f = api.symbol(&api.a, X_TS, &text, "f =");
+            let f = api.symbol(api.a, X_TS, &text, "f =");
             // ts#64518: B rejects the file-owned `f` (module header).
-            api.rejects(&api.b, &f);
+            api.rejects(api.b, &f);
             bytes.push(api.b_heap_bytes());
         }
         assert_eq!(bytes[29], bytes[4], "{bytes:?}");

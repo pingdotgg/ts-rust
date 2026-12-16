@@ -21,6 +21,7 @@
 //! except `CliStdout` on a regular file inside a report (`keep_writes`). On
 //! Windows these are the std handles, as before.
 
+use crate::gostd::context::{self, Done};
 use std::cell::Cell;
 use std::io;
 use std::marker::PhantomData;
@@ -30,6 +31,26 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 /// Go `os.Stdin`. Wrap it in a `BufReader` where Go wraps it in a
 /// `bufio.Reader`.
 pub struct Stdin;
+
+/// Go `os.Stdin` as the API server reads it: a read that waits also ends
+/// when a context is done, with an error (ts#64085).
+///
+/// PORT: Go reads on a goroutine of its own and leaves the read behind
+/// (api/server.go `cancellableProtocol`). Here the read waits for the input
+/// and for a pipe that the cancel closes. Outside Unix (and with no pipe
+/// left) a read that waits ends with the next input or the end of stdin.
+pub struct CancelStdin(Option<io::PipeReader>);
+
+impl CancelStdin {
+    /// `done` is the channel of the context.
+    pub fn new(done: &Done) -> CancelStdin {
+        CancelStdin(io::pipe().ok().map(|(cancel, open)| {
+            // When `done` is closed already, `open` closes here.
+            let _ = done.register_waker(move || drop(open));
+            cancel
+        }))
+    }
+}
 
 /// Go `os.Stdout`, not buffered. The LSP and API servers use it under the
 /// `bufio.Writer` of their base protocol.
@@ -154,6 +175,17 @@ impl io::Read for Stdin {
     }
 }
 
+impl io::Read for CancelStdin {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if let Some(cancel) = &self.0
+            && !sys::wait_stdin(cancel)?
+        {
+            return Err(io::Error::other(context::CANCELED.error()));
+        }
+        sys::read_stdin(buf)
+    }
+}
+
 impl io::Write for Stdout {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         sys::write_stdout(buf)?;
@@ -247,6 +279,22 @@ mod sys {
                 Ok(n) => return Ok(n),
                 Err(Errno::INTR) => {}
                 Err(Errno::AGAIN) => wait(fd, PollFlags::IN)?,
+                Err(err) => return Err(err.into()),
+            }
+        }
+    }
+
+    /// Waits until stdin has input or an end (true), or until the other end
+    /// of `cancel` is closed (false).
+    pub fn wait_stdin(cancel: &io::PipeReader) -> io::Result<bool> {
+        let mut fds = [
+            PollFd::new(cancel, PollFlags::IN),
+            PollFd::from_borrowed_fd(rustix::stdio::stdin(), PollFlags::IN),
+        ];
+        loop {
+            match poll(&mut fds, None) {
+                Ok(_) => return Ok(fds[0].revents().is_empty()),
+                Err(Errno::INTR) => {}
                 Err(err) => return Err(err.into()),
             }
         }
@@ -367,6 +415,10 @@ mod sys {
 
     pub fn read_stdin(buf: &mut [u8]) -> io::Result<usize> {
         io::stdin().read(buf)
+    }
+
+    pub fn wait_stdin(_cancel: &io::PipeReader) -> io::Result<bool> {
+        Ok(true)
     }
 
     pub fn write_stdout(buf: &[u8]) -> io::Result<()> {

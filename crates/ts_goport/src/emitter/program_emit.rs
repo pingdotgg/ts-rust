@@ -709,7 +709,8 @@ fn start_emit_files_with_pool(
     let pool = emit_pool_sender(files.len());
     let mut jobs = Vec::with_capacity(files.len());
     let mut checker_files = Vec::new();
-    let mut checker_parts = FxHashMap::default();
+    // A client of the API can name a file twice. Go emits it each time.
+    let mut checker_parts: FxHashMap<Node, Vec<_>> = FxHashMap::default();
     for &file in files {
         let mut target = target(file);
         let mut js_part = None;
@@ -739,7 +740,10 @@ fn start_emit_files_with_pool(
         }
         jobs.push(None);
         checker_files.push(file);
-        checker_parts.insert(file, (target, js_part));
+        checker_parts
+            .entry(file)
+            .or_default()
+            .push((target, js_part));
     }
 
     // The closure gets only the file, so it takes the file's part here.
@@ -748,8 +752,9 @@ fn start_emit_files_with_pool(
         let (target, js_part) = checker_parts
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .remove(&file)
-            .expect("one checker part per file");
+            .get_mut(&file)
+            .and_then(Vec::pop)
+            .expect("a checker part for each time that the file is in the list");
         let print = Cell::new(Some(transform_file(file, &target, js_part)));
         // First, so that the trees that wait take little memory.
         pool.send_first(move || wrap(&|| print.take().expect("a file prints once").run()))

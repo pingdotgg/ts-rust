@@ -154,6 +154,7 @@ fn new_snapshot_with_host(
         inferred_project: None,
         api_state: APIState::default(),
         open_configured_projects: std::cell::OnceCell::new(),
+        projects_by_handle: std::cell::OnceCell::new(),
     });
     Rc::new(Snapshot {
         host: host.clone(),
@@ -559,13 +560,12 @@ impl ls::Host for Snapshot {
 
 // Go: project/snapshot.go:318 APICreateProgramRequest (ts#64204)
 // PORT: Go `*core.CompilerOptions` is `Arc<CompilerOptions>`: every Go
-// caller (the API session) sets it. A Go nil `[]*core.ProjectReference` is
-// an empty `Vec`.
+// caller (the API session) sets it.
 #[derive(Clone, Default)]
 pub struct APICreateProgramRequest {
     pub root_file_names: Vec<String>,
     pub compiler_options: Arc<CompilerOptions>,
-    pub project_references: Vec<ProjectReference>,
+    pub project_references: Option<Vec<ProjectReference>>,
     pub config_file_parsing_diagnostics: Vec<Diagnostic>,
     // ts#64299. PORT: a Go nil factory is `None`.
     pub module_resolver_factory: Option<Rc<dyn ModuleResolverFactory>>,

@@ -25,12 +25,12 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use rustc_hash::FxHashMap;
 use ts_goport::api::requestfilesystem::{
     Kind, RequestDirectoryEntries, RequestFileSystem, RequestFileSystemImpl, RequestSymlink,
-    get_request_file_system, new_for_update,
+    get_request_file_system, new_for_update, rebase,
 };
 use ts_goport::frontend::tspath;
 use ts_goport::frontend::vfs::{self, Fs, trackingvfs};
 use ts_goport::gostd::GoError;
-use ts_goport::project;
+use ts_goport::project::{self, FileChangeExpander};
 
 use super::projecttestutil::{self, files as project_files};
 use super::util::*;
@@ -3135,4 +3135,106 @@ pub(crate) fn assert_entries(
         comparable_entries(entries),
         expected_entries(files, directories, symlinks)
     );
+}
+
+// Go: requestfilesystem_test.go:48 TestRequestFileSystemExpandDiskChangedAliases
+#[test]
+fn request_file_system_expand_disk_changed_aliases() {
+    let file_system = nil_error(new_request_file_system(
+        &RequestFileSystem {
+            kind: Kind::FULL,
+            files: files(&[("/packages/pkg/package.json", r#"{"name":"pkg"}"#)]),
+            symlinks: symlinks(&[("/project/node_modules/pkg", "../../../packages/pkg", false)]),
+            ..Default::default()
+        },
+        &from_map(&[], true),
+        "/",
+    ));
+    let mut change = project::FileChangeSummary::default();
+    change
+        .disk_changed
+        .insert(uri("file:///packages/pkg/package.json"));
+    let expanded = imp(&file_system).expand_file_changes(change);
+    for name in [
+        "file:///packages/pkg/package.json",
+        "file:///project/node_modules/pkg/package.json",
+    ] {
+        assert!(expanded.disk_changed.contains(&uri(name)), "{name}");
+    }
+}
+
+// Go: rebase_test.go:14 TestRebaseDoesNotMutateInputs
+// PORT: Go compares each input with a second one that it makes from the same
+// parameters. The port compares the text of the path tree before and after.
+#[test]
+fn rebase_does_not_mutate_inputs() {
+    let paths = |file_system: &Rc<dyn Fs>| format!("{:?}", imp(file_system).paths);
+    for source_kind in [Kind::LAYER, Kind::FULL] {
+        for target_kind in [None, Some(Kind::LAYER), Some(Kind::FULL)] {
+            let source_host = from_map(&[("/host.ts", "old host")], true);
+            let target_host = from_map(&[("/host.ts", "new host")], true);
+            let source = nil_error(new_request_file_system(
+                &RequestFileSystem {
+                    kind: source_kind.clone(),
+                    files: files(&[
+                        ("/dir/source.ts", "source"),
+                        ("/dir/shared.ts", "source shared"),
+                    ]),
+                    symlinks: symlinks(&[("/alias.ts", "/dir/shared.ts", false)]),
+                    removed_paths: removed(&["/dir/removed"]),
+                    ..Default::default()
+                },
+                &source_host,
+                "/",
+            ));
+            let target = match &target_kind {
+                None => Rc::clone(&target_host),
+                Some(kind) => nil_error(new_request_file_system(
+                    &RequestFileSystem {
+                        kind: kind.clone(),
+                        files: files(&[
+                            ("/dir/target.ts", "target"),
+                            ("/dir/shared.ts", "target shared"),
+                            ("/dir/removed/nested.ts", "removed"),
+                        ]),
+                        directories: directories(vec![(
+                            "/dir",
+                            listing(&["target.ts", "shared.ts"], &["removed"]),
+                        )]),
+                        ..Default::default()
+                    },
+                    &target_host,
+                    "/",
+                )),
+            };
+            let expected_source = paths(&source);
+            let expected_target = target_kind.as_ref().map(|_| paths(&target));
+
+            let mut changes = project::FileChangeSummary::default();
+            let rebased = rebase(&*source, Rc::clone(&target), &*target, &mut changes);
+            assert!(!Rc::ptr_eq(&rebased, &source) && !Rc::ptr_eq(&rebased, &target));
+            assert_eq!(
+                rebased.read_file("/alias.ts"),
+                ("source shared".to_string(), true)
+            );
+            assert!(!rebased.read_file("/dir/removed/nested.ts").1);
+            assert!(rebased.file_exists("/dir/source.ts"));
+            assert_eq!(
+                rebased.file_exists("/dir/target.ts"),
+                source_kind == Kind::LAYER && target_kind.is_some()
+            );
+            rebased.get_accessible_entries("/dir");
+            let second = rebase(&*source, Rc::clone(&source), &*source, &mut changes);
+            assert!(!Rc::ptr_eq(&second, &source));
+            second.get_accessible_entries("/dir");
+            assert_eq!(
+                paths(&source),
+                expected_source,
+                "source filesystem was mutated"
+            );
+            if let Some(expected) = expected_target {
+                assert_eq!(paths(&target), expected, "target filesystem was mutated");
+            }
+        }
+    }
 }

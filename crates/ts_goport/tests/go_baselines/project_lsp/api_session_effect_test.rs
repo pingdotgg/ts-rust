@@ -74,12 +74,12 @@ fn api_codes(session: &api::Session) -> (Vec<i32>, Vec<i32>) {
         },
     ))
     .expect("a default project")
-    .id;
+    .handle;
     let semantic = nil_error(session.handle_get_semantic_diagnostics(
         &ctx,
         &GetDiagnosticsParams {
             snapshot,
-            project: project.clone(),
+            project,
             files: Some(vec![doc(INDEX)]),
         },
     ));
@@ -237,7 +237,7 @@ child_test! {
             },
         ))
         .expect("a default project")
-        .id;
+        .handle;
         let params = GetDiagnosticsParams {
             snapshot,
             project,

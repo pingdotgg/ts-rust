@@ -496,14 +496,12 @@ impl ProjectCollectionBuilder {
         let mut created_entries: Vec<
             Rc<dirty::SyncMapEntry<SyntheticProjectID, Rc<RefCell<Project>>>>,
         > = Vec::with_capacity(api_request.create_programs.len());
-        // PORT: an empty `project_references` is the Go nil slice.
         for request in &api_request.create_programs {
             let entry = self.update_or_create_synthetic_project(
                 self.next_synthetic_project_id(),
                 request.root_file_names.clone(),
                 Some(request.compiler_options.clone()),
-                (!request.project_references.is_empty())
-                    .then(|| request.project_references.clone()),
+                request.project_references.clone(),
                 request.config_file_parsing_diagnostics.clone(),
                 // ts#64299
                 request.module_resolver_factory.clone(),
@@ -518,21 +516,18 @@ impl ProjectCollectionBuilder {
         > = Vec::with_capacity(api_request.reconfigure_programs.len());
         for request in &api_request.reconfigure_programs {
             let create_request = &request.api_create_program_request;
-            reconfigured_entries.push(
-                self.update_or_create_synthetic_project(
-                    request.program_id.clone(),
-                    create_request.root_file_names.clone(),
-                    Some(create_request.compiler_options.clone()),
-                    (!create_request.project_references.is_empty())
-                        .then(|| create_request.project_references.clone()),
-                    create_request.config_file_parsing_diagnostics.clone(),
-                    // ts#64299
-                    create_request.module_resolver_factory.clone(),
-                    create_request.module_resolver_id,
-                    self.inferred_content_mappers.clone(),
-                    logger.clone(),
-                ),
-            );
+            reconfigured_entries.push(self.update_or_create_synthetic_project(
+                request.program_id.clone(),
+                create_request.root_file_names.clone(),
+                Some(create_request.compiler_options.clone()),
+                create_request.project_references.clone(),
+                create_request.config_file_parsing_diagnostics.clone(),
+                // ts#64299
+                create_request.module_resolver_factory.clone(),
+                create_request.module_resolver_id,
+                self.inferred_content_mappers.clone(),
+                logger.clone(),
+            ));
         }
         // PORT: Go runs each update on its own goroutine (`sync.WaitGroup`);
         // the port runs them serially in Go start order (PORTING "Threads").

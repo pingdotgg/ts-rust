@@ -106,7 +106,7 @@ child_test! {
                     batch_request("ping", ""),
                     batch_request(
                         &api::Method::GET_ANY_TYPE.0,
-                        r#"{"snapshot":1,"project":"project"}"#,
+                        r#"{"snapshot":1,"project":1}"#,
                     ),
                     batch_request("ping", ""),
                 ],

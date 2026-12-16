@@ -14,7 +14,7 @@ impl AstDecoder<'_> {
         common_data: u8,
     ) -> Result<Node, GoError> {
         let str_idx = data & NODE_DATA_STRING_INDEX_MASK;
-        let text = self.get_string(str_idx);
+        let text = self.get_string(str_idx)?;
 
         match kind {
             SyntaxKind::Identifier => Ok(self.factory.new_identifier(text)),
@@ -51,18 +51,18 @@ impl AstDecoder<'_> {
         let flags = |i: i64| TokenFlags(field(i) as i32);
         let f = &self.factory;
         Ok(match kind {
-            SyntaxKind::StringLiteral => f.new_string_literal(text(0), flags(1)),
-            SyntaxKind::NumericLiteral => f.new_numeric_literal(text(0), flags(1)),
-            SyntaxKind::BigIntLiteral => f.new_big_int_literal(text(0), flags(1)),
+            SyntaxKind::StringLiteral => f.new_string_literal(text(0)?, flags(1)),
+            SyntaxKind::NumericLiteral => f.new_numeric_literal(text(0)?, flags(1)),
+            SyntaxKind::BigIntLiteral => f.new_big_int_literal(text(0)?, flags(1)),
             SyntaxKind::RegularExpressionLiteral => {
-                f.new_regular_expression_literal(text(0), flags(1))
+                f.new_regular_expression_literal(text(0)?, flags(1))
             }
             SyntaxKind::NoSubstitutionTemplateLiteral => {
-                f.new_no_substitution_template_literal(text(0), flags(1))
+                f.new_no_substitution_template_literal(text(0)?, flags(1))
             }
-            SyntaxKind::TemplateHead => f.new_template_head(text(0), text(1), flags(2)),
-            SyntaxKind::TemplateMiddle => f.new_template_middle(text(0), text(1), flags(2)),
-            SyntaxKind::TemplateTail => f.new_template_tail(text(0), text(1), flags(2)),
+            SyntaxKind::TemplateHead => f.new_template_head(text(0)?, text(1)?, flags(2)),
+            SyntaxKind::TemplateMiddle => f.new_template_middle(text(0)?, text(1)?, flags(2)),
+            SyntaxKind::TemplateTail => f.new_template_tail(text(0)?, text(1)?, flags(2)),
             SyntaxKind::SourceFile => {
                 return self.decode_extended_data_source_file(data, child_indices);
             }
@@ -1320,12 +1320,10 @@ impl AstDecoder<'_> {
                     .new_jsx_expression(dot_dot_dot_token, expression))
             }
             SyntaxKind::SyntaxList => {
-                // Go `allocNodeSlice` returns an empty slice, so Go panics here (index out
-                // of range) when there is a child.
-                let mut nodes = Vec::new();
-                for (i, &ci) in child_indices.iter().enumerate() {
-                    nodes[i] = self.nodes[ci as usize];
-                }
+                let nodes: Vec<Node> = child_indices
+                    .iter()
+                    .map(|&ci| self.nodes[ci as usize])
+                    .collect();
                 Ok(self.factory.new_syntax_list(&nodes))
             }
             SyntaxKind::JsDoc => {
@@ -1640,12 +1638,10 @@ impl AstDecoder<'_> {
             }
             SyntaxKind::JsDocTypeLiteral => {
                 let is_array_type = common_data & 1 != 0;
-                // Go `allocNodeSlice` returns an empty slice, so Go panics here (index out
-                // of range) when there is a child.
-                let mut nodes = Vec::new();
-                for (i, &ci) in child_indices.iter().enumerate() {
-                    nodes[i] = self.nodes[ci as usize];
-                }
+                let nodes: Vec<Node> = child_indices
+                    .iter()
+                    .map(|&ci| self.nodes[ci as usize])
+                    .collect();
                 Ok(self.factory.new_js_doc_type_literal(&nodes, is_array_type))
             }
             SyntaxKind::JsDocParameterTag | SyntaxKind::JsDocPropertyTag => {

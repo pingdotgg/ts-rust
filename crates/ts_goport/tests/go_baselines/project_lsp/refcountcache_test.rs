@@ -807,7 +807,7 @@ child_test! {
                 create_programs: vec![APICreateProgramRequest {
                     root_file_names: command_line.file_names().to_vec(),
                     compiler_options: command_line.compiler_options().clone(),
-                    project_references: command_line.project_references().to_vec(),
+                    project_references: command_line.parsed_config.project_references.clone(),
                     config_file_parsing_diagnostics: command_line.errors.clone(),
                     module_resolver_factory: None,
                     module_resolver_id: 0,
