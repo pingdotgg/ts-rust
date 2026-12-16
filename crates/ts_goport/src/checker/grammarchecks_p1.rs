@@ -91,7 +91,15 @@ impl Checker {
     }
 }
 
-// Go: checker/grammarchecks.go:58 getIdentifierFromEntityNameExpression
+// Go: checker/grammarchecks.go:58 getLastIdentifierOfEntityName
+pub fn get_last_identifier_of_entity_name(name: Node) -> Node {
+    if is_qualified_name(name) {
+        return name.right();
+    }
+    name
+}
+
+// Go: checker/grammarchecks.go:65 getIdentifierFromEntityNameExpression
 pub fn get_identifier_from_entity_name_expression(node: Node) -> Node {
     match node.kind() {
         SyntaxKind::Identifier => node,
@@ -331,7 +339,7 @@ impl Checker {
         !is_in_appropriate_context
     }
 
-    // Go: checker/grammarchecks.go:214 checkGrammarModifiers
+    // Go: checker/grammarchecks.go:221 checkGrammarModifiers
     pub fn check_grammar_modifiers(
         &mut self,
         node: Node, /*Union[HasModifiers, HasDecorators, HasIllegalModifiers, HasIllegalDecorators]*/
@@ -852,6 +860,14 @@ impl Checker {
                                 modifier,
                                 diag::X_0_modifier_already_seen,
                                 args!["declare"],
+                            );
+                        } else if flags.intersects(ModifierFlags::ABSTRACT)
+                            && !modifier.flags().intersects(NodeFlags::REPARSED)
+                        {
+                            return self.grammar_error_on_node(
+                                modifier,
+                                diag::X_0_modifier_must_precede_1_modifier,
+                                args!["declare", "abstract"],
                             );
                         } else if flags.intersects(ModifierFlags::ASYNC) {
                             return self.grammar_error_on_node(

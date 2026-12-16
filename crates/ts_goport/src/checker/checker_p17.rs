@@ -504,7 +504,7 @@ impl Checker {
         decl
     }
 
-    // Go: checker/checker.go:15458 resolveExternalModule
+    // Go: checker/checker.go:15503 resolveExternalModule
     pub fn resolve_external_module(
         &mut self,
         location: Node,
@@ -891,13 +891,15 @@ impl Checker {
                     import_attributes_type,
                 );
             }
-            let pattern_ambient_module = self.try_resolve_pattern_ambient_module(
-                SymbolId::NIL, /*resolvedSymbol*/
-                module_reference,
-                import_attributes_type,
-            );
-            if pattern_ambient_module.is_some() {
-                return pattern_ambient_module;
+            if !self.is_empty_object_type(import_attributes_type) {
+                let pattern_ambient_module = self.try_resolve_pattern_ambient_module(
+                    SymbolId::NIL, /*resolvedSymbol*/
+                    module_reference,
+                    import_attributes_type,
+                );
+                if pattern_ambient_module.is_some() {
+                    return pattern_ambient_module;
+                }
             }
             if error_node.is_some()
                 && module_not_found_error.is_some()
@@ -1372,7 +1374,7 @@ impl Checker {
         module_symbol
     }
 
-    // Go: checker/checker.go:15976 resolveESModuleSymbol
+    // Go: checker/checker.go:16059 resolveESModuleSymbol
     //
     // Resolves the given external module symbol, possibly removing call and construct signatures or creating a
     // wrapper module with a synthetic default.
@@ -1384,9 +1386,13 @@ impl Checker {
         module_symbol: SymbolId,
         node: Node,
         module_specifier: Node,
+        dont_recursively_resolve: bool,
     ) -> SymbolId {
         let mut symbol =
             self.resolve_external_module_symbol(module_symbol, true /*dontResolveAlias*/);
+        if dont_recursively_resolve {
+            return symbol;
+        }
         if is_non_local_alias(
             symbol,
             SymbolFlags::VALUE | SymbolFlags::TYPE | SymbolFlags::NAMESPACE,
@@ -1716,25 +1722,39 @@ impl Checker {
         result
     }
 
-    // Go: checker/checker.go:16144 getTargetOfAliasDeclaration
-    pub fn get_target_of_alias_declaration(&mut self, node: Node) -> SymbolId {
+    // Go: checker/checker.go:16238 getTargetOfAliasDeclaration
+    pub fn get_target_of_alias_declaration(
+        &mut self,
+        node: Node,
+        dont_recursively_resolve: bool,
+    ) -> SymbolId {
         if node.is_nil() {
             return SymbolId::NIL;
         }
         if self.has_frames() && is_misplaced_alias(node) {
-            return self.report_to_reader(|c| c.find_target_of_alias_declaration(node));
+            return self.report_to_reader(|c| {
+                c.find_target_of_alias_declaration(node, dont_recursively_resolve)
+            });
         }
-        self.find_target_of_alias_declaration(node)
+        self.find_target_of_alias_declaration(node, dont_recursively_resolve)
     }
 
-    fn find_target_of_alias_declaration(&mut self, node: Node) -> SymbolId {
+    fn find_target_of_alias_declaration(
+        &mut self,
+        node: Node,
+        dont_recursively_resolve: bool,
+    ) -> SymbolId {
         match node.kind() {
             SyntaxKind::ImportEqualsDeclaration | SyntaxKind::VariableDeclaration => {
                 return self.get_target_of_import_equals_declaration(node);
             }
             SyntaxKind::ImportClause => return self.get_target_of_import_clause(node),
-            SyntaxKind::NamespaceImport => return self.get_target_of_namespace_import(node),
-            SyntaxKind::NamespaceExport => return self.get_target_of_namespace_export(node),
+            SyntaxKind::NamespaceImport => {
+                return self.get_target_of_namespace_import(node, dont_recursively_resolve);
+            }
+            SyntaxKind::NamespaceExport => {
+                return self.get_target_of_namespace_export(node, dont_recursively_resolve);
+            }
             SyntaxKind::ImportSpecifier | SyntaxKind::BindingElement => {
                 return self.get_target_of_import_specifier(node);
             }

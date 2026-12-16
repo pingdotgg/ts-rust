@@ -26,7 +26,7 @@ impl Checker {
         skip_outer_expressions(argument, flags)
     }
 
-    // Go: checker/checker.go:9612 inferTypeArguments
+    // Go: checker/checker.go:9653 inferTypeArguments
     pub fn infer_type_arguments(
         &mut self,
         node: Node,
@@ -138,7 +138,7 @@ impl Checker {
                         return_context.inferences(),
                         return_source_type,
                         inference_target_type,
-                        InferencePriority::NONE,
+                        InferencePriority::RETURN_TYPE,
                         false,
                     );
                     // PORT: the clone is nil when no inference has candidates, as Go

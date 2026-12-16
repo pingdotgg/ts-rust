@@ -696,7 +696,9 @@ impl Checker {
             // Handle alias/re-export symbols
             if m.flags().intersects(SymbolFlags::ALIAS) {
                 let alias_decl = self.get_declaration_of_alias_symbol(m);
-                let alias_target = self.get_target_of_alias_declaration(alias_decl);
+                let alias_target = self.get_target_of_alias_declaration(
+                    alias_decl, false, /*dontRecursivelyResolve*/
+                );
                 let target = self.get_merged_symbol(alias_target);
                 if target.is_some() {
                     // If the alias target is a local symbol (not itself an export), emit its declaration first

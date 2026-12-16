@@ -3,6 +3,14 @@
 use crate::prelude::*;
 use crate::printer::{SymbolAccessibility, SymbolAccessibilityResult};
 
+// Go: checker/symbolaccessibility.go:410 isIdentifierExportName
+/// Reports whether an export can be written as the
+/// qualifier of an import type, such as `b` in `import("a").b`. Exports with
+/// string literal names, such as `export { x as "a b" }`, cannot.
+fn is_identifier_export_name(name: Name) -> bool {
+    is_identifier_text(name.as_str(), LanguageVariant::STANDARD)
+}
+
 impl Checker {
     // Go: checker/symbolaccessibility.go:13 IsTypeSymbolAccessible
     pub fn is_type_symbol_accessible(
@@ -365,7 +373,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/symbolaccessibility.go:253 buildExternalModuleContainerIndex (ts#64469)
+    // Go: checker/symbolaccessibility.go:254 buildExternalModuleContainerIndex (ts#64469)
     pub fn build_external_module_container_index(&mut self) {
         let files = source_files();
         self.external_module_containers = Some(Box::new(ExternalModuleContainerIndex {
@@ -380,10 +388,12 @@ impl Checker {
             let container = self.get_symbol_of_declaration(file);
             self.external_module_container_index().add_module(container);
             let exports = self.get_exports_of_symbol(container);
-            for exported in exports.values() {
-                let target = self.get_resolved_target(exported);
-                self.external_module_container_index()
-                    .add(target, container);
+            for (name, exported) in exports {
+                if is_identifier_export_name(name) {
+                    let target = self.get_resolved_target(exported);
+                    self.external_module_container_index()
+                        .add(target, container);
+                }
             }
             let export_equals = container.exports().get(INTERNAL_SYMBOL_NAME_EXPORT_EQUALS);
             if export_equals.is_some() {
@@ -581,7 +591,7 @@ impl Checker {
         best_containers
     }
 
-    // Go: checker/symbolaccessibility.go:404 getAliasForSymbolInContainer
+    // Go: checker/symbolaccessibility.go:414 getAliasForSymbolInContainer
     pub fn get_alias_for_symbol_in_container(
         &mut self,
         container: SymbolId,
@@ -603,7 +613,10 @@ impl Checker {
         }
         let exports = self.get_exports_of_symbol(container);
         let quick = exports.get(symbol.name());
-        if quick.is_some() && self.get_symbol_if_same_reference(quick, symbol).is_some() {
+        if quick.is_some()
+            && is_identifier_export_name(quick.name())
+            && self.get_symbol_if_same_reference(quick, symbol).is_some()
+        {
             return quick;
         }
         // PERF: Go searches all exports on each call. The declaration emit
@@ -617,10 +630,11 @@ impl Checker {
         }
         let reads = self.unfinished_reads();
         let mut candidates = Vec::new();
-        for exported in exports.values() {
-            if self
-                .get_symbol_if_same_reference(exported, symbol)
-                .is_some()
+        for (name, exported) in exports {
+            if is_identifier_export_name(name)
+                && self
+                    .get_symbol_if_same_reference(exported, symbol)
+                    .is_some()
             {
                 candidates.push(exported);
             }
@@ -791,7 +805,7 @@ impl Checker {
         aliases
     }
 
-    // Go: checker/symbolaccessibility.go:597 trySymbolTable
+    // Go: checker/symbolaccessibility.go:607 trySymbolTable
     pub(crate) fn try_symbol_table(
         &mut self,
         ctx: &AccessibleSymbolChainContext,
@@ -838,6 +852,11 @@ impl Checker {
                 // See similar comment in `resolveName` for details
                 && (ignore_qualification
                     || self.get_declarations_of_kind(symbol_from_symbol_table, SyntaxKind::ExportSpecifier).is_empty())
+                // A qualified type name can only reference exports with identifier names;
+                // values can use element access, as in `ns["a b"]`
+                && (!ignore_qualification
+                    || ctx.meaning.contains(SymbolFlags::VALUE)
+                    || is_identifier_export_name(symbol_from_symbol_table.name()))
             {
                 let resolved_imported_symbol = self.resolve_alias(symbol_from_symbol_table);
                 let candidate = self.get_candidate_list_for_symbol(

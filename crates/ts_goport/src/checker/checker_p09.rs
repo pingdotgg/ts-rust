@@ -1189,7 +1189,7 @@ impl Checker {
         SymbolId::NIL
     }
 
-    // Go: checker/checker.go:8458 checkImportCallExpression
+    // Go: checker/checker.go:8485 checkImportCallExpression
     pub fn check_import_call_expression(&mut self, node: Node) -> TypeId {
         // Check grammar of dynamic import
         self.check_grammar_import_call_expression(node);
@@ -1205,12 +1205,13 @@ impl Checker {
             .compiler_options
             .rewrite_relative_import_extensions
             .is_true()
+            && !self
+                .compiler_options
+                .disable_dynamic_import_extension_rewriting
+                .is_true()
             && !is_string_literal_like(specifier)
         {
-            self.check_external_emit_helpers(
-                node,
-                ExternalEmitHelpers::REWRITE_RELATIVE_IMPORT_EXTENSION,
-            );
+            self.check_dynamic_import_extension_rewriting(node);
         }
         let specifier_type = self.check_expression_cached(specifier);
         let mut options_type = TypeId::NIL;
@@ -1295,12 +1296,20 @@ impl Checker {
         self.create_promise_return_type(node, self.any_type)
     }
 
+    // Go: checker/checker.go:8545 checkDynamicImportExtensionRewriting
+    fn check_dynamic_import_extension_rewriting(&mut self, node: Node) {
+        self.check_external_emit_helpers(
+            node,
+            ExternalEmitHelpers::REWRITE_RELATIVE_IMPORT_EXTENSION,
+        );
+    }
+
     /**
      * Syntactically and semantically checks a call or new expression.
      * @param node The call/new expression to be checked.
      * @returns On success, the expression's signature's return type. On failure, anyType.
      */
-    // Go: checker/checker.go:8521 checkCallExpression
+    // Go: checker/checker.go:8560 checkCallExpression
     pub fn check_call_expression(&mut self, node: Node, check_mode: CheckMode) -> TypeId {
         // ts#64581 (checker.go:8522): a computed `require` specifier in JS is
         // rewritten at run time by the imported helper.
@@ -1308,14 +1317,15 @@ impl Checker {
             .compiler_options
             .rewrite_relative_import_extensions
             .is_true()
+            && !self
+                .compiler_options
+                .disable_dynamic_import_extension_rewriting
+                .is_true()
             && is_in_js_file(node)
             && is_require_call(node, false /*requireStringLiteralLikeArgument*/)
             && !is_string_literal_like(node.arguments().get(0))
         {
-            self.check_external_emit_helpers(
-                node,
-                ExternalEmitHelpers::REWRITE_RELATIVE_IMPORT_EXTENSION,
-            );
+            self.check_dynamic_import_extension_rewriting(node);
         }
         self.check_grammar_type_arguments(node, node.type_argument_list());
         let signature =

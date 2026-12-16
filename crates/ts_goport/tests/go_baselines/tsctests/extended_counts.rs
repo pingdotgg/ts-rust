@@ -1,9 +1,9 @@
-//! Port-only tests of two `--extendedDiagnostics` counts that the port had
-//! wrong (bump D int4 corrections). Each expected count is what the Go N'
-//! oracle (tsgo-oracle-fed0bf24149f) prints for the same files and
-//! `tsconfig.json` in a project of their own, with `--singleThreaded`. The
-//! project has the real bundled libs, not the fake test lib, because both
-//! counts come from lib declarations.
+//! Port-only tests of `--extendedDiagnostics` counts that the port had
+//! wrong (bump D int4 corrections). Each expected count is what Go at
+//! 37bcb0e907ba (npm `typescript@7.2.0-dev.20261208.1`) prints for the same
+//! files and `tsconfig.json` in a project of their own, with
+//! `--singleThreaded`. The project has the real bundled libs, not the fake
+//! test lib, because the counts come from lib declarations.
 //!
 //! - t3types1 (T3 server Types): `typeReferenceToTypeNode`
 //!   (checker/nodebuilderimpl.go:3198) runs the 4 global `Iterable` lookups
@@ -121,8 +121,8 @@ fn a_constraint_error_on_a_this_only_class_resolves_the_iterable_globals() {
         ),
         "{output}"
     );
-    // Go N': Types 114. The port made 94 before the correction.
-    assert_eq!(counts, [4628, 114, 0], "Symbols, Types, Instantiations");
+    // Go: Types 114. The port made 94 before the correction.
+    assert_eq!(counts, [4627, 114, 0], "Symbols, Types, Instantiations");
 }
 
 #[test]
@@ -148,7 +148,7 @@ fn an_unreported_constraint_error_resolves_the_iterable_globals() {
         ],
     );
     assert!(!output.contains("error TS"), "{output}");
-    // Go N': Types 112. The port made 92 before the correction.
+    // Go: Types 112. The port made 92 before the correction.
     assert_eq!(counts, [4637, 112, 1], "Symbols, Types, Instantiations");
 }
 
@@ -189,47 +189,64 @@ fn single_threaded_declaration_diagnostics_run_the_last_file_first() {
         assert!(!output.contains("error TS"), "{output}");
         counts
     };
-    // Go N': with the files in order types.d.ts, a.ts, b.ts Go runs b.ts
-    // first (3119 Symbols), and with b.ts before a.ts it runs a.ts first
-    // (3120). The port gave 3120 and 3119 before the correction.
+    // With the files in order types.d.ts, a.ts, b.ts Go runs b.ts first
+    // (3121 Symbols), and with b.ts before a.ts it runs a.ts first (3122).
+    // The port gave the two counts the other way round before the correction.
     assert_eq!(
         [
             symbols(r#""types.d.ts","a.ts","b.ts""#),
             symbols(r#""types.d.ts","b.ts","a.ts""#),
         ],
-        [[3119, 114, 24], [3120, 114, 24]],
+        [[3121, 115, 24], [3122, 115, 24]],
         "Symbols, Types, Instantiations with a.ts first, then with b.ts first"
     );
 }
 
+/// The named unions, and an object type that has one in each property.
+const NAMED_UNIONS: &str = "type A = \"a1\" | \"a2\";\n\
+    type B = \"b1\" | \"b2\";\n\
+    type C = \"c1\" | \"c2\";\n\
+    type D = \"d1\" | \"d2\";\n\
+    interface Columns { a: A; b: B; c: C; d: D }\n";
+
+/// The counts for `NAMED_UNIONS` with `text` after it. No error.
+fn counts_with_named_unions(text: &str) -> [u64; 3] {
+    let config = r#"{"compilerOptions":{"strict":true,"noEmit":true,"types":[],"lib":["es5"]},"files":["a.ts"]}"#;
+    let source = format!("{NAMED_UNIONS}{text}");
+    let (counts, output) = counts("es5", &[("tsconfig.json", config), ("a.ts", &source)]);
+    assert!(!output.contains("error TS"), "{output}");
+    counts
+}
+
 #[test]
 fn a_kept_union_call_uses_the_id_of_its_origin_type() {
-    // Each relation of `Columns[T]` to `A | B | C | D | undefined` maps the
-    // named unions again. Go `getUnionTypeWorker` then makes an origin type
-    // that it drops. The port keeps the call (`UnionCalls`) and only uses the
-    // type id: 10 times here.
-    let (counts, output) = counts(
-        "es5",
-        &[
-            (
-                "tsconfig.json",
-                r#"{"compilerOptions":{"strict":true,"noEmit":true,"types":[],"lib":["es5"]},"files":["a.ts"]}"#,
-            ),
-            (
-                "a.ts",
-                "type A = \"a1\" | \"a2\";\n\
-                 type B = \"b1\" | \"b2\";\n\
-                 type C = \"c1\" | \"c2\";\n\
-                 type D = \"d1\" | \"d2\";\n\
-                 interface Columns { a: A; b: B; c: C; d: D }\n\
-                 declare function parent<X extends A | B | C | D | undefined>(column?: X): X;\n\
-                 export function parentOf<T extends keyof Columns>(column: Columns[T]) {\n\
-                     return parent(column);\n\
-                 }\n",
-            ),
-        ],
+    // Each `Columns[keyof Columns]` maps the named unions again. Go
+    // `getUnionTypeWorker` then makes an origin type that it drops. The port
+    // keeps the call (`UnionCalls`) and only uses the type id: 9 times more
+    // with 10 properties than with one.
+    let properties = |count: usize| {
+        let properties: String = (0..count)
+            .map(|i| format!("    p{i}: Columns[keyof Columns];\n"))
+            .collect();
+        counts_with_named_unions(&format!("export interface All {{\n{properties}}}\n"))
+    };
+    assert_eq!(
+        [properties(1), properties(10)],
+        [[3515, 1561, 408], [3524, 1570, 408]],
+        "Symbols, Types, Instantiations with 1 property, then with 10"
     );
-    assert!(!output.contains("error TS"), "{output}");
-    // Go at 3e9236361fa9. Without the ids the port makes 1568 types.
-    assert_eq!(counts, [3892, 1578, 414], "Symbols, Types, Instantiations");
+}
+
+#[test]
+fn the_constraint_of_an_indexed_access_is_computed_once() {
+    // 10 relations of `Columns[T]` to a part of `A | B | C | D | undefined`
+    // ask for its constraint. Each computation makes an origin type, as above.
+    // Go keeps the constraint (ts#65664). Before that it made 9 types more.
+    let counts = counts_with_named_unions(
+        "declare function parent<X extends A | B | C | D | undefined>(column?: X): X;\n\
+         export function parentOf<T extends keyof Columns>(column: Columns[T]) {\n\
+             return parent(column);\n\
+         }\n",
+    );
+    assert_eq!(counts, [3520, 1570, 411], "Symbols, Types, Instantiations");
 }

@@ -907,7 +907,8 @@ impl Checker {
                 );
             }
             let effects = self.lasting_effects();
-            let immediate_target = self.get_target_of_alias_declaration(node);
+            let immediate_target =
+                self.get_target_of_alias_declaration(node, false /*dontRecursivelyResolve*/);
             // PERF: Go searches for the target again in
             // `getImmediateAliasedSymbol` and `getTypeOfAlias`. A search that
             // changed nothing and saw no half made members gives the same

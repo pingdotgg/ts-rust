@@ -1663,7 +1663,7 @@ impl Checker {
         )
     }
 
-    // Go: checker/checker.go:14183 getCannotFindNameDiagnosticForName
+    // Go: checker/checker.go:14224 getCannotFindNameDiagnosticForName
     pub fn get_cannot_find_name_diagnostic_for_name(&self, node: Node) -> &'static Message {
         let text = node.text();
         let uses_wildcard_types = self.compiler_options.uses_wildcard_types();
@@ -1699,8 +1699,7 @@ impl Checker {
                     diag::Cannot_find_name_0_Do_you_need_to_install_type_definitions_for_Bun_Try_npm_i_save_dev_types_Slashbun_and_then_add_bun_to_the_types_field_in_your_tsconfig
                 }
             }
-            // PORT: Go lists the literal "ast.Symbol" here (a rename artifact); kept as-is for fidelity.
-            "Map" | "Set" | "Promise" | "ast.Symbol" | "WeakMap" | "WeakSet" | "Iterator" | "AsyncIterator"
+            "Map" | "Set" | "Promise" | "Symbol" | "WeakMap" | "WeakSet" | "Iterator" | "AsyncIterator"
             | "SharedArrayBuffer" | "Atomics" | "AsyncIterable" | "AsyncIterableIterator" | "AsyncGenerator"
             | "AsyncGeneratorFunction" | "BigInt" | "Reflect" | "BigInt64Array" | "BigUint64Array" => {
                 diag::Cannot_find_name_0_Do_you_need_to_change_your_target_library_Try_changing_the_lib_compiler_option_to_1_or_later
@@ -1784,13 +1783,17 @@ impl Checker {
         keeps
     }
 
-    // Go: checker/checker.go:14254 addDiagnostic
+    // Go: checker/checker.go:14295 addDiagnostic
     // PORT: Go (#4825) returns the stored `*ast.Diagnostic`: an equal one that is
     // already in the collection, or this one. A caller that changes the result
     // changes the stored diagnostic. Here `Some` is the stored diagnostic. `None`
     // means it was discarded: Go then returns it unstored, and a change to it is
     // not seen.
     pub fn add_diagnostic(&mut self, diagnostic: Diagnostic) -> Option<&mut Diagnostic> {
+        go_assert!(
+            diagnostic.category() != crate::diagnostics::Category::Message,
+            "Cannot report a Message-category diagnostic as an error."
+        );
         // Discard diagnostics created while at the maximum number of recursive TypeToString invocations.
         if self.keeps_errors() {
             return Some(self.add_error(diagnostic));

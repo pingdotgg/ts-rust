@@ -896,9 +896,9 @@ impl Checker {
         symbol
     }
 
-    /// Runs `check` for a parameter or a part of its pattern. Without a body the
-    /// check of the parameter can end before it needs the type
-    /// (`check_variable_like_declaration`).
+    /// Runs `check` for the initializer of a parameter or of a part of its
+    /// pattern. Without a body the check of the parameter ends before it needs
+    /// the type (`check_variable_like_declaration`).
     pub(crate) fn check_part_of_parameter<T>(
         &mut self,
         declaration: Node,
