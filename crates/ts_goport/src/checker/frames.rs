@@ -1942,6 +1942,9 @@ impl Checker {
         forget_lookups(count);
         // It has the specifiers, and would find them without a lookup.
         self.type_to_string_nodebuilder = None;
+        // When a printed type has asked, the end of its print frees also the
+        // nodes of the next builder, and tells only its own one.
+        pin_print_scope();
     }
 
     /// `run_statement` in two parts, for the transforms of an emit: they borrow
