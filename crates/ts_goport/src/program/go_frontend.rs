@@ -1088,12 +1088,10 @@ impl GoSharedState {
 
     // Go: compiler/program.go:1776 GetSourceFileMetaData
     pub(super) fn get_source_file_meta_data(&self, path: &Path) -> &SourceFileMetaData {
-        static MISSING: SourceFileMetaData = SourceFileMetaData {
-            package_json_type: String::new(),
-            package_json_directory: String::new(),
-            implied_node_format: ModuleKind::NONE,
-        };
-        self.source_file_meta_datas.get(path).unwrap_or(&MISSING)
+        static MISSING: goport_cell::once::LazyLock<SourceFileMetaData> =
+            goport_cell::once::LazyLock::new(SourceFileMetaData::default);
+        let found = self.source_file_meta_datas.get(path);
+        found.unwrap_or_else(|| &MISSING)
     }
 
     // Go: compiler/program.go:1817 IsSourceFileDefaultLibrary

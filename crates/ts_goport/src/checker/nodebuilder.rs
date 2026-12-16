@@ -573,13 +573,19 @@ impl Checker {
 
     /// A lost computation has printed types. Their texts are kept for each
     /// declaration around them, and they can have parts that nobody has now.
+    /// The builder has the module specifiers too, and would find them without
+    /// a lookup. It must stay: a text around the lost computation is open, and
+    /// at its end this builder forgets the nodes of the memory that it frees.
     pub(crate) fn forget_printed_types(&self) {
         let Some(nb) = &self.type_to_string_nodebuilder else {
             return;
         };
-        for links in nb.borrow().impl_.borrow_mut().links.values_mut() {
+        let nb = nb.borrow();
+        let mut builder = nb.impl_.borrow_mut();
+        for links in builder.links.values_mut() {
             links.serialized_types.clear();
         }
+        builder.symbol_links.clear();
     }
 
     // Go: checker/nodebuilder.go:299 Checker.getNodeBuilderEx

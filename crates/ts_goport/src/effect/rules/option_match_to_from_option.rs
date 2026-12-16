@@ -88,7 +88,7 @@ fn option_conditional(tp: &mut TypeParser<'_>, node: Node) -> Option<OptionToEff
     let &[branch] = &*dispatch.branches else {
         return None;
     };
-    let test = skip_parentheses(branch.subject);
+    let test = call_in(branch.subject);
     let args = test.arguments();
     if dispatch.fallback.is_nil()
         || branch.value.is_some()

@@ -1028,39 +1028,6 @@ impl SplitInputs {
         };
         files.iter().enumerate().map(imports_of).collect()
     }
-
-    /// The split of fast mode (`fast_check`). `skip_lib_check`: the check
-    /// skips declaration files.
-    // PORT: not in Go.
-    fn fast_split(
-        &self,
-        checker_count: usize,
-        skip_lib_check: bool,
-        redirect: impl Fn(&ResolvedModule) -> Option<Arc<SourceFile>>,
-    ) -> CheckerSplit {
-        let (base_weights, import_counts): (Vec<i64>, Vec<i64>) = self
-            .files
-            .iter()
-            .map(|file| {
-                if skip_lib_check && file.is_declaration_file {
-                    return (0, 0);
-                }
-                let (nodes, text) = (file.node_count as i64, file.text.len() as i64);
-                let weight = get_checker_association_base_weight(nodes, text);
-                (weight, file.imports.len() as i64)
-            })
-            .unzip();
-        let weights = get_checker_association_weights(&base_weights, &import_counts);
-        let split = Split {
-            weights: weights.into_iter().map(|weight| weight as u64).collect(),
-            imports: self.imports(redirect),
-            workers: checker_count,
-            threads: Threads::default(),
-        };
-        // The check of a file gives it to the worker that checks it.
-        let checkers = (0..self.files.len()).map(|i| i % checker_count);
-        (checkers.collect(), Some(split))
-    }
 }
 
 /// True when a resolution whose path is no program file can name one. Only the
@@ -1102,6 +1069,24 @@ impl GoSplit {
     }
 }
 
+/// The work of each file in fast mode. `skip_lib_check`: the check skips
+/// declaration files.
+fn fast_weights(files: &[Arc<SourceFile>], skip_lib_check: bool) -> Vec<u64> {
+    let (base_weights, import_counts): (Vec<i64>, Vec<i64>) = files
+        .iter()
+        .map(|file| {
+            if skip_lib_check && file.is_declaration_file {
+                return (0, 0);
+            }
+            let (nodes, text) = (file.node_count as i64, file.text.len() as i64);
+            let weight = get_checker_association_base_weight(nodes, text);
+            (weight, file.imports.len() as i64)
+        })
+        .unzip();
+    let weights = get_checker_association_weights(&base_weights, &import_counts);
+    weights.into_iter().map(|weight| weight as u64).collect()
+}
+
 /// The checker of each program file, and the rest of the split of fast mode.
 type CheckerSplit = (Vec<usize>, Option<Split>);
 
@@ -1111,7 +1096,7 @@ struct PendingSplit {
     /// Go `Program.files`, which identifies the program.
     files: Arc<Vec<Arc<SourceFile>>>,
     checker_count: usize,
-    split: std::thread::JoinHandle<CheckerSplit>,
+    split: std::thread::JoinHandle<Vec<usize>>,
     threads: Threads,
 }
 
@@ -1141,7 +1126,8 @@ pub(super) fn start_checker_associations(program: &NewProgram) {
         program.files.len(),
         || super::program_size(program),
     );
-    if checker_count <= 1 {
+    // PERF: fast mode needs only what the load has found (`take_checker_split`).
+    if checker_count <= 1 || crate::fast_mode::enabled() {
         return;
     }
     if has_redirects(program) {
@@ -1149,16 +1135,11 @@ pub(super) fn start_checker_associations(program: &NewProgram) {
     }
     let inputs = SplitInputs::of(program);
     let files = Arc::clone(&inputs.files);
-    let is_fast = crate::fast_mode::enabled();
-    let skip_lib_check = program.options().skip_lib_check.is_true();
     // With no thread, the pool makes the split.
     let Ok(split) = std::thread::Builder::new()
         .name("goport-split".to_string())
         .spawn(crate::core::thread_main(move || {
-            if is_fast {
-                return inputs.fast_split(checker_count, skip_lib_check, |_| None);
-            }
-            (inputs.associations(checker_count, |_| None), None)
+            inputs.associations(checker_count, |_| None)
         }))
     else {
         return;
@@ -1181,16 +1162,20 @@ pub(super) fn take_checker_split(program: &NewProgram, checker_count: usize) -> 
         && Arc::ptr_eq(&pending.files, &program.processed_files.files)
         && pending.checker_count == checker_count
     {
-        return pending
-            .split
-            .join()
-            .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        let split = pending.split.join();
+        let checkers = split.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        return (checkers, None);
     }
     if crate::fast_mode::enabled() {
-        let skip_lib_check = program.options().skip_lib_check.is_true();
-        return SplitInputs::of(program).fast_split(checker_count, skip_lib_check, |resolved| {
-            program.get_source_file_for_resolved_module(resolved)
-        });
+        let split = Split {
+            weights: fast_weights(&program.files, program.options().skip_lib_check.is_true()),
+            imports: Arc::clone(&program.processed_files.import_graph),
+            workers: checker_count,
+            threads: Threads::default(),
+        };
+        // The check of a file gives it to the worker that checks it.
+        let checkers = (0..program.files.len()).map(|i| i % checker_count);
+        return (checkers.collect(), Some(split));
     }
     (get_checker_associations(program, checker_count), None)
 }
