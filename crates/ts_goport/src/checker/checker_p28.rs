@@ -261,9 +261,7 @@ impl Checker {
     #[inline]
     pub(crate) fn new_members(&self, t: TypeId) -> ResolvedMembers {
         if self.has_frames() {
-            let members = ResolvedMembers::alloc(&self.heap);
-            members.set_symbol(t.symbol());
-            members
+            ResolvedMembers::alloc(&self.heap)
         } else {
             ResolvedMembers::of(t.bits())
         }
