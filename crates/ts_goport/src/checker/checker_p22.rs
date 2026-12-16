@@ -127,24 +127,32 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:20034 addInheritedMembers
+    // Go: checker/checker.go:20313 addInheritedMembers
     pub fn add_inherited_members(
         &mut self,
         mut symbols: SymbolTable,
         base_symbols: &[SymbolId],
     ) -> SymbolTable {
         for &base in base_symbols {
-            if !self.is_static_private_identifier_property(base) {
+            if self.is_inherited_member(symbols, base) {
                 if symbols.is_nil() {
                     symbols = SymbolTable::with_capacity(&self.heap, base_symbols.len());
                 }
-                let s = symbols.get(base.name());
-                if s.is_nil() || !s.flags().intersects(SymbolFlags::VALUE) {
-                    symbols.set(&self.heap, base.name(), base);
-                }
+                symbols.set(&self.heap, base.name(), base);
             }
         }
         symbols
+    }
+
+    // Go: checker/checker.go:20326 isInheritedMember
+    /// Reports whether `add_inherited_members` would add the base symbol to
+    /// the given symbols.
+    pub(crate) fn is_inherited_member(&self, symbols: SymbolTable, base: SymbolId) -> bool {
+        if self.is_static_private_identifier_property(base) {
+            return false;
+        }
+        let s = symbols.get(base.name());
+        s.is_nil() || !s.flags().intersects(SymbolFlags::VALUE)
     }
 
     // Go: checker/checker.go:20048 resolveDeclaredMembers

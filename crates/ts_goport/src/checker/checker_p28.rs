@@ -337,10 +337,10 @@ impl Checker {
             let column = members.column();
             List::build(&self.heap, column.len(), |i| column.get(i))
         } else {
-            self.get_named_members(members, resolved.symbol())
+            self.get_named_members(members)
         };
         debug_assert!(
-            !in_order || *properties == *self.get_named_members(members, resolved.symbol()),
+            !in_order || *properties == *self.get_named_members(members),
             "the members of a type are not in the order of its properties"
         );
         resolved.set_properties(properties);

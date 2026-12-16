@@ -35,19 +35,23 @@ pub fn fast_never_order_from_env() -> bool {
 /// `Checker` field `free_property_counts`.
 pub(crate) type TemporaryPropertyCounts = FxIndexMap<u32, i32>;
 
+/// True when the properties of `t` have the order of `get_named_members`. So
+/// this is also the order for a type that is made from them. The properties of
+/// a class, an interface or a reference have the order of their declarations
+/// (`Checker::create_member_layout`).
+pub(crate) fn has_sorted_properties(t: TypeId) -> bool {
+    t.flags().intersects(TypeFlags::OBJECT)
+        && !t
+            .object_flags()
+            .intersects(ObjectFlags::CLASS_OR_INTERFACE | ObjectFlags::REFERENCE)
+}
+
 /// Reusable buffers of `get_named_members` (the `Checker` field
 /// `named_members_scratch`), so a call allocates only its result.
 #[derive(Default)]
 pub(crate) struct NamedMembersScratch {
-    /// The named members, the input of `sort_named_members`.
     pub(crate) symbols: Vec<SymbolId>,
-    /// Its result. Contained members come first when the container is a
-    /// class or interface.
-    pub(crate) keys: Vec<SymbolSortKey>,
-    /// Sort keys of the members that are not contained.
-    other_keys: Vec<SymbolSortKey>,
-    /// Ranges of the container's declarations, read once per call.
-    container_ranges: Vec<TextRange>,
+    keys: Vec<SymbolSortKey>,
 }
 
 impl Checker {
@@ -251,7 +255,7 @@ impl Checker {
                 return prop;
             }
         }
-        let slots = not_augmented.len();
+        let count = not_augmented.len();
         let frame = if self.has_frames() {
             self.begin_fact(slot(
                 key.unwrap_or_else(|| Name::from(name)),
@@ -271,7 +275,7 @@ impl Checker {
         }
         let name = Name::from(name);
         if skip_object_function_property_augment
-            && (self.has_frames() || self.property_cache_table(t, true).len() != slots)
+            && (self.has_frames() || self.property_cache_table(t, true).len() != count)
         {
             // Go at the pin keeps the property of a nested lookup of the
             // same name for augmented lookups, also when `prop` replaces
@@ -1619,15 +1623,17 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:22546 getNamedMembers
+    // Go: checker/checker.go:22862 getNamedMembers
     // PORT: returns the list that `set_structured_type_members` stores (Go
     // stores the returned slice). Go returns nil for an empty table, and the
     // empty list is nil.
-    pub fn get_named_members(
-        &mut self,
-        members: SymbolTable,
-        container: SymbolId,
-    ) -> List<SymbolId> {
+    pub fn get_named_members(&mut self, members: SymbolTable) -> List<SymbolId> {
+        self.named_members(members, true /*sorted*/)
+    }
+
+    /// The named members of a table in the order of `sort_symbols`, or, when
+    /// not `sorted`, in the order of the table.
+    pub(crate) fn named_members(&mut self, members: SymbolTable, sorted: bool) -> List<SymbolId> {
         if members.is_empty() {
             return List::NIL;
         }
@@ -1639,7 +1645,7 @@ impl Checker {
         // PORT: `is_named_member` is `!is_reserved_member_name(id)` and then
         // `symbol_is_value`. The second one only calls something for an
         // alias, and runs then on the finished list, in table order as in
-        // Go. Go calls both again in its second loop, with the same answers.
+        // Go.
         let mut has_alias = false;
         for (id, symbol) in members {
             let flags = symbol.flags();
@@ -1653,91 +1659,12 @@ impl Checker {
         if has_alias {
             scratch.symbols.retain(|&s| self.symbol_is_value(s));
         }
-        if scratch.symbols.len() > 1 {
-            self.sort_named_members(container, &mut scratch);
-            let NamedMembersScratch { symbols, keys, .. } = &mut scratch;
-            symbols.clear();
-            symbols.extend(keys.iter().map(|key| key.symbol));
+        if sorted {
+            self.sort_symbols_with(&mut scratch.symbols, &mut scratch.keys);
         }
         let result = self.list(&scratch.symbols);
         self.named_members_scratch = scratch;
         result
-    }
-
-    /// The order of Go `getNamedMembers` for `scratch.symbols`, which are
-    /// all named members: sets `scratch.keys`.
-    pub(crate) fn sort_named_members(
-        &self,
-        container: SymbolId,
-        scratch: &mut NamedMembersScratch,
-    ) {
-        let NamedMembersScratch {
-            symbols,
-            keys,
-            other_keys,
-            container_ranges,
-        } = scratch;
-        keys.clear();
-        other_keys.clear();
-        container_ranges.clear();
-        // For classes and interfaces, we store explicitly declared members ahead of inherited members. This ensures we process
-        // explicitly declared members first in type relations, which is beneficial because explicitly declared members are more
-        // likely to contain discriminating differences. See for example https://github.com/microsoft/typescript-go/issues/1968.
-        let is_class_or_interface_container = container.is_some()
-            && container
-                .flags()
-                .intersects(SymbolFlags::CLASS | SymbolFlags::INTERFACE);
-        // Go `isDeclarationContainedBy` reads the ranges of the container's
-        // declarations for each member. They do not change during the loop, so
-        // they are read once here.
-        if is_class_or_interface_container {
-            container_ranges.extend(container.declarations().iter().map(|d| d.loc()));
-        }
-        let mut last_file = (Node::NIL, 0);
-        for (index, &symbol) in symbols.iter().enumerate() {
-            let mut key = self.symbol_sort_key(symbol, &mut last_file);
-            key.index = index as u32;
-            if is_class_or_interface_container
-                && !self.is_declaration_contained_in(symbol, container_ranges)
-            {
-                other_keys.push(key);
-            } else {
-                keys.push(key);
-            }
-        }
-        // PORT: both lists have table order and get the stable sort and the
-        // comparator of `sort_symbols`, so the lazy `get_symbol_id` calls in
-        // the comparisons happen in the same order.
-        self.sort_symbol_sort_keys(keys);
-        self.sort_symbol_sort_keys(other_keys);
-        keys.append(other_keys);
-    }
-
-    /// True when the properties of `t` have the order that
-    /// `get_named_members` gives to a type that is no class or interface. So
-    /// this is also the order for a type with the same members.
-    pub(crate) fn has_plain_property_order(&self, t: TypeId) -> bool {
-        t.flags().intersects(TypeFlags::OBJECT)
-            && (t.symbol().is_nil()
-                || !t
-                    .symbol()
-                    .flags()
-                    .intersects(SymbolFlags::CLASS | SymbolFlags::INTERFACE))
-    }
-
-    /// Go `isDeclarationContainedBy`, with the ranges of the container's
-    /// declarations (`get_named_members`).
-    fn is_declaration_contained_in(
-        &self,
-        symbol: SymbolId,
-        container_ranges: &[TextRange],
-    ) -> bool {
-        let declaration = symbol.value_declaration();
-        if declaration.is_some() {
-            let range = declaration.loc();
-            return container_ranges.iter().any(|&d| range.contained_by(d));
-        }
-        false
     }
 
     // Go: checker/checker.go:22584 isNamedMember

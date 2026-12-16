@@ -210,7 +210,7 @@ pub struct MemberLayouts {
     named_members: Vec<NamedMembers>,
     answers: Vec<Answers>,
     origins: Vec<u32>,
-    places: ClearMap<Name, u32>,
+    names: ClearMap<Name, ()>,
     /// The members that types made at once, when a merge could follow, by
     /// their declared member. In a store: `StoreLayouts::made_at_once`.
     made_at_once: FxHashMap<SymbolId, Vec<SymbolId>>,
@@ -631,13 +631,7 @@ impl Checker {
         let store = store.get().filter(|_| self.globals_complete);
         let symbols = store.and_then(|store| store.named.get(key));
         let symbols = symbols.unwrap_or_else(|| {
-            let mut named = frees(Vec::with_capacity(declared.len()));
-            for (id, symbol) in declared {
-                if self.is_named_member(symbol, &id) {
-                    named.push(symbol);
-                }
-            }
-            let symbols = List::new(&self.heap, &named);
+            let symbols = self.named_members(declared, false /*sorted*/);
             store.map_or(symbols, |store| store.named.insert(key, symbols))
         });
         let layouts = &mut self.member_layouts;
@@ -835,15 +829,16 @@ impl Checker {
         if found.is_some() {
             return found;
         }
-        let layout = self.create_member_layout(source, named, bases);
+        let layout = self.create_member_layout(named, bases);
         layout.set_key(self.list(&key));
         self.member_layouts.add(hash, layout)
     }
 
-    // Go: checker/checker.go createMemberLayout (ts#64915)
+    // Go: checker/checker.go:19846 createMemberLayout
+    /// The declared members and then those of each base, in the order of their
+    /// tables. The first member with a name stays.
     fn create_member_layout(
         &mut self,
-        source: TypeId,
         named: List<SymbolId>,
         bases: &[LayoutBase],
     ) -> MemberLayout {
@@ -855,27 +850,18 @@ impl Checker {
         origins.clear();
         origins.extend(0..named.len() as u32);
         if !bases.is_empty() {
-            let mut places = std::mem::take(&mut self.member_layouts.places);
-            places.clear();
-            for (place, symbol) in (0..).zip(symbols.iter()) {
-                places.insert(symbol.name(), place);
+            let mut names = std::mem::take(&mut self.member_layouts.names);
+            names.clear();
+            for symbol in named {
+                names.insert(symbol.name(), ());
             }
-            // Go `addInheritedMembers`.
             let mut add = |symbol: SymbolId, origin: u32| {
-                if self.is_static_private_identifier_property(symbol) {
-                    return;
-                }
                 let name = symbol.name();
-                let Some(place) = places.get(&name) else {
-                    places.insert(name, symbols.len() as u32);
+                if names.get(&name).is_none() && !self.is_static_private_identifier_property(symbol)
+                {
+                    names.insert(name, ());
                     symbols.push(symbol);
                     origins.push(origin);
-                    return;
-                };
-                let place = place as usize;
-                if !symbols[place].flags().intersects(SymbolFlags::VALUE) {
-                    symbols[place] = symbol;
-                    origins[place] = origin;
                 }
             };
             let mut inherited = INHERITED;
@@ -890,17 +876,13 @@ impl Checker {
                     }
                 }
             }
-            self.member_layouts.places = places;
+            self.member_layouts.names = names;
         }
-        self.sort_named_members(source.symbol(), &mut scratch);
-        let sorted = &scratch.keys;
         let layout = MemberLayout::alloc(&self.heap);
         layout
             .members()
-            .fill(&self.heap, sorted.len(), |i| sorted[i].symbol);
-        layout.set_origins(List::build(&self.heap, sorted.len(), |i| {
-            origins[sorted[i].index as usize]
-        }));
+            .fill(&self.heap, symbols.len(), |i| symbols[i]);
+        layout.set_origins(self.list(&origins));
         self.member_layouts.origins = origins;
         self.named_members_scratch = scratch;
         layout
@@ -962,8 +944,7 @@ mod tests {
 
     /// The cases of microsoft/TypeScript#64475, #64915, #65093 and #65529,
     /// of the reviews of #64915, and of merges after a resolve. The errors are
-    /// the output of Go at the pin, which makes all members in the resolve.
-    /// Later versions give other errors for `inheritedMemberOrder` and
+    /// the output of Go. Later versions give other errors for
     /// `circularDeclaredPropertyAccess`.
     #[test]
     fn the_cases_give_the_errors_of_eager_members() {

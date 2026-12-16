@@ -386,8 +386,7 @@ impl Checker {
                 }
             }
         }
-        self.get_named_members(props_by_name, SymbolId::NIL)
-            .to_vec()
+        self.get_named_members(props_by_name).to_vec()
     }
 
     // Go: checker/services.go:295 TryGetMemberInModuleExportsAndProperties
