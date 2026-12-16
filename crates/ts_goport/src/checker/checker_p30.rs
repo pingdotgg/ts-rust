@@ -484,7 +484,8 @@ impl Checker {
         let properties = self.get_properties_of_type(containing_type);
         let symbol = self.get_spelling_suggestion_for_name(name, &properties, SymbolFlags::VALUE);
         if symbol.is_some() {
-            return symbol.name().to_string();
+            // PORT: a private name with the class id of Go (`go_symbol_name`).
+            return go_symbol_name(symbol);
         }
         String::new()
     }
