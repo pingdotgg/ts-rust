@@ -997,7 +997,8 @@ impl Pass {
         }
         let results = self.check_lines(jobs, check)?;
         let files = lines.values().flat_map(|wanted| wanted.values().copied());
-        Some(files.zip(results).collect())
+        // A check that has ended early has fewer.
+        (results.len() == files.clone().count()).then(|| files.zip(results).collect())
     }
 
     /// A new checker for each line checks its files. The results of the ones
