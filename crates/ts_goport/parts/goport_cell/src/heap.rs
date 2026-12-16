@@ -1234,16 +1234,21 @@ impl Bump {
     }
 
     /// Clears the object `h` of `bytes` bytes (`FREED` in a debug build):
-    /// nothing uses it. The caller can give its memory to `reuse`.
-    pub fn free_bytes(&self, h: u32, bytes: usize) {
-        wipe(h, h + all_units(bytes) as u32);
+    /// nothing uses it. True when the caller can give its memory to `reuse`:
+    /// always, but not with some values of `GOPORT_REUSE`.
+    #[must_use]
+    pub fn free_bytes(&self, h: u32, bytes: usize) -> bool {
+        if reuse::mode() != Reuse::Never {
+            wipe(h, h + all_units(bytes) as u32);
+        }
+        !matches!(reuse::mode(), Reuse::Never | Reuse::Fill)
     }
 
     /// The memory that `free_bytes` cleared for an object of `bytes` bytes, as
     /// a new object: all zero.
     #[must_use]
     pub fn reuse(&self, h: u32, bytes: usize) -> u32 {
-        if cfg!(debug_assertions) {
+        if cfg!(debug_assertions) || reuse::mode() != Reuse::Default {
             write_all(h, h + all_units(bytes) as u32, 0);
         }
         h
@@ -1711,7 +1716,7 @@ mod tests {
     fn a_freed_object_is_zero_when_it_is_used_again() {
         let heap = Bump::new();
         let all = fill(&heap, 3);
-        heap.free_bytes(all[1], 16);
+        assert!(heap.free_bytes(all[1], 16));
         let freed = if cfg!(debug_assertions) { FREED } else { 0 };
         assert_eq!(raw::load64(all[1], 8), freed);
         let again = heap.reuse(all[1], 16);

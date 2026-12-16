@@ -876,8 +876,9 @@ impl Checker {
         }
         let count = n.inferences().len();
         let bytes = InferenceContextId::conditional_bytes(count);
-        self.heap.free_bytes(n.bits(), bytes);
-        self.free_contexts.push((n, count));
+        if self.heap.free_bytes(n.bits(), bytes) {
+            self.free_contexts.push((n, count));
+        }
     }
 
     /// Go `[]*InferenceInfo` for `type_parameters`, without a context.
