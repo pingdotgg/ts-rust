@@ -1731,7 +1731,47 @@ impl Checker {
     // tests.
     #[inline(never)]
     pub fn instantiate_type(&mut self, t: TypeId, m: MapperId) -> TypeId {
+        if t.flags().intersects(TypeFlags::TYPE_PARAMETER) && m.is_plain() {
+            return self.instantiate_type_parameter(t, m);
+        }
         self.instantiate_type_with_alias_impl(t, m, TypeAliasId::NIL /*alias*/)
+    }
+
+    /// `instantiate_type` of a type parameter, for a plain mapper
+    /// (`MapperId::is_plain`).
+    // PERF: about half of all instantiations. Go puts the mapper and the type
+    // on the stacks and the result in the cache of the mapper. Nothing can
+    // read the stacks here, and the cache only tells whether the call counts.
+    #[inline(never)]
+    fn instantiate_type_parameter(&mut self, t: TypeId, m: MapperId) -> TypeId {
+        if self.instantiation_stack.len() == 100 || self.instantiation_count >= 5_000_000 {
+            return self.instantiation_depth_limit(t);
+        }
+        let source = self.get_non_distributed_type_parameter(t);
+        let (place, result) = m.map_plain(source);
+        let index = self.find_active_mapper(m);
+        if index != -1 {
+            let cache = &mut self.active_type_mappers_caches[index as usize];
+            let is_cached = if place < 64 && source == t {
+                let bit = 1 << place;
+                let is_cached = cache.sources & bit != 0;
+                cache.sources |= bit;
+                is_cached
+            } else if cache.plain.get(&t).is_some() {
+                true
+            } else {
+                cache.plain.insert(t, result);
+                false
+            };
+            if is_cached {
+                // The cache ends with the mapper: a later call counts.
+                lazy::touch();
+                return result;
+            }
+        }
+        self.total_instantiation_count += 1;
+        self.instantiation_count += 1;
+        result
     }
 
     // Go: checker/checker.go:22601 instantiateTypeWithAlias
@@ -1742,6 +1782,9 @@ impl Checker {
         m: MapperId,
         alias: TypeAliasId,
     ) -> TypeId {
+        if alias.is_nil() {
+            return self.instantiate_type(t, m);
+        }
         self.instantiate_type_with_alias_impl(t, m, alias)
     }
 

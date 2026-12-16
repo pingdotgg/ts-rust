@@ -147,6 +147,52 @@ impl MapperId {
         }
     }
 
+    /// True for a mapper that `map_plain` can read.
+    #[inline(always)]
+    #[must_use]
+    pub fn is_plain(self) -> bool {
+        self.is_list()
+            || self.data() == MapperData::Merged && self.m1().is_list() && self.m2().is_list()
+    }
+
+    #[inline(always)]
+    fn is_list(self) -> bool {
+        matches!(
+            self.data(),
+            MapperData::Simple | MapperData::Array | MapperData::ArrayToSingle
+        )
+    }
+
+    /// `Checker::mapper_map` of a plain mapper, which makes no type and runs
+    /// no function. Also the place of `t` in the sources, or `usize::MAX`. The
+    /// sources of a merged mapper are those of its first one.
+    #[inline]
+    #[must_use]
+    pub fn map_plain(self, t: TypeId) -> (usize, TypeId) {
+        if self.data() == MapperData::Merged {
+            let (place, t1) = self.m1().map_list(t);
+            return (place, self.m2().map_list(t1).1);
+        }
+        self.map_list(t)
+    }
+
+    /// `map_plain` of a mapper that is not merged.
+    #[inline]
+    fn map_list(self, t: TypeId) -> (usize, TypeId) {
+        if self.data() == MapperData::Simple {
+            return if self.source() == t {
+                (0, self.target())
+            } else {
+                (usize::MAX, t)
+            };
+        }
+        match self.sources().iter().position(|&s| s == t) {
+            Some(i) if self.data() == MapperData::Array => (i, self.targets()[i]),
+            Some(i) => (i, TypeId::of(self.b())),
+            None => (usize::MAX, t),
+        }
+    }
+
     // Go: checker/mapper.go:75 (*TypeMapper).MapsThisOnly
     #[must_use]
     pub fn maps_this_only(self) -> bool {

@@ -734,18 +734,22 @@ fn nil_iteration_types_resolver() -> Rc<IterationTypesResolver> {
 pub struct ActiveMapperCache {
     pub plain: ClearMap<TypeId, TypeId>,
     pub aliased: ClearMap<CacheHashKey, TypeId>,
+    /// The type parameters that `plain` does not have, but Go's cache has:
+    /// bit `i` is the place `i` of `MapperId::map_plain`.
+    pub sources: u64,
 }
 
 impl ActiveMapperCache {
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.plain.is_empty() && self.aliased.is_empty()
+        self.plain.is_empty() && self.aliased.is_empty() && self.sources == 0
     }
 
     #[inline]
     pub fn clear(&mut self) {
         self.plain.clear();
         self.aliased.clear();
+        self.sources = 0;
     }
 }
 
