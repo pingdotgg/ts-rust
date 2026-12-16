@@ -1347,7 +1347,7 @@ impl Drop for Pages {
                 #[allow(unsafe_code)]
                 unsafe {
                     block.write_bytes(0, layout.size());
-                    std::alloc::dealloc(block, layout);
+                    crate::alloc::free_now(block, layout);
                 }
             }
             #[cfg(target_pointer_width = "64")]

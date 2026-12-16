@@ -15,7 +15,7 @@ use crate::frontend::scanner::scanner_p1::{
     ErrorCallback, Scanner, ScannerState, TEXT_TO_KEYWORD, new_scanner,
 };
 use goport_cell::once::LazyLock;
-use smallvec::SmallVec;
+use goport_cell::small::SmallVec;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::sync::Arc;
 
@@ -311,7 +311,14 @@ pub fn parse_file(
     source_text: impl Into<FileText>,
     script_kind: ScriptKind,
 ) -> ParsedFile {
-    let source_text: FileText = source_text.into();
+    parse_text(opts, source_text.into(), script_kind)
+}
+
+fn parse_text(
+    opts: &SourceFileParseOptions,
+    source_text: FileText,
+    script_kind: ScriptKind,
+) -> ParsedFile {
     let jsdoc_cut_text = OnceCell::new();
     let mut p = new_parser();
     p.initialize_state(opts, &source_text, script_kind);

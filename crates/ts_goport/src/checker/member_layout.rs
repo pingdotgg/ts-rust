@@ -20,7 +20,7 @@
 use crate::prelude::*;
 use goport_cell::list::{Column, Scalar, Slots, Word};
 use goport_cell::map::{HashIndex, PairMap, hash_words};
-use smallvec::SmallVec;
+use goport_cell::small::{SmallVec, smallvec};
 
 /// The places of the two fields of a structured type. A type with
 /// `has_lazy_members` has its `LazyMembers` in the first one, and in the
@@ -507,7 +507,7 @@ impl Checker {
         if let Some(place) = self.member_layouts.named.get(declared, version) {
             return self.member_layouts.named_members[place as usize];
         }
-        let mut named = Vec::with_capacity(declared.slots());
+        let mut named = frees(Vec::with_capacity(declared.slots()));
         for (id, symbol) in declared {
             if self.is_named_member(symbol, &id) {
                 named.push(symbol);
@@ -691,7 +691,7 @@ impl Checker {
         named: List<SymbolId>,
         bases: &[LayoutBase],
     ) -> MemberLayout {
-        let mut key: SmallVec<[u32; 8]> = smallvec::smallvec![source.bits(), named.bits()];
+        let mut key: SmallVec<[u32; 8]> = smallvec![source.bits(), named.bits()];
         key.extend(bases.iter().map(|base| {
             if base.lazy.is_some() {
                 base.lazy.layout().bits()
