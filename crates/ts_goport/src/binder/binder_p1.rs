@@ -576,7 +576,7 @@ impl Binder<'_> {
                 if pattern.is_valid() && pattern.star_index >= 0 && node.attributes().is_some() {
                     return Name::from(format!(
                         "{INTERNAL_SYMBOL_NAME_PREFIX}\"{module_name}\"pattern@{}",
-                        next_pattern_id()
+                        give_node_ids(1)
                     ));
                 }
                 return Name::from(format!("\"{module_name}\""));
@@ -1564,6 +1564,7 @@ impl Binder<'_> {
     // Go: binder/binder.go:821 declareModuleSymbol
     pub(super) fn declare_module_symbol(&mut self, node: Node) -> ModuleInstanceState {
         let state = get_module_instance_state_in(node, &mut self.searched_blocks);
+        self.searched_blocks.count_node_ids();
         let (flags, excludes) = if state != ModuleInstanceState::NON_INSTANTIATED {
             (
                 SymbolFlags::VALUE_MODULE,
