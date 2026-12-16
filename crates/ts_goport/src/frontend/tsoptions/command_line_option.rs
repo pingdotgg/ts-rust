@@ -107,11 +107,15 @@ impl CompilerOptionsValue {
 
 // Go: tsoptions/commandlineoption.go:85 CommandLineOption
 // PORT: Go `string` fields of the static declarations are `&'static str`.
-// Go `*diagnostics.Message` fields are `Option<&'static Message>`. Go
-// unexported fields are plain `pub` fields. Declarations are leaked
-// `&'static CommandLineOption` values, so Go pointer identity is
-// `std::ptr::eq`.
-#[derive(Clone, Debug, Default)]
+// Go unexported fields are plain `pub` fields. The declarations are static
+// data, so Go pointer identity is `std::ptr::eq`: a declaration is a static
+// or an element of a static array.
+// A message is the address of its `diag` static (`&diag::X`), and
+// `description` and `category` read the static: Go compares
+// `*diagnostics.Message` pointers (help and showConfig use `std::ptr::eq`),
+// and a `&Message` that the compiler copies into a declaration is not the
+// pointer that the static holds.
+#[derive(Clone)]
 pub struct CommandLineOption {
     pub name: &'static str,
     pub short_name: &'static str,
@@ -123,12 +127,12 @@ pub struct CommandLineOption {
     pub is_command_line_only: bool,
 
     // used in output
-    pub description: Option<&'static Message>,
-    pub default_value_description: CompilerOptionsValue,
+    pub description: Option<&'static &'static Message>,
+    pub default_value_description: OptionValue,
     pub show_in_simplified_help_view: bool,
 
     // used in output in serializing and generate tsconfig
-    pub category: Option<&'static Message>,
+    pub category: Option<&'static &'static Message>,
 
     // What kind of extra validation `validateJsonOptionValue` should do
     pub extra_validation: ExtraValidation,
@@ -160,7 +164,71 @@ pub struct CommandLineOption {
     // used for CommandLineOptionTypeList
     pub list_preserve_falsy_values: bool,
     // used for compilerOptionsDeclaration
-    pub element_options: CommandLineOptionNameMap,
+    pub element_options: Option<&'static LazyLock<CommandLineOptionNameMap>>,
+}
+
+/// A value that the static declarations hold: a `DefaultValueDescription` or
+/// a value of an enum map. `value` makes the Go `any`.
+// PORT: `CompilerOptionsValue` has owned texts, so it cannot be static data.
+#[derive(Clone, Copy, Debug)]
+pub enum OptionValue {
+    Nil,
+    Bool(bool),
+    Int(i64),
+    String(&'static str),
+    /// The address of a `diag` static, as in CommandLineOption.
+    Message(&'static &'static Message),
+    Tristate(Tristate),
+    ScriptTarget(ScriptTarget),
+    ModuleKind(ModuleKind),
+    ModuleResolutionKind(ModuleResolutionKind),
+    ModuleDetectionKind(ModuleDetectionKind),
+    JsxEmit(JsxEmit),
+    NewLineKind(NewLineKind),
+}
+
+impl OptionValue {
+    #[must_use]
+    pub fn value(self) -> CompilerOptionsValue {
+        match self {
+            OptionValue::Nil => CompilerOptionsValue::Nil,
+            OptionValue::Bool(b) => CompilerOptionsValue::Bool(b),
+            OptionValue::Int(i) => CompilerOptionsValue::Int(i),
+            OptionValue::String(s) => CompilerOptionsValue::String(s.to_string()),
+            OptionValue::Message(m) => CompilerOptionsValue::Message(*m),
+            OptionValue::Tristate(t) => CompilerOptionsValue::Tristate(t),
+            OptionValue::ScriptTarget(k) => CompilerOptionsValue::ScriptTarget(k),
+            OptionValue::ModuleKind(k) => CompilerOptionsValue::ModuleKind(k),
+            OptionValue::ModuleResolutionKind(k) => CompilerOptionsValue::ModuleResolutionKind(k),
+            OptionValue::ModuleDetectionKind(k) => CompilerOptionsValue::ModuleDetectionKind(k),
+            OptionValue::JsxEmit(k) => CompilerOptionsValue::JsxEmit(k),
+            OptionValue::NewLineKind(k) => CompilerOptionsValue::NewLineKind(k),
+        }
+    }
+}
+
+/// The names of an enum option and their values, in Go order (Go
+/// `*collections.OrderedMap[string, any]`).
+#[derive(Clone, Copy, Debug)]
+pub struct CommandLineOptionEnumMap(pub &'static [(&'static str, OptionValue)]);
+
+impl CommandLineOptionEnumMap {
+    /// The value of a name.
+    #[must_use]
+    pub fn get(self, name: &str) -> Option<CompilerOptionsValue> {
+        let entry = self.0.iter().find(|(key, _)| *key == name);
+        entry.map(|(_, value)| value.value())
+    }
+
+    pub fn keys(self) -> impl ExactSizeIterator<Item = &'static str> {
+        self.0.iter().map(|(key, _)| *key)
+    }
+
+    /// The names of a value: Go `v == value` on two `any` values.
+    pub fn names_of(self, value: &CompilerOptionsValue) -> impl Iterator<Item = &'static str> {
+        let entries = self.0.iter().filter(move |(_, v)| v.value() == *value);
+        entries.map(|(key, _)| *key)
+    }
 }
 
 // Go: tsoptions/commandlineoption.go:115 extraValidation
@@ -172,114 +240,22 @@ go_enum!(ExtraValidation, u8 {
     LOCALE = 1; // Go: tsoptions/commandlineoption.go:117 extraValidationLocale
 });
 
+/// The entry of `name` in a static table that has the Go map keys in its
+/// first column.
+fn entry<T>(table: &'static [(&'static str, T)], name: &str) -> Option<&'static T> {
+    let entry = table.iter().find(|(key, _)| *key == name);
+    entry.map(|(_, value)| value)
+}
+
+impl Default for CommandLineOption {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
 impl CommandLineOption {
-    // Go: tsoptions/commandlineoption.go:119 DeprecatedKeys
-    #[must_use]
-    pub fn deprecated_keys(&self) -> Option<&'static FxHashSet<String>> {
-        if self.kind != CommandLineOptionKind::ENUM {
-            return None;
-        }
-        COMMAND_LINE_OPTION_DEPRECATED.get(self.name)
-    }
-
-    // Go: tsoptions/commandlineoption.go:126 EnumMap
-    #[must_use]
-    pub fn enum_map(&self) -> Option<&'static CommandLineOptionEnumMap> {
-        if self.kind != CommandLineOptionKind::ENUM {
-            return None;
-        }
-        COMMAND_LINE_OPTION_ENUM_MAP.get(self.name).copied()
-    }
-
-    // Go: tsoptions/commandlineoption.go:133 Elements
-    #[must_use]
-    pub fn elements(&self) -> Option<&'static CommandLineOption> {
-        if self.kind != CommandLineOptionKind::LIST
-            && self.kind != CommandLineOptionKind::LIST_OR_ELEMENT
-        {
-            return None;
-        }
-        COMMAND_LINE_OPTION_ELEMENTS.get(self.name).copied()
-    }
-
-    // Go: tsoptions/commandlineoption.go:140 DisallowNullOrUndefined
-    #[must_use]
-    pub fn disallow_null_or_undefined(&self) -> bool {
-        self.name == "extends"
-    }
-}
-
-/// One declaration of a static option list (here and in decls.rs) as const
-/// data: the CommandLineOption fields that the lists set, with a Copy default
-/// value. `leak` makes the CommandLineOption.
-// PORT: Go declares the lists as `*CommandLineOption` literals. Built in
-// code, each literal was a few hundred bytes of machine code; as static data
-// each list is one table, and its LazyLock leaks one CommandLineOption per
-// entry, so an option has one address in every list (Go pointer identity).
-// A message is the address of its `diag` static (`&diag::X`), and `leak`
-// reads the static: Go compares `*diagnostics.Message` pointers (help and
-// showConfig use `std::ptr::eq`), and a `&Message` copied at compile time
-// into this table is not the pointer that the static holds.
-#[derive(Clone, Copy)]
-pub(crate) struct OptionDecl {
-    pub name: &'static str,
-    pub short_name: &'static str,
-    pub kind: CommandLineOptionKind,
-    pub is_file_path: bool,
-    pub is_ts_config_only: bool,
-    pub is_command_line_only: bool,
-    pub description: Option<&'static &'static Message>,
-    pub default_value_description: DefaultValue,
-    pub show_in_simplified_help_view: bool,
-    pub category: Option<&'static &'static Message>,
-    pub extra_validation: ExtraValidation,
-    pub min_value: i32,
-    pub allow_config_dir_template_substitution: bool,
-    pub affects_declaration_path: bool,
-    pub affects_program_structure: bool,
-    pub affects_semantic_diagnostics: bool,
-    pub affects_build_info: bool,
-    pub affects_bind_diagnostics: bool,
-    pub affects_source_file: bool,
-    pub affects_module_resolution: bool,
-    pub affects_emit: bool,
-    pub allow_js_flag: bool,
-    pub strict_flag: bool,
-    pub transpile_option_value: Tristate,
-    pub list_preserve_falsy_values: bool,
-}
-
-/// The `DefaultValueDescription` values of the static declarations, as
-/// CompilerOptionsValue variants that are Copy (`String` is a static text,
-/// `Message` the address of a `diag` static, as in OptionDecl).
-#[derive(Clone, Copy)]
-pub(crate) enum DefaultValue {
-    Nil,
-    Bool(bool),
-    Int(i64),
-    String(&'static str),
-    Message(&'static &'static Message),
-    Tristate(Tristate),
-    ScriptTarget(ScriptTarget),
-}
-
-impl DefaultValue {
-    fn value(self) -> CompilerOptionsValue {
-        match self {
-            DefaultValue::Nil => CompilerOptionsValue::Nil,
-            DefaultValue::Bool(b) => CompilerOptionsValue::Bool(b),
-            DefaultValue::Int(i) => CompilerOptionsValue::Int(i),
-            DefaultValue::String(s) => CompilerOptionsValue::String(s.to_string()),
-            DefaultValue::Message(m) => CompilerOptionsValue::Message(*m),
-            DefaultValue::Tristate(t) => CompilerOptionsValue::Tristate(t),
-            DefaultValue::ScriptTarget(t) => CompilerOptionsValue::ScriptTarget(t),
-        }
-    }
-}
-
-impl OptionDecl {
-    /// The zero value of every field, as `CommandLineOption::default()`.
-    pub const DEFAULT: OptionDecl = OptionDecl {
+    /// The zero value of every field.
+    pub const DEFAULT: CommandLineOption = CommandLineOption {
         name: "",
         short_name: "",
         kind: CommandLineOptionKind::NONE,
@@ -287,7 +263,7 @@ impl OptionDecl {
         is_ts_config_only: false,
         is_command_line_only: false,
         description: None,
-        default_value_description: DefaultValue::Nil,
+        default_value_description: OptionValue::Nil,
         show_in_simplified_help_view: false,
         category: None,
         extra_validation: ExtraValidation::NONE,
@@ -305,204 +281,202 @@ impl OptionDecl {
         strict_flag: false,
         transpile_option_value: Tristate::Unknown,
         list_preserve_falsy_values: false,
+        element_options: None,
     };
 
-    /// Makes the declaration's CommandLineOption and leaks it so it has the
-    /// Go pointer lifetime.
-    pub(crate) fn leak(&self) -> &'static CommandLineOption {
-        Box::leak(Box::new(CommandLineOption {
-            name: self.name,
-            short_name: self.short_name,
-            kind: self.kind,
-            is_file_path: self.is_file_path,
-            is_ts_config_only: self.is_ts_config_only,
-            is_command_line_only: self.is_command_line_only,
-            description: self.description.copied(),
-            default_value_description: self.default_value_description.value(),
-            show_in_simplified_help_view: self.show_in_simplified_help_view,
-            category: self.category.copied(),
-            extra_validation: self.extra_validation,
-            min_value: self.min_value,
-            allow_config_dir_template_substitution: self.allow_config_dir_template_substitution,
-            affects_declaration_path: self.affects_declaration_path,
-            affects_program_structure: self.affects_program_structure,
-            affects_semantic_diagnostics: self.affects_semantic_diagnostics,
-            affects_build_info: self.affects_build_info,
-            affects_bind_diagnostics: self.affects_bind_diagnostics,
-            affects_source_file: self.affects_source_file,
-            affects_module_resolution: self.affects_module_resolution,
-            affects_emit: self.affects_emit,
-            allow_js_flag: self.allow_js_flag,
-            strict_flag: self.strict_flag,
-            transpile_option_value: self.transpile_option_value,
-            list_preserve_falsy_values: self.list_preserve_falsy_values,
-            element_options: CommandLineOptionNameMap::default(),
-        }))
+    /// Go `Description`.
+    #[must_use]
+    pub fn description(&self) -> Option<&'static Message> {
+        self.description.copied()
+    }
+
+    /// Go `Category == message`.
+    #[must_use]
+    pub fn has_category(&self, message: &'static Message) -> bool {
+        self.category
+            .is_some_and(|category| std::ptr::eq(*category, message))
+    }
+
+    // Go: tsoptions/commandlineoption.go:119 DeprecatedKeys
+    // PORT: a Go nil set is an empty list.
+    #[must_use]
+    pub fn deprecated_keys(&self) -> &'static [&'static str] {
+        if self.kind != CommandLineOptionKind::ENUM {
+            return &[];
+        }
+        entry(COMMAND_LINE_OPTION_DEPRECATED, self.name)
+            .copied()
+            .unwrap_or_default()
+    }
+
+    // Go: tsoptions/commandlineoption.go:126 EnumMap
+    #[must_use]
+    pub fn enum_map(&self) -> Option<CommandLineOptionEnumMap> {
+        if self.kind != CommandLineOptionKind::ENUM {
+            return None;
+        }
+        entry(COMMAND_LINE_OPTION_ENUM_MAP, self.name).copied()
+    }
+
+    // Go: tsoptions/commandlineoption.go:133 Elements
+    #[must_use]
+    pub fn elements(&self) -> Option<&'static CommandLineOption> {
+        if self.kind != CommandLineOptionKind::LIST
+            && self.kind != CommandLineOptionKind::LIST_OR_ELEMENT
+        {
+            return None;
+        }
+        entry(COMMAND_LINE_OPTION_ELEMENTS, self.name)
+    }
+
+    // Go: tsoptions/commandlineoption.go:140 DisallowNullOrUndefined
+    #[must_use]
+    pub fn disallow_null_or_undefined(&self) -> bool {
+        self.name == "extends"
     }
 }
 
 // CommandLineOption.Elements()
 // Go: tsoptions/declarations_generated.go:984 commandLineOptionElements
-// PORT: Go package-level vars are `LazyLock` statics.
-pub static COMMAND_LINE_OPTION_ELEMENTS: LazyLock<
-    FxHashMap<&'static str, &'static CommandLineOption>,
-> = LazyLock::new(|| {
-    static DECLS: &[(&str, OptionDecl)] = &[
-        (
-            "lib",
-            OptionDecl {
-                name: "lib",
-                kind: CommandLineOptionKind::ENUM, // libMap,
-                default_value_description: DefaultValue::Tristate(Tristate::Unknown),
-                ..OptionDecl::DEFAULT
-            },
-        ),
-        (
-            "rootDirs",
-            OptionDecl {
-                name: "rootDirs",
-                kind: CommandLineOptionKind::STRING,
-                is_file_path: true,
-                ..OptionDecl::DEFAULT
-            },
-        ),
-        (
-            "typeRoots",
-            OptionDecl {
-                name: "typeRoots",
-                kind: CommandLineOptionKind::STRING,
-                is_file_path: true,
-                ..OptionDecl::DEFAULT
-            },
-        ),
-        (
-            "types",
-            OptionDecl {
-                name: "types",
-                kind: CommandLineOptionKind::STRING,
-                ..OptionDecl::DEFAULT
-            },
-        ),
-        (
-            "moduleSuffixes",
-            OptionDecl {
-                name: "moduleSuffixes",
-                kind: CommandLineOptionKind::STRING,
-                ..OptionDecl::DEFAULT
-            },
-        ),
-        (
-            "customConditions",
-            OptionDecl {
-                name: "condition",
-                kind: CommandLineOptionKind::STRING,
-                ..OptionDecl::DEFAULT
-            },
-        ),
-        (
-            "plugins",
-            OptionDecl {
-                name: "plugin",
-                kind: CommandLineOptionKind::OBJECT,
-                ..OptionDecl::DEFAULT
-            },
-        ),
-        // For tsconfig root options
-        (
-            "references",
-            OptionDecl {
-                name: "references",
-                kind: CommandLineOptionKind::OBJECT,
-                ..OptionDecl::DEFAULT
-            },
-        ),
-        // tsgo#4712
-        (
-            "contentMappers",
-            OptionDecl {
-                name: "contentMappers",
-                kind: CommandLineOptionKind::OBJECT,
-                ..OptionDecl::DEFAULT
-            },
-        ),
-        (
-            "files",
-            OptionDecl {
-                name: "files",
-                kind: CommandLineOptionKind::STRING,
-                ..OptionDecl::DEFAULT
-            },
-        ),
-        (
-            "include",
-            OptionDecl {
-                name: "include",
-                kind: CommandLineOptionKind::STRING,
-                ..OptionDecl::DEFAULT
-            },
-        ),
-        (
-            "exclude",
-            OptionDecl {
-                name: "exclude",
-                kind: CommandLineOptionKind::STRING,
-                ..OptionDecl::DEFAULT
-            },
-        ),
-        (
-            "extends",
-            OptionDecl {
-                name: "extends",
-                kind: CommandLineOptionKind::STRING,
-                ..OptionDecl::DEFAULT
-            },
-        ),
-        // Test infra options
-        (
-            "libFiles",
-            OptionDecl {
-                name: "libFiles",
-                kind: CommandLineOptionKind::STRING,
-                ..OptionDecl::DEFAULT
-            },
-        ),
-    ];
-    DECLS
-        .iter()
-        .map(|(name, decl)| (*name, decl.leak()))
-        .collect()
-});
+// PORT: the Go maps of these declarations are static tables. An option finds
+// its entry by its name.
+static COMMAND_LINE_OPTION_ELEMENTS: &[(&str, CommandLineOption)] = &[
+    (
+        "lib",
+        CommandLineOption {
+            name: "lib",
+            kind: CommandLineOptionKind::ENUM, // libMap,
+            default_value_description: OptionValue::Tristate(Tristate::Unknown),
+            ..CommandLineOption::DEFAULT
+        },
+    ),
+    (
+        "rootDirs",
+        CommandLineOption {
+            name: "rootDirs",
+            kind: CommandLineOptionKind::STRING,
+            is_file_path: true,
+            ..CommandLineOption::DEFAULT
+        },
+    ),
+    (
+        "typeRoots",
+        CommandLineOption {
+            name: "typeRoots",
+            kind: CommandLineOptionKind::STRING,
+            is_file_path: true,
+            ..CommandLineOption::DEFAULT
+        },
+    ),
+    (
+        "types",
+        CommandLineOption {
+            name: "types",
+            kind: CommandLineOptionKind::STRING,
+            ..CommandLineOption::DEFAULT
+        },
+    ),
+    (
+        "moduleSuffixes",
+        CommandLineOption {
+            name: "moduleSuffixes",
+            kind: CommandLineOptionKind::STRING,
+            ..CommandLineOption::DEFAULT
+        },
+    ),
+    (
+        "customConditions",
+        CommandLineOption {
+            name: "condition",
+            kind: CommandLineOptionKind::STRING,
+            ..CommandLineOption::DEFAULT
+        },
+    ),
+    (
+        "plugins",
+        CommandLineOption {
+            name: "plugin",
+            kind: CommandLineOptionKind::OBJECT,
+            ..CommandLineOption::DEFAULT
+        },
+    ),
+    // For tsconfig root options
+    (
+        "references",
+        CommandLineOption {
+            name: "references",
+            kind: CommandLineOptionKind::OBJECT,
+            ..CommandLineOption::DEFAULT
+        },
+    ),
+    // tsgo#4712
+    (
+        "contentMappers",
+        CommandLineOption {
+            name: "contentMappers",
+            kind: CommandLineOptionKind::OBJECT,
+            ..CommandLineOption::DEFAULT
+        },
+    ),
+    (
+        "files",
+        CommandLineOption {
+            name: "files",
+            kind: CommandLineOptionKind::STRING,
+            ..CommandLineOption::DEFAULT
+        },
+    ),
+    (
+        "include",
+        CommandLineOption {
+            name: "include",
+            kind: CommandLineOptionKind::STRING,
+            ..CommandLineOption::DEFAULT
+        },
+    ),
+    (
+        "exclude",
+        CommandLineOption {
+            name: "exclude",
+            kind: CommandLineOptionKind::STRING,
+            ..CommandLineOption::DEFAULT
+        },
+    ),
+    (
+        "extends",
+        CommandLineOption {
+            name: "extends",
+            kind: CommandLineOptionKind::STRING,
+            ..CommandLineOption::DEFAULT
+        },
+    ),
+    // Test infra options
+    (
+        "libFiles",
+        CommandLineOption {
+            name: "libFiles",
+            kind: CommandLineOptionKind::STRING,
+            ..CommandLineOption::DEFAULT
+        },
+    ),
+];
 
 // CommandLineOption.EnumMap()
 // Go: tsoptions/declarations_generated.go:1354 commandLineOptionEnumMap
-pub static COMMAND_LINE_OPTION_ENUM_MAP: LazyLock<
-    FxHashMap<&'static str, &'static CommandLineOptionEnumMap>,
-> = LazyLock::new(|| {
-    let entries: [(&'static str, &'static CommandLineOptionEnumMap); 7] = [
-        ("lib", &LIB_MAP),
-        ("moduleResolution", &MODULE_RESOLUTION_OPTION_MAP),
-        ("module", &MODULE_OPTION_MAP),
-        ("target", &TARGET_OPTION_MAP),
-        ("moduleDetection", &MODULE_DETECTION_OPTION_MAP),
-        ("jsx", &JSX_OPTION_MAP),
-        ("newLine", &NEW_LINE_OPTION_MAP),
-    ];
-    entries.into_iter().collect()
-});
+static COMMAND_LINE_OPTION_ENUM_MAP: &[(&str, CommandLineOptionEnumMap)] = &[
+    ("lib", LIB_MAP),
+    ("moduleResolution", MODULE_RESOLUTION_OPTION_MAP),
+    ("module", MODULE_OPTION_MAP),
+    ("target", TARGET_OPTION_MAP),
+    ("moduleDetection", MODULE_DETECTION_OPTION_MAP),
+    ("jsx", JSX_OPTION_MAP),
+    ("newLine", NEW_LINE_OPTION_MAP),
+];
 
 // CommandLineOption.DeprecatedKeys()
 // Go: tsoptions/declarations_generated.go:1364 commandLineOptionDeprecated
-pub static COMMAND_LINE_OPTION_DEPRECATED: LazyLock<FxHashMap<&'static str, FxHashSet<String>>> =
-    LazyLock::new(|| {
-        let set = |items: &[&str]| {
-            items
-                .iter()
-                .map(|s| s.to_string())
-                .collect::<FxHashSet<String>>()
-        };
-        let mut m = FxHashMap::default();
-        m.insert("module", set(&["none", "amd", "system", "umd"]));
-        m.insert("moduleResolution", set(&["node", "classic", "node10"]));
-        m.insert("target", set(&["es5"]));
-        m
-    });
+static COMMAND_LINE_OPTION_DEPRECATED: &[(&str, &[&str])] = &[
+    ("module", &["none", "amd", "system", "umd"]),
+    ("moduleResolution", &["node", "classic", "node10"]),
+    ("target", &["es5"]),
+];

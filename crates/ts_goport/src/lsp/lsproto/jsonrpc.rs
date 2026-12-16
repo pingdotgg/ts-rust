@@ -178,7 +178,7 @@ impl Custom<Json> for Message {
     fn read(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
         let data = dec.read_value()?;
         self.unmarshal_json(data)
-            .map_err(|e| JsonError { message: e.error() })
+            .map_err(|e| JsonError::new(e.error()))
     }
 }
 goport_cell::shape_custom!(Json, text_only Message);
@@ -262,7 +262,7 @@ impl Custom<Json> for RequestMessage {
     fn read(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
         let data = dec.read_value()?;
         self.unmarshal_json(data)
-            .map_err(|e| unmarshal_json_method_error(data, Self::NAME, e.error()))
+            .map_err(|e| unmarshal_json_method_error(data, Self::NAME, &e))
     }
 }
 goport_cell::shape_custom!(Json, text_only RequestMessage);

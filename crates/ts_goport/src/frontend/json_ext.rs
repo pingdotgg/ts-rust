@@ -15,11 +15,11 @@
 //! PORT: integer arshalers do not port the stringified form that v2 uses
 //! for integer map keys (no LSP type has integer keys).
 
-use crate::frontend::json_shape::{self, Custom, Json};
+use crate::frontend::json_shape::{self, Custom, Json, Shape};
 use crate::frontend::prelude::*;
 
 use goport_cell::shape::{Mut, Ref};
-use std::cell::RefCell;
+use std::borrow::Cow;
 
 /// Go `any` holding a value that the LSP layer can marshal
 /// (`RequestMessage.Params`, `ResponseMessage.Result`).
@@ -130,26 +130,23 @@ fn skip_ws(data: &[u8], mut p: usize) -> usize {
 /// JSON value of kind `k` ("json: cannot unmarshal JSON string into Go
 /// uint32").
 #[must_use]
-pub fn unmarshal_kind_error(k: u8, go_type: &str) -> JsonError {
-    if !ERROR_TEXTS {
-        return JsonError::untold();
-    }
-    SemanticError::after(k, "", go_type, "").into_json_error()
+pub fn unmarshal_kind_error(k: u8, go_type: impl Into<GoType>) -> JsonError {
+    SemanticError::after(k, go_type.into(), "").into_json_error()
 }
 
 // Go `newUnmarshalErrorAfterWithValue(dec, t, err)`: Go keeps the value of a
 // string or a number, and the text shows it when it is shorter than 100 bytes.
-pub(crate) fn unmarshal_value_error(val: &[u8], go_type: &str, detail: &str) -> JsonError {
-    if !ERROR_TEXTS {
-        return JsonError::untold();
-    }
+pub(crate) fn unmarshal_value_error(
+    val: &[u8],
+    go_type: &'static str,
+    detail: &'static str,
+) -> JsonError {
     let k = val.first().map_or(0, |&c| normalize_kind(c));
-    let val = if k == b'"' || k == b'0' {
-        String::from_utf8_lossy(val).into_owned()
-    } else {
-        String::new()
-    };
-    SemanticError::after(k, &val, go_type, detail).into_json_error()
+    let mut err = SemanticError::after(k, GoType::Name(go_type), detail);
+    if k == b'"' || k == b'0' {
+        err.json_value = val.to_vec();
+    }
+    err.into_json_error()
 }
 
 // ---------------------------------------------------------------------------
@@ -159,12 +156,13 @@ pub(crate) fn unmarshal_value_error(val: &[u8], go_type: &str, detail: &str) -> 
 /// Where the decoder stands when an unmarshal error is made. It gives the Go
 /// `where` argument of `appendStackPointer` (the JSON pointer) and the byte
 /// offset of the error.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ErrorPos {
     /// Before the value (Go `newUnmarshalErrorBefore`, where = +1).
     Before,
     /// Just after the value, or after the name of an object member (Go
     /// `newUnmarshalErrorAfter`, where = -1).
+    #[default]
     After,
     /// Just after the closing token of an object or array that was read token
     /// by token (where = -1; the offset is that of the closing token).
@@ -177,13 +175,42 @@ pub enum ErrorPos {
     Ambiguous,
 }
 
+/// Go `GoType` of a `SemanticError`, whose text is `GoType.String()`.
+#[derive(Clone, Copy, Default)]
+pub enum GoType {
+    #[default]
+    None,
+    Name(&'static str),
+    Of(&'static Shape),
+    /// A map with keys of the type of this name.
+    Map(&'static str, &'static Shape),
+}
+
+impl From<&'static str> for GoType {
+    fn from(name: &'static str) -> GoType {
+        GoType::Name(name)
+    }
+}
+
+impl From<&'static Shape> for GoType {
+    fn from(shape: &'static Shape) -> GoType {
+        GoType::Of(shape)
+    }
+}
+
+impl std::fmt::Display for GoType {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            GoType::None => Ok(()),
+            GoType::Name(name) => f.write_str(name),
+            GoType::Of(shape) => f.write_str(&json_shape::go_type(shape)),
+            GoType::Map(key, value) => write!(f, "map[{key}]{}", json_shape::go_type(value)),
+        }
+    }
+}
+
 /// Go v2 `*json.SemanticError` of an unmarshal (errors.go:73).
-///
-/// PORT: `JsonError` holds only text. The `SemanticError` of the last error
-/// made on this thread is kept beside it, so that a caller up the stack can
-/// fill in the Go type or the JSON pointer and write the text again, as Go
-/// fills in the fields of the same error value.
-#[derive(Clone, Debug)]
+#[derive(Clone, Default)]
 pub struct SemanticError {
     /// `false` while this is a plain error that an `UnmarshalJSONFrom` method
     /// returned: its text is `err` alone. The caller of the method wraps it
@@ -192,34 +219,29 @@ pub struct SemanticError {
     /// Go `JSONKind` (0 when unknown).
     pub json_kind: u8,
     /// Go `JSONValue`: the raw string or number that failed, or empty.
-    pub json_value: String,
-    /// Go `GoType.String()`.
-    pub go_type: String,
+    pub json_value: Vec<u8>,
+    pub go_type: GoType,
     /// Go `JSONPointer`. `None` until `unmarshal_root` finds it.
     pub pointer: Option<String>,
+    /// The input and the offset of the decoder, for an error that knows its
+    /// place: the text finds the pointer there.
+    pub input: Option<(Vec<u8>, usize)>,
     /// Go `ByteOffset`. The text shows it only when the pointer is empty.
     pub byte_offset: usize,
     pub pos: ErrorPos,
     /// The text of Go `Err` (empty for nil).
-    pub err: String,
-}
-
-thread_local! {
-    static LAST_ERROR: RefCell<Option<SemanticError>> = const { RefCell::new(None) };
+    pub err: Cow<'static, str>,
 }
 
 impl SemanticError {
     // Go `newUnmarshalErrorAfter` for a default arshaler.
-    fn after(json_kind: u8, json_value: &str, go_type: &str, err: &str) -> SemanticError {
+    fn after(json_kind: u8, go_type: GoType, err: impl Into<Cow<'static, str>>) -> SemanticError {
         SemanticError {
             wrapped: true,
             json_kind,
-            json_value: json_value.to_string(),
-            go_type: go_type.to_string(),
-            pointer: None,
-            byte_offset: 0,
-            pos: ErrorPos::After,
-            err: err.to_string(),
+            go_type,
+            err: err.into(),
+            ..SemanticError::default()
         }
     }
 
@@ -227,46 +249,37 @@ impl SemanticError {
     /// `fmt.Errorf` in the method). `pos` is where the method left the
     /// decoder.
     #[must_use]
-    pub fn method(pos: ErrorPos, err: impl Into<String>) -> JsonError {
+    pub fn method(pos: ErrorPos, err: impl Into<Cow<'static, str>>) -> JsonError {
         SemanticError {
-            wrapped: false,
-            json_kind: 0,
-            json_value: String::new(),
-            go_type: String::new(),
-            pointer: None,
-            byte_offset: 0,
             pos,
             err: err.into(),
+            ..SemanticError::default()
         }
         .into_json_error()
     }
 
-    /// The `JsonError` with the text of this error. The error is kept for
-    /// `SemanticError::of`.
     #[must_use]
     pub fn into_json_error(self) -> JsonError {
-        if !ERROR_TEXTS {
-            return JsonError::untold();
-        }
-        let message = self.to_string();
-        LAST_ERROR.with(|last| *last.borrow_mut() = Some(self));
-        JsonError { message }
+        JsonError::Semantic(Box::new(self))
     }
 
-    /// The `SemanticError` that made `err`, if `err` is the last one made on
-    /// this thread. Other errors (syntax errors, `json.rs` texts) give `None`,
-    /// and so does each error where errors have no text (`ERROR_TEXTS`).
+    /// The `SemanticError` in `err`. Other errors (syntax errors, texts) give
+    /// `None`.
     #[must_use]
     pub fn of(err: &JsonError) -> Option<SemanticError> {
-        if !ERROR_TEXTS {
-            return None;
+        match err {
+            JsonError::Semantic(err) => Some((**err).clone()),
+            _ => None,
         }
-        LAST_ERROR.with(|last| {
-            last.borrow()
-                .as_ref()
-                .filter(|s| s.to_string() == err.message)
-                .cloned()
-        })
+    }
+
+    /// Go `JSONPointer`, or `None` when `unmarshal_root` must find it.
+    #[must_use]
+    pub fn known_pointer(&self) -> Option<String> {
+        let found = |(input, end): &(Vec<u8>, usize)| error_pointer(input, *end, self.pos);
+        self.pointer
+            .clone()
+            .or_else(|| self.input.as_ref().map(found))
     }
 }
 
@@ -288,21 +301,23 @@ impl std::fmt::Display for SemanticError {
             b'[' | b']' => sb.push_str(" JSON array"),
             _ => {}
         }
-        if !self.json_value.is_empty() && self.json_value.len() < 100 {
+        let json_value = String::from_utf8_lossy(&self.json_value);
+        if !json_value.is_empty() && json_value.len() < 100 {
             sb.push(' ');
-            sb.push_str(&self.json_value);
+            sb.push_str(&json_value);
         }
-        if !self.go_type.is_empty() {
+        let go_type = self.go_type.to_string();
+        if !go_type.is_empty() {
             sb.push_str(" into Go ");
             // Go prints only the kind of a type whose name is longer than 100
             // bytes (the lsproto telemetry union).
-            if self.go_type.len() > 100 {
-                sb.push_str(go_kind_of_type_name(&self.go_type));
+            if go_type.len() > 100 {
+                sb.push_str(go_kind_of_type_name(&go_type));
             } else {
-                sb.push_str(&self.go_type);
+                sb.push_str(&go_type);
             }
         }
-        match self.pointer.as_deref() {
+        match self.known_pointer().as_deref() {
             Some(ptr) if !ptr.is_empty() => {
                 sb.push_str(" within ");
                 // PORT: the pointer is Go's bytes (`json::unquote_pointer_name`).
@@ -380,18 +395,21 @@ pub(crate) fn truncate_pointer(s: &str, n: usize) -> String {
 }
 
 /// Go `newUnmarshalErrorAfter(dec, t, err)` and `collapseSemanticErrors`
-/// for the error `message` of a v1 `UnmarshalJSON` method of the Go type
+/// for the error `err` of a v1 `UnmarshalJSON` method of the Go type
 /// `go_type`, which got the raw value `val`: a plain error gets the JSON kind
 /// and the Go type; a `SemanticError` that the method returned stays as it
 /// is, and `unmarshal_root` gives it the pointer.
 #[must_use]
-pub fn unmarshal_json_method_error(val: &[u8], go_type: &str, message: String) -> JsonError {
-    let err = JsonError { message };
-    if SemanticError::of(&err).is_some() {
+pub fn unmarshal_json_method_error(
+    val: &[u8],
+    go_type: &'static str,
+    err: &crate::gostd::GoError,
+) -> JsonError {
+    if let Some(err @ JsonError::Semantic(_)) = err.downcast::<JsonError>() {
         return err;
     }
     let k = val.first().map_or(0, |&c| normalize_kind(c));
-    SemanticError::after(k, "", go_type, &err.message).into_json_error()
+    SemanticError::after(k, GoType::Name(go_type), err.error()).into_json_error()
 }
 
 /// Go `newSemanticErrorWithPosition` for the type of an `UnmarshalJSONFrom`
@@ -403,15 +421,14 @@ pub fn unmarshal_json_method_error(val: &[u8], go_type: &str, message: String) -
 /// `json_shape::read`, so the innermost type whose method made the error
 /// names it. Only method types make plain errors (`SemanticError::method`);
 /// the errors of the default arshalers have their type already.
-pub(super) fn wrap_method_error(err: JsonError, shape: &json_shape::Shape) -> JsonError {
-    match SemanticError::of(&err) {
-        Some(mut s) if !s.wrapped => {
-            s.wrapped = true;
-            s.go_type = json_shape::go_type(shape);
-            s.into_json_error()
-        }
-        _ => err,
+pub(super) fn wrap_method_error(mut err: JsonError, shape: &'static Shape) -> JsonError {
+    if let JsonError::Semantic(s) = &mut err
+        && !s.wrapped
+    {
+        s.wrapped = true;
+        s.go_type = GoType::Of(shape);
     }
+    err
 }
 
 /// Go `json.Unmarshal(data, v)` (`json.rs` `json_unmarshal`) with the Go v2
@@ -439,7 +456,7 @@ pub fn unmarshal_root_dyn(data: &[u8], v: Mut<'_, Json>) -> Result<(), JsonError
     let Some(mut s) = SemanticError::of(&err) else {
         return Err(err);
     };
-    if !s.wrapped || s.pointer.is_some() {
+    if !s.wrapped || s.known_pointer().is_some() {
         return Err(err);
     }
     let end = dec.input_offset();
@@ -494,8 +511,9 @@ pub fn unmarshal_read_value(data: &[u8], v: Mut<'_, Json>) -> Result<(), JsonErr
         Err(err) => err,
     };
     match SemanticError::of(&err) {
-        Some(mut s) if s.pointer.as_deref() == Some("") => {
+        Some(mut s) if s.known_pointer().as_deref() == Some("") => {
             s.pointer = None;
+            s.input = None;
             s.pos = ErrorPos::After;
             s.byte_offset = 0;
             Err(s.into_json_error())
@@ -516,7 +534,7 @@ pub fn unmarshal_read_value(data: &[u8], v: Mut<'_, Json>) -> Result<(), JsonErr
 /// outer one; no port method returns one.
 pub fn unmarshal_json_method(
     data: &[u8],
-    go_type: &str,
+    go_type: &'static str,
     unmarshal_json: impl FnOnce(&[u8]) -> Result<(), crate::gostd::GoError>,
 ) -> Result<(), crate::gostd::GoError> {
     let mut dec = JsonDecoder::new(data, JsonOptions::default());
@@ -527,9 +545,8 @@ pub fn unmarshal_json_method(
             byte_offset: skip_ws(data, 0),
             ..SemanticError::after(
                 val.first().map_or(0, |&c| normalize_kind(c)),
-                "",
-                go_type,
-                &err.error(),
+                GoType::Name(go_type),
+                err.error(),
             )
         };
         return Err(crate::gostd::errors::errorf(s.to_string(), vec![err]));
@@ -670,7 +687,7 @@ fn parse_uint(b: &[u8]) -> (u64, bool) {
 pub(super) fn unmarshal_int(
     dec: &mut JsonDecoder<'_>,
     bits: u32,
-    go_type: &str,
+    go_type: &'static str,
 ) -> Result<i64, JsonError> {
     let val = dec.read_value()?;
     let k = val.first().map_or(0, |&c| normalize_kind(c));
@@ -705,7 +722,7 @@ pub(super) fn unmarshal_int(
 pub(super) fn unmarshal_uint(
     dec: &mut JsonDecoder<'_>,
     bits: u32,
-    go_type: &str,
+    go_type: &'static str,
 ) -> Result<u64, JsonError> {
     let val = dec.read_value()?;
     let k = val.first().map_or(0, |&c| normalize_kind(c));
@@ -737,7 +754,7 @@ pub(super) fn unmarshal_uint(
 pub fn unmarshal_string_as(
     dec: &mut JsonDecoder<'_>,
     s: &mut String,
-    go_type: &str,
+    go_type: &'static str,
 ) -> Result<(), JsonError> {
     match dec.peek_kind() {
         b'n' => {
@@ -789,9 +806,8 @@ pub(super) fn unmarshal_float(dec: &mut JsonDecoder<'_>, f: &mut f64) -> Result<
             let JsonToken::Number(raw) = dec.read_token()? else {
                 unreachable!("peeked a number")
             };
-            let v = crate::jsnum::parse_float(&raw).ok_or_else(|| JsonError {
-                message: "invalid number".to_string(),
-            })?;
+            let v =
+                crate::jsnum::parse_float(&raw).ok_or_else(|| JsonError::new("invalid number"))?;
             *f = v;
             if v.is_infinite() {
                 return Err(unmarshal_value_error(
@@ -854,9 +870,9 @@ pub fn append_uint(enc: &mut String, v: u64) {
 // NaN and infinities are an error ("nonfinite" format is not used).
 pub(super) fn marshal_float(enc: &mut String, fv: f64) -> Result<(), JsonError> {
     if let Some(v) = non_finite_text(fv) {
-        return Err(JsonError {
-            message: format!("cannot marshal from Go float64: unsupported value: {v}"),
-        });
+        return Err(JsonError::new(format!(
+            "cannot marshal from Go float64: unsupported value: {v}"
+        )));
     }
     append_float(enc, fv);
     Ok(())
@@ -911,7 +927,7 @@ impl Custom<Json> for [u32; 2] {
                     // Go `newUnmarshalErrorAfter` after the closing `]`.
                     let s = SemanticError {
                         pos: ErrorPos::AfterEnd,
-                        ..SemanticError::after(b']', "", "[2]uint32", err)
+                        ..SemanticError::after(b']', "[2]uint32".into(), err)
                     };
                     return Err(s.into_json_error());
                 }
@@ -1015,9 +1031,8 @@ pub fn unmarshal_value_any(dec: &mut JsonDecoder<'_>) -> Result<LspAny, JsonErro
             JsonToken::True => Ok(LspAny::Bool(true)),
             JsonToken::String(s) => Ok(LspAny::String(s)),
             JsonToken::Number(raw) => {
-                let fv = crate::jsnum::parse_float(&raw).ok_or_else(|| JsonError {
-                    message: "invalid number".to_string(),
-                })?;
+                let fv = crate::jsnum::parse_float(&raw)
+                    .ok_or_else(|| JsonError::new("invalid number"))?;
                 if fv.is_infinite() {
                     return Err(unmarshal_value_error(
                         raw.as_bytes(),

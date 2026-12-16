@@ -3,8 +3,6 @@
 use crate::frontend::prelude::*;
 use goport_util::json_struct;
 
-use crate::execute::incremental::snapshot_to_build_info::is_zero_compiler_option_value;
-
 // Go: tsoptions/showconfig.go:11 computeFn
 // computeFn wraps a typed getter method so it can be stored in an
 // impliedOption's compute field (which has type func(*core.CompilerOptions) any).
@@ -261,36 +259,13 @@ fn filter_same_as_default_include(specs: &[String]) -> Vec<String> {
 // nothing matches.
 fn get_name_of_compiler_option_value(
     value: &CompilerOptionsValue,
-    enum_map: &CommandLineOptionEnumMap,
+    enum_map: CommandLineOptionEnumMap,
 ) -> String {
-    for (k, v) in enum_map {
-        if v == value {
-            return k.clone();
-        }
-    }
-    String::new()
-}
-
-/// Go `reflect.Value.IsZero` on one `core.CompilerOptions` field.
-// PORT: all six Go `[]string` fields and the Go `[]PluginImport` field
-// (ts#64397) are `Option<Vec<_>>` in Rust, and
-// `compiler_options_field_values` lists `None` as an empty list. The shared
-// helper reads `Lib` and `TypeRoots` from the struct; the other five are
-// read here, so a Go non-nil empty slice (for example `"types": []` or
-// `"plugins": []`) is not zero and is shown, as in Go.
-fn is_zero_show_config_field(
-    field_name: &str,
-    value: &CompilerOptionsValue,
-    options: &CompilerOptions,
-) -> bool {
-    match field_name {
-        "CustomConditions" => options.custom_conditions.is_none(),
-        "ModuleSuffixes" => options.module_suffixes.is_none(),
-        "RootDirs" => options.root_dirs.is_none(),
-        "Types" => options.types.is_none(),
-        "Plugins" => options.plugins.is_none(),
-        _ => is_zero_compiler_option_value(field_name, value, options),
-    }
+    enum_map
+        .names_of(value)
+        .next()
+        .unwrap_or_default()
+        .to_string()
 }
 
 // Go: tsoptions/options_generated.go:1362 serializeCompilerOptions
@@ -311,23 +286,16 @@ fn serialize_compiler_options(
     let mut result: IndexMap<String, CompilerOptionsValue> = IndexMap::with_capacity(32);
     let config_dir = get_directory_path(config_file_path);
 
-    // PORT: Go reflects over the exported `core.CompilerOptions` fields in
-    // declaration order. `compiler_options_field_values` lists them in the
-    // same order as (Go field name, value). The Go `field.IsExported()` check
-    // has no counterpart: the list holds only exported fields.
-    for (field_name, value) in compiler_options_field_values(options) {
-        // PORT: `CommandLineOptionNameMap.get` falls back to the lowercase
-        // name, like Go `NameMap.Get`.
-        let Some(option_decl) = COMMAND_LINE_COMPILER_OPTIONS_MAP.get(field_name) else {
+    for field in option_fields(options) {
+        let Some(option_decl) = COMMAND_LINE_COMPILER_OPTIONS_MAP.get(field.name()) else {
             continue;
         };
 
         // Skip command-line-only and output formatting options
         // PORT: Go compares the `*diagnostics.Message` pointers.
-        if option_decl.category.is_some_and(|category| {
-            std::ptr::eq(category, diag::Command_line_Options)
-                || std::ptr::eq(category, diag::Output_Formatting)
-        }) {
+        if option_decl.has_category(diag::Command_line_Options)
+            || option_decl.has_category(diag::Output_Formatting)
+        {
             continue;
         }
 
@@ -337,11 +305,12 @@ fn serialize_compiler_options(
         }
 
         // Skip zero values (unset options)
-        if is_zero_show_config_field(field_name, &value, options) {
+        if field.is_zero() {
             continue;
         }
 
         let name = option_decl.name;
+        let value = field.value();
 
         if let Some(enum_map) = option_decl.enum_map() {
             // Enum option - convert numeric value to string name
@@ -473,14 +442,14 @@ fn show_config_value_as_int(value: &CompilerOptionsValue) -> Option<i64> {
 // using the option's enum map. It handles int32-based enum types.
 fn serialize_enum_value(
     value: &CompilerOptionsValue,
-    enum_map: &CommandLineOptionEnumMap,
+    enum_map: CommandLineOptionEnumMap,
 ) -> String {
     // The enum maps store values as core.ModuleKind, core.ScriptTarget, etc.
     // But those are all int32 underneath. We need to compare by the underlying int32 value.
     if let Some(int_val) = show_config_value_as_int(value) {
-        for (k, v) in enum_map {
-            if show_config_value_as_int(v) == Some(int_val) {
-                return k.clone();
+        for (k, v) in enum_map.0 {
+            if show_config_value_as_int(&v.value()) == Some(int_val) {
+                return k.to_string();
             }
         }
     }

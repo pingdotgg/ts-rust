@@ -46,7 +46,7 @@ rustup -q toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component ll
 sysroot=$(path "$(rustc --print sysroot)")
 llvm=$sysroot/lib/rustlib/$host/bin
 std=$sysroot/lib/rustlib/$target/lib
-mkdir -p "$1/bin" "$1/work" "${RELEASE_TRAIN:=/tmp/tsc-train}"
+mkdir -p "$1/bin" "$1/work" "${RELEASE_TRAIN:=/tmp/tsc-train}" "${CARGO_HOME:-$HOME/.cargo}"
 out=$(path "$1") work=$(path "$1")/work RELEASE_TRAIN=$(path "$RELEASE_TRAIN")
 cd "$repo"
 
