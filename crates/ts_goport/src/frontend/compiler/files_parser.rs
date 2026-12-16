@@ -832,7 +832,7 @@ impl FilesParser {
             .filter_map(|task| self.prefetch_request(loader, task))
             .filter(|request| matches!(request, PrefetchRequest::Mapped(..)))
             .collect();
-        pool.shared.queue_batch(requests);
+        pool.shared.queue_batch(requests, false);
         if !pool.mapped_workers {
             pool.mapped_workers = true;
             pool.add_mapped_workers(mapped_worker_count());
@@ -892,7 +892,7 @@ impl FilesParser {
             .filter_map(|task| self.prefetch_request(loader, task))
             .collect();
         if !requests.is_empty() {
-            shared.queue_batch(requests);
+            shared.queue_batch(requests, parent == ROOTS);
         }
     }
 
@@ -2192,11 +2192,18 @@ impl EarlyRoots {
 
 #[derive(Default)]
 struct PrefetchQueue {
-    /// Jobs no worker has taken yet. Workers take the newest first, but
-    /// take `lib.dom.d.ts` before all others. A job that moves up
-    /// (`rank_largest`) is pushed again, so it can be in the list twice; a
-    /// worker skips a job that is no longer queued.
+    /// Jobs no worker has taken yet, the oldest first. `lib.dom.d.ts` goes
+    /// before all of them. A root file that moves up (`rank_largest`,
+    /// `PrefetchWorker::read_roots`) is in `other_roots` too; a worker skips a
+    /// job that is no longer queued.
+    // PERF: a new file can be the start of a long chain of imports, and only
+    // one file of a chain is known at a time. In this order all chains go on
+    // together. With the newest first, a chain that was found early ran alone at
+    // the end.
     pending: VecDeque<Arc<PrefetchJob>>,
+    /// The root files. The workers take them when nothing is `pending`: they
+    /// lead to few new files, so all workers have work until the end.
+    other_roots: Vec<Arc<PrefetchJob>>,
     /// The content-mapped jobs no worker has taken yet, newest first too.
     /// The workers of `PrefetchPool::add_mapped_workers` take only these;
     /// the other workers take them when `pending` is empty.
@@ -2307,9 +2314,8 @@ impl PrefetchQueue {
         }
     }
 
-    /// Puts a job that no worker has taken on its stack. The `first` job
-    /// has its own place.
-    fn push_pending(&mut self, job: Arc<PrefetchJob>) {
+    /// Queues a job. The `first` job has its own place.
+    fn push(&mut self, job: Arc<PrefetchJob>, is_root: bool) {
         if self
             .first
             .as_ref()
@@ -2319,6 +2325,8 @@ impl PrefetchQueue {
         }
         if job.mapped.is_some() {
             self.mapped.push(job);
+        } else if is_root {
+            self.other_roots.push(job);
         } else {
             self.pending.push_back(job);
         }
@@ -2773,9 +2781,9 @@ impl PrefetchShared {
         self.wake(queue, 1);
     }
 
-    /// Pushes the `count` largest of `jobs` that are still queued on top of
-    /// the queue, the largest last so it is taken first. A worker runs it,
-    /// so the loader does not wait for the `stat` calls.
+    /// Puts the `count` largest of `jobs` that are still queued before all
+    /// others, the largest first. A worker runs it, so the loader does not wait
+    /// for the `stat` calls.
     fn rank_largest(&self, fs: &dyn Fs, jobs: Vec<Arc<PrefetchJob>>, count: usize) {
         let queued = |job: &Arc<PrefetchJob>| matches!(*lock(&job.state), PrefetchState::Queued(_));
         let mut sized: Vec<(i64, Arc<PrefetchJob>)> = jobs
@@ -2793,22 +2801,22 @@ impl PrefetchShared {
         let mut pushed = 0;
         for (_, job) in largest {
             if queued(&job) {
-                queue.push_pending(job);
+                queue.pending.push_front(job);
                 pushed += 1;
             }
         }
         self.wake(&mut queue, pushed);
     }
 
-    /// Queues the parses of one `FilesParser::start` batch, the last one on
-    /// top.
-    fn queue_batch(&self, requests: Vec<PrefetchRequest>) {
+    /// Queues the parses of one `FilesParser::start` batch. `are_roots`: of the
+    /// root files.
+    fn queue_batch(&self, requests: Vec<PrefetchRequest>, are_roots: bool) {
         let mut queue = lock(&self.queue);
         let mut new = 0;
         for request in requests {
             if let Some(job) = queue.job_of(request) {
                 new += 1;
-                queue.push_pending(job);
+                queue.push(job, are_roots);
             }
         }
         self.wake(&mut queue, new);
@@ -2854,7 +2862,7 @@ impl PrefetchShared {
         };
         if matches!(*lock(&job.state), PrefetchState::Queued(_)) {
             let mut queue = lock(&self.queue);
-            queue.push_pending(Arc::clone(&job));
+            queue.pending.push_front(Arc::clone(&job));
             self.wake(&mut queue, 1);
         }
         let mut state = lock(&job.state);
@@ -2910,7 +2918,7 @@ impl PrefetchShared {
             .map(|(opts, script_kind)| PrefetchRequest::New(opts, script_kind))
             .collect();
         if !requests.is_empty() {
-            self.queue_batch(requests);
+            self.queue_batch(requests, false);
         }
     }
 
@@ -2967,9 +2975,7 @@ impl PrefetchShared {
             .filter(|job| self.jobs.insert(job))
             .collect();
         let mut queue = lock(&self.queue);
-        for job in jobs.iter().rev() {
-            queue.pending.push_front(job.clone());
-        }
+        queue.other_roots.extend_from_slice(&jobs);
         self.wake(&mut queue, jobs.len());
         let Some(roots) = &mut queue.roots else {
             return;
@@ -3526,7 +3532,8 @@ impl<'s> PrefetchWorker<'s> {
                     has_read = true;
                     continue;
                 }
-                job = job.or_else(|| queue.pending.pop_back());
+                job = job.or_else(|| queue.pending.pop_front());
+                job = job.or_else(|| queue.other_roots.pop());
             }
             let Some(job) = job.or_else(|| queue.mapped.pop()) else {
                 shared.idle.notify_one();
@@ -3571,7 +3578,7 @@ impl<'s> PrefetchWorker<'s> {
             let known = queue.packages.len();
             queue.packages.extend(packages);
             if queue.packages.len() > known {
-                queue.push_pending(job.clone());
+                queue.pending.push_front(job.clone());
                 self.shared.wake(&mut queue, 1);
             }
         }
