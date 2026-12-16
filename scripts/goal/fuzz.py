@@ -49,7 +49,8 @@ Results: diffs.jsonl has one line for each difference. raw/<id>.ts is the progra
 reduction, both as one file in the format of TypeScript's test cases (// @option: value, // @filename: name) with the mode
 in the first line. `check` runs such files again, so a directory of them is a regression test.
 A difference is `new` when the main compiler gives Go's answer, `old` when main has the difference too.
-`none-of-go`: Go gives more than one answer, and none of 60 runs gives ours.
+`one-thread`: ours is the answer of Go with --singleThreaded, but not that of Go's threads. Right only for the order in which
+files load. `none-of-go`: Go gives more than one answer, and none of 60 runs gives ours.
 Counted apart, not as a difference: programs for which Go gives two answers (up to 60 runs when no switch explains the
 difference), or stops with a panic, or needs more than 20 seconds, and in the fast modes those where the answer of Go itself
 depends on the number of checkers.
@@ -2717,10 +2718,14 @@ class Lab:
         old = {n: t for n, t in program.files.items() if not n.endswith(THEN)}
         new = {n.removesuffix(THEN): t for n, t in program.files.items() if n.endswith(THEN)}
         options = {**program.options, **(json.loads(new.pop("tsconfig.json", "{}")) if self.given is None else {})}
+        if self.given is None and program.options.get("noEmit") and not options.get("noEmit"):
+            options.setdefault("outDir", "out")  # else the outputs are beside the sources, and the next run has them as input
         roots = program.root_files() + [n for n in new if n not in old and re.search(r"\.[cm]?[jt]sx?$", n)]
         state = Program({n: t for n, t in {**old, **new}.items() if t != GONE}, {k: v for k, v in options.items() if v is not None}, roots)
         if self.given is None:
             old["tsconfig.json"], new["tsconfig.json"] = program.config(), state.config()
+
+        made = []  # the directories that only the second state has
 
         def put(texts):
             for n, t in texts.items():
@@ -2731,6 +2736,7 @@ class Lab:
                 if t == GONE:
                     (self.dir / n).unlink(missing_ok=True)
                 elif not (self.dir / n).is_file() or (self.dir / n).read_bytes() != encode(t):  # the time of an equal file stays
+                    made.extend(d for d in (self.dir / n).parents if not d.exists())
                     (self.dir / n).parent.mkdir(parents=True, exist_ok=True)
                     (self.dir / n).write_bytes(encode(t))
         if a.state != "ok":
@@ -2739,6 +2745,9 @@ class Lab:
         put(new)
         b = self.tsc(which, args, env, limit)
         put({n: old.get(n, GONE) for n in new})
+        for d in sorted(made, reverse=True):
+            if d.is_dir() and not os.listdir(d):
+                d.rmdir()
         b.out, b.err = f"{a.out}\nthen:\n{b.out}", a.err + b.err
         b.files = {**{"first/" + n: t for n, t in a.files.items()}, **b.files}
         b.cpu, b.wall = a.cpu + b.cpu, a.wall + b.wall
@@ -3544,7 +3553,7 @@ class Fuzz:
             # Ours must be one of the answers of Go. (The order in a trace and the counts have too many forms.)
             ask = our.state == "ok" and not all(k.startswith(("file .trace", "count", "trace")) for k, _, _ in found)
             none = ask and self.count("asked " + found[0][0]) <= 60 and all(compare(lab.ask("go", program, mode), our) for _ in range(60))
-            self.save(program, mode, seed, found, "none-of-go" if none else "go-unstable", go)
+            self.save(program, mode, seed, found, "go-unstable" if not none else "one-thread" if self.one_thread(program, mode, our) else "none-of-go", go)
             return
         if mode == "build" and our.state == "ok":
             # Two projects of one build write the same file, or one reads what the other writes: the time decides, also in Go.
@@ -3553,6 +3562,10 @@ class Fuzz:
                 st["order of projects"] += 1
                 self.save(program, mode, seed, [("order of projects", *f[1:]) for f in found], "go-unstable", go)
                 return
+        if self.one_thread(program, mode, our):
+            st["one thread"] += 1
+            self.save(program, mode, seed, found, "one-thread", go)
+            return
         keys = {k for k, _, _ in found}
         results = [our, *(lab.ask("ours", program, mode, seed) for _ in range(3))]
         same = [bool({short(k) for k, _, _ in compare(go, r)} & {short(k) for k in keys}) for r in results]
@@ -3578,6 +3591,11 @@ class Fuzz:
         elif our.state != "ok":
             cause = "".join(lab.causes(program, mode, seed, go, {short(k) for k, _, _ in found}))
         self.save(program, mode, seed, found, state, go, cause)
+
+    def one_thread(self, program, mode, our):
+        """Is ours the answer of Go with one thread? Ours loads files in that order where the order of Go's threads decides."""
+        one = program.but(args=[*program.args, "--singleThreaded"])
+        return mode in ("default", "again", "build") and our.state == "ok" and any(not compare(self.lab.ask("go", one, mode), our) for _ in range(3))
 
     def save(self, program, mode, seed, found, state, go, cause=""):
         """Writes the program, and its reduction when there are only a few with this signature."""
