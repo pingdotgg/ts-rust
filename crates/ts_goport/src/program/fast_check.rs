@@ -309,6 +309,8 @@ struct State {
     open_orders: Vec<(usize, Vec<usize>)>,
     /// The errors that jobs found in other files.
     later_errors: Vec<LaterError>,
+    /// `FileJob::open_texts` of all jobs.
+    open_texts: Vec<usize>,
     /// How many values only one job knows, for all files that are done. When all
     /// files use a constant that needs itself (TS7022), each job computes all
     /// that depends on it again: 1,000 values for each file and more. Sentry
@@ -546,6 +548,7 @@ impl Pass {
             has_lost_hidden: checker.job.has_lost_hidden,
             is_as_go: false,
         };
+        let open_texts = std::mem::take(&mut checker.job.open_texts);
         // Also the errors of the start in this file.
         let found = checker.job.diagnostics.all().iter();
         let cycle_errors = found.filter(|error| CYCLE_CODES.contains(&error.code));
@@ -617,6 +620,8 @@ impl Pass {
             state.known_order.insert(i);
         }
         state.cycle_errors.extend(cycle_errors);
+        let open_texts = open_texts.into_iter();
+        (state.open_texts).extend(open_texts.filter_map(|file| self.position[file.file_index()]));
         state.lookups.push(lookups);
         state.results[i] = Some(checked);
         state.queue.done(i);
@@ -881,6 +886,7 @@ impl Pass {
         };
         again.extend(errors.iter().filter(hidden).map(|error| error.file));
         again.extend((0..results.len()).filter(|&i| results[i].has_lost_hidden));
+        again.append(&mut state.open_texts);
         for (file, imports) in std::mem::take(&mut state.open_orders) {
             if !(imports.iter()).all(|import| state.known_order.contains(import)) {
                 again.push(file);

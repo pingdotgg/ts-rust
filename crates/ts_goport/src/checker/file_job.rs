@@ -110,6 +110,9 @@ pub struct FileJob {
     /// A computation that has lost an error in this way is lost itself. When it
     /// runs again, it can report the error: Go keeps the value of the first run.
     pub(crate) has_lost_hidden: bool,
+    /// The files that get an error from a callback of this job with a text that
+    /// only this job knows. The text in Go is the one of their own check.
+    pub(crate) open_texts: Vec<Node>,
     /// `Checker::report_first` has reported an error.
     has_first_place: bool,
     /// `Checker::end_check` was called.
@@ -900,7 +903,11 @@ impl Checker {
             job.reach[at] = job.reach[at].max(reach);
             self.only_for_job();
         } else if in_statement && job.callback == Some(Reach::All) {
-            return job.reported.push(at);
+            job.reported.push(at);
+            if is_foreign && self.has_read_unfinished() {
+                self.job.open_texts.push(file);
+            }
+            return;
         } else if in_statement && is_foreign {
             job.reach[at] = job.reach[at].max(job.callback.unwrap_or_default());
             self.only_for_job();
