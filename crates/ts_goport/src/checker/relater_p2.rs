@@ -104,6 +104,15 @@ impl LongList {
     }
 }
 
+/// The last parameter of a signature with a rest parameter. The list of
+/// `/** @overload @param {...any} this */` is empty, and there Go stops.
+pub(super) fn last_parameter(signature: SignatureId) -> SymbolId {
+    let Some(&last) = signature.parameters().last() else {
+        crate::core::go_panic("runtime error: index out of range [-1]".to_string());
+    };
+    last
+}
+
 /// Go `!(prop.Flags&Optional != 0 || prop.CheckFlags&CheckFlagsPartial != 0)`.
 fn is_required_property(property: SymbolId) -> bool {
     !property.flags().intersects(SymbolFlags::OPTIONAL)
@@ -1980,7 +1989,7 @@ impl Checker {
     pub fn get_parameter_count(&mut self, signature: SignatureId) -> i32 {
         let length = signature.parameters().len() as i32;
         if self.signature_has_rest_parameter(signature) {
-            let last = signature.parameters()[(length - 1) as usize];
+            let last = last_parameter(signature);
             let rest_type = self.get_type_of_symbol(last);
             if self.is_tuple_type(rest_type) {
                 let tuple = rest_type.target_tuple_type();
@@ -2035,7 +2044,7 @@ impl Checker {
         let mut min_argument_count: i32 = -1;
         if self.signature_has_rest_parameter(signature) {
             let parameters_len = signature.parameters().len();
-            let last = signature.parameters()[parameters_len - 1];
+            let last = last_parameter(signature);
             let rest_type = self.get_type_of_symbol(last);
             if self.is_tuple_type(rest_type) {
                 let tuple = rest_type.target_tuple_type();
@@ -2083,12 +2092,12 @@ impl Checker {
     // Go: checker/relater.go:1782 hasEffectiveRestParameter
     pub fn has_effective_rest_parameter(&mut self, signature: SignatureId) -> bool {
         if self.signature_has_rest_parameter(signature) {
-            let parameters_len = signature.parameters().len();
-            let last = signature.parameters()[parameters_len - 1];
+            let last = last_parameter(signature);
             let rest_type = self.get_type_of_symbol(last);
             return !self.is_tuple_type(rest_type)
                 || rest_type
-                    .target_tuple_type()
+                    .target()
+                    .as_tuple_type()
                     .combined_flags()
                     .intersects(ElementFlags::VARIABLE);
         }
@@ -2130,10 +2139,11 @@ impl Checker {
             let index = pos - param_count;
             if !self.is_tuple_type(rest_type)
                 || rest_type
-                    .target_tuple_type()
+                    .target()
+                    .as_tuple_type()
                     .combined_flags()
                     .intersects(ElementFlags::VARIABLE)
-                || index < rest_type.target_tuple_type().fixed_length()
+                || index < rest_type.target().fixed_length()
             {
                 let index_type = self.get_number_literal_type(crate::jsnum::Number(index as f64));
                 return self.get_indexed_access_type(rest_type, index_type);

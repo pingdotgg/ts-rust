@@ -292,7 +292,7 @@ impl Links {
         assert!(number < u32::MAX / CHECKER, "too many checkers");
         Self {
             state: number * CHECKER + HAS_ID,
-            ids: SymbolIdGenerator::default(),
+            ids: SymbolIdGenerator::new(shared),
             others: index_table(shared),
             node_symbols: index_table(shared),
             node_types: index_table(shared),
@@ -311,7 +311,7 @@ impl Links {
     pub fn share(&self) -> Self {
         Self {
             state: self.state,
-            ids: SymbolIdGenerator::default(),
+            ids: SymbolIdGenerator::new(true),
             others: self.others.share(),
             node_symbols: self.node_symbols.share(),
             node_types: self.node_types.share(),
@@ -456,7 +456,7 @@ impl Links {
     #[inline(never)]
     fn first_value(&self, heap: &Bump, symbol: SymbolId) -> ValueSymbolLinks {
         let links = self.of(heap, symbol);
-        self.ids.get_symbol_id(symbol);
+        self.ids.give_id(symbol);
         self.add_bits(links.state(), HAS_ID);
         links
     }
@@ -848,23 +848,23 @@ mod tests {
         links.own_value(new, links.ids.next_id());
         links.of(&heap, memo);
         assert_eq!(memo.go_id(), 0, "the memo read gave none");
-        let explicit = get_symbol_id(global);
+        let explicit = symbol_number(global);
         assert!((1..BLOCK_ID_OFFSET).contains(&explicit), "an explicit call");
         links.value(&heap, global);
-        assert_eq!(get_symbol_id(global), explicit);
+        assert_eq!(symbol_number(global), explicit);
         links.value(&heap, memo);
-        let id = get_symbol_id(first);
+        let id = symbol_number(first);
         assert!(id >= BLOCK_ID_OFFSET && (id - BLOCK_ID_OFFSET).is_multiple_of(256));
         assert_eq!(
-            [second, new, memo].map(get_symbol_id),
+            [second, new, memo].map(symbol_number),
             [id + 1, id + 2, id + 3],
             "block ids in read order"
         );
         let checker = Links::new(false);
         checker.value(&heap, first);
         checker.value(&heap, other);
-        assert_eq!(get_symbol_id(first), id);
-        let other = get_symbol_id(other);
+        assert_eq!(symbol_number(first), id);
+        let other = symbol_number(other);
         assert!(other > BLOCK_ID_OFFSET && (other - BLOCK_ID_OFFSET).is_multiple_of(256));
         assert_ne!(other, id);
         // The text of a block id has 15 digits (late-bound names).
