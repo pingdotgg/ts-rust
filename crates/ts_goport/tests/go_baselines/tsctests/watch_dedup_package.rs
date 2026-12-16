@@ -103,7 +103,7 @@ fn run(args: &[&str], ext: &str, versions: &[&str], errors: &[bool]) {
             kind: EventKind::Update,
             path: package_json.clone(),
         }]);
-        w.do_cycle();
+        w.do_cycle(&context::background());
         check(
             &format!("version {version} (cycle {})", i + 1),
             errors[i + 1],
@@ -176,7 +176,7 @@ fn watch_frees_each_new_parse_of_the_left_out_package_copy() {
                     kind: EventKind::Update,
                     path: copy.clone(),
                 }]);
-                w.do_cycle();
+                w.do_cycle(&context::background());
                 let out = sys.output_text();
                 assert!(
                     out.contains(DEDUP_ERROR)

@@ -204,6 +204,24 @@ impl Clock for TestClock {
 // testFs
 // ---------------------------------------------------------------------------
 
+/// A call of a test file system that a test watches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FsCall<'a> {
+    /// After the read.
+    ReadFile(&'a str),
+    /// Before the look.
+    DirectoryExists(&'a str),
+    /// After the look.
+    Stat(&'a str),
+    /// Before the change.
+    Chtimes(&'a str),
+}
+
+/// What a test does at an `FsCall`, on the thread of the call.
+// PORT: a Go test wraps the `vfs.FS` of its system. The threads of a compile
+// here make their own `TestFs`, so the wrapper is a function of `SharedFs`.
+pub type FsObserver = Arc<dyn Fn(FsCall) + Send + Sync>;
+
 /// The state that every view of one test system shares. It is `Send +
 /// Sync`: each thread of a compile makes its own `TestFs` over it.
 // PORT: Go shares the `*testFs` and its `*MapFS` between goroutines.
@@ -215,15 +233,22 @@ pub struct SharedFs {
     pub default_libs: Arc<Mutex<Option<FxHashSet<String>>>>,
     /// Go `testFs.writtenFiles`.
     pub written_files: Arc<Mutex<FxHashSet<String>>>,
+    pub observer: Arc<Mutex<Option<FsObserver>>>,
 }
 
 impl SharedFs {
+    /// Calls `observer` at each `FsCall` from now on.
+    pub fn observe(&self, observer: impl Fn(FsCall) + Send + Sync + 'static) {
+        *lock(&self.observer) = Some(Arc::new(observer));
+    }
+
     /// A `testFs` view for the calling thread.
     pub fn test_fs(&self) -> Rc<TestFs> {
         Rc::new(TestFs {
             fs: self.map_fs.fs(),
             default_libs: self.default_libs.clone(),
             written_files: self.written_files.clone(),
+            observer: self.observer.clone(),
         })
     }
 }
@@ -235,9 +260,17 @@ pub struct TestFs {
     fs: Rc<dyn Fs>,
     default_libs: Arc<Mutex<Option<FxHashSet<String>>>>,
     written_files: Arc<Mutex<FxHashSet<String>>>,
+    observer: Arc<Mutex<Option<FsObserver>>>,
 }
 
 impl TestFs {
+    fn observe(&self, call: FsCall) {
+        let observer = lock(&self.observer).clone();
+        if let Some(observer) = observer {
+            observer(call);
+        }
+    }
+
     // Go: fs.go:22 removeIgnoreLibPath
     fn remove_ignore_lib_path(&self, path: &str) {
         if let Some(default_libs) = lock(&self.default_libs).as_mut() {
@@ -317,7 +350,9 @@ impl Fs for TestFs {
     // Go: fs.go:30 ReadFile
     fn read_file(&self, path: &str) -> (String, bool) {
         self.remove_ignore_lib_path(path);
-        self.read_file_handling_build_info(path)
+        let result = self.read_file_handling_build_info(path);
+        self.observe(FsCall::ReadFile(path));
+        result
     }
 
     // Go: fs.go:53 WriteFile
@@ -343,10 +378,12 @@ impl Fs for TestFs {
         a_time: Option<SystemTime>,
         m_time: Option<SystemTime>,
     ) -> Result<(), FsError> {
+        self.observe(FsCall::Chtimes(path));
         self.fs.chtimes(path, a_time, m_time)
     }
 
     fn directory_exists(&self, path: &str) -> bool {
+        self.observe(FsCall::DirectoryExists(path));
         self.fs.directory_exists(path)
     }
 
@@ -355,7 +392,9 @@ impl Fs for TestFs {
     }
 
     fn stat(&self, path: &str) -> Option<FileInfo> {
-        self.fs.stat(path)
+        let info = self.fs.stat(path);
+        self.observe(FsCall::Stat(path));
+        info
     }
 
     fn realpath(&self, path: &str) -> String {
@@ -432,6 +471,7 @@ pub fn new_tsc_system(files: FileMap, use_case_sensitive_file_names: bool, cwd: 
             clock,
             default_libs: Arc::new(Mutex::new(None)),
             written_files: Arc::new(Mutex::new(FxHashSet::default())),
+            observer: Arc::default(),
         },
         cwd.to_string(),
         String::new(),

@@ -16,12 +16,13 @@ use super::supplemental_globals::SupplementalGlobalsHandler;
 use super::supplemental_module::SupplementalModuleHandler;
 use super::synthesizing::SynthesizingHandler;
 use super::transforming::Handler;
-use super::verbatim::{ModuleVerbatimHandler, VerbatimHandler};
+use super::verbatim::{FormatVerbatimHandler, ModuleVerbatimHandler, VerbatimHandler};
 
 // Go: registry.go:10
 pub const TRANSFORMING_MAPPER: &str = "compiler-test-mapper";
 pub const VERBATIM_MAPPER: &str = "verbatim-mapper";
 pub const MODULE_VERBATIM_MAPPER: &str = "module-verbatim-mapper";
+pub const FORMAT_VERBATIM_MAPPER: &str = "format-verbatim-mapper";
 pub const DYNAMIC_VERBATIM_MAPPER: &str = "dynamic-verbatim-mapper";
 pub const DIAGNOSTIC_CODE_COLLISION_MAPPER: &str = "diagnostic-code-collision-mapper";
 pub const FAILING_MAPPER: &str = "failing-mapper";
@@ -38,7 +39,7 @@ pub const UNMAPPED_FOLDING_MAPPER: &str = "unmapped-folding-mapper";
 pub const HOISTING_MAPPER: &str = "hoisting-mapper";
 pub const DUPLICATE_PROJECTION_MAPPER: &str = "duplicate-projection-mapper";
 
-// Go: registry.go:31 handlerConstructor, registry.go:33 mapperHandlers
+// Go: registry.go:32 handlerConstructor, registry.go:34 mapperHandlers
 // PORT: the Go map of constructors is a match on the command name. `None`
 // is a name that the map does not have.
 fn new_mapper_handler(
@@ -49,6 +50,7 @@ fn new_mapper_handler(
         TRANSFORMING_MAPPER => Box::new(Handler::default()),
         VERBATIM_MAPPER => Box::new(VerbatimHandler),
         MODULE_VERBATIM_MAPPER => Box::new(ModuleVerbatimHandler),
+        FORMAT_VERBATIM_MAPPER => Box::new(FormatVerbatimHandler),
         DYNAMIC_VERBATIM_MAPPER => Box::new(DynamicVerbatimHandler {
             verbatim_handler: VerbatimHandler,
             lifecycle: lifecycle.cloned(),
@@ -72,7 +74,7 @@ fn new_mapper_handler(
     Some(handler)
 }
 
-// Go: registry.go:54 handlerForMapper
+// Go: registry.go:56 handlerForMapper
 pub(super) fn handler_for_mapper(
     command: &[String],
     lifecycle: Option<&Arc<ProjectLifecycle>>,

@@ -134,6 +134,7 @@ fn exit_status_text(status: ExitStatus) -> &'static str {
             "ExitStatus:: ProjectReferenceCycle_OutputsSkipped"
         }
         ExitStatus::NotImplemented => "ExitStatus:: NotImplemented",
+        ExitStatus::Cancelled => "ExitStatus:: Cancelled",
     }
 }
 

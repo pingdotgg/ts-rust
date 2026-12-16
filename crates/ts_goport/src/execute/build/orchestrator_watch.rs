@@ -60,7 +60,7 @@ impl Orchestrator {
         if self.opts.testing.is_none() {
             // PORT: Go passes the method value `o.DoCycle`.
             let wm = Rc::clone(self.wm());
-            wm.borrow().run_loop(ctx, &mut || self.do_cycle());
+            wm.borrow().run_loop(ctx, &mut || self.do_cycle(ctx));
         }
     }
 
@@ -465,10 +465,14 @@ impl Orchestrator {
         }
     }
 
-    // Go: build/orchestrator.go:812 (*Orchestrator).DoCycle
+    // Go: build/orchestrator.go:894 (*Orchestrator).DoCycle
     // PORT: Go unlocks with `defer`; the port unlocks before each return.
-    pub fn do_cycle(&mut self) {
+    pub fn do_cycle(&mut self, ctx: &Context) {
         self.wm().borrow().lock();
+        if ctx.err().is_some() {
+            self.wm().borrow().unlock();
+            return;
+        }
 
         let (changed_paths, overflow) = self.wm().borrow().drain_events();
         let has_events = !changed_paths.is_empty() || overflow;
@@ -639,8 +643,8 @@ impl Orchestrator {
 
 // Go: build/orchestrator.go:85 `var _ tsc.Watcher = (*Orchestrator)(nil)`
 impl Watcher for Orchestrator {
-    fn do_cycle(&mut self) {
-        Orchestrator::do_cycle(self);
+    fn do_cycle(&mut self, ctx: &Context) {
+        Orchestrator::do_cycle(self, ctx);
     }
 
     fn as_any(&self) -> &dyn std::any::Any {

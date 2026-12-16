@@ -17,26 +17,24 @@
 //! each in a command child, as the tsc runner does (`command_line_in_child`).
 
 use std::rc::Rc;
-use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::atomic::Ordering;
 use std::thread;
-use std::time::Duration;
 
 use ts_goport::execute;
 use ts_goport::execute::tsc::{CommandLineResult, ExitStatus, Watcher};
+use ts_goport::execute::watcher::set_test_watch_backend;
 use ts_goport::fswatch::{Event, EventKind};
 use ts_goport::gostd::{Context, context};
 
 use crate::support::child::{
     ChildRun, command_line_in_process, new_in_process_test_sys, run_command_in_child,
-    run_test_in_child,
+    run_test_in_child, tests_in_child,
 };
 use crate::support::runner::{FileMap, TscInput};
 use crate::support::test_sys::{TestSys, new_test_sys};
 use crate::support::vfstest::MapFile;
 
-/// The stack of the thread that runs the build in
-/// `build_watch_stops_when_context_is_cancelled` (as child.rs).
-const STACK_SIZE: usize = 1 << 30;
+use super::tsbuild_cancel::{CancellingBuildFs, orchestrator_for};
 
 /// Go `FileMap{...}` literal.
 fn file_map<const N: usize>(entries: [(&str, MapFile); N]) -> FileMap {
@@ -72,11 +70,11 @@ fn command_line_in_child(sys: &TestSys, args: &[&str]) -> ChildRun {
 /// watcher is not `Send`).
 fn do_cycles(w: &mut dyn Watcher, n: usize) {
     for _ in 0..n {
-        w.do_cycle();
+        w.do_cycle(&context::background());
     }
 }
 
-// Go: watcher_race_test.go:18 createTestWatcher
+// Go: watcher_race_test.go:23 createTestWatcher
 /// createTestWatcher sets up a minimal project with a tsconfig and
 /// returns a Watcher ready for concurrent testing, plus the TestSys
 /// for file manipulation.
@@ -108,7 +106,102 @@ fn create_test_watcher() -> (Box<dyn Watcher>, Rc<TestSys>) {
     (w, sys)
 }
 
-// Go: watcher_race_test.go:44 TestWatcherConcurrentDoCycle
+// Go: watcher_race_test.go:45 TestWatchCycleStopsWithCancelledContext
+fn watch_cycle_stops_with_cancelled_context(args: &[&str]) {
+    const SOURCE: &str = "/home/src/workspaces/project/a.ts";
+    let sys = new_in_process_test_sys(&TscInput {
+        files: file_map([
+            (
+                "/home/src/workspaces/project/tsconfig.json",
+                r#"{"compilerOptions":{"composite":true,"outDir":"out"}}"#.into(),
+            ),
+            (SOURCE, "export const a = 1;".into()),
+        ]),
+        ..Default::default()
+    });
+    let result = command_line(&context::background(), &sys, args);
+    let mut w = result.watcher.expect("result.Watcher != nil");
+    let emitted = || {
+        let (text, ok) = sys.fs().read_file("/home/src/workspaces/project/out/a.js");
+        assert!(ok);
+        text
+    };
+    let output = emitted();
+    sys.write_file_no_error(SOURCE, "export const a = 2;");
+    sys.mock_watch_backend().send_events(vec![Event {
+        kind: EventKind::Update,
+        path: SOURCE.to_string(),
+    }]);
+    sys.clear_output();
+    let (ctx, cancel) = context::with_cancel(&context::background());
+    cancel();
+    w.do_cycle(&ctx);
+    assert_eq!(emitted(), output);
+    assert_eq!(sys.output_text(), "");
+
+    w.do_cycle(&context::background());
+    assert!(emitted().contains("a = 2"));
+}
+
+// Go: watcher_race_test.go:84 TestBuildWatchSkipsReconciliationAfterCancellation
+fn build_watch_skips_reconciliation_after_cancellation(cancel_config: bool) {
+    const CONFIG: &str = "/home/src/workspaces/project/tsconfig.json";
+    const SOURCE: &str = "/home/src/workspaces/project/a.ts";
+    let sys = new_in_process_test_sys(&TscInput {
+        files: file_map([
+            (
+                CONFIG,
+                r#"{"compilerOptions":{"composite":true},"files":["a.ts"]}"#.into(),
+            ),
+            (SOURCE, "export const a = 1;".into()),
+        ]),
+        ..Default::default()
+    });
+    let (ctx, cancel) = context::with_cancel(&context::background());
+    let fs = CancellingBuildFs::observe(&sys, cancel, "");
+    set_test_watch_backend(sys.mock_watch_backend().clone());
+    let mut orchestrator = orchestrator_for(&sys, &["--watch".to_string()]);
+    let result = orchestrator.build(&context::background(), "");
+    assert_eq!(result.result.status, ExitStatus::Success);
+    // PORT: Go also asserts `result.Result.Watcher`, which is the
+    // orchestrator itself. `build` borrows it here, so the result has none.
+    assert!(sys.mock_watch_backend().has_watches());
+    let changed = if cancel_config {
+        sys.write_file_no_error(
+            CONFIG,
+            r#"{"compilerOptions":{"composite":true,"strict":true},"files":["a.ts"]}"#,
+        );
+        CONFIG
+    } else {
+        sys.write_file_no_error(SOURCE, "export const a = 2;");
+        SOURCE
+    };
+    *fs.cancel_path.lock().unwrap() = changed.to_string();
+    sys.mock_watch_backend().send_events(vec![Event {
+        kind: EventKind::Update,
+        path: changed.to_string(),
+    }]);
+    sys.clear_output();
+
+    orchestrator.do_cycle(&ctx);
+
+    assert!(ctx.err().is_some(), "the cycle must read {changed}");
+    assert_eq!(fs.post_cancel_directory_reads.load(Ordering::SeqCst), 0);
+    assert!(
+        !sys.output_text().contains("Watching for file changes."),
+        "{}",
+        sys.output_text()
+    );
+}
+
+tests_in_child! {
+    watch_cycle_stops_with_cancelled_context_watch => watch_cycle_stops_with_cancelled_context(&["--watch"]),
+    watch_cycle_stops_with_cancelled_context_build => watch_cycle_stops_with_cancelled_context(&["--build", "--watch"]),
+    build_watch_skips_reconciliation_after_cancellation_of_a_source => build_watch_skips_reconciliation_after_cancellation(false),
+    build_watch_skips_reconciliation_after_cancellation_of_the_config => build_watch_skips_reconciliation_after_cancellation(true),
+}
+
+// Go: watcher_race_test.go:133 TestWatcherConcurrentDoCycle
 /// TestWatcherConcurrentDoCycle calls DoCycle from multiple goroutines
 /// while modifying source files, exposing data races on Watcher fields
 /// such as configModified, program, config, and the underlying
@@ -141,7 +234,7 @@ fn watcher_concurrent_do_cycle() {
     );
 }
 
-// Go: watcher_race_test.go:70 TestWatcherDoCycleWithConcurrentStateReads
+// Go: watcher_race_test.go:159 TestWatcherDoCycleWithConcurrentStateReads
 /// TestWatcherDoCycleWithConcurrentStateReads calls DoCycle from
 /// multiple goroutines, some modifying files and some not, to test
 /// concurrent access to all Watcher and FileWatcher state.
@@ -175,7 +268,7 @@ fn watcher_do_cycle_with_concurrent_state_reads() {
     );
 }
 
-// Go: watcher_race_test.go:109 TestWatcherConcurrentFileChangesAndDoCycle
+// Go: watcher_race_test.go:198 TestWatcherConcurrentFileChangesAndDoCycle
 /// TestWatcherConcurrentFileChangesAndDoCycle creates, modifies, and
 /// deletes files from multiple goroutines while DoCycle runs, testing
 /// races between FS mutations and watch state updates.
@@ -219,7 +312,7 @@ fn watcher_concurrent_file_changes_and_do_cycle() {
     );
 }
 
-// Go: watcher_race_test.go:152 TestWatcherRapidConfigChanges
+// Go: watcher_race_test.go:241 TestWatcherRapidConfigChanges
 /// TestWatcherRapidConfigChanges modifies tsconfig.json rapidly from
 /// multiple goroutines while DoCycle runs, testing races on
 /// config-related fields (configModified, configHasErrors,
@@ -276,7 +369,7 @@ fn watcher_rapid_config_changes() {
     );
 }
 
-// Go: watcher_race_test.go:211 TestWatcherConcurrentDoCycleNoChanges
+// Go: watcher_race_test.go:300 TestWatcherConcurrentDoCycleNoChanges
 /// TestWatcherConcurrentDoCycleNoChanges calls DoCycle from many
 /// goroutines when no files have changed, testing the early-return
 /// path where WatchState is read and HasChanges is called.
@@ -293,7 +386,7 @@ fn watcher_concurrent_do_cycle_no_changes() {
     );
 }
 
-// Go: watcher_race_test.go:231 TestWatcherAlternatingModifyAndDoCycle
+// Go: watcher_race_test.go:320 TestWatcherAlternatingModifyAndDoCycle
 /// TestWatcherAlternatingModifyAndDoCycle alternates between modifying
 /// a file and calling DoCycle from different goroutines, creating a
 /// realistic scenario where the file watcher detects changes mid-cycle.
@@ -328,19 +421,13 @@ fn watcher_alternating_modify_and_do_cycle() {
     );
 }
 
-// Go: watcher_race_test.go:271 TestBuildWatchStopsWhenContextIsCancelled
-///
-/// PORT: Go builds `sys` on the test goroutine and runs CommandLine on
-/// another goroutine. `TestSys` is not `Send`, so the thread builds the same
-/// `TestSys` from the input. The result's watcher is not `Send` either, so
-/// the thread sends the status and whether the watcher is set. A panic in
-/// that thread ends the channel; Go would crash the test binary instead.
+// Go: watcher_race_test.go:357 TestBuildWatchStopsWhenContextIsCancelled
 #[test]
 fn build_watch_stops_when_context_is_cancelled() {
     run_test_in_child(
         "tsctests::watcher_race::build_watch_stops_when_context_is_cancelled",
         || {
-            let input = TscInput {
+            let sys = new_in_process_test_sys(&TscInput {
                 files: file_map([
                     (
                         "/home/src/workspaces/project/tsconfig.json",
@@ -352,35 +439,13 @@ fn build_watch_stops_when_context_is_cancelled() {
                     ),
                 ]),
                 ..Default::default()
-            };
+            });
             let (ctx, cancel) = context::with_cancel(&context::background());
             cancel();
 
-            let (result_tx, result_rx) = mpsc::sync_channel::<(ExitStatus, bool)>(1);
-            // ts#64457 removed --watchInterval from these arguments (Go N'
-            // fed0bf24149f watcher_race_test.go:285).
-            const ARGS: [&str; 2] = ["--build", "--watch"];
-            thread::Builder::new()
-                .stack_size(STACK_SIZE)
-                .spawn(move || {
-                    let sys = new_in_process_test_sys(&input);
-                    let result = command_line(&ctx, &sys, &ARGS);
-                    let _ = result_tx.send((result.status, result.watcher.is_some()));
-                })
-                .expect("spawn the build thread");
-
-            match result_rx.recv_timeout(Duration::from_secs(2)) {
-                Ok((status, has_watcher)) => {
-                    assert_eq!(status, ExitStatus::Success);
-                    assert!(has_watcher);
-                }
-                Err(RecvTimeoutError::Timeout) => {
-                    panic!("build watch did not stop after context cancellation")
-                }
-                Err(RecvTimeoutError::Disconnected) => {
-                    panic!("build watch panicked before it returned a result")
-                }
-            }
+            let result = command_line(&ctx, &sys, &["--build", "--watch"]);
+            assert_eq!(result.status, ExitStatus::Cancelled);
+            assert!(result.watcher.is_none());
         },
     );
 }
@@ -398,7 +463,7 @@ fn counts(w: &dyn Watcher) -> (i32, i32) {
     (w.fast_path_builds(), w.full_builds())
 }
 
-// Go: watcher_race_test.go:296 TestWatcherStartsFromExistingBuildInfo
+// Go: watcher_race_test.go:375 TestWatcherStartsFromExistingBuildInfo
 ///
 /// PORT: Go runs both commands in the test process. Here the plain compile
 /// installs one program for its process (`core::set_prog`), and watch mode
@@ -438,7 +503,7 @@ fn watcher_starts_from_existing_build_info() {
     assert!(result.watcher.is_some());
 }
 
-// Go: watcher_race_test.go:321 TestWatcherRebuildsWhenJsxImportSourcePragmaChanges
+// Go: watcher_race_test.go:400 TestWatcherRebuildsWhenJsxImportSourcePragmaChanges
 #[test]
 fn watcher_rebuilds_when_jsx_import_source_pragma_changes() {
     run_test_in_child(
@@ -479,7 +544,7 @@ fn watcher_rebuilds_when_jsx_import_source_pragma_changes() {
                 kind: EventKind::Update,
                 path: "/home/src/workspaces/project/index.tsx".to_string(),
             }]);
-            w.do_cycle();
+            w.do_cycle(&context::background());
 
             let out = sys.output_text();
             assert!(
@@ -494,7 +559,7 @@ fn watcher_rebuilds_when_jsx_import_source_pragma_changes() {
     );
 }
 
-// Go: watcher_race_test.go:360 TestWatcherUpdateProgramFastPath
+// Go: watcher_race_test.go:439 TestWatcherUpdateProgramFastPath
 /// TestWatcherUpdateProgramFastPath verifies that the UpdateProgram optimization
 /// produces correct compilation results for body-only edits (fast path) and
 /// correctly falls back to full NewProgram when the set of imported modules
@@ -538,7 +603,7 @@ fn watcher_update_program_fast_path() {
                     kind: EventKind::Update,
                     path: path.to_string(),
                 }]);
-                w.do_cycle();
+                w.do_cycle(&context::background());
                 sys.output_text()
             };
 
@@ -646,7 +711,7 @@ fn watcher_update_program_fast_path() {
     );
 }
 
-// Go: watcher_race_test.go:433 TestWatcherOverflowForcesFullRebuild
+// Go: watcher_race_test.go:512 TestWatcherOverflowForcesFullRebuild
 /// TestWatcherOverflowForcesFullRebuild verifies that an event-queue overflow
 /// forces a full NewProgram rebuild rather than reusing the existing program via
 /// the single-file UpdateProgram fast path. For a single-file program with an
@@ -700,7 +765,7 @@ fn watcher_overflow_forces_full_rebuild() {
             );
             let full = as_execute_watcher(w.as_ref()).full_builds();
             sys.mock_watch_backend().send_overflow();
-            w.do_cycle();
+            w.do_cycle(&context::background());
 
             assert_eq!(
                 as_execute_watcher(w.as_ref()).full_builds(),
@@ -715,7 +780,7 @@ fn watcher_overflow_forces_full_rebuild() {
     );
 }
 
-// Go: watcher_race_test.go:477 TestWatcherNonSourceDependencyForcesFullRebuild
+// Go: watcher_race_test.go:556 TestWatcherNonSourceDependencyForcesFullRebuild
 /// TestWatcherNonSourceDependencyForcesFullRebuild verifies that when a
 /// non-source build dependency changes in the same cycle as a source edit, the
 /// single-file fast path is rejected. A previously-missing module path is
@@ -781,7 +846,7 @@ fn watcher_non_source_dependency_forces_full_rebuild() {
                     path: "/home/src/workspaces/project/dep.ts".to_string(),
                 },
             ]);
-            w.do_cycle();
+            w.do_cycle(&context::background());
 
             assert_eq!(
                 as_execute_watcher(w.as_ref()).full_builds(),

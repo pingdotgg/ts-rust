@@ -263,8 +263,8 @@ pub struct Watcher {
 
 // Go: execute/watcher.go:103 `var _ tsc.Watcher = (*Watcher)(nil)`
 impl crate::execute::tsc::Watcher for Watcher {
-    fn do_cycle(&mut self) {
-        Watcher::do_cycle(self);
+    fn do_cycle(&mut self, ctx: &Context) {
+        Watcher::do_cycle(self, ctx);
     }
 
     fn as_any(&self) -> &dyn std::any::Any {
@@ -422,7 +422,7 @@ impl Watcher {
             // The content mapper host closes itself when ctx is cancelled (see contentmapper.New).
             // PORT: Go passes the method value `w.DoCycle`.
             let wm = Rc::clone(&self.wm);
-            wm.borrow().run_loop(ctx, &mut || self.do_cycle());
+            wm.borrow().run_loop(ctx, &mut || self.do_cycle(ctx));
         }
 
         // Go: if w.contentMapperHost != nil && w.testing == nil { defer w.contentMapperHost.Close() }
@@ -575,10 +575,14 @@ impl Watcher {
         }
     }
 
-    // Go: execute/watcher.go:291 (*Watcher).DoCycle
+    // Go: execute/watcher.go:294 (*Watcher).DoCycle
     // PORT: Go unlocks with `defer`; the port unlocks before each return.
-    pub fn do_cycle(&mut self) {
+    pub fn do_cycle(&mut self, ctx: &Context) {
         self.wm.borrow().lock();
+        if ctx.err().is_some() {
+            self.wm.borrow().unlock();
+            return;
+        }
 
         let (changed_paths, overflow) = self.wm.borrow().drain_events();
         let has_events = !changed_paths.is_empty() || overflow;

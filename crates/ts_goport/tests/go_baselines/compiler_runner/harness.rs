@@ -39,8 +39,9 @@ use ts_goport::frontend::outputpaths::get_output_extension;
 use ts_goport::frontend::prelude::*;
 use ts_goport::frontend::vfs::{OsOverride, install_os_override};
 use ts_goport::gostd::context::background;
-use ts_goport::program as tsprogram;
+use ts_goport::program::{self as tsprogram, ls_program};
 
+use super::check_order::{make_editor_requests, query_nodes};
 use crate::support::baseline::{is_merged_layout, test_data_path};
 use crate::support::contentmappertest;
 use crate::support::harnessutil::TracerForBaselining;
@@ -88,6 +89,7 @@ pub struct HarnessOptions {
     pub report_diagnostics: bool,
     pub capture_suggestions: bool,
     pub typescript_version: String,
+    pub check_order: String,
 }
 
 /// Go `t.Fatalf`: fails the running subtest.
@@ -496,9 +498,33 @@ fn harness_command_line_options() -> &'static [&'static CommandLineOption] {
             leak_option("reportDiagnostics", CommandLineOptionKind::BOOLEAN),
             // Adds suggestion diagnostics to error baselines
             leak_option("captureSuggestions", CommandLineOptionKind::BOOLEAN),
+            // Changes the order in which the checker is queried; see CHECK_ORDERS
+            leak_option("checkOrder", CommandLineOptionKind::STRING),
         ]
     })
 }
+
+// Go: harnessutil.go:378 checkOrders
+// Checker results should not depend on the order in which files and
+// locations are queried. These orders let tests demonstrate that. Each
+// applies to both checking and emit, which queries the checker too.
+const CHECK_ORDERS: &[&str] = &[
+    // Check and emit all files in program order.
+    "default",
+    // Check and emit files one at a time in reverse program order.
+    "reverse",
+    // Check and emit each file with a fresh program that has checked
+    // nothing else.
+    "isolated",
+    // Before checking or emitting, ask for the type, symbol, contextual
+    // type and resolved signature of every expression and name in each
+    // file, innermost and last first, as an editor might.
+    "typesfirst",
+    // Before checking or emitting, make the requests an editor makes of
+    // each file: signature help at every argument, its inlay hints, then
+    // hover over every name, innermost and last first.
+    "editorfirst",
+];
 
 // Go: harnessutil.go:367 getHarnessOption
 fn get_harness_option(name: &str) -> Option<&'static CommandLineOption> {
@@ -548,6 +574,14 @@ fn parse_harness_option(
         "reportDiagnostics" => harness_options.report_diagnostics = as_bool(&value),
         "captureSuggestions" => harness_options.capture_suggestions = as_bool(&value),
         "typescriptVersion" => harness_options.typescript_version = as_string(&value),
+        "checkOrder" => {
+            let value = as_string(&value);
+            let order = value.to_lowercase();
+            if !CHECK_ORDERS.contains(&order.as_str()) {
+                fatal(format!("Unknown check order '{value}'."));
+            }
+            harness_options.check_order = order;
+        }
         _ => fatal(format!("Unknown harness option '{key}'.")),
     }
 }
@@ -671,16 +705,97 @@ fn create_compiler_host(
 
 /// A Go `compiler.ProgramLike`: the program, or the incremental program
 /// when `incremental` is set (Go `createProgram`).
+// PORT: a program that a language service asks too (the check order
+// `editorfirst`) is `Served`: its checkers are the ones of `ls_program`, on
+// this thread. The checkers of a compile are on threads of their own, where
+// no language service can ask them.
 enum ProgramLike {
     Program(&'static GoProgram),
     Incremental(Box<IncrementalProgram>),
+    Served(Rc<NewProgram>),
 }
 
+/// The methods of Go `compiler.ProgramLike` that `compileFilesWithHost`
+/// calls. The program is current. A nil `file` is all files.
 impl ProgramLike {
     fn program(&self) -> &'static GoProgram {
         match self {
             ProgramLike::Program(program) => program,
             ProgramLike::Incremental(program) => program.get_program(),
+            ProgramLike::Served(program) => ls_program::program_version(program),
+        }
+    }
+
+    fn get_config_file_parsing_diagnostics(&self) -> Vec<Diagnostic> {
+        match self {
+            ProgramLike::Incremental(program) => program.get_config_file_parsing_diagnostics(),
+            _ => tsprogram::get_config_file_parsing_diagnostics(),
+        }
+    }
+
+    fn get_program_diagnostics(&self) -> Vec<Diagnostic> {
+        match self {
+            ProgramLike::Program(_) => tsprogram::get_program_diagnostics(),
+            ProgramLike::Incremental(program) => program.get_program_diagnostics(),
+            ProgramLike::Served(program) => ls_program::get_program_diagnostics(program),
+        }
+    }
+
+    fn get_syntactic_diagnostics(&self) -> Vec<Diagnostic> {
+        match self {
+            ProgramLike::Program(_) => tsprogram::get_syntactic_diagnostics(Node::NIL),
+            ProgramLike::Incremental(program) => program.get_syntactic_diagnostics(Node::NIL),
+            ProgramLike::Served(program) => {
+                ls_program::get_syntactic_diagnostics(program, &background(), Node::NIL)
+            }
+        }
+    }
+
+    fn get_semantic_diagnostics(&self, file: Node) -> Vec<Diagnostic> {
+        match self {
+            ProgramLike::Program(_) => tsprogram::get_semantic_diagnostics(file),
+            ProgramLike::Incremental(program) => program.get_semantic_diagnostics(file),
+            ProgramLike::Served(program) => {
+                ls_program::get_semantic_diagnostics(program, &background(), file)
+            }
+        }
+    }
+
+    fn get_global_diagnostics(&self) -> Vec<Diagnostic> {
+        match self {
+            ProgramLike::Program(_) => tsprogram::get_global_diagnostics(),
+            ProgramLike::Incremental(program) => program.get_global_diagnostics(),
+            ProgramLike::Served(program) => {
+                ls_program::get_global_diagnostics(program, &background())
+            }
+        }
+    }
+
+    fn get_declaration_diagnostics(&self) -> Vec<Diagnostic> {
+        match self {
+            ProgramLike::Program(_) => tsprogram::get_declaration_diagnostics(Node::NIL),
+            ProgramLike::Incremental(program) => program.get_declaration_diagnostics(Node::NIL),
+            ProgramLike::Served(program) => {
+                ls_program::get_declaration_diagnostics(program, &background(), Node::NIL)
+            }
+        }
+    }
+
+    fn get_suggestion_diagnostics(&self) -> Vec<Diagnostic> {
+        match self {
+            ProgramLike::Program(_) => tsprogram::get_suggestion_diagnostics(Node::NIL),
+            ProgramLike::Incremental(program) => program.get_suggestion_diagnostics(Node::NIL),
+            ProgramLike::Served(program) => {
+                ls_program::get_suggestion_diagnostics(program, &background(), Node::NIL)
+            }
+        }
+    }
+
+    fn emit(&self, options: EmitOptions) -> EmitResult {
+        match self {
+            ProgramLike::Program(_) => ts_goport::emitter::program_emit::emit(options),
+            ProgramLike::Incremental(program) => program.emit(options),
+            ProgramLike::Served(program) => ls_program::emit(program, &background(), options),
         }
     }
 }
@@ -711,29 +826,31 @@ fn compile_files_with_host(
     pre_config.config_file = config.config_file.clone();
     pre_config.errors = config.errors.clone();
     let pre_config = Rc::new(pre_config);
-    let pre_program = create_program(host.clone(), pre_config.clone());
+    let served = harness_options.check_order == "editorfirst";
+    let pre_program = create_program(host.clone(), pre_config.clone(), served);
     let pre_errors = {
         let _scope = enter_program(Some(pre_program.program()));
         tsprogram::sort_and_deduplicate_diagnostics(get_program_like_diagnostics(
             &pre_program,
+            &host,
             &pre_config,
             harness_options,
             true, /*suggestionsFirst*/
         ))
     };
 
-    let post_program = create_program(host, config.clone());
+    let post_program = create_program(host.clone(), config.clone(), served);
     let _scope = enter_program(Some(post_program.program()));
-    let emit_options = EmitOptions {
-        write_file: Some(recorder.write_file()),
-        ..EmitOptions::default()
-    };
-    let emit_result = match &post_program {
-        ProgramLike::Program(_) => ts_goport::emitter::program_emit::emit(emit_options),
-        ProgramLike::Incremental(program) => program.emit(emit_options),
-    };
+    let emit_result = emit_in_order(
+        &host,
+        &config,
+        &post_program,
+        &harness_options.check_order,
+        recorder,
+    );
     let post_errors = tsprogram::sort_and_deduplicate_diagnostics(get_program_like_diagnostics(
         &post_program,
+        &host,
         &config,
         harness_options,
         false, /*suggestionsFirst*/
@@ -770,7 +887,7 @@ fn compile_files_with_host(
 
     // ts#64159 (harnessutil.go:695): the result's current directory is the
     // harness option, not the host's.
-    new_compilation_result(
+    let mut result = new_compilation_result(
         harness_options.current_directory.clone(),
         use_case_sensitive_file_names,
         post_program.program(),
@@ -779,7 +896,11 @@ fn compile_files_with_host(
         errors,
         harness_options,
         recorder.outputs(),
-    )
+    );
+    if let ProgramLike::Served(program) = post_program {
+        result.served = Some(program);
+    }
+    result
 }
 
 /// The diagnostics that Go `compileFilesWithHost` collects from one program,
@@ -792,60 +913,149 @@ fn compile_files_with_host(
 // Go reads `program.Options()`; `config` holds the same options.
 fn get_program_like_diagnostics(
     program: &ProgramLike,
-    config: &ParsedCommandLine,
+    host: &Rc<dyn CompilerHost>,
+    config: &Rc<ParsedCommandLine>,
     harness_options: &HarnessOptions,
     suggestions_first: bool,
 ) -> Vec<Diagnostic> {
-    let emit_declarations = config.compiler_options().get_emit_declarations();
-    let capture_suggestions = harness_options.capture_suggestions;
     let mut diagnostics: Vec<Diagnostic> = Vec::new();
-    match program {
-        ProgramLike::Program(_) => {
-            diagnostics.extend(tsprogram::get_config_file_parsing_diagnostics());
-            diagnostics.extend(tsprogram::get_program_diagnostics());
-            diagnostics.extend(tsprogram::get_syntactic_diagnostics(Node::NIL));
-            diagnostics.extend(tsprogram::get_semantic_diagnostics(Node::NIL));
-            diagnostics.extend(tsprogram::get_global_diagnostics());
-            extend_declaration_and_suggestion_diagnostics(
-                &mut diagnostics,
-                suggestions_first,
-                emit_declarations.then_some(|| tsprogram::get_declaration_diagnostics(Node::NIL)),
-                capture_suggestions.then_some(|| tsprogram::get_suggestion_diagnostics(Node::NIL)),
-            );
-        }
-        ProgramLike::Incremental(program) => {
-            diagnostics.extend(program.get_config_file_parsing_diagnostics());
-            diagnostics.extend(program.get_program_diagnostics());
-            diagnostics.extend(program.get_syntactic_diagnostics(Node::NIL));
-            diagnostics.extend(program.get_semantic_diagnostics(Node::NIL));
-            diagnostics.extend(program.get_global_diagnostics());
-            extend_declaration_and_suggestion_diagnostics(
-                &mut diagnostics,
-                suggestions_first,
-                emit_declarations.then_some(|| program.get_declaration_diagnostics(Node::NIL)),
-                capture_suggestions.then_some(|| program.get_suggestion_diagnostics(Node::NIL)),
-            );
+    diagnostics.extend(program.get_config_file_parsing_diagnostics());
+    diagnostics.extend(program.get_program_diagnostics());
+    diagnostics.extend(program.get_syntactic_diagnostics());
+    diagnostics.extend(get_checker_diagnostics(
+        host,
+        config,
+        program,
+        &harness_options.check_order,
+    ));
+    // The read order matters: declaration emit can add diagnostics.
+    for suggestions in [suggestions_first, !suggestions_first] {
+        if suggestions {
+            if harness_options.capture_suggestions {
+                diagnostics.extend(program.get_suggestion_diagnostics());
+            }
+        } else if config.compiler_options().get_emit_declarations() {
+            diagnostics.extend(program.get_declaration_diagnostics());
         }
     }
     diagnostics
 }
 
-/// Reads the declaration and the suggestion diagnostics of
-/// `get_program_like_diagnostics` in the order that `suggestions_first`
-/// gives. The read order matters: declaration emit can add diagnostics.
-fn extend_declaration_and_suggestion_diagnostics(
-    diagnostics: &mut Vec<Diagnostic>,
-    suggestions_first: bool,
-    declarations: Option<impl FnOnce() -> Vec<Diagnostic>>,
-    suggestions: Option<impl FnOnce() -> Vec<Diagnostic>>,
-) {
-    if suggestions_first {
-        diagnostics.extend(suggestions.into_iter().flat_map(|read| read()));
-        diagnostics.extend(declarations.into_iter().flat_map(|read| read()));
-    } else {
-        diagnostics.extend(declarations.into_iter().flat_map(|read| read()));
-        diagnostics.extend(suggestions.into_iter().flat_map(|read| read()));
+/// The files of the current program that are checked: Go
+/// `!program.Program().SkipTypeChecking(file, false)`.
+fn checked_files() -> Vec<Node> {
+    let mut files = tsprogram::source_files();
+    files.retain(|file| !tsprogram::skip_type_checking(*file, false));
+    files
+}
+
+// Go: harnessutil.go:740 getCheckerDiagnostics
+/// The semantic and global diagnostics of `program`, the current program,
+/// querying the checker in the given order.
+fn get_checker_diagnostics(
+    host: &Rc<dyn CompilerHost>,
+    config: &Rc<ParsedCommandLine>,
+    program: &ProgramLike,
+    order: &str,
+) -> Vec<Diagnostic> {
+    let mut result = Vec::new();
+    match order {
+        "reverse" => {
+            for file in checked_files().into_iter().rev() {
+                result.extend(program.get_semantic_diagnostics(file));
+            }
+            result.extend(program.get_global_diagnostics());
+        }
+        "isolated" => {
+            for file in checked_files() {
+                let file_name = source_file_file_name(file).to_string();
+                let isolated = create_program(host.clone(), config.clone(), false);
+                let _scope = enter_program(Some(isolated.program()));
+                let file = tsprogram::get_source_file(&file_name);
+                result.extend(isolated.get_semantic_diagnostics(file));
+                result.extend(isolated.get_global_diagnostics());
+            }
+        }
+        _ => {
+            query_first(program, order);
+            result.extend(program.get_semantic_diagnostics(Node::NIL));
+            result.extend(program.get_global_diagnostics());
+        }
     }
+    tsprogram::sort_and_deduplicate_diagnostics(result)
+}
+
+/// The queries of the orders `typesfirst` and `editorfirst`: of every checked
+/// file of `program`, the current program, the last file first.
+fn query_first(program: &ProgramLike, order: &str) {
+    match (order, program) {
+        ("" | "default", _) => {}
+        ("typesfirst", _) => {
+            for file in checked_files().into_iter().rev() {
+                tsprogram::with_type_checker_for_file(file, move |c| query_nodes(c, file));
+            }
+        }
+        ("editorfirst", ProgramLike::Served(program)) => {
+            make_editor_requests(program, &checked_files());
+        }
+        _ => panic!("unknown check order {order}"),
+    }
+}
+
+// Go: harnessutil.go:784 emitInOrder
+/// Emits `program`, the current program, querying the checker in the given
+/// order: each file emitted separately, in reverse or in a program of its
+/// own, or after querying every node of every file in reverse.
+fn emit_in_order(
+    host: &Rc<dyn CompilerHost>,
+    config: &Rc<ParsedCommandLine>,
+    program: &ProgramLike,
+    order: &str,
+    recorder: &OutputRecorder,
+) -> EmitResult {
+    let emit = |program: &ProgramLike, target_source_files: Option<Vec<Node>>| {
+        program.emit(EmitOptions {
+            target_source_files,
+            write_file: Some(recorder.write_file()),
+            ..EmitOptions::default()
+        })
+    };
+    let options = config.compiler_options();
+    if !options.out_file.is_empty() || options.no_emit_on_error.is_true() {
+        // Emitting files separately would change what a bundle or an emit
+        // blocked by errors contains.
+        return emit(program, None);
+    }
+    let results: Vec<EmitResult> = match order {
+        "reverse" => tsprogram::source_files()
+            .into_iter()
+            .rev()
+            .map(|file| emit(program, Some(vec![file])))
+            .collect(),
+        "isolated" => tsprogram::source_files()
+            .into_iter()
+            .map(|file| {
+                let file_name = source_file_file_name(file).to_string();
+                let isolated = create_program(host.clone(), config.clone(), false);
+                let _scope = enter_program(Some(isolated.program()));
+                let file = tsprogram::get_source_file(&file_name);
+                emit(&isolated, Some(vec![file]))
+            })
+            .collect(),
+        _ => {
+            query_first(program, order);
+            return emit(program, None);
+        }
+    };
+    let mut result = EmitResult::default();
+    for r in results {
+        result.emit_skipped |= r.emit_skipped;
+        result.diagnostics.extend(r.diagnostics);
+        result.emitted_files.extend(r.emitted_files);
+        result.source_maps.extend(r.source_maps);
+    }
+    result.diagnostics = tsprogram::sort_and_deduplicate_diagnostics(result.diagnostics);
+    result
 }
 
 // Go: diagnostics/diagnostics.go:164 NewAdHocMessage, used as
@@ -904,6 +1114,9 @@ pub struct CompilationResult {
     /// The files of the compilation's file system after emit.
     fs_state: crate::support::vfstest::MapFsState,
     repeat_inputs: Option<Box<CompileInputs>>,
+    /// The program, when its checkers are the ones of `ls_program`
+    /// (`ProgramLike::Served`).
+    pub served: Option<Rc<NewProgram>>,
 }
 
 // Go: harnessutil.go:724 newCompilationResult
@@ -938,6 +1151,7 @@ fn new_compilation_result(
         command_line,
         fs_state: global_fs().export_state(),
         repeat_inputs: None,
+        served: None,
     };
 
     // Corsa, unlike Strada, can use multiple threads for emit. As a result, the order of outputs is non-deterministic.
@@ -1052,7 +1266,11 @@ impl CompilationResult {
             }
         }
         if ext == get_declaration_emit_extension_for_path(&output_path) {
-            return self.change_to_declaration_extension(&output_path);
+            let declaration_path = self.change_to_declaration_extension(file_path);
+            return combine_paths(
+                &get_directory_path(&output_path),
+                &[&get_base_file_name(&declaration_path)],
+            );
         }
         change_extension(&output_path, ext)
     }
@@ -1108,17 +1326,6 @@ impl CompilationResult {
             .command_line
             .get_content_mapper_for_file_name(source_file_file_name(file))?;
         (mapper.identity() == content_mapper).then_some(mapper)
-    }
-
-    /// Go `file.Content = sf.Text()` in `newCompilerTest` (tsgo#4712). Go
-    /// changes the `*TestFile` values that `CompileFiles` got, so its
-    /// `Repeat` closure compiles the new content. This gives `repeat` the
-    /// same files.
-    pub fn set_repeat_files(&mut self, input_files: &[TestFile], other_files: &[TestFile]) {
-        if let Some(inputs) = self.repeat_inputs.as_mut() {
-            inputs.input_files = input_files.to_vec();
-            inputs.other_files = other_files.to_vec();
-        }
     }
 
     /// Makes the program current on this thread and its file system the
@@ -1231,8 +1438,13 @@ impl BuildInfoReader for TestBuildInfoReader {
     }
 }
 
-// Go: harnessutil.go:967 createProgram
-fn create_program(host: Rc<dyn CompilerHost>, config: Rc<ParsedCommandLine>) -> ProgramLike {
+// Go: harnessutil.go:1148 createProgram
+/// `served`: a language service asks the checkers of the program too.
+fn create_program(
+    host: Rc<dyn CompilerHost>,
+    config: Rc<ParsedCommandLine>,
+    served: bool,
+) -> ProgramLike {
     // Go: testutil.TestProgramIsSingleThreaded() is true unless
     // TS_TEST_PROGRAM_SINGLE_THREADED says otherwise or the race detector runs.
     let single_threaded = if test_program_is_single_threaded() {
@@ -1251,6 +1463,13 @@ fn create_program(host: Rc<dyn CompilerHost>, config: Rc<ParsedCommandLine>) -> 
         create_module_resolver: None,
         skip_module_resolution: false,
     };
+    if served {
+        assert!(
+            !config.compiler_options().incremental.is_true(),
+            "an incremental program has no language service"
+        );
+        return ProgramLike::Served(ls_program::new_program(program_options, None));
+    }
     // PORT: the frontend parses with no current program; the result is a
     // program version (see the module comment).
     let np = {
@@ -1271,7 +1490,7 @@ fn create_program(host: Rc<dyn CompilerHost>, config: Rc<ParsedCommandLine>) -> 
 }
 
 // Go: testutil.go:40 testProgramIsSingleThreaded
-fn test_program_is_single_threaded() -> bool {
+pub fn test_program_is_single_threaded() -> bool {
     // Leave Program in SingleThreaded mode unless explicitly configured or in race mode.
     if let Ok(v) = std::env::var("TS_TEST_PROGRAM_SINGLE_THREADED")
         && !v.is_empty()
@@ -1472,7 +1691,7 @@ fn get_value_of_option_string(option: &str, value: &str) -> CompilerOptionsValue
 
 // Go: harnessutil.go:1154 tryGetValueOfOptionString
 fn try_get_value_of_option_string(option: &str, value: &str) -> Option<CompilerOptionsValue> {
-    let option_decl = get_command_line_option(option)?;
+    let option_decl = get_command_line_option(option).or_else(|| get_harness_option(option))?;
     match option_decl.kind {
         CommandLineOptionKind::ENUM => option_decl
             .enum_map()

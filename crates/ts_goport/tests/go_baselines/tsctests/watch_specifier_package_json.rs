@@ -100,7 +100,7 @@ fn a_package_json_that_only_a_module_specifier_reads_is_watched() {
                 r#"{ "name": "lib", "version": "1.0.0", "exports": { ".": "./dist/index.d.ts" } }"#,
             );
             send("node_modules/lib/package.json");
-            w.do_cycle();
+            w.do_cycle(&context::background());
             assert_eq!(
                 builds(w.as_ref()),
                 (full + 1, fast),
@@ -114,7 +114,7 @@ fn a_package_json_that_only_a_module_specifier_reads_is_watched() {
                 "/// <reference path=\"../node_modules/lib/dist/foo.d.ts\" />\nexport const v = makeFoo();\nexport const w = 1;\n",
             );
             send("src/index.ts");
-            w.do_cycle();
+            w.do_cycle(&context::background());
             let out = sys.output_text();
             assert!(
                 out.contains("error TS2883"),
