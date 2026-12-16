@@ -1747,7 +1747,11 @@ impl Checker {
             }
             let statement = self.frames.values.begin_statement(is_last);
             run(self);
-            if self.end_quiet_statement(&statement) || !self.end_statement(statement) {
+            if self.end_quiet_statement(&statement)
+                || !self.end_statement(statement)
+                // Nobody asks for its errors any more.
+                || self.is_canceled()
+            {
                 Stats::add_rounds(round);
                 return;
             }
@@ -1916,7 +1920,7 @@ impl Checker {
     pub(crate) fn lose(&mut self) {
         if self.has_frames() {
             debug_assert!(
-                !crate::fast_mode::is_one_thread(),
+                !crate::fast_mode::is_one_thread() || self.limit_decides.get(),
                 "two answers in one thread"
             );
             Stats::add(|stats| &stats.other_answers, 1);
