@@ -849,18 +849,19 @@ impl Checker {
                 rb.target_ids.truncate(rb.target_stack.len());
             }
             rb.expanding_flags = save_expanding_flags;
-            // Go does not look into types that are nested too deep.
+            // Go does not look into types that are nested too deep: the result
+            // is `Maybe` with no flags. Else it can be another one.
             // PERF: without a store a doubt can cost a second check of the
             // program, so there only `False` is one (vscode: 2.8 to 1.0 s).
             if expanding_flags.0 > ExpandingFlags::BOTH.0
                 && (result == Ternary::FALSE
                     || self.has_frames()
-                        && (result != Ternary::TRUE
+                        && (expanding_flags.contains(ExpandingFlags::BOTH)
                             || propagating_variance_flags != RelationComparisonResult::NONE))
+                && expanding_flags.has_question()
+                && !save_expanding_flags.has_question()
             {
-                if expanding_flags.has_question() && !save_expanding_flags.has_question() {
-                    self.open_question(rb, expanding_flags);
-                }
+                self.open_question(rb, expanding_flags);
             }
             rb.source_stack.is_empty() && rb.target_stack.is_empty()
         };
