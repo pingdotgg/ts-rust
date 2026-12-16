@@ -776,6 +776,15 @@ impl Checker {
             t = self.get_return_type_from_annotation(declaration);
             if t.is_nil() {
                 if !node_is_missing(declaration.body()) {
+                    // The check in the context can find the type in another way
+                    // (`assign_contextual_types`), so it is not final before.
+                    if self.has_frames()
+                        && (is_function_expression_or_arrow_function(declaration)
+                            || is_object_literal_method(declaration))
+                        && self.get(ContextChecked(declaration)) == NodeCheckFlags::NONE
+                    {
+                        self.never_final();
+                    }
                     t = self.get_return_type_from_body(declaration, CheckMode::NORMAL);
                 } else {
                     t = self.any_type;
