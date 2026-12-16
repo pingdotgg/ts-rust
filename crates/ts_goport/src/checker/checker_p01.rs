@@ -1286,8 +1286,8 @@ impl Checker {
         c.fixed.array_variances = c.list(&[VarianceFlags::COVARIANT]);
         c.fixed.lazy_globals = LazyGlobals::alloc(&c.heap);
         // PORT: Go `make(ast.SymbolTable, n)` sizes the map, and so does this.
-        let global_symbol_count =
-            usize::try_from(c.count_global_symbols(&bound.global_files)).expect("negative symbol count");
+        let global_symbol_count = usize::try_from(c.count_global_symbols(&bound.global_files))
+            .expect("negative symbol count");
         c.fixed.globals = SymbolTable::with_capacity(&c.heap, global_symbol_count);
         c.fixed.undefined_symbol = c.new_symbol(SymbolFlags::PROPERTY, "undefined");
         c.fixed.arguments_symbol = c.new_symbol(SymbolFlags::PROPERTY, "arguments");

@@ -1550,8 +1550,7 @@ impl FilesParser {
             lib_files: &mut lib_files,
             files_by_path: &mut files_by_path,
             include_processor: &mut include_processor,
-            output_file_to_project_reference_source:
-                &mut output_file_to_project_reference_source,
+            output_file_to_project_reference_source: &mut output_file_to_project_reference_source,
             noted_resolutions: &mut noted_resolutions,
             found_searching_node_modules: &mut found_searching_node_modules,
             type_resolutions_in_file: &mut type_resolutions_in_file,
@@ -1656,9 +1655,7 @@ impl FilesParser {
 }
 
 /// The resolutions of a file that go to `ProcessedFiles::noted_resolutions`.
-pub(super) fn noted(
-    resolutions: &ModeAwareCache<Arc<ResolvedModule>>,
-) -> Vec<Arc<ResolvedModule>> {
+pub(super) fn noted(resolutions: &ModeAwareCache<Arc<ResolvedModule>>) -> Vec<Arc<ResolvedModule>> {
     let is_noted = |resolution: &&Arc<ResolvedModule>| {
         !resolution.original_path.is_empty() || !resolution.resolution_diagnostics.is_empty()
     };
@@ -2186,8 +2183,7 @@ impl EarlyRoots {
     fn take(&mut self) -> Vec<String> {
         const COUNT: usize = 64;
         self.makers += 1;
-        self.names
-            .split_off(self.names.len().saturating_sub(COUNT))
+        self.names.split_off(self.names.len().saturating_sub(COUNT))
     }
 }
 
