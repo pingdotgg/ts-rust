@@ -10,7 +10,7 @@
 //! PORT: Go `time.Time` is `Option<SystemTime>` (`None` = zero) and
 //! `time.Duration` is `Duration`, as in build_task.rs.
 
-use crate::contentmapper::{self, Mapper, Project, SourceFiles};
+use crate::contentmapper::{self, FileMatcher, Mapper, Project, SourceFiles};
 #[cfg(not(target_family = "wasm"))]
 use crate::execute::build::cached_fs::{BuildCachedFs, cachedvfs_from};
 use crate::execute::build::command_line::ParsedBuildCommandLine;
@@ -306,15 +306,12 @@ impl BuildHost {
     /// 2.7 times as long). A parse of the same text with the same options is
     /// the same file. But a kept parse keeps the bind of the program that
     /// bound it, where Go gives each build program a new, unbound `.ts` or
-    /// `.js` file. The file format line of the include processor reads the
-    /// bound CommonJS indicator only after this program's bind
-    /// (`IncludeProcessor::program_bound`), as Go reads its new file. The
-    /// bind sets that indicator from the parse only, so after the bind a kept
-    /// file reads what a new one would. `--diagnostics` "Symbols" still
-    /// counts the bind of kept files (in a cycle with a syntax error Go binds
-    /// nothing). A bundled lib never changes. A `.d.ts` or `.json` file
-    /// comes here through `source_files` (`get_source_file`), so in one cycle
-    /// only its first parse comes here.
+    /// `.js` file. No output before the bind reads what the bind sets (the
+    /// parser sets the CommonJS indicator, ts#65073). `--diagnostics`
+    /// "Symbols" still counts the bind of kept files (in a cycle with a syntax
+    /// error Go binds nothing). A bundled lib never changes. A `.d.ts` or
+    /// `.json` file comes here through `source_files` (`get_source_file`), so
+    /// in one cycle only its first parse comes here.
     fn watch_source_file(&self, opts: &SourceFileParseOptions) -> Option<Arc<SourceFile>> {
         let fixed = crate::frontend::bundled::is_bundled(&opts.file_name);
         // The OS file system, not the one this cycle caches: a build of this
@@ -859,7 +856,7 @@ impl ParseConfigHost for BuildHost {
         config_file_specs: &ConfigFileSpecs,
         base_path: &str,
         options: Option<&CompilerOptions>,
-        extra_extensions: &[String],
+        mapper_matcher: &FileMatcher,
     ) -> (Vec<String>, i32) {
         let fs = ParseConfigHost::fs(self);
         match (&*self.config_prefetch.borrow(), self.stat_cache()) {
@@ -868,7 +865,7 @@ impl ParseConfigHost for BuildHost {
                 config_file_specs,
                 base_path,
                 options,
-                extra_extensions,
+                mapper_matcher,
                 &*fs,
                 &stats,
             ),
@@ -877,7 +874,7 @@ impl ParseConfigHost for BuildHost {
                 base_path,
                 options,
                 &*fs,
-                extra_extensions,
+                mapper_matcher,
                 1,
             ),
         }

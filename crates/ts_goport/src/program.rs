@@ -80,6 +80,9 @@ pub struct ResolvedModule {
     pub is_custom_resolution: bool,
     pub alternate_result: String,
     pub resolution_diagnostics: Vec<Diagnostic>,
+    /// ts#65047 (module/types.go:101): a file found during a failed resolution that was skipped
+    /// because its content mapper extension is outside every mapper's include.
+    pub unclaimed_content_mapper_file: String,
 }
 
 impl ResolvedModule {
@@ -95,24 +98,18 @@ impl ResolvedModule {
 pub struct ResolvedProjectReference {
     compiler_options: Arc<CompilerOptions>,
     common_source_directory: String,
-    /// `ParsedCommandLine::common_source_directory_read` of the command
-    /// line this copies.
-    common_source_directory_read: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl ResolvedProjectReference {
     /// A copy of the parts of a referenced project's command line that the
-    /// checker reads. `common_source_directory_read` is the command line's
-    /// flag of the same name.
+    /// checker reads.
     pub(crate) fn new(
         compiler_options: Arc<CompilerOptions>,
         common_source_directory: String,
-        common_source_directory_read: Arc<std::sync::atomic::AtomicBool>,
     ) -> Self {
         ResolvedProjectReference {
             compiler_options,
             common_source_directory,
-            common_source_directory_read,
         }
     }
 
@@ -122,19 +119,9 @@ impl ResolvedProjectReference {
         &self.compiler_options
     }
 
-    // Go: tsoptions/parsedcommandline.go:188 (*ParsedCommandLine).CommonSourceDirectory
-    // PORT: Go's first call appends the TS6059 errors to the command line's
-    // `Errors` (`checkSourceFilesBelongToPath`), here on a checker thread.
-    // The copy holds the value; it marks the command line, and its next
-    // reader of the errors records them
-    // (`ParsedCommandLine::errors_with_common_source_directory_errors`).
+    // Go: tsoptions/parsedcommandline.go:189 (*ParsedCommandLine).CommonSourceDirectory
     #[must_use]
     pub fn common_source_directory(&self) -> &str {
-        use std::sync::atomic::Ordering;
-        if !self.common_source_directory_read.load(Ordering::Relaxed) {
-            self.common_source_directory_read
-                .store(true, Ordering::Release);
-        }
         &self.common_source_directory
     }
 }
@@ -867,14 +854,11 @@ impl GoProgram {
         (0..tables.source_files.len()).map(move |i| source_file(tables.source_files[i]))
     }
 
-    // Go: compiler/program.go:596 (*Program).SingleThreaded
-    // PORT: Go reads `opts.SingleThreaded` first, then the compiler option.
-    // Only test code sets the port's `ProgramConfig::single_threaded`, and
-    // a version keeps only the options, so this reads the option.
+    // Go: compiler/program.go:657 (*Program).SingleThreaded
     #[must_use]
     #[inline]
     pub fn single_threaded(&self) -> bool {
-        self.options.single_threaded.is_true()
+        self.single_threaded
     }
 }
 
@@ -1107,9 +1091,11 @@ pub fn new_alias_resolver_program(
     let program: &'static GoProgram = Box::leak(Box::new(GoProgram {
         id: next_program_id(),
         options: intern_compiler_options(&options),
+        single_threaded: options.single_threaded.is_true(),
         state: OnceLock::new(),
         checks_as_go: Default::default(),
         checks_again: Default::default(),
+        run_context: Default::default(),
     }));
     let program_state = ProgramState {
         cwd: intern_program_str(current_directory),
@@ -1232,13 +1218,6 @@ pub fn bind_all() {
             }
         }
         give_private_name_class_ids(&new_files);
-        // Every program file is bound now, by this program or an earlier
-        // one (a kept parse): mark the program bound, so its include
-        // processor reads the bound CommonJS indicator from here on
-        // (`GoSharedState::mark_program_bound`).
-        if let Some(go) = &tables.go {
-            go.mark_program_bound();
-        }
         BoundFiles::of(all().map(|file| note(file).unwrap_or_else(|| BindNote::of(file))))
     });
 }
@@ -2033,20 +2012,22 @@ pub fn get_redirect_for_resolution(file: Node) -> Option<Arc<ResolvedProjectRefe
 // Go: compiler/projectreferencefilemapper.go:90 getCompilerOptionsForFile
 // Go: module/resolver.go:325 GetCompilerOptionsWithRedirect
 // Go: compiler/program.go:1776 GetSourceFileMetaData
-// Runs `f` with the file name, the options of the project reference that owns
+// Runs `f` with the name that gives the module format (Go
+// `getModuleFormatFileName`), the options of the project reference that owns
 // the file (else the root options) and the metadata of the file. The per-file
 // mode queries below use it for each import, so no value is copied.
 fn with_file_options_and_meta<R>(
     file: Node,
     f: impl FnOnce(&str, &CompilerOptions, &SourceFileMetaData) -> R,
 ) -> R {
-    let info = source_file_info(file);
+    use crate::frontend::core_ext::HasFileName as _;
+    let info = source_file(file);
     with_go(|go| {
         let options = go
             .get_redirect_for_resolution(info.path())
             .map_or(prog().options, |redirect| redirect.compiler_options());
         f(
-            info.file_name(),
+            info.module_format_file_name(),
             options,
             go.get_source_file_meta_data(info.path()),
         )
@@ -2094,6 +2075,16 @@ pub fn install_new_program(
     opts: crate::frontend::compiler::ProgramOptions,
 ) -> Result<&'static GoProgram, String> {
     go_frontend::install_new_program(opts, true)
+}
+
+/// `install_new_program` for a run that can be cancelled (ts#64085). A
+/// cancelled load gives `None` and installs no program. The checks and the
+/// emit of the program stop when `ctx` is done (`GoProgram::run_context`).
+pub fn install_new_program_with_context(
+    ctx: &Context,
+    opts: crate::frontend::compiler::ProgramOptions,
+) -> Result<Option<&'static GoProgram>, String> {
+    go_frontend::install_new_program_with_context(ctx, opts, true)
 }
 
 /// Go `compiler.NewProgram` for a multi-program process (watch, language
@@ -2245,7 +2236,7 @@ pub fn go_frontend_program() -> Option<Rc<crate::frontend::compiler::NewProgram>
     go_frontend()
 }
 
-// Go: compiler/program.go:2157 ExplainFiles
+// Go: compiler/program.go:2404 ExplainFiles
 // ts#64159: Go takes the directory that the names are relative to, and tsc
 // passes `Sys.GetCurrentDirectory()` (execute/tsc/emit.go:156).
 // PORT: this passes the program host's current directory, which is the
@@ -2254,10 +2245,10 @@ pub fn go_frontend_program() -> Option<Rc<crate::frontend::compiler::NewProgram>
 pub fn explain_files(w: &mut dyn std::io::Write, locale: &crate::locale::Locale) {
     let program = go_frontend().expect("explain files of an alias resolver program");
     let current_directory = program.host().get_current_directory();
-    program.explain_files(w, locale, &current_directory);
+    program.explain_files(&prog().run_context(), w, locale, &current_directory);
 }
 
-// Go: compiler/program.go:2157 ExplainFiles (ts#64159), with the directory
+// Go: compiler/program.go:2404 ExplainFiles (ts#64159), with the directory
 // that the names are relative to.
 pub fn explain_files_relative_to(
     w: &mut dyn std::io::Write,
@@ -2266,7 +2257,7 @@ pub fn explain_files_relative_to(
 ) {
     go_frontend()
         .expect("explain files of an alias resolver program")
-        .explain_files(w, locale, current_directory);
+        .explain_files(&prog().run_context(), w, locale, current_directory);
 }
 
 // Go: compiler/program.go:533 SourceFiles
@@ -2279,25 +2270,25 @@ pub fn options() -> &'static CompilerOptions {
     &prog().options
 }
 
-// Go: compiler/program.go:550 ContentMapperExtensions (#4712)
-// PORT: the Go frontend program copies the extensions of its command line
-// (`GoSharedState`), so checker threads can read them. An alias resolver
+// Go: compiler/program.go:609 ContentMapperExtensionForFileName (#4712, ts#65047)
+/// The extension of the content mapper that takes the file, or "".
+// PORT: the Go frontend program shares the matcher of its command line
+// (`GoSharedState`), so checker threads can read it. An alias resolver
 // program has none.
-pub fn content_mapper_extensions() -> Vec<String> {
+pub fn content_mapper_extension_for_file_name(file_name: &str) -> String {
     with_tables(|tables| {
         tables
             .go
             .as_ref()
-            .map(|go| go.content_mapper_extensions().to_vec())
+            .map(|go| go.content_mapper_extension_for_file_name(file_name))
             .unwrap_or_default()
     })
 }
 
 // Go: compiler/program.go:552 ContentMapperExtensionRewrites (ts#64581)
 /// The output extension rewrites of the content mappers.
-// PORT: copied from the command line like `content_mapper_extensions`, so
-// checker and emit threads can read them. An alias resolver program has
-// none.
+// PORT: copied from the command line, so checker and emit threads can read
+// them. An alias resolver program has none.
 pub fn content_mapper_extension_rewrites() -> Vec<crate::frontend::tspath::ExtensionRewrite> {
     with_tables(|tables| {
         tables
@@ -2417,7 +2408,7 @@ pub fn get_source_file_meta_data(path: &Path) -> SourceFileMetaData {
     with_go(|go| go.get_source_file_meta_data(path).clone())
 }
 
-// Go: compiler/program.go:1780 GetEmitModuleFormatOfFile
+// Go: compiler/program.go:1939 GetEmitModuleFormatOfFile (ts#65432)
 pub fn get_emit_module_format_of_file(source_file: Node) -> ModuleKind {
     // Go: ls/autoimport/aliasresolver.go:103 GetEmitModuleFormatOfFile
     if state().alias_resolver {
@@ -2436,7 +2427,7 @@ pub fn get_emit_module_format_of_file(source_file: Node) -> ModuleKind {
     with_file_options_and_meta(source_file, get_emit_module_format_of_file_worker)
 }
 
-// Go: compiler/program.go:1784 GetEmitSyntaxForUsageLocation
+// Go: compiler/program.go:1943 GetEmitSyntaxForUsageLocation (ts#65432)
 pub fn get_emit_syntax_for_usage_location(source_file: Node, location: Node) -> ResolutionMode {
     // Go: ls/autoimport/aliasresolver.go:108 GetEmitSyntaxForUsageLocation
     if state().alias_resolver {
@@ -2447,7 +2438,7 @@ pub fn get_emit_syntax_for_usage_location(source_file: Node, location: Node) -> 
     })
 }
 
-// Go: compiler/program.go:1788 GetImpliedNodeFormatForEmit
+// Go: compiler/program.go:1947 GetImpliedNodeFormatForEmit (ts#65432)
 pub fn get_implied_node_format_for_emit(source_file: Node) -> ResolutionMode {
     // Go: ls/autoimport/aliasresolver.go:113 GetImpliedNodeFormatForEmit
     if state().alias_resolver {
@@ -2458,7 +2449,7 @@ pub fn get_implied_node_format_for_emit(source_file: Node) -> ResolutionMode {
     })
 }
 
-// Go: compiler/program.go:1792 GetModeForUsageLocation
+// Go: compiler/program.go:1951 GetModeForUsageLocation (ts#65432)
 pub fn get_mode_for_usage_location(source_file: Node, location: Node) -> ResolutionMode {
     // Go: ls/autoimport/aliasresolver.go:118 GetModeForUsageLocation
     if state().alias_resolver {
@@ -2469,7 +2460,7 @@ pub fn get_mode_for_usage_location(source_file: Node, location: Node) -> Resolut
     })
 }
 
-// Go: compiler/program.go:1813 GetDefaultResolutionModeForFile
+// Go: compiler/program.go:1972 GetDefaultResolutionModeForFile (ts#65432)
 pub fn get_default_resolution_mode_for_file(source_file: Node) -> ResolutionMode {
     // Go: ls/autoimport/aliasresolver.go:98 GetDefaultResolutionModeForFile
     if state().alias_resolver {
@@ -3011,6 +3002,10 @@ pub(crate) fn leave_store() {
 /// PORT: not in Go. Ends the checkers of the current program and makes new
 /// ones, which check with Go's default split (`fast_mode::check_as_go`).
 fn restart_checkers() {
+    if prog().is_cancelled() {
+        // The checks and the emit that follow do nothing.
+        return;
+    }
     // The workers of a store use the objects of each other, so none can go
     // while one still checks a file.
     for_each_checker_parallel(|_, _| ());
@@ -3578,11 +3573,19 @@ fn new_pass(files: &[Node]) -> Option<fast_check::Pass> {
 }
 
 /// The first half of `for_each_checker_group_do`: sends one job to each
-/// checker of the current program and returns without waiting.
+/// checker of the current program and returns without waiting. The jobs stop
+/// when the program is cancelled (`GoProgram::is_cancelled`, ts#64085).
 fn start_checker_group_do(
     files: &[Node],
     cb: fn(&mut Checker, Node) -> Vec<Diagnostic>,
 ) -> PendingCheckerGroup {
+    if prog().is_cancelled() {
+        return PendingCheckerGroup {
+            pass: None,
+            files: Arc::new(files.to_vec()),
+            receivers: Vec::new(),
+        };
+    }
     let count = checker_count();
     let next_pass = with_pool(|pool| pool.next_pass.take());
     let next_pass = next_pass.filter(|pass| *pass.files == files);
@@ -3622,6 +3625,7 @@ fn start_checker_group_do(
                         .collect()
                 });
                 mine.into_iter()
+                    .take_while(|_| !prog().is_cancelled())
                     .map(|(i, file)| (i, cb(checker, file)))
                     .collect::<Vec<_>>()
             })
@@ -3646,7 +3650,7 @@ pub(crate) fn checkers_share_files() -> bool {
 // Diagnostics (Go compiler/program.go)
 // ---------------------------------------------------------------------------
 
-// Go: compiler/program.go:696 collectDiagnostics
+// Go: compiler/program.go:767 collectDiagnostics
 // PORT: the per-file work runs serially (see the checker pool note).
 fn collect_diagnostics(
     file: Node,
@@ -3657,6 +3661,7 @@ fn collect_diagnostics(
     } else {
         prog()
             .source_files()
+            .take_while(|_| !prog().is_cancelled())
             .flat_map(|f| collect(f.root))
             .collect()
     };
@@ -3664,13 +3669,16 @@ fn collect_diagnostics(
     filter_and_sort_diagnostics(result)
 }
 
-// Go: compiler/program.go:724 collectCheckerDiagnostics
+// Go: compiler/program.go:801 collectCheckerDiagnostics (ts#64085)
 /// Collects diagnostics for one file (or all files when `file` is nil) with
 /// the checker that owns each file. The bin uses this to guard each file.
 pub fn collect_checker_diagnostics_with(
     file: Node,
     collect: fn(&mut Checker, Node) -> Vec<Diagnostic>,
 ) -> Vec<Diagnostic> {
+    if prog().is_cancelled() {
+        return Vec::new();
+    }
     if file.is_some() {
         if skip_type_checking(file, false) {
             return Vec::new();
@@ -3754,7 +3762,7 @@ fn collect_checker_diagnostics_from_files(
     for_each_checker_group_do(source_files, collect)
 }
 
-// Go: compiler/program.go:772 GetSyntacticDiagnostics
+// Go: compiler/program.go:864 GetSyntacticDiagnostics (ts#65432)
 pub fn get_syntactic_diagnostics(source_file: Node) -> Vec<Diagnostic> {
     let options = &prog().options;
     // PERF: mostly no file has one. This test reads less of each file.
@@ -3773,6 +3781,9 @@ pub fn get_syntactic_diagnostics(source_file: Node) -> Vec<Diagnostic> {
             .chain(info.js_diagnostics.iter())
             .cloned()
             .collect();
+        diags.extend(go_frontend::content_mapper_module_format_diagnostic(
+            &crate::ast::source_file(file),
+        ));
         // For JS files that won't be checked by the checker (no checkJs/ts-check), we need
         // program-level syntactic checks that require compiler options. This mirrors Strada's
         // getJSSyntacticDiagnosticsForFile in program.ts.
@@ -3784,9 +3795,10 @@ pub fn get_syntactic_diagnostics(source_file: Node) -> Vec<Diagnostic> {
 }
 
 /// True when `get_syntactic_diagnostics` of `file`, a file of the current
-/// program, is not empty. The parse gives every list but the one of
-/// `get_additional_js_syntactic_diagnostics` (a decorated parameter of an
-/// unchecked JS file). That list can only be non-empty when the parse made
+/// program, is not empty. The parse gives every list but the error of a
+/// content-mapped file (`content_mapper_module_format_diagnostic`) and the
+/// list of `get_additional_js_syntactic_diagnostics` (a decorated parameter
+/// of an unchecked JS file). That list can only be non-empty when the parse made
 /// a decorated parameter (`SourceFile::has_decorated_parameter`), so
 /// only such a file is walked. The walk reads the subtree facts of each
 /// top-level statement, which computes the facts of the whole file.
@@ -3800,6 +3812,7 @@ pub fn get_syntactic_diagnostics(source_file: Node) -> Vec<Diagnostic> {
 fn has_syntactic_diagnostics(file: &SourceFile, options: &CompilerOptions) -> bool {
     !file.diagnostics.is_empty()
         || !file.js_diagnostics.is_empty()
+        || go_frontend::content_mapper_module_format_diagnostic(file).is_some()
         || file.has_decorated_parameter
             && matches!(file.script_kind, ScriptKind::JS | ScriptKind::JSX)
             && !is_check_js_enabled_for_file(file.root, options)
@@ -3852,14 +3865,14 @@ pub fn get_bind_diagnostics(source_file: Node) -> Vec<Diagnostic> {
 }
 
 // Go: compiler/program.go:827 GetSemanticDiagnostics
-// PORT: the compile path has no context; Go tsc passes context.Background()
-// (execute/tsc/emit.go:76). The same holds for the two functions below.
+// PORT: Go passes the context of the run; the program has it (`run_context`).
+// The same holds for the two functions below.
 pub fn get_semantic_diagnostics(source_file: Node) -> Vec<Diagnostic> {
     collect_checker_diagnostics_with(source_file, check_file_of_program)
 }
 
 fn check_file_of_program(c: &mut Checker, file: Node) -> Vec<Diagnostic> {
-    get_semantic_diagnostics_with_checker(&context::background(), c, file)
+    get_semantic_diagnostics_with_checker(&prog().run_context(), c, file)
 }
 
 /// PORT: not in Go. In a store, with `noEmitOnError`: checks `files` together,
@@ -3920,7 +3933,7 @@ pub fn start_semantic_diagnostics_for_incremental(
 
 fn check_file_for_incremental(c: &mut Checker, file: Node) -> Vec<Diagnostic> {
     get_bind_and_check_diagnostics_with_checker(
-        &context::background(),
+        &prog().run_context(),
         c,
         file,
         true, /*includeDeferredGlobals*/
@@ -3930,7 +3943,7 @@ fn check_file_for_incremental(c: &mut Checker, file: Node) -> Vec<Diagnostic> {
 // Go: compiler/program.go:844 GetSuggestionDiagnostics
 pub fn get_suggestion_diagnostics(source_file: Node) -> Vec<Diagnostic> {
     collect_checker_diagnostics_with(source_file, |c, f| {
-        get_suggestion_diagnostics_with_checker(&context::background(), c, f)
+        get_suggestion_diagnostics_with_checker(&prog().run_context(), c, f)
     })
 }
 
@@ -4019,12 +4032,14 @@ fn can_include_bind_and_check_diagnostics(source_file: Node) -> bool {
     is_plain_js || is_check_js
 }
 
-// Go: compiler/program.go:1492 GetGlobalDiagnostics
+// Go: compiler/program.go:1647 GetGlobalDiagnostics (ts#64085)
+// PORT: Go binds the files here and tests the context again before it makes
+// the checkers. Here the making of a checker waits for the bind of all files.
 /// Sends one job to each checker of the current program and waits for them.
 /// Each checker runs it after the jobs sent to it before, so the read sees
 /// what those jobs added. Loading thread only.
 pub fn get_global_diagnostics() -> Vec<Diagnostic> {
-    if with_tables(|tables| tables.source_files.is_empty()) {
+    if prog().is_cancelled() || with_tables(|tables| tables.source_files.is_empty()) {
         return Vec::new();
     }
     pool_get_global_diagnostics()
@@ -4131,6 +4146,9 @@ fn known_declaration_diagnostics(source_file: Node) -> Option<Vec<Diagnostic>> {
 fn get_declaration_diagnostics_for_file(source_file: Node) -> Vec<Diagnostic> {
     if let Some(known) = known_declaration_diagnostics(source_file) {
         return known;
+    }
+    if prog().is_cancelled() {
+        return Vec::new();
     }
 
     let work = || make_declaration_diagnostics(source_file);
@@ -4275,9 +4293,9 @@ impl crate::frontend::outputpaths::OutputPathsHost for EmitHost {
         common_source_directory().to_string()
     }
 
-    // Go: compiler/emitHost.go:114 emitHost.ContentMapperExtensions (#4712)
-    fn content_mapper_extensions(&self) -> Vec<String> {
-        content_mapper_extensions()
+    // Go: compiler/emitHost.go:114 emitHost.ContentMapperExtensionForFileName (#4712, ts#65047)
+    fn content_mapper_extension_for_file_name(&self, file_name: &str) -> String {
+        content_mapper_extension_for_file_name(file_name)
     }
 
     // Go: compiler/emitHost.go:118 emitHost.ContentMapperExtensionRewrites (ts#64581)
@@ -4307,6 +4325,11 @@ impl crate::declarations::DeclarationEmitHost for EmitHost {
     // Go: compiler/emitHost.go:109 emitHost.GetCurrentDirectory (at 673a5f17d713; ts#64159 makes it BaseDirectory, compiler/emitHost.go:106)
     fn get_current_directory(&self) -> String {
         get_current_directory().to_string()
+    }
+
+    // Go: compiler/emitHost.go:114 emitHost.ContentMapperExtensionForFileName (#4712, ts#65047)
+    fn content_mapper_extension_for_file_name(&self, file_name: &str) -> String {
+        content_mapper_extension_for_file_name(file_name)
     }
 
     // Go: compiler/emitHost.go:118 emitHost.ContentMapperExtensionRewrites (ts#64581)
@@ -4358,6 +4381,11 @@ impl crate::printer::EmitHost for EmitHost {
     // Go: compiler/emitHost.go:105 emitHost.SourceFiles
     fn source_files(&self) -> Vec<Node> {
         source_files()
+    }
+
+    // Go: compiler/emitHost.go:114 emitHost.ContentMapperExtensionForFileName (#4712, ts#65047)
+    fn content_mapper_extension_for_file_name(&self, file_name: &str) -> String {
+        content_mapper_extension_for_file_name(file_name)
     }
 
     // Go: compiler/emitHost.go:118 emitHost.ContentMapperExtensionRewrites (ts#64581)
@@ -4731,7 +4759,7 @@ pub fn instantiation_count() -> i32 {
     val as i32
 }
 
-// Go: compiler/program.go:2046 GetDiagnosticsOfAnyProgram
+// Go: compiler/program.go:2274 GetDiagnosticsOfAnyProgram (ts#64085)
 // PORT: Go calls `program.GetGlobalDiagnostics` and
 // `program.GetDeclarationDiagnostics` directly. They are callbacks here so a
 // caller can guard them the same way as the bind and semantic callbacks.
@@ -4755,16 +4783,17 @@ pub fn get_diagnostics_of_any_program(
         diagnostics: &mut Vec<Diagnostic>,
         get_diagnostics: &mut dyn FnMut(Node) -> Vec<Diagnostic>,
     ) {
-        match files {
-            None => diagnostics.extend(get_diagnostics(Node::NIL)),
-            Some(files) => {
-                for &file in files {
-                    diagnostics.extend(get_diagnostics(file));
-                }
+        for &file in files.unwrap_or(&[Node::NIL]) {
+            if prog().is_cancelled() {
+                break;
             }
+            diagnostics.extend(get_diagnostics(file));
         }
     }
 
+    if prog().is_cancelled() {
+        return Vec::new();
+    }
     let options = &prog().options;
     let mut all_diagnostics = get_config_file_parsing_diagnostics();
     let config_file_parsing_diagnostics_length = all_diagnostics.len();
@@ -4789,7 +4818,9 @@ pub fn get_diagnostics_of_any_program(
         all_diagnostics.extend(get_program_diagnostics());
 
         // Do binding early so we can track the time.
-        bind_source_files();
+        if !prog().is_cancelled() {
+            bind_source_files();
+        }
 
         if options.list_files_only.is_false_or_unknown() {
             all_diagnostics.extend(get_global_diagnostics());

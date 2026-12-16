@@ -1,5 +1,6 @@
 //! Port of module/cache.go.
 
+use crate::contentmapper::FileMatcher;
 use crate::frontend::prelude::*;
 use crate::switch::{OfThreads, Threads};
 use std::cell::Cell;
@@ -204,6 +205,8 @@ pub struct ResolutionData {
     pub project_name: String,
     // tsgo#4712: the content mapper extensions.
     pub extra_extensions: Vec<String>,
+    /// ts#65047: which files the content mappers take. `None`: each file of `extra_extensions`.
+    pub content_mapper_file_matcher: Option<Arc<FileMatcher>>,
 
     pub package_json_info_cache: Rc<InfoCache>,
 }
@@ -221,6 +224,7 @@ pub(crate) fn new_resolution_data(opts: &ResolverOptions) -> ResolutionData {
         typings_location: opts.typings_location.clone(),
         project_name: opts.project_name.clone(),
         extra_extensions: opts.extra_extensions.clone(),
+        content_mapper_file_matcher: opts.content_mapper_file_matcher.clone(),
         package_json_info_cache: opts.package_json_cache.clone().unwrap_or_else(|| {
             Rc::new(new_info_cache(
                 host.get_current_directory(),
@@ -240,6 +244,7 @@ impl Clone for ResolutionData {
             typings_location: self.typings_location.clone(),
             project_name: self.project_name.clone(),
             extra_extensions: self.extra_extensions.clone(),
+            content_mapper_file_matcher: self.content_mapper_file_matcher.clone(),
             package_json_info_cache: Rc::new(self.package_json_info_cache.as_ref().clone()),
         }
     }

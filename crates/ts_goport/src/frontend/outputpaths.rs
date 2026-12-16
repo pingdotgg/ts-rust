@@ -1,12 +1,14 @@
 //! Port of Go `internal/outputpaths` (outputpaths.go, commonsourcedirectory.go).
 
+use crate::contentmapper::filter_extension_rewrites;
 use crate::frontend::prelude::*;
 
 // Go: outputpaths/outputpaths.go:9 OutputPathsHost
 pub trait OutputPathsHost {
     fn common_source_directory(&self) -> String;
-    /// #4712: the file extensions of the configured content mappers.
-    fn content_mapper_extensions(&self) -> Vec<String>;
+    /// #4712, ts#65047: the extension of the content mapper that takes the
+    /// file, or "".
+    fn content_mapper_extension_for_file_name(&self, file_name: &str) -> String;
     /// ts#64581: the output extension rewrites of the configured content
     /// mappers (Go `ContentMapperExtensionRewrites`).
     fn content_mapper_extension_rewrites(&self) -> Vec<ExtensionRewrite>;
@@ -230,12 +232,9 @@ pub fn get_output_js_file_name(
 
 // Go: outputpaths/outputpaths.go:118 isContentMappedFileName (#4712)
 fn is_content_mapped_file_name(file_name: &str, host: &dyn OutputPathsHost) -> bool {
-    !get_longest_extension_from_path(
-        file_name,
-        &host.content_mapper_extensions(),
-        !host.use_case_sensitive_file_names(),
-    )
-    .is_empty()
+    !host
+        .content_mapper_extension_for_file_name(file_name)
+        .is_empty()
 }
 
 // Go: outputpaths/outputpaths.go:122 GetOutputJSFileNameWorker
@@ -260,9 +259,9 @@ pub fn get_output_declaration_file_name_worker(
     if dir.is_empty() {
         dir = options.out_dir.as_str();
     }
-    // #4712: Go `ChangeToDeclarationExtension`, not `ChangeExtension`.
-    change_to_declaration_extension(
+    change_to_declaration_extension_for_source(
         &get_output_path_without_changing_extension(input_file_name, dir, host),
+        input_file_name,
         host,
     )
 }
@@ -275,14 +274,13 @@ pub fn get_external_output_file_name(
     options: &CompilerOptions,
     host: &dyn OutputPathsHost,
 ) -> String {
+    let extension = host.content_mapper_extension_for_file_name(input_file_name);
+    if extension.is_empty() {
+        return String::new();
+    }
     let output_path =
         get_output_path_without_changing_extension(input_file_name, &options.out_dir, host);
-    rewrite_file_extension(
-        &output_path,
-        &host.content_mapper_extension_rewrites(),
-        host.use_case_sensitive_file_names(),
-    )
-    .unwrap_or_default()
+    rewrite_content_mapper_extension(&output_path, &extension, host).unwrap_or_default()
 }
 
 // Go: outputpaths/outputpaths.go:145 GetOutputExtension
@@ -328,31 +326,48 @@ pub fn get_declaration_emit_output_file_path(
     } else {
         file.to_string()
     };
-    // #4712
-    change_to_declaration_extension(&path, host)
+    change_to_declaration_extension_for_source(&path, file, host)
 }
 
-// Go: outputpaths/outputpaths.go:186 ChangeToDeclarationExtension (#4712, ts#64581)
-/// A path whose extension a content mapper rewrites gets the declaration
-/// extension of its new extension. Another content mapper extension `.ext`
-/// becomes `.d.ext.ts`. Other paths get their declaration extension (Go
-/// `GetDeclarationEmitExtensionForPath`).
+// Go: outputpaths/outputpaths.go:192 ChangeToDeclarationExtension (#4712, ts#64581)
 pub fn change_to_declaration_extension(path: &str, host: &dyn OutputPathsHost) -> String {
-    if let Some(rewritten) = rewrite_file_extension(
-        path,
-        &host.content_mapper_extension_rewrites(),
-        host.use_case_sensitive_file_names(),
-    ) {
+    change_to_declaration_extension_for_source(path, path, host)
+}
+
+// Go: outputpaths/outputpaths.go:196 rewriteContentMapperExtension (ts#65047)
+fn rewrite_content_mapper_extension(
+    path: &str,
+    extension: &str,
+    host: &dyn OutputPathsHost,
+) -> Option<String> {
+    let use_case_sensitive_file_names = host.use_case_sensitive_file_names();
+    let rewrites = host.content_mapper_extension_rewrites();
+    let rewrites = filter_extension_rewrites(&rewrites, extension, use_case_sensitive_file_names);
+    rewrite_file_extension(path, rewrites, use_case_sensitive_file_names)
+}
+
+// Go: outputpaths/outputpaths.go:201 changeToDeclarationExtensionForSource (ts#65047)
+/// `path`, the output path of `source` with its old extension, with the
+/// declaration extension. The extension of a content mapper that rewrites it
+/// becomes the declaration extension of its new extension. Another content
+/// mapper extension `.ext` becomes `.d.ext.ts`. Other paths get their
+/// declaration extension (Go `GetDeclarationEmitExtensionForPath`).
+fn change_to_declaration_extension_for_source(
+    path: &str,
+    source: &str,
+    host: &dyn OutputPathsHost,
+) -> String {
+    let extension = host.content_mapper_extension_for_file_name(source);
+    if extension.is_empty() {
+        return change_to_declaration_extension_unexported(path);
+    }
+    if let Some(rewritten) = rewrite_content_mapper_extension(path, &extension, host) {
         return change_to_declaration_extension_unexported(&rewritten);
     }
-    let extension = get_longest_extension_from_path(path, &host.content_mapper_extensions(), false);
-    if !extension.is_empty() {
-        return format!("{}.d{}.ts", remove_extension(path, &extension), extension);
-    }
-    change_to_declaration_extension_unexported(path)
+    format!("{}.d{}.ts", remove_extension(path, &extension), extension)
 }
 
-// Go: outputpaths/outputpaths.go:196 changeToDeclarationExtension (ts#64581)
+// Go: outputpaths/outputpaths.go:212 changeToDeclarationExtension (ts#64581)
 // PORT: Go's private `changeToDeclarationExtension` has the snake name of
 // the exported one, so it gets the `_unexported` suffix.
 fn change_to_declaration_extension_unexported(path: &str) -> String {

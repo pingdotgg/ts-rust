@@ -1261,10 +1261,12 @@ impl Host for HostImpl {
     // Go: contentmapper/hostimpl.go:800 host.Close
     // Close shuts down every mapper process. It is safe to call more than once and is invoked automatically
     // when the context passed to New is cancelled.
+    // PORT: Go cancels before it takes the lifecycle lock, so that a request of another goroutine ends
+    // (ts#65492). One thread has this host: no request is open here, and there is no such lock.
     fn close(&self) -> std::result::Result<(), GoError> {
         if let Some((cancel, stop)) = &self.end {
-            stop();
             cancel();
+            stop();
         }
         self.closed.set(true);
         let connections = self.take_connections();

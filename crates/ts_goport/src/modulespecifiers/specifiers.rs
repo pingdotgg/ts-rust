@@ -2061,7 +2061,7 @@ mod tests {
         fn common_source_directory(&self) -> String {
             unreachable!()
         }
-        fn content_mapper_extensions(&self) -> Vec<String> {
+        fn content_mapper_extension_for_file_name(&self, _: &str) -> String {
             unreachable!()
         }
         fn content_mapper_extension_rewrites(
@@ -2084,7 +2084,7 @@ mod tests {
         fn common_source_directory(&self) -> String {
             unreachable!()
         }
-        fn content_mapper_extensions(&self) -> Vec<String> {
+        fn content_mapper_extension_for_file_name(&self, _: &str) -> String {
             unreachable!()
         }
         fn content_mapper_extension_rewrites(

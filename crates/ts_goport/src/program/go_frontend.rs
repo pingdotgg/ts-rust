@@ -11,7 +11,7 @@ use crate::frontend::bundled;
 use crate::frontend::compiler::{
     JsxRuntimeImportSpecifier, LibFile, NewProgram, ProgramOptions, TraceFn,
     find_source_file_from_reference, new_cached_fs_compiler_host, new_program,
-    start_default_lib_prefetch, with_loader_state_forgotten,
+    new_program_with_context, start_default_lib_prefetch, with_loader_state_forgotten,
 };
 use crate::frontend::module::ModeAwareCache;
 use crate::frontend::tsoptions::{
@@ -39,7 +39,7 @@ pub(super) struct GoSharedState {
     /// Go `processedFiles.importHelpersImportSpecifiers`.
     import_helpers_import_specifiers: Option<Arc<FxHashMap<Path, Node>>>,
     /// Keeps the nodes of the two maps above alive.
-    _synthetic_imports: Arc<Mutex<crate::ast::NodeMemory>>,
+    _synthetic_imports: crate::frontend::compiler::SyntheticImportMemory,
     /// Go `processedFiles.libFiles`.
     lib_files: Arc<FxHashMap<Path, Arc<LibFile>>>,
     /// Go `processedFiles.sourceFilesFoundSearchingNodeModules`.
@@ -54,16 +54,12 @@ pub(super) struct GoSharedState {
     has_emit_blocking_diagnostics: FxHashSet<Path>,
     /// The include processor diagnostics, by file name (Go
     /// `includeProcessor.getDiagnostics(p).fileDiagnostics`). Go builds them
-    /// at the first read, and their file format lines read the bound CommonJS
-    /// indicator. The loading thread builds them at such a read, or after the
-    /// bind that comes before any checker read (`fill_include_diagnostics`).
+    /// at the first read. The loading thread builds them at such a read, or
+    /// before any checker read (`fill_include_diagnostics`).
     include_diagnostics: OnceLock<FxHashMap<&'static str, Vec<Diagnostic>>>,
     /// The frontend `IncludeProcessor::diagnostics_read`: set where Go builds
     /// the include processor diagnostics (`get_include_processor_diagnostics`).
     include_diagnostics_read: Arc<std::sync::atomic::AtomicBool>,
-    /// The frontend `IncludeProcessor::program_bound`: set when the bind of
-    /// this program ran (`mark_program_bound`).
-    program_bound: Arc<std::sync::atomic::AtomicBool>,
     /// Go `Program.knownSymlinks`: set on first use (`known_symlinks`), or
     /// taken from the version that this one was updated from (Go `tryReuse`).
     known_symlinks: OnceLock<Arc<crate::modulespecifiers::symlinks::KnownSymlinks>>,
@@ -75,9 +71,8 @@ pub(super) struct GoSharedState {
     /// Go `Program.toPath` inputs.
     current_directory: String,
     use_case_sensitive_file_names: bool,
-    /// #4712: Go `Program.ContentMapperExtensions` (the extensions of the
-    /// command line).
-    content_mapper_extensions: Vec<String>,
+    /// ts#65047: which files the content mappers of the command line take.
+    content_mapper_file_matcher: Arc<crate::contentmapper::FileMatcher>,
     /// ts#64581: Go `Program.ContentMapperExtensionRewrites` (the output
     /// extension rewrites of the command line).
     content_mapper_extension_rewrites: Vec<crate::frontend::tspath::ExtensionRewrite>,
@@ -90,12 +85,7 @@ pub(super) struct GoSharedState {
 /// Go `projectReferenceFileMapper` after the load, for every thread.
 /// PORT: a thread-safe copy. Go reads `CommonSourceDirectory` of a reference
 /// only when it needs it (output names with outDir or declarationDir, the
-/// checker for `rewriteRelativeImportExtensions`), and that call records
-/// TS6059 errors on the reference. The copy needs the value now, so it reads
-/// it without the check (`common_source_directory_unchecked`). The checker's
-/// call on the copy marks the reference (`common_source_directory_read`), and
-/// the next reader of the reference's errors records them, as Go does from
-/// the checker thread.
+/// checker for `rewriteRelativeImportExtensions`). The copy has the value.
 struct ProjectReferences {
     source_to_project_reference: FxHashMap<Path, Arc<SourceOutputAndProjectReference>>,
     output_dts_to_project_reference: FxHashMap<Path, Arc<SourceOutputAndProjectReference>>,
@@ -117,8 +107,7 @@ impl ProjectReferences {
             let copy = copies.entry(Rc::as_ptr(parsed)).or_insert_with(|| {
                 Arc::new(ResolvedProjectReference::new(
                     parsed.compiler_options().clone(),
-                    parsed.common_source_directory_unchecked(),
-                    parsed.common_source_directory_read.clone(),
+                    parsed.common_source_directory().to_string(),
                 ))
             });
             Arc::clone(copy)
@@ -536,7 +525,7 @@ impl SymlinkSeed {
         let options = frontend.options();
         if !frontend.host().is_plain_os_fs()
             || !frontend.get_resolved_project_references().is_empty()
-            || !frontend.content_mapper_extensions().is_empty()
+            || !frontend.command_line().content_mappers().is_empty()
             || (options.get_emit_declarations() && !options.no_emit.is_true())
         {
             if let Some(stats) = stats {
@@ -610,6 +599,7 @@ impl SymlinkSeed {
             typings_location: self.typings_location,
             project_name: self.project_name,
             extra_extensions: Vec::new(),
+            content_mapper_file_matcher: None,
             package_json_cache: None,
         });
         let symlinks = self.seed.finish(|dep, package_json_name| {
@@ -653,6 +643,19 @@ pub(super) fn fill_include_diagnostics(p: &NewProgram) {
     with_go(|go| go.fill_include_diagnostics(p));
 }
 
+/// See `NewProgram::get_content_mapper_module_format_diagnostic`, for a file of the current
+/// program. The thread that loaded the program asks for the syntactic diagnostics.
+pub(super) fn content_mapper_module_format_diagnostic(file: &SourceFile) -> Option<Diagnostic> {
+    if file.content_mapper().is_empty() {
+        return None;
+    }
+    let id = prog().id;
+    let frontend = FRONTENDS.with(|frontends| frontends.borrow().get(&id).cloned());
+    frontend
+        .expect("the program of a content-mapped file is on this thread")
+        .get_content_mapper_module_format_diagnostic(file)
+}
+
 // Go: compiler/program.go:146 FileExists (the Go frontend program)
 // PORT: the loading thread asks the program host (with its cache). Another
 // thread (a checker worker) cannot read that cache. It asks the program's
@@ -682,7 +685,7 @@ fn current_directory() -> Result<String, String> {
 
 /// Go tsc config parsing and compiler host (tsc.go:213 and :293): the
 /// program options of a load. It records the config time in `times`.
-fn load_config(
+pub(super) fn load_config(
     config_path: &str,
     edit_options: impl FnOnce(&mut CompilerOptions),
     times: &mut CompileTimes,
@@ -775,19 +778,30 @@ pub(super) fn install_new_program(
     opts: ProgramOptions,
     early_bind: bool,
 ) -> Result<&'static GoProgram, String> {
+    let program = install_new_program_with_context(&context::background(), opts, early_bind)?;
+    Ok(program.expect("nothing cancels the load"))
+}
+
+/// `install_new_program_with_context` (program.rs).
+pub(super) fn install_new_program_with_context(
+    ctx: &Context,
+    opts: ProgramOptions,
+    early_bind: bool,
+) -> Result<Option<&'static GoProgram>, String> {
     let cwd = current_directory()?;
     // PERF: the program of a one-program process is never freed, so its
     // loader state is not freed either (`with_loader_state_forgotten`). The
     // forgotten clone keeps the program when `FRONTENDS` drops at process
     // exit, so the exit does not free it either.
-    let new_program = Rc::new(with_loader_state_forgotten(|| new_program(opts)));
+    let load = || new_program_with_context(ctx, opts);
+    let Ok(new_program) = with_loader_state_forgotten(load) else {
+        return Ok(None);
+    };
+    let new_program = Rc::new(new_program);
     std::mem::forget(Rc::clone(&new_program));
-    Ok(build_program(
-        &new_program,
-        Entry::Only { early_bind },
-        cwd,
-        None,
-    ))
+    let program = build_program(&new_program, Entry::Only { early_bind }, cwd, None);
+    program.set_run_context(ctx);
+    Ok(Some(program))
 }
 
 /// How `build_program` makes a program known.
@@ -831,9 +845,11 @@ fn build_program(
     let program: &'static GoProgram = Box::leak(Box::new(GoProgram {
         id: next_program_id(),
         options: crate::program::intern_compiler_options(np.options()),
+        single_threaded: np.single_threaded(),
         state: OnceLock::new(),
         checks_as_go: Default::default(),
         checks_again: Default::default(),
+        run_context: Default::default(),
     }));
     FRONTENDS.with(|frontends| {
         let old = frontends.borrow_mut().insert(program.id, Rc::clone(np));
@@ -1027,7 +1043,7 @@ impl GoSharedState {
             source_file_meta_datas: Arc::clone(&files.source_file_meta_datas),
             jsx_runtime_import_specifiers: files.jsx_runtime_import_specifiers.clone(),
             import_helpers_import_specifiers: files.import_helpers_import_specifiers.clone(),
-            _synthetic_imports: Arc::clone(&files.synthetic_imports),
+            _synthetic_imports: files.synthetic_imports.clone(),
             lib_files: Arc::clone(&files.lib_files),
             source_files_found_searching_node_modules: Arc::clone(
                 &files.source_files_found_searching_node_modules,
@@ -1040,15 +1056,13 @@ impl GoSharedState {
             has_emit_blocking_diagnostics: p.has_emit_blocking_diagnostics.clone(),
             include_diagnostics: OnceLock::new(),
             include_diagnostics_read: Arc::clone(&p.include_processor.diagnostics_read),
-            program_bound: Arc::clone(&p.include_processor.program_bound),
             known_symlinks,
             symlink_seed: SymlinkSeedSlot::default(),
             typings_location: p.get_global_typings_cache_location(),
             // The directory of the program's path keys (`NewProgram::to_path`).
             current_directory: p.host().get_current_directory(),
             use_case_sensitive_file_names: p.use_case_sensitive_file_names(),
-            // #4712
-            content_mapper_extensions: p.command_line().content_mapper_extensions(),
+            content_mapper_file_matcher: p.command_line().content_mapper_file_matcher().clone(),
             // ts#64581
             content_mapper_extension_rewrites: p.content_mapper_extension_rewrites().to_vec(),
             content_mapper_option_diagnostics,
@@ -1079,7 +1093,7 @@ impl GoSharedState {
             source_file_info(origin).file_name(),
             r,
             options(),
-            &self.content_mapper_extensions,
+            &self.content_mapper_file_matcher.extensions(),
             self.use_case_sensitive_file_names,
             |file_name| {
                 let file = self.get_source_file_with_redirect(file_name, &self.to_path(file_name));
@@ -1102,9 +1116,10 @@ impl GoSharedState {
         self.lib_files.contains_key(path)
     }
 
-    // Go: compiler/program.go:550 ContentMapperExtensions (#4712)
-    pub(super) fn content_mapper_extensions(&self) -> &[String] {
-        &self.content_mapper_extensions
+    // Go: compiler/program.go:609 ContentMapperExtensionForFileName (#4712, ts#65047)
+    pub(super) fn content_mapper_extension_for_file_name(&self, file_name: &str) -> String {
+        self.content_mapper_file_matcher
+            .extension_for_file_name(file_name)
     }
 
     // Go: compiler/program.go:552 ContentMapperExtensionRewrites (ts#64581)
@@ -1317,14 +1332,6 @@ impl GoSharedState {
             .as_ref()
             .and_then(|specifiers| specifiers.get(path).copied())
             .unwrap_or(Node::NIL)
-    }
-
-    /// Marks the bind of this program as run (`program::bind_all`, any
-    /// thread). From then on the file format lines of the include processor
-    /// read the bound CommonJS indicator (`IncludeProcessor::program_bound`).
-    pub(super) fn mark_program_bound(&self) {
-        self.program_bound
-            .store(true, std::sync::atomic::Ordering::Release);
     }
 
     // Go: compiler/program.go:869 GetIncludeProcessorDiagnostics (the
@@ -1812,7 +1819,7 @@ pub(super) mod tests {
 
     /// Writes `files` (path, text) to a new dir under the system temp dir
     /// and returns the dir with `/` separators. `name` names the dir.
-    fn write_project(name: &str, files: &[(&str, &str)]) -> String {
+    pub(in crate::program) fn write_project(name: &str, files: &[(&str, &str)]) -> String {
         let dir = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         for (path, text) in files {

@@ -1,6 +1,11 @@
 //! Ports of internal/compiler/program_test.go (TestProgram,
-//! TestIncludeProcessorDiagnosticsWithMissingFileCasing),
+//! TestProgramLoadingStopsOnCancellation,
+//! TestIncludeProcessorDiagnosticsWithMissingFileCasing,
+//! TestUpdateProgramCommonJSFile),
 //! internal/compiler/contentmapper_test.go (tsgo#4712),
+//! internal/compiler/checkerpool_test.go
+//! (TestSemanticDiagnosticsWithCancelledContext),
+//! internal/compiler/emit_test.go (TestEmitStopsWritingOnCancellation),
 //! internal/checker/checker_test.go (TestGetSymbolAtLocation) and
 //! internal/checker/tracer_test.go (TestTracerPushPreservesEndArgMutations).
 //! The Go benchmarks are not ported.
@@ -15,13 +20,15 @@ use super::childprog::{
 use crate::support::vfstest::{MapFile, MapFs};
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use ts_goport::ast::{MappedDiagnosticDirective, MappedDiagnosticDirectivePolicy, TextRange};
 use ts_goport::contentmapper;
 use ts_goport::diagnostics_loc;
+use ts_goport::emitter::program_emit::EmitOptions;
 use ts_goport::frontend::bundled;
 use ts_goport::frontend::compiler::{
     CompilerHost, NewProgram, ProgramOptions, content_mapper_project_error_diagnostic,
-    new_compiler_host,
+    new_compiler_host, new_program_with_context,
 };
 use ts_goport::frontend::json::json_unmarshal;
 use ts_goport::frontend::json_ext::LspAny;
@@ -35,6 +42,142 @@ use ts_goport::prelude::*;
 use ts_goport::program::ls_program;
 use ts_goport::spanmap;
 use ts_goport::tracing::{Arg, Phase, new_tracer, start_tracing};
+
+fn two_files(a: &str, b: &str) -> MapFs {
+    let files = [("/src/a.ts", a), ("/src/b.ts", b)];
+    let files = files.map(|(name, text)| (name.to_string(), MapFile::from(text)));
+    MapFs::from_map(files, true)
+}
+
+/// The options of a program with the files of `two_files`.
+fn two_file_program(
+    fs: Rc<dyn Fs>,
+    options: CompilerOptions,
+    single_threaded: Tristate,
+) -> ProgramOptions {
+    let config = ParsedCommandLine {
+        parsed_config: ParsedOptions {
+            compiler_options: Arc::new(options),
+            file_names: vec!["/src/a.ts".to_string(), "/src/b.ts".to_string()],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    ProgramOptions {
+        host: new_compiler_host("/", fs, "/", None, None, None),
+        config: Rc::new(config),
+        use_source_of_project_reference: false,
+        single_threaded,
+        typings_location: String::new(),
+        project_name: String::new(),
+        create_module_resolver: None,
+        skip_module_resolution: false,
+    }
+}
+
+fn no_lib() -> CompilerOptions {
+    CompilerOptions {
+        no_lib: Tristate::True,
+        ..Default::default()
+    }
+}
+
+// Go: compiler/program_test.go:43 TestProgramLoadingStopsOnCancellation
+// PORT: the Go host cancels in `GetSourceFile`. Here its file system does,
+// after the read of the text.
+#[test]
+fn test_program_loading_stops_on_cancellation() {
+    in_child(
+        module_path!(),
+        "test_program_loading_stops_on_cancellation",
+        || {
+            let map_fs = two_files("export const a = 1;", "export const b = 2;");
+            let (ctx, cancel) = context::with_cancel(&context::background());
+            let reads = Rc::new(Cell::new(0));
+            let fs = {
+                let (inner, reads) = (map_fs.fs(), Rc::clone(&reads));
+                wrapvfs_wrap(
+                    map_fs.fs(),
+                    Replacements {
+                        read_file: Some(Box::new(move |path: &str| {
+                            reads.set(reads.get() + 1);
+                            let file = inner.read_file(path);
+                            cancel();
+                            file
+                        })),
+                        ..Default::default()
+                    },
+                )
+            };
+            for single_threaded in [Tristate::True, Tristate::Unknown] {
+                let options = two_file_program(Rc::clone(&fs), no_lib(), single_threaded);
+                let program = new_program_with_context(&ctx, options);
+                let error = program.err().expect("the load is cancelled");
+                assert!(errors::is(&error, &context::CANCELED));
+                assert_eq!(reads.get(), 1);
+            }
+        },
+    );
+}
+
+// Go: compiler/checkerpool_test.go:42 TestSemanticDiagnosticsWithCancelledContext
+#[test]
+fn test_semantic_diagnostics_with_cancelled_context() {
+    in_child(
+        module_path!(),
+        "test_semantic_diagnostics_with_cancelled_context",
+        || {
+            let map_fs = two_files("export const a: string = 1;", "export const b: string = 2;");
+            install_map_fs(&map_fs, "/");
+            for single_threaded in [Tristate::True, Tristate::False] {
+                let options = two_file_program(map_fs.fs(), no_lib(), single_threaded);
+                let program = ls_program::new_program(options, None);
+                let (ctx, cancel) = context::with_cancel(&context::background());
+                cancel();
+                let errors =
+                    |ctx| ls_program::get_semantic_diagnostics(&program, ctx, Node::NIL).len();
+                assert_eq!(errors(&ctx), 0);
+                assert_eq!(errors(&context::background()), 2);
+            }
+        },
+    );
+}
+
+// Go: compiler/emit_test.go:17 TestEmitStopsWritingOnCancellation
+#[test]
+fn test_emit_stops_writing_on_cancellation() {
+    in_child(
+        module_path!(),
+        "test_emit_stops_writing_on_cancellation",
+        || {
+            let map_fs = two_files("export const a = 1;", "export const b = 2;");
+            let options = CompilerOptions {
+                declaration: Tristate::True,
+                source_map: Tristate::True,
+                ..no_lib()
+            };
+            let options = two_file_program(map_fs.fs(), options, Tristate::True);
+            let program = ls_program::new_program(options, None);
+            let (ctx, cancel) = context::with_cancel(&context::background());
+            let writes = Arc::new(AtomicUsize::new(0));
+            let options = EmitOptions {
+                write_file: Some({
+                    let writes = Arc::clone(&writes);
+                    Arc::new(move |_, _, _| {
+                        writes.fetch_add(1, Ordering::Relaxed);
+                        cancel();
+                        Ok(())
+                    })
+                }),
+                ..Default::default()
+            };
+            let result = ls_program::emit(&program, &ctx, options);
+            assert_eq!(writes.load(Ordering::Relaxed), 1);
+            // Go gives nil.
+            assert!(result.emitted_files.is_empty() && result.diagnostics.is_empty());
+        },
+    );
+}
 
 // Go: compiler/program_test.go:247 esnextLibs
 #[rustfmt::skip]
@@ -951,22 +1094,78 @@ fn test_tracer_push_preserves_end_arg_mutations() {
     );
 }
 
+// Go: compiler/program_test.go:689 TestUpdateProgramCommonJSFile (ts#65104)
+// PORT: Go makes a new map file system for each version of the file; here the
+// one map file system gets the new text.
+#[test]
+fn test_update_program_common_js_file() {
+    let name = "test_update_program_common_js_file";
+    in_child(module_path!(), name, || {
+        let map_fs = MapFs::from_map(
+            [
+                (
+                    "/src/tsconfig.json",
+                    r#"{"compilerOptions":{"allowJs":true,"noLib":true},"files":["index.js"]}"#,
+                ),
+                ("/src/index.js", "exports.a = 1;"),
+            ],
+            true, /*useCaseSensitiveFileNames*/
+        );
+        install_map_fs(&map_fs, "/");
+        let new_host = || new_compiler_host("/", map_fs.fs(), "/", None, None, None);
+        let (config, diagnostics) = get_parsed_command_line_of_config_file(
+            "/src/tsconfig.json",
+            None,
+            None,
+            &HostAsParseConfigHost(new_host()),
+            None,
+        );
+        assert_eq!(diagnostics.len(), 0);
+        let config = Rc::new(config.expect("a parsed config"));
+        let mut program = new_program_with_config(map_fs.fs(), "/", config);
+        ls_program::bind_source_files(&program);
+
+        let mut update = |content: &str| {
+            map_fs.fs().write_file("/src/index.js", content).unwrap();
+            let path = source_file(&program, "/src/index.js").path().clone();
+            let (updated, _, reused) =
+                ls_program::update_program(&program, &path, new_host(), None, None);
+            program = updated;
+            ls_program::bind_source_files(&program);
+            reused
+        };
+        let reused = update("exports.a = 2;");
+        assert!(reused, "editing a CommonJS file should reuse the program");
+        let reused = update("var a = 2;");
+        assert!(
+            !reused,
+            "a CommonJS file becoming a script should not reuse the program"
+        );
+        let reused = update("exports.a = 2;");
+        assert!(
+            !reused,
+            "a script becoming a CommonJS file should not reuse the program"
+        );
+    });
+}
+
 // ---------------------------------------------------------------------------
 // compiler/contentmapper_test.go (tsgo#4712)
 // ---------------------------------------------------------------------------
 
-type FakeTransform = Rc<dyn Fn(&str, &str) -> std::result::Result<contentmapper::Result, GoError>>;
+pub(super) type FakeTransform =
+    Rc<dyn Fn(&str, &str) -> std::result::Result<contentmapper::Result, GoError>>;
 
 /// Go `func(fileName string, content string) (contentmapper.Result, error)`.
-fn fake_transform(
+pub(super) fn fake_transform(
     transform: impl Fn(&str, &str) -> std::result::Result<contentmapper::Result, GoError> + 'static,
 ) -> FakeTransform {
     Rc::new(transform)
 }
 
-// Go: compiler/contentmapper_test.go:23 fakeContentMapperHost
-struct FakeContentMapperHost {
-    transform: FakeTransform,
+// Go: compiler/contentmapper_test.go:25 fakeContentMapperHost
+pub(super) struct FakeContentMapperHost {
+    pub(super) transform: FakeTransform,
 }
 
 impl contentmapper::Project for FakeContentMapperHost {
@@ -1019,17 +1218,28 @@ fn new_content_mapper_program(
     )
 }
 
-// Go: compiler/contentmapper_test.go:48 newContentMapperProgramWithOptions
+// Go: compiler/contentmapper_test.go:50 newContentMapperProgramWithOptions
+pub(super) fn new_content_mapper_program_with_options(
+    transform: FakeTransform,
+    files: &[(&str, &str)],
+    root_files: &[&str],
+    options: CompilerOptions,
+) -> Rc<NewProgram> {
+    new_content_mapper_program_with_output_extensions(transform, files, root_files, options, &[])
+}
+
+// Go: compiler/contentmapper_test.go:55 newContentMapperProgramWithOutputExtensions (ts#65432)
 // PORT: Go writes the files into an empty case-insensitive map file system;
 // `MapFs::from_map` makes the same files and parent directories. The first
 // map file system of the test process is also its OS file system (see
 // `childprog`); a process installs one override only. The load is single
 // threaded, so it reads the files through the host, not the OS file system.
-fn new_content_mapper_program_with_options(
+pub(super) fn new_content_mapper_program_with_output_extensions(
     transform: FakeTransform,
     files: &[(&str, &str)],
     root_files: &[&str],
     options: CompilerOptions,
+    output_extensions: &[(&str, &str)],
 ) -> Rc<NewProgram> {
     let map_fs = MapFs::from_map(
         files
@@ -1050,6 +1260,12 @@ fn new_content_mapper_program_with_options(
                 definition: contentmapper::Definition {
                     package: "vue".to_string(),
                     extensions: vec![".vue".to_string()],
+                    output_extensions: Some(
+                        output_extensions
+                            .iter()
+                            .map(|(from, to)| ((*from).to_string(), (*to).to_string()))
+                            .collect(),
+                    ),
                     ..Default::default()
                 },
                 manifest: contentmapper::Manifest {
@@ -1081,7 +1297,7 @@ fn new_content_mapper_program_with_options(
 }
 
 /// A transform result with `text`, `virtual_extension` and `mappings`.
-fn transform_result(
+pub(super) fn transform_result(
     text: &str,
     virtual_extension: &str,
     mappings: Arc<spanmap::SpanMap>,
@@ -1094,14 +1310,14 @@ fn transform_result(
     }
 }
 
-// Go: compiler/contentmapper_test.go:69 TestContentMapperVirtualExtensionSetsImpliedNodeFormat
+// Go: compiler/contentmapper_test.go:549 TestContentMapperVirtualExtensionSetsImpliedNodeFormat (ts#65432)
 #[test]
 fn test_content_mapper_virtual_extension_sets_implied_node_format() {
     in_child(
         module_path!(),
         "test_content_mapper_virtual_extension_sets_implied_node_format",
         || {
-            let program = new_content_mapper_program_with_options(
+            let program = new_content_mapper_program_with_output_extensions(
                 fake_transform(|_file_name, _content| {
                     Ok(transform_result(
                         "export {};",
@@ -1117,6 +1333,7 @@ fn test_content_mapper_virtual_extension_sets_implied_node_format() {
                     module_resolution: ModuleResolutionKind::NODE_NEXT,
                     ..Default::default()
                 },
+                &[(".vue", ".mjs")],
             );
 
             let file = source_file(&program, "/src/Component.vue");

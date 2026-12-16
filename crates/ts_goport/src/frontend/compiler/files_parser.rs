@@ -18,7 +18,7 @@ use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering as AtomicOrdering};
 use std::sync::{Arc, Condvar, Mutex, Weak};
 
-use crate::contentmapper::{ConcurrentTransform, PrefetchedTransform};
+use crate::contentmapper::{ConcurrentTransform, FileMatcher, PrefetchedTransform};
 
 /// What the first reference to a file name makes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -151,7 +151,7 @@ impl HasFileName for ParseTask {
 }
 
 impl ParseTask {
-    // Go: filesparser.go:103 (*parseTask).load
+    // Go: filesparser.go:63 (*parseTask).load (ts#65047, ts#64085)
     pub fn load(&mut self, loader: &FileLoader) {
         self.loaded = true;
         let mut worker_load = take_file_load(loader, self);
@@ -186,6 +186,20 @@ impl ParseTask {
         }
 
         if self.kind == TaskKind::File && has_extension(&self.normalized_file_path) {
+            // ts#65047
+            if loader
+                .content_mapper_file_matcher
+                .as_ref()
+                .is_some_and(|matcher| matcher.is_unclaimed(&self.normalized_file_path))
+            {
+                self.used_include_reason = true;
+                self.processing_diagnostics.push(new_explaining_processing_diagnostic(
+                    self.include_reason.clone(),
+                    diag::File_0_has_a_registered_content_mapper_extension_but_does_not_match_any_content_mapper_s_include,
+                    args![self.normalized_file_path.as_str().to_string()],
+                ));
+                return;
+            }
             let compiler_options = loader.opts.config.compiler_options();
             let allow_non_ts_extensions = compiler_options.allow_non_ts_extensions.is_true();
             if !allow_non_ts_extensions {
@@ -248,6 +262,9 @@ impl ParseTask {
         };
 
         self.file = Some(file.clone());
+        if loader.is_cancelled() {
+            return;
+        }
         self.outside_root = is_outside_root(
             loader.opts.config.compiler_options(),
             &file,
@@ -267,6 +284,9 @@ impl ParseTask {
         let compiler_options = loader.opts.config.compiler_options();
         if !compiler_options.no_resolve.is_true() && !loader.opts.skip_module_resolution {
             for (index, ref_) in file.referenced_files.iter().enumerate() {
+                if loader.is_cancelled() {
+                    return;
+                }
                 let (resolved_ref, processing_diagnostic) = loader
                     .resolve_tripleslash_path_reference(
                         &ref_.file_name,
@@ -286,12 +306,15 @@ impl ParseTask {
 
         if compiler_options.no_lib != Tristate::True && !loader.opts.skip_module_resolution {
             for (index, lib) in file.lib_reference_directives.iter().enumerate() {
+                if loader.is_cancelled() {
+                    return;
+                }
                 let include_reason = new_file_include_reason(
                     FileIncludeKind::LIB_REFERENCE_DIRECTIVE,
                     FileIncludeData::ReferencedFile(ReferencedFileData {
                         file: self.path.clone(),
                         index: index as i32,
-                        synthetic: Node::NIL,
+                        synthetic: SyntheticImportKind::None,
                     }),
                 );
                 let (name, ok) = get_lib_file_name(&lib.file_name);
@@ -369,18 +392,7 @@ impl ParseTask {
         self.sub_tasks = std::mem::take(&mut load.sub_tasks);
         self.resolutions_in_file = std::mem::take(&mut load.resolutions);
         self.noted = std::mem::take(&mut load.noted);
-        let synthetic = loader.make_synthetic_imports(self, &load.synthetic, &file);
-        for sub_task in self.sub_tasks.iter_mut().take(synthetic.len()) {
-            if let Some(FileIncludeReason {
-                data: FileIncludeData::ReferencedFile(data),
-                ..
-            }) = &mut sub_task.include_reason
-                && data.index < 0
-            {
-                let from_end = data.index.unsigned_abs() as usize;
-                data.synthetic = synthetic[synthetic.len() - from_end];
-            }
-        }
+        loader.make_synthetic_imports(self, &load.synthetic, &file);
     }
 }
 
@@ -697,7 +709,7 @@ impl FilesParser {
             // lib and a normal file, and only a normal file has package.json
             // lookups (for the build info): `start_in_order` cannot undo them.
             self.in_order = loader.shared_resolution.is_none()
-                || !loader.content_mapper_extensions.is_empty()
+                || loader.content_mapper_file_matcher.is_some()
                 || loader
                     .opts
                     .config
@@ -741,9 +753,14 @@ impl FilesParser {
     // run as it does in Go.
     // PORT: with the parse workers (`pool`), a run that opened a mapper
     // project queues the content-mapped jobs (`queue_mapped_prefetch`).
+    // PORT: Go tests the context in each queued func (ts#64085). Here a
+    // cancelled run leaves the queue.
     fn run_queue(&mut self, loader: &FileLoader, mut pool: Option<&mut PrefetchPool>) {
         loop {
             while let Some(queued) = self.queue.pop() {
+                if loader.is_cancelled() {
+                    return;
+                }
                 if let Queued::Path(data) = queued
                     && self.waits_for_worker(data)
                 {
@@ -1076,15 +1093,7 @@ impl FilesParser {
         // once the loader's transform of a file of the mapper opened the
         // mapper project (`FileLoader::concurrent_content_mapper_transform`);
         // the host takes the result (`take_prefetched_mapped`).
-        let mapped = if !loader.content_mapper_extensions.is_empty()
-            && file_extension_is_one_of(
-                file_name,
-                &loader
-                    .content_mapper_extensions
-                    .iter()
-                    .map(String::as_str)
-                    .collect::<Vec<_>>(),
-            ) {
+        let mapped = if loader.is_content_mapped_file(file_name) {
             Some(loader.concurrent_content_mapper_transform(file_name)?)
         } else {
             None
@@ -1630,13 +1639,7 @@ impl FilesParser {
         }
 
         ProcessedFiles {
-            synthetic_imports: Arc::new(Mutex::new(
-                loader
-                    .factory
-                    .memory()
-                    .map(NodeMemory::take)
-                    .unwrap_or_default(),
-            )),
+            synthetic_imports: SyntheticImportMemory::of(&loader.factory),
             finished_processing: true,
             outside_root,
             load_stats: LoadStatCache(Cell::new(self.load_stats.take())),
@@ -1967,7 +1970,7 @@ impl FileLoad {
                         FileIncludeData::ReferencedFile(ReferencedFileData {
                             file: path.clone(),
                             index,
-                            synthetic: Node::NIL,
+                            synthetic: self.synthetic.kind_of(index),
                         }),
                     ),
                 ));
@@ -2353,6 +2356,7 @@ struct WorkerResolveConfig {
     /// Go `opts.Config.ContentMapperExtensions()`, the resolver's extra
     /// extensions (tsgo#4712).
     extra_extensions: Vec<String>,
+    content_mapper_file_matcher: Option<Arc<FileMatcher>>,
     /// The cache that the loader's resolver reads (`FileLoader::shared_resolution`).
     /// `None`: the worker answers are only hints for the parse queue.
     shared: Option<OfThreads<SharedResolutionCache>>,
@@ -2427,7 +2431,8 @@ impl WorkerResolveConfig {
             options: options.clone(),
             typings_location: loader.opts.typings_location.clone(),
             project_name: loader.opts.project_name.clone(),
-            extra_extensions: loader.content_mapper_extensions.clone(),
+            extra_extensions: loader.opts.config.content_mapper_extensions(),
+            content_mapper_file_matcher: loader.content_mapper_file_matcher.clone(),
             prep: shared.is_some() && load_prep_enabled(),
             package_jsons: shared
                 .as_ref()
@@ -2457,6 +2462,7 @@ impl WorkerResolveConfig {
             typings_location: String::new(),
             project_name: String::new(),
             extra_extensions: Vec::new(),
+            content_mapper_file_matcher: None,
             package_jsons: shared.package_jsons.clone(),
             shared: Some(shared),
             references: Vec::new(),
@@ -2466,7 +2472,8 @@ impl WorkerResolveConfig {
     }
 
     /// True when the workers resolve the same with both configs: equal
-    /// fields and the same shared resolution cache.
+    /// fields and the same shared resolution cache. The config of an early
+    /// pool has no content mappers.
     fn same(&self, other: &Self) -> bool {
         let shared = match (&self.shared, &other.shared) {
             (Some(a), Some(b)) => OfThreads::ptr_eq(a, b),
@@ -2476,7 +2483,8 @@ impl WorkerResolveConfig {
             && self.options == other.options
             && self.typings_location == other.typings_location
             && self.project_name == other.project_name
-            && self.extra_extensions == other.extra_extensions
+            && self.content_mapper_file_matcher.is_none()
+            && other.content_mapper_file_matcher.is_none()
             && self.references == other.references
             && self.redirects == other.redirects
             && self.prep == other.prep
@@ -3658,6 +3666,7 @@ impl WorkerResolver {
             typings_location: config.typings_location.clone(),
             project_name: config.project_name.clone(),
             extra_extensions: config.extra_extensions.clone(),
+            content_mapper_file_matcher: config.content_mapper_file_matcher.clone(),
             package_json_cache: None,
         });
         resolver.caches.shared = config.shared.clone().map(|cache| SharedResolutionLink {

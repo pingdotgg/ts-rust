@@ -241,9 +241,9 @@ fn twin_panics_write_like_the_checker_threads() {
         };
         let written: Vec<bool> = GO_ORDER.iter().map(|extension| model(extension)).collect();
         let expected = match step {
-            // Go writes the map and the JS before the declaration transforms.
-            EmitTestPanic::DeclarationTransforms => [true, true, false, false],
-            EmitTestPanic::JsPrint => [false; 4],
+            // ts#64922: Go runs the transforms of both outputs before the
+            // first print (compiler/emitter.go:49 `transform`, :61 `print`).
+            EmitTestPanic::DeclarationTransforms | EmitTestPanic::JsPrint => [false; 4],
         };
         assert_eq!(written, expected, "{step:?}: model outputs {GO_ORDER:?}");
         assert!(

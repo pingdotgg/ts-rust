@@ -46,6 +46,7 @@
 //! other new threads (`spawn_threads`), so the thread that queues pays for
 //! one thread start.
 
+use crate::contentmapper::FileMatcher;
 use crate::execute::build::build_task::{StatusCheckOptions, StatusPrefetch};
 use crate::execute::build::host::TscExtendedConfigCache;
 use crate::execute::build::shared_outputs::PathKeys;
@@ -79,15 +80,19 @@ struct MatchInputs {
 
 impl MatchInputs {
     /// The inputs of a match. `None` without options (the match panics
-    /// there, and then the orchestrator's own match panics too).
+    /// there, and then the orchestrator's own match panics too), and with
+    /// the `include` list of a content mapper, which these inputs do not have.
     fn of(
         specs: &ConfigFileSpecs,
         base_path: &str,
         options: Option<&CompilerOptions>,
-        extra_extensions: &[String],
+        mapper_matcher: &FileMatcher,
     ) -> Option<Self> {
         let options = options?;
-        let extensions = get_supported_extensions(options, extra_extensions);
+        if mapper_matcher.has_includes() {
+            return None;
+        }
+        let extensions = get_supported_extensions(options, &mapper_matcher.extensions());
         let extensions_with_json = get_supported_extensions_with_json_if_resolve_json_module(
             Some(options),
             extensions.clone(),
@@ -458,7 +463,7 @@ impl PrefetchPool {
         config_file_specs: &ConfigFileSpecs,
         base_path: &str,
         options: Option<&CompilerOptions>,
-        extra_extensions: &[String],
+        mapper_matcher: &FileMatcher,
         fs: &dyn Fs,
         stats: &BuildStatCache,
     ) -> (Vec<String>, i32) {
@@ -469,8 +474,7 @@ impl PrefetchPool {
                 .compare_paths_options
                 .use_case_sensitive_file_names,
         );
-        if let Some(inputs) =
-            MatchInputs::of(config_file_specs, base_path, options, extra_extensions)
+        if let Some(inputs) = MatchInputs::of(config_file_specs, base_path, options, mapper_matcher)
             && let Some(matched) = self.take(&path, &inputs)
         {
             stats.add(&matched.lookups);
@@ -481,7 +485,7 @@ impl PrefetchPool {
             base_path,
             options,
             fs,
-            extra_extensions,
+            mapper_matcher,
             1,
         )
     }
@@ -830,7 +834,7 @@ impl ParseConfigHost for ThreadConfigHost {
         config_file_specs: &ConfigFileSpecs,
         base_path: &str,
         options: Option<&CompilerOptions>,
-        extra_extensions: &[String],
+        mapper_matcher: &FileMatcher,
     ) -> (Vec<String>, i32) {
         let recording = RecordingFs {
             fs: &*self.fs,
@@ -841,23 +845,21 @@ impl ParseConfigHost for ThreadConfigHost {
             base_path,
             options,
             &recording,
-            extra_extensions,
+            mapper_matcher,
             1,
         );
         *self.matched.borrow_mut() =
-            MatchInputs::of(config_file_specs, base_path, options, extra_extensions).map(
-                |inputs| {
-                    (
-                        config_file_name.to_string(),
-                        MatchedFileNames {
-                            inputs,
-                            file_names: file_names.clone(),
-                            literal_file_names_len,
-                            lookups: recording.lookups,
-                        },
-                    )
-                },
-            );
+            MatchInputs::of(config_file_specs, base_path, options, mapper_matcher).map(|inputs| {
+                (
+                    config_file_name.to_string(),
+                    MatchedFileNames {
+                        inputs,
+                        file_names: file_names.clone(),
+                        literal_file_names_len,
+                        lookups: recording.lookups,
+                    },
+                )
+            });
         (file_names, literal_file_names_len)
     }
 }

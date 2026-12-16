@@ -16,6 +16,7 @@
 //! - Go `*ResolvedModule` results are owned values. The resolver caches
 //!   hold them as `Rc`.
 
+use crate::contentmapper::FileMatcher;
 use crate::frontend::prelude::*;
 use crate::gostd::GoError;
 use std::borrow::Cow;
@@ -288,6 +289,9 @@ pub struct ResolutionState<'a> {
     pub candidate_ending_is_from_config: bool,
     pub resolved_package_directory: bool,
     pub diagnostics: Vec<Diagnostic>,
+    // unclaimedCandidate is the first existing file skipped because its content mapper
+    // extension is outside every mapper's include.
+    pub unclaimed_candidate: String,
 }
 
 impl<'a> ResolutionState<'a> {
@@ -312,6 +316,7 @@ impl<'a> ResolutionState<'a> {
             candidate_ending_is_from_config: false,
             resolved_package_directory: false,
             diagnostics: Vec::new(),
+            unclaimed_candidate: String::new(),
         }
     }
 }
@@ -410,6 +415,8 @@ pub struct ResolverOptions {
     pub typings_location: String,
     pub project_name: String,
     pub extra_extensions: Vec<String>,
+    /// ts#65047
+    pub content_mapper_file_matcher: Option<Arc<FileMatcher>>,
     pub package_json_cache: Option<Rc<InfoCache>>,
 }
 
@@ -911,7 +918,11 @@ impl DefaultResolver {
                 self,
                 trace_builder.clone(),
             );
-            state.resolve_node_like()
+            let mut result = state.resolve_node_like();
+            if !result.is_resolved() {
+                result.unclaimed_content_mapper_file = state.unclaimed_candidate;
+            }
+            result
         } else {
             panic!("Unexpected moduleResolution: {}", module_resolution.0);
         };
@@ -967,7 +978,7 @@ impl DefaultResolver {
         (final_result, Some(shared.cache.set_module(key, answer)))
     }
 
-    // Go: module/resolver.go:537 ResolvePackageDirectory
+    // Go: module/resolver.go:552 ResolvePackageDirectory (ts#65105)
     // PORT: a Go nil `*ResolvedModule` is `None`.
     pub fn resolve_package_directory(
         &self,
@@ -989,6 +1000,24 @@ impl DefaultResolver {
             self,
             None,
         );
+        if is_external_module_name_relative(module_name) {
+            let package_directory = resolve_path_without_trailing_directory_separator(
+                &containing_directory,
+                &[module_name],
+            );
+            if !self.host.fs().directory_exists(&package_directory) {
+                return None;
+            }
+            let (original_path, path) =
+                state.get_original_and_resolved_file_name(&package_directory);
+            return Some(
+                state.create_resolved_module_handling_symlink(Some(Resolved {
+                    path,
+                    original_path,
+                    ..Default::default()
+                })),
+            );
+        }
         state.resolve_package_directory_only = true;
         let result =
             state.load_module_from_nearest_node_modules_directory(false /*typesScopeOnly*/);
@@ -998,7 +1027,7 @@ impl DefaultResolver {
         None
     }
 
-    // Go: module/resolver.go:548 tryResolveFromTypingsLocation
+    // Go: module/resolver.go:571 tryResolveFromTypingsLocation (ts#65340)
     // PORT: takes the original result by value and returns it or a new one.
     pub fn try_resolve_from_typings_location(
         &self,
@@ -1009,6 +1038,11 @@ impl DefaultResolver {
     ) -> ResolvedModule {
         if self.typings_location.is_empty()
             || is_external_module_name_relative(module_name)
+            // Like the primary node_modules lookup, skip names containing a colon, which look like
+            // absolute URIs or scheme-prefixed specifiers (e.g. "https://esm.sh/pkg?dev", "node:fs",
+            // "jsr:@std/path"). These never map to a package directory in the typings cache; "node:"
+            // builtins are typed via ambient module declarations in @types/node instead.
+            || module_name.contains(':')
             || (!original_result.resolved_file_name.is_empty()
                 && extension_is_one_of(
                     &original_result.extension,

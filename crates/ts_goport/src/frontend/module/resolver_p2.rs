@@ -49,7 +49,7 @@ fn info_exists(info: &Option<Arc<InfoCacheEntry>>) -> bool {
 }
 
 impl ResolutionState<'_> {
-    // Go: module/resolver.go:1355 createResolvedModuleHandlingSymlink
+    // Go: module/resolver.go:1383 createResolvedModuleHandlingSymlink
     pub fn create_resolved_module_handling_symlink(
         &mut self,
         mut resolved: Option<Resolved>,
@@ -57,30 +57,30 @@ impl ResolutionState<'_> {
         let is_external_library_import = resolved
             .as_ref()
             .is_some_and(|r| r.path.contains("/node_modules/"));
-        if self.compiler_options.preserve_symlinks != Tristate::True
-            && is_external_library_import
-            && resolved
-                .as_ref()
-                .is_some_and(|r| r.original_path.is_empty())
-            && !is_external_module_name_relative(&self.name)
+        if is_external_library_import
+            && let Some(resolved) = resolved.as_mut()
+            && resolved.original_path.is_empty()
+            && self.should_resolve_symlink(&resolved.path)
         {
-            let path = resolved
-                .as_ref()
-                .map(|r| r.path.clone())
-                .unwrap_or_default();
             let (original_path, resolved_file_name) =
-                self.get_original_and_resolved_file_name(&path);
+                self.get_original_and_resolved_file_name(&resolved.path);
             if !original_path.is_empty() {
-                if let Some(r) = resolved.as_mut() {
-                    r.path = resolved_file_name;
-                    r.original_path = original_path;
-                }
+                resolved.path = resolved_file_name;
+                resolved.original_path = original_path;
             }
         }
         self.create_resolved_module(resolved, is_external_library_import)
     }
 
-    // Go: module/resolver.go:1370 createResolvedModule
+    // Go: module/resolver.go:1396 shouldResolveSymlink (ts#65047)
+    /// Whether a module resolved at `file_name` is loaded under its realpath.
+    fn should_resolve_symlink(&self, file_name: &str) -> bool {
+        self.compiler_options.preserve_symlinks != Tristate::True
+            && file_name.contains("/node_modules/")
+            && !is_external_module_name_relative(&self.name)
+    }
+
+    // Go: module/resolver.go:1402 createResolvedModule
     pub fn create_resolved_module(
         &self,
         resolved: Option<Resolved>,
@@ -267,7 +267,7 @@ impl ResolutionState<'_> {
                 // A path mapping may have an extension
                 let extension_from_subst = try_get_extension_from_path(subst);
                 if !extension_from_subst.is_empty() {
-                    let (path, ok) = self.try_file(&candidate);
+                    let (path, ok) = self.try_file(&candidate, extension_from_subst);
                     if ok {
                         return Some(Resolved {
                             path,
@@ -586,7 +586,7 @@ impl ResolutionState<'_> {
         self.try_adding_extensions(extensionless, path, extensions, extension)
     }
 
-    // Go: module/resolver.go:1652 tryAddingExtensions
+    // Go: module/resolver.go:1684 tryAddingExtensions (ts#65417)
     // `path` is the whole name of the candidate. The directory comes from it
     // (Go `candidate.Directory()`) and not from `extensionless`: the stem of
     // `@/.source` ends with the separator.
@@ -737,12 +737,9 @@ impl ResolutionState<'_> {
                 continue_searching()
             }
             _ => {
-                if self
-                    .resolver
-                    .extra_extensions
-                    .iter()
-                    .any(|e| e == original_extension)
-                {
+                let is_extra_extension = self.extensions.intersects(Extensions::TYPE_SCRIPT)
+                    && self.is_extra_extension(original_extension);
+                if is_extra_extension {
                     // A fully specified import of an extraExtension resolves directly to the file.
                     let resolved = self.try_extension(original_extension, extensionless, false);
                     if let Some(mut resolved) = resolved {
@@ -750,16 +747,26 @@ impl ResolutionState<'_> {
                         return Some(resolved);
                     }
                 }
+                let file_name = format!("{extensionless}{original_extension}");
                 if extensions.intersects(Extensions::DECLARATION)
-                    && !is_declaration_file_name(&format!("{extensionless}{original_extension}"))
+                    && !is_declaration_file_name(&file_name)
                 {
-                    let resolved = self.try_extension(
-                        &format!(".d{original_extension}.ts"),
-                        extensionless,
-                        false,
-                    );
-                    if resolved.is_some() {
-                        return resolved;
+                    // Overlapping registrations can emit declaration names using different extensions.
+                    let mut extension = original_extension.to_string();
+                    while !extension.is_empty() {
+                        let resolved = self.try_extension(
+                            &format!(".d{extension}.ts"),
+                            remove_extension(&file_name, &extension),
+                            false,
+                        );
+                        if resolved.is_some() {
+                            return resolved;
+                        }
+                        extension = get_longest_extension_from_path(
+                            &extension[1..],
+                            &self.resolver.extra_extensions,
+                            false,
+                        );
                     }
                 }
                 continue_searching()
@@ -767,7 +774,14 @@ impl ResolutionState<'_> {
         }
     }
 
-    // Go: module/resolver.go:1775 tryExtension
+    fn is_extra_extension(&self, extension: &str) -> bool {
+        self.resolver
+            .extra_extensions
+            .iter()
+            .any(|e| e == extension)
+    }
+
+    // Go: module/resolver.go:1812 tryExtension
     pub fn try_extension(
         &mut self,
         extension: &str,
@@ -775,7 +789,7 @@ impl ResolutionState<'_> {
         resolved_using_ts_extension: bool,
     ) -> Option<Resolved> {
         let file_name = format!("{extensionless}{extension}");
-        let (path, ok) = self.try_file(&file_name);
+        let (path, ok) = self.try_file(&file_name, extension);
         if ok {
             return Some(Resolved {
                 path,
@@ -788,8 +802,9 @@ impl ResolutionState<'_> {
         continue_searching()
     }
 
-    // Go: module/resolver.go:1787 tryFile
-    pub fn try_file(&mut self, file_name: &str) -> (String, bool) {
+    // Go: module/resolver.go:1824 tryFile (ts#65417)
+    // `extension`: the extension that `file_name` ends with, when it can be an extra extension.
+    pub fn try_file(&mut self, file_name: &str, extension: &str) -> (String, bool) {
         // ts#64159: a directory-only candidate is never a file.
         if has_trailing_directory_separator(file_name) {
             return (String::new(), false);
@@ -810,7 +825,11 @@ impl ResolutionState<'_> {
             };
         }
 
-        let ext = try_get_extension_from_path(file_name);
+        let ext = if self.is_extra_extension(extension) {
+            extension
+        } else {
+            try_get_extension_from_path(file_name)
+        };
         let file_name_no_extension = remove_extension(file_name, ext).to_string();
         let module_suffixes = self
             .compiler_options
@@ -832,9 +851,20 @@ impl ResolutionState<'_> {
         (String::new(), false)
     }
 
-    // Go: module/resolver.go:1810 tryFileLookup
+    // Go: module/resolver.go:1850 tryFileLookup (ts#65047)
     pub fn try_file_lookup(&mut self, file_name: &str) -> bool {
         if self.resolver.host.fs().file_exists(file_name) {
+            if let Some(unclaimed) = self.unclaimed_content_mapper_file(file_name) {
+                trace_write!(
+                    self,
+                    diag::File_0_has_a_registered_content_mapper_extension_but_does_not_match_any_content_mapper_s_include,
+                    &unclaimed
+                );
+                if self.unclaimed_candidate.is_empty() {
+                    self.unclaimed_candidate = unclaimed;
+                }
+                return false;
+            }
             trace_write!(
                 self,
                 diag::File_0_exists_use_it_as_a_name_resolution_result,
@@ -847,7 +877,24 @@ impl ResolutionState<'_> {
         false
     }
 
-    // Go: module/resolver.go:1822 loadNodeModuleFromDirectory
+    // Go: module/resolver.go:1874 unclaimedContentMapperFile (ts#65047)
+    /// The path the existing file would be loaded under if no content mapper's include claims it.
+    /// Includes match the loaded path, which is the realpath when resolution resolves symlinks.
+    fn unclaimed_content_mapper_file(&mut self, file_name: &str) -> Option<String> {
+        let resolver = self.resolver;
+        let matcher = resolver.content_mapper_file_matcher.as_ref()?;
+        if !matcher.has_registered_extension(file_name) {
+            return None;
+        }
+        let file_name = if self.should_resolve_symlink(file_name) {
+            self.real_path(file_name)
+        } else {
+            file_name.to_string()
+        };
+        matcher.is_unclaimed(&file_name).then_some(file_name)
+    }
+
+    // Go: module/resolver.go:1888 loadNodeModuleFromDirectory
     pub fn load_node_module_from_directory(
         &mut self,
         extensions: Extensions,
@@ -1032,7 +1079,7 @@ impl ResolutionState<'_> {
             && has_implementation_ts_file_extension(candidate)
             || extensions.intersects(Extensions::DECLARATION) && is_declaration_file_name(candidate)
         {
-            let (path, ok) = self.try_file(candidate);
+            let (path, ok) = self.try_file(candidate, try_get_extension_from_path(candidate));
             if ok {
                 let extension = try_extract_ts_extension(&path);
                 // resolvedUsingTsExtension should be true when the pattern ends with * and the
@@ -1057,7 +1104,7 @@ impl ResolutionState<'_> {
             && extensions.intersects(Extensions::JSON)
             && file_extension_is(candidate, EXTENSION_JSON)
         {
-            let (path, ok) = self.try_file(candidate);
+            let (path, ok) = self.try_file(candidate, EXTENSION_JSON);
             if ok {
                 return Some(Resolved {
                     path,

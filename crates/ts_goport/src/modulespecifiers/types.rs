@@ -94,8 +94,8 @@ pub trait ModuleSpecifierGenerationHost {
     fn get_symlink_cache(&self) -> Option<Arc<KnownSymlinks>>;
     // GetFileIncludeReasons() any // !!! TODO: adapt new resolution cache model
     fn common_source_directory(&self) -> String;
-    // tsgo#4712
-    fn content_mapper_extensions(&self) -> Vec<String>;
+    // tsgo#4712, ts#65047
+    fn content_mapper_extension_for_file_name(&self, file_name: &str) -> String;
     /// ts#64581: the output extension rewrites of the content mappers.
     fn content_mapper_extension_rewrites(&self) -> Vec<crate::frontend::tspath::ExtensionRewrite>;
     fn get_global_typings_cache_location(&self) -> String;

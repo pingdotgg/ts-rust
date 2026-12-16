@@ -37,6 +37,8 @@ pub trait DeclarationEmitHost {
     fn get_current_directory(&self) -> String;
     /// ts#64581: the output extension rewrites of the content mappers.
     fn content_mapper_extension_rewrites(&self) -> Vec<crate::frontend::tspath::ExtensionRewrite>;
+    /// ts#65047: the extension of the content mapper that takes the file, or "".
+    fn content_mapper_extension_for_file_name(&self, file_name: &str) -> String;
     fn use_case_sensitive_file_names(&self) -> bool;
     /// `Node::NIL` is Go nil.
     fn get_source_file_from_reference(&self, origin: Node, r#ref: &FileReference) -> Node;

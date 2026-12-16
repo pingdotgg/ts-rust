@@ -5,11 +5,12 @@
 //! (`crate::tracing::get`).
 
 use crate::contentmapper::{
-    ConcurrentTransform, DiagnosticDirectiveError, DiagnosticDirectiveErrorKind, InitializeError,
-    InitializeErrorKind, InvalidVirtualExtensionError, Mapper, ProjectError, ProjectErrorKind,
-    SupplementalFileCollisionError, TransformError, TransformErrorKind,
+    ConcurrentTransform, DiagnosticDirectiveError, DiagnosticDirectiveErrorKind, FileMatcher,
+    InitializeError, InitializeErrorKind, InvalidVirtualExtensionError, Mapper, ProjectError,
+    ProjectErrorKind, SupplementalFileCollisionError, TransformError, TransformErrorKind,
 };
 use crate::frontend::prelude::*;
+use crate::gostd::context::Context;
 use crate::gostd::{GoError, errors};
 use crate::spanmap::{MappingError, MappingErrorKind};
 use crate::switch::{OfThreads, THREADS};
@@ -53,6 +54,8 @@ pub struct SourceFileFromReferenceDiagnostic {
 // Go: fileloader.go:50 fileLoader (ts#64519: `opts ProgramConfig`, `host`,
 // `tracing`). PORT: `tracing` is the process session.
 pub struct FileLoader {
+    /// The context of the load (Go passes it as a parameter, ts#64085).
+    pub ctx: Context,
     pub opts: ProgramConfig,
     pub host: Rc<dyn CompilerHost>,
     /// The program has a `create_module_resolver` factory.
@@ -64,8 +67,8 @@ pub struct FileLoader {
     pub compare_paths_options: ComparePathsOptions,
     pub supported_extensions: Vec<Vec<String>>,
     pub supported_extensions_with_json_if_resolve_json_module: Vec<Vec<String>>,
-    // tsgo#4712
-    pub content_mapper_extensions: Vec<String>,
+    /// ts#65047: which files the content mappers take. `None`: there are no content mappers.
+    pub content_mapper_file_matcher: Option<Arc<FileMatcher>>,
 
     pub root_tasks: Vec<SubTask>,
     /// The diagnostics of the root files that failed (`TaskKind::FailedLookup`).
@@ -194,6 +197,36 @@ impl ImportGraph {
     }
 }
 
+/// The memory of the synthetic imports of a program.
+// PORT: not in Go, whose garbage collector owns them.
+#[derive(Clone)]
+pub struct SyntheticImportMemory {
+    loaded: Arc<Mutex<NodeMemory>>,
+    /// That of each file that `NewProgram::reuse_program` replaced. A later
+    /// program with a newer version of the file does not keep it.
+    replaced: FxHashMap<Path, Arc<Mutex<NodeMemory>>>,
+}
+
+impl SyntheticImportMemory {
+    /// The memory of the synthetic imports that the loader made.
+    pub(super) fn of(factory: &NodeFactory) -> Self {
+        Self {
+            loaded: Self::take(factory),
+            replaced: FxHashMap::default(),
+        }
+    }
+
+    /// `factory` made the synthetic imports of a new version of the file `path`.
+    pub(super) fn replace(&mut self, path: &Path, factory: &NodeFactory) {
+        self.replaced.insert(path.clone(), Self::take(factory));
+    }
+
+    fn take(factory: &NodeFactory) -> Arc<Mutex<NodeMemory>> {
+        let memory = factory.memory().map(NodeMemory::take);
+        Arc::new(Mutex::new(memory.unwrap_or_default()))
+    }
+}
+
 // Go: fileloader.go:117 processedFiles
 // PORT: Go nil maps that stay nil until first use are `Option`. Go
 // `*includeProcessor` is owned by value. Go `UpdateProgram` copies this
@@ -227,7 +260,7 @@ pub struct ProcessedFiles {
     pub jsx_runtime_import_specifiers: Option<Arc<FxHashMap<Path, JsxRuntimeImportSpecifier>>>,
     pub import_helpers_import_specifiers: Option<Arc<FxHashMap<Path, Node>>>,
     /// Keeps the nodes of the two maps above alive. Whoever shares the maps shares it too.
-    pub synthetic_imports: Arc<Mutex<NodeMemory>>,
+    pub synthetic_imports: SyntheticImportMemory,
     pub lib_files: Arc<FxHashMap<Path, Arc<LibFile>>>,
     /// Empty without fast mode.
     pub import_graph: Arc<ImportGraph>,
@@ -260,17 +293,19 @@ pub struct JsxRuntimeImportSpecifier {
     pub specifier: Node,
 }
 
-// Go: fileloader.go:167 processAllProgramFiles
+// Go: fileloader.go:167 processAllProgramFiles (ts#64085)
 // PORT: Go ts#64519 returns the processed files, the resolver's
 // `ResolutionData` and the module resolution error. The module part of
 // ts#64519 is not ported, so the processed files keep the resolver and
-// this returns the files and the error.
+// this returns the files and the error. When `ctx` is done, Go returns its
+// error as the module resolution error; here it is `Err`.
 pub fn process_all_program_files(
+    ctx: &Context,
     opts: ProgramConfig,
     hosts: ProgramHosts,
     factories: ProgramFactories,
     single_threaded: bool,
-) -> (ProcessedFiles, Option<GoError>) {
+) -> Result<(ProcessedFiles, Option<GoError>), GoError> {
     let ProgramHosts { host } = hosts;
     let compiler_options = opts.config.compiler_options().clone();
     // PERF (buildprog1): the root names are read from the config, as Go
@@ -293,6 +328,7 @@ pub fn process_all_program_files(
     }
     let current_directory = host.get_current_directory();
     let mut loader = FileLoader {
+        ctx: ctx.clone(),
         default_library_path: get_normalized_absolute_path(
             &host.default_library_path(),
             &current_directory,
@@ -308,7 +344,8 @@ pub fn process_all_program_files(
         first_listed_root: root_files.len(),
         supported_extensions,
         supported_extensions_with_json_if_resolve_json_module,
-        content_mapper_extensions: opts.config.content_mapper_extensions(),
+        content_mapper_file_matcher: (!opts.config.content_mappers().is_empty())
+            .then(|| opts.config.content_mapper_file_matcher().clone()),
         resolver: None,
         total_file_count: Cell::new(0),
         lib_file_count: Cell::new(0),
@@ -334,6 +371,9 @@ pub fn process_all_program_files(
         host,
     };
     loader.add_project_reference_tasks(single_threaded);
+    if let Some(err) = ctx.err() {
+        return Err(err);
+    }
     let resolver_host: Rc<dyn ResolutionHost> = loader
         .project_reference_file_mapper
         .borrow()
@@ -348,6 +388,7 @@ pub fn process_all_program_files(
         typings_location: loader.opts.typings_location.clone(),
         project_name: loader.opts.project_name.clone(),
         extra_extensions: loader.opts.config.content_mapper_extensions(),
+        content_mapper_file_matcher: loader.content_mapper_file_matcher.clone(),
         package_json_cache: None,
     };
     if let Some(create_module_resolver) = factories.create_module_resolver {
@@ -437,6 +478,9 @@ pub fn process_all_program_files(
         loader.first_listed_root -= config.globbed_file_names().len();
     }
     for (index, root_file) in root_files.iter().enumerate() {
+        if loader.is_cancelled() {
+            break;
+        }
         // ts#64159 (Go N' fileloader.go:210): the diagnostics name a root
         // file as the command line gave it.
         let reference_text = config.root_file_name_for_diagnostic(index);
@@ -527,6 +571,9 @@ pub fn process_all_program_files(
         mapper.loader = None;
         mapper.host = None;
     }
+    if let Some(err) = ctx.err() {
+        return Err(err);
+    }
 
     let processed_files = files_parser.get_processed_files(&loader);
     let module_resolution_error = loader.module_resolution_error.borrow().clone();
@@ -536,14 +583,17 @@ pub fn process_all_program_files(
     if keeps_loader_state() {
         std::mem::forget((loader, files_parser));
     }
-    (processed_files, module_resolution_error)
+    Ok((processed_files, module_resolution_error))
 }
 
 /// `process_all_program_files` of the flat options, for the tests.
 #[cfg(test)]
 fn process_all_program_files_of(opts: ProgramOptions, single_threaded: bool) -> ProcessedFiles {
     let (config, hosts, factories) = opts.split();
-    process_all_program_files(config, hosts, factories, single_threaded).0
+    let ctx = crate::gostd::context::background();
+    process_all_program_files(&ctx, config, hosts, factories, single_threaded)
+        .expect("nothing cancels the load")
+        .0
 }
 
 thread_local! {
@@ -1056,6 +1106,9 @@ impl FileLoader {
         if !automatic_type_directive_names.is_empty() {
             to_parse.reserve(automatic_type_directive_names.len());
             for name in &automatic_type_directive_names {
+                if self.is_cancelled() {
+                    break;
+                }
                 // Under node16/nodenext module resolution, load `types`/ata include names as cjs resolution results by passing an `undefined` mode.
                 // Under bundler module resolution, this also triggers the "import" condition to be used.
                 let resolution_mode = RESOLUTION_MODE_NONE;
@@ -1143,6 +1196,11 @@ impl FileLoader {
         parser.parse(root_tasks);
     }
 
+    /// Go `ctx.Err() != nil` (ts#64085).
+    pub fn is_cancelled(&self) -> bool {
+        self.ctx.err().is_some()
+    }
+
     // Go: fileloader.go:362 (*fileLoader).sortLibs
     // ts#64693: a stable sort, so libs with the same priority (a lib
     // replacement and the libs it replaces) keep their order.
@@ -1200,6 +1258,9 @@ impl FileLoader {
 
     // Go: fileloader.go:413 (*fileLoader).parseSourceFile
     pub fn parse_source_file(&self, t: &ParseTask) -> Option<Arc<SourceFile>> {
+        if self.is_cancelled() {
+            return None;
+        }
         let _trace = crate::tracing::push(
             crate::tracing::Phase::Parse,
             "createSourceFile",
@@ -1220,21 +1281,18 @@ impl FileLoader {
             ),
         };
         // tsgo#4712
-        // PERF: with no content mappers (most programs) the list is empty,
-        // so the check makes no list.
-        if !self.content_mapper_extensions.is_empty()
-            && file_extension_is_one_of(
-                &t.normalized_file_path,
-                &self
-                    .content_mapper_extensions
-                    .iter()
-                    .map(String::as_str)
-                    .collect::<Vec<_>>(),
-            )
-        {
+        if self.is_content_mapped_file(&t.normalized_file_path) {
             return self.parse_content_mapped_file(parse_options);
         }
         self.host.get_source_file(&parse_options)
+    }
+
+    /// A content mapper takes the file: Go `GetContentMapperForFileName(fileName) != nil`
+    /// (ts#65047).
+    pub fn is_content_mapped_file(&self, file_name: &str) -> bool {
+        self.content_mapper_file_matcher
+            .as_ref()
+            .is_some_and(|matcher| matcher.find(file_name).is_some())
     }
 
     // Go: fileloader.go:437 (*fileLoader).parseContentMappedFile (tsgo#4712)
@@ -1610,7 +1668,7 @@ impl FileLoader {
             FileIncludeData::ReferencedFile(ReferencedFileData {
                 file: containing_path.clone(),
                 index,
-                synthetic: Node::NIL,
+                synthetic: SyntheticImportKind::None,
             }),
         );
 
@@ -1674,6 +1732,9 @@ impl FileLoader {
         type_resolutions_in_file.reserve(file.type_reference_directives.len());
         let mut type_resolutions_trace: Vec<DiagAndArgs> = Vec::new();
         for (index, ref_) in file.type_reference_directives.iter().enumerate() {
+            if self.is_cancelled() {
+                break;
+            }
             let (redirect, file_name) = self
                 .project_reference_file_mapper
                 .borrow()
@@ -1724,7 +1785,7 @@ impl FileLoader {
                 FileIncludeData::ReferencedFile(ReferencedFileData {
                     file: t.path.clone(),
                     index: index as i32,
-                    synthetic: Node::NIL,
+                    synthetic: SyntheticImportKind::None,
                 }),
             );
             type_resolutions_trace.extend(trace);
@@ -1802,6 +1863,9 @@ impl FileLoader {
             resolutions_in_file.reserve(module_names.len());
 
             for (index, entry) in module_names.iter().copied().enumerate() {
+                if self.is_cancelled() {
+                    break;
+                }
                 let module_name = entry.text();
                 // ts#63915: a source phase import is not resolved
                 // (fileloader.go:880).
@@ -1809,11 +1873,11 @@ impl FileLoader {
                     continue;
                 }
 
-                // Go `getModeForUsageLocation(file.FileName(), meta, entry,
+                // Go `getModeForUsageLocation(getModuleFormatFileName(file), meta, entry,
                 // optionsForFile)`. The emit format of the file is found once.
                 let mode = mode_for_import_usage(
                     import_usage(entry),
-                    file.file_name(),
+                    file.module_format_file_name(),
                     &meta,
                     Some(&options_for_file),
                     &mut file_emit_mode,
@@ -1919,7 +1983,7 @@ impl FileLoader {
                                 FileIncludeData::ReferencedFile(ReferencedFileData {
                                     file: t.path.clone(),
                                     index: import_index,
-                                    synthetic: if import_index < 0 { entry } else { Node::NIL },
+                                    synthetic: synthetic.kind_of(import_index),
                                 }),
                             ),
                         )
@@ -1996,19 +2060,9 @@ impl FileLoader {
             .set(self.lib_file_count.get() + i32::from(is_lib));
     }
 
-    // Go: fileloader.go:960 (*fileLoader).createSyntheticImport
+    // Go: fileloader.go:1013 (*fileLoader).createSyntheticImport (ts#65104)
     pub fn create_synthetic_import(&self, text: &str, file: &SourceFile) -> Node {
-        let external_helpers_module_reference =
-            self.factory.new_string_literal(text, TokenFlags::NONE);
-        let import_decl = self.factory.new_import_declaration(
-            ModifierList::NIL,
-            Node::NIL,
-            external_helpers_module_reference,
-            Node::NIL,
-        );
-        set_node_parent(external_helpers_module_reference, import_decl);
-        set_node_parent(import_decl, file.root);
-        external_helpers_module_reference
+        new_synthetic_import(&self.factory, text, file)
     }
 
     // Go: fileloader.go:970 (*fileLoader).pathForLibFile
@@ -2237,7 +2291,7 @@ pub fn get_inferred_library_name_resolve_from(
     )
 }
 
-// Go: fileloader.go:1038 getModeForTypeReferenceDirectiveInFile
+// Go: fileloader.go:1050 getModeForTypeReferenceDirectiveInFile (ts#65432)
 pub fn get_mode_for_type_reference_directive_in_file(
     ref_: &FileReference,
     file: &SourceFile,
@@ -2247,7 +2301,7 @@ pub fn get_mode_for_type_reference_directive_in_file(
     if ref_.resolution_mode != RESOLUTION_MODE_NONE {
         ref_.resolution_mode
     } else {
-        get_default_resolution_mode_for_file(file.file_name(), meta, options)
+        get_default_resolution_mode_for_file(file.module_format_file_name(), meta, options)
     }
 }
 
@@ -2483,6 +2537,16 @@ fn sub_task_of_type_reference(
     }
 }
 
+// Go: fileloader.go:1019 newSyntheticImport (ts#65104)
+pub(crate) fn new_synthetic_import(factory: &NodeFactory, text: &str, file: &SourceFile) -> Node {
+    let module_reference = factory.new_string_literal(text, TokenFlags::NONE);
+    let import_decl =
+        factory.new_import_declaration(ModifierList::NIL, Node::NIL, module_reference, Node::NIL);
+    set_node_parent(module_reference, import_decl);
+    set_node_parent(import_decl, file.root);
+    module_reference
+}
+
 /// The synthetic imports of a file (Go `resolveImportsAndModuleAugmentations`,
 /// before its imports): `tslib` for `importHelpers`, then the JSX runtime
 /// import. The parse worker of the file resolves them too (`FileLoad`).
@@ -2514,6 +2578,18 @@ impl SyntheticImports {
             String::new()
         };
         SyntheticImports { helpers, jsx }
+    }
+
+    /// The kind of the import `index` of an include reason: those of the
+    /// synthetic imports are less than 0, in the order of `names`.
+    pub(crate) fn kind_of(&self, index: i32) -> SyntheticImportKind {
+        if index >= 0 {
+            SyntheticImportKind::None
+        } else if self.helpers && index == -(self.names().count() as i32) {
+            SyntheticImportKind::Helpers
+        } else {
+            SyntheticImportKind::JsxRuntime
+        }
     }
 
     /// The module names, in their order.
@@ -2755,7 +2831,7 @@ mod tests {
                         "{} #{} synthetic {}",
                         name(&data.file),
                         data.index,
-                        data.synthetic.is_some()
+                        data.synthetic != SyntheticImportKind::None
                     ),
                     other => format!("{other:?}"),
                 };
@@ -4638,6 +4714,65 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
             );
             assert_eq!(new_diagnostic.message_text(), old_diagnostic.message_text());
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ts#65104: an edit of a file with synthetic imports keeps the program,
+    // and the new imports have the new file as their parent. Go tests the
+    // reuse in project/project_test.go (TestProjectProgramUpdateKind).
+    #[test]
+    fn an_edit_keeps_a_program_with_synthetic_imports() {
+        let runtimes = ["react/jsx-runtime", "preact/jsx-runtime"];
+        let (dir, cwd, config) = ts64519_project(
+            "synthetic_imports",
+            r#"{"compilerOptions":{"noLib":true,"jsx":"react-jsx","importHelpers":true,"module":"esnext","moduleResolution":"bundler","types":[]},"files":["app.tsx"]}"#,
+            &[
+                ("app.tsx", "export const a = <div/>;"),
+                ("node_modules/react/jsx-runtime.d.ts", "export {};"),
+                ("node_modules/preact/jsx-runtime.d.ts", "export {};"),
+                ("node_modules/tslib/index.d.ts", "export {};"),
+            ],
+        );
+        let _scope = crate::core::enter_program(None);
+        let app = format!("{cwd}/app.tsx");
+        let path = to_path(&app, &cwd, true);
+        let check = |program: &NewProgram, runtime: &str| {
+            let file = program.get_source_file(&app).unwrap();
+            let helpers = program.get_import_helpers_import_specifier(&path);
+            let (jsx_name, jsx) = program.get_jsx_runtime_import_specifier(&path);
+            assert_eq!(jsx_name, runtime);
+            for (specifier, name, import_file) in [
+                (helpers, "tslib", "tslib/index.d.ts"),
+                (jsx, runtime, &*format!("{runtime}.d.ts")),
+            ] {
+                assert_eq!(specifier.text(), name);
+                assert_eq!(specifier.parent().parent(), file.root);
+                let import = format!("{cwd}/node_modules/{import_file}");
+                let reasons = &program.get_include_reasons()[&to_path(&import, &cwd, true)];
+                let location = reasons[0].get_referenced_location(program);
+                assert!(location.is_synthetic);
+                assert_eq!(location.node, specifier);
+                assert!(Arc::ptr_eq(&location.file, &file));
+            }
+        };
+        let first = new_program(ts64519_options(ts64519_host(&cwd), &config, None));
+        check(&first, runtimes[0]);
+
+        std::fs::write(dir.join("app.tsx"), "export const a = <div>2</div>;").unwrap();
+        let (second, _, reused) = first.update_program(&path, ts64519_host(&cwd), None);
+        assert!(reused);
+        check(&second, runtimes[0]);
+        check(&first, runtimes[0]);
+        let (third, _, reused) = second.update_program(&path, ts64519_host(&cwd), None);
+        assert!(reused);
+        drop(second);
+        check(&third, runtimes[0]);
+
+        let preact = "/** @jsxImportSource preact */ export const a = <div>2</div>;";
+        std::fs::write(dir.join("app.tsx"), preact).unwrap();
+        let (fourth, _, reused) = third.update_program(&path, ts64519_host(&cwd), None);
+        assert!(!reused);
+        check(&fourth, runtimes[1]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

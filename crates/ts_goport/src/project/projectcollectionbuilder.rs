@@ -2096,34 +2096,6 @@ impl ProjectCollectionBuilder {
     }
 
     // Go: project/projectcollectionbuilder.go:1289 updateInferredProjectRoots
-    // PORT: Go reads `CommandLine.Errors` of an inferred or synthetic
-    // project here, in `update_or_create_synthetic_project`, in
-    // `update_or_create_inferred_project` and in snapshot.rs
-    // `Snapshot::clone_body`. The port form of Go `Errors` is
-    // `errors_with_common_source_directory_errors`, and these readers read
-    // the plain `errors`, which are the same on these command lines:
-    // - Go adds TS6059 to `Errors` only in `checkSourceFilesBelongToPath`
-    //   (tsoptions/parsedcommandline.go:181). Only
-    //   `(*ParsedCommandLine).CommonSourceDirectory` (:157) calls it. Its
-    //   callers:
-    //   - checker.go:15605, on `redirect`, the command line of a project
-    //     reference (compiler/projectreferencefilemapper.go:90);
-    //   - outputpaths (outputpaths.go:141, :167, :191), with the command
-    //     line as its `OutputPathsHost` (parsedcommandline.go:117), from
-    //     `getOutputDeclarationAndSourceFileNames` (:197) and
-    //     `GetOutputFileNames` (:211). Only `ParseInputOutputNames` (:135)
-    //     calls the first, on a reference
-    //     (compiler/projectreferenceparser.go:28, ls/autoimport/util.go:189).
-    //     Only tsc -b calls the second, on the command line of a config
-    //     file (execute/build/buildtask.go:290, :520, :782, :797, :824,
-    //     orchestrator.go:399).
-    // - An inferred or synthetic command line comes from
-    //   `newInferredProjectCommandLine` (project/project.go:258), not from a
-    //   config file, so it is never a reference of a program. Its `Errors`
-    //   hold only the `configFileParsingDiagnostics` that this builder sets.
-    // - In the port, only the command line of a reference gets the flag
-    //   that records the errors (program/go_frontend.rs
-    //   `ProjectReferences::of`).
     // PORT: Go filters into a new slice; the port takes the `Vec` by value.
     pub fn update_inferred_project_roots(
         self: &Rc<Self>,

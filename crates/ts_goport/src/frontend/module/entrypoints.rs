@@ -91,6 +91,7 @@ impl DefaultResolver {
             candidate_ending_is_from_config: false,
             resolved_package_directory: false,
             diagnostics: Vec::new(),
+            unclaimed_candidate: String::new(),
         };
         // ts#64544: a package in a dynamic directory names its entrypoints
         // with module specifier escapes.

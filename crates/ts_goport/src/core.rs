@@ -187,6 +187,8 @@ pub struct GoProgram {
     /// (`program::intern_compiler_options`), so program versions with the
     /// same options share it.
     pub options: &'static crate::options::CompilerOptions,
+    /// Go `Program.SingleThreaded` (`NewProgram::single_threaded`).
+    pub single_threaded: bool,
     /// Program state (`program::state()`). Set once, when the program is
     /// loaded. It has the tables of the version, which a release frees.
     // PORT: the shell (this struct with its state) stays leaked, because
@@ -197,6 +199,33 @@ pub struct GoProgram {
     pub(crate) checks_as_go: std::sync::atomic::AtomicBool,
     /// A first check has given ids to the symbols (`program::restart_checkers`).
     pub(crate) checks_again: std::sync::atomic::AtomicBool,
+    /// See `run_context`.
+    pub(crate) run_context: goport_cell::once::OnceLock<crate::gostd::context::Context>,
+}
+
+impl GoProgram {
+    /// The context of the compile, build or watch that made this program. Go
+    /// passes it to each call of the program (ts#64085). It is the background
+    /// context for a program of another owner (the language server, the API),
+    /// whose calls take a context of their own.
+    #[must_use]
+    pub fn run_context(&self) -> crate::gostd::context::Context {
+        let context = self.run_context.get().cloned();
+        context.unwrap_or_else(crate::gostd::context::background)
+    }
+
+    /// Go `ctx.Err() != nil` for `run_context`. It is one atomic load.
+    #[must_use]
+    pub fn is_cancelled(&self) -> bool {
+        self.run_context
+            .get()
+            .is_some_and(|ctx| ctx.err().is_some())
+    }
+
+    /// Sets `run_context`. The owner calls it once, before the program is used.
+    pub fn set_run_context(&self, ctx: &crate::gostd::context::Context) {
+        let _ = self.run_context.set(ctx.clone());
+    }
 }
 
 static NEXT_PROGRAM_ID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);

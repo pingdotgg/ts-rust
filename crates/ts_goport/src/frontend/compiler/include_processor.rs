@@ -52,12 +52,6 @@ pub struct IncludeProcessor {
     /// `computed_diagnostics`. The checker threads set it
     /// (`GoSharedState::get_include_processor_diagnostics`), so it is shared.
     pub(crate) diagnostics_read: Arc<AtomicBool>,
-    /// True once the bind of this program ran (`program::bind_all`, through
-    /// `GoSharedState::mark_program_bound`). Until then the file format
-    /// lines read only the parse indicator (`redirect_and_implied_format`).
-    /// The bind runs on any thread, so it is shared. A clone (Go
-    /// `ReuseProgram`, a new program) starts with a new `false` flag.
-    pub(crate) program_bound: Arc<AtomicBool>,
     // PORT: Go nil `*ast.ObjectLiteralExpression` is `Node::NIL`.
     pub(crate) compiler_options_syntax: OnceCell<Node>,
 }
@@ -411,23 +405,11 @@ impl IncludeProcessor {
             ));
         }
 
-        // Go `ast.IsExternalOrCommonJSModule` reads the CommonJS indicator
-        // that the binder sets, so a file with only CommonJS syntax gets its
-        // line only when it is bound before this first (cached) call.
-        // PORT: Go gives a program a file that an earlier program bound only
-        // where the program binds all files before this read (plain
-        // `--watch`, `--incremental`, the LSP and the API). `tsc -b --watch`
-        // keeps a parse, with its bind, across programs
-        // (`BuildHost::watch_source_file`), where Go parses a `.ts` or `.js`
-        // file again for each program. So the bound indicator is read only
-        // after this program's bind (`program_bound`); before it, only the
-        // parse indicator, as Go reads a new, unbound file. The bind sets the
-        // indicator from the parse only, so a kept bind gives the same value
-        // as this program's bind would.
+        // Go `ast.IsExternalOrCommonJSModule`. The parser sets both
+        // indicators (ts#65073), so this can come before the bind.
         if let Some(source_file) = &source_file
             && (source_file.external_module_indicator.is_some()
-                || (self.program_bound.load(Ordering::Acquire)
-                    && source_file.common_js_module_indicator().is_some()))
+                || source_file.common_js_module_indicator().is_some())
         {
             let meta_data = program.get_source_file_meta_data(file.path());
             // ts#64159 (includeprocessor.go:168): the package.json name is
@@ -509,7 +491,9 @@ mod tests {
         assert_eq!(
             found,
             [
-                // Its unit test include_reason_diagnostics_are_program_local.
+                // Its unit tests include_reason_diagnostics_are_program_local
+                // and an_edit_keeps_a_program_with_synthetic_imports.
+                "frontend/compiler/file_loader.rs get_include_reasons",
                 "frontend/compiler/file_loader.rs get_include_reasons",
                 "frontend/compiler/file_loader.rs get_include_reasons",
                 // Program::get_include_reasons (Go "Testing only").

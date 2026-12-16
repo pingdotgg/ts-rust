@@ -1,3 +1,4 @@
+use crate::contentmapper::FileMatcher;
 use crate::frontend::prelude::*;
 use crate::gostd::strings;
 use goport_cell::once::{LazyLock, OnceLock};
@@ -20,11 +21,14 @@ use goport_cell::once::{LazyLock, OnceLock};
 pub struct ExtendsResult {
     pub options: CompilerOptions,
     pub unresolved_paths: UnresolvedCompilerOptionPaths,
-    pub include: Option<Vec<CompilerOptionsValue>>,
-    pub exclude: Option<Vec<CompilerOptionsValue>>,
-    pub files: Option<Vec<CompilerOptionsValue>>,
+    // PORT: Go `[]any`, nil when unset. Each value here is a `List`.
+    pub include: Option<CompilerOptionsValue>,
+    pub exclude: Option<CompilerOptionsValue>,
+    pub files: Option<CompilerOptionsValue>,
     // tsgo#4712
-    pub content_mappers: Option<Vec<CompilerOptionsValue>>,
+    pub content_mappers: Option<CompilerOptionsValue>,
+    pub content_mappers_config_file: String,
+    pub content_mapper_source_file: Node,
     pub compile_on_save: bool,
     pub extended_source_files: FxHashSet<&'static str>,
 }
@@ -186,14 +190,23 @@ impl ResolutionStack {
 
     /// Go `slices.Contains(resolutionStack, path)`.
     pub fn contains(&self, path: &Path) -> bool {
-        let mut node = self.0.as_deref();
-        while let Some(n) = node {
-            if n.path == *path {
-                return true;
-            }
-            node = n.parent.0.as_deref();
-        }
-        false
+        self.newest_first().any(|p| p == path)
+    }
+
+    fn newest_first(&self) -> impl Iterator<Item = &Path> {
+        std::iter::successors(self.0.as_deref(), |node| node.parent.0.as_deref())
+            .map(|node| &node.path)
+    }
+
+    /// The configs of the `extends` cycle back to `path`, which is in the stack:
+    /// "a -> b -> a" (ts#65091).
+    pub(super) fn cycle(&self, path: &Path) -> String {
+        let mut configs: Vec<&str> = self.newest_first().map(Path::as_str).collect();
+        configs.reverse();
+        // The first place in Go's slice.
+        let start = configs.iter().position(|config| *config == path.as_str());
+        configs.push(path.as_str());
+        configs[start.unwrap_or_default()..].join(" -> ")
     }
 }
 
@@ -229,6 +242,10 @@ pub struct ParsedTsconfig {
     pub type_acquisition: Option<TypeAcquisition>,
     // Note that the case of the config path has not yet been normalized, as no files have been imported into the project yet
     pub extended_config_path: Option<Vec<String>>,
+    /// The config that declares the `contentMappers` of `raw`: its name and, when it was read from
+    /// a file, its source file (ts#65105).
+    pub content_mappers_config_file: String,
+    pub content_mapper_source_file: Node,
 }
 
 // Go: tsoptions/tsconfigparsing.go:106 parseOwnConfigOfJsonSourceFile
@@ -383,6 +400,8 @@ pub fn parse_own_config_of_json_source_file(
             unresolved_paths,
             type_acquisition: Some(type_acquisition),
             extended_config_path,
+            content_mappers_config_file: config_file_name.to_string(),
+            content_mapper_source_file: source_file,
         },
         errors,
     )
@@ -598,8 +617,7 @@ pub fn validate_json_option_value(
 // slice is not Go nil. A non-nil input stays a non-nil `List` through
 // `core.MapIndex` and `core.Filter`. A `NilList` input (an array of nulls)
 // and a value that is not an array give a `NilList`, so the option stays
-// unset. Go filters with `v != 0`, which never matches a JSON `float64`, so
-// `Number(0.0)` is kept.
+// unset.
 pub fn convert_json_option_of_list_type(
     option: &CommandLineOption,
     values: CompilerOptionsValue,
@@ -638,6 +656,7 @@ pub fn convert_json_option_of_list_type(
                     v,
                     CompilerOptionsValue::Nil | CompilerOptionsValue::Bool(false)
                 ) && !matches!(v, CompilerOptionsValue::String(s) if s.is_empty())
+                    && !matches!(v, CompilerOptionsValue::Number(n) if *n == 0.0)
             });
         }
         return (CompilerOptionsValue::List(filtered_values), errors);
@@ -867,13 +886,11 @@ pub fn get_extends_config_path_or_array(
                 }
                 errors.extend(err);
             } else {
-                // PORT: Go passes the whole `value` here, not `fileName`.
-                // Kept as Go does.
                 let (_, err) = convert_json_option(
                     EXTENDS_OPTION_DECLARATION
                         .elements()
                         .expect("extends has elements"),
-                    value.clone(),
+                    file_name.clone(),
                     base_path,
                     property_assignment,
                     expression,
@@ -1193,12 +1210,19 @@ pub fn parse_config_file_text_to_json(
     (config, errors)
 }
 
-// Go: tsoptions/tsconfigparsing.go:715 ParseConfigHost (at 673a5f17d713; removed by ts#64159)
+// Go: tsoptions/tsconfigparsing.go:645 ParseConfigHost (ts#64837)
 // PORT: Go `FS()` returns the `vfs.FS` interface. This returns a shared
 // `Rc<dyn Fs>`, so the resolver host can keep it.
 pub trait ParseConfigHost {
     fn fs(&self) -> Rc<dyn Fs>;
     fn get_current_directory(&self) -> String;
+
+    /// Whether a config can load the content mapper package in this directory. A host that does not
+    /// answer leaves external code authorization to the runExternalCode option (Go
+    /// `NewDefaultParseConfigHost`, tsoptions/tsconfigparsing.go:655).
+    fn is_content_mapper_package_allowed(&self, _package_directory: &str) -> bool {
+        true
+    }
 
     /// Go `getFileNamesFromConfigSpecs` on `FS()` for the config
     /// `config_file_name`: its file names, and how many of them are
@@ -1212,7 +1236,7 @@ pub trait ParseConfigHost {
         config_file_specs: &ConfigFileSpecs,
         base_path: &str,
         options: Option<&CompilerOptions>,
-        extra_extensions: &[String],
+        mapper_matcher: &FileMatcher,
     ) -> (Vec<String>, i32) {
         let fs = self.fs();
         let single_threaded = options.is_some_and(|options| options.single_threaded.is_true());
@@ -1226,7 +1250,7 @@ pub trait ParseConfigHost {
             base_path,
             options,
             &*fs,
-            extra_extensions,
+            mapper_matcher,
             threads,
         )
     }

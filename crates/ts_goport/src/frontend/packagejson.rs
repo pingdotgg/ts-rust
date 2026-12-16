@@ -100,9 +100,8 @@ impl JSONValue {
         match self.type_ {
             JSONValueType::NOT_PRESENT | JSONValueType::NULL => true,
             JSONValueType::STRING => matches!(&self.value, JsonAny::String(s) if s.is_empty()),
-            // PORT: Go `v.Value == 0` compares `any(float64)` with `any(int)`.
-            // The dynamic types differ, so a number is never falsy in Go.
-            JSONValueType::NUMBER => false,
+            // ts#65474: Go compares with `float64(0)`, so -0 is falsy too.
+            JSONValueType::NUMBER => matches!(self.value, JsonAny::Number(number) if number == 0.0),
             JSONValueType::BOOLEAN => match &self.value {
                 JsonAny::Bool(b) => !b,
                 _ => panic!("interface conversion: interface {{}} is not bool"),
@@ -679,15 +678,17 @@ pub struct Fields {
 // Go: packagejson.go:117 ContentMapperFields (tsgo#4712, ts#64581)
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ContentMapperFields {
+    pub extensions: Expected<Vec<String>>,
     pub exec: Expected<Vec<String>>,
     pub compiler_options: Expected<Vec<String>>,
     pub dynamic_config: Expected<bool>,
     pub output_extensions: Expected<FxHashMap<String, String>>,
 }
 
-// PORT: the JSON v2 struct arshaler for `ContentMapperFields` (tags `exec`,
-// `compilerOptions`, `dynamicConfig`, `outputExtensions`).
+// PORT: the JSON v2 struct arshaler for `ContentMapperFields` (tags
+// `extensions`, `exec`, `compilerOptions`, `dynamicConfig`, `outputExtensions`).
 json_struct!("packagejson" ContentMapperFields {
+    extensions: "extensions" plain,
     exec: "exec" plain,
     compiler_options: "compilerOptions" plain,
     dynamic_config: "dynamicConfig" plain,

@@ -16,9 +16,18 @@ use crate::gostd::strings::equal_fold;
 pub struct ExtensionRewrite {
     pub source: String,
     pub target: String,
+    /// Runtime permits this rewrite in helpers for non-literal imports.
+    pub runtime: bool,
 }
 
-// Go: tspath/extensionrewrite.go:8 getExtensionRewrite
+// Go: tspath/extensionrewrite.go:10 HasRuntimeExtensionRewrites (ts#65047)
+pub fn has_runtime_extension_rewrites(rewrites: &[ExtensionRewrite]) -> bool {
+    rewrites
+        .iter()
+        .any(|rewrite| rewrite.runtime && rewrite.source != rewrite.target)
+}
+
+// Go: tspath/extensionrewrite.go:19 getExtensionRewrite
 // PORT: Go compares the bytes of the path suffix. A suffix that does not
 // start on a char boundary cannot be a Rust `&str`; a valid source never
 // starts with a continuation byte, so it does not match.

@@ -6,6 +6,7 @@
 use crate::contentmapper::{Mapper, Project};
 use crate::frontend::prelude::*;
 use crate::gostd::GoError;
+use crate::gostd::context::{Context, background};
 use std::cell::OnceCell;
 use std::sync::Arc;
 
@@ -480,19 +481,37 @@ pub(crate) fn find_source_file_from_reference<T>(
         .find_map(|ext| get_source_file(&format!("{file_name}{ext}")))
 }
 
-// Go: program.go:314 NewProgram
+/// Go `NewProgram` with a context that nothing cancels.
 pub fn new_program(opts: ProgramOptions) -> NewProgram {
+    let program = new_program_with_context(&background(), opts);
+    program.expect("nothing cancels the load")
+}
+
+// Go: program.go:322 NewProgram (ts#64085)
+/// Stops loading new source files when `ctx` is cancelled. An in-progress file
+/// read, parse, or module resolution must finish first.
+// PORT: only the loads of `tsc`, `tsc -w` and `tsc -b` have a context that can
+// be cancelled. Go gives the others `context.WithoutCancel` or
+// `context.Background()`, so they call `new_program`.
+pub fn new_program_with_context(
+    ctx: &Context,
+    opts: ProgramOptions,
+) -> Result<NewProgram, GoError> {
     let (config, hosts, factories) = opts.split();
-    new_program_of_parts(config, hosts, factories)
+    new_program_of_parts(ctx, config, hosts, factories)
 }
 
 /// Go `NewProgram(ProgramOptions{ProgramConfig: .., ProgramHosts: ..,
 /// ProgramFactories: ..})` (ts#64519).
 fn new_program_of_parts(
+    ctx: &Context,
     config: ProgramConfig,
     hosts: ProgramHosts,
     factories: ProgramFactories,
-) -> NewProgram {
+) -> Result<NewProgram, GoError> {
+    if let Some(err) = ctx.err() {
+        return Err(err);
+    }
     let config_file_path = &config.config.compiler_options().config_file_path;
     let _trace = crate::tracing::push(
         crate::tracing::Phase::Program,
@@ -504,8 +523,13 @@ fn new_program_of_parts(
     // `p.SingleThreaded()`. `ProcessedFiles` has no zero value, so the files
     // are processed first. `SingleThreaded` reads only `opts`.
     let single_threaded = single_threaded(&config);
-    let (processed_files, module_resolution_error) =
-        process_all_program_files(config.clone(), hosts.clone(), factories, single_threaded);
+    let (processed_files, module_resolution_error) = process_all_program_files(
+        ctx,
+        config.clone(),
+        hosts.clone(),
+        factories,
+        single_threaded,
+    )?;
     let mut p = NewProgram {
         opts: config,
         hosts,
@@ -523,7 +547,10 @@ fn new_program_of_parts(
     };
     p.init_checker_pool();
     p.verify_compiler_options();
-    p
+    match ctx.err() {
+        Some(err) => Err(err),
+        None => Ok(p),
+    }
 }
 
 impl NewProgram {
@@ -536,6 +563,8 @@ impl NewProgram {
     // PORT: a nil `createModuleResolver` is `None` (ts#64299). Since ts#64519
     // a new program gets the factory that the caller passes, not the old
     // program's: the program does not keep its factories.
+    // PORT: only the language server updates a program, with a context that
+    // nothing cancels (Go project.go `context.WithoutCancel`), so this has none.
     pub fn update_program(
         &self,
         changed_file_path: &Path,
@@ -550,17 +579,11 @@ impl NewProgram {
             (Some(result), new_file, true) => (result, new_file, true),
             (_, new_file, _) => {
                 let (config, hosts) = (self.opts.clone(), ProgramHosts { host: new_host });
-                (
-                    new_program_of_parts(
-                        config,
-                        hosts,
-                        ProgramFactories {
-                            create_module_resolver,
-                        },
-                    ),
-                    new_file,
-                    false,
-                )
+                let factories = ProgramFactories {
+                    create_module_resolver,
+                };
+                let program = new_program_of_parts(&background(), config, hosts, factories);
+                (program.expect("nothing cancels the load"), new_file, false)
             }
         }
     }
@@ -571,7 +594,7 @@ impl NewProgram {
     // file cannot be replaced in place. Unlike UpdateProgram, it never constructs a
     // full fallback program, so callers that build their own fallback (e.g. with a
     // different host) do not pay for a discarded program build.
-    // Go: program.go:360 (*Program).ReuseProgram
+    // Go: program.go:383 (*Program).ReuseProgram (ts#65104)
     // PORT: Go nil `*Program` is `None`. The `createCheckerPool` parameter is
     // `ls_program::update_program`'s. Since ts#64519 Go does not call
     // `createModuleResolver` here: a clone reuses the resolutions.
@@ -648,17 +671,7 @@ impl NewProgram {
             return (None, new_file, false);
         }
         let new_file = new_file.expect("checked by can_replace_file_in_program");
-        // Cloning does not recompute synthetic helper or JSX-runtime import bookkeeping. Fall back to a full
-        // build whenever either version requires those imports.
-        // tsgo#4712
-        if self.has_import_helpers_import_specifier(old_file.path())
-            || self.needs_import_helpers_import_specifier(&new_file)
-        {
-            return (None, Some(new_file), false);
-        }
-        if self.has_jsx_runtime_import_specifier(old_file.path())
-            || !self.jsx_runtime_import_specifier(&new_file).is_empty()
-        {
+        if !self.has_same_synthetic_imports(&old_file, &new_file) {
             return (None, Some(new_file), false);
         }
         if old_supplemental_files.len() != new_supplemental_files.len() {
@@ -669,18 +682,7 @@ impl NewProgram {
         {
             if old_supplemental.path() != new_supplemental.path()
                 || !self.can_replace_file_in_program(old_supplemental, Some(&**new_supplemental))
-            {
-                return (None, Some(new_file), false);
-            }
-            if self.has_import_helpers_import_specifier(old_supplemental.path())
-                || self.needs_import_helpers_import_specifier(new_supplemental)
-            {
-                return (None, Some(new_file), false);
-            }
-            if self.has_jsx_runtime_import_specifier(old_supplemental.path())
-                || !self
-                    .jsx_runtime_import_specifier(new_supplemental)
-                    .is_empty()
+                || !self.has_same_synthetic_imports(old_supplemental, new_supplemental)
             {
                 return (None, Some(new_file), false);
             }
@@ -732,6 +734,9 @@ impl NewProgram {
             files[supplemental_index] = new_supplemental.clone();
             files_by_path.insert(new_supplemental.path().clone(), new_supplemental.clone());
         }
+        for file in std::iter::once(&new_file).chain(&new_supplemental_files) {
+            result.replace_synthetic_imports(file);
+        }
         // Go: includeprocessor.go:28 updateFileIncludeProcessor (at
         // 673a5f17d713; removed by ts#64519: each program has its own
         // includeProcessor). The `IncludeProcessor` clone above starts its
@@ -766,7 +771,7 @@ impl NewProgram {
         options
     }
 
-    // Go: program.go:475 (*Program).canReplaceFileInProgram
+    // Go: program.go:491 (*Program).canReplaceFileInProgram (ts#65104)
     // #4792: a method, so each import also compares its resolution mode.
     pub fn can_replace_file_in_program(
         &self,
@@ -777,6 +782,7 @@ impl NewProgram {
             return false;
         };
         self.parse_options_of(file1) == *file2.parse_options()
+            && file1.virtual_file_name() == file2.virtual_file_name()
             // tsgo#4712
             && file1.script_kind == file2.script_kind
             && is_external_or_common_js_module(file1.root)
@@ -823,7 +829,47 @@ fn slices_equal_func<T>(s1: &[T], s2: &[T], eq: impl Fn(&T, &T) -> bool) -> bool
 }
 
 impl NewProgram {
-    // Go: program.go:494 (*Program).needsImportHelpersImportSpecifier
+    // Go: program.go:514 (*Program).hasSameSyntheticImports (ts#65104)
+    /// Reports whether `new_file` needs the same synthetic tslib and JSX runtime imports that
+    /// `old_file` was loaded with. Their resolutions do not depend on the text of the file, so
+    /// a program can be reused across the edit when they match.
+    fn has_same_synthetic_imports(&self, old_file: &SourceFile, new_file: &SourceFile) -> bool {
+        self.get_import_helpers_import_specifier(old_file.path())
+            .is_some()
+            == self.needs_import_helpers_import_specifier(new_file)
+            && self.get_jsx_runtime_import_specifier(old_file.path()).0
+                == self.jsx_runtime_import_specifier(new_file)
+    }
+
+    // Go: program.go:527 (*Program).replaceSyntheticImports (ts#65104)
+    /// Makes the synthetic imports of `file` again, which replaced another version of the file:
+    /// the parent of the existing ones is the old version.
+    fn replace_synthetic_imports(&mut self, file: &SourceFile) {
+        let path = file.path();
+        let files = &mut self.processed_files;
+        let factory = NodeFactory::with_memory(NodeMemory::default());
+        let mut replaced = false;
+        if let Some(helpers) = &mut files.import_helpers_import_specifiers
+            && helpers.contains_key(path)
+        {
+            let specifier = new_synthetic_import(&factory, EXTERNAL_HELPERS_MODULE_NAME_TEXT, file);
+            Arc::make_mut(helpers).insert(path.clone(), specifier);
+            replaced = true;
+        }
+        if let Some(jsx_imports) = &mut files.jsx_runtime_import_specifiers
+            && jsx_imports.contains_key(path)
+            && let Some(jsx_import) = Arc::make_mut(jsx_imports).get_mut(path)
+        {
+            jsx_import.specifier =
+                new_synthetic_import(&factory, &jsx_import.module_reference, file);
+            replaced = true;
+        }
+        if replaced {
+            files.synthetic_imports.replace(path, &factory);
+        }
+    }
+
+    // Go: program.go:553 (*Program).needsImportHelpersImportSpecifier
     pub fn needs_import_helpers_import_specifier(&self, file: &SourceFile) -> bool {
         let (redirect, _) = self.mapper().get_redirect_for_resolution(file);
         let options_for_file = get_compiler_options_with_redirect(
@@ -846,22 +892,7 @@ impl NewProgram {
         true
     }
 
-    /// Go `p.importHelpersImportSpecifiers[path] != nil`.
-    fn has_import_helpers_import_specifier(&self, path: &Path) -> bool {
-        self.import_helpers_import_specifiers
-            .as_ref()
-            .and_then(|specifiers| specifiers.get(path))
-            .is_some_and(|specifier| specifier.is_some())
-    }
-
-    /// Go `p.jsxRuntimeImportSpecifiers[path] != nil`.
-    fn has_jsx_runtime_import_specifier(&self, path: &Path) -> bool {
-        self.jsx_runtime_import_specifiers
-            .as_ref()
-            .is_some_and(|specifiers| specifiers.contains_key(path))
-    }
-
-    // Go: program.go:508 (*Program).jsxRuntimeImportSpecifier (tsgo#4712)
+    // Go: program.go:567 (*Program).jsxRuntimeImportSpecifier (tsgo#4712)
     pub fn jsx_runtime_import_specifier(&self, file: &SourceFile) -> String {
         if !file.is_js() && file.script_kind != ScriptKind::TSX {
             return String::new();
@@ -942,9 +973,61 @@ impl NewProgram {
         None
     }
 
-    // Go: program.go:550 (*Program).ContentMapperExtensions (tsgo#4712)
-    pub fn content_mapper_extensions(&self) -> Vec<String> {
-        self.opts.config.content_mapper_extensions()
+    // Go: program.go:880 (*Program).getContentMapperModuleFormatDiagnostic (ts#65432)
+    /// The error of a content-mapped file whose virtual extension has another module format
+    /// than its declaration output. The declaration path depends on all files of the program,
+    /// so the load does not report this.
+    pub fn get_content_mapper_module_format_diagnostic(
+        &self,
+        file: &SourceFile,
+    ) -> Option<Diagnostic> {
+        if file.is_content_mapper_failure_stub()
+            || file.is_content_mapper_supplemental()
+            || is_json_source_file(file.root)
+        {
+            return None;
+        }
+        let mapper = self.get_content_mapper(file)?;
+        let redirect = self.get_redirect_for_resolution(file);
+        let (options, host): (&CompilerOptions, &dyn OutputPathsHost) = match &redirect {
+            Some(config) => (config.compiler_options(), &**config),
+            None => (self.options(), self),
+        };
+        let declaration_path =
+            get_output_declaration_file_name_worker(file.file_name(), options, host);
+        let virtual_file_name = file.virtual_file_name();
+        let format = |file_name: &str| {
+            let mut package_json_type = String::new();
+            if !self.opts.skip_module_resolution
+                && let Some(scope) = self
+                    .resolver_ref()
+                    .get_package_scope_for_path(&get_directory_path(file_name))
+                && let Some(contents) = scope.get_contents()
+            {
+                (package_json_type, _) = contents.header_fields.type_.get_value();
+            }
+            get_implied_node_format_for_file(file_name, &package_json_type)
+        };
+        if format(virtual_file_name) == format(&declaration_path) {
+            return None;
+        }
+        Some(new_diagnostic(
+            file.root,
+            TextRange::new(0, 0),
+            diag::The_content_mapper_0_returned_virtual_extension_1_whose_module_format_does_not_match_declaration_output_2,
+            args![
+                mapper.diagnostic_name(),
+                try_get_extension_from_path(virtual_file_name),
+                get_base_file_name(&declaration_path)
+            ],
+        ))
+    }
+
+    // Go: program.go:609 (*Program).ContentMapperExtensionForFileName (tsgo#4712, ts#65047)
+    pub fn content_mapper_extension_for_file_name(&self, file_name: &str) -> String {
+        self.opts
+            .config
+            .content_mapper_extension_for_file_name(file_name)
     }
 
     // Go: program.go:552 (*Program).ContentMapperExtensionRewrites (ts#64581)

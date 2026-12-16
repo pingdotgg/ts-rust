@@ -27,15 +27,18 @@ pub static ERR_PROJECT_UNAVAILABLE: LazyLock<GoError> =
 
 // Go: contentmapper/contentmapper.go:33 Definition
 // Definition is a content mapper as declared in a tsconfig's "contentMappers": the npm package that
-// implements the mapper and the otherwise unsupported file extensions it registers.
+// implements the mapper, its effective file extensions, and an optional project-relative include filter.
 // PORT: a Go `map[string]string` is a `SortedMap`, so its keys iterate in the
 // order of Go's `slices.Sorted(maps.Keys(...))`. A nil Go map is `None`: an
 // empty `outputExtensions` object is not the same as no object (ts#64581).
+// A nil `Include` is `None` too: an empty one takes no file (ts#65047).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Definition {
     pub package: String,
     pub extensions: Vec<String>,
+    pub include: Option<Vec<String>>,
     // OutputExtensions contains the resolved mapping after applying manifest defaults and project overrides.
+    // It determines declaration filenames and their module format; canonical virtual outputs must agree.
     pub output_extensions: Option<SortedMap<String, String>>,
     pub options: JsonValue,
 }
@@ -44,16 +47,18 @@ pub struct Definition {
 json_struct!("contentmapper" Definition {
     package: "package" plain,
     extensions: "extensions" plain,
+    include: "include" omitzero,
     output_extensions: "outputExtensions" omitzero,
     options: "options" omitempty,
 });
 
-// Go: contentmapper/contentmapper.go:44 Manifest
+// Go: contentmapper/contentmapper.go:46 Manifest
 // Manifest is the content-mapper information read from a package's package.json: its name and version
 // (which form the mapper's identity), the argv used to run it, and the compiler options it declares it
 // depends on.
 // PORT: `default_output_extensions` is a Go `map[string]string`; see
-// `Definition`.
+// `Definition`. A manifest with no `extensions` has a nil `DefaultExtensions`
+// (`None`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Manifest {
     pub name: String,
@@ -62,9 +67,10 @@ pub struct Manifest {
     pub compiler_options: Vec<String>,
     pub dynamic_config: bool,
     pub default_output_extensions: Option<SortedMap<String, String>>,
+    pub default_extensions: Option<Vec<String>>,
 }
 
-// Go: contentmapper/contentmapper.go:55 Mapper
+// Go: contentmapper/contentmapper.go:58 Mapper
 // Mapper is a resolved content mapper: its tsconfig Definition combined with the Manifest resolved from
 // the package's package.json, plus the package directory used as the mapper's working directory.
 // PORT: Go embeds `Definition` and `Manifest`; here they are the fields
@@ -97,15 +103,13 @@ json_struct!("contentmapper" Mapper {
     definition: "" inline,
 } skip { manifest, package_directory, contribution_id });
 
-// Go: contentmapper/contentmapper.go:64 supportedVirtualExtensions
-const SUPPORTED_VIRTUAL_EXTENSIONS: [&str; 9] = [
-    ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".json",
-];
-
-// Go: contentmapper/contentmapper.go:68 IsSupportedVirtualExtension
+// Go: contentmapper/contentmapper.go:67 IsSupportedVirtualExtension
 #[must_use]
 pub fn is_supported_virtual_extension(extension: &str) -> bool {
-    SUPPORTED_VIRTUAL_EXTENSIONS.contains(&extension)
+    [
+        ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".json",
+    ]
+    .contains(&extension)
 }
 
 // Go: contentmapper/contentmapper.go:72 IsValidExtension (ts#64581)
@@ -172,13 +176,13 @@ impl Mapper {
         }
     }
 
-    // Go: contentmapper/contentmapper.go:121 Mapper.Equals (ts#64457, ts#64581)
+    // Go: contentmapper/contentmapper.go:124 Mapper.Equals (ts#64457, ts#64581, ts#65047)
     // Equals compares the complete mapper configuration, not just its advertised identity.
     // PORT: Go `m == other` is `ptr::eq`. A nil `*Mapper` has no Rust form.
     // Go also tells a nil slice from an empty one (`Extensions`, `Options`,
     // `Exec`, `CompilerOptions`); the port has no nil slice, so those are equal.
-    // A nil map is `None`, so `==` on the output extension maps is Go's nil
-    // test and `maps.Equal`.
+    // A nil map, `Include` or `DefaultExtensions` is `None`, so `==` on them is
+    // Go's nil test and `maps.Equal` or `slices.Equal`.
     #[must_use]
     pub fn equals(&self, other: &Mapper) -> bool {
         if std::ptr::eq(self, other) {
@@ -186,6 +190,7 @@ impl Mapper {
         }
         self.definition.package == other.definition.package
             && self.definition.extensions == other.definition.extensions
+            && self.definition.include == other.definition.include
             && self.definition.output_extensions == other.definition.output_extensions
             && self.definition.options == other.definition.options
             && self.manifest.name == other.manifest.name
@@ -193,14 +198,15 @@ impl Mapper {
             && self.manifest.exec == other.manifest.exec
             && self.manifest.compiler_options == other.manifest.compiler_options
             && self.manifest.dynamic_config == other.manifest.dynamic_config
+            && self.manifest.default_extensions == other.manifest.default_extensions
             && self.manifest.default_output_extensions == other.manifest.default_output_extensions
             && self.package_directory == other.package_directory
             && self.contribution_id == other.contribution_id
     }
 
-    // Go: contentmapper/contentmapper.go:151 Mapper.TransformIdentity (ts#64581)
-    // TransformIdentity fingerprints the mapper's identity, declared compiler options, and runtime output
-    // contract so both transformed-file caches and incremental emit are invalidated when these change.
+    // Go: contentmapper/contentmapper.go:158 Mapper.TransformIdentity (ts#64581, ts#65047)
+    // TransformIdentity fingerprints the mapper's identity, declared compiler options, include filter, and
+    // runtime output contract so both transformed-file caches and incremental emit are invalidated when these change.
     // It is a pure function of the mapper and options and never starts the mapper process.
     // PORT: Go `xxh3.Uint128` is `u128` (`Hi << 64 | Lo`); Go `.Bytes()` is
     // `to_be_bytes()`. Go `*core.CompilerOptions` nil is `None`.
@@ -221,22 +227,20 @@ impl Mapper {
         {
             let _ = output_extensions.marshal_json_to(&mut output_extensions_json);
         }
-        let identity = self.identity();
-        let mut buf: Vec<u8> = Vec::with_capacity(
-            identity.len()
-                + 3
-                + self.definition.options.0.len()
-                + options_json.len()
-                + output_extensions_json.len(),
-        );
-        buf.extend_from_slice(identity.as_bytes());
+        let mut include_json = String::new();
+        if let Some(include) = &self.definition.include {
+            let _ = include.marshal_json_to(&mut include_json);
+        }
+        let mut buf = self.identity().into_bytes();
         buf.push(0);
         buf.extend_from_slice(&self.definition.options.0);
         buf.push(0);
         buf.extend_from_slice(options_json.as_bytes());
-        if !output_extensions_json.is_empty() {
-            buf.push(0);
-            buf.extend_from_slice(output_extensions_json.as_bytes());
+        for json in [output_extensions_json, include_json] {
+            if !json.is_empty() {
+                buf.push(0);
+                buf.extend_from_slice(json.as_bytes());
+            }
         }
         xxhash_rust::xxh3::xxh3_128(&buf)
     }

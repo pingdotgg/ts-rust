@@ -4,6 +4,7 @@
 //! `sourceFileMayBeEmitted`, `getSourceFilesToEmit`, `isSourceFileNotJson`
 //! and `getDeclarationDiagnostics` are ported in `program.rs`.
 
+use crate::gostd::Context;
 use crate::prelude::*;
 
 use std::panic::resume_unwind;
@@ -49,6 +50,9 @@ pub enum EmitOnly {
 // program), each print makes its own `writer`, and `tr *tracing.Tracing` is
 // the process session (`crate::tracing::get`).
 pub struct Emitter {
+    /// See `EmitterOptions::ctx`. A cancelled emit starts no transform, print
+    /// or write.
+    ctx: Context,
     pub emit_only: EmitOnly,
     pub emitter_diagnostics: DiagnosticsCollection,
     pub paths: OutputPaths,
@@ -67,6 +71,13 @@ pub struct Emitter {
     pub(super) kept: Option<Vec<Output>>,
 }
 
+/// What the transforms of one output of a file gave: an element of Go
+/// `emitter.prints`.
+pub(super) enum Transformed {
+    Js(Node),
+    Declarations(Node),
+}
+
 /// One printed output of a file.
 #[derive(PartialEq)]
 pub(super) struct Output {
@@ -81,6 +92,7 @@ impl Emitter {
     #[must_use]
     pub fn new(source_file: Node, target: &EmitterOptions) -> Self {
         Self {
+            ctx: target.ctx.clone(),
             emit_only: target.emit_only,
             emitter_diagnostics: DiagnosticsCollection::default(),
             paths: get_output_paths_for_source_file(
@@ -113,34 +125,53 @@ impl Emitter {
         self.finish()
     }
 
-    // Go: compiler/emitter.go:46 emitter.emit
-    /// `on_js_transformed` runs between the transforms and the print of the
-    /// JS output.
-    // PORT: Go `emitJSFile` (emitter.go:187) and `emitDeclarationFile`
-    // (emitter.go:225) are in three parts here: `emits_js`, the transforms and
-    // `print_js_file` (the same for the declarations). `program_emit` runs the
-    // prints on another thread.
+    /// Go `transformFile` and `printFile` of `Program.Emit`, one after the
+    /// other. `on_js_transformed` as in `transform`.
     #[must_use]
     pub fn emit(
         mut self,
         host: &Rc<EmitHost>,
         on_js_transformed: impl FnOnce(&EmitContext),
     ) -> EmitResult {
+        let emit_context = self.spare_memory.new_emit_context();
+        let outputs = self.transform(host, &emit_context, on_js_transformed);
+        self.print(outputs, &emit_context);
+        let spare_memory = self.spare_memory.clone();
+        let result = self.finish();
+        spare_memory.end_emit_context(&emit_context);
+        result
+    }
+
+    // Go: compiler/emitter.go:49 emitter.transform
+    /// Runs the JS and the declaration transforms of the file: the part of the
+    /// emit that uses the checker. `print` prints and writes the result.
+    /// `on_js_transformed` runs after the JS transforms.
+    // PORT: Go `emitJSFile` (emitter.go:203) and `emitDeclarationFile`
+    // (emitter.go:243) make the printers here. In the port the print step makes
+    // them (`print_js_file`, `print_declaration_file`).
+    pub(super) fn transform(
+        &mut self,
+        host: &Rc<EmitHost>,
+        emit_context: &Rc<EmitContext>,
+        on_js_transformed: impl FnOnce(&EmitContext),
+    ) -> Vec<Transformed> {
+        if self.ctx.err().is_some() {
+            return Vec::new();
+        }
         let _trace = trace("emit", "path", true, &|| {
             source_file_info(self.source_file).path().to_string()
         });
-        // ts#64649 (emitter.go:50-53): one emit context and one emit resolver
-        // for both outputs, so the d.ts part sees what the JS transforms
-        // wrote in the context.
-        let emit_context = self.spare_memory.new_emit_context();
+        // ts#64649: one emit context and one emit resolver for both outputs,
+        // so the d.ts part sees what the JS transforms wrote in the context.
         let emit_resolver = host.new_emit_resolver(emit_context.clone());
+        let mut outputs = Vec::new();
         if self.emits_js() {
             let _trace = trace("emitJsFileOrBundle", "jsFilePath", true, &|| {
                 self.paths.js_file_path().to_string()
             });
             let source_file = self.run_script_transformers(host, &emit_resolver);
-            on_js_transformed(&emit_context);
-            self.print_js_file(source_file, &emit_context);
+            on_js_transformed(emit_context);
+            outputs.push(Transformed::Js(source_file));
         }
         if self.emits_declarations() {
             let _trace = trace(
@@ -150,15 +181,31 @@ impl Emitter {
                 &|| self.paths.declaration_file_path().to_string(),
             );
             let (source_file, diags) = self.run_declaration_transformers(host, &emit_resolver);
-            self.print_declaration_file(source_file, diags, &emit_context);
+            if self.prints_declarations(diags) {
+                outputs.push(Transformed::Declarations(source_file));
+            }
         }
-        let spare_memory = self.spare_memory.clone();
-        let result = self.finish();
-        spare_memory.end_emit_context(&emit_context);
-        result
+        outputs
     }
 
-    /// The end of Go `emitter.emit`.
+    // Go: compiler/emitter.go:61 emitter.print
+    /// Prints and writes the outputs of `transform`. It asks no checker.
+    pub(super) fn print(&mut self, outputs: Vec<Transformed>, emit_context: &Rc<EmitContext>) {
+        if self.ctx.err().is_some() {
+            return;
+        }
+        let _trace = trace("emitPrint", "path", true, &|| {
+            source_file_info(self.source_file).path().to_string()
+        });
+        for output in outputs {
+            match output {
+                Transformed::Js(file) => self.print_js_file(file, emit_context),
+                Transformed::Declarations(file) => self.print_declaration_file(file, emit_context),
+            }
+        }
+    }
+
+    /// The end of Go `emitter.print`.
     #[must_use]
     pub fn finish(mut self) -> EmitResult {
         self.add_js_part();
@@ -247,7 +294,7 @@ impl Emitter {
     }
 
     /// The rest of Go `emitJSFile` after its transforms gave `source_file`.
-    pub fn print_js_file(&mut self, source_file: Node, emit_context: &Rc<EmitContext>) {
+    fn print_js_file(&mut self, source_file: Node, emit_context: &Rc<EmitContext>) {
         emit_test_panic(EmitTestPanic::JsPrint, self.source_file);
         let options = options();
 
@@ -305,40 +352,32 @@ impl Emitter {
             && !self.paths.declaration_file_path().is_empty()
     }
 
+    /// The part of Go `emitDeclarationFile` between its transforms and its
+    /// printer: keeps the diagnostics of the transforms. False when the file
+    /// gets no declaration output.
+    fn prints_declarations(&mut self, diags: Vec<Diagnostic>) -> bool {
+        let skip = !self.force_emit
+            && self.emit_only != EmitOnly::BuilderSignature
+            && (options().no_emit == Tristate::True
+                || is_emit_blocked(self.paths.declaration_file_path())
+                || !diags.is_empty());
+        for elem in diags {
+            // Add declaration transform diagnostics to emit diagnostics
+            self.emitter_diagnostics.add(elem);
+        }
+        self.emit_result.emit_skipped |= skip;
+        !skip
+    }
+
     /// The rest of Go `emitDeclarationFile` after its transforms gave
-    /// `source_file` and `diags`.
-    pub fn print_declaration_file(
-        &mut self,
-        source_file: Node,
-        diags: Vec<Diagnostic>,
-        emit_context: &Rc<EmitContext>,
-    ) {
+    /// `source_file`.
+    fn print_declaration_file(&mut self, source_file: Node, emit_context: &Rc<EmitContext>) {
         let options = options();
         let declaration_file_path = self.paths.declaration_file_path().to_string();
         let declaration_map_path = self.paths.declaration_map_path().to_string();
         let emit_declaration_map =
             self.emit_only != EmitOnly::BuilderSignature && options.declaration_map.is_true();
         let content_mapped_source = self.source_file;
-
-        let decl_blocked =
-            !diags.is_empty() && !self.force_emit && self.emit_only != EmitOnly::BuilderSignature;
-        for elem in diags {
-            // Add declaration transform diagnostics to emit diagnostics
-            self.emitter_diagnostics.add(elem);
-        }
-
-        if !self.force_emit
-            && self.emit_only != EmitOnly::BuilderSignature
-            && (options.no_emit == Tristate::True || is_emit_blocked(&declaration_file_path))
-        {
-            self.emit_result.emit_skipped = true;
-            return;
-        }
-
-        if decl_blocked {
-            self.emit_result.emit_skipped = true;
-            return;
-        }
 
         let printer_options = PrinterOptions {
             remove_comments: options.remove_comments.is_true(),
@@ -563,6 +602,9 @@ impl Emitter {
         text: &str,
         data: &mut WriteFileData,
     ) -> Result<(), String> {
+        if let Some(err) = self.ctx.err() {
+            return Err(err.to_string());
+        }
         match &self.write_file {
             Some(write_file) => write_file(file_name, text, data),
             None => crate::printer::EmitHost::write_file(

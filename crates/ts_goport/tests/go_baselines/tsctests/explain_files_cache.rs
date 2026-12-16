@@ -8,15 +8,13 @@
 //! processor diagnostics use absolute names (`processingDiagnostic.go:106`).
 //! After a syntax error Go never builds those diagnostics (`program.go:2031`),
 //! so the names are relative. The port built them when it made the program,
-//! and it printed the absolute name. The lines also read the CommonJS
-//! indicator that the binder sets, so the point where Go first reads the
-//! include processor diagnostics, before or after the bind, shows in them.
-//! In `tsc -b --watch` Go gives each program a new parse of a `.js` file, so
-//! a file that the port keeps for a later program must not show the bind of
-//! an earlier one before its own bind (R232 review, inputs A and B; case L
-//! of the loadparity2 check: a second project in the same cycle).
+//! and it printed the absolute name. The parser finds the CommonJS syntax of
+//! a file (ts#65073), so a file with only CommonJS syntax has its format line
+//! before and after the bind, and in each cycle of `tsc -b --watch` (R232
+//! review, inputs A and B; case L of the loadparity2 check: a second project
+//! in the same cycle).
 //! The expected lines of the first test are Go N's, the others Go's at pin
-//! 3e9236361fa9.
+//! 37bcb0e907ba.
 
 use ts_goport::execute::tsc::ExitStatus;
 use ts_goport::fswatch::{Event, EventKind};
@@ -89,11 +87,10 @@ fn tsc_output(files: &[(&str, &str)], args: &[&str]) -> String {
         .collect()
 }
 
-// Go `ast.IsExternalOrCommonJSModule` reads the CommonJS indicator that the
-// binder sets. With `moduleDetection: legacy` the parser gives a file with
-// only CommonJS syntax no external module indicator. tsc binds before
-// `ExplainFiles`, so a.js and b.js get the format line and c.js does not.
-// The expected lines are Go's (pin 3e9236361fa9).
+// Go `ast.IsExternalOrCommonJSModule` reads the CommonJS indicator. With
+// `moduleDetection: legacy` the parser gives a file with only CommonJS syntax
+// no external module indicator. a.js and b.js get the format line and c.js
+// does not. The expected lines are Go's.
 #[test]
 fn explain_files_reads_the_bound_common_js_indicator() {
     let output = tsc_output(
@@ -145,18 +142,20 @@ fn root_dir_output(extra_args: &[&str]) -> String {
 }
 
 // tsc reads the include processor diagnostics in `GetProgramDiagnostics`,
-// before the bind (program.go:2078), so neither TS6059 nor `ExplainFiles`
-// has the CommonJS line of c.js. The expected lines are Go's.
+// before the bind. TS6059 and `ExplainFiles` have the CommonJS line of c.js.
+// The expected lines are Go's.
 #[test]
-fn root_dir_diagnostic_before_the_bind_has_no_common_js_line() {
+fn root_dir_diagnostic_before_the_bind_has_the_common_js_line() {
     let output = root_dir_output(&[]);
     let want = format!(
         concat!(
             "error TS6059: File '{p}/src/c.js' is not under 'rootDir' '{p}/src/sub'. 'rootDir' is expected to contain all source files.\n",
             "  The file is in the program because:\n",
             "    Matched by default include pattern '**/*'\n",
+            "  File is CommonJS module because 'package.json' was not found\n",
             "src/c.js\n",
             "   Matched by default include pattern '**/*'\n",
+            "   File is CommonJS module because 'package.json' was not found\n",
             "src/sub/a.ts\n",
             "   Matched by default include pattern '**/*'\n",
             "   File is CommonJS module because 'package.json' was not found\n",
@@ -234,11 +233,10 @@ fn build_watch_cycles(files: &[(&str, &str)], args: &[&str], edit: (&str, &str))
 
 /// Input A of the R232 review: src/c.js has only CommonJS syntax and is
 /// outside `rootDir`, so TS6059 explains it. `tsc -b` without
-/// `incremental` builds the TS6059 chain before any bind. Go parses c.js
-/// again for the program of each cycle, so the chain of cycle 2 has no
-/// CommonJS line either. The port kept the parse of c.js, bound by cycle 1,
-/// and printed the line in cycle 2. The expected lines are Go's
-/// (`tsgo-oracle-3e9236361fa9 -b tsconfig.json --watch`, edit of a.ts).
+/// `incremental` builds the TS6059 chain before any bind. The parser finds
+/// the CommonJS syntax (ts#65073), so each cycle has the CommonJS line. The
+/// expected lines are Go's (`tsgo-oracle-37bcb0e907ba -b tsconfig.json
+/// --watch`, edit of a.ts).
 fn build_watch_root_dir_chain(extra_args: &[&str]) {
     let mut args = vec!["-b", "tsconfig.json", "--watch", "--pretty", "false"];
     args.extend_from_slice(extra_args);
@@ -262,14 +260,11 @@ fn build_watch_root_dir_chain(extra_args: &[&str]) {
         "error TS6059: File '{PROJECT}/src/c.js' is not under 'rootDir' '{PROJECT}/src/sub'. 'rootDir' is expected to contain all source files.\n"
     );
     let chain = format!(
-        "  The file is in the program because:\n    Matched by include pattern 'src' in '{PROJECT}/tsconfig.json'\n"
+        "  The file is in the program because:\n    Matched by include pattern 'src' in '{PROJECT}/tsconfig.json'\n  File is CommonJS module because '{PROJECT}/package.json' does not have field \"type\"\n"
     );
-    assert_eq!(first, format!("{ts5055}{ts6059}{chain}"), "cycle 1");
-    assert_eq!(
-        second,
-        format!("{ts5055}{ts6059}{chain}{ts6059}"),
-        "cycle 2"
-    );
+    for (cycle, lines) in [("cycle 1", first), ("cycle 2", second)] {
+        assert_eq!(lines, format!("{ts5055}{ts6059}{chain}"), "{cycle}");
+    }
 }
 
 #[test]
@@ -304,12 +299,11 @@ fn src_explain_lines(output: &str) -> String {
     block
 }
 
-/// Input B of the R232 review: `--explainFiles` and `noEmit`. Cycle 1
-/// binds before `ExplainFiles`, so both files get the format line. Cycle 2
-/// gives a.ts a syntax error, so Go binds nothing, and its new parse of
-/// c.js has no CommonJS indicator. The port kept the parse of c.js, bound
-/// by cycle 1, and printed the line in cycle 2. The expected lines are
-/// Go's (`tsgo-oracle-3e9236361fa9 -b tsconfig.json --watch --explainFiles`).
+/// Input B of the R232 review: `--explainFiles` and `noEmit`. In cycle 1
+/// both files get the format line. Cycle 2 gives a.ts a syntax error, so Go
+/// binds nothing. a.ts is no module then, and c.js keeps its line. The
+/// expected lines are Go's (`tsgo-oracle-37bcb0e907ba -b tsconfig.json
+/// --watch --explainFiles`).
 fn build_watch_explain_files_after_a_syntax_error(extra_args: &[&str]) {
     let mut args = vec![
         "-b",
@@ -346,7 +340,7 @@ fn build_watch_explain_files_after_a_syntax_error(extra_args: &[&str]) {
     );
     assert_eq!(
         src_explain_lines(&second),
-        format!("src/a.ts\n{matched}src/c.js\n{matched}"),
+        format!("src/a.ts\n{matched}src/c.js\n{matched}{format}"),
         "cycle 2:\n{second}"
     );
 }
@@ -386,12 +380,11 @@ fn without_lib_lines(output: &str) -> String {
 /// Case L of the loadparity2 Go note check: shared/s.js has only CommonJS
 /// syntax and is in projects p1 and p2, outside both `rootDir`s, so TS6059
 /// explains it before any bind. With `--singleThreaded` p2 builds after p1
-/// in one cycle. Go parses s.js again for p2, so the p2 chain has no
-/// CommonJS line. The port gives p2 the parse that p1 bound
-/// (`BuildHost::watch_source_file`), and before this program's bind it
-/// must not read that bind (`IncludeProcessor::program_bound`). The
-/// expected lines are Go's (`tsgo-oracle-3e9236361fa9 -b tsconfig.json
-/// --watch --explainFiles --singleThreaded`, edit of p1/src/a.ts).
+/// in one cycle, and the port gives p2 the parse that p1 bound
+/// (`BuildHost::watch_source_file`). Each chain and each file line has the
+/// CommonJS line. The expected lines are Go's (`tsgo-oracle-37bcb0e907ba -b
+/// tsconfig.json --watch --explainFiles --singleThreaded`, edit of
+/// p1/src/a.ts).
 #[test]
 fn build_watch_root_dir_chains_of_a_common_js_file_in_two_projects() {
     run_test_in_child(
@@ -428,6 +421,7 @@ fn build_watch_root_dir_chains_of_a_common_js_file_in_two_projects() {
                         "error TS6059: File '{root}/shared/s.js' is not under 'rootDir' '{root}/{p}/src'. 'rootDir' is expected to contain all source files.\n",
                         "  The file is in the program because:\n",
                         "    Matched by include pattern '../shared' in '{root}/{p}/tsconfig.json'\n",
+                        "  File is CommonJS module because '{root}/package.json' does not have field \"type\"\n",
                     ),
                     root = PROJECT,
                     p = p
@@ -441,7 +435,9 @@ fn build_watch_root_dir_chains_of_a_common_js_file_in_two_projects() {
                         "   File is CommonJS module because 'package.json' does not have field \"type\"\n",
                         "shared/s.js\n",
                         "   Matched by include pattern '../shared' in '{p}/tsconfig.json'\n",
+                        "   File is CommonJS module because '{root}/package.json' does not have field \"type\"\n",
                     ),
+                    root = PROJECT,
                     p = p,
                     ts = ts
                 )
