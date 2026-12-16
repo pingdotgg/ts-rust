@@ -1927,6 +1927,9 @@ impl Checker {
     /// the checker for each question. `round`: how many times they were lost.
     pub(crate) fn begin_emit(&mut self, round: usize) -> EmitStatement {
         if self.frames.values.is_idle() {
+            if std::mem::take(&mut self.job.outputs().is_check_lost) {
+                self.check_lost_file();
+            }
             self.job.keep_changes();
         }
         let outputs = self.job.outputs();
@@ -1992,6 +1995,7 @@ impl Checker {
             Ended::AllLost => {
                 self.lose_memos(0);
                 self.job.is_lost = self.checking_file.is_some();
+                self.job.outputs().is_check_lost = !self.job.is_lost;
                 !self.job.is_lost
             }
         };
