@@ -94,7 +94,7 @@ impl Queue {
             // when the tasks can never finish (for example, Wait called from
             // inside one of them). The port panics instead.
             if !gostd::local::wait_pending() {
-                panic!(
+                std::panic!(
                     "background.Queue.Wait: {} task(s) can not finish on the dispatch thread",
                     self.wg.get()
                 );

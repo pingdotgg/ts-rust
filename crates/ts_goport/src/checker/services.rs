@@ -223,7 +223,7 @@ impl Checker {
         }
         // PORT: Go prints `node.Kind.String()`; the Rust kind name is the Debug text.
         panic!(
-            "Unexpected node kind in isValidPropertyAccess: {:?}",
+            "Unexpected node kind in isValidPropertyAccess: Kind{:?}",
             node.kind()
         );
     }

@@ -637,6 +637,15 @@ impl Checker {
         if r != 0 {
             return r;
         }
+        // The symbol that an exported declaration has in its module, and the
+        // one in the scope, which an import can have, too. In Go the id of a
+        // symbol whose type somebody has asked for is larger than all others.
+        let is_local = |s: SymbolId| s.export_symbol().is_some();
+        if is_local(s1) != is_local(s2) {
+            let exported = if is_local(s1) { s2 } else { s1 };
+            let is_first = is_local(s1) == exported.flags().intersects(SymbolFlags::VALUE);
+            return if is_first { -1 } else { 1 };
+        }
         // A member and the late bound member that Go makes from it and from
         // others with its name (checker.go:16438).
         let count = |s: SymbolId| s.declarations().len();
@@ -654,7 +663,7 @@ impl Checker {
     /// symbol ids in them. The name of a member with a unique symbol as its
     /// name is `__@<name>@<id>` (checker.go:23519). When all before the id
     /// is equal, Go compares the digits of the ids
-    /// (`Checker::compare_unique_symbols`).
+    /// (`Checker::compare_symbols_of`).
     fn compare_internal_names(&self, s1: SymbolId, s2: SymbolId) -> i32 {
         let (name1, name2) = (s1.name(), s2.name());
         let type1 = self.value_symbol_links_without_id(s1).name_type();
@@ -670,7 +679,7 @@ impl Checker {
         if r != 0 {
             return r;
         }
-        let order = self.compare_unique_symbols(type1, type2);
+        let order = self.compare_symbols_of(type1, type2);
         order.unwrap_or_else(|| self.compare_symbol_parts(type1.symbol(), type2.symbol()))
     }
 
@@ -1632,6 +1641,12 @@ impl Checker {
         let c = self.compare_symbol_parts(s1, s2);
         if c != 0 {
             return c;
+        }
+        // Two names without a declaration, as `A.B` and `B`.
+        if s1.check_flags().intersects(CheckFlags::UNRESOLVED)
+            && let Some(order) = self.compare_symbols_of(t1, t2)
+        {
+            return order;
         }
         self.compare_type_lists(&t1.alias().type_arguments(), &t2.alias().type_arguments())
     }

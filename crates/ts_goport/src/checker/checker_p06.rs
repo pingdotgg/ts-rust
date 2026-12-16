@@ -879,6 +879,10 @@ impl Checker {
             }
             SyntaxKind::BindingElement | SyntaxKind::VariableDeclaration => {
                 let name = node.name();
+                if name.is_nil() {
+                    // An empty place in an array pattern. Go reads `name.Kind`.
+                    crate::core::go_nil_dereference_at(0x0);
+                }
                 if is_binding_pattern(name) {
                     for el in name.elements() {
                         // mark individual names in binding pattern
@@ -1129,7 +1133,20 @@ pub(crate) fn is_misplaced_alias(alias: Node) -> bool {
         || module_name.is_some()
             && (!is_string_literal(module_name)
                 || is_module_block(statement.parent())
-                    && misplaced_module_error(statement, module_name).is_some())
+                    && misplaced_module_error(statement, module_name).is_some()
+                || has_wrong_attribute_value(statement))
+}
+
+/// True when Go `checkGrammarImportAttributeValues` finds an error.
+fn has_wrong_attribute_value(statement: Node) -> bool {
+    if is_import_equals_declaration(statement) {
+        return false;
+    }
+    let attributes = get_import_attributes(statement);
+    attributes.is_some()
+        && import_attributes_list_p06(attributes)
+            .into_iter()
+            .any(|attribute| !is_string_literal(attribute.value()))
 }
 
 // Go: checker/checker.go:5548 hasTypeJsonImportAttribute

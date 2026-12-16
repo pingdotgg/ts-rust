@@ -1190,6 +1190,12 @@ impl Checker {
             && !symbol.declarations().is_empty()
         {
             let node = walk_up_parenthesized_types(symbol.declarations()[0].parent());
+            if node.is_nil() {
+                // The type of `import()` with a synthetic default has the
+                // declarations of the module: a file, without a parent. Go
+                // reads `node.Kind`.
+                crate::core::go_nil_dereference_at(0x0);
+            }
             if is_type_alias_declaration(node) {
                 return self.get_symbol_of_declaration(node);
             }

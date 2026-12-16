@@ -6,7 +6,7 @@ use crate::checker::ValueSymbolLinks;
 use crate::flags::{CheckFlags, SymbolFlags};
 use goport_cell::atom::{Atom, Known};
 use goport_cell::heap::{Bump, raw};
-use goport_cell::list::{Column, List, Word};
+use goport_cell::list::{Column, Grow, List, Word};
 use goport_cell::table::{NameMap, NameMapIter};
 use goport_cell::{heap_struct, scalar_newtype};
 
@@ -539,7 +539,7 @@ heap_struct! {
         /// `ValueSymbolLinks::state`: 0 until a checker takes `links`.
         links_state, publish_links_state: u32 = LINKS + 4;
         /// `declarations`. A worker of a store can add some to a public symbol.
-        declarations_slot: List<Node> = DECLARATIONS;
+        declarations_slot: Grow<Node> = DECLARATIONS;
         /// The record of the other fields, or nil. A symbol whose value
         /// declaration is its first declaration and that has no other field
         /// of the record needs none: this is then its list of declarations.
@@ -558,7 +558,8 @@ heap_struct! {
     pub(crate) struct SymbolRare: (16) {
         members, set_members: SymbolTable = 0;
         /// In the place of element 0 of a `List<Node>`: `SymbolId::rare`.
-        value_declaration, set_value_declaration: Node = List::<Node>::FIRST;
+        /// `shared`: two workers can merge a late member into one symbol.
+        value_declaration, set_value_declaration: Node = List::<Node>::FIRST, shared;
         exports, set_exports: SymbolTable = 8;
         export_symbol, set_export_symbol: SymbolId = 12;
     }
@@ -589,7 +590,7 @@ impl SymbolId {
     }
     #[inline(always)]
     #[must_use]
-    pub fn declarations(self) -> List<Node> {
+    pub fn declarations(self) -> Grow<Node> {
         self.declarations_slot().plain()
     }
     #[inline(always)]
@@ -600,7 +601,7 @@ impl SymbolId {
     // The writes to a symbol that no other thread can find.
     #[inline(always)]
     #[cfg_attr(debug_assertions, track_caller)]
-    fn store_declarations(self, declarations: List<Node>) {
+    fn store_declarations(self, declarations: Grow<Node>) {
         raw::store32(self.bits(), DECLARATIONS, declarations.to_bits());
     }
     #[inline(always)]
@@ -623,7 +624,7 @@ impl SymbolId {
     /// Reads them in this order, because `add_shared_declarations` writes
     /// them the other way round: a new list is never seen with an old `rare`.
     #[inline(always)]
-    fn declarations_and_rare(self) -> (List<Node>, SymbolRare) {
+    fn declarations_and_rare(self) -> (Grow<Node>, SymbolRare) {
         let declarations = self.declarations();
         (declarations, self.rare())
     }
@@ -651,20 +652,20 @@ impl SymbolId {
         } else if node.is_nil() {
             self.set_rare(SymbolRare::NIL);
         } else if self.declarations().first() == Some(&node) {
-            self.set_rare(SymbolRare::of(self.declarations().to_bits()));
+            self.set_rare(SymbolRare::of(self.declarations().bits()));
         } else {
             self.rare_record(heap).set_value_declaration(node);
         }
     }
 
     #[inline]
-    pub fn set_declarations(self, declarations: List<Node>) {
+    pub fn set_declarations(self, declarations: Grow<Node>) {
         if self.rare().is_some() && self.record().is_nil() {
             assert!(
                 declarations.first() == Some(&self.value_declaration()),
                 "the value declaration must stay the first declaration"
             );
-            self.set_rare(SymbolRare::of(declarations.to_bits()));
+            self.set_rare(SymbolRare::of(declarations.bits()));
         }
         self.store_declarations(declarations);
     }
@@ -691,7 +692,7 @@ impl SymbolId {
     /// Adds flags and declarations to a symbol that other threads read and
     /// change at the same time. Declarations that are there already are not
     /// added again.
-    pub fn add_shared_declarations(self, heap: &Bump, flags: SymbolFlags, more: List<Node>) {
+    pub fn add_shared_declarations(self, heap: &Bump, flags: SymbolFlags, more: Grow<Node>) {
         raw::or32(self.bits(), FLAGS, flags.0);
         // A reader compares two words to know that `rare` is a list. With a
         // record, each field is one word.
@@ -700,7 +701,7 @@ impl SymbolId {
         let mut old = slot.plain();
         while !more.iter().all(|node| old.contains(node)) {
             let n = old.len();
-            let all = List::build(heap, n + more.len(), |i| {
+            let all = Grow::build(heap, n + more.len(), |i| {
                 if i < n { old[i] } else { more[i - n] }
             });
             let before = slot.replace(old, all);

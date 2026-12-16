@@ -776,6 +776,9 @@ impl Checker {
             t = self.get_return_type_from_annotation(declaration);
             if t.is_nil() {
                 if !node_is_missing(declaration.body()) {
+                    if self.has_frames() {
+                        self.wait_for_context(declaration);
+                    }
                     t = self.get_return_type_from_body(declaration, CheckMode::NORMAL);
                 } else {
                     t = self.any_type;
@@ -817,6 +820,18 @@ impl Checker {
             t = self.any_type;
         }
         self.finish_first(frame, sig.resolved_return_type(), t)
+    }
+
+    /// The check of a function in its context can find the return type in
+    /// another way (`assign_contextual_types`), so the type is not final before.
+    #[inline(never)]
+    fn wait_for_context(&mut self, declaration: Node) {
+        if (is_function_expression_or_arrow_function(declaration)
+            || is_object_literal_method(declaration))
+            && self.get(ContextChecked(declaration)) == NodeCheckFlags::NONE
+        {
+            self.never_final();
+        }
     }
 
     // Go: checker/checker.go:20487 getNonCircularReturnTypeOfSignature
@@ -971,6 +986,14 @@ impl Checker {
             }
             let (yield_types, next_types) =
                 self.check_and_aggregate_yield_operand_types(fn_, check_mode);
+            if yield_types.len() > 1 && yield_types.contains(&TypeId::NIL) {
+                // An operand of an async generator can have no awaited type. In
+                // a union of two or more types Go reads its flags, or its id
+                // when the other one of two is a union.
+                let id =
+                    yield_types.len() == 2 && yield_types[0].flags().intersects(TypeFlags::UNION);
+                crate::core::go_nil_dereference_at(if id { 0x8 } else { 0x0 });
+            }
             if !yield_types.is_empty() {
                 yield_type = self.get_union_type_ex(
                     &yield_types,

@@ -419,8 +419,10 @@ impl Pass {
             let run = std::panic::AssertUnwindSafe(|| self.run_jobs(me, check));
             if let Err(panic) = std::panic::catch_unwind(run) {
                 let mut state = self.lock();
-                state.panic = Some(panic);
+                // The first one is the reason. The others have waited for it.
+                state.panic.get_or_insert(panic);
                 self.stop(&mut state);
+                goport_cell::shared::give_up();
             }
             return;
         }
@@ -429,6 +431,7 @@ impl Pass {
         // `GOPORT_TRACE=1`.
         if let Err(panic) = crate::core::go_recover(|| self.run_jobs(me, check)) {
             drop(panic);
+            goport_cell::shared::give_up();
             Stats::add_redo(|| format!("checker {me} has a panic"));
             self.stop(&mut self.lock());
         }
@@ -889,6 +892,17 @@ impl Pass {
             })
         }));
         let limits = std::mem::take(&mut state.limits);
+        // In Go another file comes first and finds an error in this one. When
+        // the values of this one depend on the order, its own errors can be
+        // others then: where a circle begins decides which one it is.
+        let is_after_other = |e: &LaterError| {
+            !e.is_public
+                && self.goes_before(e.job, e.file)
+                && state.cycles.contains(&e.file)
+                && !results[e.file].own.iter().any(|own| is_same(own, &e.error))
+        };
+        let order_shows = errors.iter().any(is_after_other);
+        state.order_shows |= order_shows;
         let mut again = Self::files_with_cycles(&mut state);
         // In Go the check of the file can lose the error, too. Also when the job
         // has it: it can come from a check that the job does only because another

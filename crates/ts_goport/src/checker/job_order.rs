@@ -241,8 +241,8 @@ impl Checker {
         }
     }
 
-    /// The last import with a declaration of a name in `t`, or nil. Only a file
-    /// that comes after the declarations of all names in `t` can make `t`. So
+    /// The last import with a declaration of a name in `t`, or with its type
+    /// node, or nil. Only a file that comes after all of these can make `t`. So
     /// there is none when this file has one of them.
     fn last_import_of(&self, t: TypeId) -> Node {
         if !self.shared_rules.imports || self.is_of_start(t) {
@@ -255,16 +255,14 @@ impl Checker {
         if is_before { last } else { Node::NIL }
     }
 
-    /// Sets `last` to the last checked file with a declaration of a name in `t`.
+    /// Sets `last` to the last checked file that `t` needs (`last_import_of`).
     fn last_file_of(&self, t: TypeId, last: &mut Node, budget: &mut u32) {
         if *budget == 0 {
             return;
         }
         *budget -= 1;
         let symbol = t.symbol();
-        if symbol.is_some()
-            && let Some(&declaration) = symbol.declarations().first()
-        {
+        let mut add = |declaration: Node| {
             let file = get_source_file_of_node(declaration);
             if file != *last
                 && (last.is_nil() || self.compare_nodes(*last, file) < 0)
@@ -272,6 +270,20 @@ impl Checker {
             {
                 *last = file;
             }
+        };
+        if symbol.is_some()
+            && let Some(&declaration) = symbol.declarations().first()
+        {
+            add(declaration);
+        }
+        // Some types are found by their type node, not only by names.
+        if t.object_flags().intersects(ObjectFlags::REFERENCE) {
+            let node = t.as_type_reference().node();
+            if node.is_some() {
+                add(node);
+            }
+        } else if t.flags().intersects(TypeFlags::CONDITIONAL) {
+            add(t.as_conditional_type().root().node());
         }
         self.for_each_part(t, &mut |part| self.last_file_of(part, last, budget));
     }
@@ -760,12 +772,13 @@ impl Checker {
 
     // ── The ids of symbols ────────────────────────────────────────────
 
-    /// Go compares the ids in the names of two unique symbols, with these types
-    /// (utilities.go:385). They are in the order in which the checkers asked
-    /// for the symbols: Go counts the symbols of all checkers together. So are
-    /// the numbers of the types. An import can have asked before this file.
-    /// None when other files decide.
-    pub fn compare_unique_symbols(&self, t1: TypeId, t2: TypeId) -> Option<i32> {
+    /// Go compares the ids of two symbols, with these types: in the names of
+    /// unique symbols (utilities.go:385), and of two type names without a
+    /// declaration (`A.B` and `B`, utilities.go:390). They are in the order in
+    /// which the checkers asked for the symbols: Go counts the symbols of all
+    /// checkers together. So are the numbers of the types. An import can have
+    /// asked before this file. None when other files decide.
+    pub fn compare_symbols_of(&self, t1: TypeId, t2: TypeId) -> Option<i32> {
         let types = [t1, t2];
         let imports = types.map(|t| self.last_import_of(t));
         let has_import = imports.iter().any(|import| import.is_some());

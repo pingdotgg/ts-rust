@@ -106,7 +106,8 @@ pub struct FileJob {
     /// The check of the file must begin again (`Ended::AllLost`).
     pub(super) is_lost: bool,
     /// The check of the file can lose an error that others find: in a print
-    /// inside of a print, or of a callback that a callback has added.
+    /// inside of a print, of a callback that a callback has added, or in the
+    /// body of a `with` statement.
     pub hides_errors: bool,
     /// A computation that has lost an error in this way is lost itself. When it
     /// runs again, it can report the error: Go keeps the value of the first run.
@@ -299,10 +300,10 @@ pub(crate) struct ForeignNodes {
     /// True for each of `files` that the running pass does not check, as the
     /// ones that an incremental check leaves out.
     without_job: Vec<AtomicBool>,
-    /// For two types that are identical in one direction only: the files whose
-    /// jobs have asked, each with the source that it asked for first
-    /// (`Checker::asks_one_direction`).
-    directions: Mutex<FxHashMap<(TypeId, TypeId), Vec<(Node, TypeId)>>>,
+    /// The questions that the first file of a checker of Go answers for its
+    /// other files, too: the files that have asked, each with the answer that
+    /// it gave (`Checker::asks_first`).
+    questions: Mutex<FxHashMap<(TypeId, TypeId), Vec<(Node, u32)>>>,
     /// The facts with an error, by `Slot::code` (`Checker::read_in_text`).
     facts_with_error: Mutex<FxHashSet<u64>>,
 }
@@ -336,7 +337,7 @@ impl ForeignNodes {
         let nodes = Self {
             without_job: nodes.iter().map(|_| AtomicBool::new(false)).collect(),
             files: nodes,
-            directions: Mutex::default(),
+            questions: Mutex::default(),
             facts_with_error: Mutex::default(),
         };
         for file in files {
@@ -399,14 +400,17 @@ impl ForeignNodes {
     }
 
     /// The unused private members that another file uses: the index of that file,
-    /// and the member.
+    /// and each declaration of the member.
     pub fn hidden_uses(&self) -> Vec<(usize, Node)> {
         let mut hidden = Vec::new();
         for found in self.files.iter().flatten().filter_map(OnceLock::get) {
             let found = found.lock().unwrap_or_else(PoisonError::into_inner);
             let uses = found.uses.iter();
-            let uses = uses.filter(|(member, _)| found.unused.contains(member));
-            hidden.extend(uses.map(|&(member, user)| (user, member.value_declaration())));
+            for &(member, user) in uses.filter(|(member, _)| found.unused.contains(member)) {
+                // Go reports each declaration of a member.
+                let declarations = member.declarations().into_iter();
+                hidden.extend(declarations.map(|declaration| (user, declaration)));
+            }
         }
         hidden
     }
@@ -874,22 +878,31 @@ impl Checker {
         }
     }
 
-    /// Runs `report` for the type of `declaration`. The check of a file asks for
-    /// the type of the member that a parameter property declares, not for that
-    /// of the parameter. When the member has another declaration before this one,
-    /// only who uses the parameter finds the error.
+    /// Runs `report` for the type of `declaration`. When the check of its file
+    /// does not ask for this type, only who uses the declaration finds the error.
     pub(crate) fn report_declaration(&mut self, declaration: Node, report: impl FnOnce(&mut Self)) {
-        if self.has_frames()
-            && is_parameter_property_declaration(declaration, declaration.parent())
-            && self
-                .get_symbol_of_declaration(declaration)
-                .value_declaration()
-                != declaration
-        {
+        if self.has_frames() && self.only_readers_ask(declaration) {
             self.report_to_reader(report);
         } else {
             report(self);
         }
+    }
+
+    /// The check of a file asks for the type of the member that a parameter
+    /// property declares. That is not the one of the parameter when the member
+    /// has another declaration before this one. For a binding pattern it asks
+    /// only for the types of the parts, and it leaves out a parameter with an
+    /// initializer in a function without a body (checker.go:6038 to 6072).
+    fn only_readers_ask(&mut self, declaration: Node) -> bool {
+        if is_parameter_property_declaration(declaration, declaration.parent())
+            && (self.get_symbol_of_declaration(declaration)).value_declaration() != declaration
+        {
+            return true;
+        }
+        is_binding_pattern(declaration.name())
+            || declaration.initializer().is_some()
+                && is_part_of_parameter_declaration(declaration)
+                && node_is_missing(get_containing_function(declaration).body())
     }
 
     /// Runs a trial (`try_out`): Go does not always do this work here. So no
@@ -1022,36 +1035,46 @@ impl Checker {
 
     /// `source` and `target` are identical in one direction only, because one
     /// of them is the type of `[]` (relater.go:3857). Go keeps one result for
-    /// both directions, so the file that asks first decides it for all files of
-    /// its checker. That is known only when two of them ask in the same way.
+    /// both directions, so the file that asks first decides it.
     pub(crate) fn asks_one_direction(&mut self, source: TypeId, target: TypeId) {
         self.never_final();
-        let file = self.job_order.file;
-        let Some(foreign) = self.foreign_nodes.get() else {
-            return;
-        };
-        if file.is_nil() || self.job.is_lost {
-            return;
-        }
-        let mut directions = (foreign.directions.lock()).unwrap_or_else(PoisonError::into_inner);
         let is_ordered = source.bits() < target.bits();
         let types = if is_ordered {
             (source, target)
         } else {
             (target, source)
         };
-        let asked = directions.entry(types).or_default();
-        if asked.iter().any(|&(other, _)| other == file) {
-            return;
+        self.asks_first(types, source.bits());
+    }
+
+    /// This job gives `answer` to a question about `types`. In Go the file that
+    /// asks first answers it for all files of its checker. When two of them
+    /// have another answer, the program is checked as Go does. True when any
+    /// two files have.
+    pub(crate) fn asks_first(&mut self, types: (TypeId, TypeId), answer: u32) -> bool {
+        let file = self.job_order.file;
+        let Some(foreign) = self.foreign_nodes.get() else {
+            return false;
+        };
+        if file.is_nil() || self.job.is_lost {
+            return false;
         }
-        let first_decides = asked.iter().any(|&(other, first)| {
-            first != source && (goes_before(other, file) || goes_before(file, other))
-        });
-        asked.push((file, source));
-        drop(directions);
-        if first_decides {
-            self.stop_workers("two files compare a type and that of `[]` in both directions");
+        let mut questions = (foreign.questions.lock()).unwrap_or_else(PoisonError::into_inner);
+        let asked = questions.entry(types).or_default();
+        let others = asked.iter().filter(|&&(_, first)| first != answer);
+        let (mut differs, mut decides) = (false, false);
+        for &(other, _) in others {
+            differs = true;
+            decides |= goes_before(other, file) || goes_before(file, other);
         }
+        if asked.iter().all(|&(other, _)| other != file) {
+            asked.push((file, answer));
+        }
+        drop(questions);
+        if decides {
+            self.stop_workers("the first of two files answers a question for both");
+        }
+        differs
     }
 
     /// Adds an error that Go has one time for each name: the first one. The mark
@@ -1292,6 +1315,10 @@ impl Checker {
         };
         if file == self.checking_file {
             return false;
+        }
+        if node.flags().intersects(NodeFlags::IN_WITH_STATEMENT) && foreign.has_job(file) {
+            // The job does not come to this code (`check_with_statement`).
+            self.stop_workers("a file needs the body of a `with` statement");
         }
         if (self.can_know_loop() || self.finds_alone()) && foreign.has_job(file) {
             // As for an error (`wait_to_share`). PERF: nobody looks for the

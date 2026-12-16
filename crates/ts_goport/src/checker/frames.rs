@@ -64,7 +64,7 @@ use goport_cell::cost::{CostId, value_of};
 use goport_cell::fact::{Fact, Write, commit, wait_for};
 use goport_cell::frames::{Ended, Group, Private, Statement};
 pub use goport_cell::frames::{FINAL, Time};
-use goport_cell::list::{List, Word};
+use goport_cell::list::{Grow, List, Word};
 use goport_cell::store_only::HAS_STORE;
 use goport_cell::stress::{Place as Pause, pause_at};
 use std::cell::Cell;
@@ -89,9 +89,9 @@ pub trait Slot: Copy {
 
     // For a slot that other threads see.
     /// True when `look` has found nothing because another thread commits a
-    /// group with this slot now. Who has seen another value of that group must
-    /// see this one, too. Or the value has a cost. Never when `look` does what
-    /// `wait` does.
+    /// group with this slot now, or did it a moment ago. Who has seen another
+    /// value of that group must see this one, too. Or the value has a cost.
+    /// Never when `look` does what `wait` does.
     #[inline(always)]
     fn is_held(self, _: &Checker) -> bool {
         false
@@ -494,7 +494,8 @@ impl Slot for Members {
     type Value = ResolvedMembers;
     #[inline(always)]
     fn look(self, _: &Checker, _: impl FnOnce(CostId)) -> Option<ResolvedMembers> {
-        Some(self.0.known_members())
+        // None, and not a nil value: then `Checker::look` asks `is_held`.
+        Some(self.0.known_members()).filter(|members| members.is_some())
     }
     #[inline(always)]
     fn store(self, _: &mut Checker, value: ResolvedMembers) {
@@ -1866,8 +1867,11 @@ impl Checker {
     fn older_state(&self) -> OlderState {
         let mut inferences = Vec::new();
         for (_, context) in &self.frames.contexts {
+            // `push` writes in place, so the list itself does not tell it.
+            let sites = context.intra_expression_inference_sites();
+            inferences.push(sites.len() as u32);
+            inferences.extend(sites.iter().map(|site| site.to_bits()));
             inferences.extend([
-                context.intra_expression_inference_sites().to_bits(),
                 context.inferred_type_parameters().to_bits(),
                 context.outer_return_mapper().to_bits(),
             ]);
@@ -1888,7 +1892,12 @@ impl Checker {
         let mut words = older.inferences.into_iter();
         for (_, context) in &self.frames.contexts {
             let mut next = || words.next().expect("each context has it");
-            context.set_intra_expression_inference_sites(List::from_bits(next()));
+            let mut sites = Grow::NIL;
+            for _ in 0..next() {
+                let site = IntraExpressionInferenceSite::from_bits(next());
+                sites = sites.push(&self.heap, site);
+            }
+            context.set_intra_expression_inference_sites(sites);
             context.set_inferred_type_parameters(List::from_bits(next()));
             context.set_outer_return_mapper(MapperId::from_bits(next()));
             self.set_inferences(context.inferences(), &mut words);
@@ -2338,9 +2347,11 @@ impl Checker {
             // A mark of a computation that asks for the newest type resolution.
             // When the resolution is first, it asks for that computation, meets
             // itself, and that is an error. So each job has to find out itself.
-            if let Some(resolution) = self.type_resolutions.last()
-                && let Some(mark) = self.frames.values.mark_before(code, resolution.time)
-            {
+            // The same for the mark of a cycle. A check inside of a value can
+            // read it, and who takes the value does not find the cycle.
+            let resolution = self.type_resolutions.last();
+            let time = resolution.map_or(0, |resolution| resolution.time);
+            if let Some(mark) = self.frames.values.mark_before(code, time) {
                 self.close_cycle(mark);
             }
             return S::Value::from_bits(self.read_word(word));

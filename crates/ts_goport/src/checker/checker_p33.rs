@@ -21,13 +21,13 @@ impl Checker {
         let object_literal = element.parent();
         let t = self.get_apparent_type_of_contextual_type(object_literal, context_flags);
         if t.is_some() {
-            // PERF: the symbol of this element has the same name, and no name type.
+            // PERF: the symbol of this element has no name type.
             if is_identifier(element.name()) {
-                let name = element.name().text_name();
                 // Go reads the links of the symbol here: it gets its id now.
                 let symbol = self.get_symbol_of_declaration(element);
                 self.value_symbol_links(symbol);
-                return self.get_type_of_property_of_contextual_type(t, name);
+                // Not the text of the node: with a `default` modifier the symbol is "default".
+                return self.get_type_of_property_of_contextual_type(t, symbol.name());
             }
             if self.has_bindable_name(element) {
                 // For a (non-symbol) computed property, there is no reason to look up the name

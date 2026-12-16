@@ -825,7 +825,7 @@ impl Checker {
         {
             f.deep_clone_node(node)
         } else {
-            panic!("unexpected access node kind: {:?}", node.kind())
+            panic!("unexpected access node kind: Kind{:?}", node.kind())
         }
     }
 

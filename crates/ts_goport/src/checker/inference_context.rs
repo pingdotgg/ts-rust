@@ -9,7 +9,7 @@
 
 use crate::prelude::*;
 use goport_cell::heap::{after, units};
-use goport_cell::list::Word;
+use goport_cell::list::{Grow, Word};
 
 goport_cell::heap_struct! {
     // Go: checker/checker.go:279 InferenceContext
@@ -33,10 +33,11 @@ goport_cell::heap_struct! {
         /// Inferred type parameters for function result
         inferred_type_parameters, set_inferred_type_parameters: List<TypeId> = 56;
         intra_expression_inference_sites, set_intra_expression_inference_sites:
-            List<IntraExpressionInferenceSite> = 60;
+            Grow<IntraExpressionInferenceSite> = 60;
         /// When the computation began that makes inferences in it. `FINAL`
-        /// after its end.
-        time, set_time: Time = 64;
+        /// after its end. `shared`: a public type can have a mapper of this
+        /// context.
+        time, set_time: Time = 64, shared;
     }
 
     /// Go `[]*InferenceInfo`: the count, and behind it the infos.
@@ -55,9 +56,9 @@ goport_cell::heap_struct! {
         /// Type parameter for which inferences are being made
         type_parameter, set_type_parameter: TypeId = 0;
         /// Candidates in covariant positions in decreasing depth order
-        candidates, set_candidates: List<TypeId> = 4;
+        candidates, set_candidates: Grow<TypeId> = 4;
         /// Candidates in contravariant positions
-        contra_candidates, set_contra_candidates: List<TypeId> = 8;
+        contra_candidates, set_contra_candidates: Grow<TypeId> = 8;
         /// Implied arity (or -1)
         implied_arity, set_implied_arity: i32 = 16;
         priority_bits, set_priority_bits: i16 = 20;

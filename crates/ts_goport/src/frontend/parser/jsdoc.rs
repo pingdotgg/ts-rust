@@ -502,20 +502,20 @@ impl<'a> Parser<'a> {
                         state = JsdocState::SavingComments;
                         push_comment!(asterisk);
                     } else {
-                        assert!(
-                            state == JsdocState::BeginningOfLine,
-                            "state must be BeginningOfLine"
-                        );
+                        if state != JsdocState::BeginningOfLine {
+                            panic!("state must be BeginningOfLine");
+                        }
                         // Ignore the first asterisk on a line
                         state = JsdocState::SawAsterisk;
                         indent += asterisk.len() as i32;
                     }
                 }
                 SyntaxKind::WhitespaceTrivia => {
-                    assert!(
-                        state != JsdocState::SavingComments && state != JsdocState::SavingBackticks,
-                        "whitespace shouldn't come from the scanner while saving top-level comment text"
-                    );
+                    if state == JsdocState::SavingComments || state == JsdocState::SavingBackticks {
+                        panic!(
+                            "whitespace shouldn't come from the scanner while saving top-level comment text"
+                        );
+                    }
                     // only collect whitespace if we're already saving comments or have just crossed the comment indent margin
                     let whitespace = self.scanner.token_text();
                     let len = whitespace.len() as i32;
@@ -616,10 +616,9 @@ impl<'a> Parser<'a> {
         comments.clear();
         self.jsdoc_comments_space = comments;
 
-        assert!(
-            !(!comment_parts.is_empty() && !tags.is_empty() && comments_pos == -1),
-            "having parsed tags implies that the end of the comment span should be set"
-        );
+        if !comment_parts.is_empty() && !tags.is_empty() && comments_pos == -1 {
+            panic!("having parsed tags implies that the end of the comment span should be set");
+        }
 
         let tags_node_list = if tags_pos != -1 {
             self.new_node_list(TextRange::new(tags_pos, tags_end), &tags)
@@ -717,10 +716,9 @@ impl<'a> Parser<'a> {
 
     // Go: jsdoc.go:460 parseTag
     pub(crate) fn parse_tag(&mut self, tags: &[Node], margin: i32) -> Node {
-        assert!(
-            self.token == SyntaxKind::AtToken,
-            "should be called only at the start of a tag"
-        );
+        if self.token != SyntaxKind::AtToken {
+            panic!("should be called only at the start of a tag");
+        }
         let start = self.scanner.token_start();
         self.next_token_js_doc();
 
@@ -796,7 +794,9 @@ impl<'a> Parser<'a> {
             "import" => self.parse_import_tag(start, tag_name, margin, indent_text),
             _ => self.parse_unknown_tag(start, tag_name, margin, indent_text),
         };
-        assert!(!tag.is_nil(), "tag should not be nil");
+        if tag.is_nil() {
+            panic!("tag should not be nil");
+        }
         tag
     }
 
@@ -835,7 +835,9 @@ impl<'a> Parser<'a> {
         let mut state = JsdocState::BeginningOfLine;
         let mut backtick_count = 0;
         let mut in_fenced_code_block = false;
-        assert!(indent >= 0, "indent must be a natural number");
+        if indent < 0 {
+            panic!("indent must be a natural number");
+        }
         let mut margin = -1;
         // PORT: Go `pushComment` closure, as a macro (see parseJSDocCommentWorker).
         macro_rules! push_comment {
@@ -891,10 +893,11 @@ impl<'a> Parser<'a> {
                     break;
                 }
                 SyntaxKind::WhitespaceTrivia => {
-                    assert!(
-                        state != JsdocState::SavingComments && state != JsdocState::SavingBackticks,
-                        "whitespace shouldn't come from the scanner while saving comment text"
-                    );
+                    if state == JsdocState::SavingComments || state == JsdocState::SavingBackticks {
+                        panic!(
+                            "whitespace shouldn't come from the scanner while saving comment text"
+                        );
+                    }
                     let whitespace = self.scanner.token_text();
                     let len = whitespace.len() as i32;
                     // if the whitespace crosses the margin, take only the whitespace that passes the margin
@@ -1894,10 +1897,9 @@ impl<'a> Parser<'a> {
 
     // Go: jsdoc.go:1222 tryParseChildTag
     fn try_parse_child_tag(&mut self, target: PropertyLikeParse, indent: i32) -> Node {
-        assert!(
-            self.token == SyntaxKind::AtToken,
-            "should only be called when at @"
-        );
+        if self.token != SyntaxKind::AtToken {
+            panic!("should only be called when at @");
+        }
         let start = self.scanner.token_full_start();
         self.next_token_js_doc();
 
