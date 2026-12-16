@@ -693,7 +693,7 @@ fn key_of_class(class: Node) -> Option<u128> {
 // Go: binder/binder.go:374 GetSymbolNameForPrivateIdentifier
 /// The name that the binder gave to private member `description` of the class
 /// of `containing_class_symbol`. For any other symbol (an interface, a merged
-/// copy of a class) no member has the name.
+/// copy of a class) no member has the name, and it is the name of Go.
 #[must_use]
 pub fn get_symbol_name_for_private_identifier_of_symbol(
     containing_class_symbol: SymbolId,
@@ -706,7 +706,7 @@ pub fn get_symbol_name_for_private_identifier_of_symbol(
             is_class_like(declaration) && declaration.symbol() == containing_class_symbol
         })
         .and_then(|&class| key_of_class(class))
-        .unwrap_or(u128::from(containing_class_symbol.bits()));
+        .unwrap_or_else(|| u128::from(symbol_handle_number(containing_class_symbol)));
     private_name(key, description)
 }
 
@@ -719,24 +719,42 @@ pub fn go_symbol_name(symbol: SymbolId) -> String {
 /// `go_symbol_name` for the name of a private member, else None.
 #[must_use]
 pub fn go_private_name(symbol: SymbolId) -> Option<String> {
-    if !symbol.name().is_internal() {
-        return None;
-    }
-    let rest = symbol
-        .name()
-        .as_str()
+    go_private_name_of(symbol.name().as_str(), |key| {
+        symbol
+            .declarations()
+            .iter()
+            .filter(|&&declaration| is_private_identifier(get_name_of_declaration(declaration)))
+            .map(|&declaration| get_containing_class(declaration))
+            .find(|&class| class.is_some() && key_of_class(class) == Some(key))
+    })
+}
+
+/// The text of Go for name `name` of a private member, else None.
+/// `class_of_key` finds the class with the key in the name.
+pub(crate) fn go_private_name_of(
+    name: &str,
+    class_of_key: impl FnOnce(u128) -> Option<Node>,
+) -> Option<String> {
+    let rest = name
         .strip_prefix(INTERNAL_SYMBOL_NAME_PREFIX)?
         .strip_prefix('#')?;
     let (key, description) = rest.split_once('@')?;
-    let key = key.parse::<u128>().ok()?;
-    let class = symbol
-        .declarations()
-        .iter()
-        .filter(|&&declaration| is_private_identifier(get_name_of_declaration(declaration)))
-        .map(|&declaration| get_containing_class(declaration))
-        .find(|&class| class.is_some() && key_of_class(class) == Some(key))?;
+    let class = class_of_key(key.parse().ok()?)?;
     let id = symbol_handle_number(class.symbol());
     Some(format!("{INTERNAL_SYMBOL_NAME_PREFIX}#{id}@{description}"))
+}
+
+/// The classes of `files` that declare private names, by their keys.
+pub(crate) fn private_name_classes(files: &[Node]) -> FxHashMap<u128, Node> {
+    let mut by_key = FxHashMap::default();
+    for &file in files {
+        let file = source_file(file);
+        let classes = file.file_bind.get().map(|bind| &bind.private_name_classes);
+        for (index, &class) in classes.into_iter().flatten().enumerate() {
+            by_key.insert(class_key(file.file_name(), index), class);
+        }
+    }
+    by_key
 }
 
 impl Binder<'_> {

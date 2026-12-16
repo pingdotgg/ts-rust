@@ -860,8 +860,10 @@ pub struct Checker {
     pub string_literal_types: FlatMap<Name, TypeId>,
     /// The types of long texts (`get_type_of_literal_text`), by `text_key`.
     pub long_string_literal_types: CacheKeyMap<TypeId>,
-    /// The name of a private member by the text of its literal type (`get_literal_text_of_symbol_name`).
+    /// The name of a private member by the text of its literal type (`get_literal_type_of_name`).
     pub private_literal_names: FxHashMap<Name, Name>,
+    /// The classes that declare private names, by the key in the names (`go_private_name_text`).
+    pub private_name_classes: std::cell::OnceCell<FxHashMap<u128, Node>>,
     pub number_literal_types: FxHashMap<NumberKey, TypeId>,
     pub nan_type: TypeId,
     pub bigint_literal_types: FxHashMap<PseudoBigIntKey, TypeId>,
@@ -1363,6 +1365,7 @@ impl Checker {
             string_literal_types: FlatMap::default(),
             long_string_literal_types: CacheKeyMap::default(),
             private_literal_names: FxHashMap::default(),
+            private_name_classes: std::cell::OnceCell::new(),
             number_literal_types: FxHashMap::default(),
             nan_type: TypeId::NIL,
             bigint_literal_types: FxHashMap::default(),

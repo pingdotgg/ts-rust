@@ -393,7 +393,7 @@ impl Checker {
                     let mut index_info = IndexInfoId::NIL;
                     if name_literal_type.is_some() || !is_late_bound_name(name.text()) {
                         if name_literal_type.is_nil() {
-                            name_literal_type = self.get_string_literal_type(name);
+                            name_literal_type = self.get_literal_type_of_name(name);
                         }
                         index_info = self.get_applicable_index_info(t, name_literal_type);
                     }

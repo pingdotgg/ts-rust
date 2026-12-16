@@ -713,14 +713,11 @@ impl Checker {
         // Go: nodebuilderimpl.go:2630 len(ast.SymbolName(propertySymbol)).
         // PORT: the name of every private identifier symbol of a class holds
         // the key of its class, where Go's holds the class's symbol id
-        // (`go_private_name`), so its Go length comes from the Go name.
+        // (`go_private_name_text`), so its Go length comes from the Go name.
         let name = symbol_name(property_symbol);
-        let name_length = if name.starts_with(INTERNAL_SYMBOL_NAME_PREFIX)
-            && let Some(go_name) = go_private_name(property_symbol)
-        {
-            go_len(&go_name)
-        } else {
-            go_len(name)
+        let name_length = match self.go_private_name_text(name) {
+            Some(go_name) => go_len(&go_name),
+            None => go_len(name),
         } as i32;
         nb_ctx_mut(b, |c| c.approximate_length += name_length + 1);
 

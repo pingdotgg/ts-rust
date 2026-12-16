@@ -933,7 +933,7 @@ impl Checker {
             let es_symbol_type = self.es_symbol_type;
             return self.get_applicable_index_info(t, es_symbol_type);
         }
-        let key_type = self.get_string_literal_type(name);
+        let key_type = self.get_literal_type_of_name(name);
         self.get_applicable_index_info(t, key_type)
     }
 
