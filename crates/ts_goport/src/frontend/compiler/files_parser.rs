@@ -1,7 +1,9 @@
 //! Go: compiler/filesparser.go (parse tasks, the files parser and
 //! `getProcessedFiles`).
 
-use super::file_loader::{ImportUsage, SyntheticImports, import_adds_file, import_usage};
+use super::file_loader::{
+    ImportUsage, SyntheticImports, import_adds_file, import_usage, keeps_loader_state,
+};
 use crate::frontend::prelude::*;
 use crate::gostd::slices::stable_sort_by;
 use crate::program::ThreadBudget;
@@ -727,7 +729,7 @@ impl FilesParser {
         // PERF: the state of the workers is freed beside the rest of the
         // load, as Go's GC frees it, or not at all, as the state of the loader.
         // The free thread (`goport-free`) is one for each process.
-        if super::file_loader::keeps_loader_state() {
+        if keeps_loader_state() {
             std::mem::forget(shared);
         } else {
             crate::execute::build::build_task::drop_in_background(shared);
@@ -1144,12 +1146,16 @@ impl FilesParser {
                 None
             };
         let mut resolved_modules: FxHashMap<Path, ModeAwareCache<Arc<ResolvedModule>>> =
-            FxHashMap::default();
+            FxHashMap::with_capacity_and_hasher(total_file_count, Default::default());
         let mut type_resolutions_in_file: FxHashMap<
             Path,
             ModeAwareCache<Rc<ResolvedTypeReferenceDirective>>,
         > = FxHashMap::default();
-        let mut source_file_meta_datas: FxHashMap<Path, SourceFileMetaData> = FxHashMap::default();
+        // `symlink_cache_seed` walks this map, so it needs the same order, and
+        // with it the same room, in each run. `total_file_count` also counts
+        // the files that only a load before `start_in_order` had.
+        let mut source_file_meta_datas: FxHashMap<Path, SourceFileMetaData> =
+            FxHashMap::with_capacity_and_hasher(self.data.len(), Default::default());
         let mut jsx_runtime_import_specifiers: Option<FxHashMap<Path, JsxRuntimeImportSpecifier>> =
             None;
         let mut import_helpers_import_specifiers: Option<FxHashMap<Path, Node>> = None;
@@ -1473,6 +1479,12 @@ impl FilesParser {
                         && task.lib_file.is_none()
                     {
                         self.add_imports(id, &sub_tasks);
+                    }
+                    // PERF: kept, as the rest of the loader state. A drop
+                    // writes to each package that they name (0.5 ms of the
+                    // 11 ms of this walk in Sentry).
+                    if keeps_loader_state() {
+                        sub_tasks.into_iter().for_each(std::mem::forget);
                     }
 
                     let task = &mut self.parser.tasks[id];
