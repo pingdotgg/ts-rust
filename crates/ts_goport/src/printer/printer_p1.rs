@@ -8,10 +8,10 @@ use crate::flags_macros::go_enum;
 use crate::frontend::scanner::{get_leading_comment_ranges, get_trailing_comment_ranges};
 use crate::gostd::debug::unexpected_kind;
 use crate::prelude::*;
-use crate::scanner_util::{file_has_unit, go_offset_after};
+use crate::scanner_util::{first_unit, go_offset_after};
 use crate::sourcemap::source::Source;
 use std::borrow::Cow;
-use std::cell::{Cell, OnceCell, RefMut};
+use std::cell::{Cell, RefMut};
 use std::ops::Deref;
 
 // Go: printer/printer.go:35 PrinterOptions
@@ -110,8 +110,6 @@ pub(crate) struct CurrentFile {
     pub(crate) original: Node,
     /// The pos and the result of the last `skip_trivia`.
     last_trivia: Cell<(i32, i32)>,
-    /// `file_has_unit` of the text.
-    has_unit: OnceCell<bool>,
 }
 
 impl CurrentFile {
@@ -121,7 +119,6 @@ impl CurrentFile {
             data: source_file(file),
             original: emit_context.most_original(file),
             last_trivia: Cell::new((-1, -1)),
-            has_unit: OnceCell::new(),
         })
     }
 
@@ -155,6 +152,10 @@ pub struct Printer {
     pub(crate) emit_context: Rc<EmitContext>,
     /// `enter_source_file` and `leave_source_file` set it.
     pub(crate) current_source_file: Option<CurrentFile>,
+    /// The offset of the first unit (`GO_STRING_MARKER`) in the text of the
+    /// current source file. Negative: not known yet.
+    // PERF: one compare for each token.
+    first_unit: i32,
     // PORT: a nil Go map is `None`. Go checks `uniqueHelperNames != nil`.
     pub(crate) unique_helper_names: Option<FxHashMap<String, Node>>,
     pub(crate) external_helpers_module_name: Node,
@@ -246,6 +247,7 @@ pub fn new_printer(
         options,
         emit_context: Rc::clone(&emit_context),
         current_source_file: None,
+        first_unit: -1,
         unique_helper_names: None,
         external_helpers_module_name: Node::NIL,
         next_list_element_pos: 0,
@@ -374,12 +376,14 @@ impl Printer {
     pub(crate) fn enter_source_file(&mut self, file: Node) -> Option<CurrentFile> {
         self.name_generator_source_file.set(file);
         let file = CurrentFile::new(&self.emit_context, file);
+        self.first_unit = -1;
         std::mem::replace(&mut self.current_source_file, file)
     }
 
     pub(crate) fn leave_source_file(&mut self, saved: Option<CurrentFile>) {
         let node = saved.as_ref().map_or(Node::NIL, |file| file.root);
         self.name_generator_source_file.set(node);
+        self.first_unit = -1;
         self.current_source_file = saved;
     }
 }
@@ -1433,14 +1437,24 @@ impl Printer {
         if position_is_synthesized(pos) {
             return pos;
         }
-        let len = token_string.len() as i32;
-        match &self.current_source_file {
-            // PORT: Go bytes. For a missing token the text at `pos` is another one.
-            Some(file) if *file.has_unit.get_or_init(|| file_has_unit(&file.text)) => {
-                go_offset_after(&file.text, pos, len)
-            }
-            _ => pos + len,
+        let end = pos + token_string.len() as i32;
+        if end > self.first_unit {
+            return self.token_end(pos, end);
         }
+        end
+    }
+
+    /// `end` in Go bytes. The text at `pos` is not the token when the token
+    /// is missing in the source, so it can hold a unit.
+    #[cold]
+    fn token_end(&mut self, pos: i32, end: i32) -> i32 {
+        let Some(file) = &self.current_source_file else {
+            return end;
+        };
+        if self.first_unit < 0 {
+            self.first_unit = first_unit(&file.text).map_or(i32::MAX, |at| at as i32);
+        }
+        go_offset_after(&file.text, pos, end - pos)
     }
 
     // Go: printer/printer.go:935 emitToken

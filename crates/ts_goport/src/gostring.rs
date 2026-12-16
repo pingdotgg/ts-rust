@@ -451,9 +451,10 @@ pub fn go_len(s: &str) -> usize {
 /// True when this process made a text that holds a unit (`GO_STRING_MARKER`).
 static ANY_UNIT: AtomicBool = AtomicBool::new(false);
 
-/// `contains_go_string_marker` for the text of a file.
-pub fn file_has_unit(text: &str) -> bool {
-    ANY_UNIT.load(Ordering::Relaxed) && contains_go_string_marker(text)
+/// The offset of the first unit in the text of a file.
+pub fn first_unit(text: &str) -> Option<usize> {
+    let any = ANY_UNIT.load(Ordering::Relaxed);
+    any.then(|| find_go_string_marker(text.as_bytes(), 0))?
 }
 
 /// `go_len` for the text of a file.
@@ -890,8 +891,6 @@ pub fn go_offset_before(text: &str, pos: i32) -> i32 {
 
 /// Go `pos+len` on the port offset `pos` of the port form `text`: the port
 /// offset that is `len` Go bytes after `pos`.
-// PERF: without a unit there, both forms have the same bytes.
-#[cold]
 pub fn go_offset_after(text: &str, pos: i32, len: i32) -> i32 {
     let end = pos + len;
     match text.as_bytes().get(pos as usize..end as usize) {
