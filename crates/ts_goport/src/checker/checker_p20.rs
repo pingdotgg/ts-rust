@@ -525,7 +525,14 @@ impl Checker {
         }
         if report_errors && !self.declaration_belongs_to_private_ambient_member(element) {
             let any_type = self.any_type;
-            self.report_implicit_any(element, any_type, WideningKind::NORMAL);
+            let report = |c: &mut Self| {
+                c.report_implicit_any(element, any_type, WideningKind::NORMAL);
+            };
+            if is_part_of_parameter_declaration(element) {
+                self.check_part_of_parameter(element, report);
+            } else {
+                report(self);
+            }
         }
         // When we're including the pattern in the type (an indication we're obtaining a contextual type), we
         // use a non-inferrable any type. Inference will never directly infer this type, but it is possible

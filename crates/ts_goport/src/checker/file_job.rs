@@ -619,6 +619,21 @@ impl Checker {
         self.with_special_errors(Reach::Later, compute)
     }
 
+    /// Runs `check` for a parameter or a part of its pattern. Without a body the
+    /// check of the parameter can end before it needs the type
+    /// (`check_variable_like_declaration`).
+    pub(crate) fn check_part_of_parameter<T>(
+        &mut self,
+        declaration: Node,
+        check: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        if self.has_frames() && node_is_missing(get_containing_function(declaration).body()) {
+            self.report_to_reader(check)
+        } else {
+            check(self)
+        }
+    }
+
     /// Runs a trial (`try_out`): Go does not always do this work here. So no
     /// other job gets a fact with an error, a callback or a node for its file.
     pub(super) fn find_alone<T>(&mut self, run: impl FnOnce(&mut Self) -> T) -> T {
@@ -731,6 +746,10 @@ impl Checker {
             job.reach[at] = job.reach[at].max(job.callback.unwrap_or_default());
             self.only_for_job();
         } else {
+            if self.serialization_level > 0 {
+                // In a text inside of a text it is lost (`keeps_errors`).
+                self.only_for_job();
+            }
             self.wait_to_share(Found::Error(at));
         }
         if is_foreign && self.job.reach[at] != Reach::All {

@@ -733,12 +733,19 @@ impl Checker {
                 }
                 let import_attributes_type =
                     self.get_type_from_import_attributes(get_import_attributes(node));
-                let resolved_module = self.resolve_external_module_name(
-                    node,
-                    node.module_specifier(),
-                    false, /*ignoreErrors*/
-                    import_attributes_type,
-                );
+                let resolve = |c: &mut Self| {
+                    c.resolve_external_module_name(
+                        node,
+                        node.module_specifier(),
+                        false, /*ignoreErrors*/
+                        import_attributes_type,
+                    )
+                };
+                let resolved_module = if self.has_frames() && is_misplaced_alias(node) {
+                    self.report_to_reader(resolve)
+                } else {
+                    resolve(self)
+                };
                 let exported_symbols = self.get_exports_of_module_worker_visit(
                     state,
                     resolved_module,
@@ -770,7 +777,14 @@ impl Checker {
                         diag::Module_0_has_already_exported_a_member_named_1_Consider_explicitly_re_exporting_to_resolve_the_ambiguity,
                         args![&specifier_text, id],
                     );
-                    self.add_diagnostic(diagnostic);
+                    // The check of a file asks only for the exports of the file.
+                    if self.has_frames() && !is_source_file(node.parent()) {
+                        self.report_to_reader(|c| {
+                            c.add_diagnostic(diagnostic);
+                        });
+                    } else {
+                        self.add_diagnostic(diagnostic);
+                    }
                 }
             }
             self.extend_export_symbols(symbols, nested_symbols, None, Node::NIL);
