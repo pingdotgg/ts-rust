@@ -49,6 +49,7 @@ impl UpdateReason {
     pub const REQUESTED_LANGUAGE_SERVICE_PROJECT_DIRTY: UpdateReason = UpdateReason(7);
     pub const REQUESTED_LOAD_PROJECT_TREE: UpdateReason = UpdateReason(8);
     pub const REQUESTED_LANGUAGE_SERVICE_WITH_AUTO_IMPORTS: UpdateReason = UpdateReason(9);
+    // Unloads unused configured projects and cleans the file cache.
     pub const IDLE_CLEAN_DISK_CACHE: UpdateReason = UpdateReason(10);
     pub const DID_CHANGE_CONFIG_FILE: UpdateReason = UpdateReason(11);
     // tsgo#4712
@@ -209,9 +210,9 @@ pub struct Session {
     // (see `run_pending_warm`).
     pub warm_auto_import_slow: Cell<bool>,
 
-    // idleCacheCleanTimer is a resettable timer for scheduling idle disk
-    // cache cleans. The timer resets on any file event (open, close,
-    // change, save, watch) and fires after 30 seconds of inactivity.
+    // idleCacheCleanTimer is a resettable timer for unloading unused projects
+    // and cleaning the file cache. The timer resets on any file event (open,
+    // close, change, save, watch) and fires after 30 seconds of inactivity.
     pub idle_cache_clean_timer: RefCell<Option<gostd::local::LocalTimer>>,
     // ts#64544. PORT: Go `idleCacheCleanWG` is dropped: the timer function
     // runs on the dispatch thread, so it never runs while Close waits.

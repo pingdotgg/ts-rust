@@ -688,8 +688,10 @@ pub fn perceived_os_root_length_for_watching(path_components: &[String]) -> i32 
         }
         return 1;
     }
-    if path_components[1] == "home" {
-        // Group /home/username into a single component
+    if path_components[1] == "home"
+        || stringutil_ls::equate_string_case_insensitive(&path_components[1], "Users")
+    {
+        // Group /home/username or /Users/username into a single component
         return std::cmp::min(3, length);
     }
     1

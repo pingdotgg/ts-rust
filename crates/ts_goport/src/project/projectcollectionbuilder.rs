@@ -396,6 +396,17 @@ impl ProjectCollectionBuilder {
             }
         }
 
+        // Projects that are still the default for API-opened files must be retained.
+        // ts#65160
+        for (path, file_name) in self.api_opened_files() {
+            if let Some(entry) = self.find_default_configured_project(&file_name, &path) {
+                let project = entry
+                    .value()
+                    .unwrap_or_else(|| crate::core::go_nil_dereference());
+                projects_to_close.remove(&project.borrow().config_file_path);
+            }
+        }
+
         for project_path in &projects_to_close {
             if let (Some(entry), true) = self
                 .configured_projects
@@ -862,7 +873,7 @@ impl ProjectCollectionBuilder {
     // solution tree built for a freshly opened overlay file). Every other configured
     // project is deleted, the inferred project roots are recomputed, and the config file
     // registry is cleaned up. This is the shared mechanism that keeps the set of loaded
-    // projects minimal for both LSP file opens and API file opens/closes.
+    // projects minimal for LSP file opens, idle cleanup, and API file opens/closes.
     pub fn cleanup_configured_projects(
         self: &Rc<Self>,
         retain: &FxHashSet<tspath::Path>,
@@ -1750,7 +1761,7 @@ impl ProjectCollectionBuilder {
         }
     }
 
-    // Go: project/projectcollectionbuilder.go:1072 findOrCreateDefaultConfiguredProjectWorker
+    // Go: project/projectcollectionbuilder.go:1131 findOrCreateDefaultConfiguredProjectWorker (ts#64936)
     // PORT: Go `*collections.SyncSet[searchNodeKey]` is a `RefCell<FxHashSet>`
     // and Go `collections.SyncMap` of configs is a `RefCell<FxHashMap>`.
     #[allow(clippy::too_many_arguments)]
@@ -1776,6 +1787,95 @@ impl ProjectCollectionBuilder {
             }
         };
 
+        // A nil LogTree suppresses logging during cached-match checks.
+        let config_may_contain_file =
+            |config: &tsoptions::ParsedCommandLine, logger: &Option<Rc<logging::LogTree>>| {
+                if config.file_names().is_empty() {
+                    // A solution config can still lead to a match through its references.
+                    logger.log("Project does not contain file (no root files)");
+                    return false;
+                }
+                // !!! what about declaration files in node_modules? wouldn't it be better to
+                //     check project inclusion if the project is already loaded?
+                if config.compiler_options().composite.is_true()
+                    && !config.file_names_by_path().contains_key(path)
+                {
+                    logger.log("Project does not contain file (by composite config inclusion)");
+                    return false;
+                }
+                true
+            };
+
+        // PORT: the results are Go's named results `included` and `direct`.
+        let file_inclusion = |project: &Project, logger: &Option<Rc<logging::LogTree>>| {
+            if !project.contains_file(path) {
+                logger.log("Project does not contain file");
+                return (false, false);
+            }
+            let direct = !project.is_source_from_project_reference(path);
+            if logger.is_some() {
+                logger.logf(&format!(
+                    "Project contains file {}",
+                    if direct {
+                        "directly"
+                    } else {
+                        "as a source of a referenced project"
+                    }
+                ));
+            }
+            (true, direct)
+        };
+
+        let visit = |node: &SearchNode| -> (bool, bool) {
+            let config_file_path = (self.to_path)(&node.config_file_name);
+            let config = self
+                .config_file_registry_builder
+                .find_or_acquire_config_for_file(
+                    &node.config_file_name,
+                    &config_file_path,
+                    path,
+                    node.load_kind,
+                    node.logger.fork("Acquiring config for open file"),
+                );
+            let Some(config) = config else {
+                node.logger
+                    .log("Config file for project does not already exist");
+                return (false, false);
+            };
+            configs
+                .borrow_mut()
+                .insert(config_file_path.clone(), config.clone());
+            if !config_may_contain_file(&config, &node.logger) {
+                return (false, false);
+            }
+
+            let Some(project) = self.find_or_create_project(
+                &node.config_file_name,
+                &config_file_path,
+                node.load_kind,
+                node.logger.clone(),
+            ) else {
+                node.logger.log("Project does not already exist");
+                return (false, false);
+            };
+
+            if node.load_kind == ProjectLoadKind::CREATE {
+                // Ensure project is up to date before checking for file inclusion
+                self.update_program(&*project, node.logger.clone());
+            }
+
+            let project = project
+                .value()
+                .unwrap_or_else(|| crate::core::go_nil_dereference());
+            let project = project.borrow();
+            file_inclusion(&project, &node.logger)
+        };
+
+        // PreprocessLevel sets up the shared visits before the workers for each level start.
+        // PORT: Go `sync.OnceValues(func() { return visit(node) })` is the node with its result.
+        type SharedVisit = Rc<(SearchNode, Cell<Option<(bool, bool)>>)>;
+        let mixed_visits: RefCell<FxHashMap<String, SharedVisit>> =
+            RefCell::new(FxHashMap::default());
         let search = core_bfs::breadth_first_search_parallel_ex(
             SearchNode {
                 config_file_name: config_file_name.to_string(),
@@ -1823,78 +1923,15 @@ impl ProjectCollectionBuilder {
                 Vec::new()
             },
             &mut |node: &SearchNode| -> (bool, bool) {
-                let config_file_path = (self.to_path)(&node.config_file_name);
-                let config = self
-                    .config_file_registry_builder
-                    .find_or_acquire_config_for_file(
-                        &node.config_file_name,
-                        &config_file_path,
-                        path,
-                        node.load_kind,
-                        node.logger.fork("Acquiring config for open file"),
-                    );
-                let Some(config) = config else {
-                    node.logger
-                        .log("Config file for project does not already exist");
-                    return (false, false);
+                let shared = mixed_visits.borrow().get(&node.config_file_name).cloned();
+                let Some(shared) = shared else {
+                    return visit(node);
                 };
-                configs
-                    .borrow_mut()
-                    .insert(config_file_path.clone(), config.clone());
-                if config.file_names().is_empty() {
-                    // Likely a solution tsconfig.json - the search will fan out to its references.
-                    node.logger
-                        .log("Project does not contain file (no root files)");
-                    return (false, false);
+                let (node, result) = &*shared;
+                if result.get().is_none() {
+                    result.set(Some(visit(node)));
                 }
-
-                if config.compiler_options().composite == Tristate::True {
-                    // For composite projects, we can get an early negative result.
-                    // !!! what about declaration files in node_modules? wouldn't it be better to
-                    //     check project inclusion if the project is already loaded?
-                    if !config.file_names_by_path().contains_key(path) {
-                        node.logger
-                            .log("Project does not contain file (by composite config inclusion)");
-                        return (false, false);
-                    }
-                }
-
-                let Some(project) = self.find_or_create_project(
-                    &node.config_file_name,
-                    &config_file_path,
-                    node.load_kind,
-                    node.logger.clone(),
-                ) else {
-                    node.logger.log("Project does not already exist");
-                    return (false, false);
-                };
-
-                if node.load_kind == ProjectLoadKind::CREATE {
-                    // Ensure project is up to date before checking for file inclusion
-                    self.update_program(&*project, node.logger.clone());
-                }
-
-                let value = project
-                    .value()
-                    .unwrap_or_else(|| crate::core::go_nil_dereference());
-                if value.borrow().contains_file(path) {
-                    let is_direct_inclusion =
-                        !value.borrow().is_source_from_project_reference(path);
-                    if node.logger.is_some() {
-                        node.logger.logf(&format!(
-                            "Project contains file {}",
-                            if is_direct_inclusion {
-                                "directly"
-                            } else {
-                                "as a source of a referenced project"
-                            }
-                        ));
-                    }
-                    return (true, is_direct_inclusion);
-                }
-
-                node.logger.log("Project does not contain file");
-                (false, false)
+                result.get().expect("set above")
             },
             core_bfs::BreadthFirstSearchOptions {
                 visited: Some(visited),
@@ -1902,20 +1939,63 @@ impl ProjectCollectionBuilder {
                     SearchNodeKey,
                     SearchNode,
                 >| {
-                    level.range(&mut |node: &SearchNode| -> bool {
-                        if node.load_kind == ProjectLoadKind::FIND
-                            && level.has(&SearchNodeKey {
-                                config_file_name: node.config_file_name.clone(),
-                                load_kind: ProjectLoadKind::CREATE,
-                            })
-                        {
-                            // Remove find requests when a create request for the same project is already present.
-                            level.delete(&SearchNodeKey {
-                                config_file_name: node.config_file_name.clone(),
-                                load_kind: node.load_kind,
-                            });
+                    mixed_visits.borrow_mut().clear();
+                    remove_redundant_find_requests(level, &mut |node: &SearchNode| -> bool {
+                        let config_path = (self.to_path)(&node.config_file_name);
+                        let (entry, _) = self
+                            .configured_projects
+                            .load(&ConfiguredProjectID(config_path));
+                        let project = entry.and_then(|entry| entry.value());
+                        if project.is_none_or(|project| project.borrow().program.is_none()) {
+                            return false;
+                        }
+                        let create_key = SearchNodeKey {
+                            config_file_name: node.config_file_name.clone(),
+                            load_kind: ProjectLoadKind::CREATE,
+                        };
+                        if !visited.borrow().contains(&create_key) {
+                            // Share the refresh while preserving each job's position and reference load kind.
+                            let mut node = node.clone();
+                            node.load_kind = ProjectLoadKind::CREATE;
+                            mixed_visits.borrow_mut().insert(
+                                create_key.config_file_name,
+                                Rc::new((node, Cell::new(None))),
+                            );
                         }
                         true
+                    });
+                    prune_after_cached_match(level, &mut |key: &SearchNodeKey| -> bool {
+                        if visited.borrow().contains(key) {
+                            return false;
+                        }
+                        let config_path = (self.to_path)(&key.config_file_name);
+                        let (entry, _) = self
+                            .configured_projects
+                            .load(&ConfiguredProjectID(config_path.clone()));
+                        let Some(project) = entry.and_then(|entry| entry.value()) else {
+                            return false;
+                        };
+                        let project = project.borrow();
+                        if project.is_dirty() {
+                            return false;
+                        }
+                        let (entry, _) =
+                            self.config_file_registry_builder.configs.load(&config_path);
+                        let Some(cached_config) = entry.and_then(|entry| entry.value()) else {
+                            return false;
+                        };
+                        let cached_config = cached_config.borrow();
+                        if cached_config.pending_reload != PendingReload::NONE {
+                            return false;
+                        }
+                        let (Some(config), Some(command_line)) =
+                            (&cached_config.command_line, &project.command_line)
+                        else {
+                            return false;
+                        };
+                        Rc::ptr_eq(config, command_line)
+                            && config_may_contain_file(config, &None)
+                            && file_inclusion(&project, &None).1
                     });
                 }),
             },
@@ -2919,6 +2999,53 @@ pub struct SearchNode {
 pub struct SearchNodeKey {
     pub config_file_name: String,
     pub load_kind: ProjectLoadKind,
+}
+
+// Go: project/projectcollectionbuilder.go:1089 removeRedundantFindRequests (ts#64936)
+pub fn remove_redundant_find_requests(
+    level: &core_bfs::BreadthFirstSearchLevel<SearchNodeKey, SearchNode>,
+    keep_find: &mut dyn FnMut(&SearchNode) -> bool,
+) {
+    let mut redundant_keys: Vec<SearchNodeKey> = Vec::new();
+    level.range(&mut |key, node| {
+        if key.load_kind != ProjectLoadKind::FIND {
+            return true;
+        }
+        let create_key = SearchNodeKey {
+            config_file_name: key.config_file_name.clone(),
+            load_kind: ProjectLoadKind::CREATE,
+        };
+        // Built projects can match at their earlier Find position.
+        if level.has(&create_key) && !keep_find(node) {
+            redundant_keys.push(key.clone());
+        }
+        true
+    });
+    for key in &redundant_keys {
+        level.delete(key);
+    }
+}
+
+// Go: project/projectcollectionbuilder.go:1111 pruneAfterCachedMatch (ts#64936)
+// Keep earlier candidates in the parallel search so they can still win.
+pub fn prune_after_cached_match(
+    level: &core_bfs::BreadthFirstSearchLevel<SearchNodeKey, SearchNode>,
+    is_cached_match: &mut dyn FnMut(&SearchNodeKey) -> bool,
+) {
+    let mut found_match = false;
+    let mut trailing_keys: Vec<SearchNodeKey> = Vec::new();
+    level.range(&mut |key, _| {
+        if found_match {
+            trailing_keys.push(key.clone());
+        } else {
+            found_match = is_cached_match(key);
+        }
+        true
+    });
+    // Collect before deleting to avoid skipping entries. Tail deletion keeps pruning linear.
+    for key in trailing_keys.iter().rev() {
+        level.delete(key);
+    }
 }
 
 // Go: project/projectcollectionbuilder.go:1067 searchResult

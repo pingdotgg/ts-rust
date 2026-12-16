@@ -1051,6 +1051,14 @@ impl Snapshot {
                 .err();
         }
 
+        // ts#64603
+        if change.reason == UpdateReason::IDLE_CLEAN_DISK_CACHE {
+            project_collection_builder.cleanup_configured_projects(
+                &FxHashSet::default(),
+                logger.fork("cleanupConfiguredProjects"),
+            );
+        }
+
         for uri in &change.resource_request.documents {
             project_collection_builder.did_request_file_exported(
                 uri,
