@@ -156,9 +156,11 @@ impl ThrottleGroup<'_> {
                 // PORT: on one thread nothing can free a slot while this
                 // waits; Go would block here forever.
                 Err(TrySendError::Full(())) => {
-                    panic!("ThrottleGroup: semaphore full on the dispatch thread")
+                    std::panic!("ThrottleGroup: semaphore full on the dispatch thread")
                 }
-                Err(TrySendError::Disconnected(())) => panic!("ThrottleGroup: semaphore closed"),
+                Err(TrySendError::Disconnected(())) => {
+                    std::panic!("ThrottleGroup: semaphore closed")
+                }
             }
             let result = fn_();
             // Release semaphore slot when done

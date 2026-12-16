@@ -734,7 +734,7 @@ fn slot_tables(id: u32, slot: &Mutex<Option<Arc<VersionTables>>>) -> Arc<Version
     slot.lock()
         .unwrap_or_else(PoisonError::into_inner)
         .clone()
-        .unwrap_or_else(|| panic!("program version {id} is released"))
+        .unwrap_or_else(|| std::panic!("program version {id} is released"))
 }
 
 /// A copy of the tables of the current program, for a new thread
@@ -927,7 +927,7 @@ fn go_frontend() -> Option<Rc<crate::frontend::compiler::NewProgram>> {
     let id = prog().id;
     let frontend = FRONTENDS.with(|frontends| frontends.borrow().get(&id).cloned());
     if frontend.is_none() && with_tables(|tables| tables.go.is_some()) {
-        panic!("the Go frontend program is read on the loading thread only");
+        std::panic!("the Go frontend program is read on the loading thread only");
     }
     frontend
 }
@@ -1076,7 +1076,7 @@ pub fn new_alias_resolver_program(
 pub fn load(config_path: &str) -> &'static GoProgram {
     match try_load(config_path) {
         Ok(program) => program,
-        Err(message) => panic!("cannot load program {config_path}: {message}"),
+        Err(message) => std::panic!("cannot load program {config_path}: {message}"),
     }
 }
 
@@ -2805,8 +2805,8 @@ impl InlineChecker {
         match self {
             InlineChecker::Unmade => Box::new(Checker::new(index)),
             InlineChecker::Made(checker) => checker,
-            InlineChecker::Busy => panic!("checker {index} in use"),
-            InlineChecker::Released => panic!("checker {index} used after its release"),
+            InlineChecker::Busy => std::panic!("checker {index} in use"),
+            InlineChecker::Released => std::panic!("checker {index} used after its release"),
         }
     }
 
@@ -2835,7 +2835,7 @@ pub fn release_checker(index: usize) {
     });
     // The drop runs outside the pool borrow.
     match slot {
-        Some(InlineChecker::Busy) => panic!("checker {index} released while in use"),
+        Some(InlineChecker::Busy) => std::panic!("checker {index} released while in use"),
         Some(slot) => slot.release(),
         None => {}
     }
@@ -3095,7 +3095,7 @@ pub fn send_type_checker_job_for_file<R: Send + 'static>(
 // for the call, so `f` must not ask for it again.
 pub fn with_checker_at<R>(index: usize, f: impl FnOnce(&mut Checker) -> R) -> R {
     let Some(worker) = worker_index() else {
-        panic!("checker {index} used off its worker thread");
+        std::panic!("checker {index} used off its worker thread");
     };
     assert!(
         worker == index,

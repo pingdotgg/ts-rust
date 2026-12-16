@@ -19,6 +19,9 @@
     non_snake_case
 )]
 
+#[macro_use(panic)]
+extern crate goport_util;
+
 // The port below the language service (crate split step 2): each module keeps its path.
 pub use goport_core::{
     alloc, ast, astdata, astnav, baseline, binder, checker, contentmapper, core, declarations,
