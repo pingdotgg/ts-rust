@@ -1600,7 +1600,8 @@ impl Checker {
             return known;
         }
         // A name does not depend on what its reader has read before.
-        let frame = self.begin();
+        let slot = NodeSymbol(node);
+        let frame = self.begin_fact(slot);
         let mut symbol = SymbolId::NIL;
         if !node_is_missing(node) {
             // PERF: the resolver builds the Go
@@ -1620,8 +1621,7 @@ impl Checker {
         } else {
             self.unknown_symbol
         };
-        // The search does not ask for the symbol of `node`.
-        self.finish(frame, NodeSymbol(node), resolved)
+        self.finish(frame, slot, resolved)
     }
 
     // Go: checker/checker.go:14171 getResolvedSymbolOrNil
@@ -1758,27 +1758,6 @@ impl Checker {
         self.check_not_canceled();
         self.produce_deferred_diagnostics();
         self.job.diagnostics.get_global_diagnostics()
-    }
-
-    // Go: checker/checker.go:14243 addDeferredDiagnostic
-    pub fn add_deferred_diagnostic(&mut self, callback: Rc<dyn Fn(&mut Checker)>) {
-        // It reports an error in most cases (`Checker::add_error`).
-        self.only_for_job();
-        self.add_callback(callback);
-    }
-
-    // Go: checker/checker.go:14247 produceDeferredDiagnostics
-    pub fn produce_deferred_diagnostics(&mut self) {
-        let callbacks = self.job.deferred_diagnostic_callbacks.clone();
-        let known = callbacks.len();
-        for cb in callbacks {
-            self.run_statement(|c| cb(c));
-        }
-        // The errors that these callbacks added are lost, as in Go.
-        if self.job.deferred_diagnostic_callbacks.len() > known {
-            self.cycle_decides();
-        }
-        self.job.deferred_diagnostic_callbacks = Vec::new();
     }
 
     /// Whether the error that the caller reports is stored: not while a type

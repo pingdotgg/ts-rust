@@ -132,6 +132,7 @@ impl<T: Word> IndexTable<T> {
     /// As `find`, but it reads as nil when this thread has no place for the
     /// index yet. For a fast path that has `find` on its slow path.
     // PERF: no call, so a small function gets no stack frame.
+    #[allow(clippy::inline_always)]
     #[inline(always)]
     #[must_use]
     pub fn find_near(&self, index: u32) -> Fact<T> {
@@ -163,6 +164,7 @@ impl Directory {
     /// The page with a number that this thread has no place for.
     #[cold]
     #[inline(never)]
+    #[allow(clippy::cast_possible_truncation)]
     fn later_page(&self, number: u32) -> u32 {
         if let Some(shared) = self.shared.get() {
             let newest = shared.newest.load(Ordering::Acquire);

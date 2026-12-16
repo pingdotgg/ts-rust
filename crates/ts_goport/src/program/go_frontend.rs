@@ -808,7 +808,11 @@ fn build_program(
     // PERF (serialgap1): the checker split of a one-program process runs
     // beside the rest of the load and the bind (`start_checker_associations`).
     if one_program {
-        if crate::fast_mode::enabled() && !super::has_files_to_share(np) {
+        let is_split = || {
+            crate::effect::rulerunner::depends_on_split(np.options())
+                || !super::has_files_to_share(np)
+        };
+        if crate::fast_mode::enabled() && is_split() {
             crate::fast_mode::check_as_go();
         }
         super::ls_program::start_checker_associations(np);

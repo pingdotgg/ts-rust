@@ -44,27 +44,26 @@ impl Checker {
         let mut known = self.get(slot);
         if known == NodeCheckFlags::NONE {
             let frame = self.begin_fact(slot);
-            let contains_undefined = self.compute_initializer_contains_undefined(declaration);
+            let Some(contains_undefined) = self.compute_initializer_contains_undefined(declaration)
+            else {
+                self.end(frame);
+                return true;
+            };
             known = self.get(slot);
-            if let Some(contains_undefined) = contains_undefined
-                && known == NodeCheckFlags::NONE
-            {
+            if known != NodeCheckFlags::NONE {
+                self.end_known(frame, slot);
+            } else {
                 known = NodeCheckFlags::INITIALIZER_IS_UNDEFINED_COMPUTED;
                 if contains_undefined {
                     known |= NodeCheckFlags::INITIALIZER_IS_UNDEFINED;
                 }
-                known = self.set(slot, known);
-            }
-            self.end(frame);
-            // Go returns true without a value for a circularity.
-            if contains_undefined.is_none() {
-                return true;
+                known = self.finish(frame, slot, known);
             }
         }
         known.intersects(NodeCheckFlags::INITIALIZER_IS_UNDEFINED)
     }
 
-    /// None for a circularity.
+    /// None for a circularity. Go then returns true and keeps no value.
     fn compute_initializer_contains_undefined(&mut self, declaration: Node) -> Option<bool> {
         if !self.push_type_resolution(
             TypeSystemEntity::Node(declaration),
