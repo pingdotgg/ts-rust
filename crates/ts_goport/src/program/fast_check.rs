@@ -312,12 +312,17 @@ struct State {
     cycle_errors: FxHashSet<(usize, usize, i32, i32)>,
     /// `check_backwards` has found other errors in a file.
     order_shows: bool,
+    /// The circles of types whose variances each file has read
+    /// (`JobOrder::circles`).
+    circles: Vec<(SymbolId, SymbolId, usize)>,
     /// The files whose answer is the same in each order of open types.
     known_order: FxHashSet<usize>,
     /// The files with an open order in the values of imports.
     open_orders: Vec<(usize, Vec<usize>)>,
     /// The errors that jobs found in other files.
     later_errors: Vec<LaterError>,
+    /// `FileJob::open_texts` of all jobs.
+    open_texts: Vec<usize>,
     /// How many values only one job knows, for all files that are done. When all
     /// files use a constant that needs itself (TS7022), each job computes all
     /// that depends on it again: 1,000 values for each file and more. Sentry
@@ -547,6 +552,7 @@ impl Pass {
         let has_limit = checker.limit_decides.take();
         let mut has_sign = checker.first_file_decides.take() || has_limit;
         let open_imports = checker.job_order.open_imports.take();
+        let circles = std::mem::take(&mut checker.job_order.circles);
         let is_open = checker.has_open_order.take() || !self.know_order(i, open_imports);
         let mut has_doubt = is_open && !has_sign;
         let private = checker.private_values();
@@ -562,6 +568,7 @@ impl Pass {
             has_lost_hidden: checker.job.has_lost_hidden,
             is_as_go: false,
         };
+        let open_texts = std::mem::take(&mut checker.job.open_texts);
         // Also the errors of the start in this file.
         let found = checker.job.diagnostics.all().iter();
         let cycle_errors = found.filter(|error| CYCLE_CODES.contains(&error.code));
@@ -630,10 +637,14 @@ impl Pass {
             state.cycles.push(i);
         }
         state.order_shows |= order_shows;
+        let circles = circles.into_iter();
+        (state.circles).extend(circles.map(|(circle, asked)| (circle, asked, i)));
         if is_known {
             state.known_order.insert(i);
         }
         state.cycle_errors.extend(cycle_errors);
+        let open_texts = open_texts.into_iter();
+        (state.open_texts).extend(open_texts.filter_map(|file| self.position[file.file_index()]));
         state.lookups.push(lookups);
         state.results[i] = Some(checked);
         state.queue.done(i);
@@ -783,6 +794,30 @@ impl Pass {
         files
     }
 
+    /// The files with other variances for a circle of types than their checker of
+    /// Go has: its first file that asks for one of the types decides, and asked
+    /// for another one. With these first files.
+    fn files_with_circles(&self, state: &mut State) -> Vec<usize> {
+        let place = |file: usize| place_in_go(self.files[file]);
+        let mut lines: FxHashMap<_, Vec<(usize, SymbolId)>> = FxHashMap::default();
+        for (circle, asked, file) in std::mem::take(&mut state.circles) {
+            let line = lines.entry((circle, place(file).0)).or_default();
+            line.push((file, asked));
+        }
+        let mut files = Vec::new();
+        for line in lines.values_mut() {
+            line.sort_unstable_by_key(|&(file, _)| place(file));
+            let (first, first_asked) = line[0];
+            let others = line.iter().filter(|&&(_, asked)| asked != first_asked);
+            let known = files.len();
+            files.extend(others.map(|&(file, _)| file));
+            if files.len() > known {
+                files.push(first);
+            }
+        }
+        files
+    }
+
     /// The result of each file of `files` from the checkers of Go. Each of them
     /// has only these files.
     fn check_again(
@@ -907,13 +942,42 @@ impl Pass {
         };
         let order_shows = errors.iter().any(is_after_other);
         state.order_shows |= order_shows;
+        let answered = foreign.as_ref().map(|foreign| foreign.answered_before());
+        let answered = answered.unwrap_or_else(|| Some(Vec::new()));
+        // The outputs of the jobs can have a type with the other answer.
+        let Some(answered) = answered.filter(|it| it.is_empty() || !self.works_after_check())
+        else {
+            Stats::add_redo(|| "the first of two files answers a question for both".to_owned());
+            return None;
+        };
         let mut again = Self::files_with_cycles(&mut state);
+        again.extend((answered.iter()).filter_map(|file| self.position[file.file_index()]));
+        again.extend(self.files_with_circles(&mut state));
         // In Go the check of the file can lose the error, too. Also when the job
         // has it: it can come from a check that the job does only because another
         // one has the value (the parameters of a function expression).
         let hidden = |e: &&LaterError| e.is_public && results[e.file].hides_errors;
         again.extend(errors.iter().filter(hidden).map(|error| error.file));
         again.extend((0..results.len()).filter(|&i| results[i].has_lost_hidden));
+        again.append(&mut state.open_texts);
+        // A check alone has found an error in a later file. In Go a file before
+        // both can have asked for the fact first, in another way. Then one checker
+        // checks all of them.
+        for error in errors.iter().filter(|error| !error.is_public) {
+            let (job, file) = (error.job, error.file);
+            let mut own = results[file].own.iter();
+            if results[job].is_as_go
+                && self.goes_before(job, file)
+                && !own.any(|own| is_same(own, &error.error))
+            {
+                let count = again.len();
+                let is_before = |&i: &usize| results[i].is_as_go && self.goes_before(i, job);
+                again.extend((0..results.len()).filter(is_before));
+                if again.len() > count {
+                    again.extend([job, file]);
+                }
+            }
+        }
         for (file, imports) in std::mem::take(&mut state.open_orders) {
             if !(imports.iter()).all(|import| state.known_order.contains(import)) {
                 again.push(file);

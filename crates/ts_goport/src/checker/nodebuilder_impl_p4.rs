@@ -311,6 +311,7 @@ impl Checker {
         if !nb_flags(b).intersects(NodeBuilderFlags::NO_TYPE_REDUCTION) {
             t = self.get_reduced_type(t);
         }
+        self.read_name_in_text(t);
 
         let t_flags = t.flags();
 

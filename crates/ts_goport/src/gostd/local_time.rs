@@ -61,26 +61,12 @@ fn local_offset(sec: i64) -> i64 {
 }
 
 // Go: time/zoneinfo_windows.go:230 initLocal
-// PORT: Go calls `GetTimeZoneInformation` and makes the zone from the
-// Windows standard and daylight rules. jiff asks Windows for the zone key
-// name (`GetDynamicTimeZoneInformation`), maps it to an IANA name (CLDR
-// windowsZones) and takes that zone from the zone data in the binary. For a
-// mapped zone, both give the same civil time now. On failure both fall back
-// to UTC.
-// DIVERGES: jiff reads `TZ` first; Go on Windows does not read it. The
-// logger test `log_time_is_local_time` sets `TZ`, so on Windows it needs
-// this. A Windows zone with no IANA name in jiff's table gives UTC, and jiff
-// does not read the Windows setting that turns off daylight saving time.
-// Go's exact path needs `unsafe` FFI, which the workspace forbids.
+// PORT: Go takes the rules of the current zone (`GetTimeZoneInformation`) and
+// finds the offset at `sec` with them. Here Windows does that for now, and now
+// is what both callers print. `TZ` has no effect, as in Go.
 #[cfg(windows)]
-fn local_offset(sec: i64) -> i64 {
-    use jiff::{Timestamp, tz::TimeZone};
-    static LOCAL: goport_cell::once::OnceLock<TimeZone> = goport_cell::once::OnceLock::new();
-    let Ok(timestamp) = Timestamp::from_second(sec) else {
-        crate::unported!("Time.Format of a time outside years -9999 to 9999");
-    };
-    let zone = LOCAL.get_or_init(|| TimeZone::try_system().unwrap_or(TimeZone::UTC));
-    zone.to_offset(timestamp).seconds().into()
+fn local_offset(_sec: i64) -> i64 {
+    goport_cell::windows::local_offset()
 }
 
 /// Go `time.Location` from the zone files of the system.

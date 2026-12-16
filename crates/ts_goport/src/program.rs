@@ -290,7 +290,7 @@ impl CheckerPool {
     /// instance) ends.
     #[cfg(target_family = "wasm")]
     fn stop(self) -> Vec<std::thread::JoinHandle<()>> {
-        self.checkers.into_iter().for_each(InlineChecker::release);
+        drop(self.checkers);
         Vec::new()
     }
 }
@@ -636,6 +636,8 @@ pub(crate) struct VersionTables {
     /// `go_split` by file index, with the place of the file in the program
     /// (`place_in_go`).
     places_in_go: OnceLock<Vec<(usize, usize)>>,
+    /// `has_rare_import`.
+    rare_imports: OnceLock<FxHashSet<Node>>,
     /// Go `Program.declarationDiagnosticCache`.
     declaration_diagnostic_cache: Mutex<DeclarationDiagnostics>,
     /// In a program with a store: see `file_jobs::plan_emit`.
@@ -685,6 +687,7 @@ impl VersionTables {
             declaration_diagnostic_cache: Mutex::new(FxHashMap::default()),
             go_split: Default::default(),
             places_in_go: OnceLock::new(),
+            rare_imports: OnceLock::new(),
             planned_emit: Mutex::default(),
             host_fs_cache: Default::default(),
             package_json_cache: Arc::default(),
@@ -2775,9 +2778,7 @@ fn checker_count() -> usize {
 fn program_size(np: &crate::frontend::compiler::NewProgram) -> crate::fast_mode::Size {
     let mut size = crate::fast_mode::Size::default();
     for file in np.files.iter() {
-        if file.is_declaration_file {
-            size.declaration_nodes += file.node_count;
-        } else {
+        if !file.is_declaration_file {
             size.source_files += 1;
             size.source_nodes += file.node_count;
         }
@@ -2880,7 +2881,7 @@ fn create_checkers() -> CheckerPool {
 
 /// Fast mode: the checker of Go that has `file`, and the place of the file in the
 /// program. The checker takes its files in the order of the program.
-fn place_in_go(file: Node) -> (usize, usize) {
+pub fn place_in_go(file: Node) -> (usize, usize) {
     with_tables(|tables| {
         let places = tables.places_in_go.get_or_init(|| {
             let mut places = vec![(0, 0); tables.file_id_limit()];
@@ -2891,6 +2892,31 @@ fn place_in_go(file: Node) -> (usize, usize) {
             places
         });
         places[file.file_index()]
+    })
+}
+
+/// Fast mode: true when a file imports `module` in the module kind (ESM or
+/// CommonJS) that fewer imports of the program have.
+pub fn has_rare_import(module: Node) -> bool {
+    with_tables(|tables| {
+        let rare = tables.rare_imports.get_or_init(|| {
+            let go = tables.go();
+            let (mut esm, mut common_js) = (Vec::new(), Vec::new());
+            for (mode, module) in go.resolved_modules_by_mode() {
+                match mode {
+                    ModuleKind::ES_NEXT => esm.push(module),
+                    ModuleKind::COMMON_JS => common_js.push(module),
+                    _ => {}
+                }
+            }
+            let is_esm = esm.len() < common_js.len();
+            let rare = if is_esm { esm } else { common_js };
+            let file = |module: &ResolvedModule| {
+                go.get_source_file_with_redirect(&module.resolved_file_name, &module.resolved_path)
+            };
+            rare.into_iter().map(file).collect()
+        });
+        rare.contains(&module)
     })
 }
 
@@ -3067,16 +3093,6 @@ impl InlineChecker {
             InlineChecker::Released => std::panic!("checker {index} used after its release"),
         }
     }
-
-    /// Drops the checker and frees its tables.
-    fn release(self) {
-        if let InlineChecker::Made(mut checker) = self {
-            checker.free_shared_tables();
-            // Not `drop(checker)`: a `Box` drops nothing in the module that
-            // npm/wasm ships (scripts/wasm/std.patch).
-            drop(*checker);
-        }
-    }
 }
 
 /// wasm: drops checker `index` of the current program's pool, as its
@@ -3092,10 +3108,8 @@ pub fn release_checker(index: usize) {
         Some(std::mem::replace(slot, InlineChecker::Released))
     });
     // The drop runs outside the pool borrow.
-    match slot {
-        Some(InlineChecker::Busy) => std::panic!("checker {index} released while in use"),
-        Some(slot) => slot.release(),
-        None => {}
+    if let Some(InlineChecker::Busy) = slot {
+        std::panic!("checker {index} released while in use");
     }
 }
 

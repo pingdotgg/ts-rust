@@ -3,7 +3,9 @@
 # release.yml, bench-apps.yml and `scripts/goport/testbox.sh release-build` use it, so a timed tsc is built as the shipped one.
 #
 # usage: build-release.sh <out-dir> [<target>]
-#   target  default: the host; on Linux <cpu>-unknown-linux-musl, static and at a fixed address, so it starts on any Linux
+#   target  default: the host; on Linux <cpu>-unknown-linux-musl, static and at a fixed address, so it starts on any Linux;
+#           on Windows <cpu>-pc-windows-gnullvm. With RELEASE_PROFILES a Linux host can build a Windows target too, but not with
+#           the profiles of a Windows host: cargo hashes the path of a crate with its separator, so the symbol names differ.
 # Writes <out-dir>/bin/tsgo (stripped, with the lib files next to it), bin/BUILD.txt, tsgo.unstripped, the profiles
 # (ir.profdata, tiers.csv; Linux: cs.profdata) and the build logs.
 #
@@ -35,13 +37,15 @@ export RUSTC_BOOTSTRAP=1 CARGO_INCREMENTAL=0 # -Zbuild-std on the stable toolcha
 [[ -z ${RELEASE_VERSION:-} ]] || export GOPORT_BUILD_VERSION=$RELEASE_VERSION
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd -- "$here/../../.." && pwd)"
-os=$(uname -s) exe=""
-case $os in MINGW* | MSYS* | CYGWIN*) os=Windows exe=.exe ;; esac
+os=$(uname -s) tool="" exe="" # the ends of the names of a host program and of the tsc
+case $os in MINGW* | MSYS* | CYGWIN*) os=Windows tool=.exe ;; esac
 # path <dir>: the absolute path, C:/... on Windows
 path() { if [[ $os == Windows ]]; then cygpath -m "$(cd -- "$1" && pwd)"; else (cd -- "$1" && pwd); fi; }
 
 host=$(rustc -vV | sed -n 's/^host: //p')
-target=${2:-${host/%-linux-gnu/-linux-musl}}
+target=${host/%-linux-gnu/-linux-musl}
+target=${2:-${target/%-windows-msvc/-windows-gnullvm}}
+[[ $target != *-windows-* ]] || exe=.exe
 rustup -q toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component llvm-tools,rust-src --target "$target" > /dev/null
 sysroot=$(path "$(rustc --print sysroot)")
 llvm=$sysroot/lib/rustlib/$host/bin
@@ -90,7 +94,15 @@ case $target in
       -Wl,-u,__llvm_profile_runtime "$std"/libprofiler_builtins-*.rlib "$work/pgo-train-rt-cs.o" $wrap)
     ;;
   *)
-    [[ $target != *-windows-msvc ]] || flags+=" -Ctarget-feature=+crt-static"
+    if [[ $target == *-windows-gnullvm ]]; then
+      # Not the target windows-msvc: there each cleanup of an unwind is a function of its own, and the tables of an unwind are
+      # larger. That is 3.1 MB more on x64. This target has the unwind of Linux (LLVM's libunwind), and calls the C runtime of
+      # Windows 10. The toolchain of that host has libunwind and the import libraries (mingw-w64).
+      rustup -q toolchain install "$RUSTUP_TOOLCHAIN-$target" --profile minimal --force-non-host > /dev/null
+      flags+=" -Clinker=$llvm/rust-lld$tool -Clinker-flavor=ld.lld -Clink-self-contained=yes -Ctarget-feature=+crt-static"
+      flags+=" -Clink-arg=--no-insert-timestamp" # without it no two builds have the same bytes
+      flags+=" -Lnative=${sysroot%/*}/$RUSTUP_TOOLCHAIN-$target/lib/rustlib/$target/lib/self-contained"
+    fi
     # LLVM 22 copies a 32 bit register on Apple CPUs as a 64 bit one that it marks as undefined. Then the outliner takes the
     # register of a live handle for the return address (5 places in the tsc). Without this feature the copy has 32 bits.
     [[ $target != aarch64-apple-darwin ]] || flags+=" -Ctarget-feature=-zcm-gpr64"
@@ -110,7 +122,7 @@ build() {
     grep -av '^Function in CSV file at line' > "$out/$name.log" || { tail -30 "$out/$name.log" >&2; exit 1; }
 }
 
-export LLVM_PROFDATA=$llvm/llvm-profdata$exe
+export LLVM_PROFDATA=$llvm/llvm-profdata$tool
 if [[ -n ${RELEASE_PROFILES:-} ]]; then
   cp "$RELEASE_PROFILES"/{*.profdata,tiers.csv} "$out/"
 else
@@ -137,6 +149,7 @@ case $target in
     cmp <("$llvm/llvm-readobj" --program-headers - < "$out/tsgo.unstripped") <("$llvm/llvm-readobj" --program-headers - < "$bin")
     ;;
   *-apple-darwin) /usr/bin/strip -x "$bin" ;; # local symbols; Apple's strip signs an arm64 file again
+  *-windows-gnullvm) "$llvm/llvm-strip$tool" --strip-all "$bin" ;;
 esac
 "$here/copy-libs.sh" "$out/bin"
 {

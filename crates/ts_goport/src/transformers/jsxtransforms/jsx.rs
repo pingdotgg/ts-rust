@@ -873,19 +873,22 @@ impl JsxTransformer<'_> {
         )
     }
 
+    /// The file that the checker knows. It keeps links for each file that it is
+    /// asked for, and the place of a transformed file goes to another file when
+    /// the emit of this one ends. Both have the same pragmas.
+    fn parsed_source_file(&self) -> Node {
+        self.emit_context.most_original(self.current_source_file)
+    }
+
     // Go: transformers/jsxtransforms/jsx.go:672 JSXTransformer.createJsxFactoryExpression
     fn create_jsx_factory_expression(&mut self, parent: Node) -> Node {
-        let e = self
-            .emit_resolver
-            .get_jsx_factory_entity(self.current_source_file);
+        let e = (self.emit_resolver).get_jsx_factory_entity(self.parsed_source_file());
         self.create_jsx_pseudo_factory_expression(parent, e, "createElement")
     }
 
     // Go: transformers/jsxtransforms/jsx.go:677 JSXTransformer.createJsxFragmentFactoryExpression
     fn create_jsx_fragment_factory_expression(&mut self, parent: Node) -> Node {
-        let e = self
-            .emit_resolver
-            .get_jsx_fragment_factory_entity(self.current_source_file);
+        let e = (self.emit_resolver).get_jsx_fragment_factory_entity(self.parsed_source_file());
         self.create_jsx_pseudo_factory_expression(parent, e, "Fragment")
     }
 

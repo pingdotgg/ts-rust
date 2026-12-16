@@ -18,10 +18,11 @@
 # build-release.sh makes the same tsc from them.
 # Linux is static musl and non-PIE, so it starts on any x86-64 or arm64 Linux, Alpine too (npm/README.md, "Linux libc").
 # Each Linux tsc builds natively on a Blacksmith runner of its arch.
-# Windows (x86_64-pc-windows-msvc, aarch64-pc-windows-msvc) builds in Git Bash, with the C runtime linked in (+crt-static), so
-# tsc.exe needs no Visual C++ redistributable. Blacksmith has no arm64 Windows runner, so win32-arm64 builds on GitHub's
-# windows-11-arm (4 vCPU). Blacksmith has no Intel Mac, so darwin-x64 builds on its arm64 Mac, as T3 Code's x64 desktop build
-# does. Its training and its checks run the x86-64 tsc under Rosetta 2; the verify job runs it on an Intel Mac (macos-15-intel).
+# Windows (x86_64-pc-windows-gnullvm, aarch64-pc-windows-gnullvm: build-release.sh tells why) builds in Git Bash. tsc.exe needs
+# only DLLs of Windows 10. The plain tsc is an MSVC build. Blacksmith has no arm64 Windows runner, so win32-arm64 builds on
+# GitHub's windows-11-arm (4 vCPU). Blacksmith has no Intel Mac, so darwin-x64 builds on its arm64 Mac, as T3 Code's x64 desktop
+# build does. Its training and its checks run the x86-64 tsc under Rosetta 2; the verify job runs it on an Intel Mac
+# (macos-15-intel).
 name: Release
 
 on:
@@ -96,15 +97,16 @@ jobs:
             runner: blacksmith-12vcpu-macos-26
             rosetta: true
           - platform: win32-x64
-            target: x86_64-pc-windows-msvc
+            target: x86_64-pc-windows-gnullvm
+            plain: x86_64-pc-windows-msvc
             runner: blacksmith-16vcpu-windows-2025
             exe: .exe
           # The three builds took 48 minutes on this 4 vCPU runner.
           - platform: win32-arm64
-            target: aarch64-pc-windows-msvc
+            target: aarch64-pc-windows-gnullvm
+            plain: aarch64-pc-windows-msvc
             runner: windows-11-arm
             exe: .exe
-            linker: rust-lld
     runs-on: ${{ matrix.runner }}
     # The 4 vCPU GitHub-hosted runner (win32-arm64) builds slower.
     timeout-minutes: 180
@@ -126,20 +128,6 @@ jobs:
         run: |
           arch -x86_64 /usr/bin/true 2>/dev/null || sudo softwareupdate --install-rosetta --agree-to-license
           arch -x86_64 /usr/bin/true
-      # win32-arm64 links with rust-lld (lld-link), all three builds. On arm64, link.exe aligns each
-      # section contribution to 4 bytes, also the 1-byte start markers of the LLVM profile sections
-      # (IMAGE_SCN_ALIGN_1BYTES). The instrumented tsc then wrote 3 zero bytes before the names, and
-      # llvm-profdata rejected each profile ("symbol name is empty"). lld-link keeps the 1-byte
-      # alignment, as link.exe does on x64.
-      - name: Linker
-        if: matrix.linker == 'rust-lld'
-        run: |
-          host=$(rustc -vV | sed -n 's/^host: //p')
-          lld="$(cygpath -u "$(rustc --print sysroot)")/lib/rustlib/$host/bin/rust-lld.exe"
-          [[ -x $lld ]] || { echo "::error::no $lld"; exit 1; }
-          target=${{ matrix.target }}
-          target=${target^^}
-          echo "CARGO_TARGET_${target//-/_}_LINKER=$(cygpath -m "$lld")" | tee -a "$GITHUB_ENV"
       - uses: actions/setup-node@v5
         with:
           node-version: 24
@@ -152,14 +140,16 @@ jobs:
       # No GOPORT_BUILD_VERSION: the tsc reports the TypeScript version, which typesVersions matching
       # reads (npm/README.md, "tsc-rs releases").
       - name: Build
+        env:
+          TARGET: ${{ matrix.plain || matrix.target }}
         run: |
           case $RUNNER_OS in
             Linux) export RUSTFLAGS="-C target-feature=+crt-static -C relocation-model=static" ;;
             Windows) export RUSTFLAGS="-C target-feature=+crt-static" ;;
           esac
-          cargo build --profile goport --locked -p ts_goport --bin tsgo --features noembed --target ${{ matrix.target }}
+          cargo build --profile goport --locked -p ts_goport --bin tsgo --features noembed --target "$TARGET"
           mkdir -p "$RUNNER_TEMP/plain"
-          cp "target/${{ matrix.target }}/goport/tsgo${{ matrix.exe }}" "$RUNNER_TEMP/plain/tsc${{ matrix.exe }}"
+          cp "target/$TARGET/goport/tsgo${{ matrix.exe }}" "$RUNNER_TEMP/plain/tsc${{ matrix.exe }}"
       - name: Release build
         env:
           RELEASE_CARGO: cargo
@@ -220,16 +210,15 @@ jobs:
             # Static: it starts on musl (Alpine) too.
             docker run --rm -v "$dir:/t:ro" alpine:3 /t/tsc --version
           fi
-          # +crt-static: no import of the Visual C++ runtime DLL.
-          if [[ $RUNNER_OS == Windows ]] && grep -qai 'vcruntime140' "$dir/tsc.exe"; then
-            echo "::error::tsc.exe imports the Visual C++ runtime (vcruntime140.dll)"
+          # +crt-static: no import of a DLL that Windows does not have.
+          if [[ $RUNNER_OS == Windows ]] && grep -qai 'vcruntime140\|libunwind.dll' "$dir/tsc.exe"; then
+            echo "::error::tsc.exe imports the Visual C++ runtime (vcruntime140.dll) or libunwind.dll"
             exit 1
           fi
-      - if: runner.os != 'Windows'
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
           name: unstripped-tsc-${{ matrix.platform }}
-          path: ${{ runner.temp }}/unstripped/tsc
+          path: ${{ runner.temp }}/unstripped/tsc${{ matrix.exe }}
           if-no-files-found: error
           retention-days: 90
       - uses: actions/upload-artifact@v4

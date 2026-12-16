@@ -99,6 +99,7 @@ impl Checker {
                     let declarations = prop.declarations();
                     self.add_deprecated_suggestion(deprecated_node, &declarations, &prop_name);
                 }
+                let mut is_open = false;
                 if access_expression.is_some() {
                     let object_symbol = object_type.symbol();
                     let is_self_type_access =
@@ -122,18 +123,23 @@ impl Checker {
                         );
                         return TypeId::NIL;
                     }
-                    if access_flags.intersects(AccessFlags::CACHE_SYMBOL) {
-                        self.link_property(access_node, prop);
-                    }
+                    let caches = access_flags.intersects(AccessFlags::CACHE_SYMBOL);
                     if self.is_this_property_access_in_constructor(access_expression, prop) {
+                        if caches {
+                            self.link_property(access_node, prop);
+                        }
                         return self.auto_type;
                     }
+                    is_open = caches && self.link_before_type(access_node, prop);
                 }
                 let prop_type = if access_flags.intersects(AccessFlags::WRITING) {
                     self.get_write_type_of_symbol(prop)
                 } else {
                     self.get_type_of_symbol(prop)
                 };
+                if is_open {
+                    self.link_after_type();
+                }
                 if access_expression.is_some()
                     && get_assignment_target_kind(access_expression) != AssignmentKind::DEFINITE
                 {

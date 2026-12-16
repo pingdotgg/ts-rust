@@ -759,8 +759,21 @@ impl Checker {
             // The answer can be another one after the members are resolved.
             lazy::touch();
             self.managed_memo.note_other();
-            if self.shared_rules.known && self.can_be_empty(t) {
-                self.never_final();
+            let has_rule = self.shared_rules.known || self.shared_rules.alone;
+            if has_rule && self.can_be_empty(t) {
+                // Only an error makes a type literal with members empty. The
+                // check of its file resolves it, so an import comes first.
+                let is_literal =
+                    symbol.is_some() && symbol.flags().intersects(SymbolFlags::TYPE_LITERAL);
+                if is_literal && self.import_with(t).is_some() {
+                    if self.shared_rules.alone {
+                        self.note_imports_of(&[t]);
+                    }
+                    self.job_order.is_undecided = true;
+                    self.first_decides();
+                } else {
+                    self.never_final();
+                }
             }
         }
         empty
@@ -769,10 +782,8 @@ impl Checker {
     /// In a store: are the members of `t` in work, and has it none so far? Go
     /// calls such a type empty, but who asks after the end gets its members.
     fn is_empty_so_far(&self, t: TypeId) -> bool {
-        let mut open = self.open_members.iter();
-        let is_empty = open
-            .rfind(|members| members.0 == t)
-            .is_some_and(|&(_, so_far)| self.is_empty_resolved_type(t, so_far));
+        let so_far = self.members_so_far(t);
+        let is_empty = so_far.is_some_and(|so_far| self.is_empty_resolved_type(t, so_far));
         if is_empty {
             self.never_final();
         }
@@ -985,7 +996,7 @@ impl Checker {
             // once the first type is dropped, so a type that keeps every
             // constituent costs no copy.
             let types = t.types();
-            let mut filtered: Option<Frees<Vec<TypeId>>> = None;
+            let mut filtered: Option<Vec<TypeId>> = None;
             for (i, u) in types.into_iter().enumerate() {
                 let keep = f(self, u);
                 if let Some(list) = &mut filtered {
@@ -993,7 +1004,7 @@ impl Checker {
                         list.push(u);
                     }
                 } else if !keep {
-                    let mut list = frees(Vec::with_capacity(types.len() - 1));
+                    let mut list = Vec::with_capacity(types.len() - 1);
                     list.extend_from_slice(&types[..i]);
                     filtered = Some(list);
                 }
@@ -1010,8 +1021,7 @@ impl Checker {
                 // Otherwise, if we have exactly one type left in the origin set, return that as the filtered type.
                 // Otherwise, construct a new filtered origin type.
                 let origin_types = origin.types();
-                let mut origin_filtered: Frees<Vec<TypeId>> =
-                    frees(Vec::with_capacity(origin_types.len()));
+                let mut origin_filtered: Vec<TypeId> = Vec::with_capacity(origin_types.len());
                 for u in origin_types {
                     if u.flags().intersects(TypeFlags::UNION) || f(self, u) {
                         origin_filtered.push(u);
@@ -1701,7 +1711,7 @@ impl Checker {
         if index_type.flags().intersects(TypeFlags::UNION)
             && !index_type.flags().intersects(TypeFlags::BOOLEAN)
         {
-            let mut prop_types: Frees<Vec<TypeId>> = frees(Vec::new());
+            let mut prop_types: Vec<TypeId> = Vec::new();
             let mut was_missing_prop = false;
             for t in index_type.types() {
                 let extra = if was_missing_prop {
