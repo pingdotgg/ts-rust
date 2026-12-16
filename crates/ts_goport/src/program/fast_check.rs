@@ -325,7 +325,7 @@ impl Pass {
         Pass {
             declarations: options().no_emit.is_true() && options().get_emit_declarations(),
             workers,
-            most_signs: 8 + open / 32,
+            most_signs: 16 + open / 32,
             stopped: OfThreads::new(AtomicBool::new(false)),
             state: Mutex::new(State {
                 kept,
