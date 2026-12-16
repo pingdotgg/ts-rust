@@ -971,7 +971,7 @@ impl Word for Found {
 
 impl Slot for Report {
     type Value = Found;
-    fn load(self, _: &Checker) -> Option<Found> {
+    fn look(self, _: &Checker, _: impl FnOnce(CostId)) -> Option<Found> {
         None
     }
     fn store(self, _: &mut Checker, _: Found) {}
