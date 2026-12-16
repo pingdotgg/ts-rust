@@ -1928,16 +1928,16 @@ impl FileLoader {
         specifiers
     }
 
-    /// Notes the lookup logs of a worker answer that the loader took
-    /// (`take_file_load`), once per log (`noted_worker_logs`): the
+    /// Notes the lookup logs of a worker answer that the loader uses
+    /// (`FileLoad`), once per log (`noted_worker_logs`): the
     /// package.json lookups for the build info, and the `tsc -b` stat
     /// lookups for the build host's cache, as the resolver notes a shared
-    /// answer that it reads.
+    /// answer that it reads. Go makes no lookup for an answer that it does
+    /// not use, so do not note one.
     // PORT: not in Go (loadpar1).
-    pub(crate) fn note_worker_logs(
+    pub(super) fn note_worker_logs(
         &self,
-        package_jsons: &Arc<[PackageJsonLookup]>,
-        lookups: &Option<Arc<[StatLookup]>>,
+        (package_jsons, lookups): &super::files_parser::LookupLogs,
     ) {
         let Some(resolver) = self
             .resolver
@@ -3425,6 +3425,41 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
                 .any(|(name, complete)| name.ends_with("/lib/out/amb.d.ts") && *complete),
             "{taken:?}"
         );
+    }
+
+    // Only `lib` has `allowJs`, so one of its files finds a JS file that the
+    // program does not support. Go gives an error for that file and reads
+    // nothing of it (filesparser.go:129). The loader does the same when a
+    // worker has the load of the file: `other`, which the JS file imports, is
+    // not in the package.json lookups of the build info.
+    #[test]
+    fn a_file_that_only_a_referenced_project_supports_is_an_error() {
+        let lib_tsconfig = REFERENCE_FILES[0].1.replace(
+            r#""composite": true,"#,
+            r#""composite": true, "allowJs": true,"#,
+        );
+        let mut files = REFERENCE_FILES.to_vec();
+        files[0].1 = &lib_tsconfig;
+        files.extend([
+            ("lib/src/js.d.ts", "import \"../../js/impl.js\";\n"),
+            ("js/impl.js", "import \"other\";\n"),
+            (
+                "node_modules/other/package.json",
+                r#"{ "name": "other", "version": "1.0.0", "types": "index.d.ts" }"#,
+            ),
+            ("node_modules/other/index.d.ts", "export {};\n"),
+            ("src/z.ts", "import \"../lib/src/js\";\n"),
+        ]);
+        let load = |prep: bool, single_threaded: bool| {
+            set_load_prep(Some(prep));
+            let text = load_text("refused", REFERENCE_TSCONFIG, &files, single_threaded, None);
+            set_load_prep(None);
+            text
+        };
+        let single = load(false, true);
+        assert!(single.contains("processing diagnostic"), "{single}");
+        assert!(!single.contains("node_modules/other"), "{single}");
+        assert_eq!(load(true, false), single);
     }
 
     /// Loads a one-file project with `compilerOptions` and returns the base
