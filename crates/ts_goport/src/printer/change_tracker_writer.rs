@@ -167,54 +167,35 @@ impl ChangeTrackerWriter {
     }
 
     // Go: printer/changetrackerwriter.go:107 AssignPositionsToNode
-    pub fn assign_positions_to_node<'a>(&'a self, node: Node, factory: &'a NodeFactory) -> Node {
-        let mut visitor: NodeVisitor<'a, ()> = new_node_visitor(
-            move |n: Node, v: &mut NodeVisitor<'a, ()>| self.assign_positions_to_node_worker(n, v),
-            Some(factory),
-            NodeVisitorHooks {
-                visit_node: Some(Rc::new(move |n: Node, v: &mut NodeVisitor<'a, ()>| {
-                    self.assign_positions_to_node_worker(n, v)
-                })),
-                visit_nodes: Some(Rc::new(
-                    move |nodes: NodeList, v: &mut NodeVisitor<'a, ()>| {
-                        self.assign_positions_to_node_array(nodes, v)
-                    },
-                )),
-                visit_token: Some(Rc::new(move |n: Node, v: &mut NodeVisitor<'a, ()>| {
-                    self.assign_positions_to_node_worker(n, v)
-                })),
-                visit_modifiers: Some(Rc::new(
-                    move |modifiers: ModifierList, v: &mut NodeVisitor<'a, ()>| {
-                        if modifiers.is_some() {
-                            let new_node_list =
-                                self.assign_positions_to_node_array(modifiers.node_list(), v);
-                            // Return a new ModifierList so that VisitEachChild/Update detects the
-                            // change and creates a new node with reassigned child positions.
-                            return factory.new_modifier_list(&new_node_list.nodes());
-                        }
-                        modifiers
-                    },
-                )),
-                ..NodeVisitorHooks::default()
-            },
-            (),
-        );
-        self.assign_positions_to_node_worker(node, &mut visitor)
+    pub fn assign_positions_to_node(&self, node: Node, factory: &NodeFactory) -> Node {
+        AssignPositions {
+            writer: self,
+            factory,
+        }
+        .visit(node)
     }
+}
 
+/// The visitor of Go `AssignPositionsToNode`.
+struct AssignPositions<'a> {
+    writer: &'a ChangeTrackerWriter,
+    factory: &'a NodeFactory,
+}
+
+impl<'a> NodeVisitor<'a> for AssignPositions<'a> {
     // Go: printer/changetrackerwriter.go:130 assignPositionsToNodeWorker
-    fn assign_positions_to_node_worker(&self, node: Node, v: &mut NodeVisitor<'_, ()>) -> Node {
+    fn visit(&mut self, node: Node) -> Node {
         if node.is_nil() {
             return node;
         }
-        let visited = node.visit_each_child(v);
+        let visited = self.visit_each_child(node);
         // Assigning positions must not mutate the caller's node: it may be printed again (a change in a
         // content-mapped file is formatted once per virtual projection of its insertion point), and a node
         // that has acquired positions is printed by reading text back out of the source file. VisitEachChild
         // returns a fresh node only when a child changed, so clone whenever it hands back the input.
         let mut new_node = visited;
         if visited == node {
-            new_node = v.factory().clone_node(visited);
+            new_node = self.factory.clone_node(visited);
         }
         // Go returns true from this callback, which stops ForEachChild after
         // the first child. Kept as Go.
@@ -225,20 +206,44 @@ impl ChangeTrackerWriter {
         set_node_loc(
             new_node,
             TextRange::new(
-                self.get_pos(TriviaPositionKey::Node(node)),
-                self.get_end(TriviaPositionKey::Node(node)),
+                self.writer.get_pos(TriviaPositionKey::Node(node)),
+                self.writer.get_end(TriviaPositionKey::Node(node)),
             ),
         );
         new_node
     }
 
+    fn factory(&self) -> &'a NodeFactory {
+        self.factory
+    }
+
+    fn hook_node(&mut self, node: Node) -> Option<Node> {
+        Some(self.visit(node))
+    }
+
+    fn hook_token(&mut self, node: Node) -> Option<Node> {
+        Some(self.visit(node))
+    }
+
+    fn hook_nodes(&mut self, nodes: NodeList) -> Option<NodeList> {
+        Some(self.assign_positions_to_node_array(nodes))
+    }
+
+    fn hook_modifiers(&mut self, modifiers: ModifierList) -> Option<ModifierList> {
+        if modifiers.is_nil() {
+            return Some(modifiers);
+        }
+        let new_node_list = self.assign_positions_to_node_array(modifiers.node_list());
+        // Return a new ModifierList so that VisitEachChild/Update detects the
+        // change and creates a new node with reassigned child positions.
+        Some(self.factory.new_modifier_list(&new_node_list.nodes()))
+    }
+}
+
+impl AssignPositions<'_> {
     // Go: printer/changetrackerwriter.go:154 assignPositionsToNodeArray
-    fn assign_positions_to_node_array(
-        &self,
-        nodes: NodeList,
-        v: &mut NodeVisitor<'_, ()>,
-    ) -> NodeList {
-        let visited = v.visit_nodes(nodes);
+    fn assign_positions_to_node_array(&mut self, nodes: NodeList) -> NodeList {
+        let visited = self.visit_nodes(nodes);
         if visited.is_nil() {
             return visited;
         }
@@ -252,10 +257,10 @@ impl ChangeTrackerWriter {
         // when the list is made, so both cases make one new list with the
         // same nodes and the assigned `Loc`.
         let loc = TextRange::new(
-            self.get_pos(TriviaPositionKey::NodeList(nodes)),
-            self.get_end(TriviaPositionKey::NodeList(nodes)),
+            self.writer.get_pos(TriviaPositionKey::NodeList(nodes)),
+            self.writer.get_end(TriviaPositionKey::NodeList(nodes)),
         );
-        v.factory().new_node_list_with_loc(&visited.nodes(), loc)
+        self.factory.new_node_list_with_loc(&visited.nodes(), loc)
     }
 }
 

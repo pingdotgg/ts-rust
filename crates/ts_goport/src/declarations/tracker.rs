@@ -47,7 +47,7 @@ impl SymbolTrackerImpl {
             return; // Nested error on a declaration in another file - ignore, will be reemitted if file is in the output file set
         }
         if self.resolver.is_expando_function_declaration_unsafe(node) {
-            SymbolTrackerSharedState::report_expando_function_errors(&self.state, || {
+            SymbolTrackerSharedState::report_expando_function_errors(&self.state, &mut || {
                 self.resolver.get_properties_of_container_function(node)
             });
         }
@@ -286,7 +286,7 @@ impl SymbolTracker for SymbolTrackerImpl {
             .is_expando_function_declaration_unsafe_worker(c, node)
         {
             // within a node builder call that should already lock the checker, use the unsafe call
-            SymbolTrackerSharedState::report_expando_function_errors(&self.state, || {
+            SymbolTrackerSharedState::report_expando_function_errors(&self.state, &mut || {
                 c.get_emit_resolver()
                     .get_properties_of_container_function_worker(c, node)
             });
@@ -348,14 +348,11 @@ impl SymbolTracker for SymbolTrackerImpl {
             .copied()
             .find(|&d| get_source_file_of_node(d) == containing_file)
             .unwrap_or(Node::NIL);
-        let augmenting_declarations: Vec<Node> = augmenting_symbol
-            .declarations()
-            .iter()
-            .copied()
-            .filter(|&d| get_source_file_of_node(d) != containing_file)
-            .collect();
-        if primary_declaration.is_some() && !augmenting_declarations.is_empty() {
-            for augmentations in augmenting_declarations {
+        if primary_declaration.is_some() {
+            for &augmentations in augmenting_symbol.declarations().iter() {
+                if get_source_file_of_node(augmentations) == containing_file {
+                    continue;
+                }
                 let mut diag = create_diagnostic_for_node(
                     augmentations,
                     diag::Declaration_augments_declaration_in_another_file_This_cannot_be_serialized,
@@ -463,7 +460,7 @@ impl SymbolTrackerSharedState {
     // it asks that checker.
     pub(crate) fn report_expando_function_errors(
         state: &RefCell<SymbolTrackerSharedState>,
-        properties: impl FnOnce() -> Vec<SymbolId>,
+        properties: &mut dyn FnMut() -> Vec<SymbolId>,
     ) {
         let isolated_declarations = state.borrow().isolated_declarations;
         if !isolated_declarations {

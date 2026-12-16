@@ -14,8 +14,7 @@ pub fn is_expanding(ctx: &NodeBuilderContext) -> bool {
 // PORT: Go repeats `b.f.NewModifierList(ast.CreateModifiersFromModifierFlags(flags, b.f.NewModifier))`
 // inline. This helper is that expression.
 fn modifier_list_from_flags(f: &NodeFactory, flags: ModifierFlags) -> ModifierList {
-    let modifiers = create_modifiers_from_modifier_flags(flags, &mut |kind| f.new_modifier(kind));
-    f.new_modifier_list(&modifiers)
+    f.new_modifier_list(&f.new_modifiers(flags))
 }
 
 // PORT: Go reads `b.ctx` directly. The context is its own RefCell here, so

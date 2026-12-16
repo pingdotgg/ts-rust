@@ -252,12 +252,12 @@ impl ts_goport::printer::EmitResolver for NilResolver {
 /// Context: emitContext}`: no emit resolver and no resolver. The other
 /// fields have their Go zero values (ts#64581: no rewrites,
 /// `CaseInsensitive`).
-pub(crate) fn transform_options(
+pub(crate) fn transform_options<'a>(
     compiler_options: &'static CompilerOptions,
-    emit_context: &Rc<EmitContext>,
-) -> TransformOptions {
+    emit_context: &'a EmitContext,
+) -> TransformOptions<'a> {
     TransformOptions {
-        context: Rc::clone(emit_context),
+        context: emit_context,
         compiler_options,
         resolver: Rc::new(NilResolver),
         emit_resolver: Rc::new(NilResolver),
@@ -356,12 +356,10 @@ fn test_type_eraser() {
                 compiler_options.verbatim_module_syntax = Tristate::True;
             }
             let compiler_options: &'static CompilerOptions = Box::leak(Box::new(compiler_options));
-            let file = new_type_eraser_transformer(&transform_options(
-                compiler_options,
-                &new_emit_context(),
-            ))
-            .expect("type eraser")
-            .transform_source_file(file);
+            let emit_context = new_emit_context();
+            let options = transform_options(compiler_options, &emit_context);
+            let mut tx = new_type_eraser_transformer(&options).expect("type eraser");
+            let file = visit_source_file(&mut *tx, file);
             check_emit(None, file, output)
         });
     }
@@ -446,7 +444,7 @@ fn test_import_elision() {
                     new_emit_resolver_of_shared_checker(&c, Rc::clone(&emit_context));
 
                 let opts = TransformOptions {
-                    context: emit_context,
+                    context: &emit_context,
                     compiler_options,
                     resolver: Rc::new(EmitResolverReferenceResolver(Rc::clone(&emit_resolver))),
                     emit_resolver,
@@ -457,12 +455,10 @@ fn test_import_elision() {
                     content_mapper_extension_rewrites: Vec::new(),
                     use_case_sensitive_file_names: false,
                 };
-                let file = new_type_eraser_transformer(&opts)
-                    .expect("type eraser")
-                    .transform_source_file(file);
-                let file = new_import_elision_transformer(&opts)
-                    .expect("import elision")
-                    .transform_source_file(file);
+                let mut tx = new_type_eraser_transformer(&opts).expect("type eraser");
+                let file = visit_source_file(&mut *tx, file);
+                let mut tx = new_import_elision_transformer(&opts).expect("import elision");
+                let file = visit_source_file(&mut *tx, file);
                 let result = check_emit(None, file, output);
                 release.call();
                 result
