@@ -10,18 +10,28 @@
 //! Why the field functions are safe to call with any handle:
 //! - every chunk that a `Bump` ever gave out is mapped readable and writable,
 //!   and so are the 64 KiB after it (`TAIL`), so `BASE + h * 8 + offset` is
-//!   mapped memory for each handle that comes from a `Bump`, and for 0. A
-//!   list element is inside its list. A stale list handle can give a wrong
-//!   length, but nothing is mapped after the used part of the region up to
-//!   16 GiB after its end (`GUARD`), so the process stops;
+//!   mapped memory for each handle that comes from a `Bump`. A list element
+//!   is inside its list. A stale list handle can give a wrong length, but
+//!   nothing is mapped after the used part of the region up to 16 GiB after
+//!   its end (`GUARD`), so the process stops;
+//! - handle 0 is a part of the region of its own (`NIL_BYTES`), which can only
+//!   be read. A write through it stops the process with the text of Go's nil
+//!   dereference (`check_nil_write`). wasm32 has no such memory: there the
+//!   write changes what all later reads of nil give, and the run ends with an
+//!   error (`nil_is_zero`). Debug builds test each write;
 //! - memory of the region is never unmapped. A freed chunk (`Bump::drop`)
 //!   reads as zeros and is then used again, so a stale handle reads zeros or
 //!   the data of another object. That is a logic error. But a write through
 //!   it can change the text of a `&str`, which is undefined behavior, and the
 //!   compiler does not find it: an owner must live longer than its handles. A
 //!   debug build fills freed memory with `FREED`, and `Node::kind` stops there;
+//! - `Slots::set` and `List::push` check the place that they write. Only
+//!   debug builds check a place that is read;
 //! - each field access is one atomic operation of the field's size, so two
-//!   threads never race. `Relaxed` is a plain `mov` or `ldr`.
+//!   threads never race. `Relaxed` is a plain `mov` or `ldr`. Only a field
+//!   that never changes after its handle is known is read plain
+//!   (`raw::constant8`, `raw::elements`). wasm has one thread: there each
+//!   access is plain.
 //!
 //! Handle 0 is Go `nil`. It reads as zeros: all flags 0, all handles nil.
 //! `EMPTY` is the empty list and the empty string that is not nil.
@@ -67,6 +77,15 @@ const RUN: u32 = FILL;
 // 1% to 5% more cycles.
 #[cfg(target_pointer_width = "64")]
 const FILL: u32 = 16;
+/// The bytes of the nil object: a page of any system. Linux on arm64 can
+/// have pages of 64 KiB.
+#[cfg(target_pointer_width = "64")]
+const NIL_BYTES: usize = 64 << 10;
+/// The first page after the nil object that the region uses.
+// PERF: a huge page has one access for all its pages, so the nil object is
+// not in the first one.
+#[cfg(target_pointer_width = "64")]
+const FIRST: u32 = RUN;
 /// Go `nil`.
 pub const NIL: u32 = 0;
 /// An empty list or string that is not nil: its length word is 0.
@@ -140,8 +159,10 @@ mod region {
         BASE
     }
 
-    pub fn reserve() {
+    /// Maps the nil object. Returns false when something else is there.
+    pub fn start() -> bool {
         sys::reserve(BASE, SIZE, GUARD);
+        sys::map_zeros(BASE, super::NIL_BYTES)
     }
 
     /// Maps `len` bytes of zeros at `at`, or with `later`, a number of steps
@@ -224,13 +245,14 @@ mod region {
         BLOCK.load(Ordering::Relaxed)
     }
 
-    pub fn reserve() {
+    pub fn start() -> bool {
         let layout = std::alloc::Layout::from_size_align(PAGES as usize * super::PAGE, super::PAGE)
             .expect("layout");
         // SAFETY: the layout has a nonzero size.
         #[allow(unsafe_code)]
         let block = unsafe { std::alloc::alloc_zeroed(layout) };
         BLOCK.store(block.expose_provenance(), Ordering::Relaxed);
+        true
     }
 
     pub fn map(at: usize, len: usize, _later: bool) -> Option<usize> {
@@ -298,14 +320,30 @@ pub(crate) fn out_of_memory() -> ! {
 
 // ── Region setup ──────────────────────────────────────────────────────
 
-/// Maps the region and its nil page. It runs before `main` (`INIT`), so a
+/// Something could not write to `address`. When it is in the nil object,
+/// this ends the process as Go does, with the lines of
+/// `goport_util::gopanic::print_go_panic`.
+#[cfg(all(target_pointer_width = "64", not(miri)))]
+pub(crate) fn check_nil_write(address: usize) {
+    use std::io::Write;
+    let offset = address.wrapping_sub(region::BASE);
+    if offset < NIL_BYTES {
+        let _ = writeln!(
+            std::io::stderr(),
+            "panic: runtime error: invalid memory address or nil pointer dereference\n\
+             [signal SIGSEGV: segmentation violation code=0x1 addr={offset:#x} pc=0x0]"
+        );
+        std::process::exit(2);
+    }
+}
+
+/// Maps the region and its nil object. It runs before `main` (`INIT`), so a
 /// nil handle can be read at any time. A 32-bit target needs no start.
 #[cfg(target_pointer_width = "64")]
 extern "C" fn init() {
     #[cfg(target_os = "linux")]
     crate::thp::before_main();
-    region::reserve();
-    if region_pages(1 + OWNER_PAGES + KNOWN_PAGES) != 0 {
+    if !region::start() || region_pages(OWNER_PAGES + KNOWN_PAGES) != FIRST {
         fail(&format_args!(
             "the compiler heap must start at address {:#x}, and something else is there",
             region::base()
@@ -318,7 +356,7 @@ extern "C" fn init() {
 
 /// The known names (`atom::KNOWN_DATA`), after the owner table.
 #[cfg(target_pointer_width = "64")]
-pub(crate) const KNOWN_AT: u32 = (1 + OWNER_PAGES) * PAGE_UNITS;
+pub(crate) const KNOWN_AT: u32 = (FIRST + OWNER_PAGES) * PAGE_UNITS;
 #[cfg(target_pointer_width = "64")]
 const KNOWN_PAGES: u32 = size_of_val(&KNOWN_DATA).div_ceil(PAGE) as u32;
 
@@ -339,10 +377,9 @@ const KNOWN_PAGES: u32 = size_of_val(&KNOWN_DATA).div_ceil(PAGE) as u32;
 static INIT: extern "C" fn() = init;
 
 /// The owner of each page (`Bump::with_owner`): one `u32` for each page of
-/// the region, after the nil page. The system gives memory only to the part
-/// that is written.
+/// the region. The system gives memory only to the part that is written.
 #[cfg(target_pointer_width = "64")]
-const OWNERS: u32 = PAGE_UNITS;
+const OWNERS: u32 = FIRST * PAGE_UNITS;
 #[cfg(target_pointer_width = "64")]
 const OWNER_PAGES: u32 = (region::PAGES as usize * 4).div_ceil(PAGE) as u32;
 
@@ -393,7 +430,10 @@ struct Region {
 }
 
 #[cfg(target_pointer_width = "64")]
-static REGION: Shared<Region> = Shared::new(Region { next: 0, mapped: 0 });
+static REGION: Shared<Region> = Shared::new(Region {
+    next: FIRST,
+    mapped: FIRST,
+});
 /// The pages of all living chunks.
 static LIVE_PAGES: AtomicU32 = AtomicU32::new(0);
 /// Zeroed pages that no `Bump` has, from dropped `Bump`s and from the ends
@@ -621,8 +661,8 @@ impl Region {
 pub(crate) fn started() {
     #[cfg(target_pointer_width = "64")]
     REGION.with(|region| {
-        let first = std::ptr::with_exposed_provenance_mut(page_address(0));
-        crate::thp::grow(first, region.mapped as usize * PAGE);
+        let first = std::ptr::with_exposed_provenance_mut(page_address(FIRST));
+        crate::thp::grow(first, (region.mapped - FIRST) as usize * PAGE);
     });
 }
 
@@ -702,7 +742,10 @@ pub mod raw {
         ($atomic:ty, $int:ty, $at:ident, $load:ident, $store:ident) => {
             #[inline(always)]
             fn $at(h: u32, offset: usize) -> &'static $atomic {
-                debug_assert!(offset.is_multiple_of(size_of::<$int>()));
+                debug_assert!(
+                    offset.is_multiple_of(size_of::<$int>()) && u32::try_from(offset).is_ok(),
+                    "no field has the offset {offset}"
+                );
                 // SAFETY: the module doc. The address is aligned: an object
                 // is at a multiple of 8 bytes, and each caller passes a
                 // multiple of the field size (`heap_struct!` checks it).
@@ -714,12 +757,31 @@ pub mod raw {
             #[inline(always)]
             #[must_use]
             pub fn $load(h: u32, offset: usize) -> $int {
-                $at(h, offset).load(Ordering::Relaxed)
+                let field = $at(h, offset);
+                if cfg!(target_arch = "wasm32") {
+                    // PERF: the compiler joins two plain reads of a field.
+                    // SAFETY: as in `$at`, and wasm has only one thread.
+                    #[allow(unsafe_code)]
+                    unsafe {
+                        field.as_ptr().read()
+                    }
+                } else {
+                    field.load(Ordering::Relaxed)
+                }
             }
             #[inline(always)]
             pub fn $store(h: u32, offset: usize, value: $int) {
                 debug_assert!(h > EMPTY, "write to a nil object");
-                $at(h, offset).store(value, Ordering::Relaxed);
+                let field = $at(h, offset);
+                if cfg!(target_arch = "wasm32") {
+                    // SAFETY: as in `$load`.
+                    #[allow(unsafe_code)]
+                    unsafe {
+                        field.as_ptr().write(value);
+                    }
+                } else {
+                    field.store(value, Ordering::Relaxed);
+                }
             }
         };
     }
@@ -727,6 +789,21 @@ pub mod raw {
     access!(AtomicU16, u16, at16, load16, store16);
     access!(AtomicU32, u32, at32, load32, store32);
     access!(AtomicU64, u64, at64, load64, store64);
+
+    /// The value of a byte that is written before its handle is known and
+    /// never again: the kind of an object.
+    // PERF: a compiler puts a plain read into the instruction that uses it
+    // (`cmpb $2, mem`). It does not do that with an atomic one.
+    #[inline(always)]
+    #[must_use]
+    pub fn constant8(h: u32, offset: usize) -> u8 {
+        // SAFETY: the module doc. The only write is before the handle is
+        // known, so no write runs at the same time (as in `elements`).
+        #[allow(unsafe_code)]
+        unsafe {
+            std::ptr::with_exposed_provenance::<u8>(address(h) + offset).read()
+        }
+    }
 
     /// The value of a field that another thread can publish (`publish32`):
     /// when it is not 0, everything it refers to is visible.
@@ -1130,6 +1207,11 @@ impl Bump {
             && block > EMPTY
             && owner(block) == self.owner
         {
+            // All checkers have the owner number 0.
+            debug_assert!(
+                self.made_after(Self::new().mark(), block),
+                "a map must grow in its own `Bump`"
+            );
             raw::store32(block, 0, first.get());
             first.set(block);
         }

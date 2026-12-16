@@ -364,10 +364,11 @@ with `tsc-rs` 0.1.0 and R179 on Linux.
 
 ## Development
 
-`crates/ts_goport` is the compiler. It has four parts crates in `crates/ts_goport/parts`:
+`crates/ts_goport` is the compiler. It has five parts crates in `crates/ts_goport/parts`:
 `goport_core` (everything below the language service), `goport_util` and `goport_lsproto`. Their
 files stay in `crates/ts_goport/src`. The fourth, `goport_cell`, is the kernel: the heap of the
 nodes, symbols and types, the allocator, the shared containers, and all code with `unsafe`. The
+fifth, `goport_packed`, packs the lib files, the messages and some tables for the wasm module. The
 compiler uses the lib files in `crates/ts_goport/libs`.
 `tools/ts_ast_codegen` generates `crates/ts_goport/src/ast/ast_generated.rs` and
 `crates/ts_goport/src/astdata/syntax_kind.rs`, and

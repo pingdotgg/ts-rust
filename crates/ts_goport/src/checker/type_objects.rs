@@ -7,18 +7,33 @@
 //!
 //! PORT: Go has one struct for each kind of type, with embedded structs, and
 //! a cast (`t.AsUnionType()`) that panics for a type of another kind. Here
-//! all kinds share `TypeId`. A field name has one offset in every kind that
-//! has the field, so a cast only checks the kind in a debug build, and
+//! all kinds share `TypeId`, and a field name has one offset in every kind
+//! that has the field. So a cast checks the kind and gives the same type, and
 //! `t.as_union_type().origin()` and `t.origin()` are the same read. Do not
 //! read a field that the kind of the type does not have: it gives the value
-//! of another field. `KINDS` in the comments below lists the kinds of each
-//! field.
+//! of another field. Each field below has its kinds beside it, and debug
+//! builds test them.
+//!
+//! PERF: a cast is 2 instructions, and the call that panics keeps some small
+//! functions from being inlined. So a hot place reads the field without the
+//! cast when the same path has just tested the kind: with another cast, or
+//! with a flag that only this kind has. These flags decide the kind:
+//! - `UNION`, `INTERSECTION`, `TYPE_PARAMETER`, `INDEX`, `INDEXED_ACCESS`,
+//!   `TEMPLATE_LITERAL`, `STRING_MAPPING`, `CONDITIONAL`, `SUBSTITUTION` and
+//!   `UNIQUE_ES_SYMBOL`: the kind of that name;
+//! - `FRESHABLE` and the literal flags: `Literal`. Not `ENUM_LITERAL`: a
+//!   union can have it;
+//! - `OBJECT`: `is_object`. Its `REFERENCE`: `is_reference`. Its `MAPPED`:
+//!   `Mapped`. `MEMBERS_RESOLVED`: `is_structured`. Not `TUPLE`,
+//!   `CLASS_OR_INTERFACE`: a clone of a tuple target has them, and its kind
+//!   is `TypeReference`.
 
 use crate::jsnum::{Number, PseudoBigInt};
 use crate::prelude::*;
+use TypeKind as K;
 use goport_cell::heap::Bump;
-use goport_cell::list::{List, Span};
-use goport_cell::{heap_bits, heap_struct};
+use goport_cell::list::{List, Scalar, Span, Str};
+use goport_cell::{heap_bits, heap_struct, scalar_enum};
 use smallvec::SmallVec;
 
 /// Scratch list for the type set of a union or intersection under
@@ -45,21 +60,26 @@ heap_struct! {
     }
 }
 
-/// Fields that only some kinds have. They are separate from `heap_struct!`
-/// above because the size of the object depends on the kind.
+/// Fields that only some kinds have: the name of the getter and of the
+/// setter, the type, the offset, and which kinds have the field. They are
+/// separate from `heap_struct!` above because the size of the object depends
+/// on the kind.
 macro_rules! kind_fields {
-    ($($(#[$meta:meta])* $get:ident, $set:ident: $ty:ty = $offset:expr $(, $lazy:ident)?;)*) => {
+    ($($(#[$meta:meta])* $get:ident, $set:ident: $ty:ty = $offset:expr, $has:expr $(, $lazy:ident)?;)*) => {
         impl TypeId {
             $(
                 $(#[$meta])*
                 #[inline(always)]
+                #[track_caller]
                 pub fn $get(self) -> $ty {
                     const { goport_cell::list::check_field::<$ty>($offset, MAX_TYPE_BYTES) };
+                    debug_assert!(self.is_nil() || $has(self.kind()), "{:?} has no {}", self.kind(), stringify!($get));
                     goport_cell::load_field!($ty, self.bits(), $offset $(, $lazy)?)
                 }
                 #[inline(always)]
+                #[track_caller]
                 pub fn $set(self, value: $ty) {
-                    debug_assert!($offset < self.kind().bytes(), "{:?} has no {}", self.kind(), stringify!($get));
+                    debug_assert!($has(self.kind()), "{:?} has no {}", self.kind(), stringify!($get));
                     goport_cell::store_field!($ty, self.bits(), $offset, value $(, $lazy)?);
                 }
             )*
@@ -72,165 +92,159 @@ macro_rules! kind_fields {
 // read are in the first 64 bytes.
 kind_fields! {
     // Go: checker/types.go:1065 IntrinsicType, 1099 UniqueESSymbolType
-    /// Go `intrinsicName` or `name`. KINDS: Intrinsic, UniqueESSymbol.
-    name, set_name: Name = 24;
+    /// Go `intrinsicName` or `name`.
+    name, set_name: Name = 24, |k| matches!(k, K::Intrinsic | K::UniqueESSymbol);
 
     // Go: checker/types.go:1106 ConstrainedType
-    /// KINDS: all but Intrinsic, Literal and UniqueESSymbol.
-    resolved_base_constraint, set_resolved_base_constraint: TypeId = 28, lazy;
+    resolved_base_constraint, set_resolved_base_constraint: TypeId = 28, K::is_constrained, lazy;
 
     // Go: checker/types.go:1074 LiteralType
-    /// The value of a string literal, or the digits of a bigint literal.
-    literal_text, set_literal_text: Name = 24;
+    /// The value of a string literal, or the digits of a bigint literal. Read
+    /// it with `literal_text`.
+    literal_name, set_literal_name: Name = 24, |k| k == K::Literal;
     /// Fresh version of type.
-    fresh_type, set_fresh_type: TypeId = 28;
-    /// Regular version of type. KINDS: Literal, Union.
-    regular_type, set_regular_type: TypeId = 32;
+    fresh_type, set_fresh_type: TypeId = 28, |k| k == K::Literal;
+    /// Regular version of type.
+    regular_type, set_regular_type: TypeId = 32, |k| matches!(k, K::Literal | K::Union);
     /// PORT: no Go field. The property name of a number literal, set
     /// on first use by `get_property_name_from_type_as_name`, or empty.
-    property_name, set_property_name: Name = 36;
-    /// The value of a number literal. No other literal has this field.
-    literal_number, set_literal_number: Number = 40;
+    property_name, set_property_name: Name = 36, |k| k == K::Literal;
+    /// PORT: no Go field. The value of a long string literal
+    /// (`Checker::get_type_of_literal_text`), or nil.
+    long_text, set_long_text: Str = 36, |k| k == K::Literal;
+    // 40: `literal_number`.
 
     // Go: checker/types.go:1204 ObjectType, 1397 TypeParameter, 1423
     // IndexType, 1452 StringMappingType
-    /// Target of an instantiated type. KINDS: Object and the kinds that
-    /// embed it, TypeParameter, Index, StringMapping.
-    target, set_target: TypeId = 24;
-    /// Type mapper for an instantiated type. KINDS: Object and the kinds
-    /// that embed it, TypeParameter, Conditional.
-    mapper, set_mapper: MapperId = 32;
+    /// Target of an instantiated type.
+    target, set_target: TypeId = 24, |k: K| k.is_object() || matches!(k, K::TypeParameter | K::Index | K::StringMapping);
+    /// Type mapper for an instantiated type.
+    mapper, set_mapper: MapperId = 32, |k: K| k.is_object() || matches!(k, K::TypeParameter | K::Conditional);
 
-    // Go: checker/types.go:1115 StructuredType. KINDS: Object and the kinds
-    // that embed it, Union, Intersection.
+    // Go: checker/types.go:1115 StructuredType
     // 40 and 44: the members and the properties (`member_layout.rs`).
     /// Signatures (call + construct).
-    signatures, set_signatures_list: List<SignatureId> = 48;
-    index_infos, set_index_infos: List<IndexInfoId> = 52;
+    signatures, set_signatures_list: List<SignatureId> = 48, K::is_structured;
+    index_infos, set_index_infos: List<IndexInfoId> = 52, K::is_structured;
     /// Count of call signatures.
-    call_signature_count, set_call_signature_count: i32 = 56;
+    call_signature_count, set_call_signature_count: i32 = 56, K::is_structured;
 
     // Go: checker/types.go:1215 TypeReference
-    resolved_type_arguments, set_resolved_type_arguments: List<TypeId> = 36, lazy;
+    resolved_type_arguments, set_resolved_type_arguments: List<TypeId> = 36, K::is_reference, lazy;
     /// `TypeReferenceNode | ArrayTypeNode | TupleTypeNode` of a deferred
-    /// reference, else nil. KINDS: TypeReference, Interface, Tuple,
-    /// InstantiationExpression.
-    node, set_node: Node = 60;
+    /// reference, else nil. Of an instantiation expression, its node.
+    node, set_node: Node = 60, |k: K| k.is_reference() || k == K::InstantiationExpression;
     /// PERF: no Go field. Go `typeNodeLinks.outerTypeParameters` of the
     /// declaration, from the first instantiation of the type on
-    /// (`get_object_type_instantiation`). KINDS: Object,
-    /// InstantiationExpression, Mapped, ReverseMapped.
-    instantiation_parameters, set_instantiation_parameters: List<TypeId> = 36;
+    /// (`get_object_type_instantiation`).
+    instantiation_parameters, set_instantiation_parameters: List<TypeId> = 36, |k| matches!(k, K::Object | K::InstantiationExpression | K::Mapped | K::ReverseMapped);
 
-    // Go: checker/types.go:1225 InterfaceType. KINDS: Interface, Tuple.
+    // Go: checker/types.go:1225 InterfaceType
     /// Type parameters (outer + local + thisType).
-    all_type_parameters, set_all_type_parameters: List<TypeId> = 64;
+    all_type_parameters, set_all_type_parameters: List<TypeId> = 64, K::is_interface;
     /// Count of outer type parameters.
-    outer_type_parameter_count, set_outer_type_parameter_count: i32 = 68;
+    outer_type_parameter_count, set_outer_type_parameter_count: i32 = 68, K::is_interface;
     /// The "this" type (nil if none).
-    this_type, set_this_type: TypeId = 72;
-    resolved_base_constructor_type, set_resolved_base_constructor_type: TypeId = 76, lazy;
-    resolved_base_types, set_resolved_base_types: List<TypeId> = 80;
-    declared_members, set_declared_members: SymbolTable = 84;
-    declared_call_signatures, set_declared_call_signatures: List<SignatureId> = 88;
-    declared_construct_signatures, set_declared_construct_signatures: List<SignatureId> = 92;
-    declared_index_infos, set_declared_index_infos: List<IndexInfoId> = 96;
+    this_type, set_this_type: TypeId = 72, K::is_interface;
+    resolved_base_constructor_type, set_resolved_base_constructor_type: TypeId = 76, K::is_interface, lazy;
+    resolved_base_types, set_resolved_base_types: List<TypeId> = 80, K::is_interface;
+    declared_members, set_declared_members: SymbolTable = 84, K::is_interface;
+    declared_call_signatures, set_declared_call_signatures: List<SignatureId> = 88, K::is_interface;
+    declared_construct_signatures, set_declared_construct_signatures: List<SignatureId> = 92, K::is_interface;
+    declared_index_infos, set_declared_index_infos: List<IndexInfoId> = 96, K::is_interface;
 
     // Go: checker/types.go:1291 TupleType
-    element_infos, set_element_infos: List<TupleElementInfo> = 100;
+    element_infos, set_element_infos: List<TupleElementInfo> = 100, |k| k == K::Tuple;
     /// Number of required or variadic elements.
-    min_length, set_min_length: i32 = 104;
+    min_length, set_min_length: i32 = 104, |k| k == K::Tuple;
     /// Number of initial required or optional elements.
-    fixed_length, set_fixed_length: i32 = 108;
-    combined_flags, set_combined_flags: ElementFlags = 112;
+    fixed_length, set_fixed_length: i32 = 108, |k| k == K::Tuple;
+    combined_flags, set_combined_flags: ElementFlags = 112, |k| k == K::Tuple;
 
     // Go: checker/types.go:1320 MappedType
     /// `*ast.MappedTypeNode`. The offset of `node`.
-    declaration, set_declaration: Node = 60;
-    type_parameter, set_type_parameter: TypeId = 64, lazy;
-    /// KINDS: Mapped, ReverseMapped.
-    constraint_type, set_constraint_type: TypeId = 68, lazy;
-    name_type, set_name_type: TypeId = 72, lazy;
-    template_type, set_template_type: TypeId = 76, lazy;
-    modifiers_type, set_modifiers_type: TypeId = 80, lazy;
-    /// KINDS: Mapped, Intersection.
-    resolved_apparent_type, set_resolved_apparent_type: TypeId = 84, lazy;
+    declaration, set_declaration: Node = 60, |k| k == K::Mapped;
+    type_parameter, set_type_parameter: TypeId = 64, |k| k == K::Mapped, lazy;
+    constraint_type, set_constraint_type: TypeId = 68, |k| matches!(k, K::Mapped | K::ReverseMapped), lazy;
+    name_type, set_name_type: TypeId = 72, |k| k == K::Mapped, lazy;
+    template_type, set_template_type: TypeId = 76, |k| k == K::Mapped, lazy;
+    modifiers_type, set_modifiers_type: TypeId = 80, |k| k == K::Mapped, lazy;
+    resolved_apparent_type, set_resolved_apparent_type: TypeId = 84, |k| matches!(k, K::Mapped | K::Intersection), lazy;
 
     // Go: checker/types.go:1345 ReverseMappedType
-    source, set_source: TypeId = 64;
-    mapped_type, set_mapped_type: TypeId = 72;
+    source, set_source: TypeId = 64, |k| k == K::ReverseMapped;
+    mapped_type, set_mapped_type: TypeId = 72, |k| k == K::ReverseMapped;
 
     // Go: checker/types.go:1354 EvolvingArrayType
-    element_type, set_element_type: TypeId = 64;
-    final_array_type, set_final_array_type: TypeId = 68, lazy;
+    element_type, set_element_type: TypeId = 64, |k| k == K::EvolvingArray;
+    final_array_type, set_final_array_type: TypeId = 68, |k| k == K::EvolvingArray, lazy;
 
     // Go: checker/types.go:1362 UnionOrIntersectionType
-    /// KINDS: Union, Intersection, TemplateLiteral.
-    types, set_types: List<TypeId> = 36;
+    types, set_types: List<TypeId> = 36, |k| matches!(k, K::Union | K::Intersection | K::TemplateLiteral);
     /// PERF: no Go field. The OR of the flags of all members and of the
     /// members of nested unions and intersections. Set with the types.
-    member_mask, set_member_mask: TypeFlags = 60;
+    member_mask, set_member_mask: TypeFlags = 60, K::is_union_or_intersection;
     /// Augmented entries, except complete ones already in the non-augmented cache.
-    property_cache, set_property_cache: SymbolTable = 64;
+    property_cache, set_property_cache: SymbolTable = 64, K::is_union_or_intersection;
     property_cache_without_function_property_augment,
-    set_property_cache_without_function_property_augment: SymbolTable = 68;
-    resolved_properties, set_resolved_properties: List<SymbolId> = 72, lazy;
+    set_property_cache_without_function_property_augment: SymbolTable = 68, K::is_union_or_intersection;
+    resolved_properties, set_resolved_properties: List<SymbolId> = 72, K::is_union_or_intersection, lazy;
 
     // Go: checker/types.go:1378 UnionType
     /// Denormalized union, intersection, or index type in which union originates.
-    origin, set_origin: TypeId = 24;
-    resolved_reduced_type, set_resolved_reduced_type: TypeId = 76, lazy;
+    origin, set_origin: TypeId = 24, |k| k == K::Union;
+    resolved_reduced_type, set_resolved_reduced_type: TypeId = 76, |k| k == K::Union, lazy;
     /// Property with unique unit type that exists in every object/intersection
     /// in union type. Empty when it is not known or there is none
     /// (`has_key_property`).
-    key_property_name, set_key_property_name: Name = 80;
+    key_property_name, set_key_property_name: Name = 80, |k| k == K::Union;
     /// PERF: no Go field. What the members add to `includes` in Go
     /// `addTypesToUnion` (`includes_of_union_members`), or none before it is
     /// known.
-    member_includes, set_member_includes: TypeFlags = 84;
+    member_includes, set_member_includes: TypeFlags = 84, |k| k == K::Union;
 
     // Go: checker/types.go:1389 IntersectionType
     /// Instantiation with type parameters mapped to never type.
-    unique_literal_filled_instantiation, set_unique_literal_filled_instantiation: TypeId = 76, lazy;
+    unique_literal_filled_instantiation, set_unique_literal_filled_instantiation: TypeId = 76, |k| k == K::Intersection, lazy;
 
     // Go: checker/types.go:1397 TypeParameter
-    /// KINDS: TypeParameter, Substitution (the constraint that the target
-    /// type is known to satisfy).
-    constraint, set_constraint: TypeId = 36, lazy;
-    resolved_default_type, set_resolved_default_type: TypeId = 40, lazy;
-    distributed_type, set_distributed_type: TypeId = 44, lazy;
+    /// Of a substitution type: the constraint that the target type is known
+    /// to satisfy.
+    constraint, set_constraint: TypeId = 36, |k| matches!(k, K::TypeParameter | K::Substitution), lazy;
+    resolved_default_type, set_resolved_default_type: TypeId = 40, |k| k == K::TypeParameter, lazy;
+    distributed_type, set_distributed_type: TypeId = 44, |k| k == K::TypeParameter, lazy;
 
     // Go: checker/types.go:1423 IndexType
-    index_flags, set_index_flags: IndexFlags = 32;
+    index_flags, set_index_flags: IndexFlags = 32, |k| k == K::Index;
 
     // Go: checker/types.go:1433 IndexedAccessType
-    object_type, set_object_type: TypeId = 24;
-    index_type, set_index_type: TypeId = 32;
+    object_type, set_object_type: TypeId = 24, |k| k == K::IndexedAccess;
+    index_type, set_index_type: TypeId = 32, |k| k == K::IndexedAccess;
     /// Only includes AccessFlags.Persistent.
-    access_flags, set_access_flags: AccessFlags = 36;
+    access_flags, set_access_flags: AccessFlags = 36, |k| k == K::IndexedAccess;
 
     // Go: checker/types.go:1443 TemplateLiteralType
     /// Always one element longer than types.
-    texts, set_texts: List<Name> = 32;
+    texts, set_texts: List<Name> = 32, |k| k == K::TemplateLiteral;
     /// PERF: no Go field. `text_ends` of the first and the last text, and a
     /// mask of its bytes that are in the texts.
-    text_ends, set_text_ends: u64 = 40;
-    text_ends_mask, set_text_ends_mask: u64 = 48;
+    text_ends, set_text_ends: u64 = 40, |k| k == K::TemplateLiteral;
+    text_ends_mask, set_text_ends_mask: u64 = 48, |k| k == K::TemplateLiteral;
 
     // Go: checker/types.go:1459 SubstitutionType
-    base_type, set_base_type: TypeId = 24;
+    base_type, set_base_type: TypeId = 24, |k| k == K::Substitution;
 
     // Go: checker/types.go:1479 ConditionalType
-    root, set_root: ConditionalRootId = 24;
-    combined_mapper, set_combined_mapper: MapperId = 36;
-    check_type, set_check_type: TypeId = 40;
-    extends_type, set_extends_type: TypeId = 44;
-    resolved_true_type, set_resolved_true_type: TypeId = 48, lazy;
-    resolved_false_type, set_resolved_false_type: TypeId = 52, lazy;
+    root, set_root: ConditionalRootId = 24, |k| k == K::Conditional;
+    combined_mapper, set_combined_mapper: MapperId = 36, |k| k == K::Conditional;
+    check_type, set_check_type: TypeId = 40, |k| k == K::Conditional;
+    extends_type, set_extends_type: TypeId = 44, |k| k == K::Conditional;
+    resolved_true_type, set_resolved_true_type: TypeId = 48, |k| k == K::Conditional, lazy;
+    resolved_false_type, set_resolved_false_type: TypeId = 52, |k| k == K::Conditional, lazy;
     /// The `trueType` instantiated with the `combinedMapper`, if present.
-    resolved_inferred_true_type, set_resolved_inferred_true_type: TypeId = 56, lazy;
-    resolved_default_constraint, set_resolved_default_constraint: TypeId = 60, lazy;
-    resolved_constraint_of_distributive, set_resolved_constraint_of_distributive: TypeId = 64, lazy;
+    resolved_inferred_true_type, set_resolved_inferred_true_type: TypeId = 56, |k| k == K::Conditional, lazy;
+    resolved_default_constraint, set_resolved_default_constraint: TypeId = 60, |k| k == K::Conditional, lazy;
+    resolved_constraint_of_distributive, set_resolved_constraint_of_distributive: TypeId = 64, |k| k == K::Conditional, lazy;
 }
 
 heap_bits! {
@@ -300,12 +314,14 @@ pub enum TypeKind {
 }
 
 const MAX_TYPE_BYTES: usize = 120;
+/// The offset of `literal_number`.
+const LITERAL_NUMBER: usize = TypeKind::Literal.bytes();
 
 impl TypeKind {
     const ALL: [(Self, usize, &'static str); 21] = [
         (Self::Nil, 24, "nil"),
         (Self::Intrinsic, 32, "IntrinsicType"),
-        // A number literal has 8 bytes more (`new_number_literal`).
+        // A number literal has 8 bytes more (`alloc_number_literal`).
         (Self::Literal, 40, "LiteralType"),
         (Self::UniqueESSymbol, 32, "UniqueESSymbolType"),
         (Self::TypeParameter, 48, "TypeParameter"),
@@ -344,6 +360,12 @@ impl TypeKind {
         Self::ALL[self as usize].2
     }
 
+    /// The kind embeds Go `ConstrainedType`.
+    #[inline]
+    #[must_use]
+    pub const fn is_constrained(self) -> bool {
+        self as u8 >= Self::TypeParameter as u8
+    }
     /// The kind embeds Go `ObjectType`.
     #[inline]
     #[must_use]
@@ -386,36 +408,9 @@ const _: () = {
     }
 };
 
-/// A `u8` enum as a heap field: its number, and the first variant for a
-/// number that no variant has.
-macro_rules! scalar_enum {
-    ($ty:ty, $all:expr) => {
-        impl goport_cell::list::Scalar for $ty {
-            const SIZE: usize = 1;
-            #[inline(always)]
-            fn load(h: u32, offset: usize) -> Self {
-                let n = goport_cell::heap::raw::load8(h, offset) as usize;
-                const ALL: &[$ty] = &$all;
-                if n < ALL.len() { ALL[n] } else { ALL[0] }
-            }
-            #[inline(always)]
-            fn store(h: u32, offset: usize, value: Self) {
-                goport_cell::heap::raw::store8(h, offset, value as u8);
-            }
-        }
-    };
-}
-pub(crate) use scalar_enum;
-
-scalar_enum!(TypeKind, {
-    let mut all = [TypeKind::Nil; TypeKind::ALL.len()];
-    let mut i = 0;
-    while i < all.len() {
-        all[i] = TypeKind::ALL[i].0;
-        i += 1;
-    }
-    all
-});
+scalar_enum!(TypeKind: Nil Intrinsic Literal UniqueESSymbol TypeParameter Index IndexedAccess
+    TemplateLiteral StringMapping Substitution Conditional Union Intersection Object
+    InstantiationExpression Mapped ReverseMapped EvolvingArray TypeReference Interface; Tuple);
 
 /// The Go type of `LiteralType.value`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -431,18 +426,7 @@ pub enum LiteralKind {
     BigInt,
     NegativeBigInt,
 }
-scalar_enum!(
-    LiteralKind,
-    [
-        LiteralKind::None,
-        LiteralKind::String,
-        LiteralKind::Number,
-        LiteralKind::False,
-        LiteralKind::True,
-        LiteralKind::BigInt,
-        LiteralKind::NegativeBigInt,
-    ]
-);
+scalar_enum!(LiteralKind: None String Number False True BigInt; NegativeBigInt);
 
 /// Go `LiteralType.value`: string | jsnum.Number | bool | PseudoBigInt.
 // PORT: Go has nil for a computed enum; here that is `Option::None`.
@@ -472,29 +456,49 @@ impl std::fmt::Display for LiteralValue {
 
 // ── Casts ─────────────────────────────────────────────────────────────
 
+/// Go panics on a cast to the struct of another kind.
+// Go: checker/types.go:820 castType
+#[cold]
+#[inline(never)]
+fn invalid_type_cast(t: TypeId) -> ! {
+    if t.is_nil() {
+        // Go reads `t.kind`, at 0xc.
+        crate::core::go_nil_dereference_at(0xc);
+    }
+    crate::core::go_panic("Invalid type cast".to_owned())
+}
+
+/// Go gives a nil pointer when the kind does not embed the struct, and the
+/// caller then reads a field of it. (Where Go tests the pointer, the port
+/// tests `kind()`.)
+#[cold]
+#[inline(never)]
+fn nil_struct(t: TypeId) -> ! {
+    if t.is_nil() {
+        crate::core::go_nil_dereference_at(0xc);
+    }
+    crate::core::go_nil_dereference()
+}
+
 /// Go's casts to the struct of a kind. They return the same type.
 macro_rules! casts {
-    ($($(#[$meta:meta])* $name:ident: $test:expr;)*) => {
+    ($wrong:ident: $($name:ident: $test:expr;)*) => {
         impl TypeId {
             $(
-                $(#[$meta])*
                 #[inline(always)]
                 #[must_use]
                 pub fn $name(self) -> TypeId {
-                    debug_assert!(
-                        ($test)(self.kind()),
-                        "interface conversion: checker.TypeData is *checker.{}, for {}",
-                        self.kind().go_struct_name(),
-                        stringify!($name)
-                    );
+                    if !($test)(self.kind()) {
+                        $wrong(self);
+                    }
                     self
                 }
             )*
         }
     };
 }
-casts! {
-    // Go: checker/types.go:841-934
+casts! { invalid_type_cast:
+    // Go: checker/types.go:841-888
     as_intrinsic_type: |k| k == TypeKind::Intrinsic;
     as_literal_type: |k| k == TypeKind::Literal;
     as_unique_es_symbol_type: |k| k == TypeKind::UniqueESSymbol;
@@ -512,7 +516,10 @@ casts! {
     as_string_mapping_type: |k| k == TypeKind::StringMapping;
     as_substitution_type: |k| k == TypeKind::Substitution;
     as_conditional_type: |k| k == TypeKind::Conditional;
-    as_constrained_type: |k: TypeKind| !matches!(k, TypeKind::Nil | TypeKind::Intrinsic | TypeKind::Literal | TypeKind::UniqueESSymbol);
+}
+casts! { nil_struct:
+    // Go: checker/types.go:892-934
+    as_constrained_type: TypeKind::is_constrained;
     as_structured_type: TypeKind::is_structured;
     as_object_type: TypeKind::is_object;
     as_type_reference: TypeKind::is_reference;
@@ -536,15 +543,53 @@ impl TypeId {
     /// A new number literal type (`alloc_kind`), which has room for its value.
     #[must_use]
     pub(crate) fn alloc_number_literal(heap: &Bump, value: Number) -> Self {
-        let t = Self::of(heap.alloc_bytes(TypeKind::Literal.bytes() + 8));
+        let t = Self::of(heap.alloc_bytes(LITERAL_NUMBER + 8));
         t.set_kind(TypeKind::Literal);
         t.set_literal_kind(LiteralKind::Number);
-        <Number as goport_cell::list::Scalar>::store(t.bits(), 40, value);
+        Number::store(t.bits(), LITERAL_NUMBER, value);
         t
+    }
+
+    /// The value of a string literal, or the digits of a bigint literal.
+    #[inline]
+    #[must_use]
+    pub fn literal_text(self) -> Name {
+        let name = self.literal_name();
+        if name.is_empty() {
+            return self.name_text();
+        }
+        name
+    }
+
+    /// `literal_text` of an empty text, or the first one of a long text.
+    #[cold]
+    #[inline(never)]
+    fn name_text(self) -> Name {
+        self.set_literal_name(Name::from(&*self.unnamed_text()));
+        self.literal_name()
+    }
+
+    /// The value of a long string literal that nothing read yet, or nil.
+    #[inline]
+    #[must_use]
+    pub(crate) fn unnamed_text(self) -> Str {
+        if self.literal_name().is_empty() && self.literal_kind() == LiteralKind::String {
+            return self.long_text();
+        }
+        Str::NIL
+    }
+
+    /// The value of a number literal. No other literal has this field.
+    #[inline]
+    #[must_use]
+    pub(super) fn literal_number(self) -> Number {
+        debug_assert_eq!(self.literal_kind(), LiteralKind::Number);
+        Number::load(self.bits(), LITERAL_NUMBER)
     }
 
     /// Go `d.value` of a literal type.
     // Go: checker/types.go:1081 LiteralType.Value
+    #[inline]
     #[must_use]
     pub fn literal_value(self) -> Option<LiteralValue> {
         Some(match self.literal_kind() {
@@ -561,6 +606,18 @@ impl TypeId {
                 })
             }
         })
+    }
+
+    /// `self.literal_value() == other.literal_value()`.
+    #[inline]
+    #[must_use]
+    pub fn has_value_of(self, other: Self) -> bool {
+        let kind = self.literal_kind();
+        kind == other.literal_kind()
+            && match kind {
+                LiteralKind::Number => self.literal_number() == other.literal_number(),
+                _ => self.literal_text() == other.literal_text(),
+            }
     }
 
     /// Clears the answer of `is_weak_type`. Call it after each write of the

@@ -20,8 +20,8 @@ pub unsafe trait Allocator {
     unsafe fn deallocate(&self, ptr: NonNull<u8>, layout: Layout);
 }
 
-/// The global allocator. A map with it has its own machine code, as upstream. The compiler has no
-/// such map: the tests compare the shared code with it.
+/// The global allocator. A map with it has its own machine code, as upstream. The hot caches of
+/// the checker are such maps (`FlatMap`), and the tests compare the shared code with one.
 #[derive(Copy, Clone, Default)]
 pub struct Global;
 

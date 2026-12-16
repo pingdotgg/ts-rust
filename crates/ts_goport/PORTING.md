@@ -31,7 +31,7 @@ the most literal port and add a `// PORT:` comment that explains the choice.
   `debug::*`): the check stays on in release builds and fails with Go's
   "panic: Debug failure. ..." text and exit 2. A check that only the port
   has stays `debug_assert!`. Older ports keep `debug_assert!` at some Go
-  `debug.Assert` sites (47 checker, 15 ls, 3 compiler, 5 parser
+  `debug.Assert` sites (46 checker, 15 ls, 3 compiler, 5 parser
   (`parser_p3.rs`, `parser_p4.rs`) and 2 class fields transform
   (`class_fields.rs`, `class_fields_p2.rs`, Go `debug.AssertNever`) sites,
   state notes `sweepN3-go-assert-2026-10-01` and
@@ -530,6 +530,10 @@ exit 2, as Go does. With `--singleThreaded` Go emits on the caller's
 goroutine: no suffix, and the API answers the request with the panic.
 `tsc -b` also adds the suffix for its builder goroutine
 (`BuildTask::keep_go_panic`).
+The checkers of a program also run on work groups
+(compiler/checkerpool.go:370, :453, :480), so a Go panic in a check gets the
+suffix where the loading thread waits for the checkers
+(`program::resume_work_group_panic`).
 
 A Go nil dereference is a SIGSEGV that the runtime turns into a panic,
 so Go prints a second line, `[signal SIGSEGV: segmentation violation
@@ -757,9 +761,8 @@ process (bin/tsgo.rs `unblock_go_signals`, `go_runtime_start`).
 - Every thread can read the nodes of every parsed file, and of a synthetic
   tree while its owner lives (`ast/heaps.rs` has the owners). A worker
   starts with the current program and its tables (`WorkerSeed`).
-- Symbol ids: as in Go, the id is on the symbol (`SymbolId::go_id`), all
-  threads and all programs of the process share the counters, and the first
-  id stays. Go has two kinds (ts#64711). A `valueSymbolLinks` read (Go
+- Symbol ids: as in Go, the id is on the symbol (`SymbolId::go_id`), and the
+  first id stays. Go has two kinds (ts#64711). A `valueSymbolLinks` read (Go
   `symbolLinkStore`) gives a symbol that has no id a block id: 2^48 + n, from
   a block of 256 ids that the checker takes (`ast::SymbolIdGenerator`). An
   explicit `ast.GetSymbolId` call (node builder, symbol accessibility, key
@@ -768,6 +771,15 @@ process (bin/tsgo.rs `unblock_go_signals`, `go_runtime_start`).
   `Checker::value_symbol_links` gives the id. `value_symbol_links_without_id`
   is for a read that Go makes after another one of the same symbol (a pushed
   type resolution).
+  - Go's id has 64 bits, the port's has 32, and a language server gives
+    559,616 for one edit of a large file. So the key of a symbol is its place
+    in memory (`get_symbol_id`), and the id is only for what Go shows
+    (`symbol_number`, and `symbol_handle_number` for the API). The ids are
+    Go's for the first 2^29 of a process. Then only the symbols of files take
+    ids from the counter of all checkers. Each checker counts its own symbols
+    alone, after those of files. In Go the time decides: `compareSymbols` came
+    to the ids of two symbols in 16 of 102,532 corpus runs and never in the
+    LSP and API batteries, and each time the symbol of the file was first.
   - Ids reach output. A late-bound name holds an id (`__@k@<id>`), the node
     builder counts its length toward truncation, and `compareSymbols`
     compares names as text before ids (the member order of a mapped type over

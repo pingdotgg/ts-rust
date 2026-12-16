@@ -5,7 +5,7 @@
 //! they run one after another on the loading thread, in the order Go queues
 //! them, so the handler state is plain fields. Go `dtsMayChange` maps are
 //! shared by reference between the list and the queued call; here the call
-//! gets the index of its map in the list.
+//! for an affected file uses the last map of the list.
 //!
 //! PORT: the d.ts emits for the signatures are the slow part. They run in
 //! batches (`update_shape_signatures`), each file on the thread of its
@@ -36,12 +36,21 @@ pub struct UpdatedSignature {
 // PORT: Go `ctx` is dropped (the port has no cancellation).
 pub struct AffectedFilesHandler<'a> {
     program: &'a Program,
+    /// The snapshot of `program`. It changes when the handler is done
+    /// (`SnapshotUpdate::update_snapshot`).
+    snapshot: &'a Snapshot,
     has_all_files_excluding_default_library_file: bool,
+    update: SnapshotUpdate,
+    cleaned_diagnostics_of_lib_files: bool,
+    seen_file_and_references: FxHashMap<Path, bool>,
+}
+
+/// The fields of Go `affectedFilesHandler` that `updateSnapshot` reads.
+#[derive(Default)]
+struct SnapshotUpdate {
     updated_signatures: FxIndexMap<Path, UpdatedSignature>,
     dts_may_change: Vec<DtsMayChange>,
     files_to_remove_diagnostics: FxIndexSet<Path>,
-    cleaned_diagnostics_of_lib_files: bool,
-    seen_file_and_references: FxHashMap<Path, bool>,
 }
 
 /// Go `file.Path()`.
@@ -55,50 +64,52 @@ type ReferencedByCallback<'c, 'a> =
 
 impl<'a> AffectedFilesHandler<'a> {
     #[must_use]
-    pub fn new(program: &'a Program) -> Self {
+    fn new(program: &'a Program, snapshot: &'a Snapshot) -> Self {
         AffectedFilesHandler {
             program,
+            snapshot,
             has_all_files_excluding_default_library_file: false,
-            updated_signatures: FxIndexMap::default(),
-            dts_may_change: Vec::new(),
-            files_to_remove_diagnostics: FxIndexSet::default(),
+            update: SnapshotUpdate::default(),
             cleaned_diagnostics_of_lib_files: false,
             seen_file_and_references: FxHashMap::default(),
         }
     }
 
+    /// The file info of a program file.
+    fn file_info(&self, path: &Path) -> &'a FileInfo {
+        self.snapshot
+            .file_infos
+            .get(path)
+            .expect("file info of a program file")
+    }
+
     // Go: incremental/affectedfileshandler.go:41 getDtsMayChange
-    // PORT: returns the index of the new map in `dts_may_change`.
-    fn get_dts_may_change(
-        &mut self,
-        affected_file_path: Path,
-        affected_file_emit_kind: FileEmitKind,
-    ) -> usize {
-        let mut result = DtsMayChange::default();
-        result.insert(affected_file_path, affected_file_emit_kind);
-        self.dts_may_change.push(result);
-        self.dts_may_change.len() - 1
+    fn add_dts_may_change(&mut self, path: Path, emit_kind: FileEmitKind) {
+        self.update.dts_may_change.push(DtsMayChange::default());
+        self.set_dts_may_change(path, emit_kind);
+    }
+
+    // Go: incremental/affectedfileshandler.go:20 (dtsMayChange).addFileToAffectedFilesPendingEmit
+    fn set_dts_may_change(&mut self, path: Path, emit_kind: FileEmitKind) {
+        let map = self.update.dts_may_change.last_mut();
+        map.expect("a map").insert(path, emit_kind);
     }
 
     // Go: incremental/affectedfileshandler.go:47 isChangedSignature
     fn is_changed_signature(&self, path: &Path) -> bool {
+        // This method is called after updating signatures of that path, so signature is present in updatedSignatures
+        // And is already calculated, so no need to lock and unlock mutex on the entry
         let new_signature = self
+            .update
             .updated_signatures
             .get(path)
             .expect("isChangedSignature: signature is updated");
-        // This method is called after updating signatures of that path, so signature is present in updatedSignatures
-        // And is already calculated, so no need to lock and unlock mutex on the entry
-        let snapshot = self.program.snapshot.borrow();
-        let old_info = snapshot
-            .file_infos
-            .get(path)
-            .expect("isChangedSignature: file info");
-        new_signature.signature != old_info.signature
+        new_signature.signature != self.file_info(path).signature
     }
 
     // Go: incremental/affectedfileshandler.go:55 removeSemanticDiagnosticsOf
     fn remove_semantic_diagnostics_of(&mut self, path: Path) {
-        self.files_to_remove_diagnostics.insert(path);
+        self.update.files_to_remove_diagnostics.insert(path);
     }
 
     // Go: incremental/affectedfileshandler.go:59 removeDiagnosticsOfLibraryFiles
@@ -122,7 +133,7 @@ impl<'a> AffectedFilesHandler<'a> {
     fn compute_dts_signatures(&self, files: &[Node]) -> Vec<String> {
         let done = self.program.begin_nested_emit();
         let signatures = Arc::new(Mutex::new(vec![String::new(); files.len()]));
-        let hash_with_text = self.program.snapshot.borrow().hash_with_text;
+        let hash_with_text = self.snapshot.hash_with_text;
         let targets = files.iter().enumerate().map(|(index, &file)| {
             let signatures = Arc::clone(&signatures);
             let write_file: WriteFile = Arc::new(
@@ -166,11 +177,11 @@ impl<'a> AffectedFilesHandler<'a> {
         let mut dts_files = Vec::new();
         for &file in files {
             let path = path_of(file);
-            if self.updated_signatures.contains_key(&path) {
+            let signatures = &mut self.update.updated_signatures;
+            if signatures.contains_key(&path) {
                 continue;
             }
-            self.updated_signatures
-                .insert(path.clone(), UpdatedSignature::default());
+            signatures.insert(path.clone(), UpdatedSignature::default());
             // JSON files have no declaration output from which to compute a shape
             // signature, so use the file version to conservatively invalidate dependents.
             let has_dts = !source_file_info(file).is_declaration_file
@@ -188,26 +199,22 @@ impl<'a> AffectedFilesHandler<'a> {
         }
         .into_iter();
 
-        let snapshot = self.program.snapshot.borrow();
         let mut changed = Vec::new();
         for (file, path, has_dts) in paths {
-            let info = snapshot
-                .file_infos
-                .get(&path)
-                .expect("updateShapeSignature: file info");
+            let info = self.file_info(&path);
             let mut update = UpdatedSignature::default();
             if has_dts {
                 update.signature = signatures.next().expect("one signature per file");
             }
             // Default is to use file version as signature
             if update.signature.is_empty() {
-                update.signature = info.version.clone();
+                update.signature.clone_from(&info.version);
                 update.kind = SignatureUpdateKind::UsedVersion;
             }
             if update.signature != info.signature {
                 changed.push(file);
             }
-            self.updated_signatures.insert(path, update);
+            self.update.updated_signatures.insert(path, update);
         }
         changed
     }
@@ -227,23 +234,17 @@ impl<'a> AffectedFilesHandler<'a> {
         let files: Vec<Node> = result.iter().copied().collect();
         let changed = self.update_shape_signatures(&files, false);
 
-        let program = self.program;
-        let snapshot = &program.snapshot;
-        let global_file = changed.iter().copied().find(|&file| {
-            let snapshot = snapshot.borrow();
-            let info = snapshot.file_infos.get(&path_of(file));
-            info.expect("getFilesAffectedBy: file info")
-                .affects_global_scope
-        });
+        let snapshot = self.snapshot;
+        let mut changed_files = changed.iter().copied();
+        let global_file = changed_files.find(|&file| self.affects_global_scope(&path_of(file)));
         if let Some(file) = global_file {
             self.has_all_files_excluding_default_library_file = true;
-            let snapshot = snapshot.borrow();
             let files = snapshot.get_all_files_excluding_default_library_file(file);
             result.extend(files.iter().copied());
             return result;
         }
 
-        if snapshot.borrow().options.isolated_modules.is_true() {
+        if snapshot.options.isolated_modules.is_true() {
             return result;
         }
 
@@ -251,13 +252,13 @@ impl<'a> AffectedFilesHandler<'a> {
         // Because if so, its own referencedBy files need to be saved as well to make the
         // emitting result consistent with files on disk.
         let referenced_by = |files: Vec<Node>| -> Vec<Path> {
-            let snapshot = snapshot.borrow();
-            let references = files
+            let paths = |file: Node| snapshot.referenced_map.get_referenced_by(&path_of(file));
+            files
                 .into_iter()
-                .map(|file| snapshot.referenced_map.get_referenced_by(&path_of(file)));
-            references.flat_map(|paths| paths.to_vec()).collect()
+                .flat_map(|file| paths(file).to_vec())
+                .collect()
         };
-        let single_threaded = program.program().single_threaded();
+        let single_threaded = self.program.program().single_threaded();
         let mut queue = referenced_by(changed);
         while !queue.is_empty() {
             // PORT: Go takes the last file of the queue. With more threads
@@ -275,6 +276,16 @@ impl<'a> AffectedFilesHandler<'a> {
         result
     }
 
+    /// Go `snapshot.referencedMap.getReferencedBy(path)`.
+    fn referenced_by(&self, path: &Path) -> Arc<[Path]> {
+        self.snapshot.referenced_map.get_referenced_by(path)
+    }
+
+    fn affects_global_scope(&self, path: &Path) -> bool {
+        let info = self.snapshot.file_infos.get(path);
+        info.is_some_and(|info| info.affects_global_scope)
+    }
+
     // Go: incremental/affectedfileshandler.go:152 forEachFileReferencedBy
     fn for_each_file_referenced_by(
         &mut self,
@@ -287,13 +298,7 @@ impl<'a> AffectedFilesHandler<'a> {
         let mut seen_file_names_map: FxIndexMap<Path, Node> = FxIndexMap::default();
         // Start with the paths this file was referenced by
         seen_file_names_map.insert(path_of(file), file);
-        let mut queue = self
-            .program
-            .snapshot
-            .borrow()
-            .referenced_map
-            .get_referenced_by(&path_of(file))
-            .to_vec();
+        let mut queue = self.referenced_by(&path_of(file)).to_vec();
         while let Some(current_path) = queue.pop() {
             if !seen_file_names_map.contains_key(&current_path) {
                 let current_file = get_source_file_by_path(&current_path);
@@ -303,20 +308,14 @@ impl<'a> AffectedFilesHandler<'a> {
                     return seen_file_names_map;
                 }
                 if queue_for_file {
-                    let refs = self
-                        .program
-                        .snapshot
-                        .borrow()
-                        .referenced_map
-                        .get_referenced_by(&path_of(current_file));
                     // PORT: perf (t3inc1). Go queues every referencer; a
                     // path already seen is skipped when it comes off the
                     // queue, so leaving it out keeps the order of visits.
-                    queue.extend(
-                        refs.iter()
-                            .filter(|path| !seen_file_names_map.contains_key(*path))
-                            .cloned(),
-                    );
+                    for path in self.referenced_by(&current_path).iter() {
+                        if !seen_file_names_map.contains_key(path) {
+                            queue.push(path.clone());
+                        }
+                    }
                 }
             }
         }
@@ -326,11 +325,7 @@ impl<'a> AffectedFilesHandler<'a> {
     // Go: incremental/affectedfileshandler.go:182 handleDtsMayChangeOfAffectedFile (ts#64691)
     // Handles semantic diagnostics and dts emit for affectedFile and files, that are referencing modules that export entities from affected file
     // This is because even though js emit doesnt change, dts emit / type used can change resulting in need for dts emit and js change
-    fn handle_dts_may_change_of_affected_file(
-        &mut self,
-        dts_may_change: usize,
-        affected_file: Node,
-    ) {
+    fn handle_dts_may_change_of_affected_file(&mut self, affected_file: Node) {
         let affected_path = path_of(affected_file);
         self.remove_semantic_diagnostics_of(affected_path.clone());
 
@@ -341,7 +336,7 @@ impl<'a> AffectedFilesHandler<'a> {
             return;
         }
 
-        let options = self.program.snapshot.borrow().options;
+        let options = self.snapshot.options;
         if options
             .assume_changes_only_affect_direct_dependencies
             .is_true()
@@ -352,12 +347,7 @@ impl<'a> AffectedFilesHandler<'a> {
         // Iterate on referencing modules that export entities from affected file and delete diagnostics and add pending emit
         // If there was change in signature (dts output) for the changed file,
         // then only we need to handle pending file emit
-        if !self
-            .program
-            .snapshot
-            .borrow()
-            .changed_files_set
-            .contains(&affected_path)
+        if !self.snapshot.changed_files_set.contains(&affected_path)
             || !self.is_changed_signature(&affected_path)
         {
             return;
@@ -369,23 +359,13 @@ impl<'a> AffectedFilesHandler<'a> {
         // Since isolated modules dont change js files, files affected by change in signature is itself
         // But we need to cleanup semantic diagnostics and queue dts emit for affected files
         if options.isolated_modules.is_true() {
-            self.for_each_file_referenced_by(
-                affected_file,
-                &mut |handler, _current_file, current_path| {
-                    if handler.handle_dts_may_change_of_global_scope(
-                        dts_may_change,
-                        current_path,
-                        false,
-                    ) {
-                        return (false, true);
-                    }
-                    handler.handle_dts_may_change_of(dts_may_change, current_path, false);
-                    if handler.is_changed_signature(current_path) {
-                        return (true, false);
-                    }
-                    (false, false)
-                },
-            );
+            self.for_each_file_referenced_by(affected_file, &mut |handler, _, current_path| {
+                if handler.handle_dts_may_change_of_global_scope(current_path, false) {
+                    return (false, true);
+                }
+                handler.handle_dts_may_change_of(current_path, false);
+                (handler.is_changed_signature(current_path), false)
+            });
         }
 
         // If exported const enum, we need to ensure that js files are emitted as well since the const enum value changed
@@ -425,36 +405,17 @@ impl<'a> AffectedFilesHandler<'a> {
         }
 
         // Go through files that reference affected file and handle dts emit and semantic diagnostics for them and their references
-        let referencing = self
-            .program
-            .snapshot
-            .borrow()
-            .referenced_map
-            .get_referenced_by(&affected_path);
-        for file_referencing_changed_file in referencing.iter() {
+        for file_referencing_changed_file in self.referenced_by(&affected_path).iter() {
+            // Since references of changed file = affected files - we would have already handled d.ts emit and semantic diagnostics
+            // for those files. Now we need to handle files referencing those affected files to ensure correctness.
             if self.handle_dts_may_change_of_global_scope(
-                dts_may_change,
+                file_referencing_changed_file,
+                invalidate_js_files,
+            ) || self.handle_dts_may_change_of_references(
                 file_referencing_changed_file,
                 invalidate_js_files,
             ) {
                 return;
-            }
-            // Since references of changed file = affected files - we would have already handled d.ts emit and semantic diagnostics
-            // for those files. Now we need to handle files referencing those affected files to ensure correctness.
-            let referencing_affected = self
-                .program
-                .snapshot
-                .borrow()
-                .referenced_map
-                .get_referenced_by(file_referencing_changed_file);
-            for file_referencing_affected_file in referencing_affected.iter() {
-                if self.handle_dts_may_change_of_file_and_references(
-                    dts_may_change,
-                    file_referencing_affected_file,
-                    invalidate_js_files,
-                ) {
-                    return;
-                }
             }
         }
     }
@@ -462,79 +423,51 @@ impl<'a> AffectedFilesHandler<'a> {
     // Go: incremental/affectedfileshandler.go:274 handleDtsMayChangeOfFileAndReferences
     fn handle_dts_may_change_of_file_and_references(
         &mut self,
-        dts_may_change: usize,
         file_path: &Path,
         invalidate_js_files: bool,
     ) -> bool {
-        match self.seen_file_and_references.get(file_path).copied() {
-            Some(existing) => {
-                if existing || !invalidate_js_files {
-                    return false;
-                }
-                self.seen_file_and_references
-                    .insert(file_path.clone(), true);
-            }
-            None => {
-                self.seen_file_and_references
-                    .insert(file_path.clone(), invalidate_js_files);
-            }
+        let existing = self.seen_file_and_references.get(file_path).copied();
+        if existing.is_some_and(|existing| existing || !invalidate_js_files) {
+            return false;
         }
+        self.seen_file_and_references
+            .insert(file_path.clone(), invalidate_js_files);
 
-        if self.handle_dts_may_change_of_global_scope(
-            dts_may_change,
-            file_path,
-            invalidate_js_files,
-        ) {
+        if self.handle_dts_may_change_of_global_scope(file_path, invalidate_js_files) {
             return true;
         }
-        self.handle_dts_may_change_of(dts_may_change, file_path, invalidate_js_files);
+        self.handle_dts_may_change_of(file_path, invalidate_js_files);
 
         // Remove the diagnostics of files that import this file and
         // any files that are referenced by it (directly or indirectly)
-        let referencing = self
-            .program
-            .snapshot
-            .borrow()
-            .referenced_map
-            .get_referenced_by(file_path);
-        for referencing_file_path in referencing.iter() {
-            if self.handle_dts_may_change_of_file_and_references(
-                dts_may_change,
-                referencing_file_path,
-                invalidate_js_files,
-            ) {
-                return true;
-            }
-        }
-        false
+        self.handle_dts_may_change_of_references(file_path, invalidate_js_files)
+    }
+
+    /// `handleDtsMayChangeOfFileAndReferences` for each file that references
+    /// `file_path`, until one returns true.
+    fn handle_dts_may_change_of_references(
+        &mut self,
+        file_path: &Path,
+        invalidate_js_files: bool,
+    ) -> bool {
+        self.referenced_by(file_path).iter().any(|path| {
+            self.handle_dts_may_change_of_file_and_references(path, invalidate_js_files)
+        })
     }
 
     // Go: incremental/affectedfileshandler.go:296 handleDtsMayChangeOfGlobalScope
     fn handle_dts_may_change_of_global_scope(
         &mut self,
-        dts_may_change: usize,
         file_path: &Path,
         invalidate_js_files: bool,
     ) -> bool {
-        let affects_global_scope = self
-            .program
-            .snapshot
-            .borrow()
-            .file_infos
-            .get(file_path)
-            .is_some_and(|info| info.affects_global_scope);
-        if !affects_global_scope {
+        if !self.affects_global_scope(file_path) {
             return false;
         }
         // Every file needs to be handled
-        let files = self
-            .program
-            .snapshot
-            .borrow()
-            .get_all_files_excluding_default_library_file(Node::NIL)
-            .to_vec();
-        for file in files {
-            self.handle_dts_may_change_of(dts_may_change, &path_of(file), invalidate_js_files);
+        let snapshot = self.snapshot;
+        for &file in snapshot.get_all_files_excluding_default_library_file(Node::NIL) {
+            self.handle_dts_may_change_of(&path_of(file), invalidate_js_files);
         }
         self.remove_diagnostics_of_library_files();
         true
@@ -543,19 +476,8 @@ impl<'a> AffectedFilesHandler<'a> {
     // Go: incremental/affectedfileshandler.go:310 handleDtsMayChangeOf
     // Handle the dts may change, so they need to be added to pending emit if dts emit is enabled,
     // Also we need to make sure signature is updated for these files
-    fn handle_dts_may_change_of(
-        &mut self,
-        dts_may_change: usize,
-        path: &Path,
-        invalidate_js_files: bool,
-    ) {
-        if self
-            .program
-            .snapshot
-            .borrow()
-            .changed_files_set
-            .contains(path)
-        {
+    fn handle_dts_may_change_of(&mut self, path: &Path, invalidate_js_files: bool) {
+        if self.snapshot.changed_files_set.contains(path) {
             return;
         }
         let file = get_source_file_by_path(path);
@@ -569,33 +491,31 @@ impl<'a> AffectedFilesHandler<'a> {
         // Eg where this also is needed to ensure that .tsbuildinfo generated by incremental build should be same as if it was first fresh build
         // But we avoid expensive full shape computation, as using file version as shape is enough for correctness.
         self.update_shape_signatures(&[file], true);
-        let options = self.program.snapshot.borrow().options;
+        let options = self.snapshot.options;
+        let emit_kind = if invalidate_js_files {
+            get_file_emit_kind(options)
+        } else {
+            dts_emit_kind(options)
+        };
         // If not dts emit, nothing more to do
-        if invalidate_js_files {
-            self.dts_may_change[dts_may_change].insert(path.clone(), get_file_emit_kind(options));
-        } else if options.get_emit_declarations() {
-            self.dts_may_change[dts_may_change].insert(
-                path.clone(),
-                if options.declaration_map.is_true() {
-                    FileEmitKind::ALL_DTS
-                } else {
-                    FileEmitKind::DTS
-                },
-            );
+        if !emit_kind.is_empty() {
+            self.set_dts_may_change(path.clone(), emit_kind);
         }
     }
+}
 
+impl SnapshotUpdate {
     // Go: incremental/affectedfileshandler.go:333 updateSnapshot
-    fn update_snapshot(self) {
-        let mut snapshot = self.program.snapshot.borrow_mut();
-        for (file_path, update) in &self.updated_signatures {
-            if let Some(info) = snapshot.file_infos.get_mut(file_path) {
-                info.signature = update.signature.clone();
-                if let Some(testing_data) = &self.program.testing_data {
+    fn update_snapshot(self, program: &Program) {
+        let mut snapshot = program.snapshot.borrow_mut();
+        for (file_path, update) in self.updated_signatures {
+            if let Some(info) = snapshot.file_infos.get_mut(&file_path) {
+                info.signature = update.signature;
+                if let Some(testing_data) = &program.testing_data {
                     testing_data
                         .borrow_mut()
                         .updated_signature_kinds
-                        .insert(file_path.clone(), update.kind);
+                        .insert(file_path, update.kind);
                 }
             }
         }
@@ -607,30 +527,35 @@ impl<'a> AffectedFilesHandler<'a> {
                 .semantic_diagnostics_per_file
                 .retain(|path, _| !self.files_to_remove_diagnostics.contains(path));
         }
-        for change in &self.dts_may_change {
-            for (file_path, emit_kind) in change {
-                snapshot.add_file_to_affected_files_pending_emit(file_path.clone(), *emit_kind);
-            }
+        for (file_path, emit_kind) in self.dts_may_change.into_iter().flatten() {
+            snapshot.add_file_to_affected_files_pending_emit(file_path, emit_kind);
         }
         snapshot.changed_files_set = FxIndexSet::default();
         snapshot.build_info_emit_pending = true;
     }
 }
 
+/// The d.ts part of the pending emit of a file whose d.ts may change: none
+/// without declarations.
+fn dts_emit_kind(options: &CompilerOptions) -> FileEmitKind {
+    if !options.get_emit_declarations() {
+        FileEmitKind::NONE
+    } else if options.declaration_map.is_true() {
+        FileEmitKind::ALL_DTS
+    } else {
+        FileEmitKind::DTS
+    }
+}
+
 // Go: incremental/affectedfileshandler.go:359 collectAllAffectedFiles
 pub fn collect_all_affected_files(program: &Program) {
-    if program.snapshot.borrow().changed_files_set.is_empty() {
+    let snapshot = program.snapshot.borrow();
+    if snapshot.changed_files_set.is_empty() {
         return;
     }
 
-    let mut handler = AffectedFilesHandler::new(program);
-    let mut changed_files: Vec<Path> = program
-        .snapshot
-        .borrow()
-        .changed_files_set
-        .iter()
-        .cloned()
-        .collect();
+    let mut handler = AffectedFilesHandler::new(program, &snapshot);
+    let mut changed_files: Vec<Path> = snapshot.changed_files_set.iter().cloned().collect();
     // PORT: Go runs both loops on work groups. Each `computeDtsSignature` is a
     // d.ts emit of one file (affectedfileshandler.go:69), and where its
     // widenings come first sets the d.ts text, so the order counts. Single
@@ -650,7 +575,7 @@ pub fn collect_all_affected_files(program: &Program) {
 
     // For all the affected files, get all the files that would need to change their dts or js files,
     // update their diagnostics
-    let emit_kind = get_file_emit_kind(program.snapshot.borrow().options);
+    let emit_kind = get_file_emit_kind(snapshot.options);
     let mut result: Vec<Node> = result.into_iter().collect();
     if single_threaded {
         result.reverse();
@@ -663,21 +588,22 @@ pub fn collect_all_affected_files(program: &Program) {
     }
     for file in result {
         // remove the cached semantic diagnostics and handle dts emit and js emit if needed
-        let dts_may_change = handler.get_dts_may_change(path_of(file), emit_kind);
-        handler.handle_dts_may_change_of_affected_file(dts_may_change, file);
+        handler.add_dts_may_change(path_of(file), emit_kind);
+        handler.handle_dts_may_change_of_affected_file(file);
     }
 
     // Update the snapshot with the new state
-    handler.update_snapshot();
+    let update = handler.update;
+    drop(snapshot);
+    update.update_snapshot(program);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::core::enter_program;
-    use crate::execute::incremental::incremental::create_host;
     use crate::execute::incremental::program::new_program;
-    use crate::program::{go_frontend_program, release_program, try_load_version};
+    use crate::program::{release_program, try_load_version};
 
     // followups64 (R215 reviewer item a): `collect_all_affected_files` takes
     // the single-thread order from its own program, as Go's
@@ -709,10 +635,7 @@ mod tests {
             .unwrap_or_else(|e| panic!("cannot load {config}: {e}"))
         };
         // The incremental program of the current program.
-        let incremental = |old: Option<&Program>| {
-            let host = create_host(go_frontend_program().expect("frontend").host().clone());
-            new_program(old, host, None, false)
-        };
+        let incremental = |old: Option<&Program>| new_program(old, None, false);
         for (own, current, expected) in [
             (true, false, ["b.ts", "a.ts"]),
             (false, true, ["a.ts", "b.ts"]),
@@ -787,8 +710,7 @@ mod tests {
             let loaded = try_load_version(&config, |_| {})
                 .unwrap_or_else(|e| panic!("cannot load {config}: {e}"));
             let _scope = enter_program(Some(loaded));
-            let host = create_host(go_frontend_program().expect("frontend").host().clone());
-            let program = new_program(old, host, None, false);
+            let program = new_program(old, None, false);
             collect_all_affected_files(&program);
             (loaded, program)
         };

@@ -260,7 +260,7 @@ impl Session {
                             std::cmp::Ordering::Equal
                         }
                         .then_with(|| go_symbol_name(left).cmp(&go_symbol_name(right)))
-                        .then_with(|| get_symbol_id(left).cmp(&get_symbol_id(right)));
+                        .then_with(|| symbol_number(left).cmp(&symbol_number(right)));
                         order as i32
                     });
                 }

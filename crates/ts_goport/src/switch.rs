@@ -4,6 +4,9 @@
 //! - threads. Nothing can start one, so `Threads` and `OfThreads` have no
 //!   value on wasm: the compiler knows that no code that has one can run.
 
+/// True when the process can have more than one thread.
+pub const THREADS: bool = !cfg!(target_family = "wasm");
+
 /// The value of the switch `name`. `None` on wasm.
 #[inline]
 #[must_use]

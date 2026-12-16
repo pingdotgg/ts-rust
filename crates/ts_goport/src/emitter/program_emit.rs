@@ -527,18 +527,20 @@ pub fn check_cannot_see_outputs() -> bool {
 
 /// False when `GOPORT_EARLY_EMIT` is `0`: the emit then waits for the whole
 /// check, as in Go (`emit_can_start_with_check`). For tests and timing on
-/// one binary. Read once.
+/// one binary. Read once. Always false on wasm: with one thread no emit
+/// can run beside the check.
 fn early_emit_enabled() -> bool {
-    crate::read_once!(
-        bool,
-        crate::switch::var("GOPORT_EARLY_EMIT").as_deref() != Some("0")
-    )
+    !cfg!(target_family = "wasm")
+        && crate::read_once!(
+            bool,
+            crate::switch::var("GOPORT_EARLY_EMIT").as_deref() != Some("0")
+        )
 }
 
 /// Go `tr.Push(tracing.PhaseEmit, "emit", nil, true)` at the start of
 /// `Program.Emit`. The event ends when the returned value drops.
 fn trace_emit() -> Option<crate::tracing::Pop> {
-    crate::tracing::get().map(|tr| tr.push(crate::tracing::Phase::Emit, "emit", Vec::new(), true))
+    crate::tracing::push(crate::tracing::Phase::Emit, "emit", &[], true)
 }
 
 /// Runs `job(file)` for each file on the file's checker thread and returns
