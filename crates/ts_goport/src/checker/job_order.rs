@@ -111,6 +111,8 @@ pub struct JobOrder {
     has_files_before: OnceCell<bool>,
     /// `Checker::note_first`.
     pub firsts: RefCell<Firsts>,
+    /// `Checker::asks`.
+    asks: Cell<u32>,
     /// How many times `Checker::nesting` did not know it.
     open_levels: Cell<u32>,
     /// PERF: what `Checker::last_import_of` has found.
@@ -176,14 +178,15 @@ impl JobOrder {
     }
 
     /// All computations since `start` are lost, and what they have noted, too.
-    pub fn lose(&mut self, start: Time) {
+    /// True when that was something.
+    pub fn lose(&mut self, start: Time) -> bool {
         let lost = self.restrictive.since(start);
         let changes = lost.filter(|&form| self.distributive.get(form) != Some(true));
         self.lost_forms.extend(changes);
-        self.restrictive.lose(start);
-        self.distributive.lose(start);
-        self.aliases.lose(start);
-        self.constraints.lose(start);
+        self.restrictive.lose(start)
+            | self.distributive.lose(start)
+            | self.aliases.lose(start)
+            | self.constraints.lose(start)
     }
 }
 
@@ -227,8 +230,10 @@ impl<T: Copy> Notes<T> {
         lost.map(|(&t, _)| t)
     }
 
-    fn lose(&mut self, start: Time) {
-        self.0.truncate(self.0.len() - self.since(start).count());
+    fn lose(&mut self, start: Time) -> bool {
+        let lost = self.since(start).count();
+        self.0.truncate(self.0.len() - lost);
+        lost != 0
     }
 }
 
@@ -498,6 +503,20 @@ impl Checker {
         budget.spent.fetch_add(new, Ordering::Relaxed) + new >= budget.most
     }
 
+    /// Moves when the running computation asks for something that the job notes
+    /// (`JobOrder`), also when it has the note already. Who takes a kept answer
+    /// asks for nothing. So an answer that other jobs can take is kept only when
+    /// this did not move.
+    #[inline]
+    pub(crate) fn asks(&self) -> u64 {
+        self.job_order.asks.get().into()
+    }
+
+    #[inline]
+    pub(super) fn count_ask(&self) {
+        self.job_order.asks.update(|asks| asks.wrapping_add(1));
+    }
+
     // ── The files before this one ─────────────────────────────────────
 
     /// The order of this job decides a result. Another file can have made the
@@ -540,6 +559,7 @@ impl Checker {
         if !self.has_frames() || self.job_order.guess.get().is_some() {
             return false;
         }
+        self.count_ask();
         let [question, answer] = [
             FxBuildHasher.hash_one(question),
             FxBuildHasher.hash_one(answer),
@@ -899,11 +919,14 @@ impl Checker {
     /// constraint (17707), but it keeps one that this job has asked for before.
     #[inline]
     pub fn ask_restrictive_form(&mut self, form: TypeId) {
-        if self.shared_rules.known
-            && form.flags().intersects(TypeFlags::CONDITIONAL)
-            && form.as_conditional_type().root().is_distributive()
-            && self.job_order.restrictive.get(form).is_none()
+        if !self.shared_rules.known
+            || !form.flags().intersects(TypeFlags::CONDITIONAL)
+            || !form.as_conditional_type().root().is_distributive()
         {
+            return;
+        }
+        self.count_ask();
+        if self.job_order.restrictive.get(form).is_none() {
             let keeps_constraint = self.job_order.distributive.get(form).is_some();
             let now = self.now();
             (self.job_order.restrictive).insert(form, keeps_constraint, now);
@@ -915,8 +938,11 @@ impl Checker {
     /// and there is one (`JobOrder::restrictive`).
     #[inline]
     pub fn ask_distributive_constraint(&mut self, t: TypeId) {
-        if self.shared_rules.known
-            && self.job_order.restrictive.get(t).is_none()
+        if !self.shared_rules.known {
+            return;
+        }
+        self.count_ask();
+        if self.job_order.restrictive.get(t).is_none()
             && self.job_order.distributive.get(t).is_none()
         {
             let form = self.get(CachedType(CachedTypeKey {

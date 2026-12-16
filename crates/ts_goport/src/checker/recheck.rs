@@ -591,11 +591,11 @@ impl Checker {
             }
             Place::CachedSignature(slot) => {
                 let (sig, key) = (slot.0.sig, slot.0.key);
-                let get = if key == *SIGNATURE_KEY_ERASED {
+                let get = if key == SIGNATURE_KEY_ERASED {
                     Self::get_erased_signature
-                } else if key == *SIGNATURE_KEY_CANONICAL {
+                } else if key == SIGNATURE_KEY_CANONICAL {
                     Self::get_canonical_signature
-                } else if key == *SIGNATURE_KEY_BASE {
+                } else if key == SIGNATURE_KEY_BASE {
                     Self::get_base_signature
                 } else {
                     // It depends only on its key.

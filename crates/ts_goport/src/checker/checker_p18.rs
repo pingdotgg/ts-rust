@@ -896,13 +896,13 @@ impl Checker {
                     self.symbol_to_string(symbol)
                 );
             }
-            let effects = self.lasting_effects();
+            let effects = self.lasting_effects() + self.asks();
             let immediate_target = self.get_target_of_alias_declaration(node);
             // PERF: Go searches for the target again in
             // `getImmediateAliasedSymbol` and `getTypeOfAlias`. A search that
             // changed nothing and saw no half made members gives the same
             // answer again (`kept_alias_target`).
-            let repeats = effects == self.lasting_effects()
+            let repeats = effects == self.lasting_effects() + self.asks()
                 && !self.shows_part()
                 && self.serialization_level < MAX_SERIALIZATION_LEVEL;
             let mut target = immediate_target;
