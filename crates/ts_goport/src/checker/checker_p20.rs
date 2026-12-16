@@ -154,17 +154,24 @@ impl Checker {
             return t;
         }
         let non_undefined = self.get_non_undefined_type(t);
-        let mut init_type =
+        let init_type =
             self.check_declaration_initializer(declaration, CheckMode::NORMAL, TypeId::NIL);
+        let unite = |c: &mut Self, init_type| {
+            c.get_union_type_ex(
+                &[non_undefined, init_type],
+                UnionReduction::SUBTYPE,
+                TypeAliasId::NIL,
+                TypeId::NIL,
+            )
+        };
+        // It asks for the types of properties, so it can close a cycle.
+        let mut union = unite(self, init_type);
         if self.is_fast() {
-            init_type = self.type_of_first_check(non_undefined, init_type);
+            let first = self.type_of_first_check(non_undefined, init_type);
+            if first != init_type {
+                union = unite(self, first);
+            }
         }
-        let union = self.get_union_type_ex(
-            &[non_undefined, init_type],
-            UnionReduction::SUBTYPE,
-            TypeAliasId::NIL,
-            TypeId::NIL,
-        );
         self.widen_type_inferred_from_initializer(declaration, union)
     }
 

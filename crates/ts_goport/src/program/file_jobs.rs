@@ -306,8 +306,17 @@ fn with_planned_emit<R>(f: impl FnOnce(&mut PlannedEmit) -> R) -> R {
 pub(crate) fn plan_emit(files: Vec<(Node, EmitterOptions)>) {
     let targets: FxHashMap<Node, EmitterOptions> = files.iter().cloned().collect();
     let files = files.into_iter().map(|(file, _)| file).collect();
+    let options = options();
+    // Go then looks for the errors of the declarations before the emit, and that
+    // also marks some declarations as visible.
+    let marks_first = options.no_emit_on_error.is_true() && options.get_emit_declarations();
     let jobs = FileJobs::new(files, move |file| {
-        let print = || PrintedFile::new(file, &targets[&file]);
+        let print = || {
+            if marks_first && !with_worker_checker(Checker::has_visible_marks) {
+                make_declaration_diagnostics(file);
+            }
+            PrintedFile::new(file, &targets[&file])
+        };
         answer_in_job(file, print, PrintedFile::is_same)
     });
     with_planned_emit(|planned| {
