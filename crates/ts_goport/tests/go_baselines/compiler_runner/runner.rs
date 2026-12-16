@@ -574,7 +574,7 @@ impl CompilerTest {
         let mut header_components = get_path_components_relative_to(
             &test_data.to_string_lossy(),
             &self.filename,
-            &ComparePathsOptions::default(),
+            false, /*useCaseSensitiveFileNames*/
         );
         if is_submodule {
             header_components = header_components[4..].to_vec(); // Strip "./../_submodules/TypeScript" prefix

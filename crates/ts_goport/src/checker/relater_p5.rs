@@ -1,4 +1,5 @@
 use crate::prelude::*;
+use std::borrow::Cow;
 
 use super::member_layout::Properties;
 use crate::diagnostics::Message;
@@ -622,7 +623,7 @@ impl Checker {
             && !self.is_tuple_type(source);
         let seen = lazy::changes();
         let mut target_props = self.lazy_properties_of_type(target);
-        let mut pairs = smallvec::SmallVec::new();
+        let mut pairs = goport_cell::small::SmallVec::new();
         let unmatched_property = self.pair_properties(
             source,
             target_props,
@@ -943,12 +944,12 @@ impl Checker {
             false, /*matchDiscriminantProperties*/
         );
         if props.len() == 1 {
-            let [source_type, target_type] = self.relation_type_names(r, source, target);
-            let prop_name = self.relation_symbol_name(r, unmatched_property);
+            let [source_type, target_type] = &*self.relation_type_names(r, source, target);
+            let [prop_name, _] = &*self.relation_symbol_name(r, unmatched_property);
             self.report_error(
                 r,
                 diag::Property_0_is_missing_in_type_1_but_required_in_type_2,
-                args![&prop_name, source_type, target_type],
+                args![prop_name, source_type, target_type],
             );
             let declarations = unmatched_property.declarations();
             if !declarations.is_empty() {
@@ -962,24 +963,22 @@ impl Checker {
         } else if self
             .try_elaborate_array_like_errors(r, source, target, false /*reportErrors*/)
         {
-            let [source_type, target_type] = self.relation_type_names(r, source, target);
+            let [source_type, target_type] = &*self.relation_type_names(r, source, target);
+            let named = if props.len() > 5 { 4 } else { props.len() };
+            let mut prop_names = String::new();
+            for (i, &p) in props[..named].iter().enumerate() {
+                if i > 0 {
+                    prop_names.push_str(", ");
+                }
+                prop_names.push_str(&self.relation_symbol_name(r, p)[0]);
+            }
             if props.len() > 5 {
-                let names: Vec<String> = props[..4]
-                    .iter()
-                    .map(|&p| self.relation_symbol_name(r, p))
-                    .collect();
-                let prop_names = names.join(", ");
                 self.report_error(
                     r,
                     diag::Type_0_is_missing_the_following_properties_from_type_1_Colon_2_and_3_more,
                     args![source_type, target_type, prop_names, props.len() - 4],
                 );
             } else {
-                let names: Vec<String> = props
-                    .iter()
-                    .map(|&p| self.relation_symbol_name(r, p))
-                    .collect();
-                let prop_names = names.join(", ");
                 self.report_error(
                     r,
                     diag::Type_0_is_missing_the_following_properties_from_type_1_Colon_2,
@@ -1788,18 +1787,22 @@ impl Checker {
         r: &Rc<RefCell<Relater>>,
         source: TypeId,
         target: TypeId,
-    ) -> [String; 2] {
+    ) -> Rc<[String; 2]> {
         self.relation_text(r, (source.bits(), target.bits()), |c| {
             c.get_type_names_for_error_display(source, target).into()
         })
     }
 
-    /// `symbol_to_string(symbol)` for the same text. Not in Go.
-    fn relation_symbol_name(&mut self, r: &Rc<RefCell<Relater>>, symbol: SymbolId) -> String {
-        let [name, _] = self.relation_text(r, (symbol.bits(), 0), |c| {
+    /// `symbol_to_string(symbol)` for the same text, as the first text of the
+    /// result. Not in Go.
+    fn relation_symbol_name(
+        &mut self,
+        r: &Rc<RefCell<Relater>>,
+        symbol: SymbolId,
+    ) -> Rc<[String; 2]> {
+        self.relation_text(r, (symbol.bits(), 0), |c| {
             [c.symbol_to_string(symbol), String::new()]
-        });
-        name
+        })
     }
 
     /// The text that `print` gives for `key`, two types or a symbol and 0, in
@@ -1819,7 +1822,7 @@ impl Checker {
         r: &Rc<RefCell<Relater>>,
         key: (u32, u32),
         print: impl FnOnce(&mut Checker) -> [String; 2],
-    ) -> [String; 2] {
+    ) -> Rc<[String; 2]> {
         let changes = lazy::changes();
         if let Some((kept, text)) = r.borrow().texts.get(&key)
             && *kept == changes
@@ -1827,7 +1830,7 @@ impl Checker {
             return text.clone();
         }
         let effects = self.effects();
-        let text = print(self);
+        let text = Rc::new(print(self));
         if self.effects() == effects {
             r.borrow_mut().texts.insert(key, (changes, text.clone()));
         }
@@ -1858,9 +1861,9 @@ impl Checker {
                 }
             }
         }
-        let [source_type, target_type] = self.relation_type_names(r, source, target);
+        let [source_type, target_type] = &*self.relation_type_names(r, source, target);
         let mut generalized_source = source;
-        let mut generalized_source_type = source_type.clone();
+        let mut generalized_source_type = Cow::Borrowed(source_type.as_str());
         // Don't generalize on 'never' - we really want the original type
         // to be displayed for use-cases like 'assertNever'.
         if !target.flags().intersects(TypeFlags::NEVER)
@@ -1868,7 +1871,9 @@ impl Checker {
             && !self.type_could_have_top_level_singleton_types(target)
         {
             generalized_source = self.get_base_type_of_literal_type(source);
-            generalized_source_type = self.get_type_name_for_error_display(generalized_source);
+            generalized_source_type = self
+                .get_type_name_for_error_display(generalized_source)
+                .into();
         }
         // If `target` is of indexed access type (and `source` it is not), we use the object type of `target` for better error reporting
         let target_flags: TypeFlags;
@@ -1893,7 +1898,7 @@ impl Checker {
                 self.report_error(
                     r,
                     diag::X_0_is_only_assignable_to_the_non_distributed_1_but_1_has_been_distributed_here,
-                    args![&generalized_source_type, &target_type],
+                    args![&generalized_source_type, target_type],
                 );
             } else if constraint.is_some()
                 && self.is_type_assignable_to(generalized_source, constraint)
@@ -1902,21 +1907,21 @@ impl Checker {
                 self.report_error(
                     r,
                     diag::X_0_is_assignable_to_the_constraint_of_type_1_but_1_could_be_instantiated_with_a_different_subtype_of_constraint_2,
-                    args![&generalized_source_type, &target_type, constraint_str],
+                    args![&generalized_source_type, target_type, constraint_str],
                 );
             } else if constraint.is_some() && self.is_type_assignable_to(source, constraint) {
                 let constraint_str = self.type_to_string_exported(constraint);
                 self.report_error(
                     r,
                     diag::X_0_is_assignable_to_the_constraint_of_type_1_but_1_could_be_instantiated_with_a_different_subtype_of_constraint_2,
-                    args![&source_type, &target_type, constraint_str],
+                    args![source_type, target_type, constraint_str],
                 );
             } else {
                 r.borrow_mut().error_chain = None; // Only report this error once
                 self.report_error(
                     r,
                     diag::X_0_could_be_instantiated_with_an_arbitrary_type_which_could_be_unrelated_to_1,
-                    args![&target_type, &generalized_source_type],
+                    args![target_type, &generalized_source_type],
                 );
             }
         }
@@ -1943,7 +1948,7 @@ impl Checker {
                         self.report_error(
                             r,
                             diag::Type_0_is_not_assignable_to_type_1_Did_you_mean_2,
-                            args![generalized_source_type, target_type, suggested_str],
+                            args![&generalized_source_type, target_type, suggested_str],
                         );
                         return;
                     }
@@ -1972,14 +1977,14 @@ impl Checker {
         {
             // Suppress if next message is an excessive complexity/stack depth message for source and target or a readonly
             // vs. mutable error for source and target
-            if self.chain_args_match(r, &[Some(generalized_source_type.as_str()), Some(target_type.as_str())]) {
+            if self.chain_args_match(r, &[Some(&*generalized_source_type), Some(target_type.as_str())]) {
                 return;
             }
         } else if msg_eq(chain_message, diag::Property_0_is_missing_in_type_1_but_required_in_type_2) {
             // Suppress if next message is a missing property message for source and target and we're not
             // reporting on conversion or interface implementation
             if !is_conversion_or_interface_implementation_message(message)
-                && self.chain_args_match(r, &[None, Some(generalized_source_type.as_str()), Some(target_type.as_str())])
+                && self.chain_args_match(r, &[None, Some(&*generalized_source_type), Some(target_type.as_str())])
             {
                 return;
             }
@@ -1989,12 +1994,12 @@ impl Checker {
             // Suppress if next message is a missing property message for source and target and we're not
             // reporting on conversion or interface implementation
             if !is_conversion_or_interface_implementation_message(message)
-                && self.chain_args_match(r, &[Some(generalized_source_type.as_str()), Some(target_type.as_str())])
+                && self.chain_args_match(r, &[Some(&*generalized_source_type), Some(target_type.as_str())])
             {
                 return;
             }
         }
-        self.report_error(r, message, args![generalized_source_type, target_type]);
+        self.report_error(r, message, args![&generalized_source_type, target_type]);
     }
 
     // Go: checker/relater.go:4865 reportError

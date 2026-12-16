@@ -2,9 +2,8 @@
 
 use goport_cell::once::LazyLock;
 
-use memchr::memmem;
-
 use crate::frontend::prelude::*;
+use crate::gostd::strings::memmem;
 use crate::scanner_util::{is_shebang_trivia, scan_shebang_trivia};
 
 use super::scanner_p1::{rune_to_char, utf8_decode_rune_in_string};

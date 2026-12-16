@@ -20,7 +20,6 @@ rustc-hash = "=2.1.2"
 # `Entry` and its marker `Shared`.
 hashbrown = { version = "=0.17.1", default-features = false }
 memchr = "=2.8.2"
-smallvec = "=1.15.1"
 xxhash-rust = { version = "=0.8.15", features = ["xxh3"] }
 
 # Native only: wasm has no processes, signals, terminals or pipes (see
