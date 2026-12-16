@@ -917,7 +917,6 @@ impl Checker {
                 for node in base_type_nodes {
                     let name = get_heritage_clause_element_name(node);
                     if is_entity_name(name) || is_entity_name_expression(name) {
-                        let reads = self.unfinished_reads();
                         let base_symbol = self.resolve_entity_name(
                             name,
                             SymbolFlags::TYPE,
@@ -925,17 +924,14 @@ impl Checker {
                             false,
                             Node::NIL,
                         );
+                        if self.has_frames() && self.low() == 0 {
+                            // A circle of imports: who asks first decides
+                            // which names are found, and finds its errors.
+                            self.reach_limit();
+                        }
                         if base_symbol.is_nil()
                             || !base_symbol.flags().intersects(SymbolFlags::INTERFACE)
                         {
-                            if self.has_frames()
-                                && reads != self.unfinished_reads()
-                                && (base_symbol.is_nil() || base_symbol == self.unknown_symbol)
-                            {
-                                // A circle of imports: who asks first decides
-                                // which names are found.
-                                self.reach_limit();
-                            }
                             return false;
                         }
                         let declared = self.get_declared_type_of_class_or_interface(base_symbol);
