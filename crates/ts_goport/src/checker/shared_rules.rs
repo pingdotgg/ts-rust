@@ -299,6 +299,8 @@ pub struct Doubt {
     relates_more: bool,
     /// The order of this job answers a question (`ExpandingFlags::only_here`).
     has_own: bool,
+    /// The answer to one of these is yes: the types are nested.
+    has_own_yes: bool,
     /// It does not answer one (`ExpandingFlags::unsure`).
     has_unsure: bool,
     /// This is a test of variances with one answer for all questions
@@ -370,30 +372,41 @@ fn is_same_error(a: &ErrorState, b: &ErrorState) -> bool {
             .all(|(a, b)| equal_diagnostics(a, b))
 }
 
-/// The recursion identity of a type reference that something else than a type
-/// node made (relater.go:849 and 856): what it refers to. `None` when each
+/// Who has asked for a type reference that is no type node, or for enough of
+/// them (`Checker::nested_with_other_creators`).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum OtherCreator {
+    /// Nobody, but a later job can.
+    Later,
+    Known,
+}
+
+/// The recursion identity of a type reference when something else than a type
+/// node made it (relater.go:849 and 856): what it refers to. `None` when each
 /// creator gives the same one: a deferred reference has its node (843).
-/// `or_later`: something else can still ask for a reference that so far only type
-/// nodes asked for.
 #[inline]
-fn origin_of_reference(t: TypeId, or_later: bool) -> Option<RecursionId> {
+fn origin_of_reference(t: TypeId) -> Option<(RecursionId, OtherCreator)> {
     let flags = t.object_flags();
-    let from_type_node = flags.intersects(ObjectFlags::FROM_TYPE_NODE)
-        && !flags.intersects(ObjectFlags::NOT_FROM_TYPE_NODE)
-        && !or_later;
     if !flags.intersects(ObjectFlags::REFERENCE)
         || flags.intersects(ObjectFlags::OBJECT_LITERAL | ObjectFlags::ARRAY_LITERAL)
-        || from_type_node
         || t.as_type_reference().node().is_some()
     {
         return None;
     }
+    let from_type_node = flags.intersects(ObjectFlags::FROM_TYPE_NODE)
+        && !flags.intersects(ObjectFlags::NOT_FROM_TYPE_NODE);
+    let creator = if from_type_node {
+        OtherCreator::Later
+    } else {
+        OtherCreator::Known
+    };
     let symbol = t.symbol();
-    Some(if symbol.is_some() {
+    let origin = if symbol.is_some() {
         as_recursion_id(symbol)
     } else {
         as_recursion_id(t.target())
-    })
+    };
+    Some((origin, creator))
 }
 
 /// Next to the depth of an instantiation, which is at most 100: its evaluation
@@ -620,7 +633,8 @@ impl Checker {
     /// When the order of this job answers all questions, the first run has its
     /// answers. The second one takes the ones that can change the result. Then
     /// no result stays open: this job has its own one, and others can have it
-    /// when it is the same in both runs.
+    /// when it is the same in both runs. When it answers only some of them, and
+    /// each time with no, the two runs are still the two ends of all orders.
     #[cold]
     #[inline(never)]
     pub fn settle_doubt(
@@ -643,8 +657,29 @@ impl Checker {
         // Without a doubt all results of the first run are known already, and
         // the second run is only for the text.
         let is_open = r.borrow().doubt.is_some();
-        let is_own = r.borrow().doubt.as_ref().is_some_and(|it| it.is_own());
-        if !is_own && r.borrow().doubt.as_ref().is_some_and(|it| it.has_own) {
+        let (is_own, has_own, has_yes) = {
+            let rb = r.borrow();
+            let doubt = rb.doubt.as_ref();
+            doubt.map_or((false, false, false), |it| {
+                (it.is_own(), it.has_own, it.has_own_yes)
+            })
+        };
+        if is_own && !has_yes && answer != Ternary::FALSE {
+            // More nested types cannot change the answer, but what failed.
+            let rb = &mut *r.borrow_mut();
+            let (first, for_job, error) = take(rb, None);
+            (rb.error_chain, rb.related_info) = (error.error_chain, error.related_info);
+            for (key, result) in first {
+                let slot = Related(rb.kind, key);
+                if result == RelationComparisonResult::SUCCEEDED && !for_job.contains(&key) {
+                    let _ = self.set(slot, result);
+                } else {
+                    self.set_for_job(slot, result);
+                }
+            }
+            return;
+        }
+        if !is_own && has_yes {
             self.never_final();
         }
         let (first, for_job, error, reports) = {
@@ -655,7 +690,7 @@ impl Checker {
             let other = Doubt {
                 is_second: true,
                 relates_more: !is_own || answer == Ternary::FALSE,
-                has_own: is_own,
+                has_own: has_own && (is_own || !has_yes),
                 ..Doubt::default()
             };
             let (first, for_job, error) = take(rb, Some(Box::new(other)));
@@ -775,7 +810,7 @@ impl Checker {
         if r.doubt.as_ref().is_some_and(|doubt| doubt.is_second) {
             r.questions += 1;
         } else if flags.is_only_here() {
-            self.open_own_doubt(r);
+            self.open_own_doubt(r, flags.contains(ExpandingFlags::BOTH));
         } else {
             self.open_doubt(r);
         }
@@ -784,10 +819,12 @@ impl Checker {
     /// As `open_doubt`, when the order of this job decides.
     #[cold]
     #[inline(never)]
-    pub fn open_own_doubt(&mut self, r: &mut Relater) {
+    fn open_own_doubt(&mut self, r: &mut Relater, is_nested: bool) {
         if self.has_frames() {
             r.questions += 1;
-            r.doubt.get_or_insert_default().has_own = true;
+            let doubt = r.doubt.get_or_insert_default();
+            doubt.has_own = true;
+            doubt.has_own_yes |= is_nested;
         } else {
             self.never_final();
         }
@@ -839,47 +876,55 @@ impl Checker {
     }
 
     /// Go's `isDeeplyNestedType` (relater.go:766) for type references. Another
-    /// type has the same recursion identity for each creator. `or_later`: also
-    /// for creators that nobody knows yet.
+    /// type has the same recursion identity for each creator. `None` when `t` is
+    /// not nested with other creators.
     #[inline(never)]
-    pub(super) fn is_nested_with_other_creators(
+    pub(super) fn nested_with_other_creators(
         &mut self,
         t: TypeId,
         stack: &[TypeId],
         max_depth: usize,
-        or_later: bool,
-    ) -> bool {
+    ) -> Option<OtherCreator> {
         let target = self.get_recursion_identity_target(t);
         if target.flags().intersects(TypeFlags::INTERSECTION) {
-            return target
-                .types()
-                .into_iter()
-                .any(|t| self.is_nested_with_other_creators(t, stack, max_depth, or_later));
+            let parts = target.types().into_iter();
+            let nested = parts.map(|t| self.nested_with_other_creators(t, stack, max_depth));
+            return nested.max().flatten();
         }
-        let Some(origin) = origin_of_reference(target, or_later) else {
-            return false;
-        };
-        let mut count = 0;
-        let mut last = None;
+        let (origin, creator) = origin_of_reference(target)?;
+        // The types with a known creator, and all of them: how many levels
+        // there are, and the last type.
+        let mut known = (0, None);
+        let mut all = (0, None);
         for &t in stack {
-            if self.has_origin(t, origin, or_later) {
-                let is_newer = last.is_none_or(|last| self.can_be_newer(t, last));
-                count += usize::from(is_newer);
-                last = Some(t);
+            let Some(creator) = self.creator_of(t, origin) else {
+                continue;
+            };
+            let mut count = |levels: &mut (usize, Option<TypeId>)| {
+                let is_newer = levels.1.is_none_or(|last| self.can_be_newer(t, last));
+                *levels = (levels.0 + usize::from(is_newer), Some(t));
+            };
+            count(&mut all);
+            if creator == OtherCreator::Known {
+                count(&mut known);
             }
         }
-        count >= max_depth
+        if creator == OtherCreator::Known && known.0 >= max_depth {
+            Some(OtherCreator::Known)
+        } else {
+            (all.0 >= max_depth).then_some(OtherCreator::Later)
+        }
     }
 
-    fn has_origin(&mut self, t: TypeId, origin: RecursionId, or_later: bool) -> bool {
+    /// Who has asked for `t`, when a creator can give it the identity `origin`.
+    fn creator_of(&mut self, t: TypeId, origin: RecursionId) -> Option<OtherCreator> {
         let target = self.get_recursion_identity_target(t);
         if target.flags().intersects(TypeFlags::INTERSECTION) {
-            return target
-                .types()
-                .into_iter()
-                .any(|t| self.has_origin(t, origin, or_later));
+            let parts = target.types().into_iter();
+            return parts.map(|t| self.creator_of(t, origin)).max().flatten();
         }
-        origin_of_reference(target, or_later) == Some(origin)
+        let (own_origin, creator) = origin_of_reference(target)?;
+        (own_origin == origin).then_some(creator)
     }
 
     /// Go `relation.set(key, result)` for a result of a comparison. In a doubt

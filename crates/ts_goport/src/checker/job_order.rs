@@ -34,6 +34,7 @@ use rustc_hash::FxBuildHasher;
 
 use goport_cell::small::SmallVec;
 
+use crate::checker::shared_rules::OtherCreator;
 use crate::prelude::*;
 use crate::program::goes_before;
 use crate::switch::OfThreads;
@@ -572,28 +573,19 @@ impl Checker {
             Nesting::Cut => side | ExpandingFlags::CUT,
             Nesting::Unsure if self.job_order.in_other_order => side | side.only_here(),
             Nesting::Unsure => side.unsure(),
+            Nesting::No if !self.shared_rules.creators || flags.intersects(side.unsure()) => {
+                ExpandingFlags::NONE
+            }
             // Go keeps only what the first creator of a type reference was
             // (`FROM_TYPE_NODE`, relater.go:849 and 856).
-            Nesting::No
-                if self.shared_rules.creators
-                    && !flags.intersects(side.unsure())
-                    && self.is_nested_with_other_creators(t, stack, max_depth, false) =>
-            {
-                if self.job_order.in_other_order {
+            Nesting::No => match self.nested_with_other_creators(t, stack, max_depth) {
+                None => ExpandingFlags::NONE,
+                Some(OtherCreator::Later) => side.only_here(),
+                Some(OtherCreator::Known) if self.job_order.in_other_order => {
                     side | side.only_here()
-                } else {
-                    side.unsure()
                 }
-            }
-            // No other creator has asked yet. A later job can.
-            Nesting::No
-                if self.shared_rules.creators
-                    && !flags.intersects(side.unsure())
-                    && self.is_nested_with_other_creators(t, stack, max_depth, true) =>
-            {
-                side.only_here()
-            }
-            Nesting::No => ExpandingFlags::NONE,
+                Some(OtherCreator::Known) => side.unsure(),
+            },
         }
     }
 
