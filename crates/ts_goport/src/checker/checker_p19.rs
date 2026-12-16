@@ -1136,6 +1136,12 @@ pub fn type_key_no_alias(t: TypeId) -> CacheHashKey {
     CacheHashKey { hi, lo }
 }
 
+/// Go `CacheHashKey(xxh3.HashString128(text))`.
+pub fn text_key(text: &str) -> CacheHashKey {
+    let (hi, lo) = xxh3_hash128(text.as_bytes());
+    CacheHashKey { hi, lo }
+}
+
 /// Go `zeebo/xxh3.Hash128` (seed 0). Returns `(hi, lo)`.
 fn xxh3_hash128(p: &[u8]) -> (u64, u64) {
     let l = p.len();
@@ -1962,7 +1968,7 @@ impl Checker {
 
     // Go: checker/checker.go:18078 isNonDeferredTypeReference
     pub fn is_non_deferred_type_reference(&self, t: TypeId) -> bool {
-        t.object_flags().intersects(ObjectFlags::REFERENCE) && t.as_type_reference().node().is_nil()
+        t.object_flags().intersects(ObjectFlags::REFERENCE) && t.node().is_nil()
     }
 
     // Go: checker/checker.go:18099 isNullOrUndefined

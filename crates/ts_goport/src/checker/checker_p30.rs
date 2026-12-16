@@ -1615,7 +1615,7 @@ impl Checker {
             } else if self.is_generic_tuple_type(t) {
                 n = self.get_normalized_tuple_type(t, writing);
             } else if t.object_flags().intersects(ObjectFlags::REFERENCE) {
-                if t.as_type_reference().node().is_some() {
+                if t.node().is_some() {
                     let target = t.target();
                     let type_arguments = self.get_type_arguments(t);
                     n = self.create_type_reference(target, &type_arguments);
@@ -1708,7 +1708,7 @@ impl Checker {
         // We recursively simplify the object type as it may in turn be an indexed access type. For example, with
         // '{ [P in T]: { [Q in U]: number } }[T][U]' we want to first simplify the inner indexed access type.
         let t_object_type = t.as_indexed_access_type().object_type();
-        let t_index_type = t.as_indexed_access_type().index_type();
+        let t_index_type = t.index_type();
         let object_type = self.get_simplified_type(t_object_type, writing);
         let index_type = self.get_simplified_type(t_index_type, writing);
         // T[A | B] -> T[A] | T[B] (reading)
