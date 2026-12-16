@@ -731,12 +731,19 @@ impl Pass {
         goes_before(self.files[a], self.files[b])
     }
 
-    /// True when the errors of the cycles depend on the order of the files.
-    fn order_shows(&self, state: &State) -> bool {
+    /// The files with a cycle, when its errors depend on the order of the files.
+    fn files_of_cycles(state: &mut State) -> Vec<usize> {
+        let found = &state.cycle_errors;
+        // Only the job of another file has found the error.
         let is_missing = |&&(_, file, code, pos): &&(usize, usize, i32, i32)| {
-            !state.cycle_errors.contains(&(file, file, code, pos))
+            !found.contains(&(file, file, code, pos))
         };
-        state.order_shows || state.cycle_errors.iter().any(|error| is_missing(&error))
+        let missing = found.iter().filter(is_missing).map(|&(_, file, ..)| file);
+        let mut files: Vec<usize> = missing.collect();
+        if state.order_shows || !files.is_empty() {
+            files.append(&mut state.cycles);
+        }
+        files
     }
 
     /// The result of each file of `files` from the checkers of Go. Each of them
@@ -852,11 +859,7 @@ impl Pass {
             })
         }));
         let limits = std::mem::take(&mut state.limits);
-        let mut again = if self.order_shows(&state) {
-            std::mem::take(&mut state.cycles)
-        } else {
-            Vec::new()
-        };
+        let mut again = Self::files_of_cycles(&mut state);
         // In Go the check of the file can lose the error, too.
         let hidden = |e: &&LaterError| {
             let result = &results[e.file];
