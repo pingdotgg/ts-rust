@@ -1034,10 +1034,6 @@ pub struct Checker {
     /// Effect-TS/tsgo patch 023 `EffectLinks`: the Effect type parser caches
     /// (`effect::typeparser`). None until a rule first runs.
     pub effect_links: Option<Box<crate::effect::typeparser::EffectLinks>>,
-    /// Effect-TS/tsgo patches 002 and 004 `SourceFileLinks.relationErrors`:
-    /// the relation errors of each source file, for Effect rules. Kept only
-    /// when the program has Effect diagnostics options.
-    pub effect_relation_errors: FxHashMap<Node, Vec<crate::effect::RelationError>>,
     /// Rust-only: the work stack of `check_binary_like_expression` (issue
     /// #99). Go checks each operand that is a BinaryExpression by
     /// recursion; here it gets a frame. Empty between checks, and it keeps
@@ -1223,7 +1219,6 @@ impl Checker {
             inference_heap: Bump::new(),
             tracer: None,
             effect_links: None,
-            effect_relation_errors: FxHashMap::default(),
             binary_frames: Vec::new(),
         }
     }
