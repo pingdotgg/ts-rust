@@ -1048,6 +1048,15 @@ fn chunk_end(chunk: u32) -> u32 {
     chunk + raw::load32(chunk, 4) * PAGE_UNITS
 }
 
+/// Tells `writers` the pages of `chunk` and of the chunks before it. A
+/// release build has no check.
+fn each_chunk(mut chunk: u32, tell: fn(u32, u32)) {
+    while cfg!(debug_assertions) && chunk != NIL {
+        tell(chunk / PAGE_UNITS, raw::load32(chunk, 4));
+        chunk = raw::load32(chunk, 0);
+    }
+}
+
 /// Writes `word` to the units from `from` to `to`.
 fn write_all(from: u32, to: u32, word: u64) {
     // Also the objects that were public.
@@ -1195,22 +1204,13 @@ impl Bump {
 
     /// Other threads can find each object from now on (`writers`).
     pub fn give_to_all(&self) {
-        let mut chunk = self.chunks.get();
-        while chunk != NIL {
-            crate::writers::give(chunk / PAGE_UNITS, raw::load32(chunk, 4));
-            chunk = raw::load32(chunk, 0);
-        }
+        each_chunk(self.chunks.get(), crate::writers::give);
     }
 
     /// This thread has the memory of another one from now on (`writers`).
     pub fn give_to_thread(&self) {
-        for first in [&self.chunks, &self.spare] {
-            let mut chunk = first.get();
-            while chunk != NIL {
-                crate::writers::take(chunk / PAGE_UNITS, raw::load32(chunk, 4));
-                chunk = raw::load32(chunk, 0);
-            }
-        }
+        each_chunk(self.chunks.get(), crate::writers::take);
+        each_chunk(self.spare.get(), crate::writers::take);
     }
 
     /// Removes a chunk of at least `need` pages from `spare`.

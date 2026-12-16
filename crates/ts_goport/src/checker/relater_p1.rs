@@ -198,8 +198,8 @@ impl FlatKey for RelationKey {
     }
 }
 
-/// A set of `RelationKey` (the relater's maybe keys).
-pub type RelationKeySet = FlatMap<RelationKey, ()>;
+/// The places of the relater's maybe keys in its list.
+pub type RelationKeyPlaces = FlatMap<RelationKey, u32>;
 
 /// Bits of the result in a `PlainResultTable` entry.
 const RESULT_BITS: u32 = 6;
