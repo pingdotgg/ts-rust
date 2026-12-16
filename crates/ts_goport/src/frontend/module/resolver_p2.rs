@@ -981,7 +981,7 @@ impl ResolutionState<'_> {
             if let Some(result) = result {
                 if !result.package_id.name.is_empty() {
                     // !!! are these asserts really necessary?
-                    crate::core::go_panic("expected packageId to be empty".to_string());
+                    panic!("expected packageId to be empty");
                 }
                 return Some(result);
             }
@@ -992,7 +992,7 @@ impl ResolutionState<'_> {
             if let Some(package_file_result) = package_file_result {
                 if !package_file_result.package_id.name.is_empty() {
                     // !!! are these asserts really necessary?
-                    crate::core::go_panic("expected packageId to be empty".to_string());
+                    panic!("expected packageId to be empty");
                 }
                 return Some(package_file_result);
             }
@@ -1470,7 +1470,7 @@ impl Pattern {
     // PORT: Go slices the candidate bytes (see `matches`).
     pub fn matched_text<'c>(&self, candidate: &'c str) -> Cow<'c, str> {
         if !self.matches(candidate) {
-            crate::core::go_panic("candidate does not match pattern".to_string());
+            panic!("candidate does not match pattern");
         }
         if self.star_index == -1 {
             return Cow::Borrowed("");
