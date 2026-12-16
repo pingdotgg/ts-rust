@@ -918,6 +918,7 @@ impl Checker {
                             || member.name().is_some() && is_private_identifier(member.name()))
                         && !member.flags().intersects(NodeFlags::AMBIENT)
                     {
+                        self.has_no_use(member);
                         let symbol_string = self.symbol_to_string(symbol);
                         self.report_unused(
                             member,
@@ -935,6 +936,7 @@ impl Checker {
                         if !self.is_referenced(parameter.symbol())
                             && has_syntactic_modifier(parameter, ModifierFlags::PRIVATE)
                         {
+                            self.has_no_use(parameter);
                             let name = symbol_name(parameter.symbol());
                             self.report_unused(
                                 parameter,

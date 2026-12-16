@@ -84,6 +84,9 @@ rules! {
     /// A file does not use a base constraint of another file where a cut could
     /// decide it (`Checker::base_constraint_in_chain`).
     depth,
+    /// A private member is unused when no file before its own uses it
+    /// (`Checker::use_in_other_file`).
+    uses,
 }
 
 impl SharedRules {
@@ -452,6 +455,35 @@ impl Checker {
         self.cycle_decides = true;
         // As in `reach_limit`.
         lazy::touch();
+    }
+
+    /// `user` uses the private member `prop`, which `mark_property_as_referenced`
+    /// notes. At the end of the check of its file, Go reports a member without
+    /// a use (checker.go:7313). So a use in another file only counts when Go has
+    /// it before that: the check of the file of the member asked for it, or the
+    /// same checker checks the other file first (`Pass::wait`). True when the
+    /// use does not count here.
+    #[cold]
+    #[inline(never)]
+    pub fn use_in_other_file(&mut self, prop: SymbolId, user: Node) -> bool {
+        let user = get_source_file_of_node(user);
+        let file = get_source_file_of_node(prop.value_declaration());
+        if user == file {
+            return false;
+        }
+        let members = prop.declarations();
+        self.uses.extend(members.iter().map(|&member| (member, user)));
+        !self.checks_again && self.file_in_check != file
+    }
+
+    /// The check of the file of `member` found no use. When this checker knows
+    /// one from the check of another file, a new checker decides if this file
+    /// asks for it too.
+    #[inline]
+    pub fn has_no_use(&self, member: Node) {
+        if self.uses.iter().any(|&(used, _)| used == member) {
+            self.first_decides();
+        }
     }
 
     /// The file of `specifier` asks for the type of `import()`. `t` is the

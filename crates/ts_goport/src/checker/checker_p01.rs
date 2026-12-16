@@ -1253,9 +1253,14 @@ pub struct Checker {
     /// in the first one (`fast_check.rs`). The imports that decide came before
     /// it, so all orders and values are those of Go.
     pub checks_again: bool,
+    /// The check of a file ends at the first sign (`first_decides`).
+    pub stops_at_sign: bool,
     /// The files that decide the first sign of this file. The second check of
     /// this file comes after the check of those that are before it.
     pub deciding_imports: std::cell::RefCell<Vec<Node>>,
+    /// The declarations of private members that another file uses, and that
+    /// file (`use_in_other_file`).
+    pub uses: Vec<(Node, Node)>,
     /// The check of this file made a type that keeps an order of this file.
     /// The next file needs a new checker (`fast_check.rs`).
     pub leaves_order: std::cell::Cell<bool>,
@@ -1692,7 +1697,9 @@ impl Checker {
             unconstrained_in_file: Vec::new(),
             file_in_check: Node::NIL,
             checks_again: false,
+            stops_at_sign: false,
             deciding_imports: std::cell::RefCell::default(),
+            uses: Vec::new(),
             leaves_order: std::cell::Cell::new(false),
             relations_of_file: Vec::new(),
             counted_number: 0,

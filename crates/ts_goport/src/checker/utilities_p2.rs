@@ -808,6 +808,13 @@ impl Checker {
         self.ctx.as_ref().is_some_and(|ctx| ctx.err().is_some())
     }
 
+    /// `is_canceled`, or nobody uses the result of this check: a new checker
+    /// checks the file again (`stops_at_sign`).
+    #[inline]
+    pub fn stops(&self) -> bool {
+        self.stops_at_sign && self.first_file_decides.get() || self.is_canceled()
+    }
+
     // Go: checker/utilities.go:1795 checkNotCanceled
     pub fn check_not_canceled(&self) {
         if self.was_canceled {

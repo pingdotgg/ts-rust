@@ -177,8 +177,8 @@ pub(super) struct Pass {
     /// The pass stops when a limit decides in more files than this.
     most_limits: usize,
     state: Mutex<State>,
-    /// Signals that every file has its result, or `State::stopped`.
-    done: Condvar,
+    /// Signals that every file has its result, `State::stopped`, or a new job.
+    changed: Condvar,
 }
 
 /// An error that the check of file `by` reported in `file`. The checker does
@@ -196,6 +196,17 @@ impl OtherError {
     fn hides(&self, i: usize) -> bool {
         i == self.file || i < self.file.min(self.by)
     }
+}
+
+/// The error for the private member `member` when it has no use
+/// (`Checker::check_unused_class_members`), without the name in its text.
+fn unused_member_error(member: Node) -> Diagnostic {
+    let message = if is_parameter_declaration(member) {
+        diag::Property_0_is_declared_but_its_value_is_never_read
+    } else {
+        diag::X_0_is_declared_but_its_value_is_never_read
+    };
+    new_diagnostic_for_node(member.name(), message, Vec::new())
 }
 
 /// Is that one error of a file, with one text or with two?
@@ -217,16 +228,34 @@ impl Checked {
     }
 }
 
+/// One check of a file.
+struct Job {
+    file: usize,
+    /// It needs a new checker.
+    renews: bool,
+    /// The second check: the checker checks these files before, and nothing
+    /// else. Go does so too, and they decide a result in this file.
+    imports: Option<Vec<usize>>,
+}
+
+impl Job {
+    /// The files of a second check in the order of Go.
+    fn line(&self) -> Option<Vec<usize>> {
+        let mut line = self.imports.clone()?;
+        line.push(self.file);
+        Some(line)
+    }
+}
+
 /// What a checker does after the check of a file.
-#[derive(PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Next {
     /// It checks other files.
     Go,
     /// It checks no other file.
     End,
-    /// A new checker checks these files, which come before the file and decide
-    /// a result in it, and then the file again.
-    Again(Vec<usize>),
+    /// The same, and a new checker checks the file again (`State::again`).
+    Again,
 }
 
 /// Files are positions in `Pass::files`.
@@ -250,9 +279,17 @@ struct State {
     other_errors: Vec<Vec<OtherError>>,
     /// Those that show: `file` comes after `by`.
     later_errors: Vec<OtherError>,
+    /// The private members that Go has seen in use before the end of the check
+    /// of their file: the same checker has checked the file that uses it.
+    used: Vec<Node>,
     /// The files of `other_errors` that nobody has started. They go first,
     /// because the result of the file can remove its errors there.
     first: Vec<usize>,
+    /// The files with a sign that a new checker checks again.
+    again: Vec<Job>,
+    /// The files of the second check that each checker does now or has done
+    /// last (`Job::line`). It can go on with a file whose line begins so.
+    lines: Vec<Vec<usize>>,
     /// The pass ends without a result.
     stopped: bool,
     panic: Option<Box<dyn std::any::Any + Send>>,
@@ -305,11 +342,14 @@ impl Pass {
                 globals: Vec::new(),
                 other_errors: split.queues.iter().map(|_| Vec::new()).collect(),
                 later_errors: Vec::new(),
+                used: Vec::new(),
                 first: Vec::new(),
+                again: Vec::new(),
+                lines: vec![Vec::new(); split.queues.len()],
                 stopped: false,
                 panic: None,
             }),
-            done: Condvar::new(),
+            changed: Condvar::new(),
             files,
             position,
             weights,
@@ -320,14 +360,44 @@ impl Pass {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The next file for checker `me`: the first of its own, else the last of
-    /// the checker with the most work left. True when it needs a new checker.
-    fn next(&self, me: usize) -> Option<(usize, bool)> {
+    /// The next job for checker `me`. When there is none, a check that runs now
+    /// can still give one: with `waits`, this waits for it.
+    fn next(&self, me: usize, waits: bool) -> Option<Job> {
         let mut state = self.lock();
-        if state.stopped {
-            return None;
+        loop {
+            if state.stopped || state.open == 0 {
+                return None;
+            }
+            let job = self.take(&mut state, me);
+            if job.is_some() || !waits {
+                return job;
+            }
+            state = self
+                .changed
+                .wait(state)
+                .unwrap_or_else(PoisonError::into_inner);
         }
-        let state = &mut *state;
+    }
+
+    /// Takes a job for checker `me`: a file with a sign, else the first of its
+    /// own files, else the last of the checker with the most work left.
+    fn take(&self, state: &mut State, me: usize) -> Option<Job> {
+        // The checker with the line of a job takes that job.
+        let is_for = |job: &Job, checker: usize| {
+            let line = &state.lines[checker];
+            !line.is_empty() && job.line().is_some_and(|files| files.starts_with(line))
+        };
+        let free = |job: &Job| !(0..state.lines.len()).any(|checker| is_for(job, checker));
+        let jobs = state.again.iter().enumerate();
+        let (mut mine, mut others): (Vec<_>, Vec<_>) = jobs.partition(|(_, job)| is_for(job, me));
+        others.retain(|(_, job)| free(job));
+        mine.sort_by_key(|(_, job)| job.file);
+        others.sort_by_key(|(_, job)| job.file);
+        if let Some(&(at, _)) = mine.first().or(others.first()) {
+            let job = state.again.swap_remove(at);
+            state.lines[me] = job.line().unwrap_or_default();
+            return Some(job);
+        }
         let errors = &state.other_errors[me];
         let can_check = |i: &usize| !errors.iter().any(|other| other.hides(*i));
         let first = state.first.iter().find_map(|i| {
@@ -358,7 +428,12 @@ impl Pass {
         }
         state.left[from] -= self.weights[i];
         state.first.retain(|&first| first != i);
-        Some((i, renew))
+        state.lines[me].clear();
+        Some(Job {
+            file: i,
+            renews: renew,
+            imports: None,
+        })
     }
 
     /// The work of checker `me`, on its thread: checks files while there are any.
@@ -369,49 +444,56 @@ impl Pass {
             // can check another one.
             let mut checked = Vec::new();
             let mut ends = false;
-            while let Some((i, renews)) = self.next(me) {
-                let renews = renews || ends || crate::fast_mode::splits_alone();
-                // The imports that a new checker checks before the file.
-                let mut again = None;
-                loop {
-                    if again.is_some() || renews && !checked.is_empty() {
-                        renew_checker(me, &checked);
-                        self.lock().other_errors[me].clear();
-                        checked.clear();
-                    }
-                    let is_new = checked.is_empty();
-                    let next = with_checker_at(me, |checker| {
-                        checker.checks_again = again.is_some();
-                        for import in again.take().unwrap_or_default() {
-                            check(checker, self.files[import]);
-                        }
-                        self.check_file(me, checker, i, check, is_new)
-                    });
-                    match next {
-                        Next::Again(imports) => again = Some(imports),
-                        Next::End | Next::Go => {
-                            ends = next == Next::End;
-                            break;
-                        }
-                    }
+            // The line of the checker when it does a second check.
+            let mut line: Vec<usize> = Vec::new();
+            let mut is_new = true;
+            while let Some(job) = self.next(me, false).or_else(|| {
+                self.check_declarations(std::mem::take(&mut mine));
+                self.next(me, true)
+            }) {
+                let i = job.file;
+                let files = job.line().unwrap_or_default();
+                let goes_on = !line.is_empty() && files.starts_with(&line);
+                let renews = job.renews || ends || crate::fast_mode::splits_alone();
+                if !is_new && !goes_on && renews {
+                    renew_checker(me, &checked);
+                    self.lock().other_errors[me].clear();
+                    checked.clear();
+                    line.clear();
+                    is_new = true;
                 }
-                checked.push(self.files[i]);
-                mine.push(self.files[i]);
-            }
-            // PERF (sched): the declaration diagnostics of this checker's
-            // files, while others still check. `get_declaration_diagnostics`
-            // finds them in the cache.
-            for file in mine {
-                if !self.declarations || self.lock().has_errors {
-                    break;
+                let next = with_checker_at(me, |checker| {
+                    checker.checks_again = job.imports.is_some();
+                    for &import in files[line.len()..].iter().filter(|&&file| file != i) {
+                        check(checker, self.files[import]);
+                    }
+                    self.check_file(me, checker, i, check, is_new || goes_on)
+                });
+                is_new = false;
+                line = files;
+                ends = next != Next::Go;
+                if next != Next::Again {
+                    checked.push(self.files[i]);
+                    mine.push(self.files[i]);
                 }
-                get_declaration_diagnostics_for_file(file);
             }
         }));
         if let Err(panic) = run {
             let mut state = self.lock();
             state.panic = Some(panic);
             self.stop(&mut state);
+        }
+    }
+
+    /// PERF (sched): the declaration diagnostics of `files`, which this checker
+    /// has checked, while others still check. `get_declaration_diagnostics`
+    /// finds them in the cache.
+    fn check_declarations(&self, files: Vec<Node>) {
+        for file in files {
+            if !self.declarations || self.lock().has_errors {
+                break;
+            }
+            get_declaration_diagnostics_for_file(file);
         }
     }
 
@@ -426,21 +508,40 @@ impl Pass {
         let file = self.files[i];
         let seen = checker.diagnostics.all().len();
         let globals = checker.get_global_diagnostics().len();
+        let uses = checker.uses.len();
         checker.limit_decides = false;
         checker.first_file_decides.set(false);
         checker.cycle_decides = false;
+        checker.stops_at_sign = !checker.checks_again;
         let diagnostics = check(checker, file);
+        checker.stops_at_sign = false;
         let limit = checker.limit_decides;
         let first = checker.first_file_decides.get();
         if limit && !is_new || first && !checker.checks_again {
-            let deciding = checker.deciding_imports.take().into_iter();
-            let mut imports: Vec<usize> = deciding
-                .filter_map(|file| self.position[file.file_index()])
-                .filter(|&import| import < i)
-                .collect();
-            imports.sort_unstable();
-            imports.dedup();
-            return Next::Again(imports);
+            // A checker that has checked other files can have another first
+            // sign than a new one, with other imports. So only a new one
+            // tells them.
+            let imports = (first && is_new).then(|| {
+                let deciding = checker.deciding_imports.take().into_iter();
+                let mut imports: Vec<usize> = deciding
+                    .filter_map(|file| self.position[file.file_index()])
+                    .filter(|&import| import < i)
+                    .collect();
+                imports.sort_unstable();
+                imports.dedup();
+                imports
+            });
+            let mut state = self.lock();
+            state.again.push(Job {
+                file: i,
+                renews: true,
+                imports,
+            });
+            // Each file with a sign ends its checker, so the files at the
+            // front of the queue have no checker in common now.
+            state.kept[me] = 0;
+            self.changed.notify_all();
+            return Next::Again;
         }
         // The values of a second check have the order of this file.
         let ends = limit
@@ -463,6 +564,12 @@ impl Pass {
                 });
             }
         }
+        let used = checker.uses[uses..].iter().filter(|&&(member, user)| {
+            let place = |file: Node| self.position[file.file_index()];
+            let file = get_source_file_of_node(member);
+            place(user) < place(file) && same_checker_in_go(user, file)
+        });
+        let used: Vec<Node> = used.map(|&(member, _)| member).collect();
         let own = checker.diagnostics.get_diagnostics_for_file(file);
         let checked = Checked { diagnostics, own };
         let found_globals = checker.get_global_diagnostics();
@@ -476,6 +583,7 @@ impl Pass {
         });
         let mut state = self.lock();
         state.has_errors |= !checked.diagnostics.is_empty();
+        state.used.extend(used);
         for other in errors {
             let result = &state.results[other.file];
             if result
@@ -505,7 +613,7 @@ impl Pass {
         if state.limits > self.most_limits {
             self.stop(&mut state);
         } else if state.open == 0 {
-            self.done.notify_all();
+            self.changed.notify_all();
         }
         if ends { Next::End } else { Next::Go }
     }
@@ -513,7 +621,7 @@ impl Pass {
     fn stop(&self, state: &mut State) {
         state.stopped = true;
         state.has_errors = true;
-        self.done.notify_all();
+        self.changed.notify_all();
     }
 
     /// Waits for the check. The diagnostics of each file, or None when the
@@ -522,7 +630,7 @@ impl Pass {
         let mut state = self.lock();
         while state.open > 0 && !state.stopped {
             state = self
-                .done
+                .changed
                 .wait(state)
                 .unwrap_or_else(PoisonError::into_inner);
         }
@@ -536,40 +644,61 @@ impl Pass {
         let results = state.results.iter_mut();
         let mut results: Vec<_> = results.map(|r| r.take().unwrap_or_default()).collect();
         let mut errors = std::mem::take(&mut state.later_errors);
+        let used = std::mem::take(&mut state.used);
         drop(state);
         errors.retain(|other| !results[other.file].has(&other.error));
         stable_sort_by(&mut errors, |a, b| (a.file, a.by).cmp(&(b.file, b.by)));
-        self.add_later_errors(&mut results, &errors, check);
+        let mut changed: Vec<usize> = errors.iter().map(|other| other.file).collect();
+        for member in used {
+            let error = unused_member_error(member);
+            let Some(i) = self.position[error.file.file_index()] else {
+                continue;
+            };
+            let own = &mut results[i].own;
+            let count = own.len();
+            own.retain(|other| !is_same_error(other, &error));
+            if own.len() < count {
+                changed.push(i);
+            }
+        }
+        changed.sort_unstable();
+        changed.dedup();
+        for i in changed {
+            let errors = errors.iter().filter(|other| other.file == i);
+            self.change_errors(&mut results[i], i, errors, check);
+        }
         Some(results.into_iter().map(|r| r.diagnostics).collect())
     }
 
-    /// Adds `errors`, by file and then by `OtherError::by`, to the results of
-    /// their files. A comment can turn one off, so the diagnostics of the file
-    /// are made again.
-    fn add_later_errors(&self, results: &mut [Checked], errors: &[OtherError], check: Check) {
-        for errors in errors.chunk_by(|a, b| a.file == b.file) {
-            let i = errors[0].file;
-            let file = self.files[i];
-            let mut all = DiagnosticsCollection::default();
-            for error in std::mem::take(&mut results[i].own) {
-                all.add(error);
-            }
-            for OtherError { by, error, .. } in errors {
-                let mut before = errors.iter().take_while(|other| other.by != *by);
-                if !before.any(|other| is_same_error(&other.error, error)) {
-                    all.add(error.clone());
-                }
-            }
-            let globals = std::mem::take(&mut results[i].diagnostics).into_iter();
-            let mut diagnostics = with_type_checker_for_file(file, move |checker| {
-                let old = std::mem::replace(&mut checker.diagnostics, all);
-                let diagnostics = check(checker, file);
-                checker.diagnostics = old;
-                diagnostics
-            });
-            diagnostics.extend(globals.filter(|d| d.file.is_nil()));
-            results[i].diagnostics = diagnostics;
+    /// Makes the diagnostics of file `i` again, from its own errors and
+    /// `errors`, in the order of `OtherError::by`: a comment can turn one off.
+    fn change_errors<'a>(
+        &self,
+        result: &mut Checked,
+        i: usize,
+        errors: impl Iterator<Item = &'a OtherError> + Clone,
+        check: Check,
+    ) {
+        let file = self.files[i];
+        let mut all = DiagnosticsCollection::default();
+        for error in std::mem::take(&mut result.own) {
+            all.add(error);
         }
+        for OtherError { by, error, .. } in errors.clone() {
+            let mut before = errors.clone().take_while(|other| other.by != *by);
+            if !before.any(|other| is_same_error(&other.error, error)) {
+                all.add(error.clone());
+            }
+        }
+        let globals = std::mem::take(&mut result.diagnostics).into_iter();
+        let mut diagnostics = with_type_checker_for_file(file, move |checker| {
+            let old = std::mem::replace(&mut checker.diagnostics, all);
+            let diagnostics = check(checker, file);
+            checker.diagnostics = old;
+            diagnostics
+        });
+        diagnostics.extend(globals.filter(|d| d.file.is_nil()));
+        result.diagnostics = diagnostics;
     }
 
     /// The global diagnostics that the check found. Call it after `wait`.

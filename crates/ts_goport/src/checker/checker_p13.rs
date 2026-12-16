@@ -362,7 +362,7 @@ impl Checker {
             }
             self.check_property_not_used_before_declaration(prop, node, right);
             let is_self_type_access = self.is_self_type_access(left, parent_symbol);
-            self.mark_property_as_referenced(prop, node, is_self_type_access);
+            self.mark_property_as_referenced(prop, node, is_self_type_access, node);
             self.link_symbol(node, prop);
             // PERF: a write access to a property is always an assignment
             // target, so most reads need no walk for their access kind.

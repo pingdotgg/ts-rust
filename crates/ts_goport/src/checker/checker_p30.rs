@@ -92,7 +92,12 @@ impl Checker {
                     let object_symbol = object_type.symbol();
                     let is_self_type_access =
                         self.is_self_type_access(access_expression.expression(), object_symbol);
-                    self.mark_property_as_referenced(prop, access_expression, is_self_type_access);
+                    self.mark_property_as_referenced(
+                        prop,
+                        access_expression,
+                        is_self_type_access,
+                        access_expression,
+                    );
                     if self.is_assignment_to_readonly_entity(
                         access_expression,
                         prop,
@@ -1028,6 +1033,10 @@ impl Checker {
         }
         let depth = (chain.deepest - level).min(CUT);
         chain.deepest = chain.deepest.max(deepest);
+        if known.is_some() && depth == CUT && constraint != known {
+            // The other file made results of the other value.
+            self.order_decides(&[&[t]]);
+        }
         if t.resolved_base_constraint() == known {
             if self.shared_rules.depth && (known.is_some() || depth == CUT) {
                 self.reliability_flags |= RelationComparisonResult::READS_ORDER;
@@ -1361,6 +1370,8 @@ impl Checker {
         prop: SymbolId,
         node_for_check_write_only: Node,
         is_self_type_access: bool,
+        // PORT: not in Go, the node of the use.
+        user: Node,
     ) {
         // PERF: the binder looked for a private modifier or name.
         if prop.check_flags().intersects(CheckFlags::NO_MODIFIERS) {
@@ -1393,6 +1404,9 @@ impl Checker {
         let mut target = prop;
         if prop.check_flags().intersects(CheckFlags::INSTANTIATED) {
             target = self.value_symbol_links(prop).target();
+        }
+        if self.shared_rules.uses && self.use_in_other_file(target, user) {
+            return;
         }
         self.add_reference_kinds(target, SymbolFlags::ALL);
     }

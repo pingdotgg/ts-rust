@@ -283,7 +283,7 @@ impl Checker {
     // Go: checker/checker.go:2299 checkSourceElements
     pub fn check_source_elements(&mut self, nodes: impl IntoIterator<Item = Node>) {
         for node in nodes {
-            if self.is_canceled() {
+            if self.stops() {
                 break;
             }
             self.check_source_element(node);
@@ -617,7 +617,7 @@ impl Checker {
                 Some(&node) => node,
                 None => break,
             };
-            if self.is_canceled() {
+            if self.stops() {
                 break;
             }
             self.check_deferred_node(node);

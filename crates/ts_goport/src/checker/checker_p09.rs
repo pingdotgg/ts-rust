@@ -512,6 +512,7 @@ impl Checker {
                 symbol,
                 Node::NIL, /*nodeForCheckWriteOnly*/
                 false,     /*isSelfTypeAccess*/
+                node,
             );
         }
         self.any_type
