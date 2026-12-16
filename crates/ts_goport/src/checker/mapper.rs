@@ -247,6 +247,13 @@ pub(super) fn init_inference_type_mapper(m: MapperId, n: InferenceContextId, fix
     m.set_b(u32::from(fixing));
 }
 
+/// Makes `m` Go `newCompositeTypeMapper(m1, m2)`.
+pub(super) fn init_composite_type_mapper(m: MapperId, m1: MapperId, m2: MapperId) {
+    m.set_data(MapperData::Composite);
+    m.set_a(m1.bits());
+    m.set_b(m2.bits());
+}
+
 impl Checker {
     /// Go `&TypeMapper{data}`.
     #[inline]
