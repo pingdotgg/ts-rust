@@ -472,6 +472,13 @@ impl FileJob {
         own.chain(others.flat_map(|other| other.job.errors_from(Reach::All)))
     }
 
+    /// True when other jobs have left nodes of the file. They come last here, and
+    /// Go checks them between the others. So in Go another place of the file can
+    /// be the first one that reports an error or enters a cycle.
+    pub(crate) fn has_taken_nodes(&self) -> bool {
+        self.taken > 0
+    }
+
     fn errors_from(&self, from: Reach) -> impl Iterator<Item = (&Diagnostic, bool)> {
         (self.diagnostics.all().iter().zip(&self.reach))
             .filter(move |&(_, &reach)| reach >= from)
@@ -845,11 +852,9 @@ impl Checker {
         result
     }
 
-    /// As `report_first`, for a place that is not the first one of this job. The
-    /// nodes that other jobs have left come last here, and Go checks them
-    /// between the others. So this place can be the first one in Go.
+    /// As `report_first`, for a place that is not the first one of this job.
     pub(crate) fn is_not_first(&mut self) {
-        if self.job.has_first_place && self.job.taken > 0 {
+        if self.job.has_first_place && self.job.has_taken_nodes() {
             self.first_decides();
         }
     }
