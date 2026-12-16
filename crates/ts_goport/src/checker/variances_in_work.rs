@@ -16,7 +16,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
-use super::relater_p2::OrderTest;
+use super::relater_p2::{OpenMarker, OrderTest};
 use crate::prelude::*;
 
 /// Then the thread computes them, too. Nothing takes so long, so this only makes
@@ -68,6 +68,9 @@ fn tell(all: &InWork) {
 pub(super) struct CircleTests {
     group: Vec<VarianceStackEntry>,
     found: Vec<List<VarianceFlags>>,
+    /// The marker types that the job of the circle knows from before
+    /// (`Checker::is_marker_type`).
+    markers: Vec<OpenMarker>,
     next: AtomicUsize,
     has_failed: AtomicBool,
     /// How many other threads make a part now. It changes only with the lock.
@@ -75,10 +78,15 @@ pub(super) struct CircleTests {
 }
 
 impl CircleTests {
-    pub fn new(group: &[VarianceStackEntry], found: &[List<VarianceFlags>]) -> Self {
+    pub fn new(
+        group: &[VarianceStackEntry],
+        found: &[List<VarianceFlags>],
+        markers: &[OpenMarker],
+    ) -> Self {
         Self {
             group: group.to_vec(),
             found: found.to_vec(),
+            markers: markers.to_vec(),
             next: AtomicUsize::new(0),
             has_failed: AtomicBool::new(false),
             helpers: AtomicUsize::new(0),
@@ -125,7 +133,7 @@ impl Checker {
                     break;
                 }
                 let tests = all.tests.iter().find(|tests| tests.has_next());
-                all = match tests.filter(|_| self.can_help()).cloned() {
+                all = match tests.filter(|_| self.variance_stack.is_empty()).cloned() {
                     Some(tests) => self.help_with_variances(&tests, all),
                     None => wait(all, left),
                 };
@@ -154,12 +162,6 @@ impl Checker {
         }
     }
 
-    /// The marker types that a job knows can change a test
-    /// (`Checker::is_marker_type`). Few jobs have some outside of a computation.
-    fn can_help(&self) -> bool {
-        self.variance_stack.is_empty() && self.open_variances.markers.is_empty()
-    }
-
     /// Makes parts of the proof for the thread that needs it.
     #[cold]
     fn help_with_variances(&mut self, tests: &CircleTests, all: Lock) -> Lock {
@@ -168,7 +170,9 @@ impl Checker {
         // So nothing in here waits.
         self.open_variances.in_work += 1;
         let signs = self.take_signs();
+        let markers = std::mem::replace(&mut self.open_variances.markers, tests.markers.clone());
         self.make_tests(tests);
+        self.open_variances.markers = markers;
         if self.has_sign() || self.cycle_decides || self.job.hides_errors {
             // The other job has to find that out itself.
             tests.has_failed.store(true, Relaxed);
@@ -186,9 +190,7 @@ impl Checker {
     /// True when all parts of the proof are right.
     pub(super) fn prove_variances(&mut self, tests: CircleTests) -> bool {
         let tests = Arc::new(tests);
-        let gets_help = self.open_variances.in_work > 0
-            && tests.group.len() >= LARGE_CIRCLE
-            && self.can_help();
+        let gets_help = self.open_variances.in_work > 0 && tests.group.len() >= LARGE_CIRCLE;
         if gets_help {
             let mut all = in_work();
             all.tests.push(tests.clone());
