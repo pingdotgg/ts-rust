@@ -247,7 +247,7 @@ pub(crate) enum Doubt {
 }
 
 /// What the computation of a fact has found (`Checker::read_in_text`).
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct FoundInFact {
     has_error: bool,
     /// The files whose jobs have computed the fact.
@@ -1292,12 +1292,25 @@ impl Checker {
     pub(crate) fn report_once(&mut self, name: Node, report: impl FnOnce(&mut Self)) {
         let mark = Reported(name);
         if self.has_frames() && self.get(mark) != NodeCheckFlags::NONE {
-            return;
+            self.job.finds += 1;
+            return self.read_with_finds(mark);
         }
         let reports = self.job.reports;
         report(self);
         if self.has_frames() && self.job.reports != reports {
+            self.keep_finds(mark);
             let _ = self.set(mark, NodeCheckFlags::TYPE_CHECKED);
+        }
+    }
+
+    /// Who meets `mark` has found what the running fact has.
+    fn keep_finds(&self, mark: Reported) {
+        let fact = self.frames.values.running_codes().last();
+        if let (Some(foreign), Some(fact)) = (self.foreign_nodes.get(), fact) {
+            let mut all = foreign.found();
+            if let Some(found) = all.get(&fact).cloned() {
+                all.insert(mark.code(), found);
+            }
         }
     }
 

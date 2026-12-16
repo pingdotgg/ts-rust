@@ -311,9 +311,6 @@ impl Checker {
     #[cold]
     fn close_resolution_cycle(&mut self, start: usize) {
         self.note_cycle(start);
-        if self.asks_for_exports_in_fact() {
-            self.first_decides();
-        }
         let time = self.type_resolutions[start].time;
         if !self.is_circular_in_each_order(start) {
             self.close_cycle(time);
@@ -347,7 +344,21 @@ impl Checker {
             .type_resolutions
             .pop()
             .expect("popTypeResolution on empty stack");
+        if !last.result {
+            self.end_circle();
+        }
         last.result
+    }
+
+    /// A resolution with a circle has ended. A fact that has asked for the type of
+    /// `exports` leaves an entry on the stack of Go (`ask_module_exports`), and a
+    /// job that takes the fact does not have it. Then Go takes another answer from
+    /// the stack here.
+    #[cold]
+    fn end_circle(&self) {
+        if self.asks_for_exports_in_fact() {
+            self.first_decides();
+        }
     }
 
     /// For the start of a file. Go pushes an entry for the type of a
@@ -369,9 +380,7 @@ impl Checker {
     /// JS file. The first time Go leaves an entry on the stack
     /// (`drop_ended_resolutions`), and that hides the circle of
     /// `module.exports.b = module.exports.a`. So the entry has to be there also
-    /// when another job has found the type. A job that takes a fact which has
-    /// asked for the type does not know that, so it has a doubt about each circle
-    /// (`Checker::close_resolution_cycle`).
+    /// when another job has found the type.
     #[cold]
     pub(super) fn ask_module_exports(&mut self, symbol: SymbolId) {
         self.note_exports_in_fact();
