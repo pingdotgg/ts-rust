@@ -119,7 +119,7 @@ when the condition no longer holds.
   is not checked. Check: `grep -n 'resolvedSymbol = ' internal/checker/*.go`, the callers of
   `mergeSymbol` and `mergeSymbolTable`, and the walk itself. If a new writer of `resolvedSymbol` can reach a TypeReference node (or the first
   identifier of a `typeof` query), or the walk reads other state, drop the memo or clear it there.
-- `Type::member_mask` (`checker/types.rs`, memberflags1): a new union or intersection stores the OR
+- `TypeId::member_mask` (`checker/type_objects.rs`, memberflags1): a new union or intersection stores the OR
   of its members' flags and of nested members' masks, and `maybe_type_of_kind`
   (`checker/checker_p30.rs`) tests that mask in place of Go's walk (`maybeTypeOfKind`,
   checker.go:28211 at `3e9236361fa9`). That is exact only while no type's flags and no member list
@@ -163,6 +163,15 @@ when the condition no longer holds.
   (checker.go:10924 at `3e9236361fa9`). Check:
   `grep -n 'ObjectFlagsInstantiationExpressionType, ' internal/checker/*.go` for a second place that
   makes such a type.
+
+- The other memos of the checker: `checker/infer_memo.rs`, `tag_memo.rs`, `managed_memo.rs`, `flow_skip.rs` and
+  `member_layout.rs`. The head of each file tells on which Go code it rests. Check: when Go changes one of the
+  functions that the head names, read the head again.
+- `--fast` (`checker/shared_rules.rs`, `program/fast_check.rs`) has a rule for each place where an answer of Go depends
+  on what was checked before. A new place needs a rule, or the output of `--fast` changes from run to run. Check in
+  the diff of `internal/checker`: a new read of the id of a type or symbol; a new question if a value is known
+  already (`MembersResolved`, `links.x != nil`); a new limit (a counter that is compared with a constant); a new
+  mark for a circle. Then compare random programs with `--fast` against Go.
 
 ## Pins in microsoft/TypeScript
 
