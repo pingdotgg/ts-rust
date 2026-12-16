@@ -88,6 +88,16 @@ pub trait CompilerHost {
         true
     }
 
+    /// True when Go's host gives a bound file: the parse cache of the
+    /// language server binds (project/parsecache.go:80). The host of the port
+    /// does not, as a program binds its files together (`program::bind_all`).
+    /// So `NewProgram::reuse_program` binds the file that it compares: only
+    /// the bind tells that a file is a CommonJS module.
+    // PORT: not in Go.
+    fn binds_files(&self) -> bool {
+        false
+    }
+
     /// True when the parse workers of a program load with this host send
     /// the transform requests of the content-mapped files ahead of the
     /// loader, once the loader's first transform opened the mapper project

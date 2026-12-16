@@ -823,12 +823,19 @@ impl DiagnosticsCollection {
         if len < self.diagnostics.len() {
             let mut kept = std::mem::take(self).diagnostics;
             kept.truncate(len);
-            // Two of them can be equal now, because one got its related
-            // information later. Each one keeps its position.
-            for diagnostic in kept {
-                self.push(get_diagnostic_location_key(&diagnostic), diagnostic);
-            }
+            *self = Self::with(kept);
         }
+    }
+
+    /// Not in Go. A collection that has `diagnostics` from another one. Two of
+    /// them can be equal, because one got its related information after `add`.
+    /// Each one keeps its position.
+    pub fn with(diagnostics: impl IntoIterator<Item = Diagnostic>) -> Self {
+        let mut all = Self::default();
+        for diagnostic in diagnostics {
+            all.push(get_diagnostic_location_key(&diagnostic), diagnostic);
+        }
+        all
     }
 
     // The equal-diagnostic search at the start of Go `Add` (#4825).
