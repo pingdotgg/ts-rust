@@ -181,7 +181,7 @@ fn most_work(checked: u64, all: u64) -> u64 {
     if checked * 8 < all {
         return all / 8;
     }
-    500_000 + 2 * all
+    500_000 + 4 * all
 }
 
 /// Why `check_alone` has no answer.

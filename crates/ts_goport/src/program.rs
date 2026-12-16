@@ -2778,31 +2778,36 @@ fn checker_count() -> usize {
     )
 }
 
-/// What the checker count of fast mode depends on.
+/// What fast mode knows of a program before the check.
 fn program_size(np: &crate::frontend::compiler::NewProgram) -> crate::fast_mode::Size {
     let mut size = crate::fast_mode::Size::default();
     for file in np.files.iter() {
         if !file.is_declaration_file {
             size.source_files += 1;
             size.source_nodes += file.node_count;
+            size.largest_file = size.largest_file.max(file.node_count);
         }
     }
     size
 }
 
-/// PORT: not in Go. False when fast mode has nothing to share out: one checker
-/// or one source file. Go has one answer for such a program, so its check
-/// needs no rules (`shared_rules.rs`).
+/// `Size::pays_beside_others` of `np`.
+pub fn pays_beside_others(np: &crate::frontend::compiler::NewProgram) -> bool {
+    program_size(np).pays_beside_others()
+}
+
+/// PORT: not in Go. False when fast mode has nothing to share out: one checker,
+/// or a program that is too small for a store (`Size::pays_for_store`). Then it
+/// is checked as in default mode.
 fn has_files_to_share(np: &crate::frontend::compiler::NewProgram) -> bool {
     if crate::fast_mode::enabled() && crate::tracing::get().is_some() {
         // A trace tells what each checker of Go does, and with which types.
         return false;
     }
-    // A test of the store with few threads has the rules too.
-    crate::fast_mode::enabled() && crate::fast_mode::store_threads().is_some()
+    crate::fast_mode::enabled() && crate::fast_mode::tests_store()
         || !np.single_threaded()
             && np.options().checkers != Some(1)
-            && program_size(np).source_files > 1
+            && program_size(np).pays_for_store()
 }
 
 // Go: compiler/checkerpool.go:309 newCheckerPoolWithTracing (the count)

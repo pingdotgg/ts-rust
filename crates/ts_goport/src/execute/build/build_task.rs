@@ -464,6 +464,8 @@ pub struct BuildTask {
     pub up_stream: Vec<UpstreamTask>,
     pub down_stream: Vec<Rc<RefCell<BuildTask>>>, // Only set and used in watch mode
     pub status: Option<UpToDateStatus>,
+    /// PORT: not in Go (fast mode). `Orchestrator::note_busy_depths`.
+    pub other_projects_run: bool,
 
     // task reporting
     pub result: Option<TaskResult>,
@@ -602,6 +604,7 @@ impl BuildTask {
             up_stream: Vec::new(),
             down_stream: Vec::new(),
             status: None,
+            other_projects_run: false,
             result: None,
             build_info_entry: None,
             package_jsons: Vec::new(),
@@ -989,6 +992,9 @@ impl BuildTask {
         // `ast::set_watch_process`).
         let np = crate::execute::execute_tsc::new_frontend_program(compiler_host, resolved);
         let program = crate::program::new_program_version(&np, None);
+        if self.other_projects_run && !crate::program::pays_beside_others(&np) {
+            crate::fast_mode::check_as_go(program);
+        }
         drop(np);
         compile_times.borrow_mut().parse_time = elapsed(&*sys, parse_start);
         let written_build_info: WrittenBuildInfo = Arc::default();

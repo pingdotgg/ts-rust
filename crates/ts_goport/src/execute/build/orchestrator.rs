@@ -291,10 +291,28 @@ impl Orchestrator {
         }
         // Go `slices.SortStableFunc`; `stable_sort_by` is stable.
         crate::gostd::slices::stable_sort_by(&mut entries, |a, b| a.0.cmp(&b.0));
+        self.note_busy_depths(&entries);
         entries
             .into_iter()
             .map(|(_, config)| config.clone())
             .collect()
+    }
+
+    /// PORT: not in Go. In fast mode a project that is not large is checked as in
+    /// default mode when it runs beside three others. Then their 16 checkers use
+    /// the cores, and a store needs more CPU time than four checkers. The
+    /// projects of one depth run at the same time. The references decide this,
+    /// not the time, so each build has the same output. `entries` is in the order
+    /// of the depth.
+    fn note_busy_depths(&self, entries: &[(i32, &String)]) {
+        let keeps_store = !crate::fast_mode::enabled() || crate::fast_mode::tests_store();
+        for projects in entries.chunk_by(|a, b| a.0 == b.0) {
+            let at_a_time = (projects.len() as i64).min(self.num_routines());
+            for (_, config) in projects {
+                let task = self.get_task(&self.to_path(config));
+                task.borrow_mut().other_projects_run = at_a_time >= 4 && !keeps_store;
+            }
+        }
     }
 
     // Go: build/orchestrator.go:150 (*Orchestrator).Upstream

@@ -35,12 +35,16 @@ fn tsgo(dir: &Path, args: &[&str], vars: &[(&str, &str)]) -> Output {
     run_bin(env!("CARGO_BIN_EXE_tsgo"), dir, args, vars)
 }
 
-/// Runs the bin `exe` as `tsgo` does.
+/// Runs the bin `exe` as `tsgo` does. The programs are small, so `--fast` uses a
+/// store only when a test asks for it (`fast_mode::tests_store`).
 fn run_bin(exe: &str, dir: &Path, args: &[&str], vars: &[(&str, &str)]) -> Output {
     let mut command = Command::new(exe);
     command.args(args).current_dir(dir);
     for var in FAST_VARS {
         command.env_remove(var);
+    }
+    if args.contains(&"--fast") {
+        command.env("GOPORT_STORE_THREADS", "4");
     }
     command.envs(vars.iter().copied()).output().unwrap()
 }
