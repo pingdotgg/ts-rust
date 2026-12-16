@@ -20,7 +20,7 @@
 use crate::checker::frames::Slot;
 use crate::checker::store_stats::Stats;
 use crate::prelude::*;
-use goport_cell::cost::CostId;
+use goport_cell::cost::{CostId, value_of};
 use goport_cell::list::Word;
 
 // PERF: with 256, t3-server has 49,000 values with a cost, and one read of 150
@@ -40,21 +40,55 @@ pub fn is_time_to_count(count: u32) -> bool {
 /// The note of `PERIOD` instantiations. All others are the word of a `CostId`.
 const TICK: u32 = 0;
 
+/// The costs that the check of a file has paid, or made itself.
+// PERF: a number for each cost and not a set, so a new file clears nothing.
+struct Known {
+    /// The last `round` that knew the cost with this number.
+    rounds: Vec<u32>,
+    round: u32,
+}
+
+impl Known {
+    /// True when the cost is new.
+    fn insert(&mut self, id: CostId) -> bool {
+        let at = id.number();
+        if at >= self.rounds.len() {
+            self.rounds.resize((at + 1).next_power_of_two(), 0);
+        }
+        std::mem::replace(&mut self.rounds[at], self.round) != self.round
+    }
+}
+
 /// What the check of one file knows about costs.
-#[derive(Default)]
 pub(super) struct Costs {
-    /// The costs that it has paid, or made itself.
-    known: FxHashSet<CostId>,
+    known: Known,
     /// The expression that all notes are of (`Checker::expression`), and what
     /// it has paid for the values of other files.
     expression: (u32, u32),
     paid: u32,
     /// `total_instantiation_count` at the last `TICK`.
     ticked: u32,
-    /// The costs of private values, by the code of their slot.
-    waiting: FxHashMap<u64, CostId>,
-    /// A computation looks whether another thread was faster: no read.
-    is_off: bool,
+}
+
+impl Default for Costs {
+    fn default() -> Self {
+        Self {
+            known: Known {
+                rounds: Vec::new(),
+                round: 1,
+            },
+            expression: (0, 0),
+            paid: 0,
+            ticked: 0,
+        }
+    }
+}
+
+impl Costs {
+    /// All costs are new again, for the check of another file.
+    pub(super) fn forget(&mut self) {
+        self.known.round += 1;
+    }
 }
 
 impl Checker {
@@ -103,14 +137,15 @@ impl Checker {
         self.frames.values.note(note);
     }
 
-    /// The running computation reads a value with this cost.
+    /// The running computation reads the value of `slot`, which has this cost.
     #[cold]
-    pub(super) fn read_cost(&self, id: CostId) {
-        if !self.frames.costs.borrow().is_off {
-            Stats::add(|stats| &stats.cost_reads, 1);
-            self.note(id.word());
-            self.pay(id, true);
-        }
+    pub(super) fn read_cost<S: Slot>(&self, slot: S, id: CostId) {
+        Stats::add(|stats| &stats.cost_reads, 1);
+        self.note(id.word());
+        // Another thread was faster than this one, which has done the work,
+        // too.
+        let is_own = self.frames.values.place(slot.code()).is_some();
+        self.pay(id, !is_own);
     }
 
     /// After `note`. `counts` is false when this file has done the same work
@@ -118,12 +153,14 @@ impl Checker {
     fn pay(&self, id: CostId, counts: bool) {
         let mut costs = self.frames.costs.borrow_mut();
         let mut steps = 0;
-        let mut open = vec![id];
-        while let Some(id) = open.pop() {
+        let mut parts = Vec::new();
+        let mut next = Some(id);
+        while let Some(id) = next {
             if costs.known.insert(id) {
                 steps += id.get().steps;
-                open.extend_from_slice(&id.get().parts);
+                parts.extend_from_slice(&id.get().parts);
             }
+            next = parts.pop();
         }
         if counts && steps > 0 {
             costs.paid = costs.paid.saturating_add(steps);
@@ -149,16 +186,15 @@ impl Checker {
             return None;
         }
         self.drop_old_notes();
+        // One `TICK` says little: the value can have taken one step. So it
+        // stays with the computation around this one.
+        if !self.frames.values.has_notes() || self.frames.values.has_only_note(TICK) {
+            return None;
+        }
         let mut notes = self.frames.values.take_notes();
         let all = notes.len();
         notes.retain(|&note| note != TICK);
         let ticks = (all - notes.len()) as u32;
-        if notes.is_empty() && ticks < 2 {
-            for _ in 0..ticks {
-                self.note(TICK);
-            }
-            return None;
-        }
         notes.sort_unstable();
         notes.dedup();
         let parts = notes.into_iter().filter_map(CostId::of).collect();
@@ -179,42 +215,19 @@ impl Checker {
     /// The computation of this slot is lost. Its work was the same as the one
     /// of the winner.
     pub(super) fn take_cost<S: Slot>(&mut self, slot: S) {
-        if let Some(id) = slot.cost(self) {
+        let mut cost = None;
+        let _ = self.look(slot, |id| cost = Some(id));
+        if let Some(id) = cost {
             self.note(id.word());
             self.pay(id, false);
         }
     }
 
-    /// The private value of the slot with this code has a cost.
-    pub(super) fn keep_cost(&mut self, code: u64, cost: Option<CostId>) {
-        if let Some(id) = cost {
-            self.frames.costs.get_mut().waiting.insert(code, id);
-        }
-    }
-
-    /// The running computation reads the private value of the slot.
-    pub(super) fn read_private_cost(&self, code: u64) {
-        let id = self.frames.costs.borrow().waiting.get(&code).copied();
-        self.note_cost(id);
-    }
-
-    /// The word for the slot of a private value that is final now.
-    pub(super) fn word_with_cost(&mut self, code: u64, value: u32) -> u32 {
-        let waiting = &mut self.frames.costs.get_mut().waiting;
-        if waiting.is_empty() {
-            return value;
-        }
-        let id = waiting.remove(&code);
-        // The slot can have got another value since then.
-        let id = id.filter(|id| id.get().value == value);
-        id.map_or(value, CostId::word)
-    }
-
-    /// Looks at a slot, but nothing uses the value.
-    pub(super) fn without_costs<T>(&self, look: impl FnOnce() -> T) -> T {
-        let old = std::mem::replace(&mut self.frames.costs.borrow_mut().is_off, true);
-        let result = look();
-        self.frames.costs.borrow_mut().is_off = old;
-        result
+    /// The running computation reads a private value, which has this word.
+    // PERF: a word with a cost is larger than all others, so this is one test.
+    #[inline]
+    pub(super) fn read_word(&self, word: u32) -> u32 {
+        self.note_cost(CostId::of(word));
+        value_of(word)
     }
 }

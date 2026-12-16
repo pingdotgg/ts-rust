@@ -80,12 +80,18 @@ impl CostId {
         self.0
     }
 
+    /// The costs have the numbers from 0 on.
+    #[must_use]
+    pub fn number(self) -> usize {
+        (self.0 - FIRST) as usize
+    }
+
     /// # Panics
     ///
     /// Never: only `new` makes a number.
     #[must_use]
     pub fn get(self) -> &'static Cost {
-        let at = (self.0 - FIRST) as usize;
+        let at = self.number();
         let chunk = COSTS[at / CHUNK].get().expect("the number of a cost");
         chunk[at % CHUNK].get().expect("the number of a cost")
     }
@@ -93,7 +99,8 @@ impl CostId {
 
 /// The value that a fact with this word has.
 #[inline]
-pub(crate) fn value_of(word: u32) -> u32 {
+#[must_use]
+pub fn value_of(word: u32) -> u32 {
     CostId::of(word).map_or(word, |id| id.get().value)
 }
 

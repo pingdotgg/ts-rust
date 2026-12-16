@@ -303,6 +303,16 @@ impl<P: Copy + PartialEq> Frames<P> {
         notes.last().is_some_and(|&(time, _)| time >= self.start())
     }
 
+    /// True when the running computation has this note and no other.
+    #[must_use]
+    pub fn has_only_note(&self, note: u32) -> bool {
+        match self.notes.borrow().as_slice() {
+            [.., (time, _), _] if *time >= self.start() => false,
+            [.., (_, last)] => *last == note && self.has_notes(),
+            [] => false,
+        }
+    }
+
     /// The notes of the running computation, oldest first. Then it has none.
     ///
     /// # Panics
