@@ -473,11 +473,15 @@ impl Checker {
             }
         }
 
+        // PORT: a kept inference (`infer_memo.rs`) is not for a blocked one, and
+        // a blocked one is not for the next request.
+        lazy::change();
         self.is_inference_partially_blocked = true;
         let result = self.run_without_resolved_signature_caching(node, f);
         self.is_inference_partially_blocked = false;
 
         self.skip_direct_inference_nodes.clear();
+        lazy::change();
         result
     }
 
