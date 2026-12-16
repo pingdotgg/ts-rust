@@ -21,6 +21,8 @@ pub(crate) struct Stats {
     /// The largest number of times. More than 3 is a fault: the values of the
     /// other threads must fit together.
     most_rounds: AtomicU64,
+    /// The files whose check began again (`FileJob::is_lost`).
+    pub lost_files: AtomicU64,
     /// The lost computations that had changed older state. Then the statement
     /// is lost, too (`Checker::changes_older`).
     pub older_changes: AtomicU64,
@@ -115,10 +117,11 @@ impl Stats {
         eprintln!("store: lost computations: {}", kinds(&STATS.lost));
         eprintln!("store: lost groups: {}", kinds(&STATS.lost_groups));
         eprintln!(
-            "store: lost statements: {}, run again {} times, one of them {}",
+            "store: lost statements: {}, run again {} times, one of them {}, lost files: {}",
             n(&STATS.statements),
             n(&STATS.rounds),
             n(&STATS.most_rounds),
+            n(&STATS.lost_files),
         );
         eprintln!(
             "store: lost after a change of older state: {}, with another answer: {}",
