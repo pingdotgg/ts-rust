@@ -171,9 +171,13 @@ pub struct ServerOptions {
     pub spawn: Option<Rc<contentmapper::SpawnFn>>,
     pub progress_delay: Duration, // delay before showing progress UI; 0 means no delay
     pub set_parent_process_id: Option<Box<dyn Fn(i32) + Send + Sync>>,
+    // RunExternalCode allows configured content mappers to launch external plugin processes,
+    // as with the --runExternalCode command line flag. It is enabled if either this option or
+    // the runExternalCode initialization option is set.
+    pub run_external_code: bool,
 }
 
-// Go: server.go:61 NewServer
+// Go: server.go:65 NewServer
 pub fn new_server(opts: ServerOptions) -> Rc<Server> {
     if opts.cwd.is_empty() {
         crate::core::go_panic("Cwd is required".to_string());
@@ -192,6 +196,7 @@ pub fn new_server(opts: ServerOptions) -> Rc<Server> {
         spawn,
         progress_delay,
         set_parent_process_id,
+        run_external_code,
     } = opts;
 
     // Go: s.logger = newLogger(s)
@@ -231,6 +236,7 @@ pub fn new_server(opts: ServerOptions) -> Rc<Server> {
         fs,
         default_library_path,
         typings_location,
+        run_external_code,
         watch_enabled: Cell::new(false),
         telemetry_enabled: Cell::new(false),
         watcher_id: Cell::new(0),
@@ -569,6 +575,7 @@ pub struct Server {
     pub fs: Rc<dyn vfs::Fs>,
     pub default_library_path: String,
     pub typings_location: String,
+    pub run_external_code: bool,
 
     pub watch_enabled: Cell<bool>,
     pub telemetry_enabled: Cell<bool>,
@@ -3623,10 +3630,8 @@ impl Server {
         if let Some(v) = initialization_options.enable_telemetry {
             enable_telemetry = v;
         }
-        let mut run_external_code = false;
-        if let Some(v) = initialization_options.run_external_code {
-            run_external_code = v;
-        }
+        let run_external_code =
+            self.run_external_code || initialization_options.run_external_code == Some(true);
         let client_capabilities = self.shared.client_capabilities();
         let has_dynamic_watch_registration = client_capabilities
             .workspace
