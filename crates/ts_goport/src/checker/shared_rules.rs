@@ -800,8 +800,12 @@ impl Checker {
             let is_same = [less, more].iter().flatten().all(|it| *it == result);
             if has_answer && is_same && (is_known || guess.is_some()) {
                 let _ = self.set(slot, result);
-            } else if is_own || !has_answer {
-                self.set_for_job(slot, result);
+            } else if is_own {
+                // Another job can know a failure that needs no order: it has
+                // compared other types before.
+                if self.related(kind, key) == RelationComparisonResult::NONE {
+                    self.set_for_job(slot, result);
+                }
             } else if !has_failed {
                 unsettled.insert((kind, key), [guess.unwrap_or_default(), result]);
             }
