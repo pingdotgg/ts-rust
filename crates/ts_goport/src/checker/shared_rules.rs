@@ -233,7 +233,14 @@ impl ExpandingFlags {
     #[inline]
     #[must_use]
     pub fn is_only_here(self) -> bool {
-        self.0 >> 5 & 3 != 0 && self.has_question() && !self.is_unsure()
+        self.asks_own_order() && self.has_question() && !self.is_unsure()
+    }
+
+    /// True when the order of this job answers a question here.
+    #[inline]
+    #[must_use]
+    fn asks_own_order(self) -> bool {
+        self.0 >> 5 & 3 != 0
     }
 
     /// True when an answer to an open question makes this `BOTH`.
@@ -317,6 +324,8 @@ pub struct Doubt {
     has_own: bool,
     /// The answer to one of these is yes: the types are nested.
     has_own_yes: bool,
+    /// The same for a question that only this run has met, when it is a guess.
+    meets_own: bool,
     /// It does not answer one (`ExpandingFlags::unsure`).
     has_unsure: bool,
     /// A question is if a failure is known (`Relater::knows_deep_failure`).
@@ -838,7 +847,7 @@ impl Checker {
             false => WORK_OF_VARIANCE,
         };
         let most = work.saturating_mul(MOST_TIMES).max(least);
-        let mut run = |relates_more| {
+        let mut guess = |relates_more, has_own| {
             if !is_useful {
                 return None;
             }
@@ -866,6 +875,15 @@ impl Checker {
             }
             run
         };
+        let mut run = |relates_more| {
+            let run = guess(relates_more, has_own);
+            if run.as_ref().is_some_and(|run| run.doubt.meets_own) {
+                // It is right for this job. Is it for each order?
+                let other = guess(relates_more, true);
+                return other.filter(|it| it.is_same(&first)).or(run);
+            }
+            run
+        };
         // Only the text of an error or the flags of a variance can change when
         // nested types are not related. Without a yes of this job the first run
         // has related as less as a run can.
@@ -873,13 +891,15 @@ impl Checker {
         let more = (fails && (has_own || knows_failure)).then(|| run(true));
         let mut runs = less.iter().chain(&more);
         let is_settled = runs.all(|run| run.as_ref().is_some_and(|run| run.is_same(&first)));
+        // The order of this job answers a question of these runs.
+        let meets_own = (less.iter().chain(&more).flatten()).any(|run| run.doubt.meets_own);
         {
             let rb = &mut *r.borrow_mut();
             (rb.overflow, rb.doubt) = (false, None);
             (rb.error_chain, rb.related_info) = (first.error.error_chain, first.error.related_info);
         }
         self.reliability_flags = first.flags;
-        if !is_settled && is_own {
+        if is_settled && meets_own || !is_settled && is_own {
             self.own_order_decides();
         } else if !is_settled {
             self.first_decides();
@@ -916,7 +936,7 @@ impl Checker {
             };
             let is_same = [less, more].iter().flatten().all(|it| *it == result);
             let is_fact = has_answer && is_same && (is_known || guess.is_some());
-            if is_fact && !for_job.contains(&key) {
+            if is_fact && !meets_own && !for_job.contains(&key) {
                 let _ = self.set(slot, result);
             } else if is_fact || is_own {
                 // Another job can know a failure that needs no order: it has
@@ -1007,7 +1027,8 @@ impl Checker {
     #[cold]
     #[inline(never)]
     pub fn open_question(&mut self, r: &mut Relater, flags: ExpandingFlags) {
-        if r.doubt.as_ref().is_some_and(|doubt| doubt.is_guess) {
+        if let Some(doubt) = r.doubt.as_mut().filter(|doubt| doubt.is_guess) {
+            doubt.meets_own |= flags.asks_own_order() && !doubt.has_own;
             r.questions += 1;
         } else if flags.is_only_here() {
             self.open_own_doubt(r, flags.contains(ExpandingFlags::BOTH));
