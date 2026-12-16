@@ -1872,9 +1872,10 @@ impl Checker {
     }
 
     /// Runs a statement: code of which only its errors are used. What it has
-    /// read says nothing about the code around it. When it is lost, its errors
-    /// can be wrong. It then runs again, and finds the values of the other
-    /// thread.
+    /// read says nothing about the code around it, but for a fact when there are
+    /// errors: who reads the fact does not run the statement. When it is lost,
+    /// its errors can be wrong. It then runs again, and finds the values of the
+    /// other thread.
     #[inline(always)]
     pub(crate) fn run_statement(&mut self, run: impl Fn(&mut Self)) {
         if self.has_frames() {
@@ -1890,6 +1891,7 @@ impl Checker {
         }
         let mark = self.job.changes();
         let lookups = lookup_count();
+        let found = self.job.found();
         for round in 0.. {
             // A fault: the values of the other threads must fit together. It
             // ends with values that can be a mix.
@@ -1899,12 +1901,16 @@ impl Checker {
             }
             let statement = self.frames.values.begin_statement(is_last);
             run(self);
+            let low = self.low();
             if self.end_quiet_statement(&statement)
                 || !self.end_statement(statement)
                 // Nobody asks for its errors any more.
                 || is_last
                 || self.is_canceled()
             {
+                if self.job.found() != found && !self.frames.runs_only_statements() {
+                    self.depends_on(low);
+                }
                 Stats::add_rounds(round);
                 return;
             }
