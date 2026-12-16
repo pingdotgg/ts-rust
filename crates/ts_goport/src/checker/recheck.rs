@@ -23,9 +23,7 @@
 //! A program that reaches a limit is not tested: its store is dropped, because
 //! values of a limit are in it (`shared_rules.rs`).
 
-use crate::checker::checker_p01::{
-    SIGNATURE_KEY_BASE, SIGNATURE_KEY_CANONICAL, SIGNATURE_KEY_ERASED,
-};
+use crate::checker::checker_p01::{SIGNATURE_KEY_BASE, SIGNATURE_KEY_ERASED};
 use crate::checker::frames::*;
 use crate::checker::relater_p1::RelationKind;
 use crate::checker::tables::{DROPPED, Dropped};
@@ -593,8 +591,6 @@ impl Checker {
                 let (sig, key) = (slot.0.sig, slot.0.key);
                 let get = if key == *SIGNATURE_KEY_ERASED {
                     Self::get_erased_signature
-                } else if key == *SIGNATURE_KEY_CANONICAL {
-                    Self::get_canonical_signature
                 } else if key == *SIGNATURE_KEY_BASE {
                     Self::get_base_signature
                 } else {

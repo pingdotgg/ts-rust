@@ -43,12 +43,12 @@ impl Checker {
     }
 
     // TODO: GH#18217 If `checkBase` is undefined, we should not call this because this will always return false.
-    // Go: checker/checker.go:19987 hasBaseType
+    // Go: checker/checker.go:20258 hasBaseType
     pub fn has_base_type(&mut self, t: TypeId, check_base: TypeId) -> bool {
+        // Paths through base types only branch at types with several base types and at
+        // intersections. Searching each of those once keeps shared base types from making
+        // the search exponential, and single inheritance allocates nothing.
         // PORT: the Go recursive closure `check` is a nested fn.
-        // PERF: the visited set is from ts#64737. Go at the pin has none, so
-        // interfaces that share their base types make an exponential walk
-        // there. A second visit gives false again, as the first one did.
         fn check(
             c: &mut Checker,
             t: TypeId,
@@ -62,7 +62,6 @@ impl Checker {
                 if target == check_base {
                     return true;
                 }
-                // Before the visited test: Go gets the base types on each visit.
                 let base_types = c.get_base_types(target);
                 return (base_types.len() < 2 || visited.insert(target))
                     && base_types
@@ -1247,7 +1246,7 @@ pub fn may_return_never(fn_: Node) -> bool {
 }
 
 impl Checker {
-    // Go: checker/checker.go:20758 checkAndAggregateYieldOperandTypes
+    // Go: checker/checker.go:21044 checkAndAggregateYieldOperandTypes
     pub fn check_and_aggregate_yield_operand_types(
         &mut self,
         fn_: Node,
@@ -1268,13 +1267,15 @@ impl Checker {
                 yield_expr_type = self.get_regular_type_of_literal_type(yield_expr_type);
             }
             let any_type = self.any_type;
-            let yielded = self.get_yielded_type_of_yield_expression(
+            let yielded_type = self.get_yielded_type_of_yield_expression(
                 yield_expr,
                 yield_expr_type,
                 any_type,
                 is_async,
             );
-            append_if_unique_p22(&mut yield_types, yielded);
+            if yielded_type.is_some() {
+                append_if_unique_p22(&mut yield_types, yielded_type);
+            }
             let next_type: TypeId;
             if yield_expr.asterisk_token().is_some() {
                 let use_ = if is_async {

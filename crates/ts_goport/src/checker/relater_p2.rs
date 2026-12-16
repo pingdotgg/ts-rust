@@ -1745,7 +1745,6 @@ impl Checker {
         report_unreliable_markers: MapperId,
     ) -> Ternary {
         let mut source = source;
-        let mut target = target;
         if source == target {
             return Ternary::TRUE;
         }
@@ -1790,7 +1789,6 @@ impl Checker {
         if !source.type_parameters().is_empty()
             && !self.same_signature_type_parameters(source, target)
         {
-            target = self.get_canonical_signature(target);
             source = self.instantiate_signature_in_context_of(
                 source,
                 target,

@@ -209,8 +209,6 @@ impl FlatKey for CachedSignatureKey {
 // PORT: Go package vars become lazily computed statics. Read with
 // `*SIGNATURE_KEY_ERASED`.
 pub static SIGNATURE_KEY_ERASED: LazyLock<CacheHashKey> = LazyLock::new(|| text_key("-"));
-// Go: checker/checker.go:181 SignatureKeyCanonical
-pub static SIGNATURE_KEY_CANONICAL: LazyLock<CacheHashKey> = LazyLock::new(|| text_key("*"));
 // Go: checker/checker.go:182 SignatureKeyBase
 pub static SIGNATURE_KEY_BASE: LazyLock<CacheHashKey> = LazyLock::new(|| text_key("#"));
 // Go: checker/checker.go:183 SignatureKeyInner

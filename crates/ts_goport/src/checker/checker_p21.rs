@@ -1781,51 +1781,6 @@ impl Checker {
         erased
     }
 
-    // Go: checker/checker.go:19845 getCanonicalSignature
-    pub fn get_canonical_signature(&mut self, signature: SignatureId) -> SignatureId {
-        if signature.type_parameters().is_empty() {
-            return signature;
-        }
-        let slot = CachedSignature(CachedSignatureKey {
-            sig: signature,
-            key: *SIGNATURE_KEY_CANONICAL,
-        });
-        let mut canonical = self.get(slot);
-        if canonical.is_nil() {
-            let frame = self.begin_fact(slot);
-            canonical = self.create_canonical_signature(signature);
-            canonical = self.finish(frame, slot, canonical);
-        }
-        canonical
-    }
-
-    // Go: checker/checker.go:19858 createCanonicalSignature
-    pub fn create_canonical_signature(&mut self, signature: SignatureId) -> SignatureId {
-        // Create an instantiation of the signature where each unconstrained type parameter is replaced with
-        // its original. When a generic class or interface is instantiated, each generic method in the class or
-        // interface is instantiated with a fresh set of cloned type parameters (which we need to handle scenarios
-        // where different generations of the same type parameter are in scope). This leads to a lot of new type
-        // identities, and potentially a lot of work comparing those identities, so here we create an instantiation
-        // that uses the original type identities for all unconstrained type parameters.
-        let type_parameters = signature.type_parameters();
-        let mut type_arguments = Vec::with_capacity(type_parameters.len());
-        for tp in type_parameters {
-            let target = tp.target();
-            if target.is_some() && self.get_constraint_of_type_parameter(target).is_nil() {
-                type_arguments.push(target);
-            } else {
-                type_arguments.push(tp);
-            }
-        }
-        let declaration = signature.declaration();
-        self.get_signature_instantiation(
-            signature,
-            &type_arguments,
-            is_in_js_file(declaration),
-            List::NIL, /*inferredTypeParameters*/
-        )
-    }
-
     // Go: checker/checker.go:19874 getBaseSignature
     pub fn get_base_signature(&mut self, signature: SignatureId) -> SignatureId {
         let type_parameters = signature.type_parameters();
@@ -1878,7 +1833,7 @@ impl Checker {
         self.finish(frame, slot, result)
     }
 
-    // Go: checker/checker.go:19902 instantiateSignatureInContextOf
+    // Go: checker/checker.go:20171 instantiateSignatureInContextOf
     // Instantiate a generic signature in the context of a non-generic signature (section 3.8.5 in TypeScript spec)
     pub fn instantiate_signature_in_context_of(
         &mut self,
@@ -1925,7 +1880,12 @@ impl Checker {
                 );
             },
         );
-        if inference_context.is_nil() {
+        // Inferences from return types have lower priority than inferences from parameter types, so they can only
+        // affect type parameters for which the parameters provided no inferences.
+        if inference_context.is_nil()
+            && (context.inferences().iter())
+                .any(|info| info.priority() >= InferencePriority::RETURN_TYPE)
+        {
             self.apply_to_return_types(
                 contextual_signature,
                 signature,
