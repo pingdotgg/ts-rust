@@ -1282,22 +1282,27 @@ impl Checker {
                 self.lose_mixed_group();
                 return variances;
             }
-            self.note_ask(symbol, self.now());
-            let first = self.find_variance_links(symbol).first();
-            // The note of a group that is not final yet is in this thread. The
-            // variances can be public some time before their note: this waits
-            // for it (`goport_cell::commit`).
-            let first = if slot.published().is_nil() {
-                self.get(first)
-            } else {
-                first.published()
-            };
-            self.note_table(symbol);
-            if first.is_some() {
-                self.sees_variances_after(symbol, first);
-            }
+            self.sees_variances(symbol);
         }
         variances
+    }
+
+    /// This job asks for the variances of `symbol`, and they are known.
+    fn sees_variances(&mut self, symbol: SymbolId) {
+        self.note_ask(symbol, self.now());
+        let links = self.find_variance_links(symbol);
+        // The note of a group that is not final yet is in this thread. The
+        // variances can be public some time before their note: this waits
+        // for it (`goport_cell::commit`).
+        let first = if links.variances().published().is_nil() {
+            self.get(links.first())
+        } else {
+            links.first().published()
+        };
+        self.note_table(symbol);
+        if first.is_some() {
+            self.sees_variances_after(symbol, first);
+        }
     }
 
     /// `get_variances_worker` again, and each comparison says itself if the
@@ -1827,7 +1832,12 @@ impl Checker {
                 if !read.contains(&(asked, i)) {
                     read.push((asked, i));
                 }
-                return RelationComparisonResult(row[2 + asked.column as usize]);
+                let result = RelationComparisonResult(row[2 + asked.column as usize]);
+                // Go asks for their variances here when it has no result.
+                if let Some(symbol) = Self::generic_of(source, target) {
+                    self.sees_variances(symbol);
+                }
+                return result;
             }
         }
         RelationComparisonResult::NONE
@@ -2097,6 +2107,13 @@ impl Checker {
     /// generic type.
     #[inline]
     pub(super) fn note_ask_of_known(&mut self, source: TypeId, target: TypeId) {
+        if let Some(symbol) = Self::generic_of(source, target) {
+            self.note_ask(symbol, self.now());
+        }
+    }
+
+    /// The generic type or alias when both types are of one.
+    fn generic_of(source: TypeId, target: TypeId) -> Option<SymbolId> {
         let (alias, other) = (source.alias(), target.alias());
         let is_reference = |t: TypeId| t.object_flags().intersects(ObjectFlags::REFERENCE);
         let symbol = if alias.is_some() && other.is_some() && alias.symbol() == other.symbol() {
@@ -2105,11 +2122,9 @@ impl Checker {
         {
             source.target().symbol()
         } else {
-            return;
+            return None;
         };
-        if symbol.is_some() {
-            self.note_ask(symbol, self.now());
-        }
+        symbol.is_some().then_some(symbol)
     }
 
     // Go: checker/relater.go:1462 isMarkerType
