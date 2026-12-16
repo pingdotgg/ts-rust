@@ -261,7 +261,7 @@ fn check_in_other_order(checker: &mut Checker, file: Node, check: Check) -> Vec<
 
 /// One check of files by all checkers of a program.
 pub(super) struct Pass {
-    files: Arc<Vec<Node>>,
+    pub(super) files: Arc<Vec<Node>>,
     /// The position in `files` of each file that is checked, by file index.
     position: Vec<Option<usize>>,
     /// The declaration diagnostics follow (`noEmit` or `noEmitOnError` with
