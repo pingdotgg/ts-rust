@@ -74,8 +74,8 @@ case $target in
     flags+="$(link -fuse-ld=lld "-B$llvm/gcc-ld" -Wl,--icf=all -Wl,-z,keep-text-section-prefix)"
     [[ $target != x86_64-* ]] || flags+=" $("$here/memfast.sh" "$work/memfast.o")"
     wrap=-Wl,--wrap=syscall,--wrap=open,--wrap=read,--wrap=clock_gettime,--wrap=clock_nanosleep,--wrap=fanotify_init
-    "$CC" -O1 -U_FORTIFY_SOURCE -c "$here/pgo-train-rt.c" -o "$work/pgo-train-rt.o"
-    "$CC" -O1 -U_FORTIFY_SOURCE -DCONTEXT_SENSITIVE -c "$here/pgo-train-rt.c" -o "$work/pgo-train-rt-cs.o"
+    "$CC" -O1 -c "$here/pgo-train-rt.c" -o "$work/pgo-train-rt.o"
+    "$CC" -O1 -DCONTEXT_SENSITIVE -c "$here/pgo-train-rt.c" -o "$work/pgo-train-rt-cs.o"
     gen+=" -Clinker=$CC$(link "$work/pgo-train-rt.o" $wrap)"
     # A function that cannot unwind needs no unwind table. (Windows needs one for each function, macOS makes its own form.)
     use+="$(llvm force-remove-attribute=uwtable "${opt[@]:0:4}")"
