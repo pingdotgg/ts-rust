@@ -2307,9 +2307,11 @@ impl Checker {
             // A mark of a computation that asks for the newest type resolution.
             // When the resolution is first, it asks for that computation, meets
             // itself, and that is an error. So each job has to find out itself.
-            if let Some(resolution) = self.type_resolutions.last()
-                && let Some(mark) = self.frames.values.mark_before(code, resolution.time)
-            {
+            // The same for the mark of a cycle. A check inside of a value can
+            // read it, and who takes the value does not find the cycle.
+            let resolution = self.type_resolutions.last();
+            let time = resolution.map_or(0, |resolution| resolution.time);
+            if let Some(mark) = self.frames.values.mark_before(code, time) {
                 self.frames.values.close_cycle(mark);
             }
             return S::Value::from_bits(self.read_word(word));

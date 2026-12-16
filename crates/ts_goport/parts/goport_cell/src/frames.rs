@@ -133,6 +133,9 @@ pub struct Private<P> {
     low: Time,
     /// It says "this is being computed".
     unfinished: bool,
+    /// It is such a mark, and who reads it closes a cycle. `low` is the start
+    /// of the cycle then, and the reader depends on 0.
+    is_cycle: bool,
 }
 
 /// The values of a computation that go to their places in one step, oldest
@@ -1052,7 +1055,7 @@ impl<P: Copy + PartialEq> Frames<P> {
             && let private = &self.privates[at]
             && private.value != 0
         {
-            self.depends_on(private.low);
+            self.depends_on(if private.is_cycle { 0 } else { private.low });
             return private.value;
         }
         self.get_own(code)
@@ -1135,8 +1138,14 @@ impl<P: Copy + PartialEq> Frames<P> {
     /// Who reads it depends on the running computation. `is_cycle`: the value
     /// of who reads it is never final.
     pub fn put_unfinished(&mut self, code: u64, place: P, value: u32, is_cycle: bool) {
-        let low = if is_cycle { 0 } else { self.time };
+        let running = self.running.last();
+        let start = running.map_or(self.time, |running| running.start);
+        let low = if is_cycle { start } else { self.time };
         self.put_with(code, place, value, low, true);
+        if is_cycle {
+            let at = self.find(code).expect("the mark is there");
+            self.privates[at].is_cycle = true;
+        }
         // So the value of the computation is private too, and `end` takes this
         // one out.
         self.depends_on(self.time);
@@ -1148,12 +1157,13 @@ impl<P: Copy + PartialEq> Frames<P> {
         (self.find(code)).is_some_and(|at| self.privates[at].unfinished)
     }
 
-    /// When the place got the mark that it has, if that was before `time`. Who
-    /// reads a mark of a cycle is never final, so that one does not count.
+    /// When the place got the mark that it has, if that was before `time` or if
+    /// it is the mark of a cycle. The reader closes the cycle since then.
     #[must_use]
     pub fn mark_before(&self, code: u64, time: Time) -> Option<Time> {
         let private = &self.privates[self.find(code)?];
-        (private.unfinished && (1..time).contains(&private.low)).then_some(private.low)
+        let is_before = private.is_cycle || (1..time).contains(&private.low);
+        (private.unfinished && is_before).then_some(private.low)
     }
 
     /// The place has no private value any more, for the running computation.
@@ -1185,6 +1195,7 @@ impl<P: Copy + PartialEq> Frames<P> {
             next: 0,
             low,
             unfinished,
+            is_cycle: false,
         };
         let older = self.running.last().map_or(0, |running| running.older);
         if let Some(at) = self.find(code).filter(|&at| at >= older as usize) {
