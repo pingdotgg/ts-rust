@@ -1202,6 +1202,17 @@ impl Bump {
         }
     }
 
+    /// This thread has the memory of another one from now on (`writers`).
+    pub fn give_to_thread(&self) {
+        for first in [&self.chunks, &self.spare] {
+            let mut chunk = first.get();
+            while chunk != NIL {
+                crate::writers::take(chunk / PAGE_UNITS, raw::load32(chunk, 4));
+                chunk = raw::load32(chunk, 0);
+            }
+        }
+    }
+
     /// Removes a chunk of at least `need` pages from `spare`.
     fn take_spare(&self, need: u32) -> Option<u32> {
         let (mut before, mut chunk) = (NIL, self.spare.get());

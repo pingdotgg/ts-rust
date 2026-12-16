@@ -61,6 +61,13 @@ impl NodeMemory {
         }
     }
 
+    /// This thread uses the memory from now on, and the one that had it does
+    /// not (`goport_cell::writers`).
+    pub(crate) fn give_to_thread(&self) {
+        self.nodes.give_to_thread();
+        self.print.give_to_thread();
+    }
+
     /// Frees the nodes. The next nodes take their memory.
     pub fn clear(&mut self) {
         forget_factory_files(&self.files.take());

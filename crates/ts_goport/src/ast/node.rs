@@ -1106,11 +1106,11 @@ pub(super) mod tests {
         for n in nodes {
             let facts = n.subtree_facts();
             assert_eq!(n.subtree_facts(), facts, "{:?}", n.kind());
-            let kept = n.known_facts();
-            if super::super::ast_generated::KNOWN_FACTS[n.class()] == 0 {
-                assert_eq!(kept, SubtreeFacts::NONE, "{:?}", n.kind());
+            let offset = usize::from(super::super::ast_generated::KNOWN_FACTS[n.class()]);
+            if offset == 0 {
                 computed += 1;
             } else {
+                let kept = SubtreeFacts::load(n.bits(), offset);
                 assert_eq!(kept, facts | SubtreeFacts::COMPUTED, "{:?}", n.kind());
                 cached += 1;
             }
