@@ -1833,6 +1833,21 @@ struct PrefetchJob {
 }
 
 impl PrefetchJob {
+    /// The parse of the file `name`, which is `opts.file_name`.
+    fn new(name: Path, opts: SourceFileParseOptions, script_kind: ScriptKind) -> Self {
+        PrefetchJob {
+            name,
+            opts,
+            script_kind,
+            cached: None,
+            freeable: false,
+            state: Mutex::new(PrefetchState::Queued),
+            done: Condvar::new(),
+            waited: AtomicBool::new(false),
+            mapped: None,
+        }
+    }
+
     /// Waits on `done` with `state` locked, after it marks that a loader
     /// waits (`waited`).
     fn wait_done<'j>(
@@ -2105,9 +2120,8 @@ enum PrefetchRequest {
 }
 
 /// The parse jobs by file name (`PrefetchQueue::by_name`), in shards, so the
-/// loader and the workers find a job without the queue lock. Every insert
-/// holds the queue lock too (`PrefetchQueue::add`), so a file name gets one
-/// job, and no job is removed.
+/// loader and the workers find a job without the queue lock. A file name gets
+/// one job, and no job is removed.
 // PORT: Go has no parse jobs. The map is like Go's `taskDataByPath`
 // (a `collections.SyncMap`, filesparser.go:235), but by file name.
 struct JobMap {
@@ -2138,9 +2152,14 @@ impl JobMap {
         self.shard(file_name).contains_key(&file_name.id())
     }
 
-    /// Adds `job` by its file name. Call it with the queue lock held.
-    fn insert(&self, job: Arc<PrefetchJob>) {
-        self.shard(&job.name).insert(job.name.id(), job);
+    /// Adds `job` by its file name. False: the name has a job.
+    fn insert(&self, job: &Arc<PrefetchJob>) -> bool {
+        let mut shard = self.shard(&job.name);
+        let is_new = !shard.contains_key(&job.name.id());
+        if is_new {
+            shard.insert(job.name.id(), job.clone());
+        }
+        is_new
     }
 
     fn for_each(&self, mut f: impl FnMut(&Arc<PrefetchJob>)) {
@@ -2249,17 +2268,14 @@ impl PrefetchQueue {
             .map(|cached| cached.file.clone());
         let freeable = !self.freeable.is_empty() && self.freeable.contains(&*opts.path);
         let job = Arc::new(PrefetchJob {
-            name,
-            opts,
-            script_kind,
             cached,
             freeable,
-            state: Mutex::new(PrefetchState::Queued),
-            done: Condvar::new(),
-            waited: AtomicBool::new(false),
             mapped,
+            ..PrefetchJob::new(name, opts, script_kind)
         });
-        self.by_name.insert(job.clone());
+        if !self.by_name.insert(&job) {
+            return None;
+        }
         // A program can have more than one file of this name.
         if self.first.is_none()
             && job.cached.is_none()
@@ -2886,7 +2902,8 @@ impl PrefetchShared {
         let requests: Vec<_> = names
             .into_iter()
             .filter(|name| !self.jobs.contains(name))
-            .filter_map(|name| self.parse_request(&name))
+            .filter_map(|name| self.parse_options(&name))
+            .map(|(opts, script_kind)| PrefetchRequest::New(opts, script_kind))
             .collect();
         if !requests.is_empty() {
             self.queue_batch(requests);
@@ -2895,7 +2912,7 @@ impl PrefetchShared {
 
     /// The parse that a worker asks for of a file that its file names.
     /// `None`: the file has no parse, or its name is not normal.
-    fn parse_request(&self, name: &Path) -> Option<PrefetchRequest> {
+    fn parse_options(&self, name: &Path) -> Option<(SourceFileParseOptions, ScriptKind)> {
         let config = &self.config;
         let file_name = name.as_str();
         // `FilesParser::prefetch_request` makes the same tests.
@@ -2917,35 +2934,35 @@ impl PrefetchShared {
             ),
             _ => ExternalModuleIndicatorOptions::default(),
         };
-        Some(PrefetchRequest::New(
-            SourceFileParseOptions {
-                file_name: file_name.to_string(),
-                path: to_path(
-                    file_name,
-                    &config.current_directory,
-                    config.use_case_sensitive_file_names,
-                ),
-                external_module_indicator_options,
-            },
-            script_kind,
-        ))
+        let opts = SourceFileParseOptions {
+            file_name: file_name.to_string(),
+            path: to_path(
+                file_name,
+                &config.current_directory,
+                config.use_case_sensitive_file_names,
+            ),
+            external_module_indicator_options,
+        };
+        Some((opts, script_kind))
     }
 
     /// Queues the root files `names` of an early pool below the other jobs.
     /// The last call for the pool has all of them ranked (`rank_largest`).
     // PERF: the workers do this while the main thread still makes the program.
-    // The main thread then finds each root file with a job. One worker alone
-    // took 8 ms for the 7,000 files of VS Code, and the others had no work.
+    // The main thread then finds each root file with a job. The jobs are made
+    // without the lock of the queue: one worker alone takes 7 ms for the 7,000
+    // files of VS Code, and the others have no work.
     fn queue_roots(&self, names: &[String]) {
-        let requests: Vec<_> = names
+        let jobs: Vec<_> = names
             .iter()
-            .filter_map(|name| self.parse_request(&Path::from(name.as_str())))
+            .filter_map(|name| {
+                let name = Path::from(name.as_str());
+                let (opts, script_kind) = self.parse_options(&name)?;
+                Some(Arc::new(PrefetchJob::new(name, opts, script_kind)))
+            })
+            .filter(|job| self.jobs.insert(job))
             .collect();
         let mut queue = lock(&self.queue);
-        let jobs: Vec<_> = requests
-            .into_iter()
-            .filter_map(|request| queue.job_of(request))
-            .collect();
         for job in jobs.iter().rev() {
             queue.pending.push_front(job.clone());
         }
@@ -3387,9 +3404,7 @@ pub(crate) static MAPPED_WAIT_FOR_WORKER: Mutex<Vec<String>> = Mutex::new(Vec::n
 /// `add_mapped_workers`, which takes only the content-mapped jobs.
 fn run_prefetch_worker(shared: &PrefetchShared, mapped_only: bool) {
     let mut worker = PrefetchWorker::new(shared);
-    let mut was_busy = false;
-    while let Some(job) = worker.next_job(mapped_only, was_busy) {
-        was_busy = true;
+    while let Some(job) = worker.next_job(mapped_only) {
         let started = shared.counts.is_some().then(std::time::Instant::now);
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             #[cfg(test)]
@@ -3421,6 +3436,17 @@ struct PrefetchWorker<'s> {
     fs: Rc<dyn Fs>,
     /// Made with the first job after the loader set `resolve`.
     resolver: Option<WorkerResolver>,
+    /// `PrefetchQueue::busy` counts this worker.
+    is_busy: Cell<bool>,
+}
+
+/// A worker that ends with a panic is not busy, so nobody waits for it.
+impl Drop for PrefetchWorker<'_> {
+    fn drop(&mut self) {
+        if self.is_busy.get() {
+            self.end_work(&mut lock(&self.shared.queue));
+        }
+    }
 }
 
 impl<'s> PrefetchWorker<'s> {
@@ -3434,20 +3460,31 @@ impl<'s> PrefetchWorker<'s> {
             }),
             os_fs,
             resolver: None,
+            is_busy: Cell::new(false),
         }
     }
 
-    /// Takes the next job. Waits for one. `None`: the queue is closed. Call it
-    /// with `was_busy` when the job before has ended.
-    fn next_job(&self, mapped_only: bool, mut was_busy: bool) -> Option<Arc<PrefetchJob>> {
+    /// This worker runs a job or makes jobs now, until `end_work`.
+    fn begin_work(&self, queue: &mut PrefetchQueue) {
+        queue.busy += 1;
+        self.is_busy.set(true);
+    }
+
+    fn end_work(&self, queue: &mut PrefetchQueue) {
+        queue.busy -= usize::from(self.is_busy.take());
+        if queue.closed && queue.busy == 0 {
+            self.shared.stopped.notify_all();
+        }
+    }
+
+    /// Ends the last job and takes the next one. Waits for one. `None`: the
+    /// queue is closed.
+    fn next_job(&self, mapped_only: bool) -> Option<Arc<PrefetchJob>> {
         let shared = self.shared;
         let mut queue = lock(&shared.queue);
         loop {
-            queue.busy -= usize::from(std::mem::take(&mut was_busy));
+            self.end_work(&mut queue);
             if queue.closed {
-                if queue.busy == 0 {
-                    shared.stopped.notify_all();
-                }
                 return None;
             }
             let mut job = None;
@@ -3457,20 +3494,18 @@ impl<'s> PrefetchWorker<'s> {
                     && let Some(roots) = queue.roots.as_mut().filter(|r| !r.names.is_empty())
                 {
                     let names = roots.take();
-                    queue.busy += 1;
+                    self.begin_work(&mut queue);
                     drop(queue);
                     shared.queue_roots(&names);
-                    was_busy = true;
                     queue = lock(&shared.queue);
                     continue;
                 }
                 if job.is_none()
                     && let Some((jobs, count)) = queue.rank.take()
                 {
-                    queue.busy += 1;
+                    self.begin_work(&mut queue);
                     drop(queue);
                     shared.rank_largest(&*self.fs, jobs, count);
-                    was_busy = true;
                     queue = lock(&shared.queue);
                     continue;
                 }
@@ -3490,7 +3525,7 @@ impl<'s> PrefetchWorker<'s> {
             if matches!(*state, PrefetchState::Queued) {
                 *state = PrefetchState::Running;
                 drop(state);
-                queue.busy += 1;
+                self.begin_work(&mut queue);
                 return Some(job);
             }
         }
