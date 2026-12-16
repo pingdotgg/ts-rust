@@ -165,7 +165,11 @@ pub fn source_file_get_or_create_token(
         let key = TokenCacheKey { parent, loc };
         if let Some(&token) = caches.tokens.get(&key) {
             if token.kind() != kind {
-                panic!("Token cache mismatch: Kind{:?} != Kind{:?}", token.kind(), kind);
+                panic!(
+                    "Token cache mismatch: Kind{:?} != Kind{:?}",
+                    token.kind(),
+                    kind
+                );
             }
             return token;
         }
