@@ -87,7 +87,7 @@ pub(super) struct CircleTests {
     group: Vec<VarianceStackEntry>,
     found: Vec<List<VarianceFlags>>,
     /// The marker types that the job of the circle knows from before
-    /// (`Checker::are_marker_types`).
+    /// (`Checker::is_marker_type`).
     markers: Vec<OpenMarker>,
     /// The most comparisons in one part.
     size: i32,
