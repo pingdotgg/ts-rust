@@ -1878,7 +1878,7 @@ impl Checker {
                                 // Go `append`. A reentrant read sees each
                                 // partial list.
                                 data.set_resolved_base_types(
-                                    data.resolved_base_types().with(&self.heap, base_type),
+                                    data.resolved_base_types().push(&self.heap, base_type),
                                 );
                             } else {
                                 self.report_circular_base_type(declaration, t);

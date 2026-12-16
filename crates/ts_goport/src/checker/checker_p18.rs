@@ -462,6 +462,8 @@ impl Checker {
             } else {
                 index_symbol = self.clone_symbol(early);
                 index_symbol.set_check_flags(index_symbol.check_flags() | CheckFlags::LATE);
+                // `push` must not write into the list of `early`.
+                index_symbol.set_declarations(self.list(&early.declarations()));
             }
             late_symbols.set(&self.heap, INTERNAL_SYMBOL_NAME_INDEX, index_symbol);
         }
@@ -474,7 +476,7 @@ impl Checker {
                 .flags()
                 .intersects(SymbolFlags::REPLACEABLE_BY_METHOD)
         {
-            index_symbol.set_declarations(index_symbol.declarations().with(&self.heap, decl));
+            index_symbol.set_declarations(index_symbol.declarations().push(&self.heap, decl));
         }
     }
 
@@ -499,7 +501,7 @@ impl Checker {
             || !member_symbol_flags.intersects(SymbolFlags::REPLACEABLE_BY_METHOD)
         {
             symbol.add_flags(symbol_flags);
-            symbol.set_declarations(symbol.declarations().with(&self.heap, member));
+            symbol.set_declarations(symbol.declarations().push(&self.heap, member));
         } else if symbol
             .flags()
             .intersects(SymbolFlags::REPLACEABLE_BY_METHOD)
