@@ -349,7 +349,9 @@ impl Checker {
     #[inline(never)]
     #[track_caller]
     pub fn reach_limit(&self) {
-        if self.shared_rules.limits {
+        // A lost check begins again, and what it finds now does not count. It
+        // even puts its count to the limit, to end soon (`note_instantiations`).
+        if self.shared_rules.limits && !self.job.is_lost {
             self.limit_decides.set(true);
             self.stop_workers(format_args!("a limit, {}", Location::caller()));
         }
