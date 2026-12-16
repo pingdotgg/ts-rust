@@ -87,6 +87,8 @@ pub struct FileJob {
     /// In Go this job can lose an error that another job finds: in a print
     /// inside of a print, or of a callback that a callback has added.
     pub hides_errors: bool,
+    /// `Checker::report_first` has reported an error.
+    has_first_place: bool,
 }
 
 /// Go `sourceFileLinks`.
@@ -427,7 +429,23 @@ impl Checker {
     /// Runs a check that reports only the first place of its file, and what is
     /// first depends on the job. So each job must find these errors itself.
     pub(crate) fn report_first<T>(&mut self, check: impl FnOnce(&mut Self) -> T) -> T {
-        self.with_special_errors(Reach::Job, check)
+        let errors = self.job.diagnostics.all().len();
+        let result = self.with_special_errors(Reach::Job, check);
+        if self.job.diagnostics.all().len() > errors {
+            self.job.has_first_place = true;
+        } else {
+            self.is_not_first();
+        }
+        result
+    }
+
+    /// As `report_first`, for a place that is not the first one of this job. The
+    /// nodes that other jobs have left come last here, and Go checks them
+    /// between the others. So this place can be the first one in Go.
+    pub(crate) fn is_not_first(&mut self) {
+        if self.job.has_first_place && self.job.taken > 0 {
+            self.first_decides();
+        }
     }
 
     /// Runs code with errors in the file of a declaration that only who uses
