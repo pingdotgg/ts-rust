@@ -496,6 +496,19 @@ impl<P: Copy + PartialEq> Frames<P> {
         }
     }
 
+    /// The start of the newest running computation of the place with this code
+    /// (`begin_place`). So a computation is its own mark "this is being
+    /// computed": who asks calls `depends_on`.
+    #[inline]
+    #[must_use]
+    pub fn running_since(&self, code: u64) -> Option<Time> {
+        if self.marks[place_mark(code)] == 0 {
+            return None;
+        }
+        let newest = self.running.iter().rfind(|running| running.code == code);
+        newest.map(|running| running.start)
+    }
+
     /// Takes the running computation from the stack.
     #[inline(always)]
     fn pop(&mut self) -> Running {

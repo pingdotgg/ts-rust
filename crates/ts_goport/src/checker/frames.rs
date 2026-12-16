@@ -2249,6 +2249,28 @@ impl Checker {
         signature
     }
 
+    /// As `linked_signature`, for a call: Go `resolvingSignature` while the call
+    /// is resolved. In a store the running computation is that mark, so what
+    /// is found inside of the call does not have to wait for its end.
+    #[inline(always)]
+    pub(crate) fn linked_call(&self, node: Node) -> SignatureId {
+        let signature = self.linked_signature(node);
+        if signature.is_nil() && self.shares() {
+            return self.running_call(node);
+        }
+        signature
+    }
+
+    #[inline(never)]
+    fn running_call(&self, node: Node) -> SignatureId {
+        let code = NodeSignature(node).code();
+        let Some(start) = self.frames.values.running_since(code) else {
+            return SignatureId::NIL;
+        };
+        self.sees_unfinished(start);
+        self.resolving_signature
+    }
+
     #[inline]
     #[must_use = "the slot can have another value"]
     pub fn link_signature(&mut self, node: Node, signature: SignatureId) -> SignatureId {
