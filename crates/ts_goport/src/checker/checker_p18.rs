@@ -4,33 +4,34 @@
 //! `getTypeForVariableLikeDeclaration`).
 
 use crate::prelude::*;
+use goport_cell::map::HMap;
 use goport_cell::table::NameMap;
 
-// Go: checker/checker.go:16549 ExportCollision
-// PERF: Go stores `specifierText`, the text of the first export node's
-// module specifier. We store that export node and make the text only when a
-// TS2308 diagnostic uses it. Most entries never report, so this saves one
-// String per re-exported name.
-#[derive(Clone, Debug, Default)]
-pub struct ExportCollision {
-    pub export_node: Node,
-    pub exports_with_duplicate: Vec<Node>,
+// PORT: the state of the Go closure `visit` in `getExportsOfModuleWorker`.
+// PERF: Go makes a table for each module that a walk visits, with the exports
+// of all modules under it. So a chain of `export *` copies each name for each
+// module above it. Here one list has the exports of all modules, in the order
+// of the visits. What a visit adds to the list is the table of its module: of
+// the exports with one name there, the first counts.
+#[derive(Default)]
+struct ExportWalk {
+    /// The modules. 1 for one that a path without `export type *` reaches.
+    visited: HMap<SymbolId, u32>,
+    found: Frees<Vec<FoundExport>>,
+    /// The number of the last export with each name.
+    last: HMap<Name, u32>,
+    /// The numbers of the exports whose name has an earlier export. A visit
+    /// takes out each one that no table above its module can have.
+    repeats: Frees<Vec<u32>>,
+    type_only_export_star_map: NameMap<StarExport>,
 }
 
-// Go: checker/checker.go:16554 ExportCollisionTable
-// PORT: Go `map[string]*ExportCollision`. Go iterates this map to report
-// diagnostics; Go map order is random, so we keep insertion order
-// (`IndexMap`) to be deterministic. Diagnostics are sorted later.
-// PERF: keyed by interned `Name`, so an insert copies no text. The Fx hasher
-// does not change the order: an `IndexMap` iterates in insertion order.
-pub type ExportCollisionTable = FxIndexMap<Name, ExportCollision>;
-
-// PORT: state captured by the Go `visit` closure in `getExportsOfModuleWorker`.
-struct ExportsOfModuleVisitState {
-    visited_symbols: Vec<SymbolId>,
-    // PERF: interned names, so collecting them copies no text.
-    non_type_only_names: FxHashSet<Name>,
-    type_only_export_star_map: NameMap<StarExport>,
+/// An export in the list of an `ExportWalk`. The first one has the number 1.
+struct FoundExport {
+    name: Name,
+    symbol: SymbolId,
+    /// The number of an earlier export with this name, or 0.
+    before: u32,
 }
 
 // Go: checker/utilities.go:218 entityNameToString
@@ -41,6 +42,25 @@ struct ExportsOfModuleVisitState {
 // `scanner.GetTextOfNode`, which is exactly what the checker wrapper does.
 fn checker_entity_name_to_string(name: Node) -> String {
     entity_name_to_string(name, Some(&get_text_of_node))
+}
+
+impl ExportWalk {
+    fn add(&mut self, name: Name, symbol: SymbolId) {
+        let number = self.found.len() as u32 + 1;
+        let before = self.last.insert(name, number).unwrap_or(0);
+        if before != 0 {
+            self.repeats.push(number);
+        }
+        self.found.push(FoundExport {
+            name,
+            symbol,
+            before,
+        });
+    }
+
+    fn export(&self, number: u32) -> &FoundExport {
+        &self.found[number as usize - 1]
+    }
 }
 
 // Go: checker/checker.go:16497 isNotReplacableByMethod
@@ -555,12 +575,7 @@ impl Checker {
         &mut self,
         mut module_symbol: SymbolId,
     ) -> (SymbolTable, NameMap<StarExport>) {
-        let size_hint = module_symbol.exports().len();
-        let mut state = ExportsOfModuleVisitState {
-            visited_symbols: Vec::new(),
-            non_type_only_names: FxHashSet::with_capacity_and_hasher(size_hint, Default::default()),
-            type_only_export_star_map: NameMap::NIL,
-        };
+        let mut walk = ExportWalk::default();
         let mut original_module = SymbolId::NIL;
         if module_symbol.is_some() {
             let export_equals = module_symbol
@@ -576,10 +591,11 @@ impl Checker {
         // A module defined by an 'export=' consists of one export that needs to be resolved
         module_symbol =
             self.resolve_external_module_symbol(module_symbol, false /*dontResolveAlias*/);
-        let mut exports =
-            self.get_exports_of_module_worker_visit(&mut state, module_symbol, Node::NIL, false);
-        if exports.is_nil() {
-            exports = SymbolTable::new(&self.heap);
+        self.get_exports_of_module_worker_visit(&mut walk, module_symbol, Node::NIL, false);
+        let first_exports = || walk.found.iter().filter(|export| export.before == 0);
+        let exports = SymbolTable::with_capacity(&self.heap, first_exports().count());
+        for export in first_exports() {
+            exports.add(&self.heap, export.name, export.symbol);
         }
         // A CommonJS module defined by an 'export=' might also export typedefs, stored on the original module
         if original_module.is_some() && original_module.exports().len() > 1 {
@@ -599,157 +615,140 @@ impl Checker {
                 }
             }
         }
-        for name in &state.non_type_only_names {
-            state.type_only_export_star_map.remove(name.0);
+        let stars = walk.type_only_export_star_map;
+        if stars.is_some() {
+            for (module, _) in walk.visited.iter().filter(|&(_, by_value)| by_value != 0) {
+                for (name, _) in module.exports() {
+                    stars.remove(name.0);
+                }
+            }
         }
-        (exports, state.type_only_export_star_map)
+        (exports, stars)
     }
 
     // Go: checker/checker.go:16562 getExportsOfModuleWorker.visit
-    // PORT: the Go recursive closure `visit`; the captured variables live in
-    // `state`.
+    // Go: checker/checker.go:16643 extendExportSymbols
     // The ES6 spec permits export * declarations in a module to circularly reference the module itself. For example,
     // module 'a' can 'export * from "b"' and 'b' can 'export * from "a"' without error.
     fn get_exports_of_module_worker_visit(
         &mut self,
-        state: &mut ExportsOfModuleVisitState,
+        walk: &mut ExportWalk,
         symbol: SymbolId,
         export_star: Node,
-        is_type_only: bool,
-    ) -> SymbolTable {
-        if !is_type_only && symbol.is_some() {
-            // Add non-type-only names before checking if we've visited this module,
-            // because we might have visited it via an 'export type *', and visiting
-            // again with 'export *' will override the type-onlyness of its exports.
-            for (name, _) in symbol.exports() {
-                state.non_type_only_names.insert(name);
+        under_type_only: bool,
+    ) {
+        let exports = symbol.exports();
+        if exports.is_nil() {
+            return;
+        }
+        let is_type_only_star = export_star.is_some() && export_star.is_type_only();
+        let is_type_only = under_type_only || is_type_only_star;
+        // We might have visited this module via an 'export type *', and visiting
+        // again with 'export *' will override the type-onlyness of its exports.
+        let visited = walk.visited.get(symbol);
+        if visited.is_none() || !is_type_only {
+            walk.visited.insert(symbol, u32::from(!is_type_only));
+        }
+        if visited.is_some() {
+            return;
+        }
+        let start = walk.found.len() as u32;
+        for (name, export) in exports {
+            // An `export *` does not take the default export.
+            if export_star.is_nil() || !name.is_default_symbol_name() {
+                walk.add(name, export);
             }
         }
-        if symbol.is_nil() || symbol.exports().is_nil() || state.visited_symbols.contains(&symbol) {
-            return SymbolTable::NIL;
-        }
-        state.visited_symbols.push(symbol);
-        let symbol_exports = symbol.exports();
-        // Go: `symbols := maps.Clone(symbol.Exports)`. Exports is not nil here.
-        let symbols = symbol_exports.copy(&self.heap);
         // All export * declarations are collected in an __export symbol by the binder
-        let export_stars = symbol_exports.get(INTERNAL_SYMBOL_NAME_EXPORT_STAR);
-        if export_stars.is_some() {
-            let nested_symbols = SymbolTable::new(&self.heap);
-            let mut lookup_table = ExportCollisionTable::default();
-            for node in export_stars.declarations() {
-                // PORT: Go `node.ModuleSpecifier()` panics for other kinds,
-                // and the port `module_specifier()` returns nil. An export
-                // specifier named with the byte 0xFE + "export" declares this
-                // symbol too, and Go panics on it, so the port does too.
-                if !matches!(
-                    node.kind(),
-                    SyntaxKind::ImportDeclaration
-                        | SyntaxKind::JsImportDeclaration
-                        | SyntaxKind::ExportDeclaration
-                        | SyntaxKind::JsDocImportTag
-                ) {
-                    go_panic(format!(
-                        "Unhandled case in Node.ModuleSpecifier: {}",
-                        crate::gostd::debug::kind_string(node.kind())
-                    ));
-                }
-                let import_attributes_type =
-                    self.get_type_from_import_attributes(get_import_attributes(node));
-                let resolved_module = self.resolve_external_module_name(
-                    node,
-                    node.module_specifier(),
-                    false, /*ignoreErrors*/
-                    import_attributes_type,
-                );
-                let exported_symbols = self.get_exports_of_module_worker_visit(
-                    state,
-                    resolved_module,
-                    node,
-                    is_type_only || node.is_type_only(),
-                );
-                self.extend_export_symbols(
-                    nested_symbols,
-                    exported_symbols,
-                    Some(&mut lookup_table),
-                    node,
-                );
+        let export_stars = exports.get(INTERNAL_SYMBOL_NAME_EXPORT_STAR).declarations();
+        let nested = walk.found.len() as u32;
+        // For each star, the length of the list before it.
+        let mut star_starts: Frees<Vec<u32>> = frees(Vec::new());
+        // The first export with a name, and a later star that has another symbol for it.
+        let mut collisions: Frees<Vec<(u32, Node)>> = frees(Vec::new());
+        for node in export_stars {
+            // PORT: Go `node.ModuleSpecifier()` panics for other kinds,
+            // and the port `module_specifier()` returns nil. An export
+            // specifier named with the byte 0xFE + "export" declares this
+            // symbol too, and Go panics on it, so the port does too.
+            if !matches!(
+                node.kind(),
+                SyntaxKind::ImportDeclaration
+                    | SyntaxKind::JsImportDeclaration
+                    | SyntaxKind::ExportDeclaration
+                    | SyntaxKind::JsDocImportTag
+            ) {
+                go_panic(format!(
+                    "Unhandled case in Node.ModuleSpecifier: {}",
+                    crate::gostd::debug::kind_string(node.kind())
+                ));
             }
-            for (id, s) in &lookup_table {
-                // It's not an error if the file with multiple `export *`s with duplicate names exports a member with that name itself
-                // PERF: the empty test is first; it skips most entries without
-                // a text compare. The three tests have no side effects.
-                if s.exports_with_duplicate.is_empty()
-                    || *id == INTERNAL_SYMBOL_NAME_EXPORT_EQUALS
-                    || symbols.get(id).is_some()
-                {
+            let import_attributes_type =
+                self.get_type_from_import_attributes(get_import_attributes(node));
+            let resolved_module = self.resolve_external_module_name(
+                node,
+                node.module_specifier(),
+                false, /*ignoreErrors*/
+                import_attributes_type,
+            );
+            star_starts.push(walk.found.len() as u32);
+            let mut kept = walk.repeats.len();
+            self.get_exports_of_module_worker_visit(walk, resolved_module, node, is_type_only);
+            // The repeats that the visit left are in the table of this star.
+            for i in kept..walk.repeats.len() {
+                let number = walk.repeats[i];
+                let mut first = walk.export(number).before;
+                if first <= nested {
+                    // No earlier star has the name. It is in the table of
+                    // this module when the module itself does not export it.
+                    if first <= start {
+                        walk.repeats[kept] = number;
+                        kept += 1;
+                    }
                     continue;
                 }
-                // Go `s.specifierText`, made here (see `ExportCollision`).
-                let specifier_text = get_text_of_node(s.export_node.module_specifier());
-                for &node in &s.exports_with_duplicate {
-                    let diagnostic = create_diagnostic_for_node(
-                        node,
-                        diag::Module_0_has_already_exported_a_member_named_1_Consider_explicitly_re_exporting_to_resolve_the_ambiguity,
-                        args![&specifier_text, id],
-                    );
-                    self.add_diagnostic(diagnostic);
+                while walk.export(first).before > nested {
+                    first = walk.export(first).before;
+                }
+                walk.found[number as usize - 1].before = first;
+                let (target, source) = (walk.export(first).symbol, walk.export(number).symbol);
+                if self.resolve_symbol(target) != self.resolve_symbol(source) {
+                    collisions.push((first, node));
                 }
             }
-            self.extend_export_symbols(symbols, nested_symbols, None, Node::NIL);
+            walk.repeats.truncate(kept);
         }
-        if export_star.is_some() && export_star.is_type_only() {
-            if state.type_only_export_star_map.is_nil() {
-                state.type_only_export_star_map = NameMap::new(&self.heap, 0);
-            }
-            let star = StarExport::alloc(&self.heap);
-            star.set_declaration(export_star);
-            for (name, _) in symbols {
-                state
-                    .type_only_export_star_map
-                    .set(&self.heap, name.0, star);
-            }
-        }
-        symbols
-    }
-
-    // Go: checker/checker.go:16643 extendExportSymbols
-    // Extends one symbol table with another while collecting information on name collisions for error message generation into the `lookupTable` argument
-    // Not passing `lookupTable` and `exportNode` disables this collection, and just extends the tables
-    pub fn extend_export_symbols(
-        &mut self,
-        target: SymbolTable,
-        source: SymbolTable,
-        mut lookup_table: Option<&mut ExportCollisionTable>,
-        export_node: Node,
-    ) {
-        for (id, source_symbol) in source {
-            if id.is_default_symbol_name() {
+        // PORT: Go reports in the random order of its map. Diagnostics are sorted later.
+        collisions.sort_by_key(|&(first, _)| first);
+        for &(first, node) in &collisions {
+            let FoundExport { name, before, .. } = *walk.export(first);
+            // It's not an error if the file with multiple `export *`s with duplicate names exports a member with that name itself
+            if name == INTERNAL_SYMBOL_NAME_EXPORT_EQUALS || before > start {
                 continue;
             }
-            let target_symbol = target.get(id);
-            if target_symbol.is_nil() {
-                target.set(&self.heap, id, source_symbol);
-                if let Some(table) = lookup_table.as_deref_mut() {
-                    if export_node.is_some() {
-                        table.insert(
-                            id,
-                            ExportCollision {
-                                export_node,
-                                exports_with_duplicate: Vec::new(),
-                            },
-                        );
-                    }
+            let star = export_stars[star_starts.partition_point(|&at| at < first) - 1];
+            let diagnostic = create_diagnostic_for_node(
+                node,
+                diag::Module_0_has_already_exported_a_member_named_1_Consider_explicitly_re_exporting_to_resolve_the_ambiguity,
+                args![&get_text_of_node(star.module_specifier()), name],
+            );
+            self.add_diagnostic(diagnostic);
+        }
+        if is_type_only_star {
+            let star = StarExport::alloc(&self.heap);
+            star.set_declaration(export_star);
+            if walk.type_only_export_star_map.is_nil() {
+                walk.type_only_export_star_map = NameMap::new(&self.heap, 0);
+            }
+            let stars = walk.type_only_export_star_map;
+            // An outer `export type *` sets all of these names again, but not the default export.
+            if !under_type_only {
+                for export in &walk.found[start as usize..] {
+                    stars.set(&self.heap, export.name.0, star);
                 }
-            } else if lookup_table.is_some()
-                && export_node.is_some()
-                && self.resolve_symbol(target_symbol) != self.resolve_symbol(source_symbol)
-            {
-                let table = lookup_table.as_deref_mut().unwrap();
-                // PORT: Go dereferences the map entry; a missing entry is a nil
-                // pointer panic there.
-                let s = table.get_mut(&id).expect("nil ExportCollision");
-                s.exports_with_duplicate.push(export_node);
+            }
+            if exports.contains(INTERNAL_SYMBOL_NAME_DEFAULT) {
+                stars.set(&self.heap, Name::from(INTERNAL_SYMBOL_NAME_DEFAULT).0, star);
             }
         }
     }
