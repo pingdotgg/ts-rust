@@ -613,7 +613,6 @@ impl Checker {
     // equal and infinitely expanding. Fourth, if we have reached a depth of 100 nested comparisons, assume we have runaway recursion
     // and issue an error. Otherwise, actually compare the structure of the two types.
     // Go: checker/relater.go:3095 recursiveTypeRelatedTo
-    #[allow(clippy::too_many_arguments)]
     pub fn recursive_type_related_to(
         &mut self,
         r: &Rc<RefCell<Relater>>,
@@ -622,7 +621,6 @@ impl Checker {
         report_errors: bool,
         intersection_state: IntersectionState,
         recursion_flags: RecursionFlags,
-        reads_before: u64,
     ) -> Ternary {
         // PORT: perf. One borrow of `r` for `overflow` and the relation.
         let (overflow, kind) = {
@@ -744,15 +742,7 @@ impl Checker {
         }
         // The variances of a type inside of it can compare the same types with
         // a new stack.
-        let around = self.low();
         let frame = self.begin_fact(Related(kind, id));
-        // `reads_before` is `unfinished_reads` before the types were
-        // normalized and their members looked at. Who knows the result does
-        // none of this (`is_type_related_to_kind`), so it belongs to the
-        // comparison, too: it can be what closes a cycle.
-        if self.unfinished_reads() != reads_before {
-            self.depends_on(around);
-        }
         // PORT: one borrow for the stack pushes. The borrow is held across
         // isDeeplyNestedType, which cannot reach `r` (it is not in the
         // relater pool while in use).

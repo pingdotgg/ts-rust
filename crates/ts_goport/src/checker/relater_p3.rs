@@ -1716,7 +1716,6 @@ impl Checker {
         if original_source == original_target {
             return Ternary::TRUE;
         }
-        let reads_before = self.unfinished_reads();
         let kind = r.borrow().kind;
         let is_comparable = kind == RelationKind::Comparable;
         // Before normalization: if `source` is type an object type, and `target` is primitive,
@@ -1785,7 +1784,6 @@ impl Checker {
                 false, /*reportErrors*/
                 IntersectionState::NONE,
                 recursion_flags,
-                reads_before,
             );
         }
         // We fastpath comparing a type parameter to exactly its constraint, as this is _super_ common,
@@ -1959,7 +1957,6 @@ impl Checker {
                     report_errors,
                     intersection_state,
                     recursion_flags,
-                    reads_before,
                 )
             };
             if result != Ternary::FALSE {
