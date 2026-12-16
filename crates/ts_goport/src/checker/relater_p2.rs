@@ -1287,6 +1287,7 @@ impl Checker {
         let slot = |c: &Self, it: &VarianceStackEntry| c.find_variance_links(it.symbol).variances();
         let found: Vec<_> = group.iter().map(|it| self.get(slot(self, it))).collect();
         let mut markers = self.open_variances.markers.clone();
+        let pairs = self.compared_markers(&markers);
         self.forget(frame);
         // With all types open, each gets the largest variances that it can
         // have. When these are also right for the group itself, no order gives
@@ -1338,6 +1339,11 @@ impl Checker {
         let new = new.map(|it| OpenMarker { time, ..it });
         self.open_variances.markers.extend(new);
         let is_right = right_after.iter().all(|&is_right| is_right);
+        if !is_right {
+            for (key, result) in pairs {
+                self.set_for_job(Related(RelationKind::Assignable, key), result);
+            }
+        }
         for ((it, &variances), right_after) in group.iter().zip(&found).zip(right_after) {
             let _ = self.set(slot(self, it), variances);
             if !is_right {
@@ -1349,6 +1355,30 @@ impl Checker {
             }
         }
         frame
+    }
+
+    /// What the comparisons of `markers` with each other have given.
+    ///
+    /// Go keeps it, and finds it when it compares a type that refers to theirs.
+    /// When the variances of the circle depend on the first type, a comparison
+    /// of the same markers can say something else after it.
+    fn compared_markers(
+        &mut self,
+        markers: &[OpenMarker],
+    ) -> Vec<(RelationKey, RelationComparisonResult)> {
+        let mut pairs = Vec::new();
+        for (i, source) in markers.iter().enumerate() {
+            let near = markers.iter().enumerate();
+            for (_, target) in near.filter(|&(j, it)| i != j && it.symbol == source.symbol) {
+                let state = IntersectionState::NONE;
+                let (key, _) = self.get_relation_key(source.t, target.t, state, false, false);
+                let result = self.related(RelationKind::Assignable, key);
+                if result != RelationComparisonResult::NONE {
+                    pairs.push((key, result));
+                }
+            }
+        }
+        pairs
     }
 
     /// Runs a test and forgets all that it did.
