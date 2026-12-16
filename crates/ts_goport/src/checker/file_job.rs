@@ -688,10 +688,75 @@ impl Checker {
         if self.has_frames() {
             self.job.outputs().file = file;
             self.drop_ended_resolutions();
+            #[cfg(debug_assertions)]
+            self.check_rest();
         }
         self.begin_order(file);
         let has_rules = self.has_frames() && self.compiler_options.effect.is_some();
         self.job.flow_types = FlowTypes::new(has_rules, FxHashMap::default);
+    }
+
+    /// A job starts with nothing of the last one on the stacks: the values there
+    /// are gone with their job.
+    #[cfg(debug_assertions)]
+    fn check_rest(&self) {
+        for (name, left) in [
+            ("open_iifes", self.open_iifes.len()),
+            ("open_tables", self.open_tables.len()),
+            ("open_members", self.open_members.len()),
+            ("instantiation_stack", self.instantiation_stack.len()),
+            ("in_check_identifier", self.in_check_identifier.len()),
+            (
+                "contextual_binding_patterns",
+                self.contextual_binding_patterns.len(),
+            ),
+            ("type_resolutions", self.type_resolutions.len()),
+            ("variance_stack", self.variance_stack.len()),
+            ("variance_group", self.variance_group.len()),
+            ("call_resolution_stack", self.call_resolution_stack.len()),
+            ("flow_loop_stack", self.flow_loop_stack.len()),
+            ("contextual_infos", self.contextual_infos.len()),
+            (
+                "inference_context_infos",
+                self.inference_context_infos.len(),
+            ),
+            ("awaited_type_stack", self.awaited_type_stack.len()),
+            (
+                "reverse_mapped_source_stack",
+                self.reverse_mapped_source_stack.len(),
+            ),
+            (
+                "reverse_mapped_target_stack",
+                self.reverse_mapped_target_stack.len(),
+            ),
+            ("active_mappers", self.active_mappers.len()),
+            ("shared_flows", self.shared_flows.len()),
+            ("antecedent_types", self.antecedent_types.len()),
+            (
+                "conditional_constraint_depth",
+                self.conditional_constraint_depth as usize,
+            ),
+            ("generic_mapped_depth", self.generic_mapped_depth as usize),
+            ("constant_depth", self.constant_depth as usize),
+            ("inline_level", self.inline_level as usize),
+            ("serialization_level", self.serialization_level as usize),
+            ("members_in_progress", self.members_in_progress as usize),
+            ("resolution_start", self.resolution_start as usize),
+            (
+                "is_inference_partially_blocked",
+                usize::from(self.is_inference_partially_blocked),
+            ),
+            (
+                "within_unreachable_code",
+                usize::from(self.within_unreachable_code),
+            ),
+            (
+                "flow_analysis_disabled",
+                usize::from(self.flow_analysis_disabled),
+            ),
+        ] {
+            assert!(left == 0, "a job has left {name}: {left}");
+        }
     }
 
     /// As `begin_file`, for a file that has been checked and has these errors.
