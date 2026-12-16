@@ -350,11 +350,16 @@ impl Run {
 }
 
 /// The most work of a run with other answers (`Checker::guess`): so many times
-/// the work of the first run, or so much. All files need the variances of an
-/// alias, so they are worth more.
+/// the work of the first run, but only so much more, or so much in all. All
+/// files need the variances of an alias, so they are worth more.
+///
+/// PERF: 1,000 units take 4 ms. In 455 configs of real projects all but 18 of 20,346
+/// answers came with less. With 20,000 for a variance the runs without an answer
+/// took up to half a second (jest).
 const MOST_TIMES: u32 = 4;
 const WORK_OF_ONE: u32 = 2_000;
-const WORK_OF_VARIANCE: u32 = 20_000;
+const MORE_FOR_ONE: u32 = 25_000;
+const WORK_OF_VARIANCE: u32 = 5_500;
 /// The same for an inference.
 pub const WORK_OF_INFERENCE: u32 = 500;
 
@@ -815,11 +820,12 @@ impl Checker {
         let shows = r.borrow().error_node.is_some() || !self.variance_stack.is_empty();
         let fails = answer == Ternary::FALSE;
         let is_useful = self.is_guess_useful(source, target, is_own);
-        let least = match self.variance_stack.is_empty() {
-            true => WORK_OF_ONE,
-            false => WORK_OF_VARIANCE,
+        let (least, more) = match self.variance_stack.is_empty() {
+            true => (WORK_OF_ONE, MORE_FOR_ONE),
+            false => (WORK_OF_VARIANCE, WORK_OF_VARIANCE),
         };
-        let most = work.saturating_mul(MOST_TIMES).max(least);
+        let most = work.saturating_mul(MOST_TIMES);
+        let most = most.min(work.saturating_add(more)).max(least);
         let mut run = |relates_more| {
             if !is_useful {
                 return None;
