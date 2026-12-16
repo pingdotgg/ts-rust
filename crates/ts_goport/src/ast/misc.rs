@@ -952,8 +952,11 @@ pub fn equal_diagnostics(d1: &Diagnostic, d2: &Diagnostic) -> bool {
     if std::ptr::eq(d1, d2) {
         return true;
     }
-    equal_diagnostics_no_related_info(d1, d2)
-        && d1.related_information().len() == d2.related_information().len()
+    // PERF: the lengths first. A diagnostic that gets its related information
+    // after `add` is not equal to the next one at its place, so a list can
+    // have thousands of them (TS2313), and the texts are not in the cache.
+    d1.related_information().len() == d2.related_information().len()
+        && equal_diagnostics_no_related_info(d1, d2)
         && d1
             .related_information()
             .iter()
