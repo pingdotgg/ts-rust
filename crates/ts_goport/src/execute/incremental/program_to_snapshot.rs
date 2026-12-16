@@ -155,24 +155,30 @@ impl ToProgramSnapshot<'_> {
         // PORT: perf. Go runs this loop in a WorkGroup. `getReferencedFiles`
         // runs on the file's checker thread (`start_referenced_files_job`),
         // so the jobs of every file are sent first and run in parallel; the
-        // loop takes each result in file order. Each checker still gets its files in
-        // the same order. Binding comes first, as in the first iteration of
-        // the loop (`file_affects_global_scope`).
+        // loop takes each result in file order. Binding comes first, as in
+        // the first iteration of the loop (`file_affects_global_scope`).
         bind_all();
         // PORT: perf. Each job gets the file's set of the old snapshot, and
         // returns that set when the new set is the same (see
         // `ReferencedFileSet::finish`). It also compares the two sets
         // (`ReferencedFiles::same_as_old`).
-        let mut reference_jobs: std::collections::VecDeque<_> = files
-            .iter()
-            .map(|&file| {
-                let old = old_snapshot.and_then(|old| {
-                    old.referenced_map
-                        .get_references_arc(source_file_info(file).path())
-                });
-                start_referenced_files_job(file, old)
-            })
-            .collect();
+        let start_job = |&file: &Node| {
+            let old = old_snapshot.and_then(|old| {
+                old.referenced_map
+                    .get_references_arc(source_file_info(file).path())
+            });
+            start_referenced_files_job(file, old)
+        };
+        // With `--singleThreaded` the WorkGroup of Go is a stack: the last
+        // file is first. An import with attributes makes types in its job,
+        // so the order of the jobs shows in the type ids.
+        let mut reference_jobs: Vec<_> = if self.program.single_threaded() {
+            files.iter().rev().map(start_job).collect()
+        } else {
+            let mut jobs: Vec<_> = files.iter().map(start_job).collect();
+            jobs.reverse();
+            jobs
+        };
         for file in files {
             let file_path = source_file_info(file).path().clone();
             let version = versions.recv().expect("one text hash per file");
@@ -185,7 +191,7 @@ impl ToProgramSnapshot<'_> {
                 set: new_references,
                 same_as_old,
             } = reference_jobs
-                .pop_front()
+                .pop()
                 .expect("one referenced files job per file")
                 .wait();
             if let Some(new_references) = &new_references {
