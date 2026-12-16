@@ -40,12 +40,14 @@ struct Spare {
 // PERF: the threads of a check start with hundreds of tables, whose arrays all
 // grow in the first milliseconds. With one place for all threads, and 16 of
 // them, a check of TypeORM waited 15,000 times. Now it is 1,800.
-static SPARE: [Mutex<Spare>; 32] = [const {
+static SPARE: [Mutex<Spare>; PLACES] = [const {
     Mutex::new(Spare {
         lists: Vec::new(),
         heap: Bump::new(),
     })
-}; 32];
+}; PLACES];
+/// wasm has one thread.
+const PLACES: usize = if cfg!(target_family = "wasm") { 1 } else { 32 };
 
 fn spare() -> MutexGuard<'static, Spare> {
     static THREADS: AtomicUsize = AtomicUsize::new(0);
@@ -54,7 +56,7 @@ fn spare() -> MutexGuard<'static, Spare> {
     }
     // A thread that ends has no number.
     let thread = THREAD.try_with(|thread| *thread).unwrap_or(0);
-    let spare = &SPARE[thread % SPARE.len()];
+    let spare = &SPARE[thread % PLACES];
     spare.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
