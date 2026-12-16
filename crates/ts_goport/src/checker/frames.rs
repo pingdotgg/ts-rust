@@ -41,8 +41,9 @@
 //! - `GOPORT_STORE_PRIVATE=<kind>,<kind>`: each thread keeps its own values of
 //!   these kinds, for one file. The names are those of `Place`, and `Field44`
 //!   is the facts in an object at offset 44.
-//! - `GOPORT_STORE_PAUSE=<seed>`, in a build with the feature `stress`: the
-//!   threads stop at random places (`goport_cell::stress`).
+//! - `GOPORT_STORE_PAUSE=<seed>[:<level>]`, in a build with the feature
+//!   `stress`: the threads stop at random places (`goport_cell::stress`).
+//!   Level 6 to 10 is for a small program.
 //! - `GOPORT_STORE_LOSE=<count>`, in the same build: one of `count` statements
 //!   is lost for no reason. It runs again and must find the same errors.
 
@@ -963,10 +964,11 @@ pub enum Found {
 }
 
 impl Word for Found {
+    // `from_bits(0)`, no value, is an index that no job has. It wraps to 0.
     fn to_bits(self) -> u32 {
         match self {
-            Self::Error(at) => at as u32 * 2 + 1,
-            Self::Callback(at) => at as u32 * 2 + 2,
+            Self::Error(at) => (at as u32).wrapping_mul(2).wrapping_add(1),
+            Self::Callback(at) => (at as u32).wrapping_mul(2).wrapping_add(2),
         }
     }
     fn from_bits(bits: u32) -> Self {
@@ -1270,10 +1272,11 @@ impl Checker {
         Frame(())
     }
 
-    /// The last `begin_fact` was for a slot that is computed already.
+    /// The last `begin_fact` was for a slot that is computed already, since the
+    /// time that this gives.
     #[inline]
-    pub(crate) fn is_in_itself(&self) -> bool {
-        self.frames.values.is_in_itself()
+    pub(crate) fn in_itself_since(&self) -> Option<Time> {
+        self.frames.values.in_itself_since()
     }
 
     /// As `begin_fact`, for a computation that makes no unfinished state and
@@ -1772,6 +1775,7 @@ impl Checker {
     #[inline]
     fn lose_memos(&mut self, start: Time) {
         self.open_variances.lose(start);
+        self.job_order.lose(start);
         if self.frames.values.has_cached(start) {
             self.clear_unfinished_caches(start);
         }
@@ -1911,7 +1915,9 @@ impl Checker {
             if is_last {
                 self.reach_limit();
             }
-            let statement = self.frames.values.begin_statement(is_last);
+            // After the check of a file only `begin_emit` can check it again.
+            let is_late = self.checking_file.is_nil() && self.frames.values.is_idle();
+            let statement = self.frames.values.begin_statement(is_last || is_late);
             // `run` begins to count at 0 (`Checker::expression`).
             self.infer_memo.checked_expressions += 1;
             run(self);
@@ -1933,7 +1939,7 @@ impl Checker {
                 return;
             }
             self.undo_job(mark);
-            forget_lookups(lookups);
+            self.forget_specifiers(lookups);
             // The statement counts from 0 again, also what it has paid.
             self.frames.costs.get_mut().forget();
         }
@@ -1943,7 +1949,11 @@ impl Checker {
     /// `lookup_count` was `count`.
     pub(super) fn forget_specifiers(&mut self, count: usize) {
         forget_lookups(count);
-        self.forget_printed_types();
+        // It has the specifiers, and would find them without a lookup.
+        self.type_to_string_nodebuilder = None;
+        // When a printed type has asked, the end of its print frees also the
+        // nodes of the next builder, and tells only its own one.
+        pin_print_scope();
     }
 
     /// `run_statement` in two parts, for the transforms of an emit: they borrow
@@ -2161,7 +2171,7 @@ impl Checker {
     /// A cycle that began at `time` is closed. No computation since then is
     /// final, also not one around a statement.
     #[cold]
-    pub(crate) fn close_cycle(&mut self, time: Time) {
+    pub(crate) fn close_cycle(&self, time: Time) {
         if self.has_frames() {
             self.frames.values.close_cycle(time);
         }
@@ -2298,9 +2308,9 @@ impl Checker {
             // When the resolution is first, it asks for that computation, meets
             // itself, and that is an error. So each job has to find out itself.
             if let Some(resolution) = self.type_resolutions.last()
-                && self.frames.values.has_mark_before(code, resolution.time)
+                && let Some(mark) = self.frames.values.mark_before(code, resolution.time)
             {
-                self.never_final();
+                self.frames.values.close_cycle(mark);
             }
             return S::Value::from_bits(self.read_word(word));
         }

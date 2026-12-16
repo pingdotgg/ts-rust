@@ -652,6 +652,11 @@ impl Checker {
         let mut entry = self.related(kind, id);
         if entry == RelationComparisonResult::NONE && self.has_frames() {
             entry = self.related_in_run(&mut r.borrow_mut(), id);
+        } else if entry.intersects(RelationComparisonResult::FAILED)
+            && !report_errors
+            && self.shared_rules.failures
+        {
+            entry = self.known_failure(&mut r.borrow_mut(), id, entry);
         }
         if entry != RelationComparisonResult::NONE {
             if report_errors
@@ -705,6 +710,10 @@ impl Checker {
             // PORT: perf. A linear scan while the stack is small (see
             // `Relater::maybe_key_time`).
             if let Some(time) = rb.maybe_key_time(&id) {
+                if self.shared_rules.alone && rb.error_node.is_some() {
+                    // An import can know that it failed (`known_failure`).
+                    self.note_imports_of(&[source, target]);
+                }
                 self.depends_on(time);
                 return Ternary::MAYBE;
             }
@@ -735,7 +744,7 @@ impl Checker {
         // PORT: one borrow for the stack pushes. The borrow is held across
         // isDeeplyNestedType, which cannot reach `r` (it is not in the
         // relater pool while in use).
-        let (maybe_start, save_expanding_flags, expanding_flags, save_failure) = {
+        let (maybe_start, save_expanding_flags, expanding_flags, questions, save_failure) = {
             let mut guard = r.borrow_mut();
             // Reborrow so the stack and its ids can be borrowed apart.
             let rb = &mut *guard;
@@ -753,40 +762,47 @@ impl Checker {
             let save_failure = std::mem::take(&mut rb.deepest_failure);
             if recursion_flags.intersects(RecursionFlags::SOURCE) {
                 rb.source_stack.push(source);
-                if !rb.expanding_flags.intersects(ExpandingFlags::SOURCE)
-                    && self.is_deeply_nested_relater_type(
+                if !rb.expanding_flags.intersects(ExpandingFlags::SOURCE) {
+                    let is_nested = self.is_deeply_nested_relater_type(
                         source,
                         &rb.source_stack,
                         &mut rb.source_ids,
                         3,
-                    )
-                {
-                    rb.expanding_flags |= ExpandingFlags::SOURCE;
-                } else {
-                    let unsure = self.unsure_source(rb.expanding_flags, &rb.source_stack, 3);
-                    rb.expanding_flags |= unsure.answer(&rb.doubt);
+                    );
+                    let nested = self.nested(
+                        rb.expanding_flags,
+                        ExpandingFlags::SOURCE,
+                        &rb.source_stack,
+                        3,
+                        is_nested,
+                    );
+                    rb.expanding_flags |= nested.answer(&rb.doubt);
                 }
             }
             if recursion_flags.intersects(RecursionFlags::TARGET) {
                 rb.target_stack.push(target);
-                if !rb.expanding_flags.intersects(ExpandingFlags::TARGET)
-                    && self.is_deeply_nested_relater_type(
+                if !rb.expanding_flags.intersects(ExpandingFlags::TARGET) {
+                    let is_nested = self.is_deeply_nested_relater_type(
                         target,
                         &rb.target_stack,
                         &mut rb.target_ids,
                         3,
-                    )
-                {
-                    rb.expanding_flags |= ExpandingFlags::TARGET;
-                } else {
-                    let unsure = self.unsure_target(rb.expanding_flags, &rb.target_stack, 3);
-                    rb.expanding_flags |= unsure.answer(&rb.doubt);
+                    );
+                    let nested = self.nested(
+                        rb.expanding_flags,
+                        ExpandingFlags::TARGET,
+                        &rb.target_stack,
+                        3,
+                        is_nested,
+                    );
+                    rb.expanding_flags |= nested.answer(&rb.doubt);
                 }
             }
             (
                 maybe_start,
                 save_expanding_flags,
                 rb.expanding_flags,
+                rb.questions,
                 save_failure,
             )
         };
@@ -796,6 +812,9 @@ impl Checker {
         // the function returns.
         let mut _trace: Option<crate::tracing::Pop> = None;
         let result = if expanding_flags.contains(ExpandingFlags::BOTH) {
+            if expanding_flags.intersects(ExpandingFlags::CUT) {
+                self.first_decides();
+            }
             if let Some(tr) = self.tracer {
                 let (depth, target_depth) = {
                     let rb = r.borrow();
@@ -839,17 +858,19 @@ impl Checker {
                 rb.target_ids.truncate(rb.target_stack.len());
             }
             rb.expanding_flags = save_expanding_flags;
-            // Go does not look into types that are nested too deep.
+            // Go does not look into types that are nested too deep: the result
+            // is `Maybe` with no flags. Else it can be another one.
             // PERF: without a store a doubt can cost a second check of the
             // program, so there only `False` is one (vscode: 2.8 to 1.0 s).
-            if expanding_flags.is_unsure()
-                && !save_expanding_flags.is_unsure()
+            if expanding_flags.0 > ExpandingFlags::BOTH.0
                 && (result == Ternary::FALSE
                     || self.has_frames()
-                        && (result != Ternary::TRUE
+                        && (expanding_flags.contains(ExpandingFlags::BOTH)
                             || propagating_variance_flags != RelationComparisonResult::NONE))
+                && expanding_flags.has_question()
+                && !save_expanding_flags.has_question()
             {
-                self.open_doubt(rb);
+                self.open_question(rb, expanding_flags);
             }
             (
                 rb.source_stack.is_empty() && rb.target_stack.is_empty(),
@@ -861,9 +882,10 @@ impl Checker {
                 if result == Ternary::TRUE || result == Ternary::MAYBE {
                     // If result is definitely true, record all maybe keys as having succeeded. Also, record Ternary.Maybe
                     // results as having succeeded once we reach depth 0, but never record Ternary.Unknown results.
-                    self.reset_maybe_stack(r, maybe_start, propagating_variance_flags, true);
+                    let flags = propagating_variance_flags;
+                    self.reset_maybe_stack(r, maybe_start, flags, Some(questions));
                 } else {
-                    self.reset_maybe_stack(r, maybe_start, propagating_variance_flags, false);
+                    self.reset_maybe_stack(r, maybe_start, propagating_variance_flags, None);
                 }
             }
             // Note: it's intentional that we don't reset in the else case;
@@ -878,12 +900,14 @@ impl Checker {
                 let level = rb.source_stack.len().max(rb.target_stack.len());
                 let depth = deepest_failure.saturating_sub(level).clamp(1, 100);
                 self.failed_at(&mut rb, depth);
-                if rb.doubt.is_none() {
+                // The two runs of a doubt compare their results.
+                if rb.doubt_since(questions).is_none() {
                     failed = failed.with_failure_depth(depth);
                 }
             }
             if !(report_errors && self.has_frames()) {
-                self.keep_relation(&mut rb.doubt, kind, id, failed);
+                let doubt = rb.doubt_since(questions);
+                self.keep_relation(doubt, kind, id, failed);
             } else if entry == RelationComparisonResult::NONE && rb.doubt.is_none() {
                 // A comparison that reports errors can look at more and get
                 // more flags. In a store they must not depend on who was the
@@ -892,7 +916,7 @@ impl Checker {
             }
             rb.relation_count -= 1;
             drop(rb);
-            self.reset_maybe_stack(r, maybe_start, propagating_variance_flags, false);
+            self.reset_maybe_stack(r, maybe_start, propagating_variance_flags, None);
         }
         self.end(frame);
         result
@@ -920,16 +944,18 @@ impl Checker {
         r: &Rc<RefCell<Relater>>,
         maybe_start: i32,
         propagating_variance_flags: RelationComparisonResult,
-        mark_all_as_succeeded: bool,
+        mark_all_as_succeeded: Option<u32>,
     ) {
         let mut guard = r.borrow_mut();
         // Reborrow so the fields can be borrowed apart.
         let rb = &mut *guard;
         let maybe_start = maybe_start as usize;
-        if mark_all_as_succeeded {
-            for &(key, _) in &rb.maybe_keys[maybe_start..] {
+        if let Some(questions) = mark_all_as_succeeded {
+            for i in maybe_start..rb.maybe_keys.len() {
+                let key = rb.maybe_keys[i].0;
                 let succeeded = RelationComparisonResult::SUCCEEDED | propagating_variance_flags;
-                self.keep_relation(&mut rb.doubt, rb.kind, key, succeeded);
+                let kind = rb.kind;
+                self.keep_relation(rb.doubt_since(questions), kind, key, succeeded);
                 rb.relation_count -= 1;
             }
         } else if rb.maybe_keys.len() > maybe_start + 1 {
@@ -1619,6 +1645,7 @@ impl Checker {
                 let mut guard = r.borrow_mut();
                 let rb = &mut *guard;
                 self.is_deeply_nested_relater_type(target, &rb.target_stack, &mut rb.target_ids, 10)
+                    && self.is_nested_conditional(&rb.target_stack)
             };
             if nested {
                 self.depends_on(r.borrow().maybe_keys[0].1);
@@ -1937,6 +1964,7 @@ impl Checker {
                 let mut guard = r.borrow_mut();
                 let rb = &mut *guard;
                 self.is_deeply_nested_relater_type(source, &rb.source_stack, &mut rb.source_ids, 10)
+                    && self.is_nested_conditional(&rb.source_stack)
             };
             if nested {
                 self.depends_on(r.borrow().maybe_keys[0].1);
@@ -2028,9 +2056,21 @@ impl Checker {
             if !target_flags.intersects(TypeFlags::CONDITIONAL)
                 && self.has_non_circular_base_constraint(source)
             {
-                let distributive_constraint =
-                    self.get_constraint_of_distributive_conditional_type(source);
-                if distributive_constraint.is_some() {
+                let distributive_constraint = self.get_distributive_constraint(source);
+                if distributive_constraint.is_some() && self.is_restrictive_in_job(source) {
+                    // Go has no constraint here. A checker of other files can
+                    // have one.
+                    let other = self.is_related_to(
+                        r,
+                        distributive_constraint,
+                        target,
+                        RecursionFlags::SOURCE,
+                        false, /*reportErrors*/
+                    );
+                    if other != Ternary::FALSE {
+                        self.never_final();
+                    }
+                } else if distributive_constraint.is_some() {
                     self.restore_error_state(r, save_error_state.clone());
                     result = self.is_related_to(
                         r,
@@ -2040,6 +2080,7 @@ impl Checker {
                         report_errors,
                     );
                     if result != Ternary::FALSE {
+                        self.need_distributive_constraint(source);
                         return result;
                     }
                 }
@@ -2127,6 +2168,16 @@ impl Checker {
                 && !self.is_marker_type(source, false)
                 && !self.is_marker_type(target, false)
             {
+                // Rule `known`: an identity has one result for both directions
+                // (`get_relation_key`), but only `source` is asked here. So the
+                // file that compares first decides it.
+                if self.shared_rules.known
+                    && relation_is(r, RelationKind::Identity)
+                    && (self.is_empty_array_literal_type(source)
+                        || self.is_empty_array_literal_type(target))
+                {
+                    self.never_final();
+                }
                 // When strictNullChecks is disabled, the element type of the empty array literal is undefinedWideningType,
                 // and an empty array literal wouldn't be assignable to a `never[]` without this check.
                 if self.is_empty_array_literal_type(source) {
