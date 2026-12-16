@@ -21,14 +21,13 @@ use crate::prelude::*;
 use goport_cell::heap::{Bump, owner, raw};
 use goport_cell::heap_struct;
 use goport_cell::list::{List, Scalar};
-use goport_cell::writers::allow;
 
 heap_struct! {
     // Go: ast/flow.go:43 FlowNode
     /// Go `*ast.FlowNode`. A binder makes it in the memory of its file, or a
     /// checker in its own.
     pub struct FlowNodeId: (20) {
-        flags, set_flags: FlowFlags = 0;
+        flags, set_flags: FlowFlags = 0, bits;
     }
 }
 
@@ -272,14 +271,14 @@ impl FlowNodeId {
     #[must_use]
     pub fn has_no_effects(self, checker: FlowFlags) -> bool {
         debug_assert!(self.flags().intersects(FlowFlags::CALL), "not a call");
-        <FlowFlags as Scalar>::load(self.bits(), NOTES).intersects(checker)
+        FlowFlags::load_shared(self.bits(), NOTES).intersects(checker)
     }
 
     /// The links of the call have the answer too, so this bit can get lost
     /// when two threads write the flow node.
     pub fn set_has_no_effects(self, checker: FlowFlags) {
-        let checkers: FlowFlags = Scalar::load(self.bits(), NOTES);
-        allow(|| Scalar::store(self.bits(), NOTES, checkers | checker));
+        let checkers = FlowFlags::load_shared(self.bits(), NOTES);
+        FlowFlags::store_shared(self.bits(), NOTES, checkers | checker);
     }
 
     /// The references of `f` that the condition at this flow node mentions: all
@@ -288,7 +287,7 @@ impl FlowNodeId {
     #[must_use]
     pub fn mentions(self, checker: FlowFlags, f: Mentions) -> Mentions {
         if self.has_mentions(checker) {
-            Mentions(raw::load32(self.bits(), NOTES) & f.0)
+            Mentions(raw::load32_shared(self.bits(), NOTES) & f.0)
         } else {
             f
         }
@@ -298,7 +297,8 @@ impl FlowNodeId {
     #[must_use]
     pub fn has_mentions(self, checker: FlowFlags) -> bool {
         debug_assert!(self.flags().intersects(FlowFlags::CONDITION));
-        <FlowFlags as Scalar>::load(self.bits(), CHECKERS).intersects(checker)
+        // Acquire: who finds the bit reads the mentions of `set_mentions`.
+        FlowFlags(raw::load32_acquire(self.bits(), CHECKERS)).intersects(checker)
     }
 
     pub fn set_mentions(self, checker: FlowFlags, mentions: Mentions) {

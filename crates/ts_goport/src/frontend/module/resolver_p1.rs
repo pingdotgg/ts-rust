@@ -681,7 +681,7 @@ impl DefaultResolver {
         let (result, trace) = self.resolve_module_name_worker(
             module_name,
             containing_file,
-            &get_directory_path(containing_file),
+            get_directory_path_from_normalized(&normalize_slashes_cow(containing_file)),
             resolution_mode,
             redirected_reference,
         );
@@ -719,8 +719,9 @@ impl DefaultResolver {
         redirected_reference: Option<&dyn ModuleResolvedProjectReference>,
     ) -> Option<SharedResolution<Arc<ResolvedModule>>> {
         let shared = &self.caches.shared.as_ref()?.cache;
-        let directory = get_directory_path(containing_file);
-        let directory = self.key_directory(module_name, &directory);
+        let containing_file_path = normalize_slashes_cow(containing_file);
+        let directory = get_directory_path_from_normalized(&containing_file_path);
+        let directory = self.key_directory(module_name, directory);
         let redirect = get_redirect_config_name(redirected_reference);
         let key = (&*directory, module_name, resolution_mode, redirect.as_str());
         shared.get_module(&key).or_else(|| {
@@ -2268,16 +2269,13 @@ impl ResolutionState<'_> {
             module_name,
             has_trailing_directory_separator(module_name),
         );
-        let candidate_directory = candidate_directory_path(&candidate).into_owned();
+        let candidate_directory = candidate_directory_path(&candidate);
         let (package_name, rest) = parse_package_name(module_name);
-        let mut package_directory = remove_trailing_directory_separator(&resolve_path_for_module(
-            node_modules_directory,
-            &package_name,
-            true,
-        ))
-        .to_string();
+        let mut package_directory =
+            resolve_path_for_module(node_modules_directory, &package_name, true);
+        package_directory.truncate(remove_trailing_directory_separator(&package_directory).len());
         if package_name.is_empty() {
-            package_directory = candidate_directory.clone();
+            package_directory = candidate_directory.to_string();
         }
 
         if self.resolve_package_directory_only {

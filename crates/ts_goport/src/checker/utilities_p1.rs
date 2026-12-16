@@ -9,7 +9,7 @@
 //! choice `checker_p18.rs` made for `entityNameToString`).
 
 use crate::prelude::*;
-use smallvec::SmallVec;
+use goport_cell::small::SmallVec;
 use std::cmp::Ordering;
 
 // Go: checker/utilities.go:22 NewDiagnosticForNode
