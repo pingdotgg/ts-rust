@@ -112,6 +112,9 @@ pub struct FileJob {
     /// A computation that has lost an error in this way is lost itself. When it
     /// runs again, it can report the error: Go keeps the value of the first run.
     pub(crate) has_lost_hidden: bool,
+    /// The files that get an error from a callback of this job with a text that
+    /// only this job knows. The text in Go is the one of their own check.
+    pub(crate) open_texts: Vec<Node>,
     /// `Checker::report_first` has reported an error.
     has_first_place: bool,
     /// `Checker::end_check` was called.
@@ -644,6 +647,22 @@ impl FileJob {
     }
 }
 
+/// Adds `node` to `mine`, and before it the functions around it that are in
+/// `nodes`. Go meets a function before the ones in it. Other jobs can leave the
+/// inner one first (`Checker::finds_alone`), and a check that starts there
+/// resolves the call around it inside of itself.
+fn add_after_outer(mine: &mut FxIndexSet<Node>, nodes: &FxIndexSet<Node>, node: Node) {
+    let mut outer = get_containing_function(node);
+    while outer.is_some() {
+        if nodes.contains(&outer) && !mine.contains(&outer) {
+            add_after_outer(mine, nodes, outer);
+            break;
+        }
+        outer = get_containing_function(outer);
+    }
+    mine.insert(node);
+}
+
 impl Checker {
     /// The job of `file` starts.
     pub(crate) fn begin_file(&mut self, file: Node) {
@@ -1073,7 +1092,11 @@ impl Checker {
             job.reach[at] = job.reach[at].max(reach);
             self.only_for_job();
         } else if in_statement && job.callback == Some(Reach::All) {
-            return job.reported.push(at);
+            job.reported.push(at);
+            if is_foreign && self.has_read_unfinished() {
+                self.job.open_texts.push(file);
+            }
+            return;
         } else if in_statement && is_foreign {
             job.reach[at] = job.reach[at].max(job.callback.unwrap_or_default());
             self.only_for_job();
@@ -1482,7 +1505,9 @@ impl Checker {
         let taken = std::mem::replace(&mut self.job.taken, found.nodes.len());
         let mine = &mut self.source_file_links(file).deferred_nodes;
         let old = mine.len();
-        mine.extend(found.nodes.iter().skip(taken).copied());
+        for &node in found.nodes.iter().skip(taken) {
+            add_after_outer(mine, &found.nodes, node);
+        }
         if mine.len() > old {
             return true;
         }

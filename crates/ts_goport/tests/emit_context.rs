@@ -267,6 +267,32 @@ fn build_and_incremental_emit_match_go() {
     }
 }
 
+/// The JSX factory of a file comes from its own pragma. With one checker the
+/// emit of a file uses the memory of the file before, and the checker kept the
+/// factory of a file under its place in memory.
+#[test]
+fn each_file_has_the_jsx_factory_of_its_pragma() {
+    let root = std::env::temp_dir().join(format!("emit_context_jsx_{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    let kinds = [("", "React.createElement("), ("/** @jsx h */", "h(")];
+    let names: Vec<String> = (0..12).map(|i| format!("f{i}")).collect();
+    for (i, name) in names.iter().enumerate() {
+        let text = format!("{}\nexport const v: any = <a/>;\n", kinds[i % 2].0);
+        fs::write(root.join(name).with_extension("tsx"), text).unwrap();
+    }
+    let args = "--singleThreaded --noCheck --jsx react --module esnext --outDir out";
+    let files = names.iter().map(|name| format!("{name}.tsx"));
+    let args: Vec<String> = args.split(' ').map(String::from).chain(files).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    assert_success(&tsgo(&root, &args, None), "tsgo");
+    for (i, name) in names.iter().enumerate() {
+        let text = fs::read_to_string(root.join("out").join(name).with_extension("js")).unwrap();
+        let line = format!("export const v = {}\"a\", null);\n", kinds[i % 2].1);
+        assert!(text.ends_with(&line), "{name}: {text}");
+    }
+    remove(&root);
+}
+
 /// The API `emitToString` with no `emitOnly` emits JS and d.ts together
 /// (Go api/session.go:4109 `getEmitOnly` gives `EmitAll`), and with
 /// `emitOnly` 2 the d.ts alone.
