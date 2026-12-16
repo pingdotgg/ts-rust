@@ -141,8 +141,6 @@ impl Checker {
             state = self.settle(frame, slot, state);
         } else if state == ExhaustiveState::COMPUTING {
             // Resolve circularity to false
-            let decides = &self.job_order.own_decides;
-            decides.set(decides.get() | 1 << 31);
             let _ = self.set(slot, ExhaustiveState::FALSE);
         }
         state == ExhaustiveState::TRUE

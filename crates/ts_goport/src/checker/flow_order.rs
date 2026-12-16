@@ -158,7 +158,7 @@ impl Checker {
                     if is_new {
                         self.first_decides();
                     }
-                    self.own_order_decides(1 << 22);
+                    self.never_final();
                 }
                 is_new
             }
@@ -273,7 +273,7 @@ impl Checker {
                 let trail = self.trail_with(trail, &needs);
                 let _ = self.set(FlowLoopTrail(key), trail);
                 if self.is_in_need(trail) {
-                    self.own_order_decides(1 << 23);
+                    self.never_final();
                 }
             }
         }
@@ -439,11 +439,11 @@ impl Checker {
             if is_foreign || f.loops.is_foreign {
                 self.first_decides();
             }
-            self.own_order_decides(1 << 24);
+            self.never_final();
         } else if is_final[0] != is_final[1] {
             // One order needs a value that is open now, and gets the answer of a
             // cycle. In another job it is not open, and the cycle can be here.
-            self.own_order_decides(1 << 25);
+            self.never_final();
         }
     }
 }

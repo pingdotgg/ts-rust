@@ -2816,26 +2816,32 @@ fn places_with(tables: &VersionTables, checkers: &[usize]) -> Vec<(usize, usize)
 /// more.
 const FILES_IN_LINE: usize = 16;
 
-/// Fast mode: the files that one checker of Go checks before `file` when Go has
-/// many checkers: 16, or more in a large program. Then a checker has few files,
-/// and they belong together. In a program for which Go gives one answer with
-/// each number of checkers, no other file can change what it says about `file`.
-fn line_before(file: Node) -> Vec<Node> {
+/// Fast mode: as `place_in_go`, when Go has many checkers: 16, or more in a large
+/// program. Then a checker has few files, and they belong together. This is its
+/// line. In a program for which Go gives one answer with each number of
+/// checkers, no other file can change what it says about `file`.
+fn place_in_line(file: Node) -> (usize, usize) {
     with_tables(|tables| {
-        let is_checked = |file: Node| !skip_type_checking(file, false);
         let places = tables.places_in_lines.get_or_init(|| {
             let files = tables.source_files.iter();
-            let count = files.filter(|&&file| is_checked(file)).count();
+            let count = files
+                .filter(|&&file| !skip_type_checking(file, false))
+                .count();
             let count = (count / FILES_IN_LINE).clamp(16, 256);
             places_with(tables, &tables.go_split.split(count))
         });
-        let (checker, at) = places[file.file_index()];
-        let before = tables.source_files[..at].iter().copied();
-        before
-            .filter(|other| places[other.file_index()].0 == checker)
-            .filter(|&other| is_checked(other))
-            .collect()
+        places[file.file_index()]
     })
+}
+
+/// Fast mode: the files that are checked before `file` in its line.
+fn line_before(file: Node) -> Vec<Node> {
+    let (line, at) = place_in_line(file);
+    let before = with_tables(|tables| tables.source_files[..at].to_vec());
+    before
+        .into_iter()
+        .filter(|&other| place_in_line(other).0 == line && !skip_type_checking(other, false))
+        .collect()
 }
 
 /// Fast mode: true when one checker of Go checks both files, and `file` before

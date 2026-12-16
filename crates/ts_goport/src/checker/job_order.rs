@@ -21,10 +21,16 @@
 //!   (`Checker::first_decides`).
 //!
 //! An answer that needed the order of this job is never final
-//! (`Checker::never_final`): the next file has another order.
+//! (`Checker::never_final`): the next file has another order. And in Go it can
+//! be another one here, too, when the same checker has checked other files
+//! before. So the file can need a second check
+//! (`Checker::own_order_decides`, `Checker::note_first`).
 
 use std::cell::Cell;
+use std::hash::{BuildHasher, Hash};
 use std::sync::atomic::Ordering;
+
+use rustc_hash::FxBuildHasher;
 
 use goport_cell::small::SmallVec;
 
@@ -63,8 +69,10 @@ pub struct JobOrder {
     pub most_types: u32,
     /// It has. All that is found from then on is wrong, and nobody reads it.
     pub has_ended: bool,
-    /// The order of this job decided a result. A bit for each kind of place.
-    pub own_decides: Cell<u32>,
+    /// `Checker::own_order_decides`.
+    pub own_order_decides: Cell<bool>,
+    /// `Checker::note_first`.
+    pub firsts: RefCell<Firsts>,
     /// How many times `Checker::nesting` did not know it.
     open_levels: Cell<u32>,
     /// PERF: what `Checker::contains_part` has found.
@@ -72,6 +80,10 @@ pub struct JobOrder {
     /// PERF: what `Checker::size_of_type` has counted.
     sizes: RefCell<FxHashMap<TypeId, u32>>,
 }
+
+/// The questions that a job was the first to ask, and what it got as the first
+/// (`Checker::note_first`). Both are hashes.
+pub type Firsts = FxHashMap<u64, u64>;
 
 /// What a check of only the file of this job has as base constraint of a type.
 #[derive(Clone, Copy, Default)]
@@ -339,14 +351,32 @@ impl Checker {
         true
     }
 
-    /// The order of this job decides a result: other files before this one can
-    /// change it.
+    // ── The files before this one ─────────────────────────────────────
+
+    /// The order of this job decides a result. Another file can have made the
+    /// types in another order. So when a checker of Go has files before this
+    /// one, a new checker checks them and then this file
+    /// (`fast_check::Pass::check_alone`).
     #[cold]
     #[inline(never)]
-    pub fn own_order_decides(&self, place: u32) {
-        let decides = &self.job_order.own_decides;
-        decides.set(decides.get() | place);
+    pub fn own_order_decides(&self) {
+        self.job_order.own_order_decides.set(true);
         self.never_final();
+    }
+
+    /// In Go the first file that asks for `question` decides it for all later
+    /// files of its checker. This job asks as the first of its order, and gets
+    /// `answer`. When the jobs get two answers, the files that asked are checked
+    /// again in the order of Go (`fast_check::Pass::ask_who_is_first`).
+    #[cold]
+    #[inline(never)]
+    pub fn note_first(&self, question: impl Hash, answer: impl Hash) {
+        let [question, answer] = [
+            FxBuildHasher.hash_one(question),
+            FxBuildHasher.hash_one(answer),
+        ];
+        let mut firsts = self.job_order.firsts.borrow_mut();
+        firsts.entry(question).or_insert(answer);
     }
 
     // ── The order of two types ────────────────────────────────────────
@@ -521,9 +551,9 @@ impl Checker {
                     side.unsure()
                 }
             }
+            // No other creator has asked yet. A later job can.
             Nesting::No
                 if self.shared_rules.creators
-                    && !self.shared_rules.alone
                     && !flags.intersects(side.unsure())
                     && self.is_nested_with_other_creators(t, stack, max_depth, true) =>
             {
@@ -546,7 +576,7 @@ impl Checker {
             Nesting::No => false,
             Nesting::Yes => true,
             nesting @ (Nesting::NoHere | Nesting::YesHere) => {
-                self.own_order_decides(1);
+                self.own_order_decides();
                 nesting == Nesting::YesHere
             }
             Nesting::Unsure => {
@@ -582,10 +612,6 @@ impl Checker {
             return Nesting::No;
         }
         let mut nesting = self.count_levels(&same, max_depth, Order::Any);
-        if std::env::var("GOPORT_SIGN_LOG").is_ok_and(|it| it == "2") {
-            let names: Vec<String> = same.iter().map(|&t| format!("{}#{}{}", self.type_to_string_exported(t), t.number(), if self.is_of_this_job(t) { "" } else { "'" })).collect();
-            eprintln!("NEST {names:?} any {} own {}", nesting as u32, self.count_levels(&same, max_depth, Order::OfJob) as u32);
-        }
         if !nesting.is_open() {
             return nesting;
         }
@@ -673,17 +699,6 @@ impl Checker {
             return;
         }
         let known = self.get(form.resolved_base_constraint());
-        if std::env::var("GOPORT_SIGN_LOG").is_ok_and(|it| it == "3") {
-            let mut texts = [form, constraint].map(|t| self.type_to_string_exported(t));
-            texts.iter_mut().for_each(|t| { let end = t.char_indices().nth(150).map_or(t.len(), |it| it.0); t.truncate(end) });
-            let differs = known.is_some() && {
-                let default = self.get_default_constraint_of_conditional_type(form);
-                self.try_base_constraint(default) != self.base_constraint_or_nil(known)
-            };
-            if form.needs_constraint() || differs {
-                eprintln!("RESTRICTIVE {} needs {} base differs {differs}: {} constraint {}", source_file_file_name(self.job_order.file), form.needs_constraint(), texts[0], texts[1]);
-            }
-        }
         if form.needs_constraint()
             || known.is_some() && {
                 let default = self.get_default_constraint_of_conditional_type(form);
@@ -777,7 +792,7 @@ impl Checker {
             self.first_decides();
             return None;
         }
-        self.own_order_decides(2);
+        self.own_order_decides();
         Some(t1.number().cmp(&t2.number()) as i32)
     }
 }

@@ -622,7 +622,7 @@ impl Checker {
             && self.is_context_sensitive_function_or_object_literal_method(declaration)
             && self.get(ContextChecked(declaration)) == NodeCheckFlags::NONE
         {
-            self.own_order_decides(1 << 19);
+            self.never_final();
         }
         self.finish(frame, NodeSignature(declaration), sig)
     }

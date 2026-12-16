@@ -324,12 +324,14 @@ fn is_same_error(a: &ErrorState, b: &ErrorState) -> bool {
 /// The recursion identity of a type reference that something else than a type
 /// node made (relater.go:849 and 856): what it refers to. `None` when each
 /// creator gives the same one: a deferred reference has its node (843).
+/// `or_later`: something else can still ask for a reference that so far only type
+/// nodes asked for.
 #[inline]
-fn origin_of_reference(t: TypeId, any: bool) -> Option<RecursionId> {
+fn origin_of_reference(t: TypeId, or_later: bool) -> Option<RecursionId> {
     let flags = t.object_flags();
     let from_type_node = flags.intersects(ObjectFlags::FROM_TYPE_NODE)
         && !flags.intersects(ObjectFlags::NOT_FROM_TYPE_NODE)
-        && !any;
+        && !or_later;
     if !flags.intersects(ObjectFlags::REFERENCE)
         || flags.intersects(ObjectFlags::OBJECT_LITERAL | ObjectFlags::ARRAY_LITERAL)
         || from_type_node
@@ -545,8 +547,6 @@ impl Checker {
     #[inline(never)]
     pub fn cycle_decides(&mut self) {
         self.cycle_decides = true;
-        let decides = &self.job_order.own_decides;
-        decides.set(decides.get() | 1 << 30);
         self.never_final();
     }
 
@@ -623,15 +623,12 @@ impl Checker {
         );
         let rb = &mut *r.borrow_mut();
         let (second, other_error) = take(rb, None);
-        if std::env::var("GOPORT_SIGN_LOG").is_ok() {
-            eprintln!("DOUBT {:?} own {is_own} open {is_open} {:?} other {:?} same error {}", source_file_file_name(self.job_order.file), answer != Ternary::FALSE, other_answer != Ternary::FALSE, is_same_error(&error, &other_error));
-        }
         if (answer == Ternary::FALSE) != (other_answer == Ternary::FALSE)
             || self.reliability_flags != flags
             || !is_same_error(&error, &other_error)
         {
             if is_own {
-                self.own_order_decides(4);
+                self.own_order_decides();
             } else {
                 self.first_decides();
             }
@@ -754,29 +751,30 @@ impl Checker {
     }
 
     /// Go's `isDeeplyNestedType` (relater.go:766) for type references. Another
-    /// type has the same recursion identity for each creator.
+    /// type has the same recursion identity for each creator. `or_later`: also
+    /// for creators that nobody knows yet.
     #[inline(never)]
     pub(super) fn is_nested_with_other_creators(
         &mut self,
         t: TypeId,
         stack: &[TypeId],
         max_depth: usize,
-        any: bool,
+        or_later: bool,
     ) -> bool {
         let target = self.get_recursion_identity_target(t);
         if target.flags().intersects(TypeFlags::INTERSECTION) {
             return target
                 .types()
                 .into_iter()
-                .any(|t| self.is_nested_with_other_creators(t, stack, max_depth, any));
+                .any(|t| self.is_nested_with_other_creators(t, stack, max_depth, or_later));
         }
-        let Some(origin) = origin_of_reference(target, any) else {
+        let Some(origin) = origin_of_reference(target, or_later) else {
             return false;
         };
         let mut count = 0;
         let mut last = None;
         for &t in stack {
-            if self.has_origin(t, origin, any) {
+            if self.has_origin(t, origin, or_later) {
                 let is_newer = last.is_none_or(|last| self.can_be_newer(t, last));
                 count += usize::from(is_newer);
                 last = Some(t);
@@ -785,15 +783,15 @@ impl Checker {
         count >= max_depth
     }
 
-    fn has_origin(&mut self, t: TypeId, origin: RecursionId, any: bool) -> bool {
+    fn has_origin(&mut self, t: TypeId, origin: RecursionId, or_later: bool) -> bool {
         let target = self.get_recursion_identity_target(t);
         if target.flags().intersects(TypeFlags::INTERSECTION) {
             return target
                 .types()
                 .into_iter()
-                .any(|t| self.has_origin(t, origin, any));
+                .any(|t| self.has_origin(t, origin, or_later));
         }
-        origin_of_reference(target, any) == Some(origin)
+        origin_of_reference(target, or_later) == Some(origin)
     }
 
     /// Go `relation.set(key, result)` for a result of a comparison. In a doubt

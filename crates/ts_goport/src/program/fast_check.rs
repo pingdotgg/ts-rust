@@ -52,13 +52,14 @@
 //! checks that file first (`ForeignNodes::hidden_uses`).
 
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Condvar;
 
 use super::file_jobs::FileJobs;
 use super::file_queue::FileQueue;
 use super::*;
 use crate::checker::file_job::{CYCLE_CODES, ForeignNodes, Others};
+use crate::checker::job_order::Firsts;
 use crate::checker::store_stats::Stats;
 use crate::emitter::program_emit::PrintedFile;
 use crate::gostd::slices::stable_sort_by;
@@ -149,9 +150,6 @@ struct Checked {
 /// The number is the same in each run.
 const MOST_TYPES: u32 = 8_000;
 
-/// EXPERIMENT: the kinds of own orders that need a check after the line.
-const OWN_BITS: u32 = 1 | 2 | 4 | 16 | 32 | 64 | 1 << 27;
-
 /// Why `check_alone` has no answer.
 const ENDS_EARLY: &str = "the check has ended";
 
@@ -183,12 +181,23 @@ impl AsGo {
     }
 }
 
-/// A checker of Go checks the files of `line`. A thread of a checker calls it.
-fn check_line(me: usize, line: Vec<Node>, check: Check) -> Vec<AsGo> {
+/// A checker of Go checks the files of `line`. The result of each one for which
+/// `wants` is true. A thread of a checker calls it.
+fn check_line(
+    me: usize,
+    line: Vec<Node>,
+    wants: impl Fn(Node) -> bool,
+    check: Check,
+) -> Vec<AsGo> {
     let mut checker = Checker::as_go(me);
     let (results, _) = with_lookups(|| {
-        let results = line.into_iter();
-        let results = results.map(|file| AsGo::new(&mut checker, file, check));
+        let results = line.into_iter().filter_map(|file| {
+            if wants(file) {
+                return Some(AsGo::new(&mut checker, file, check));
+            }
+            check(&mut checker, file);
+            None
+        });
         results.collect()
     });
     // The start of `checker`, which shares nothing, has ended this for the thread.
@@ -293,6 +302,8 @@ struct State {
     open_orders: Vec<(usize, Vec<usize>)>,
     /// The errors that jobs found in other files.
     later_errors: Vec<LaterError>,
+    /// The files that have any (`Checker::note_first`).
+    firsts: Vec<(usize, Firsts)>,
     /// How many values only one job knows, for all files that are done. When all
     /// files use a constant that needs itself (TS7022), each job computes all
     /// that depends on it again: 1,000 values for each file and more. Sentry
@@ -511,14 +522,15 @@ impl Pass {
             eprintln!("SIGN file {} {:.1} ms", self.name(i), begin.elapsed().as_secs_f64() * 1e3);
         }
         checker.end_restrictive_forms();
-        let own = checker.job_order.own_decides.take();
-        if own != 0 && std::env::var("GOPORT_SIGN_LOG").is_ok() {
+        let own = checker.job_order.own_order_decides.take();
+        if own && std::env::var("GOPORT_SIGN_LOG").is_ok() {
             let line = super::line_before(file).len();
-            eprintln!("SIGN own {} {:.1} ms, bits {own}, line {line}, sign {}", self.name(i), begin.elapsed().as_secs_f64() * 1e3, checker.has_sign());
+            eprintln!("SIGN own {} {:.1} ms, line {line}, sign {}", self.name(i), begin.elapsed().as_secs_f64() * 1e3, checker.has_sign());
         }
+        let firsts = checker.job_order.firsts.take();
         let has_limit = checker.limit_decides.take();
         // Without a line this job has the order of Go.
-        let own_decides = own & (OWN_BITS | std::env::var("GOPORT_SIGN_BITS").map_or(0, |it| it.parse().unwrap())) != 0 && !super::line_before(file).is_empty();
+        let own_decides = own && !super::line_before(file).is_empty();
         let mut has_sign = checker.first_file_decides.take() || has_limit || own_decides;
         let open_imports = checker.job_order.open_imports.take();
         let is_open = checker.has_open_order.take() || !self.know_order(i, open_imports);
@@ -618,6 +630,9 @@ impl Pass {
         state.queue.done(i);
         state.open -= 1;
         state.private += private;
+        if !firsts.is_empty() {
+            state.firsts.push((i, firsts));
+        }
         if state.private > self.most_private && !self.is_stopped() {
             // The way of Go is faster then.
             cause = cause.or(Some("too many values that only one job knows"));
@@ -761,7 +776,7 @@ impl Pass {
         let jobs = lines.iter().enumerate().map(|(at, line)| {
             let line = line.iter().map(|&i| self.files[i]).collect();
             let me = at % workers;
-            send_thread_job(me, move || check_line(me, line, check))
+            send_thread_job(me, move || check_line(me, line, |_| true, check))
         });
         let results = wait_jobs(jobs.collect());
         lines
@@ -769,6 +784,52 @@ impl Pass {
             .into_iter()
             .zip(results.into_iter().flatten())
             .collect()
+    }
+
+    /// The files for which another file of their line has asked a question first,
+    /// and got another answer (`Checker::note_first`).
+    fn ask_who_is_first(&self, firsts: &[(usize, Firsts)]) -> BTreeSet<usize> {
+        let mut questions: FxHashMap<u64, Vec<(usize, u64)>> = FxHashMap::default();
+        for (file, firsts) in firsts {
+            for (&question, &answer) in firsts {
+                questions.entry(question).or_default().push((*file, answer));
+            }
+        }
+        let mut late = BTreeSet::new();
+        for mut asked in questions.into_values() {
+            if asked.iter().all(|it| it.1 == asked[0].1) {
+                continue;
+            }
+            asked.sort_unstable_by_key(|it| place_in_line(self.files[it.0]));
+            let line = |it: &(usize, u64)| place_in_line(self.files[it.0]).0;
+            for asked in asked.chunk_by(|a, b| line(a) == line(b)) {
+                let others = asked.iter().filter(|it| it.1 != asked[0].1);
+                late.extend(others.map(|it| it.0));
+            }
+        }
+        late
+    }
+
+    /// The results of `files` after the files before them in their lines.
+    fn check_in_lines(&self, files: &BTreeSet<usize>, check: Check) -> Vec<(usize, AsGo)> {
+        let mut lines: BTreeMap<usize, BTreeMap<usize, usize>> = BTreeMap::new();
+        for &i in files {
+            let (line, at) = place_in_line(self.files[i]);
+            lines.entry(line).or_default().insert(at, i);
+        }
+        let workers = checker_count();
+        let jobs = lines.values().enumerate().map(|(at, wanted)| {
+            let last = *wanted.values().next_back().expect("not empty");
+            let mut line = super::line_before(self.files[last]);
+            line.push(self.files[last]);
+            let wanted: Vec<_> = wanted.values().map(|&i| self.files[i]).collect();
+            let me = at % workers;
+            let wants = move |file| wanted.contains(&file);
+            send_thread_job(me, move || check_line(me, line, wants, check))
+        });
+        let results = wait_jobs(jobs.collect()).into_iter().flatten();
+        let files = lines.values().flat_map(|wanted| wanted.values().copied());
+        files.zip(results).collect()
     }
 
     /// Tests the facts of the checkers after the last file, or when the pass
@@ -848,6 +909,15 @@ impl Pass {
                 error,
             })
         }));
+        let begin = std::time::Instant::now();
+        let late = self.ask_who_is_first(&state.firsts);
+        if std::env::var("GOPORT_SIGN_LOG").is_ok() {
+            let lines: BTreeSet<_> = late.iter().map(|&i| place_in_line(self.files[i]).0).collect();
+            eprintln!("SIGN late {} files in {} lines of {} files with a question, {:.1} ms", late.len(), lines.len(), state.firsts.len(), begin.elapsed().as_secs_f64() * 1e3);
+            if std::env::var("GOPORT_SIGN_LOG").unwrap() == "2" {
+                for &i in &late { eprintln!("SIGN latefile {}", self.name(i)); }
+            }
+        }
         let limits = std::mem::take(&mut state.limits);
         let mut again = if self.order_shows(&state) {
             std::mem::take(&mut state.cycles)
@@ -867,7 +937,9 @@ impl Pass {
             }
         }
         drop(state);
-        for (file, AsGo { checked, others }) in self.check_again(again, check) {
+        let mut found = self.check_again(again, check);
+        found.extend(self.check_in_lines(&late, check));
+        for (file, AsGo { checked, others }) in found {
             results[file] = checked;
             errors.retain(|error| error.job != file || error.is_public);
             errors.extend(others.into_iter().filter_map(|error| {

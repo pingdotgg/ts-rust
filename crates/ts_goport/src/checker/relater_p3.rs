@@ -290,12 +290,7 @@ impl Checker {
     // Go: checker/relater.go:2049 getTypePredicateOfSignature
     pub fn get_type_predicate_of_signature(&mut self, sig: SignatureId) -> TypePredicateId {
         let slot = sig.resolved_type_predicate();
-        let reads = self.unfinished_reads();
         let mut resolved = self.get(slot);
-        if resolved == self.no_type_predicate && self.unfinished_reads() != reads {
-            let decides = &self.job_order.own_decides;
-            decides.set(decides.get() | 1 << 31);
-        }
         if resolved.is_nil() {
             if Self::can_infer_type_predicate(sig) {
                 let frame = self.begin_fact(slot);
@@ -514,7 +509,7 @@ impl Checker {
             ) >= 0;
         if resolving && (asker.is_nil() || signature.declaration() != asker) {
             // Who asks after the evaluation gets the type.
-            self.own_order_decides(1 << 14);
+            self.never_final();
         }
         resolving
     }

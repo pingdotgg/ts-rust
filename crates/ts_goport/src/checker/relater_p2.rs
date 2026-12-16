@@ -1211,7 +1211,7 @@ impl Checker {
         if let (Some(open), Some(resolution)) = (open, resolution)
             && resolution.time > open.time
         {
-            self.own_order_decides(1 << 21);
+            self.never_final();
         }
     }
 
@@ -1242,10 +1242,9 @@ impl Checker {
         if self.has_checked(Once::Variances, first) {
             return;
         }
+        self.note_first(first, if is_right { first } else { symbol });
         if is_right {
             let _ = self.first_check(Once::Variances, first);
-            let decides = &self.job_order.own_decides;
-            decides.set(decides.get() | 1 << 27);
         } else {
             self.first_decides();
         }

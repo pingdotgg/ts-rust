@@ -693,7 +693,7 @@ impl Checker {
             if self.is_restrictive_in_job(t) {
                 if self.get_distributive_constraint(t).is_some() {
                     // Another job can get that one.
-                    self.own_order_decides(1024);
+                    self.never_final();
                 }
             } else if self.get_distributive_constraint(t).is_some() {
                 self.need_distributive_constraint(t);
@@ -2038,7 +2038,7 @@ impl Checker {
             && !is_parameter_typed_by_context(node)
             && has_default_in_part(node.name());
         if is_open {
-            self.own_order_decides(2048);
+            self.never_final();
         }
         if check_mode == CheckMode::NORMAL || is_after_call {
             // We can use a cached resolved type if no optionality was included in that type.

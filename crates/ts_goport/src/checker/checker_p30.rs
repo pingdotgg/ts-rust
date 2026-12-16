@@ -1099,12 +1099,7 @@ impl Checker {
             known = self.try_constraint_of_start(t);
         }
         if known != constraint {
-            if std::env::var("GOPORT_SIGN_LOG").is_ok_and(|it| it == "3") {
-                let text = |c: &mut Checker, t: TypeId| if t.is_nil() { "nil".to_string() } else { let mut s = c.type_to_string_exported(t); s.truncate(120); format!("{s}#{}", t.number()) };
-                let texts = [t, known, constraint].map(|t| text(self, t));
-                eprintln!("CONSTRAINT {} of {} known {} own {}", source_file_file_name(self.job_order.file), texts[0], texts[1], texts[2]);
-            }
-            self.own_order_decides(256);
+            self.never_final();
         }
     }
 
@@ -1279,7 +1274,7 @@ impl Checker {
                 // A checker of other files can have this one.
                 let other = self.get_distributive_constraint(t);
                 if other.is_some() && self.try_base_constraint(other) != base {
-                    self.own_order_decides(512);
+                    self.never_final();
                 }
             }
             return base;

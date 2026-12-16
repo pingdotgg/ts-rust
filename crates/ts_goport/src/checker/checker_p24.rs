@@ -978,7 +978,7 @@ impl Checker {
                     && self.some_property_reduces_to_never(t);
                 if is_never && self.unfinished_reads() != reads {
                     // Who has seen the flag has another answer.
-                    self.own_order_decides(1 << 17);
+                    self.never_final();
                 }
                 reduced = if is_never { self.never_type } else { t };
                 reduced = self.settle_part(frame, ReducedIntersection(t), reduced);

@@ -199,7 +199,7 @@ impl Checker {
             let is_open = self.unfinished_reads() != reads && self.has_read_unfinished();
             let frame = self.begin_fact(slot);
             if is_open {
-                self.own_order_decides(1 << 16);
+                self.never_final();
             }
             if includes.intersects(TypeFlags::UNION) {
                 let reduced = self.intersect_unions_of_primitive_types(&mut type_set);
@@ -757,7 +757,7 @@ impl Checker {
             lazy::touch();
             self.managed_memo.note_other();
             if self.shared_rules.known && self.can_be_empty(t) {
-                self.own_order_decides(128);
+                self.never_final();
             }
         }
         empty
@@ -771,7 +771,7 @@ impl Checker {
             .rfind(|members| members.0 == t)
             .is_some_and(|&(_, so_far)| self.is_empty_resolved_type(t, so_far));
         if is_empty {
-            self.own_order_decides(1 << 20);
+            self.never_final();
         }
         is_empty
     }
