@@ -15,20 +15,32 @@ impl Checker {
         contextual_type: TypeId,
     ) -> TypeId {
         let initializer = declaration.initializer();
+        let is_parameter = is_parameter_declaration(get_root_declaration(declaration));
         let mut t = self.get_quick_type_of_expression(initializer);
         if t.is_nil() {
-            if contextual_type.is_some() {
-                t = self.check_expression_with_contextual_type(
-                    initializer,
-                    contextual_type,
-                    InferenceContextId::NIL, /*inferenceContext*/
-                    check_mode,
-                );
+            let check = |c: &mut Self| {
+                if contextual_type.is_some() {
+                    return c.check_expression_with_contextual_type(
+                        initializer,
+                        contextual_type,
+                        InferenceContextId::NIL, /*inferenceContext*/
+                        check_mode,
+                    );
+                }
+                c.check_expression_cached_ex(initializer, check_mode)
+            };
+            // The check of a parameter of a function without a body ends before
+            // the initializer (`check_variable_like_declaration`).
+            let has_no_check = is_parameter
+                && self.has_frames()
+                && node_is_missing(get_containing_function(declaration).body());
+            t = if has_no_check {
+                self.report_to_reader(check)
             } else {
-                t = self.check_expression_cached_ex(initializer, check_mode);
-            }
+                check(self)
+            };
         }
-        if is_parameter_declaration(get_root_declaration(declaration)) {
+        if is_parameter {
             let name = declaration.name();
             match name.kind() {
                 SyntaxKind::ObjectBindingPattern => {
