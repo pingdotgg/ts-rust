@@ -17,6 +17,8 @@ pub(crate) struct OpenVariances {
     /// The places in the variance stack of the types whose known variances
     /// are computed again (`Checker::marker_matters`).
     again: Vec<usize>,
+    /// For whose variances this job has made marker types, and when.
+    asked: FxHashMap<SymbolId, Time>,
     test: VarianceTest,
     /// A computation of variances has asked if a type is a marker, and the
     /// answer depends on what the checker did before.
@@ -28,6 +30,7 @@ impl OpenVariances {
     #[inline]
     pub(super) fn lose(&mut self, start: Time) {
         self.markers.retain(|it| it.time < start);
+        self.asked.retain(|_, time| *time < start);
     }
 }
 
@@ -1437,6 +1440,7 @@ impl Checker {
                 time,
             };
             self.open_variances.markers.push(marker);
+            self.open_variances.asked.entry(symbol).or_insert(time);
         }
         result
     }
@@ -1467,6 +1471,16 @@ impl Checker {
             t.target().symbol()
         };
         if self.marker_matters(symbol) {
+            if let Some(&time) = self.open_variances.asked.get(&symbol) {
+                // This job has asked. When the running computation has, each
+                // job does it there.
+                if (self.variance_stack.last()).is_some_and(|open| open.time < time) {
+                    self.depends_on(time);
+                } else {
+                    self.never_final();
+                }
+                return true;
+            }
             // Each answer can be right for Go. Say that nobody has asked.
             if let Some(open) = self.variance_stack.last() {
                 self.depends_on(open.time);
