@@ -274,7 +274,7 @@ impl Checker {
     /// The import that can have made `t` first, or nil. When one checker of Go
     /// has both files, it checks the import before the importer, so `t` has
     /// the order of the import.
-    fn import_with(&self, t: TypeId) -> Node {
+    pub fn import_with(&self, t: TypeId) -> Node {
         let import = self.last_import_of(t);
         if import.is_some() && goes_before(import, self.job_order.file) {
             import
