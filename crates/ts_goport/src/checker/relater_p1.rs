@@ -2266,10 +2266,12 @@ impl Checker {
 
     // PORT: the second half of Go `getRecursionIdentityTarget`. Go calls
     // itself. The modifiers type of a circular mapped type can be the type
-    // itself, and then the Go stack ends.
+    // itself, and then the Go stack ends: it has at most 2^29 bytes, and a
+    // frame of this function has 2^5. A chain of new types ends before that,
+    // at the limit of instantiations.
     #[inline(never)]
     fn get_recursion_identity_target_of_mapped_type(&mut self, mut t: TypeId) -> TypeId {
-        for _ in 0..1_000_000 {
+        for _ in 0..1 << 24 {
             if t.flags().intersects(TypeFlags::INDEXED_ACCESS) {
                 t = t.as_indexed_access_type().object_type();
                 continue;
