@@ -35,6 +35,8 @@ impl Checker {
 pub struct SharedFlow {
     /// The oldest unfinished state that the type depends on.
     pub low: Time,
+    /// The time when the walk has found it.
+    pub made: Time,
     pub flow: FlowNodeId,
     pub flow_type: FlowType,
 }
@@ -335,6 +337,7 @@ impl Checker {
                 // Record visited node and the associated type in the cache.
                 self.shared_flows.push(SharedFlow {
                     low: self.low_for_cache(),
+                    made: self.now(),
                     flow: shared_flow,
                     flow_type: t,
                 });

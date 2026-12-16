@@ -708,7 +708,7 @@ impl Checker {
             return self.new_flow_type(result, true /*incomplete*/);
         }
         FlowType {
-            t: self.set(FlowLoopType(key), result),
+            t: self.set_loop_type(key, result),
             incomplete: false,
         }
     }

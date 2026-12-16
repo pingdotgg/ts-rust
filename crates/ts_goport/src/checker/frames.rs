@@ -43,6 +43,8 @@
 //!   is the facts in an object at offset 44.
 //! - `GOPORT_STORE_PAUSE=<seed>`, in a build with the feature `stress`: the
 //!   threads stop at random places (`goport_cell::stress`).
+//! - `GOPORT_STORE_LOSE=<count>`, in the same build: one of `count` statements
+//!   is lost for no reason. It runs again and must find the same errors.
 
 use crate::checker::checker_p01::{
     AssignmentReducedKey, CachedSignatureKey, CachedTypeKey, DiscriminatedContextualTypeKey,
@@ -1000,6 +1002,8 @@ pub struct Frames {
     contexts: Vec<(Time, InferenceContextId)>,
     /// The newest loop that was read (`Checker::reads_loop`).
     read_loop: Cell<Time>,
+    /// The loops of `flow_loop_types`, oldest first (`Checker::set_loop_type`).
+    loops: Vec<FlowLoopKey>,
     /// `own_kinds` is not empty.
     has_own_kinds: bool,
     maps: Maps,
@@ -1061,8 +1065,9 @@ fn own_kinds() -> &'static Kinds {
 pub struct FlowTypeCache {
     /// With the `low` of each.
     types: FxHashMap<Node, (TypeId, Time)>,
-    /// The nodes with a type that is not final.
-    unfinished: Vec<Node>,
+    /// The nodes with a type that is not final, and the time when it was
+    /// found.
+    unfinished: Vec<(Node, Time)>,
 }
 
 impl FlowTypeCache {
@@ -1070,10 +1075,10 @@ impl FlowTypeCache {
         self.types.get(&node).copied()
     }
 
-    pub(crate) fn insert(&mut self, node: Node, t: TypeId, low: Time) {
+    pub(crate) fn insert(&mut self, node: Node, t: TypeId, low: Time, now: Time) {
         self.types.insert(node, (t, low));
         if low != FINAL {
-            self.unfinished.push(node);
+            self.unfinished.push((node, now));
         }
     }
 
@@ -1082,8 +1087,10 @@ impl FlowTypeCache {
         self.unfinished.clear();
     }
 
-    fn drop_unfinished(&mut self) {
-        for node in self.unfinished.drain(..) {
+    /// Drops what is not final and was found since `start`.
+    fn drop_unfinished(&mut self, start: Time) {
+        let first = (self.unfinished).partition_point(|&(_, made)| made < start);
+        for (node, _) in self.unfinished.drain(first..) {
             if self.types.get(&node).is_some_and(|&(_, low)| low != FINAL) {
                 self.types.remove(&node);
             }
@@ -1115,6 +1122,7 @@ impl Frames {
             costs: RefCell::default(),
             contexts: Vec::new(),
             read_loop: Cell::new(0),
+            loops: Vec::new(),
             has_own_kinds: HAS_STORE && on && (own_kinds().kinds | own_kinds().fields) != 0,
             maps: Maps::new(on),
             instantiations: Instantiations::new(on),
@@ -1156,6 +1164,7 @@ impl Frames {
         // Only this checker has them, and a loop can have another type when
         // the job of another file asks for it in another order.
         self.maps.flow_loop_types = Table::default();
+        self.loops.clear();
     }
 
     /// At least the length of Go `flowLoopCache` and `unionOfUnionTypes`, for
@@ -1175,6 +1184,8 @@ pub(crate) struct EmitStatement {
     changes: u32,
     /// `lookup_count` at the start.
     lookups: usize,
+    /// The number of loops with a type at the start.
+    loops: usize,
     /// `Outputs::visible` at the start.
     visible: Visible,
 }
@@ -1720,17 +1731,20 @@ impl Checker {
     fn lose_memos(&mut self, start: Time) {
         self.open_variances.lose(start);
         if self.frames.values.has_cached(start) {
-            self.clear_unfinished_caches();
+            self.clear_unfinished_caches(start);
         }
     }
 
     // A cache must be here when it uses `low_for_cache`.
     #[inline(never)]
-    fn clear_unfinished_caches(&mut self) {
-        self.flow_type_cache.drop_unfinished();
+    fn clear_unfinished_caches(&mut self, start: Time) {
+        // The flow analysis that still runs must not find a type that it had
+        // before in another way. While a loop is open, the same question has
+        // another answer later, and Go takes the first one.
+        self.flow_type_cache.drop_unfinished(start);
         self.clear_active_mapper_caches();
         for shared in &mut self.shared_flows {
-            if shared.low != FINAL {
+            if shared.low != FINAL && shared.made >= start {
                 // No flow node has this handle.
                 shared.flow = FlowNodeId::NIL;
             }
@@ -1762,6 +1776,7 @@ impl Checker {
         }
         let mark = self.job.changes();
         let lookups = lookup_count();
+        let loops = self.frames.loops.len();
         for round in 0.. {
             // A fault: the values of the other threads must fit together. It
             // ends with values that can be a mix.
@@ -1771,6 +1786,10 @@ impl Checker {
             }
             let statement = self.frames.values.begin_statement(is_last);
             run(self);
+            #[cfg(feature = "stress")]
+            if round == 0 && goport_cell::stress::loses_statement() {
+                self.frames.values.lose();
+            }
             if self.end_quiet_statement(&statement)
                 || !self.end_statement(statement)
                 // Nobody asks for its errors any more.
@@ -1782,6 +1801,7 @@ impl Checker {
             }
             self.undo_job(mark);
             self.forget_specifiers(lookups);
+            self.forget_loops(loops);
             // The statement counts from 0 again, also what it has paid.
             self.frames.costs.get_mut().forget();
         }
@@ -1793,6 +1813,24 @@ impl Checker {
         forget_lookups(count);
         // It has the specifiers, and would find them without a lookup.
         self.type_to_string_nodebuilder = None;
+    }
+
+    /// As `set` for the type of a loop, which only this job knows.
+    pub(super) fn set_loop_type(&mut self, key: FlowLoopKey, t: TypeId) -> TypeId {
+        if self.has_frames() {
+            self.frames.loops.push(key);
+        }
+        self.set(FlowLoopType(key), t)
+    }
+
+    /// Forgets the types of all loops but the first `count`. The reference that
+    /// asks for a loop first can get another type than the next ones
+    /// (`check_partial_type`). So a statement that runs again must not know
+    /// what it has found before.
+    fn forget_loops(&mut self, count: usize) {
+        for key in self.frames.loops.split_off(count) {
+            FlowLoopType(key).store(self, TypeId::NIL);
+        }
     }
 
     /// `run_statement` in two parts, for the transforms of an emit: they borrow
@@ -1807,6 +1845,7 @@ impl Checker {
         EmitStatement {
             changes: self.job.changes(),
             lookups: lookup_count(),
+            loops: self.frames.loops.len(),
             visible,
             statement: self.frames.values.begin_statement(round == 10),
         }
@@ -1821,6 +1860,7 @@ impl Checker {
             self.job.undo(emit.changes);
             self.job.outputs().visible = emit.visible;
             self.forget_specifiers(emit.lookups);
+            self.forget_loops(emit.loops);
             self.frames.costs.get_mut().forget();
         }
         is_good
@@ -1835,7 +1875,7 @@ impl Checker {
             return false;
         }
         if self.frames.values.has_cached(start) && self.frames.values.is_idle() {
-            self.clear_unfinished_caches();
+            self.clear_unfinished_caches(0);
         }
         true
     }
