@@ -5,6 +5,7 @@
 //! re-exports them.
 
 use std::borrow::Cow;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// First surrogate code point. It maps to `LONE_SURROGATE_UNIT_BASE`.
 const SURROGATE_HIGH_START: u32 = 0xD800;
@@ -313,6 +314,7 @@ pub fn go_string_from_bytes(bytes: Vec<u8>) -> String {
     match String::from_utf8(bytes) {
         Ok(text) => go_string_from_utf8(text),
         Err(err) => {
+            ANY_UNIT.store(true, Ordering::Relaxed);
             let bytes = err.into_bytes();
             let mut out = String::with_capacity(bytes.len() + bytes.len() / 8);
             // Every byte of an invalid chunk is one Go RuneError of size 1:
@@ -339,6 +341,7 @@ pub fn go_string_from_utf8(text: String) -> String {
     if !contains_go_string_marker(&text) {
         return text;
     }
+    ANY_UNIT.store(true, Ordering::Relaxed);
     let mut out = String::with_capacity(text.len() + 8);
     push_go_string_from_utf8(&mut out, &text);
     out
@@ -443,6 +446,19 @@ pub fn go_len(s: &str) -> usize {
         next = find_go_string_marker(bytes, at + size);
     }
     bytes.len() - extra
+}
+
+/// True when this process made a text that holds a unit (`GO_STRING_MARKER`).
+static ANY_UNIT: AtomicBool = AtomicBool::new(false);
+
+/// `go_len` for the text of a file.
+// PERF: no text is read as long as no text has a unit, which is the rule.
+pub fn go_text_len(text: &str) -> usize {
+    if ANY_UNIT.load(Ordering::Relaxed) {
+        go_len(text)
+    } else {
+        text.len()
+    }
 }
 
 /// Go `strings.Compare(a, b)` on the Go bytes of two port forms.
