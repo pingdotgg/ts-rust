@@ -9,22 +9,25 @@ use crate::execute::incremental::emit_files::ClientWrites;
 use crate::frontend::bundled;
 use crate::frontend::json_ext::{AnyValue, JsonValue};
 use crate::frontend::vfs::{self, Fs};
-use crate::gostd::{Context, GoError, errors};
+use crate::gostd::{Context, GoError, context, errors};
 use crate::ipc::{
-    Conn, Handler, Transport, new_async_conn_with_protocol, new_jsonrpc_protocol,
-    new_pipe_transport, new_stdio_transport, new_sync_conn,
+    Conn, Handler, new_async_conn_with_protocol, new_jsonrpc_protocol, new_pipe_transport,
+    new_stdio_transport, new_sync_conn,
 };
 use crate::lsp::lsproto;
 use crate::project;
 use std::cell::Cell;
 use std::io::{Read, Write};
+use std::sync::Arc;
 use std::time::Duration;
 
 // Go: server.go:18 StdioServerOptions (ts#64818)
 // StdioServerOptions configures the STDIO-based API server.
 // PORT: Go `io.ReadCloser` / `io.WriteCloser` / `io.Writer` are boxed
 // `Read` / `Write` values; a nil one is `None`. `In` and `Async` are Rust
-// keywords, so the fields are `in_` and `async_`. The Go
+// keywords, so the fields are `in_` and `async_`. A read of `in_` that waits
+// must end when the context of `run` is done (`stdio::CancelStdin`). `FS`
+// and `Tuples` are not here: only Go's `wasmreactor` sets them. The Go
 // `contentmapper.Spawner` interface is `Rc<dyn contentmapper::Spawner>`,
 // and a nil one is `None` (tsgo#4712).
 #[derive(Default)]
@@ -137,31 +140,52 @@ impl<F: FnMut()> Drop for Defer<F> {
     }
 }
 
+/// Go `defer c.Close(); stop := context.AfterFunc(ctx, func() { c.Close() });
+/// defer stop()`: `close` runs when `ctx` is done, and when the guard drops.
+fn close_at_end(ctx: &Context, close: Arc<dyn Fn() + Send + Sync>) -> Defer<impl FnMut() + use<>> {
+    let stop = context::after_func(ctx, {
+        let close = close.clone();
+        move || close()
+    });
+    Defer(move || {
+        stop();
+        close();
+    })
+}
+
 impl StdioServer {
-    // Go: server.go:65 Run
-    // Run starts the server and blocks until the connection closes.
+    // Go: server.go:72 Run (ts#64085)
+    // Run starts the server and blocks until the connection closes or ctx is cancelled.
     // PORT: `&mut self` because Accept moves the stdin and stdout handles
     // out of the options.
+    // PORT: Go wraps each protocol in a `cancellableProtocol`. It reads on a
+    // goroutine of its own, because a cancel does not end a read of stdin.
+    // Here the cancel ends the read (`StdioServerOptions::in_`; the close of
+    // a socket), so no message crosses a thread.
     pub fn run(&mut self, ctx: &Context) -> Result<(), GoError> {
-        let transport: Box<dyn Transport> = if !self.options.pipe_path.is_empty() {
-            let t = match new_pipe_transport(&self.options.pipe_path) {
-                Ok(t) => t,
+        let (ctx, cancel) = context::with_cancel(ctx);
+        let ctx = &ctx;
+        let _cancel = Defer(|| cancel());
+        // PORT: the stdio transport does not wait in Accept, and its Close
+        // does nothing.
+        let pipe = if self.options.pipe_path.is_empty() {
+            None
+        } else {
+            match new_pipe_transport(&self.options.pipe_path) {
+                Ok(t) => Some(Arc::new(t)),
                 Err(err) => {
                     return Err(errors::errorf(
                         format!("failed to create pipe transport: {}", err.error()),
                         vec![err],
                     ));
                 }
-            };
-            Box::new(t)
-        } else {
-            let t = new_stdio_transport(self.options.in_.take(), self.options.out.take());
-            Box::new(t)
+            }
         };
-        // defer t.Close()
-        let transport = RefCell::new(transport);
-        let _close_transport = Defer(|| {
-            let _ = transport.borrow_mut().close();
+        let _close_transport = pipe.clone().map(|pipe| {
+            let close = move || {
+                let _ = pipe.close();
+            };
+            close_at_end(ctx, Arc::new(close))
         });
 
         let mut fs: Rc<dyn Fs> = bundled::wrap_fs_exported(vfs::osvfs_fs());
@@ -221,16 +245,25 @@ impl StdioServer {
         });
 
         // Accept connection from transport
-        let accepted = transport.borrow_mut().accept();
+        let accepted = match &pipe {
+            Some(pipe) => pipe.accept(),
+            None => new_stdio_transport(self.options.in_.take(), self.options.out.take()).accept(),
+        };
         let rwc = match accepted {
             Ok(rwc) => rwc,
             Err(err) => {
-                return Err(errors::errorf(
+                let err = errors::errorf(
                     format!("failed to accept connection: {}", err.error()),
                     vec![err],
-                ));
+                );
+                return server_run_error(ctx, Err(err));
             }
         };
+        let connection = rwc.clone();
+        let close = move || {
+            let _ = connection.close();
+        };
+        let _close_connection = close_at_end(ctx, Arc::new(close));
 
         // Create protocol and connection based on async mode
         // PORT: the frees of a message wait until it ends (`FreeAfterMessage`).
@@ -280,7 +313,7 @@ impl StdioServer {
     }
 }
 
-// Go: server.go serverRunError (ts#64276)
+// Go: server.go:220 serverRunError (ts#64276)
 fn server_run_error(ctx: &Context, err: Result<(), GoError>) -> Result<(), GoError> {
     if ctx.err().is_some() {
         return Ok(());

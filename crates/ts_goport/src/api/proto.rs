@@ -5158,6 +5158,12 @@ mod unmarshal_error_tests {
             err_text::<GetSymbolAtPositionParams>(
                 r#"{"snapshot":1,"project":"p","file":"a.ts","position":"x"}"#
             ),
+            r#"failed to unmarshal *api.GetSymbolAtPositionParams: json: cannot unmarshal JSON string into Go project.Handle within "/project""#
+        );
+        assert_eq!(
+            err_text::<GetSymbolAtPositionParams>(
+                r#"{"snapshot":1,"project":1,"file":"a.ts","position":"x"}"#
+            ),
             r#"failed to unmarshal *api.GetSymbolAtPositionParams: json: cannot unmarshal JSON string into Go uint32 within "/position""#
         );
         assert_eq!(

@@ -119,6 +119,9 @@ pub fn run_api(args: &[String]) -> i32 {
             Err(status) => return status.code(),
         };
 
+    // Go: ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+    let (ctx, stop) = notify_context(&context::background());
+
     // PORT: Go `In io.ReadCloser`, `Out io.WriteCloser` and `Err io.Writer`
     // are nil-able interfaces (`None`).
     let mut options = crate::api::StdioServerOptions {
@@ -141,14 +144,12 @@ pub fn run_api(args: &[String]) -> i32 {
         options.pipe_path = flags.pipe_path;
     } else {
         // Go: os.Stdin and os.Stdout (see `execute::tsc::stdio`).
-        options.in_ = Some(Box::new(stdio::Stdin));
+        let done = ctx.done().expect("a context with a cancel");
+        options.in_ = Some(Box::new(stdio::CancelStdin::new(&done)));
         options.out = Some(Box::new(stdio::Stdout));
     }
 
     let mut s = crate::api::new_stdio_server(options);
-
-    // Go: ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-    let (ctx, stop) = notify_context(&context::background());
 
     let result = s.run(&ctx);
     // Go: defer stop()
