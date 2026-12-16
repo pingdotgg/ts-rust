@@ -24,14 +24,8 @@ use goport_util::json_struct;
 // `vfs::FileInfo` is also in the frontend prelude.
 use super::hash::FileInfo;
 
-fn json_error(message: impl Into<String>) -> JsonError {
-    JsonError {
-        message: message.into(),
-    }
-}
-
 fn invalid(what: &str, data: &[u8]) -> JsonError {
-    json_error(format!("invalid {what}: {}", String::from_utf8_lossy(data)))
+    JsonError::new(format!("invalid {what}: {}", String::from_utf8_lossy(data)))
 }
 
 /// The text of one element of a Go `[]*T` slice.
@@ -44,7 +38,7 @@ fn read_elem<'a>(dec: &mut JsonDecoder<'a>) -> Result<&'a [u8], JsonError> {
 }
 
 fn null_elem() -> JsonError {
-    json_error("PORT: null element for a Go pointer")
+    JsonError::new("PORT: null element for a Go pointer")
 }
 
 /// Go `json.Unmarshal(data, &v)` for the nested calls inside the Go
@@ -59,7 +53,7 @@ fn unmarshal_bytes<T: UnmarshalerFrom + Default>(data: &[u8]) -> Result<T, JsonE
 fn read_pair(data: &[u8]) -> Result<(i32, i32), JsonError> {
     match unmarshal_bytes::<Vec<i64>>(data)?[..] {
         [a, b] => Ok((a as i32, b as i32)),
-        _ => Err(json_error("wrong number of array elements")),
+        _ => Err(JsonError::new("wrong number of array elements")),
     }
 }
 
@@ -94,7 +88,7 @@ impl Custom<Json> for CompilerOptionsValue {
                 // PORT: v2 also names the JSON pointer and picks "cannot" or
                 // "unable to" at random; this text has neither (see json.rs).
                 CompilerOptionsValue::Message(_) => {
-                    return Err(json_error(
+                    return Err(JsonError::new(
                         "json: cannot marshal from Go diagnostics.Message: Go struct has no exported fields",
                     ));
                 }
@@ -612,19 +606,19 @@ goport_cell::shape_custom!(Json, BuildInfoDiagnosticsOfFilePtr);
 fn build_info_diagnostics_of_file_from_bytes(
     data: &[u8],
 ) -> Result<BuildInfoDiagnosticsOfFile, JsonError> {
-    let what = "BuildInfoDiagnosticsOfFile";
-    let items: Vec<JsonValue> = unmarshal_bytes(data).map_err(|_| invalid(what, data))?;
+    let items: Vec<JsonValue> =
+        unmarshal_bytes(data).map_err(|_| invalid("BuildInfoDiagnosticsOfFile", data))?;
     let [file_id, diagnostics] = &items[..] else {
-        return Err(json_error(format!(
-            "invalid {what}: expected 2 elements, got {}",
+        return Err(JsonError::new(format!(
+            "invalid BuildInfoDiagnosticsOfFile: expected 2 elements, got {}",
             items.len()
         )));
     };
     Ok(BuildInfoDiagnosticsOfFile {
         file_id: unmarshal_bytes(&file_id.0)
-            .map_err(|e| json_error(format!("invalid fileId in {what}: {e}")))?,
+            .map_err(|e| e.wrapped("invalid fileId in BuildInfoDiagnosticsOfFile"))?,
         diagnostics: unmarshal_bytes(&diagnostics.0)
-            .map_err(|e| json_error(format!("invalid diagnostics in {what}: {e}")))?,
+            .map_err(|e| e.wrapped("invalid diagnostics in BuildInfoDiagnosticsOfFile"))?,
     })
 }
 
@@ -701,7 +695,7 @@ impl Custom<Json> for BuildInfoFilePendingEmit {
             Ok(&[file_id]) => (file_id, FileEmitKind::DTS),
             Ok(&[file_id, emit_kind]) => (file_id, FileEmitKind(emit_kind as u32)),
             Ok(ints) => {
-                return Err(json_error(format!(
+                return Err(JsonError::new(format!(
                     "invalid {what}: expected 1 or 2 integers, got {}",
                     ints.len()
                 )));
@@ -801,14 +795,14 @@ impl Custom<Json> for BuildInfoEmitSignature {
         let mut items: Vec<CompilerOptionsValue> =
             unmarshal_bytes(data).map_err(|_| invalid(what, data))?;
         let [id, signature] = &mut items[..] else {
-            return Err(json_error(format!(
+            return Err(JsonError::new(format!(
                 "invalid {what}: expected 2 elements, got {}",
                 items.len()
             )));
         };
         // Go `BuildInfoFileId(id)` converts float64 to int by truncation.
         let CompilerOptionsValue::Number(id) = id else {
-            return Err(json_error(format!(
+            return Err(JsonError::new(format!(
                 "invalid fileId in {what}: expected float64"
             )));
         };
@@ -824,7 +818,7 @@ impl Custom<Json> for BuildInfoEmitSignature {
                     signature
                 }
                 _ => {
-                    return Err(json_error(format!(
+                    return Err(JsonError::new(format!(
                         "invalid signature in {what}: expected string or []string with 0 or 1 element, got {} elements",
                         list.len()
                     )));
@@ -833,7 +827,7 @@ impl Custom<Json> for BuildInfoEmitSignature {
             signature => signature,
         };
         let CompilerOptionsValue::String(signature) = signature else {
-            return Err(json_error(format!(
+            return Err(JsonError::new(format!(
                 "invalid signature in {what}: expected string or []string"
             )));
         };

@@ -832,8 +832,8 @@ pub struct Checker {
     pub cycle_decides: bool,
     /// Not in Go. Set once at creation.
     pub shared_rules: SharedRules,
-    /// As `cycle_decides`: the tables that
-    /// `get_resolved_members_or_exports_of_symbol` makes now.
+    /// Not in Go: the tables that `get_resolved_members_or_exports_of_symbol`
+    /// makes now. For `cycle_decides` and `merge_can_follow`.
     pub open_tables: Vec<(SymbolId, MembersOrExportsResolutionKind)>,
     /// PERF (identmatch1, not in Go): the count of member resolves of
     /// anonymous object types (ObjectFlags `ANONYMOUS`, so also reverse

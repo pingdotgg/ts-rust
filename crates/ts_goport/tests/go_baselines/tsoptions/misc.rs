@@ -5,8 +5,8 @@
 //! PORT: the Go tests read the fields and `json` tags of
 //! `core.CompilerOptions` by reflection. The port reads the field list from
 //! `compiler_options_field_values` (the production stand-in for that
-//! reflection: exported fields in Go order) and the tags from
-//! `COMPILER_OPTIONS_JSON_FIELDS` (copied from the pinned Go struct).
+//! reflection: exported fields in Go order, with their JSON names) and the
+//! tags from `COMPILER_OPTIONS_JSON_FIELDS` (copied from the pinned Go struct).
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -14,12 +14,12 @@ use ts_goport::frontend::prelude::*;
 
 use super::tsoptionstest::{COMPILER_OPTIONS_JSON_FIELDS, Subtests};
 
-/// Go `field.Tag.Get("json")` for a `core.CompilerOptions` field. Go returns
-/// "" for a field without the tag.
+/// Go `field.Tag.Get("json")` for the `core.CompilerOptions` field with this
+/// JSON name. Go returns "" for a field without the tag.
 fn compiler_options_json_tag(field_name: &str) -> String {
     COMPILER_OPTIONS_JSON_FIELDS
         .iter()
-        .find(|(name, _)| *name == field_name)
+        .find(|(_, tag)| *tag == field_name)
         .map(|(_, tag)| format!("{tag},omitzero"))
         .unwrap_or_default()
 }
