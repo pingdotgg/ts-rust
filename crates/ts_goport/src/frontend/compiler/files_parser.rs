@@ -10,6 +10,7 @@ use goport_cell::once::OnceLock;
 use rustc_hash::FxBuildHasher;
 use std::borrow::Cow;
 use std::cell::Cell;
+use std::collections::VecDeque;
 use std::hash::BuildHasher;
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering as AtomicOrdering};
@@ -644,9 +645,10 @@ impl FilesParser {
                 if let Some(other) = other {
                     other.discard();
                 }
-                PrefetchPool::start(config, workers)
+                PrefetchPool::new(config)
             }
         };
+        pool.add_workers(workers);
         pool.shared
             .count(|c| c.loader_started = Some(std::time::Instant::now()));
         if let Some(cache) = build_host_cache {
@@ -695,7 +697,7 @@ impl FilesParser {
             );
         }
         // The root jobs are queued now, so the added workers start at once.
-        pool.add_workers(extra_worker_count(large));
+        pool.add_workers(workers + extra_worker_count(large));
         self.run_queue(loader, Some(&mut pool));
         self.workers = None;
         // Closes the queue, then waits for the workers.
@@ -709,9 +711,13 @@ impl FilesParser {
             self.load_stats = Some(HostStatCache::Load(shared.stats.clone()));
         }
         // PERF: the state of the workers is freed beside the rest of the
-        // load, as Go's GC frees it; this thread has the last reference now.
+        // load, as Go's GC frees it, or not at all, as the state of the loader.
         // The free thread (`goport-free`) is one for each process.
-        crate::execute::build::build_task::drop_in_background(shared);
+        if super::file_loader::keeps_loader_state() {
+            std::mem::forget(shared);
+        } else {
+            crate::execute::build::build_task::drop_in_background(shared);
+        }
     }
 
     // Go: core/workgroup.go singleThreadedWorkGroup.RunAndWait
@@ -2204,13 +2210,35 @@ impl JobMap {
     }
 }
 
+/// The root files that an early pool gets before its loader starts.
+struct EarlyRoots {
+    /// The names that no worker has taken yet.
+    names: Vec<String>,
+    /// The workers that make jobs of the names that they took
+    /// (`PrefetchShared::queue_roots`).
+    makers: usize,
+    jobs: Vec<Arc<PrefetchJob>>,
+    /// How many of the largest files move up (`PrefetchShared::rank_largest`).
+    largest: usize,
+}
+
+impl EarlyRoots {
+    /// The next names for a worker.
+    fn take(&mut self) -> Vec<String> {
+        const COUNT: usize = 64;
+        self.makers += 1;
+        self.names
+            .split_off(self.names.len().saturating_sub(COUNT))
+    }
+}
+
 #[derive(Default)]
 struct PrefetchQueue {
     /// Jobs no worker has taken yet. Workers take the newest first, but
     /// take `lib.dom.d.ts` before all others. A job that moves up
     /// (`rank_largest`) is pushed again, so it can be in the list twice; a
     /// worker skips a job that is no longer queued.
-    pending: Vec<Arc<PrefetchJob>>,
+    pending: VecDeque<Arc<PrefetchJob>>,
     /// The content-mapped jobs no worker has taken yet, newest first too.
     /// The workers of `PrefetchPool::add_mapped_workers` take only these;
     /// the other workers take them when `pending` is empty.
@@ -2222,10 +2250,10 @@ struct PrefetchQueue {
     /// The root file jobs for the next free worker to rank by file size,
     /// and how many of the largest to move up (`PrefetchShared::rank_roots`).
     rank: Option<(Vec<Arc<PrefetchJob>>, usize)>,
-    /// The root file names of an early pool for the next free worker to
-    /// queue below the other jobs, and how many of the largest move up
-    /// (`PrefetchShared::queue_roots`).
-    roots: Option<(Vec<String>, usize)>,
+    /// The root files of an early pool, until all have a job.
+    roots: Option<EarlyRoots>,
+    /// The workers that run a job or make jobs.
+    busy: usize,
     /// Every job by file name. A file name is queued once. The same map
     /// as `PrefetchShared::jobs`.
     by_name: Arc<JobMap>,
@@ -2332,7 +2360,7 @@ impl PrefetchQueue {
         if job.mapped.is_some() {
             self.mapped.push(job);
         } else {
-            self.pending.push(job);
+            self.pending.push_back(job);
         }
     }
 
@@ -2542,10 +2570,8 @@ struct PrefetchShared {
     ended: Mutex<Vec<Path>>,
     /// Wakes the loader when a worker finds no more work.
     idle: Condvar,
-    /// The workers that can still take a job (`WorkerExit`).
-    running: Mutex<usize>,
-    /// Tells `PrefetchPool::wait` that none can.
-    exited: Condvar,
+    /// Tells `PrefetchPool::wait` that no worker runs a job any more.
+    stopped: Condvar,
     /// `queue.closed`, which a worker reads between resolutions.
     closed: AtomicBool,
     config: PrefetchConfig,
@@ -2722,8 +2748,7 @@ impl PrefetchShared {
             ready: Condvar::new(),
             ended: Mutex::default(),
             idle: Condvar::new(),
-            running: Mutex::default(),
-            exited: Condvar::new(),
+            stopped: Condvar::new(),
             closed: AtomicBool::new(false),
             config,
             stats: OfThreads::new(SharedStatCache::default()),
@@ -2738,12 +2763,17 @@ impl PrefetchShared {
     }
 
     /// Closes the queue: the workers stop after their current job.
+    // PERF: in a process with one program, the workers that wait for a job
+    // sleep until it ends. Else all of them wake now, free their caches and
+    // unmap their stacks, while the checkers start.
     fn close(&self) {
         let mut queue = lock(&self.queue);
         queue.closed = true;
-        queue.sleepers = 0;
         self.closed.store(true, AtomicOrdering::Relaxed);
-        self.ready.notify_all();
+        if !super::file_loader::keeps_loader_state() {
+            queue.sleepers = 0;
+            self.ready.notify_all();
+        }
     }
 
     fn is_closed(&self) -> bool {
@@ -2966,11 +2996,12 @@ impl PrefetchShared {
         ))
     }
 
-    /// Queues the root files of an early pool below the other jobs, and
-    /// ranks them (`rank_largest`).
-    // PERF: a worker does this while the main thread still makes the program.
-    // The main thread then finds each root file with a job.
-    fn queue_roots(&self, names: Vec<String>, largest: usize) {
+    /// Queues the root files `names` of an early pool below the other jobs.
+    /// The last call for the pool has all of them ranked (`rank_largest`).
+    // PERF: the workers do this while the main thread still makes the program.
+    // The main thread then finds each root file with a job. One worker alone
+    // took 8 ms for the 7,000 files of VS Code, and the others had no work.
+    fn queue_roots(&self, names: &[String]) {
         let requests: Vec<_> = names
             .iter()
             .filter_map(|name| self.parse_request(&Path::from(name.as_str())))
@@ -2980,12 +3011,22 @@ impl PrefetchShared {
             .into_iter()
             .filter_map(|request| queue.job_of(request))
             .collect();
-        let count = jobs.len();
-        queue.pending.splice(0..0, jobs.iter().cloned());
-        self.wake(&mut queue, count);
-        self.rank(&mut queue, jobs, largest);
-        drop(queue);
-        self.count(|c| c.early_roots = count);
+        for job in jobs.iter().rev() {
+            queue.pending.push_front(job.clone());
+        }
+        self.wake(&mut queue, jobs.len());
+        let Some(roots) = &mut queue.roots else {
+            return;
+        };
+        roots.jobs.extend(jobs);
+        roots.makers -= 1;
+        if roots.makers == 0
+            && roots.names.is_empty()
+            && let Some(roots) = queue.roots.take()
+        {
+            self.count(|c| c.early_roots = roots.jobs.len());
+            self.rank(&mut queue, roots.jobs, roots.largest);
+        }
     }
 
     /// Queues the files that a parsed file references, so their parses do
@@ -3079,21 +3120,20 @@ struct PrefetchPool {
 }
 
 impl PrefetchPool {
-    fn start(config: PrefetchConfig, workers: usize) -> Self {
-        let mut pool = Self {
+    /// A pool with no workers yet.
+    fn new(config: PrefetchConfig) -> Self {
+        Self {
             shared: OfThreads::new(PrefetchShared::new(config)),
             workers: 0,
             mapped_workers: false,
             handed: false,
             host: LOADER_HOSTS.with(Cell::get),
-        };
-        pool.add_workers(workers);
-        pool
+        }
     }
 
-    /// Starts `workers` more parse workers on the queue of this pool.
+    /// Starts parse workers until this pool has `workers`.
     fn add_workers(&mut self, workers: usize) {
-        self.spawn_workers(workers, false);
+        self.spawn_workers(workers.saturating_sub(self.workers), false);
     }
 
     /// Starts `workers` workers that only take content-mapped jobs. Such a
@@ -3109,7 +3149,6 @@ impl PrefetchPool {
     fn spawn_workers(&mut self, workers: usize, mapped_only: bool) {
         for _ in 0..workers {
             let shared = self.shared.clone();
-            *lock(&self.shared.running) += 1;
             let spawned = std::thread::Builder::new()
                 .name("goport-parse".to_string())
                 .stack_size(crate::gostd::stack::max_stack_size())
@@ -3118,7 +3157,6 @@ impl PrefetchPool {
                 }));
             if spawned.is_err() {
                 // The parse is only less parallel.
-                *lock(&self.shared.running) -= 1;
                 return;
             }
             self.workers += 1;
@@ -3140,15 +3178,15 @@ impl PrefetchPool {
     }
 
     /// Waits until no worker runs a job, after `PrefetchShared::close`.
+    // PERF: not until each worker has ended. That needs a wake of each one,
+    // and first they free their caches (2 ms on a web app).
     fn wait(&self) {
-        let mut running = lock(&self.shared.running);
-        while *running > 0 {
-            running = self
-                .shared
-                .exited
-                .wait(running)
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-        }
+        drop(
+            self.shared
+                .stopped
+                .wait_while(lock(&self.shared.queue), |queue| queue.busy > 0)
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
     }
 }
 
@@ -3235,14 +3273,12 @@ pub fn start_default_lib_prefetch(
         }
         index += 1;
     }
-    let pool = PrefetchPool::start(
-        PrefetchConfig {
-            current_directory: current_directory.to_string(),
-            use_case_sensitive_file_names,
-            default_library_path: default_library_path.clone(),
-        },
-        prefetch_worker_count(),
-    );
+    let mut pool = PrefetchPool::new(PrefetchConfig {
+        current_directory: current_directory.to_string(),
+        use_case_sensitive_file_names,
+        default_library_path: default_library_path.clone(),
+    });
+    let workers = prefetch_worker_count();
     // Set before the root jobs, so the workers resolve and parse them with
     // the program options.
     if roots
@@ -3250,12 +3286,12 @@ pub fn start_default_lib_prefetch(
         && let Some(resolve) = WorkerResolveConfig::of_config(config)
     {
         let _ = pool.shared.resolve.set(Some(resolve));
-        let mut queue = lock(&pool.shared.queue);
-        queue.roots = Some((
-            config.file_names().to_vec(),
-            ROOT_RANK_PER_WORKER * pool.workers,
-        ));
-        pool.shared.wake(&mut queue, 1);
+        lock(&pool.shared.queue).roots = Some(EarlyRoots {
+            names: config.file_names().to_vec(),
+            makers: 0,
+            jobs: Vec::new(),
+            largest: ROOT_RANK_PER_WORKER * workers,
+        });
     }
     pool.shared.queue_names(
         names
@@ -3263,6 +3299,13 @@ pub fn start_default_lib_prefetch(
             .map(|name| normalize_path(&combine_paths(&default_library_path, &[name])).into())
             .collect(),
     );
+    // PERF: the first worker starts with `lib.dom.d.ts`, while this thread
+    // starts the others.
+    pool.add_workers(workers);
+    if roots {
+        let large = crate::program::is_large_load(config.file_names().len());
+        pool.add_workers(workers + extra_worker_count(large));
+    }
     // A pool that no load took stops here.
     if let Some(old) = EARLY_POOL.with(|early| early.borrow_mut().replace(pool)) {
         old.discard();
@@ -3406,9 +3449,9 @@ pub(crate) static MAPPED_WAIT_FOR_WORKER: Mutex<Vec<String>> = Mutex::new(Vec::n
 /// `add_mapped_workers`, which takes only the content-mapped jobs.
 fn run_prefetch_worker(shared: &PrefetchShared, mapped_only: bool) {
     let mut worker = PrefetchWorker::new(shared);
-    // Dropped before `worker`.
-    let _exit = WorkerExit(shared);
-    while let Some(job) = worker.next_job(mapped_only) {
+    let mut was_busy = false;
+    while let Some(job) = worker.next_job(mapped_only, was_busy) {
+        was_busy = true;
         let started = shared.counts.is_some().then(std::time::Instant::now);
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             #[cfg(test)]
@@ -3427,21 +3470,6 @@ fn run_prefetch_worker(shared: &PrefetchShared, mapped_only: bool) {
         lock(&shared.ended).push(job.opts.path.clone());
         if let Some(started) = started {
             shared.count(|c| c.busy += started.elapsed());
-        }
-    }
-}
-
-/// Counts a worker out when its loop ends, also by a panic.
-// PERF: the loader waits for this and not for the end of the thread, which
-// first frees the caches of the worker (2 ms on a web app).
-struct WorkerExit<'s>(&'s PrefetchShared);
-
-impl Drop for WorkerExit<'_> {
-    fn drop(&mut self) {
-        let mut running = lock(&self.0.running);
-        *running -= 1;
-        if *running == 0 {
-            self.0.exited.notify_all();
         }
     }
 }
@@ -3471,34 +3499,44 @@ impl<'s> PrefetchWorker<'s> {
         }
     }
 
-    /// Takes the next job. Waits for one. `None`: the queue is closed.
-    fn next_job(&self, mapped_only: bool) -> Option<Arc<PrefetchJob>> {
+    /// Takes the next job. Waits for one. `None`: the queue is closed. Call it
+    /// with `was_busy` when the job before has ended.
+    fn next_job(&self, mapped_only: bool, mut was_busy: bool) -> Option<Arc<PrefetchJob>> {
         let shared = self.shared;
         let mut queue = lock(&shared.queue);
         loop {
+            queue.busy -= usize::from(std::mem::take(&mut was_busy));
             if queue.closed {
+                if queue.busy == 0 {
+                    shared.stopped.notify_all();
+                }
                 return None;
             }
             let mut job = None;
             if !mapped_only {
                 job = queue.first.take();
                 if job.is_none()
-                    && let Some((names, largest)) = queue.roots.take()
+                    && let Some(roots) = queue.roots.as_mut().filter(|r| !r.names.is_empty())
                 {
+                    let names = roots.take();
+                    queue.busy += 1;
                     drop(queue);
-                    shared.queue_roots(names, largest);
+                    shared.queue_roots(&names);
+                    was_busy = true;
                     queue = lock(&shared.queue);
                     continue;
                 }
                 if job.is_none()
                     && let Some((jobs, count)) = queue.rank.take()
                 {
+                    queue.busy += 1;
                     drop(queue);
                     shared.rank_largest(&*self.fs, jobs, count);
+                    was_busy = true;
                     queue = lock(&shared.queue);
                     continue;
                 }
-                job = job.or_else(|| queue.pending.pop());
+                job = job.or_else(|| queue.pending.pop_back());
             }
             let Some(job) = job.or_else(|| queue.mapped.pop()) else {
                 shared.idle.notify_one();
@@ -3514,6 +3552,7 @@ impl<'s> PrefetchWorker<'s> {
             if matches!(*state, PrefetchState::Queued) {
                 *state = PrefetchState::Running;
                 drop(state);
+                queue.busy += 1;
                 return Some(job);
             }
         }
@@ -5207,14 +5246,11 @@ mod stat_cache_tests {
     fn early_pool_stats_go_to_the_next_host() {
         let new_host = || LoaderStatFs::new(crate::frontend::vfs::osvfs_fs()).host;
         let before = new_host();
-        let pool = PrefetchPool::start(
-            PrefetchConfig {
-                current_directory: "/".to_string(),
-                use_case_sensitive_file_names: true,
-                default_library_path: String::new(),
-            },
-            0,
-        );
+        let pool = PrefetchPool::new(PrefetchConfig {
+            current_directory: "/".to_string(),
+            use_case_sensitive_file_names: true,
+            default_library_path: String::new(),
+        });
         let stats = pool.shared.stats.clone();
         if let Some(old) = EARLY_POOL.with(|early| early.borrow_mut().replace(pool)) {
             old.discard();

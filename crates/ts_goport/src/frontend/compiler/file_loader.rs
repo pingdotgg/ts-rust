@@ -511,7 +511,7 @@ pub fn process_all_program_files(
     // PERF: in a one-program process the loader state (every parse task)
     // lives until the process ends anyway; freeing it is serial work before
     // the bind. Go leaves it to the garbage collector.
-    if FORGET_LOADER_STATE.with(Cell::get) {
+    if keeps_loader_state() {
         std::mem::forget((loader, files_parser));
     }
     (processed_files, module_resolution_error)
@@ -527,6 +527,11 @@ fn process_all_program_files_of(opts: ProgramOptions, single_threaded: bool) -> 
 thread_local! {
     /// Set while `with_loader_state_forgotten` runs.
     static FORGET_LOADER_STATE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Whether this thread loads the program of a one-program process.
+pub(super) fn keeps_loader_state() -> bool {
+    FORGET_LOADER_STATE.with(Cell::get)
 }
 
 /// Runs `f`, in which `process_all_program_files` does not free the loader
