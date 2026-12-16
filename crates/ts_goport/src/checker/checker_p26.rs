@@ -8,7 +8,6 @@ use crate::checker::recheck::Call;
 use crate::jsnum::Number;
 use crate::prelude::*;
 use goport_cell::atom::Known;
-use goport_cell::writers::allow;
 
 const ZERO: Known = Known::new("0");
 const LENGTH: Known = Known::new("length");
@@ -1118,13 +1117,12 @@ impl Checker {
             } else {
                 self.create_computed_enum_type(symbol)
             };
-            if enum_type.flags().intersects(TypeFlags::UNION) {
-                // Another thread can have made the union, for the same symbol.
-                allow(|| {
-                    enum_type.set_flags(enum_type.flags() | TypeFlags::ENUM_LITERAL);
-                    enum_type.set_symbol(symbol);
-                });
-            }
+            // Go sets `ENUM_LITERAL` and the symbol of a union here
+            // (`get_union_type_from_sorted_list`).
+            debug_assert!(
+                !enum_type.flags().intersects(TypeFlags::UNION) || enum_type.symbol() == symbol,
+                "the union of an enum has no symbol"
+            );
             enum_type = self.finish(frame, declared_type, enum_type);
         }
         enum_type

@@ -263,7 +263,7 @@ impl Node {
     #[inline(always)]
     #[must_use]
     pub fn known_id(self) -> u32 {
-        raw::load32(self.bits(), ID)
+        raw::load32_shared(self.bits(), ID)
     }
 }
 

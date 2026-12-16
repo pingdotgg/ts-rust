@@ -1,5 +1,4 @@
 use crate::prelude::*;
-use goport_cell::writers::allow;
 use std::cell::OnceCell;
 use std::rc::Weak;
 
@@ -196,7 +195,7 @@ impl EmitResolver {
 
             let mut next_symbol = SymbolId::NIL;
             for declaration in export_symbol.declarations() {
-                allow(|| c.node_links(declaration).set_is_visible(Tristate::True));
+                c.node_links(declaration).set_is_visible(Tristate::True);
 
                 if is_internal_module_import_equals_declaration(declaration) {
                     // Add the referenced top container visible
@@ -261,7 +260,7 @@ impl Checker {
             };
             // Not right yet in a store: another thread can have written `True`
             // for a name that is exported by now.
-            allow(|| links.set_is_visible(is_visible));
+            links.set_is_visible(is_visible);
         }
         links.is_visible() == Tristate::True
     }
@@ -463,7 +462,7 @@ impl Checker {
         let mut add_visible_alias =
             |c: &mut Checker, declaration: Node, aliasing_statement: Node| {
                 if should_compute_alias_to_make_visible {
-                    allow(|| c.node_links(declaration).set_is_visible(Tristate::True));
+                    c.node_links(declaration).set_is_visible(Tristate::True);
                     aliases_to_make_visible_set.insert(declaration, aliasing_statement);
                 }
             };

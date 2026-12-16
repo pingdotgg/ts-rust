@@ -10,7 +10,7 @@
 
 use crate::atom::Atom;
 use crate::heap::{Bump, NIL, raw, units};
-use crate::list::{Column, Scalar, Word, debug_handle};
+use crate::list::{Column, Scalar, Word, debug_handle, scalar};
 use std::marker::PhantomData;
 
 /// Go `map[string]V` for a `V` of 4 bytes, in insert order. 4 bytes, `Copy`:
@@ -77,17 +77,7 @@ impl<V: 'static> Word for NameMap<V> {
         Self(bits, PhantomData)
     }
 }
-impl<V: 'static> Scalar for NameMap<V> {
-    const SIZE: usize = 4;
-    #[inline(always)]
-    fn load(h: u32, offset: usize) -> Self {
-        Self::from_bits(raw::load32(h, offset))
-    }
-    #[inline(always)]
-    fn store(h: u32, offset: usize, value: Self) {
-        raw::store32(h, offset, value.0);
-    }
-}
+scalar! { NameMap<V>: u32 [V], false, |map| map.0, |bits| Self(bits, PhantomData) }
 
 impl<V> NameMap<V> {
     pub const NIL: Self = Self(NIL, PhantomData);

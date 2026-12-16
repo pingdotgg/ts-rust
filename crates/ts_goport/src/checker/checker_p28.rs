@@ -1331,6 +1331,14 @@ impl Checker {
         {
             t.set_flags(t.flags() | TypeFlags::BOOLEAN);
         }
+        // The declared type of an enum: no type alias has the symbol of an
+        // enum. PORT: Go does this in `getDeclaredTypeOfEnum`, but there
+        // another thread can have the union.
+        let symbol = alias.symbol();
+        if symbol.flags().intersects(SymbolFlags::ENUM) {
+            t.set_flags(t.flags() | TypeFlags::ENUM_LITERAL);
+            t.set_symbol(symbol);
+        }
         self.tables.union_types.insert(&self.heap, key, t)
     }
 

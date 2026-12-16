@@ -36,12 +36,12 @@ heap_struct! {
     pub struct TypeId: (24) {
         // Go: checker/types.go:786 Type
         flags, set_flags: TypeFlags = 0;
-        object_flags, set_object_flags: ObjectFlags = OBJECT_FLAGS;
+        object_flags, set_object_flags: ObjectFlags = OBJECT_FLAGS, bits;
         /// The number of this type in its checker, from 1 in creation order
         /// (`id`). With `SharedRules::heights` the height of this type and
         /// `IS_HEIGHT`, or 0 before the first question for it
         /// (`Checker::type_height`).
-        number, set_number: u32 = 8;
+        number, set_number: u32 = 8, shared;
         symbol, set_symbol: SymbolId = 12;
         alias, set_alias: TypeAliasId = 16;
         /// The Go struct of the data (`TypeKind`).
@@ -72,20 +72,20 @@ heap_struct! {
 /// Fields that only some kinds have. They are separate from `heap_struct!`
 /// above because the size of the object depends on the kind.
 macro_rules! kind_fields {
-    ($($(#[$meta:meta])* $get:ident, $set:ident: $ty:ty = $offset:expr $(, $lazy:ident)?;)*) => {
+    ($($(#[$meta:meta])* $get:ident, $set:ident: $ty:ty = $offset:expr $(, $word:ident)?;)*) => {
         impl TypeId {
             $(
                 $(#[$meta])*
                 #[inline(always)]
                 pub fn $get(self) -> $ty {
                     const { goport_cell::list::check_field::<$ty>($offset, MAX_TYPE_BYTES) };
-                    goport_cell::load_field!($ty, self.bits(), $offset $(, $lazy)?)
+                    goport_cell::load_field!($ty, self.bits(), $offset $(, $word)?)
                 }
                 #[inline(always)]
                 #[cfg_attr(debug_assertions, track_caller)]
                 pub fn $set(self, value: $ty) {
                     debug_assert!($offset < self.kind().bytes(), "{:?} has no {}", self.kind(), stringify!($get));
-                    goport_cell::store_field!($ty, self.bits(), $offset, value $(, $lazy)?);
+                    goport_cell::store_field!($ty, self.bits(), $offset, value $(, $word)?);
                 }
             )*
         }
@@ -104,7 +104,7 @@ kind_fields! {
     /// Not in Go. Shared rule `depth`: how many levels of constraints are
     /// below this type (`base_constraint_in_chain`). The offset of
     /// `literal_kind`. KINDS: as `resolved_base_constraint`.
-    base_constraint_depth, set_base_constraint_depth: u8 = 21;
+    base_constraint_depth, set_base_constraint_depth: u8 = 21, shared;
 
     // Go: checker/types.go:1074 LiteralType
     /// The value of a string literal, or the digits of a bigint literal.
@@ -181,7 +181,7 @@ kind_fields! {
     /// PERF: no Go field. What the members add to `includes` in Go
     /// `addTypesToUnion` (`includes_of_union_members`), or none before it is
     /// known.
-    member_includes, set_member_includes: TypeFlags = 84;
+    member_includes, set_member_includes: TypeFlags = 84, shared;
 
     // Go: checker/types.go:1389 IntersectionType
 
@@ -605,16 +605,16 @@ const _: () = {
 macro_rules! scalar_enum {
     ($ty:ty, $all:expr) => {
         impl goport_cell::list::Scalar for $ty {
-            const SIZE: usize = 1;
+            type Bits = u8;
             #[inline(always)]
-            fn load(h: u32, offset: usize) -> Self {
-                let n = goport_cell::heap::raw::load8(h, offset) as usize;
-                const ALL: &[$ty] = &$all;
-                if n < ALL.len() { ALL[n] } else { ALL[0] }
+            fn to_field(self) -> u8 {
+                self as u8
             }
             #[inline(always)]
-            fn store(h: u32, offset: usize, value: Self) {
-                goport_cell::heap::raw::store8(h, offset, value as u8);
+            fn from_field(bits: u8) -> Self {
+                const ALL: &[$ty] = &$all;
+                let n = usize::from(bits);
+                if n < ALL.len() { ALL[n] } else { ALL[0] }
             }
         }
     };

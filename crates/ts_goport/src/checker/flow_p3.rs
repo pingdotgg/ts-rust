@@ -3,7 +3,6 @@
 //! types, reachability, post-super analysis and assignment marking.
 
 use crate::prelude::*;
-use goport_cell::writers::allow;
 
 impl Checker {
     // Go: checker/flow.go:1876 getReferenceRoot
@@ -1346,7 +1345,7 @@ impl Checker {
                             self.links.mark_last_assignment(links, last_assignment_pos);
                         }
                         if assignment_kind == AssignmentKind::DEFINITE {
-                            allow(|| links.set_has_definite_assignment(true));
+                            links.set_has_definite_assignment(true);
                         }
                     }
                 }

@@ -25,18 +25,18 @@ pub enum Tristate {
 }
 
 impl goport_cell::list::Scalar for Tristate {
-    const SIZE: usize = 1;
+    type Bits = u8;
     #[inline(always)]
-    fn load(h: u32, offset: usize) -> Self {
-        match u8::load(h, offset) {
+    fn to_field(self) -> u8 {
+        self as u8
+    }
+    #[inline(always)]
+    fn from_field(bits: u8) -> Self {
+        match bits {
             0 => Self::Unknown,
             1 => Self::False,
             _ => Self::True,
         }
-    }
-    #[inline(always)]
-    fn store(h: u32, offset: usize, value: Self) {
-        u8::store(h, offset, value as u8);
     }
 }
 

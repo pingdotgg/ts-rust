@@ -112,7 +112,7 @@ heap_struct! {
         type_only_declaration: Node = 16; // First resolved alias declaration that makes the symbol only usable in type constructs
         kept_target: SymbolId = 20; // PERF (not in Go): see `checker.kept_alias_target`.
     ] {
-        referenced, set_referenced: bool = 5; // True if alias symbol has been referenced as a value that can be emitted
+        referenced, set_referenced: bool = 5, shared; // True if alias symbol has been referenced as a value that can be emitted
     }
 
     // Links for module symbols
@@ -196,8 +196,8 @@ heap_struct! {
 
     // Go: checker/types.go:336 ArrayLiteralLinks
     pub struct ArrayLiteralLinks: (16) {
-        first_spread, set_first_spread: i32 = 8; // Index of first spread expression (or -1 if none) + 2
-        last_spread, set_last_spread: i32 = 12; // Index of last spread expression (or -1 if none) + 2
+        first_spread, set_first_spread: i32 = 8, shared; // Index of first spread expression (or -1 if none) + 2
+        last_spread, set_last_spread: i32 = 12, shared; // Index of last spread expression (or -1 if none) + 2
     }
 
     // Links for late-binding containers
@@ -234,7 +234,7 @@ heap_struct! {
         /// Not a fact (`Links::mark_last_assignment`).
         last_pos: u32 = 8;
     ] {
-        has_definite_assignment, set_has_definite_assignment: bool = 5; // Symbol is definitely assigned somewhere
+        has_definite_assignment, set_has_definite_assignment: bool = 5, shared; // Symbol is definitely assigned somewhere
     }
 }
 
@@ -267,10 +267,10 @@ heap_struct! {
         /// Go `flags`: set of flags specific to Node. Not a fact.
         flag_bits: NodeCheckFlags = 8;
     ] {
-        declaration_requires_scope_change, set_declaration_requires_scope_change: Tristate = 5; // Set by `useOuterVariableScopeInParameter` in checker when downlevel emit would change the name resolution scope inside of a parameter.
+        declaration_requires_scope_change, set_declaration_requires_scope_change: Tristate = 5, shared; // Set by `useOuterVariableScopeInParameter` in checker when downlevel emit would change the name resolution scope inside of a parameter.
         // Go: checker/emitresolver.go:26 DeclarationLinks
         /// PORT: Go has a store of its own for this one.
-        is_visible, set_is_visible: Tristate = 7; // if declaration is depended upon by exported declarations
+        is_visible, set_is_visible: Tristate = 7, shared; // if declaration is depended upon by exported declarations
     }
 
     // PORT: Go `SymbolNodeLinks` (types.go:436) is `Checker::linked_symbol`.
