@@ -656,7 +656,9 @@ impl Checker {
         let property_type = if self.should_use_placeholder_for_property(b, property_symbol) {
             self.any_type
         } else {
-            self.get_non_missing_type_of_symbol(property_symbol)
+            let t = self.get_non_missing_type_of_symbol(property_symbol);
+            self.read_type_in_text(property_symbol);
+            t
         };
         let save_enclosing_declaration = nb_ctx(b, |c| c.enclosing_declaration);
         nb_ctx_mut(b, |c| c.enclosing_declaration = Node::NIL);

@@ -592,6 +592,12 @@ impl<P: Copy + PartialEq> Frames<P> {
         (self.running.iter()).all(|running| running.mark == STATEMENT)
     }
 
+    /// The codes of the slots whose computations run.
+    pub fn running_codes(&self) -> impl Iterator<Item = u64> + '_ {
+        let codes = self.running.iter().map(|running| running.code);
+        codes.filter(|&code| code != 0)
+    }
+
     /// The start of the running computation.
     ///
     /// # Panics
