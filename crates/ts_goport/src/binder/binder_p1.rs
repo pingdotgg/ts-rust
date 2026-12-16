@@ -719,6 +719,9 @@ pub fn go_symbol_name(symbol: SymbolId) -> String {
 /// `go_symbol_name` for the name of a private member, else None.
 #[must_use]
 pub fn go_private_name(symbol: SymbolId) -> Option<String> {
+    if !symbol.name().is_internal() {
+        return None;
+    }
     go_private_name_of(symbol.name().as_str(), |key| {
         symbol
             .declarations()

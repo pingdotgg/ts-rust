@@ -28,7 +28,9 @@ tool uses to read the test cases. The binary must have `--features noembed`, as 
                   packages and imports), big (long lists of types, members, cases and overloads), names (members whose names
                   are nearly the same: 1, "+1", [+1], 0x1), jsx (typed components and elements), more (merged
                   declarations, class members, circular declarations, inference, operators and JavaScript), clean (gen and batch
-                  without the statements that have an error: valid code, mostly for the fast modes), print (all syntax with
+                  without the statements that have an error: valid code, mostly for the fast modes), config (config files
+                  with extends, patterns, references and wrong values, and all kinds of command lines), edits (small files that
+                  use each other, with an edit between two incremental runs: only with --modes again,build), print (all syntax with
                   comments and odd line ends: js, d.ts and map files), dts (small modules for the declaration emit)
   -j N            worker processes (default: the core count)
   --modes M,..    only these modes
@@ -49,6 +51,8 @@ Results: diffs.jsonl has one line for each difference. raw/<id>.ts is the progra
 reduction, both as one file in the format of TypeScript's test cases (// @option: value, // @filename: name) with the mode
 in the first line. `check` runs such files again, so a directory of them is a regression test.
 A difference is `new` when the main compiler gives Go's answer, `old` when main has the difference too.
+`one-thread`: ours is the answer of Go with --singleThreaded, but not that of Go's threads. Right only for the order in which
+files load. `none-of-go`: Go gives more than one answer, and none of 60 runs gives ours.
 When Go crashes, ours must crash with the same panic lines and exit code, and with one thread the output before the crash
 must be equal. The name of such a difference is `go crash`, the panic and the line of Go's source.
 Counted apart, not as a difference: programs for which Go gives two answers (up to 60 runs when no switch explains the
@@ -58,6 +62,7 @@ the number of checkers.
 import argparse
 import bisect
 import collections
+import copy
 import hashlib
 import importlib.util
 import itertools
@@ -2555,6 +2560,15 @@ class Project:
             self.files["src/package.json"] = json.dumps({"type": choose(rng, ["module", "commonjs"])})
         for p in self.paths:
             self.files[p] = self.content(p)
+        if rng.random() < 0.1:
+            name = choose(rng, ["lib-es5", "lib-dom", "lib-esnext", "lib-es2015/promise", "lib-dom/iterable", "lib-es2020"])
+            text = "interface Array<T> { length: number; replaced: T } interface Boolean {} interface CallableFunction {} interface Function {} interface IArguments {}\n"
+            text += "interface NewableFunction {} interface Number {} interface Object {} interface RegExp {} interface String {}\n"
+            self.files[f"node_modules/@typescript/{name}/index.d.ts" if rng.random() < 0.7 else f"node_modules/@typescript/{name}.d.ts"] = text
+        if rng.random() < 0.15:
+            self.files["node_modules/tslib/package.json"] = '{ "name": "tslib", "types": "tslib.d.ts" }'
+            helpers = rng.sample(["__extends", "__assign", "__rest", "__decorate", "__awaiter", "__importStar", "__importDefault", "__exportStar", "__esDecorate"], 5)
+            self.files["node_modules/tslib/tslib.d.ts"] = "".join(f"export declare function {h}(...a: any[]): any;\n" for h in helpers)
         for name, text in (("src/data.json", '{ "a": 1, "b": { "c": "x" }, "l": [1, "2", null] }'), ("src/style.css", "a {}"),
                            ("src/style.d.css.ts", "declare const s: { a: string }; export default s;"), ("data.json", "[1, 2]")):
             if rng.random() < 0.25:
@@ -2650,8 +2664,12 @@ class Project:
         q, spec, names = self.count, self.specifier(at, to), self.names[to]
         name, kind = choose(rng, names) or ("none", "const")
         a = f"i{q}"
-        use = [f"export const u{q} = {a};", f"export const u{q} = {a}.{name};", f"let u{q} = {a}; u{q} = 1;", f"{a}.none;", f"{a}();", f"new {a}();"]
+        use = [f"export const u{q} = {a};", f"export const u{q} = {a}.{name};", f"let u{q} = {a}; u{q} = 1;", f"{a}.none;", f"{a}();", f"new {a}();",
+               f"export const u{q} = () => new {a}();", f"export const u{q} = {{ x: [{a}] }};", f"export function u{q}(p) {{ return {a}(p); }}",
+               f"export class u{q} extends {a} {{ m() {{ return {a}; }} }}"]
         if not js:
+            use += [f"export const u{q} = null! as {a};", f"export const u{q} = (p: {a}) => [p];", f"export const u{q} = null! as Array<typeof {a}>;",
+                    f"export function u{q}<T extends {a}>(p: T) {{ return {{ p, q: {a} }}; }}", f"export abstract class u{q} {{ p = {a}; abstract q: {a}; }}"] * 2
             use += [f"export type U{q} = {a};", f"export type U{q} = typeof {a};", f"export let u{q}: {a};", f"export let u{q}: {a}.{name};",
                     f"export class K{q} extends {a} {{}}", f"export interface J{q} extends {a} {{ z: 1 }}", f"export default {a};"]
         forms = [f"import {{ {name} as {a} }} from \"{spec}\";"] * 6 + [
@@ -2672,7 +2690,11 @@ class Project:
                       f"import type {{ {name} as {a} }} from \"{spec}\" with {{ \"resolution-mode\": \"{choose(rng, ['import', 'require'])}\" }};",
                       f"type {a} = import(\"{spec}\", {{ with: {{ \"resolution-mode\": \"{choose(rng, ['import', 'require'])}\" }} }}).{name};",
                       f"declare module \"{spec}\" {{ interface {name} {{ extra: 1 }} export const extra{q}: 1; }} type {a} = 1;"]
-        return [choose(rng, forms), *([choose(rng, use)] if rng.random() < 0.8 else [])]
+        out = [choose(rng, forms), *([choose(rng, use)] if rng.random() < 0.8 else [])]
+        if m := re.search(r"export (?:const|let|function|class|abstract class) (u\d+)", out[-1]):
+            names_here = self.names[at]
+            names_here.append((m[1], "class" if "class" in m[0] else "const"))  # a later file can import it
+        return out
 
     def export(self, at, name, kind, js, declaration):
         rng = self.rng
@@ -2731,7 +2753,8 @@ class Project:
                             ("verbatimModuleSyntax", .15), ("allowArbitraryExtensions", .15), ("preserveSymlinks", .1), ("skipLibCheck", .3),
                             ("forceConsistentCasingInFileNames", .1), ("noUncheckedSideEffectImports", .15), ("allowUmdGlobalAccess", .05),
                             ("resolvePackageJsonExports", .05), ("resolvePackageJsonImports", .05), ("noResolve", .02),
-                            ("rewriteRelativeImportExtensions", .1), ("deduplicatePackages", .1)):
+                            ("rewriteRelativeImportExtensions", .1), ("deduplicatePackages", .1), ("libReplacement", .15), ("importHelpers", .1),
+                            ("experimentalDecorators", .05)):
             if rng.random() < share:
                 o[name] = rng.random() < 0.9 if name not in ("resolvePackageJsonExports", "resolvePackageJsonImports", "esModuleInterop",
                                                               "deduplicatePackages") else name == "esModuleInterop"
@@ -2757,6 +2780,389 @@ class Project:
         if rng.random() < 0.1:
             o["maxNodeModuleJsDepth"] = rng.randint(0, 3)
         return o
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Config files and command lines
+
+CONFIG_FLAGS = """allowJs checkJs strict noImplicitAny strictNullChecks declaration declarationMap sourceMap inlineSourceMap inlineSources composite incremental
+noEmit emitDeclarationOnly noEmitOnError noCheck skipLibCheck resolveJsonModule esModuleInterop isolatedModules isolatedDeclarations verbatimModuleSyntax
+removeComments importHelpers listFiles listEmittedFiles preserveConstEnums allowImportingTsExtensions rewriteRelativeImportExtensions noResolve
+allowArbitraryExtensions preserveSymlinks forceConsistentCasingInFileNames emitDecoratorMetadata experimentalDecorators noUnusedLocals pretty
+exactOptionalPropertyTypes strictPropertyInitialization downlevelIteration alwaysStrict stripInternal emitBOM noLib resolvePackageJsonExports
+allowSyntheticDefaultImports libReplacement disableSourceOfProjectReferenceRedirect disableSolutionSearching deduplicatePackages explainFiles""".split()
+CONFIG_VALUES = {
+    "target": "es2022 ESNext es5 es3 es6 es2015 es2025 latest".split(), "module": "nodenext NodeNext esnext commonjs amd node16 preserve none es6 system".split(),
+    "moduleResolution": "bundler nodenext node node10 classic Bundler node16".split(), "jsx": "react react-jsx preserve React none".split(),
+    "newLine": ["lf", "crlf", "LF", "cr"], "moduleDetection": ["force", "auto", "legacy", "x"], "jsxImportSource": ["preact", ""], "jsxFactory": ["h", "a.b", "1x"],
+    "outDir": ["out", "./out", "./", ".", "src", "../out", "${configDir}/out", "./out/", "/", "lib"], "rootDir": ["src", ".", "./src/", "lib", "${configDir}", ".."],
+    "declarationDir": ["types", "./out/types", "out"], "tsBuildInfoFile": ["info", "./out/x.tsbuildinfo", "${configDir}/i.tsbuildinfo"],
+    "baseUrl": [".", "src"], "outFile": ["all.js"], "sourceRoot": ["/x", "https://x.dev/"], "mapRoot": ["maps", "/m"], "ignoreDeprecations": ["5.0", "6.0", "7"],
+    "maxNodeModuleJsDepth": [0, 2, -1], "locale": ["de", "ja-JP", "xx"], "reactNamespace": ["R"], "checkers": [1, 3], "charset": ["utf8"],
+    "lib": [["esnext"], ["es2020", "DOM"], ["es5", "bad"], ["lib.es5.d.ts"], [], ["esnext.disposable", "ES2015.Iterable"]], "types": [[], ["p"], ["*"], ["missing"], ["./src/a"]],
+    "typeRoots": [["types"], ["./node_modules/@types", "${configDir}/t"], []], "rootDirs": [["src", "lib"], ["."]], "moduleSuffixes": [[".x", ""], [""]],
+    "customConditions": [["custom"], []], "paths": [{"@/*": ["./src/*"]}, {"*": ["${configDir}/lib/*"]}, {"a": []}, {"a*b*": ["./*"], "b": ["*/*"]}, {"a": ["src/a"]}, {"c": "x"}, {}],
+    "plugins": [[{"name": "x"}], [1]], "unknownOption": [1], "Strict": [True], "sourcemap": [True], "noImplicitany": [True], "keyofStringsOnly": [True],
+    "importsNotUsedAsValues": ["error"], "preserveWatchOutput": [True], "traceResolution": [True], "extendedDiagnostics": [False]}
+CONFIG_WRONG = [1, "x", True, False, None, [], {}, "", ["a", 1, None], -1.5, "true", [None], {"a": 1}, ["src", ""], 1e99]
+CONFIG_GLOBS = """src src/ ./src src/** src/**/* **/* **/*.ts src/*.ts * ** **/** src/?.ts **/a* **/.* .hid/** lib test/**/*.ts src/../lib ${configDir}/src ${configDir}/**/*
+src/**/ src//a SRC src/a.ts src/a.js **/*.js **/*.json src/*.json **/*.d.ts node_modules node_modules/p **/node_modules/p/* src/**/../x ../p/src /src **/x/**/y/** dist out
+!src [ab].ts src/{a,b}.ts src/a* src/*/ *.min.js **/*.min.js . .. ./ ./* src/. *.* src/*.*.ts **/*.tsx **/a/** a.ts b src/a src/[ **/[a] ./**/*.mts src/a/*/b.ts""".split()
+CONFIG_NAMES = """a.ts b.ts c.ts a.tsx a.js b.js b.jsx c.d.ts a.d.ts m.mts m.cts m.mjs m.d.mts x.json a.min.js A.ts a.b.ts a.b.d.ts index.ts index.js t.test.ts .h.ts noext
+a.d.json.ts x.jsonc tsconfig.ts e\u0301.ts \u00e9.ts src.ts a.ts.map s\u0070ace\u00a0.ts a.TS package.ts""".split()
+CONFIG_DIRS = ["", "", "src", "src", "src", "src/a", "src/a/b", "lib", "test", ".hid", "src/.hid", "node_modules/p", "node_modules/@types/u", "src/node_modules/q", "dist", "out", "bower_components"]
+
+
+class Configs:
+    """A small program with its own config files (extends, include patterns, references, wrong values) and its own command line."""
+
+    def __init__(self, rng, build):
+        self.rng, self.files, self.links = rng, {}, {}
+        for _ in range(weighted(rng, [(0, 1), (2, 6), (4, 6), (8, 4), (14, 1)])):
+            name = posixpath.join(choose(rng, CONFIG_DIRS), choose(rng, CONFIG_NAMES).encode().decode("unicode_escape"))
+            self.files[name] = self.source(name)
+        self.configs = []
+        if build or rng.random() < 0.15:
+            homes = rng.sample(["packages/x", "packages/y", "packages/z", "src", "lib"], rng.randint(1, 3))
+            for home in homes:
+                for name in rng.sample(["index.ts", "a.ts", "src/b.ts", "x.json", "c.d.ts"], rng.randint(1, 3)):
+                    self.files[f"{home}/{name}"] = self.source(f"{home}/{name}", homes)
+                self.config(f"{home}/tsconfig.json", 1, homes, composite=posixpath.basename(home))
+            if rng.random() < 0.3:
+                self.links = {f"node_modules/{posixpath.basename(h)}": h for h in homes}
+            self.config("tsconfig.json", 1, homes, solution=True)
+        else:
+            self.config("tsconfig.json", 2, [])
+        if rng.random() < 0.06:
+            self.links[choose(rng, ["src/link", "link", "lib/up", "src/a/loop"])] = choose(rng, ["lib", "src", "test", "."])
+        if rng.random() < 0.25:
+            self.files["package.json"] = json.dumps({"name": "root", "type": choose(rng, ["module", "commonjs"])})
+        if rng.random() < 0.15:
+            self.files["node_modules/p/package.json"] = json.dumps({"name": "p", "types": "./c.d.ts", **({"tsconfig": "./base.json"} if rng.random() < 0.5 else {}),
+                                                                    **({"exports": {"./*": "./*", ".": "./base.json"}} if rng.random() < 0.3 else {})})
+
+    def source(self, name, homes=()):
+        rng = self.rng
+        if name.endswith((".json", ".jsonc", ".map")):
+            return choose(rng, ['{ "a": 1 }', '{ "a": 1, }', "[1]", "", "{ // c\n}"])
+        if ".d." in name:
+            return "export declare const d: 1;\n"
+        out = [f"export const v{rng.randrange(5)} = {rng.randrange(9)};"]
+        if rng.random() < 0.3:
+            out.append(choose(rng, ["let bad: string = 1;", "let x = ;", "missing;", "export const f = (p) => p;", "export default class { x; }"]))
+        if rng.random() < 0.35:
+            to = choose(rng, [n for n in self.files if n != name]) or name
+            stem = re.sub(r"(?:\.d)?\.[cm]?[jt]sx?$", "", posixpath.relpath(to, posixpath.dirname(name) or "."))
+            stem = stem if stem.startswith(".") else "./" + stem
+            out.append(f'import * as i from "{stem}{choose(rng, ["", "", ".js"])}"; i;')
+        if homes and rng.random() < 0.6:
+            home = choose(rng, sorted(homes))
+            out.append(f'export * from "{choose(rng, [posixpath.basename(home), posixpath.relpath(home, posixpath.dirname(name)) + choose(rng, ["", "/a", "/index.js", "/src/b"])])}";')
+        rng.shuffle(out)
+        text = "\n".join(out) + "\n"
+        return text if rng.random() < 0.95 else self.encoded(text)
+
+    def encoded(self, text):
+        """The text with a byte order mark, in UTF-16, or with bytes that are no text."""
+        rng = self.rng
+        data = choose(rng, [b"\xef\xbb\xbf" + encode(text), b"\xff\xfe" + text.encode("utf-16-le", "surrogatepass"), b"\xfe\xff" + text.encode("utf-16-be", "surrogatepass"), b"\xff\xfe" + encode(text),
+                            text.encode("utf-16-le", "surrogatepass"), encode(text) + b"\xff// \xe2\x82 \x80\n", b"\xef\xbb\xbf", b"\xff\xfe", b"\xfe", encode(text) + b"\0", encode(text)[:-1] + b"\r"])
+        return data.decode("utf-8", "surrogateescape")
+
+    def options(self, composite=""):
+        rng, o = self.rng, {"lib": ["es5"], "types": []} if self.rng.random() < 0.8 else {}
+        if composite and rng.random() < 0.9:
+            o.update(composite=True, **({"outDir": choose(rng, ["dist", "out", f"../../out/{composite}"])} if rng.random() < 0.7 else {}))
+        for name in rng.sample(CONFIG_FLAGS, rng.choice([0, 1, 1, 2, 3, 5])):
+            o[name] = choose(rng, CONFIG_WRONG) if rng.random() < 0.08 else rng.random() < 0.8
+        for name in rng.sample(sorted(CONFIG_VALUES), rng.choice([0, 1, 1, 2, 3])):
+            o[name] = choose(rng, CONFIG_WRONG) if rng.random() < 0.12 else choose(rng, CONFIG_VALUES[name])
+        return o
+
+    def config(self, name, depth, homes, composite="", solution=False):
+        """Adds a config file, and the files that it extends."""
+        if name in self.configs:
+            return
+        self.configs.append(name)
+        rng, here, c = self.rng, posixpath.dirname(name), []
+        some = lambda items: rng.sample(items, min(len(items), rng.choice([1, 1, 2, 3])))
+        if depth and rng.random() < 0.35:
+            to, bases = some(["./base.json", "./base", "./cfg/b.json", "p", "p/base.json", "@s/c/tsconfig.json", "../base.json", "./tsconfig.json", "./none.json", "", "p/cfg",
+                              "/base.json", ".", "./cfg"]), []
+            for spec in to:
+                file = posixpath.join(here, spec) if spec.startswith(".") else "node_modules/" + spec
+                file = posixpath.normpath(file + ("" if file.endswith(".json") else choose(rng, [".json", "/tsconfig.json", "/base.json"])))
+                if spec and not file.startswith("..") and rng.random() < 0.9:
+                    self.config(file, depth - 1, [])
+                bases.append(spec)
+            c.append(("extends", bases[0] if len(bases) == 1 and rng.random() < 0.8 else bases))
+        if rng.random() < 0.85 or composite:
+            c.append(("compilerOptions", self.options(composite)))
+        code = sorted(self.files)
+        if rng.random() < (0.7 if solution else 0.25):
+            files = [posixpath.relpath(n, here or ".") for n in some(code)] if code and rng.random() < 0.9 else ["none.ts"]
+            c.append(("files", [] if solution and rng.random() < 0.7 else files + ([files[0]] if rng.random() < 0.1 else [])))
+        for key, share in (("include", 0.1 if solution or composite else 0.55), ("exclude", 0.3)):
+            if rng.random() < share:
+                c.append((key, some(CONFIG_GLOBS) if rng.random() < 0.95 else []))
+        if homes and (solution or rng.random() < 0.6):
+            refs = [posixpath.relpath(h, here or ".") + choose(rng, ["", "", "/tsconfig.json", "/"]) for h in homes if solution or rng.random() < 0.5]
+            c.append(("references", [{"path": choose(rng, ["./", ""]) + r, **({"circular": True} if rng.random() < 0.05 else {})} for r in refs]))
+        for key, value, share in (("compileOnSave", True, .03), ("typeAcquisition", {"enable": True, "include": ["x"], "bad": 1}, .03), ("watchOptions", {"watchFile": "x"}, .03),
+                                  ("$schema", "https://x", .05), ("excludes", ["x"], .03), ("strict", True, .03), ("references", [{"path": "./none"}], .03), ("display", "D", .03)):
+            if rng.random() < share:
+                c.append((key, value))
+        if rng.random() < 0.07 and c:
+            k = rng.randrange(len(c))
+            c[k] = (c[k][0], choose(rng, CONFIG_WRONG))
+        rng.shuffle(c)
+        text = "{" + ",".join(f"\n  {json.dumps(k)}: {json.dumps(v)}" for k, v in c) + "\n}\n"
+        if rng.random() < 0.3:
+            text = "{" + ",".join(f"\n  {json.dumps(k)}: {json.dumps(v, indent=2)}" for k, v in c) + "\n}\n"
+        while rng.random() < 0.2:
+            text = self.noise(text)
+        self.files[name] = text
+
+    def noise(self, text):
+        """A comment, or an error in the JSON text."""
+        rng = self.rng
+        r = rng.random()
+        if r < 0.06:
+            return choose(rng, ["", "{", "[]", "null", "1", '"x"', "{}{}", "// only\n", "[{}]", "{} x"])
+        if r < 0.12:
+            return self.encoded(text)
+        at = choose(rng, [m.start() for m in re.finditer(r'[{}\[\],:"]', text)]) or 0
+        if r < 0.45:
+            return text[:at] + choose(rng, ["/* c */", " // c\n", "/** @x */\n", "\n\n", "\r\n", "\t"]) + text[at:]
+        if r < 0.6:
+            return text[:at] + text[at + 1:]
+        if r < 0.75:
+            return re.sub(r"(?<=[^\s{\[,])(?=\s*[}\]])", ",", text, count=rng.randint(1, 3))
+        if r < 0.85:
+            return text[:at] + choose(rng, [",", "'x'", "x", "1", "}", "{", ": 1", "`t`", "-1", "+", "\\", "\u2028"]) + text[at:]
+        if r < 0.93:
+            line = choose(rng, text.split("\n"))
+            return text.replace(line, line.rstrip(",") + ",\n" + line, 1)
+        return text.replace('"', "'", 2)
+
+    def args(self, build):
+        """The words after `tsc`. Not one that never ends (--watch) or has a random output (a profile)."""
+        rng, out = self.rng, []
+        if build:
+            words = ["--verbose", "--dry", "--force", "--clean", "--stopBuildOnErrors", "--builders", "-v", "-d", "-f", "--listEmittedFiles", "--explainFiles", "--noEmit",
+                     "--declaration", "--incremental", "--pretty", "--quiet", "--listFiles", "--noCheck", "--emitDeclarationOnly", "--strict", "--showConfig", "--sourceMap"]
+            out = [w for w, share in ((w, .35 if k == 0 else .08 if k < 5 else .03) for k, w in enumerate(words)) if rng.random() < share]
+            if rng.random() < 0.08:
+                out.append(choose(rng, ["packages/x", "packages/y/tsconfig.json", "missing", "src", "--bad"]))
+            return out
+        r = rng.random()
+        if r < 0.75:
+            out = ["-p", "."]
+        elif r < 0.92:
+            out = [choose(rng, ["-p", "--project", "-P"]), choose(rng, [*self.configs, "src", "none", "tsconfig", "./tsconfig.json", "packages/x"])]
+        elif r < 0.97:
+            out = [n for n in rng.sample(sorted(self.files), min(len(self.files), rng.randint(1, 3))) if not re.search(r"\s", n)]
+            out += ["--ignoreConfig"] if rng.random() < 0.7 else []
+        r = rng.random()
+        if r < 0.3:
+            out.append("--showConfig")
+        elif r < 0.6:
+            out.append(choose(rng, ["--listFilesOnly", "--listFiles", "--explainFiles"]))
+        elif r < 0.62:
+            out.append(choose(rng, ["--init", "--help", "--all", "-h", "--version", "-v", "-?", "--build"]))
+        for _ in range(rng.choice([0, 0, 0, 1, 1, 2])):
+            r = rng.random()
+            if r < 0.5:
+                name = choose(rng, CONFIG_FLAGS)
+                out += [choose(rng, ["--", "--", "--", "-"]) + (name.lower() if rng.random() < 0.2 else name)]
+                out += [choose(rng, ["true", "false", "null", "False", "1"])] if rng.random() < 0.35 else []
+            elif r < 0.95:
+                name = choose(rng, sorted(CONFIG_VALUES))
+                value = choose(rng, CONFIG_VALUES[name])
+                value = ",".join(value) if isinstance(value, list) and all(isinstance(x, str) for x in value) else value if isinstance(value, (str, int)) else "x"
+                out += ["--" + name, *([str(value)] if value != "" and rng.random() < 0.93 else [])]
+            else:
+                out.append(choose(rng, ["--bad", "-", "--", "@args.txt", "@none", "--traceResolution", "x.ts", "--target=es5", "-t", "es2020", "-m", "--strict=true", "null"]))
+        if "@args.txt" in out:
+            self.files["args.txt"] = choose(rng, ["--strict\n--target es2020", '"--outDir" "a b" --noEmit', "--noEmit -p .", '"x', "@args.txt", ""])
+        return ["raw", *out]
+
+
+# Edits (kind `edits`): small files that use each other, and an edit between two incremental runs. {k} is the number of the
+# file, {o} the number of another one, {v} a value, {t} a type, {i} a number.
+
+EDIT_VALUES = ["1", "2", '"s"', '"r"', "true", "[1]", "{{ p: 1 }}", '{{ p: "s" }}', "() => 1", "(x: string) => x", "null!", "a{o}", "a{o}", "f{o}", "C{o}", "E{o}.A",
+               "CE{o}.A", "new C{o}()", "f{o}(1)", "gv", "gs", "GE.A", "class {{ q = 1 }}", "Symbol()"]
+EDIT_TYPES = ["1", "2", "string", "number", '"s" | 1', "{{ p: number }}", "() => number", "any", "T{o}", "T{o}", "I{o}", "I{o}", "typeof a{o}", "keyof I{o}", "E{o}", "CE{o}",
+              "C{o}", 'I{o}["p"]', 'import("{path}").T{o}', "G", "GE", "GT", "typeof gv", "Partial<I{o}>", "T{k}[]"]
+EDIT_LINES = {  # by the kind of file: a share and a line
+    "module": """5 export const a{k} = {v};
+2 export let a{k}: {t} = {v};
+3 export type T{k} = {t};
+4 export interface I{k} {{ p: {t}; q?: {t} }}
+1 export interface I{k} extends I{o} {{ z: {t} }}
+2 export enum E{k} {{ A = {i}, B }}
+3 export const enum CE{k} {{ A = {i}, B = {i} }}
+3 export class C{k} {{ p = {v}; m(x: {t}) {{ return {v}; }} private r = {v}; }}
+2 export class C{k} extends C{o} {{ q = {v}; }}
+3 export function f{k}(x: {t}) {{ return {v}; }}
+2 export function f{k}<T>(x: T, y?: {t}) {{ return {{ x, y }}; }}
+2 export default {v};
+1 export default class {{ p = {v}; }}
+1 export namespace N{k} {{ export const n = {v}; export const enum NE {{ A = {i} }} }}
+3 export {{ a{o} as b{k}, T{o} as U{k} }} from "{path}";
+2 export {{ CE{o} as CE{k} }} from "{path}";
+4 export * from "{path}";
+2 export * as ns{k} from "{path}";
+2 import * as S{k} from "{path}"; export const s{k} = S{k}.a{o};
+1 import d{k} from "{path}"; export const e{k} = d{k};
+1 import r{k} = require("{path}"); export const h{k} = r{k};
+1 export const y{k} = import("{path}");
+3 const bad{k}: string = a{o};
+2 let bad{k}: I{o} = {{ p: {v} }};
+2 export const c{k} = CE{o}.A;
+1 declare global {{ interface G {{ g{k}: {t} }} }}
+1 declare global {{ const enum GE {{ A = {i} }} }}
+1 declare global {{ var gv: {t}; }}
+2 declare module "{path}" {{ interface I{o} {{ z{k}: {t} }} }}
+1 declare module "amb" {{ interface Q {{ z{k}: {t} }} }}
+2 import {{ q, Q }} from "amb"; export const am{k} = q; export type AM{k} = Q;
+1 import {{ pk }} from "pk"; export const p{k} = pk;
+1 import j{k} from "./j.json"; export const j{k}2 = j{k};
+1 // note {i}
+1 let unused{k} = {v};""",
+    "script": """3 interface G {{ s{k}: {t} }}
+2 const enum GE {{ A = {i} }}
+3 var gs = {v};
+2 declare var gv: {t};
+2 type GT = {t};
+2 function gf{k}(x: {t}) {{ return {v}; }}
+2 const sbad{k}: string = gv;
+1 namespace GN {{ export const z{k} = {v}; }}
+1 // note {i}""",
+    "global": """3 interface G {{ d{k}: {t} }}
+2 declare var gv: {t};
+2 declare const enum GE {{ A = {i} }}
+2 type GT = {t};
+4 declare module "amb" {{ export const q: {t}; export interface Q {{ p: {t} }} }}
+2 declare module "Map" {{ export const q: {t}; }}
+1 declare module "*.x" {{ const x: {t}; export default x; }}
+1 /// <reference types="pk" />""",
+    "types": """4 export declare const a{k}: {t};
+3 export type T{k} = {t};
+3 export interface I{k} {{ p: {t} }}
+2 export declare const enum CE{k} {{ A = {i} }}
+2 export declare class C{k} {{ p: {t}; private r; }}
+2 export * from "{path}";
+2 export {{ a{o} as b{k} }} from "{path}";
+1 declare global {{ interface G {{ g{k}: {t} }} }}""",
+    "js": """3 exports.a{k} = {v};
+2 module.exports = {{ a{k}: {v}, b: {v} }};
+2 const y{k} = require("{path}"); exports.z{k} = y{k}.a{o};
+3 export const a{k} = {v};
+2 /** @typedef {{{t}}} T{k} */
+2 /** @param {{{t}}} x */ export function f{k}(x) {{ return {v}; }}
+1 export class C{k} {{ constructor() {{ this.p = {v}; }} }}""",
+}
+EDIT_LINES = {k: [(x.split(" ", 1)[1], int(x.split(" ", 1)[0])) for x in v.split("\n")] for k, v in EDIT_LINES.items()}
+EDIT_NAME = re.compile(r"(?<![\w.])(CE|[aTIECf])(\d+)\b")
+EDIT_EXT = {"module": ".ts", "script": ".ts", "global": ".d.ts", "types": ".d.ts", "js": ".js"}
+
+
+class Edits:
+    def __init__(self, rng, parts):
+        self.rng, self.parts = rng, parts  # parts: the directories of the projects
+        n = rng.randint(2, 9)
+        self.kinds = [weighted(rng, [("module", 14), ("script", 2), ("global", 2), ("types", 2), ("js", 1)]) for _ in range(n)]
+        self.dirs = [choose(rng, parts) for _ in range(n)]
+        self.lines = [[self.line(k) for _ in range(rng.choice([1, 2, 2, 3, 4, 6]))] for k in range(n)]
+        self.files = {self.name(k): self.text(k) for k in range(n)}
+        self.files["node_modules/pk/index.d.ts"] = "export declare const pk: 1;\ndeclare global { var gp: string; }\n"
+        for d in set(self.dirs):
+            self.files[d + "j.json"] = '{ "p": 1 }\n'
+
+    def name(self, k):
+        return f"{self.dirs[k]}m{k}{EDIT_EXT[self.kinds[k]]}"
+
+    def path(self, k, o):
+        path = posixpath.relpath(f"/{self.dirs[o]}m{o}", f"/{self.dirs[k]}")
+        return path if path.startswith(".") else "./" + path
+
+    def line(self, k, form=None):
+        rng = self.rng
+        before = [o for o in range(len(self.kinds)) if self.dirs[o] <= self.dirs[k]]  # the projects that this one refers to
+        o = choose(rng, before) if rng.random() < 0.97 else rng.randrange(len(self.kinds))
+        form = form or weighted(rng, EDIT_LINES[self.kinds[k]])
+        at = {"k": k, "o": o, "path": self.path(k, o)}
+        text = re.sub(r"(?<!\{)\{([vti])\}(?!\})|(?<=\{\{)\{([vti])\}(?=\}\})", lambda m: {"v": lambda: choose(rng, EDIT_VALUES), "t": lambda: choose(rng, EDIT_TYPES),
+                      "i": lambda: str(rng.randint(1, 4))}[m[1] or m[2]](), form)
+        return form, text.format(**at)
+
+    def text(self, k):
+        lines, names = [t for _, t in self.lines[k]], collections.defaultdict(set)
+        if self.kinds[k] in ("module", "types", "js"):
+            for t in lines:
+                for name, o in EDIT_NAME.findall(t) if not re.search(r"\bfrom\b.*;$", t) or "import" in t else ():
+                    if int(o) != k and int(o) < len(self.kinds):
+                        names[int(o)].add(name + o)
+        head = [f'import {"type " if self.rng.random() < 0.1 else ""}{{ {", ".join(sorted(v))} }} from "{self.path(k, o)}";' for o, v in sorted(names.items())]
+        if self.kinds[k] in ("module", "types") and not head and not any(re.match(r"import|export", t) for t in lines):
+            lines.append("export {};")
+        return "\n".join(head + lines) + "\n"
+
+    def edit(self):
+        """The second state: {name: text} of the changed files."""
+        rng, new = self.rng, {}
+        for k in rng.sample(range(len(self.kinds)), min(len(self.kinds), rng.choice([0, 1, 1, 1, 2, 2, 3]))):
+            r, lines, old = rng.random(), self.lines[k], self.name(k)
+            i = rng.randrange(len(lines))
+            if r < 0.45:
+                lines[i] = self.line(k, lines[i][0])
+            elif r < 0.6:
+                lines.insert(i, self.line(k))
+            elif r < 0.7:
+                del lines[i]
+            elif r < 0.76:
+                lines.insert(0, ("", choose(rng, ["", "// note", "/** doc */"])))
+            elif r < 0.8:
+                lines.append(("", choose(rng, ["import", "export const = 1;", "let", "@"])))
+            elif r < 0.84:
+                self.kinds[k] = choose(rng, sorted(EDIT_LINES))
+                self.lines[k] = [self.line(k) for _ in lines]
+            elif r < 0.88:
+                new[old] = GONE
+                continue
+            elif r < 0.92:
+                self.kinds.append(weighted(rng, [("module", 3), ("script", 1), ("global", 1), ("types", 1)]))
+                self.dirs.append(choose(rng, self.parts))
+                self.lines.append([self.line(len(self.kinds) - 1) for _ in range(2)])
+                new[self.name(len(self.kinds) - 1)] = self.text(len(self.kinds) - 1)
+            else:
+                new[self.dirs[k] + "j.json"] = choose(rng, ['{ "p": "s" }\n', '{ "p": 2 }\n', "{"])
+            if self.name(k) != old:
+                new[old] = GONE
+            new[self.name(k)] = self.text(k)
+        if rng.random() < 0.05:
+            new["node_modules/pk/index.d.ts"] = "export declare const pk: string;\n"
+        return {n: t for n, t in new.items() if t != self.files.get(n)}
+
+
+def edit_options(rng, build):
+    o = {"module": choose(rng, ["esnext", "esnext", "preserve", "commonjs", "nodenext"]), "target": choose(rng, TARGETS), "lib": ["es2015"], "types": [], "strict": rng.random() < 0.8}
+    if o["module"] != "nodenext":
+        o["moduleResolution"] = "bundler"
+    for name, share in {"declaration": 0.6, "declarationMap": 0.2, "sourceMap": 0.15, "isolatedModules": 0.2, "assumeChangesOnlyAffectDirectDependencies": 0.12,
+                        "skipLibCheck": 0.4, "skipDefaultLibCheck": 0.1, "noEmitOnError": 0.15, "allowJs": 0.4, "checkJs": 0.1, "resolveJsonModule": 0.5,
+                        "noUnusedLocals": 0.2, "noCheck": 0.05, "verbatimModuleSyntax": 0.05, "preserveConstEnums": 0.1, "emitDeclarationOnly": 0.07,
+                        "esModuleInterop": 0.2, "removeComments": 0.1, "stripInternal": 0.05, "allowUnreachableCode": 0.1}.items():
+        if rng.random() < share:
+            o[name] = True
+    if not o.get("declaration"):
+        o.pop("declarationMap", None), o.pop("emitDeclarationOnly", None)
+    if rng.random() < 0.3 and not build:
+        o["noEmit"] = True
+    o["composite" if rng.random() < (0.7 if build else 0.15) else "incremental"] = True
+    return o
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -3194,6 +3600,8 @@ class Program:
         return [n for n in roots if n in self.files]
 
     def config(self):
+        if "tsconfig.json" in self.files:  # kind `config`
+            return self.files["tsconfig.json"]
         options = self.options
         if {"incremental", "composite"} & set(options) and "outDir" not in options:  # the build info of a run is not input of the next run
             options = {**options, "tsBuildInfoFile": "./out/tsconfig.tsbuildinfo"}
@@ -3211,7 +3619,7 @@ class Program:
         for k, v in self.options.items():
             out.append(f"// @{k}: {','.join(v) if isinstance(v, list) else json.dumps(v) if isinstance(v, dict) else str(v).lower() if isinstance(v, bool) else v}")
         out += [f"// @link: {target} -> {path}" for path, target in self.links.items()]
-        roots = self.root_files()
+        roots = self.root_files() if "tsconfig.json" not in self.files else self.files
         for n, t in self.files.items():
             out += [f"// @filename: {n}" + ("" if n in roots or not re.search(r"\.[cm]?[jt]sx?$", n) else " (not a root)"), t]
         return "\n".join(out) + "\n"
@@ -3282,8 +3690,9 @@ PRETTY = re.compile(r"^(?:(.+?):(\d+):(\d+) - )?(error|warning|message) TS(\d+):
 STAT = re.compile(r"^([A-Z][A-Za-z/ -]*?):\s+([\d.]+)(K|s)?$", re.M)
 STATS = ("Files", "Lines", "Identifiers", "Symbols", "Types", "Instantiations")
 TYPE_NAME = re.compile(rb'"symbolName":"[^"]*"|"display":"(?:[^"\\\\]|\\\\.)*"')
-PRIVATE = re.compile(rb"(?<=#)\d+(?=@#)|(?<=\"pattern@)\d+")  # the id of the class in the inner name of a private member: another number in ours (known)
+PRIVATE = re.compile(rb"(?<=#)\d+(?=@#)|(?<=\"pattern@)\d+")  # the id of the class in the inner name of a private member: with threads another number in each run
 GENERATED = re.compile(rb"\((?:generated|auto)@\d+\)")
+CLOCK = re.compile(r"(?<!\d)\d{1,2}:\d\d:\d\d [AP]M\b")
 
 CRASH = re.compile(r"panicked at|panic:|fatal error:|internal error|stack overflow|SIG[A-Z]+|goroutine \d+")
 
@@ -3314,6 +3723,7 @@ class Lab:
     def write(self, program):
         shutil.rmtree(self.dir, ignore_errors=True)
         self.dir.mkdir()
+        self.given = {n: encode(t) for n, t in program.files.items() if not n.endswith(THEN)} if "tsconfig.json" in program.files else None
         made = set()
         for name, text in {**program.files, "tsconfig.json": program.config()}.items():
             if name.endswith(THEN):
@@ -3334,7 +3744,8 @@ class Lab:
             os.lseek(fd, 0, 0)
         a, start = Answer(), time.monotonic()
         a.single = "--singleThreaded" in args
-        p = subprocess.Popen([self.bins[which], *(args if "-b" in args else ["-p", ".", *args])], cwd=self.dir, stdin=subprocess.DEVNULL, stdout=self.outs[0],
+        words = [w for w in args if w != "raw"] if "raw" in args or "-b" in args else ["-p", ".", *args]
+        p = subprocess.Popen([self.bins[which], *words], cwd=self.dir, stdin=subprocess.DEVNULL, stdout=self.outs[0],
                              stderr=self.outs[1], env={**self.env, **(env or {})}, start_new_session=True)
         pidfd = os.pidfd_open(p.pid)
         late = not select.select([pidfd], [], [], limit)[0]
@@ -3347,13 +3758,20 @@ class Lab:
         a.cpu, a.rss = use.ru_utime + use.ru_stime, use.ru_maxrss // 1024
         self.runs[which] += 1
         self.cpu[which] += a.cpu
-        read = lambda fd: PRIVATE.sub(b"n", os.pread(fd, min(os.fstat(fd).st_size, 1 << 26), 0)).decode("utf-8", "surrogateescape")
+        mask = (lambda b: b) if "--singleThreaded" in args else lambda b: PRIVATE.sub(b"n", b)
+        read = lambda fd: mask(os.pread(fd, min(os.fstat(fd).st_size, 1 << 26), 0)).decode("utf-8", "surrogateescape")
         a.out, a.err, a.files = read(self.outs[0]), read(self.outs[1]), {}
+        if "-b" in args:
+            a.out = CLOCK.sub("TIME", a.out)
+        if "--singleThreaded" not in args:  # --traceResolution: the thread that is first makes the lookup
+            a.out = a.out.replace(" according to earlier cached lookups.", ".")
         out = self.dir / "out"
-        if out.is_dir():
+        if self.given is not None:
+            a.files = {n: mask(data) for n, data in self.outputs(keep)}
+        elif out.is_dir():
             for d, _, names in os.walk(out):
                 for n in names:
-                    a.files[os.path.relpath(f"{d}/{n}", self.dir)] = PRIVATE.sub(b"n", Path(d, n).read_bytes())
+                    a.files[os.path.relpath(f"{d}/{n}", self.dir)] = mask(Path(d, n).read_bytes())
             if not keep:
                 shutil.rmtree(out)
         a.state = "ok"
@@ -3364,6 +3782,27 @@ class Lab:
         elif a.code < 0 or a.code > 5 or CRASH.search(a.err):
             a.state = "crash"
         return a
+
+    def outputs(self, keep):
+        """The files that are new or changed, in each directory. Takes them away and brings the input back (not with `keep`)."""
+        missing = dict(self.given)
+        for d, _, names in list(os.walk(self.base, topdown=False)):  # also `../out`
+            for path in (Path(d, n) for n in names if d != str(self.base) or n not in ("stdout", "stderr")):
+                name = os.path.relpath(path, self.dir)
+                if path.is_symlink() or (data := path.read_bytes()) == missing.pop(name, None):
+                    continue
+                yield name, data
+                if not keep and name in self.given:
+                    path.write_bytes(self.given[name])
+                elif not keep:
+                    path.unlink()
+            if not keep and d not in (str(self.dir), str(self.base)) and not os.listdir(d):
+                os.rmdir(d)
+        for name, data in missing.items():
+            yield name, b"(deleted)"
+            if not keep:
+                (self.dir / name).parent.mkdir(parents=True, exist_ok=True)
+                (self.dir / name).write_bytes(data)
 
     def ask(self, which, program, mode, seed=0, limit=None, env=None):
         flags = MODES[mode][0 if which == "go" else 1]
@@ -3386,13 +3825,22 @@ class Lab:
         a = self.tsc(which, args, env, limit, keep=True)
         old = {n: t for n, t in program.files.items() if not n.endswith(THEN)}
         new = {n.removesuffix(THEN): t for n, t in program.files.items() if n.endswith(THEN)}
-        options = {**program.options, **json.loads(new.pop("tsconfig.json", "{}"))}
+        options = {**program.options, **(json.loads(new.pop("tsconfig.json", "{}")) if self.given is None else {})}
+        if self.given is None and program.options.get("noEmit") and not options.get("noEmit"):
+            options.setdefault("outDir", "out")  # else the outputs are beside the sources, and the next run has them as input
         roots = program.root_files() + [n for n in new if n not in old and re.search(r"\.[cm]?[jt]sx?$", n)]
         state = Program({n: t for n, t in {**old, **new}.items() if t != GONE}, {k: v for k, v in options.items() if v is not None}, roots)
-        old["tsconfig.json"], new["tsconfig.json"] = program.config(), state.config()
+        if self.given is None:
+            old["tsconfig.json"], new["tsconfig.json"] = program.config(), state.config()
+
+        made = []  # the directories that only the second state has
 
         def put(texts):
             for n, t in texts.items():
+                if self.given is not None:
+                    self.given[n] = encode(t)
+                    if t == GONE:
+                        del self.given[n]
                 if t == GONE:
                     (self.dir / n).unlink(missing_ok=True)
                     d = (self.dir / n).parent
@@ -3400,6 +3848,7 @@ class Lab:
                         os.rmdir(d)
                         d = d.parent
                 elif not (self.dir / n).is_file() or (self.dir / n).read_bytes() != encode(t):  # the time of an equal file stays
+                    made.extend(d for d in (self.dir / n).parents if not d.exists())
                     (self.dir / n).parent.mkdir(parents=True, exist_ok=True)
                     (self.dir / n).write_bytes(encode(t))
         if a.state != "ok":
@@ -3408,6 +3857,9 @@ class Lab:
         put(new)
         b = self.tsc(which, args, env, limit)
         put({n: old.get(n, GONE) for n in new})
+        for d in sorted(made, reverse=True):
+            if d.is_dir() and not os.listdir(d):
+                d.rmdir()
         b.out, b.err = f"{a.out}\nthen:\n{b.out}", a.err + b.err
         b.files = {**{"first/" + n: t for n, t in a.files.items()}, **b.files}
         b.cpu, b.wall = a.cpu + b.cpu, a.wall + b.wall
@@ -3468,6 +3920,14 @@ def crash_text(a):
         return re.sub(r"\d+", "0", f"{place.split('/')[-1]} {m[2][:100]}")
     m = re.search(r"(panic:|fatal error:|internal error|stack overflow)[^\n]*", text)
     return re.sub(r"0x[0-9a-f]+|\d+", "0", m[0][:120]) if m else f"exit {a.code}"
+
+
+def no_ids(answer):
+    """The answer without the symbol ids in the texts of late bound names (`@name@12`): they come from a counter of all threads."""
+    answer = copy.copy(answer)
+    answer.out = re.sub(r"(@[^@\s'\"]+@)\d+", r"\1", answer.out)
+    answer.files = {n: re.sub(rb"(@[^@\s'\"]+@)\d+", rb"\1", t) for n, t in answer.files.items()}
+    return answer
 
 
 def go_site(err):
@@ -3726,7 +4186,7 @@ class Reducer:
         bare = re.sub(r"\n\s*\n+", "\n", re.sub(r"^\s*//[^\n]*\n|/\*.*?\*/", "", text, flags=re.S | re.M))
         if bare != text and self.put(name, bare):
             text = bare
-        if not re.search(r"\.[cm]?[jt]sx?$", name.removesuffix(THEN)):
+        if not re.search(r"\.[cm]?[jt]sx?$|\.json$", name.removesuffix(THEN)) or name == "tsconfig.json" + THEN and not self.lab.given:
             return
         # Statements, then the elements of each bracket from the outside to the inside.
         done = -2
@@ -3883,6 +4343,16 @@ class Fuzz:
                 t = change(rng, t, self.pool, rng.choice([1, 1, 2]), JS_CHANGES if re.search(r"\.[cm]?jsx?$", n) else CHANGES)
             if t != files[n]:
                 files[n + THEN] = t
+        packages = [n for n in files if n.endswith("package.json")]
+        if packages and rng.random() < 0.15:
+            n = choose(rng, packages)
+            files[n + THEN] = choose(rng, [GONE, "{}", re.sub(r'"(?:types|main|exports|type|imports)"', '"was"', files[n], count=1), re.sub(r"\./\w+", "./index", files[n], count=1)])
+        if code and rng.random() < 0.12:
+            n = choose(rng, code)
+            stem, ext = split_ext(n)
+            files[(stem + choose(rng, [e for e in CODE_EXT if e != ext]) if rng.random() < 0.6 else f"{stem}/index.ts") + THEN] = files[n]
+            if rng.random() < 0.5:
+                files[n + THEN] = GONE
         if rng.random() < 0.08 and code:
             files["then.ts" + THEN] = f'import * as z from "./{re.sub(r"(?:[.]d)?[.][cm]?[jt]sx?$", "", choose(rng, code))}";\nexport const then3 = z;\n'
         if rng.random() < 0.3:
@@ -4234,6 +4704,56 @@ class Fuzz:
             if program.root_files():
                 self.compare(rng, program, mode, "project")
 
+    def block_edits(self, rng):
+        for _ in range(20):
+            mode = self.a_mode(rng) if {"again", "build"} & set(self.modes) else "again"
+            many = mode == "build" and rng.random() < 0.6
+            parts = ["a/", "b/", "c/"][:rng.randint(2, 3)] if many else [""]
+            e, o = Edits(rng, parts), edit_options(rng, mode == "build")
+            files, again = e.files, dict(o)
+            if rng.random() < 0.2:
+                name = choose(rng, "strict declaration noEmit skipLibCheck noEmitOnError isolatedModules sourceMap declarationMap allowJs noUnusedLocals noCheck composite removeComments".split())
+                again[name] = not o.get(name)
+            args = rng.choice([[], ["--listEmittedFiles"], ["--extendedDiagnostics"], ["--singleThreaded"] if many or rng.random() < 0.3 else ["--explainFiles"] if rng.random() < 0.3 else ["--pretty"]])
+            if many:  # each project refers to those before it
+                own = {d: {**o, "composite": True, "outDir": f"../out/{d[0]}", **({} if o["module"] == "nodenext" else {"rootDir": "."} if rng.random() < 0.3 else {})} for d in parts}
+                refs = {d: [{"path": "../" + p[0]} for p in parts[:i] if rng.random() < 0.97] for i, d in enumerate(parts)}
+                config = lambda d, more: json.dumps({"compilerOptions": {**own[d], **more}, "include": ["*"], "references": refs[d]}) + "\n"
+                files.update({d + "tsconfig.json": config(d, {}) for d in parts})
+                files["tsconfig.json"] = json.dumps({"files": [], "references": [{"path": d[0]} for d in parts]}) + "\n"
+                new = e.edit()
+                if again != o:
+                    d = choose(rng, parts)
+                    new[d + "tsconfig.json"] = config(d, {k: v for k, v in again.items() if o.get(k) != v and k != "composite"})
+                program = Program({**files, **{n + THEN: t for n, t in new.items()}}, {}, args=args)
+            else:
+                new = {n + THEN: t for n, t in e.edit().items()}
+                if again != o:
+                    new["tsconfig.json" + THEN] = json.dumps({k: v for k, v in again.items() if o.get(k) != v})
+                program = Program({**files, **new}, {**o, "outDir": "out"}, args=args)
+            self.compare(rng, program, mode, "edits")
+
+    def block_config(self, rng):
+        for _ in range(25):
+            mode = self.a_mode(rng)
+            c = Configs(rng, mode == "build")
+            args = c.args(mode == "build")
+            program = Program(c.files, {}, args=args, links=c.links)
+            if mode in ("again", "build") and rng.random() < 0.8:
+                for n in rng.sample(sorted(c.files), min(len(c.files), rng.choice([1, 1, 2]))):
+                    t, r = c.files[n], rng.random()
+                    if r < 0.2 and n != "tsconfig.json":
+                        t = GONE
+                    elif re.search(r"config|base|cfg", n):
+                        again = Configs(rng, False)
+                        again.config("x.json", 0, [])
+                        t = choose(rng, [again.files["x.json"], c.noise(t), re.sub(r"\btrue\b", "false", t, count=1), t + " ", t.replace("}\n", ', "z": 1 }\n')])
+                    else:
+                        t = choose(rng, [t + "export const then1 = 1;\n", t + "let then2: string = 1;\n", "\n" + t, "", c.source(n)])
+                    if t != c.files[n]:
+                        c.files[n + THEN] = t
+            self.compare(rng, program, mode, "config")
+
     # Comparison
 
     def compare(self, rng, program, mode, what="check"):
@@ -4307,7 +4827,21 @@ class Fuzz:
             found = left
         else:
             st["go unstable"] += 1
-            self.save(program, mode, seed, found, "go-unstable", go)
+            # Ours must be one of the answers of Go. (The order in a trace and the counts have too many forms.)
+            ask = our.state == "ok" and not all(k.startswith(("file .trace", "count", "trace")) for k, _, _ in found)
+            none = ask and self.count("asked " + found[0][0]) <= 60 and all(compare(no_ids(lab.ask("go", program, mode)), no_ids(our)) for _ in range(60))
+            self.save(program, mode, seed, found, "go-unstable" if not none else "one-thread" if self.one_thread(program, mode, our) else "none-of-go", go)
+            return
+        if mode == "build" and our.state == "ok":
+            # Two projects of one build write the same file, or one reads what the other writes: the time decides, also in Go.
+            one = program.but(args=[*program.args, "--builders", "1"])
+            if not compare(lab.ask("go", one, mode), lab.ask("ours", one, mode)):
+                st["order of projects"] += 1
+                self.save(program, mode, seed, [("order of projects", *f[1:]) for f in found], "go-unstable", go)
+                return
+        if self.one_thread(program, mode, our):
+            st["one thread"] += 1
+            self.save(program, mode, seed, found, "one-thread", go)
             return
         keys = {k for k, _, _ in found}
         results = [our, *(lab.ask("ours", program, mode, seed) for _ in range(3))]
@@ -4334,6 +4868,11 @@ class Fuzz:
         elif our.state != "ok":
             cause = "".join(lab.causes(program, mode, seed, go, {short(k) for k, _, _ in found}))
         self.save(program, mode, seed, found, state, go, cause)
+
+    def one_thread(self, program, mode, our):
+        """Is ours the answer of Go with one thread? Ours loads files in that order where the order of Go's threads decides."""
+        one = program.but(args=[*program.args, "--singleThreaded"])
+        return mode in ("default", "again", "build") and our.state == "ok" and any(not compare(self.lab.ask("go", one, mode), our) for _ in range(3))
 
     def save(self, program, mode, seed, found, state, go, cause=""):
         """Writes the program, and its reduction when there are only a few with this signature."""
@@ -4424,6 +4963,9 @@ def make_bins(args, base):
     for f in (DC.FILES / "lib").iterdir():
         if f.is_file():
             shutil.copy2(f, lib / f.name)
+    loc = Path(args.ours).resolve().parent / "loc"  # the messages in other languages (crates/ts_goport/data/loc)
+    if loc.is_dir():
+        shutil.copytree(loc, lib / "loc", dirs_exist_ok=True)
     bins = {}
     for name, path in (("go", DC.oracle_lib() / "tsc"), ("ours", args.ours), ("main", args.main), ("probe", getattr(args, "probe", None))):
         if path:
