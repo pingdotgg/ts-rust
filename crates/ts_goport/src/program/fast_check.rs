@@ -279,9 +279,10 @@ struct LaterError {
     error: Diagnostic,
 }
 
-/// The checks of two files can report one error with two texts.
+/// The checks of two files can report one error with two texts. But an
+/// `export *` has one TS2308 for each name that another one has, too.
 fn is_same(a: &Diagnostic, b: &Diagnostic) -> bool {
-    a.code == b.code && a.loc() == b.loc()
+    a.code == b.code && a.loc() == b.loc() && (a.code != 2308 || a.message_args == b.message_args)
 }
 
 /// The error for the private member `member` when it has no use

@@ -819,8 +819,10 @@ impl Checker {
                 diag::Module_0_has_already_exported_a_member_named_1_Consider_explicitly_re_exporting_to_resolve_the_ambiguity,
                 args![&get_text_of_node(star.module_specifier()), name],
             );
-            // The check of a file asks only for the exports of the file.
-            if self.has_frames() && !is_source_file(node.parent()) {
+            // The check of a file asks only for the exports of the file. In a
+            // circle, a walk from another module finds other errors here.
+            let is_own = export_star.is_nil() && is_source_file(node.parent());
+            if self.has_frames() && !is_own {
                 self.report_to_reader(|c| {
                     c.add_diagnostic(diagnostic);
                 });
