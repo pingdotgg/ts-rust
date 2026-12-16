@@ -303,7 +303,8 @@ impl Checker {
             _ => true,
         };
         if decides {
-            self.cycle_decides();
+            self.cycle_decides = true;
+            self.never_final();
             let mut cycle = self.type_resolutions[start..].iter();
             let is_inner = cycle.any(|it| self.is_in_deferred_code(it.target));
             self.job.has_inner_cycle |= is_inner;
@@ -361,17 +362,20 @@ impl Checker {
             .pop()
             .expect("popTypeResolution on empty stack");
         if !last.result {
-            self.end_circle();
+            self.end_circle(last.property_name);
         }
         last.result
     }
 
-    /// A resolution with a circle has ended. A fact that has asked for the type of
-    /// `exports` leaves an entry on the stack of Go (`ask_module_exports`), and a
-    /// job that takes the fact does not have it. Then Go takes another answer from
-    /// the stack here.
+    /// A resolution of `property` with a circle has ended. A fact that has asked
+    /// for the type of `exports` leaves an entry on the stack of Go
+    /// (`ask_module_exports`), and a job that takes the fact does not have it. Then
+    /// Go takes another answer from the stack here.
     #[cold]
-    fn end_circle(&self) {
+    fn end_circle(&mut self, property: TypeSystemPropertyName) {
+        if property != TypeSystemPropertyName::RESOLVED_BASE_CONSTRAINT {
+            self.job.expect_cycle_error();
+        }
         if self.asks_for_exports_in_fact() {
             self.first_decides();
         }

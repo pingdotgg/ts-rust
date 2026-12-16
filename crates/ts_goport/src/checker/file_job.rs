@@ -131,6 +131,10 @@ pub struct FileJob {
     /// job does not see it when another job has made that type. So the circle can
     /// start at another place, and `backwards` does not show it.
     pub(crate) has_inner_cycle: bool,
+    /// A value needs itself, and no error tells it.
+    pub(super) has_silent_cycle: bool,
+    /// `expect_cycle_error` was called, and no error of a cycle came after it.
+    expects_cycle_error: bool,
     /// A callback of a public fact has read what only this job knows. In Go who
     /// needs the fact makes that text itself. So it also finds there what only a
     /// reader finds (`report_to_reader`).
@@ -493,10 +497,23 @@ impl FileJob {
         self.doubts.borrow_mut().push(doubt);
     }
 
-    /// True when Go can report an error that the job has dropped, because it
-    /// does the same work in another order.
+    /// True when Go can report another error than the job, because it does the
+    /// same work in another order: one that the job has dropped, or one of
+    /// `report_first` at another place.
     pub(crate) fn drops_other_errors(&self) -> bool {
-        self.has_lost_hidden || self.drops_errors && self.has_late_nodes
+        self.has_lost_hidden || self.has_first_place || self.drops_errors && self.has_late_nodes
+    }
+
+    /// The caller has a value that is in a cycle. It reports that at once, or
+    /// nobody does.
+    pub(super) fn expect_cycle_error(&mut self) {
+        self.has_silent_cycle |= self.expects_cycle_error;
+        self.expects_cycle_error = true;
+    }
+
+    /// True when the errors of the job do not tell each cycle.
+    pub(crate) fn has_silent_cycle(&self) -> bool {
+        self.has_silent_cycle || self.expects_cycle_error
     }
 
     pub(crate) fn outputs(&mut self) -> &mut Outputs {
@@ -1267,6 +1284,7 @@ impl Checker {
     fn share_error(&mut self, at: usize) {
         let error = &self.job.diagnostics.all()[at];
         let (file, code) = (error.file(), error.code);
+        self.job.expects_cycle_error &= !CYCLE_CODES.contains(&code);
         // PERF: nobody looks for the errors of a library that is not checked,
         // and one of them can keep most types private.
         let is_checked = file.is_nil() || !crate::program::skip_type_checking(file, false);

@@ -708,8 +708,7 @@ impl Pass {
         // Go keeps what a value inside of a cycle had when the cycle closed. No
         // error tells it when this job or another one makes the value again,
         // without the cycle.
-        let is_silent = has_cycle && cycle_errors.is_empty();
-        let order_shows = is_silent
+        let order_shows = checker.job.has_silent_cycle()
             || has_cycle
                 && (checker.job.has_late_nodes
                     || checker.job.has_inner_cycle

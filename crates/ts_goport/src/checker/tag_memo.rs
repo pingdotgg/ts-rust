@@ -327,7 +327,8 @@ impl Checker {
             let permissive_check = self.get_permissive_instantiation(t);
             let permissive_extends = self.get_permissive_instantiation(extends_type);
             let is_related = self.is_type_assignable_to(permissive_check, permissive_extends);
-            debug_assert!(!is_related);
+            // A check that nobody waits for has only error types from then on.
+            debug_assert!(!is_related || self.is_canceled());
         }
         // Nothing that keeps an answer (`Checker::effects`) counts this again.
         lazy::touch();

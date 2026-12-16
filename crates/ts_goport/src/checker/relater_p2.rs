@@ -1853,11 +1853,12 @@ impl Checker {
         }
     }
 
-    /// Another thread has published a part of the group, and that comes from
-    /// another circle. So the rest does not go with it.
+    /// Another job has published a part of the group, and that comes from another
+    /// circle. So the rest does not go with it. No answer is wrong (`lose`): it
+    /// happens with one thread, too.
     fn lose_mixed_group(&mut self) {
         self.never_final();
-        self.lose();
+        self.frames.values.lose();
     }
 
     /// Makes `test` again with the other columns of the tables that it has read

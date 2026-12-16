@@ -589,15 +589,18 @@ impl<P: Copy + PartialEq> Frames<P> {
         chain.filter(move |it| it.code == code).map(|it| it.start)
     }
 
-    /// The computation that has begun now is a part of an outer one of the
-    /// same place, when there is one.
+    /// The computation that has begun now is a part of the one around it for the
+    /// same place, when there is one. That one is a part of the next one, and so
+    /// on, so it waits for the oldest.
+    // PERF: a type without an end asks for itself 100,000 times, one in the other.
+    // So nothing walks to the oldest one.
     #[cold]
     #[inline(never)]
     fn join_same_place(&self, code: u64, previous: u32) {
-        if let Some(oldest) = self.of_place(code, previous).last() {
+        if let Some(outer) = self.of_place(code, previous).next() {
             // The memos must know it: later the slot has a value.
             lazy::touch();
-            self.depends_on(oldest);
+            self.depends_on(outer);
         }
     }
 
