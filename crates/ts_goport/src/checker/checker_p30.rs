@@ -1316,8 +1316,12 @@ impl Checker {
             self.conditional_constraint_depth -= 1;
             let base = self.get_next_base_constraint(constraint, chain);
             // A checker of other files can have this one.
-            let other = self.constraint_in_other_order(t);
-            if other.is_some() && self.try_base_constraint(other) != base {
+            if self.has_other_constraint(t)
+                && self.ask_more(|c| {
+                    let other = c.constraint_in_other_order(t);
+                    other.is_nil() || c.try_base_constraint(other) == base
+                }) != Some(true)
+            {
                 self.never_final();
             }
             return base;

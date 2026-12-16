@@ -2100,21 +2100,26 @@ impl Checker {
             if !target_flags.intersects(TypeFlags::CONDITIONAL)
                 && self.has_non_circular_base_constraint(source)
             {
-                let distributive_constraint = self.get_distributive_constraint(source);
-                if distributive_constraint.is_some() && self.is_restrictive_in_job(source) {
+                let is_restrictive = self.is_restrictive_in_job(source);
+                if is_restrictive {
                     // Go has no constraint here. A checker of other files can
                     // have one.
-                    let other = self.is_related_to(
-                        r,
-                        distributive_constraint,
-                        target,
-                        RecursionFlags::SOURCE,
-                        false, /*reportErrors*/
-                    );
-                    if other != Ternary::FALSE {
+                    let is_related = self.ask_more(|c| {
+                        let constraint = c.get_distributive_constraint(source);
+                        let recursion = RecursionFlags::SOURCE;
+                        constraint.is_some()
+                            && c.is_related_to(r, constraint, target, recursion, false)
+                                != Ternary::FALSE
+                    });
+                    if is_related != Some(false) {
                         self.never_final();
                     }
-                } else if distributive_constraint.is_some() {
+                }
+                let distributive_constraint = match is_restrictive {
+                    true => TypeId::NIL,
+                    false => self.get_distributive_constraint(source),
+                };
+                if distributive_constraint.is_some() {
                     self.restore_error_state(r, save_error_state.clone());
                     result = self.is_related_to(
                         r,

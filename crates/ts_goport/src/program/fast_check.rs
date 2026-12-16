@@ -256,15 +256,22 @@ pub(super) fn ask_backwards(checker: &mut Checker, file: Node) {
 }
 
 /// Checks `file` in the job of `checker` with another order of the types of other
-/// jobs (`Checker::order_is_open`).
-fn check_in_other_order(checker: &mut Checker, file: Node, check: Check) -> Vec<Diagnostic> {
+/// jobs (`Checker::order_is_open`). None when that needs a sign: a comparison of
+/// what it infers now depends on their order, too.
+fn check_in_other_order(
+    checker: &mut Checker,
+    file: Node,
+    check: Check,
+) -> Option<Vec<Diagnostic>> {
     let mut other = Box::new(checker.worker());
     other.is_stopped.clone_from(&checker.is_stopped);
     other.begin_file_in_other_order(file, checker);
     let others = &mut checker.job.outputs().others.0;
     others.push(other);
     let other = others.last_mut().expect("the new one");
-    with_lookups(|| check(other, file)).0
+    let diagnostics = with_lookups(|| check(other, file)).0;
+    let has_sign = other.has_sign() || other.job_order.own_order_decides.get();
+    (!has_sign).then_some(diagnostics)
 }
 
 /// One check of files by all checkers of a program.
@@ -585,6 +592,8 @@ impl Pass {
         let open_imports = checker.job_order.open_imports.take();
         let by_order = checker.job_order.is_open_by_order.take();
         let is_open = checker.has_open_order.take() || !self.know_order(i, open_imports);
+        // Two checks have only two of the answers then.
+        has_sign |= checker.job_order.open_questions.take().len() > 1;
         let mut has_doubt = is_open && !has_sign;
         let private = checker.private_values();
         if self.is_stopped() {
@@ -619,10 +628,8 @@ impl Pass {
         if has_doubt {
             // The outputs are of the types of one order.
             has_doubt = self.emit.is_some()
-                || !is_equal(
-                    &check_in_other_order(checker, file, check),
-                    &checked.diagnostics,
-                );
+                || check_in_other_order(checker, file, check)
+                    .is_none_or(|other| !is_equal(&other, &checked.diagnostics));
             has_sign = has_doubt;
         }
         if !checker.no_implicit_any {

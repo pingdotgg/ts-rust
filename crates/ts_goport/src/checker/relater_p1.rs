@@ -360,7 +360,8 @@ pub struct Relation {
 /// failure is.
 const FAILURE_DEPTH: u32 = 6;
 
-/// In a store a failure has the job that made it above its depth.
+/// In a store a failure has the job that made it above its depth. So has a
+/// result with `REPORTS_MASK`.
 const MAKER_SHIFT: u32 = FAILURE_DEPTH + 7;
 
 fn without_maker(result: RelationComparisonResult) -> RelationComparisonResult {
@@ -512,8 +513,9 @@ impl Relation {
         }
     }
 
-    /// In a store: has another job made this failure?
-    pub fn is_failure_of_other(&self, key: RelationKey) -> bool {
+    /// In a store: has another job made this result? It must be a failure, or have
+    /// `REPORTS_MASK`.
+    pub fn is_of_other(&self, key: RelationKey) -> bool {
         if !self.store.is_some() {
             return false;
         }
@@ -524,7 +526,8 @@ impl Relation {
 
     /// `result` as the store has it.
     fn with_maker(&self, result: RelationComparisonResult) -> RelationComparisonResult {
-        if result.intersects(RelationComparisonResult::FAILED) {
+        let has_maker = RelationComparisonResult::FAILED | RelationComparisonResult::REPORTS_MASK;
+        if result.intersects(has_maker) {
             RelationComparisonResult(result.0 | self.maker << MAKER_SHIFT)
         } else {
             result
@@ -813,11 +816,15 @@ impl Checker {
                 self.get_relation_key(source, target, IntersectionState::NONE, is_identity, false);
             let related = self.related(kind, id);
             if related != RelationComparisonResult::NONE {
-                if self.has_frames() {
+                let flags = related & RelationComparisonResult::REPORTS_MASK;
+                if flags != RelationComparisonResult::NONE
+                    && self.has_frames()
+                    && (self.tests_variances() || self.relation_of(kind).borrow().is_of_other(id))
+                {
                     // Go computes the relation of two marker types here, so
-                    // its variances get the flags. Another thread that needs
-                    // the same variances can be faster.
-                    self.reliability_flags |= related & RelationComparisonResult::REPORTS_MASK;
+                    // its variances get the flags. Another job that needs the
+                    // same variances can be faster.
+                    self.reliability_flags |= flags;
                 }
                 return related.intersects(RelationComparisonResult::SUCCEEDED);
             }

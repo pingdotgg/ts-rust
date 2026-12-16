@@ -41,6 +41,8 @@ pub(crate) struct OpenVariances {
     settles_each: bool,
     /// How many computations run after `Checker::begin_variances`.
     pub(super) in_work: u32,
+    /// `Checker::is_right_variance` runs.
+    is_round: bool,
 }
 
 /// How a comparison for variances answers a question about the order of the types
@@ -1532,9 +1534,17 @@ impl Checker {
                 }
             }
             let entry = &group[i];
+            let outer = std::mem::replace(&mut c.open_variances.is_round, true);
             let new = c.compute_variances(entry.symbol, &entry.type_parameters, order, |_| false);
+            c.open_variances.is_round = outer;
             new[..] == found[i][..]
         })
+    }
+
+    /// Is this a round of a proof? It begins with what this job has found, but it
+    /// is for a checker that has found nothing.
+    pub(super) fn tests_variances(&self) -> bool {
+        self.open_variances.is_round
     }
 
     /// Runs a test and forgets all that it did. Go does not make it, so its

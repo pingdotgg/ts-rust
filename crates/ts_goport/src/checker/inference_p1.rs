@@ -2,6 +2,8 @@ use crate::checker::infer_memo::{InferenceAction, InferenceCall};
 use crate::checker::inference_p2::NormalizedSlot;
 use crate::prelude::*;
 use goport_cell::small::{SmallVec, smallvec};
+use rustc_hash::FxBuildHasher;
+use std::hash::BuildHasher;
 
 // PORT: Go `*InferenceState` is pooled on the checker
 // (`Checker::freeinference_state: Option<Rc<RefCell<InferenceState>>>`).
@@ -390,6 +392,11 @@ pub struct InferenceState {
     // (`Checker::infer_action`). Both are empty after a walk.
     pub open_action: Option<u64>,
     pub calls: Vec<InferenceCall>,
+    /// Not in Go: the open questions about the order of the types on the stacks
+    /// (`Checker::order_is_open`), and all that `inference_priority` had in this
+    /// inference.
+    pub question: u64,
+    pub questions: Vec<u64>,
     /// Not in Go: what `Checker::infer_in_doubt` has added to `visited` while
     /// it looks.
     pub guessed: Option<Vec<InferenceKey>>,
@@ -473,6 +480,8 @@ impl Checker {
                 open_action: _,
                 calls: _,
                 guessed: _,
+                question,
+                questions,
                 actions,
                 known_actions,
                 next,
@@ -480,6 +489,8 @@ impl Checker {
             // Go `clear(n.visited)`. It writes no slot (see
             // `InferenceVisitedMap`).
             visited.clear();
+            *question = 0;
+            questions.clear();
             source_stack.clear();
             target_stack.clear();
             (*actions, *known_actions) = (0, 0);
@@ -1050,6 +1061,7 @@ impl Checker {
         }
         let save_inference_priority;
         let save_expanding_flags;
+        let save_question = n.question;
         {
             let s = &mut *n;
             save_inference_priority = s.inference_priority;
@@ -1067,6 +1079,7 @@ impl Checker {
             let ids = self.inference_stack_ids(target, &mut s.target_stack.set_ids);
             s.target_stack.push_ids(target, ids, first);
         }
+        self.job_order.asked.set(0);
         let is_nested = self.is_deeply_nested_inference_top(&n.source_stack, 2);
         n.expanding_flags |= self.nested(
             n.expanding_flags,
@@ -1085,6 +1098,10 @@ impl Checker {
         );
         let expanding_flags = n.expanding_flags;
         let is_unsure = expanding_flags.is_unsure();
+        let asked = self.job_order.asked.get();
+        if asked != 0 {
+            n.question = FxBuildHasher.hash_one((n.question, asked));
+        }
         if !expanding_flags.contains(ExpandingFlags::BOTH) {
             if is_unsure && !save_expanding_flags.is_unsure() && self.has_frames() {
                 self.infer_in_doubt(n, (key, action));
@@ -1094,6 +1111,9 @@ impl Checker {
             if n.inference_priority != InferencePriority::CIRCULARITY {
                 if is_unsure {
                     n.inference_priority |= InferencePriority::UNSURE;
+                    if !n.questions.contains(&n.question) {
+                        n.questions.push(n.question);
+                    }
                     if expanding_flags.intersects(ExpandingFlags::BY_CREATOR) {
                         n.inference_priority |= InferencePriority::BY_CREATOR;
                     }
@@ -1114,6 +1134,7 @@ impl Checker {
             s.target_stack.pop();
             s.source_stack.pop();
             s.expanding_flags = save_expanding_flags;
+            s.question = save_question;
             let inference_priority = s.inference_priority;
             // PORT: the key was inserted above, so this overwrites it in
             // place.
@@ -1169,7 +1190,8 @@ impl Checker {
         if n.guessed.is_some() {
             // `infer_in_doubt` sees the change.
         } else if n.expanding_flags.is_unsure() {
-            self.order_is_open(n.expanding_flags.intersects(ExpandingFlags::BY_CREATOR));
+            let by_creator = n.expanding_flags.intersects(ExpandingFlags::BY_CREATOR);
+            self.order_is_open(by_creator, n.question);
         } else if n.expanding_flags.is_only_here() {
             self.own_order_decides();
         }
@@ -1579,7 +1601,10 @@ impl Checker {
                     if lowest_priority.intersects(InferencePriority::UNSURE) {
                         if n.guessed.is_none() {
                             let by_creator = InferencePriority::BY_CREATOR;
-                            self.order_is_open(lowest_priority.intersects(by_creator));
+                            let by_creator = lowest_priority.intersects(by_creator);
+                            for i in 0..n.questions.len() {
+                                self.order_is_open(by_creator, n.questions[i]);
+                            }
                         }
                     } else if lowest_priority.intersects(InferencePriority::ONLY_HERE) {
                         self.own_order_decides();

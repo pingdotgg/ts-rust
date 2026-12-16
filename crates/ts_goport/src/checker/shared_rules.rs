@@ -646,11 +646,11 @@ impl Checker {
     /// same way with nested types, that is no sign
     /// (`fast_check::check_in_other_order`). When the value of an import has the
     /// question, too, the check of the import answers it. `by_creator`: as
-    /// `ExpandingFlags::BY_CREATOR`.
+    /// `ExpandingFlags::BY_CREATOR`. `question`: which types it is about.
     #[cold]
     #[inline(never)]
     #[track_caller]
-    pub fn order_is_open(&self, by_creator: bool) {
+    pub fn order_is_open(&self, by_creator: bool, question: u64) {
         if self.fails_guess() {
             return;
         }
@@ -662,6 +662,8 @@ impl Checker {
             (self.job_order.open_imports.borrow_mut()).insert(lasting(import));
         } else {
             self.has_open_order.set(true);
+            let mut questions = self.job_order.open_questions.borrow_mut();
+            questions.insert(question);
         }
         if !by_creator {
             self.job_order.is_open_by_order.set(true);
@@ -718,6 +720,13 @@ impl Checker {
         let (result, _) = self.try_out(run);
         self.cycle_decides = has_cycle;
         (self.job_order.guess.replace(outer) != Some(0)).then_some(result)
+    }
+
+    /// The answer to a question that Go does not ask here: how is it in a checker
+    /// of other files? So it leaves nothing: else it could fix a type parameter
+    /// of a call that is inferred now. None when that takes too long.
+    pub fn ask_more<T>(&mut self, question: impl FnOnce(&mut Self) -> T) -> Option<T> {
+        self.guess(WORK_OF_ONE, question)
     }
 
     /// PERF: this file has a sign, so it needs no more answers.
@@ -1175,7 +1184,7 @@ impl Checker {
         key: RelationKey,
         result: RelationComparisonResult,
     ) -> RelationComparisonResult {
-        let is_of_other = || self.relation_of(r.kind).borrow().is_failure_of_other(key);
+        let is_of_other = || self.relation_of(r.kind).borrow().is_of_other(key);
         if r.error_node.is_nil() || !(r.knows_deep_failure || is_of_other()) {
             return result;
         }
