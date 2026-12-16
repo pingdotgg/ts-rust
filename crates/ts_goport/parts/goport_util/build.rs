@@ -205,15 +205,17 @@ impl TextList {
 /// one that it reads.
 fn pack_text_lists() {
     // `--version`, the last line of a run with errors, and some frequent
-    // errors. Then what the checker reads for some errors, the other messages
-    // of the command line, the other errors, and what few runs read.
-    const FIRST: [u32; 9] = [6029, 6217, 2322, 2304, 2554, 2741, 7006, 1005, 18048];
+    // errors. Then what the checker reads for some errors, the messages of
+    // `--help`, the other errors, and what few runs read.
+    const FIRST: [u32; 9] = [6029, 6217, 2322, 2345, 2554, 2741, 7006, 1005, 18048];
     const CHECKER: usize = FIRST.len();
     const RARE: usize = CHECKER + 3;
     let rank = |messages: &[SourceMessage]| {
         let has = |code| messages.iter().any(|message| message.code == code);
         let first = FIRST.into_iter().position(has);
-        first.unwrap_or(CHECKER + if messages[0].code / 1000 == 6 { 1 } else { 2 })
+        // 1350 describes `--showConfig`.
+        let is_help = has(1350) || (6000..7000).any(has);
+        first.unwrap_or(CHECKER + if is_help { 1 } else { 2 })
     };
 
     let per_list = if is_wasm() { 64 } else { 256 };
