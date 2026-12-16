@@ -13,9 +13,15 @@
 //! The workers of a store have the same types, so it does not matter who
 //! checks a file. There all files are in one queue (`FileQueue`), and each file
 //! is a job (`checker/file_job.rs`): what a worker says about it does not
-//! depend on other files. The pass gives no result when
-//! - a limit or the first file that asks decides an answer. Then all workers
-//!   end at their next statement (`Checker::is_stopped`);
+//! depend on other files. When a limit or who asks first decides an answer, a
+//! new checker checks the file again, alone, as Go does (`Pass::check_alone`).
+//! The same errors say that this does not show.
+//!
+//! The pass gives no result when
+//! - the new checker finds other errors, or too many files need one;
+//! - the error of a limit shows: in Go a checker that knows more reaches it
+//!   later (`Checker::reach_limit`). Then all workers end at their next
+//!   statement (`Checker::is_stopped`);
 //! - the errors of a cycle depend on the order: a checker of Go can enter it in
 //!   another file first, or at another place (`is_same_backwards`,
 //!   `owners_agree`);
@@ -184,6 +190,10 @@ fn test_order(mut queue: Vec<usize>, files: &[Node], weights: &[u64]) -> Option<
     Some(queue)
 }
 
+pub(super) fn is_equal(a: &[Diagnostic], b: &[Diagnostic]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| equal_diagnostics(a, b))
+}
+
 /// The result for a file.
 #[derive(Clone, Default)]
 struct Checked {
@@ -195,19 +205,15 @@ struct Checked {
 
 /// In a store: checks `file` from its last statement to the first, in the job
 /// of `checker`. A new worker does it, so it enters each cycle again, and most
-/// of them at another place. It stays there (`Outputs::other_order`).
+/// of them at another place. It stays there (`Outputs::others`).
 pub(super) fn check_backwards(checker: &mut Checker, file: Node, check: Check) -> Vec<Diagnostic> {
     let mut other = Box::new(checker.worker());
     other.is_stopped.clone_from(&checker.is_stopped);
     other.begin_file_again(file, &checker.job);
     other.job.backwards = true;
     let (diagnostics, _) = with_lookups(|| check(&mut other, file));
-    checker.job.outputs().other_order = Some(other);
+    checker.job.outputs().others.push(other);
     diagnostics
-}
-
-pub(super) fn same_diagnostics(a: &[Diagnostic], b: &[Diagnostic]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| equal_diagnostics(a, b))
 }
 
 /// One check of files by all checkers of a program.
@@ -222,6 +228,8 @@ pub(super) struct Pass {
     declarations: bool,
     /// The checkers are workers of one start.
     workers: bool,
+    /// How many files `check_alone` can check.
+    most_signs: usize,
     /// The pass ends without a result.
     stopped: OfThreads<AtomicBool>,
     /// The emit of each file follows its check, in its job.
@@ -271,6 +279,9 @@ struct State {
     cycles: FxHashSet<(usize, usize, i32, i32)>,
     /// In a store: the errors that jobs found in other files.
     later_errors: Vec<LaterError>,
+    /// How many files have asked `check_alone`, and what it has found.
+    signs: usize,
+    alone: Vec<(usize, Vec<Diagnostic>)>,
     /// In a store, what the jobs leave to each other.
     foreign: Option<Arc<ForeignNodes>>,
     /// What the check of each file has looked up.
@@ -345,6 +356,7 @@ impl Pass {
             declarations: (options().no_emit.is_true() || options().no_emit_on_error.is_true())
                 && options().get_emit_declarations(),
             workers,
+            most_signs: 16 + open / 32,
             stopped: OfThreads::new(AtomicBool::new(false)),
             emit: None,
             state: Mutex::new(State {
@@ -362,6 +374,8 @@ impl Pass {
                 asked: vec![FxHashSet::default(); split.queues.len()],
                 cycles: FxHashSet::default(),
                 later_errors: Vec::new(),
+                signs: 0,
+                alone: Vec::new(),
                 foreign: None,
                 lookups: Vec::new(),
                 panic: None,
@@ -494,6 +508,9 @@ impl Pass {
             self.check_declarations(file);
             self.emit_file(file);
             with_checker_at(me, |checker| {
+                if checker.limit_decides.get() || checker.first_file_decides {
+                    checker.stop_workers("a sign in a declaration or an output");
+                }
                 if self.works_after_check() {
                     checker.keep_errors();
                 }
@@ -531,9 +548,7 @@ impl Pass {
         if let Some(emit) = self.emit.as_ref().filter(|_| !self.is_stopped()) {
             // Then nothing is emitted (Go `HandleNoEmitOptions`).
             let skip = options().no_emit_on_error.is_true() && self.lock().has_errors;
-            if !emit.run_in_job(file, skip) {
-                self.stop(&mut self.lock());
-            }
+            emit.run_in_job(file, skip);
         }
     }
 
@@ -563,8 +578,11 @@ impl Pass {
         checker.limit_decides.set(false);
         checker.first_file_decides = false;
         checker.cycle_decides = false;
+        checker.unsettled = None;
         let (diagnostics, lookups) = with_lookups(|| check(checker, file));
-        if checker.first_file_decides && !is_new {
+        let limit = checker.limit_decides.take();
+        let first = std::mem::take(&mut checker.first_file_decides);
+        if first && !is_new {
             return false;
         }
         if self.is_stopped() {
@@ -579,8 +597,7 @@ impl Pass {
         let checked = Checked { diagnostics, own };
         // The errors do not tell each cycle.
         let has_cycle = std::mem::take(&mut checker.cycle_decides);
-        let mut depends_on_order =
-            checker.limit_decides.get() || checker.first_file_decides || has_cycle && !self.workers;
+        let mut depends_on_order = !self.workers && (limit || first || has_cycle);
         let mut asked = Vec::new();
         let mut cycles = Vec::new();
         for found in &checker.job.diagnostics.all()[seen..] {
@@ -595,17 +612,25 @@ impl Pass {
             }
         }
         let has_cycle = has_cycle || cycles.iter().any(|&(_, place, ..)| place == i);
-        if !depends_on_order && has_cycle && self.workers {
-            let again = check_backwards(checker, file, check);
-            depends_on_order = !same_diagnostics(&again, &checked.diagnostics);
-            if depends_on_order {
-                let name = source_file_file_name(file);
-                Stats::add_redo(|| format!("{name}: the errors of a cycle depend on the order"));
-            }
+        let has_sign = self.workers && (limit || first);
+        let redo = |why| Stats::add_redo(|| format!("{}: {why}", source_file_file_name(file)));
+        if has_cycle
+            && self.workers
+            && !is_equal(&check_backwards(checker, file, check), &checked.diagnostics)
+        {
+            depends_on_order = true;
+            redo("the errors of a cycle depend on the order");
+        } else if has_sign && !self.check_alone(me, checker, i, check) {
+            depends_on_order = true;
+            redo("a limit or the first file decides in too many files");
         }
         let found_globals = checker.get_global_diagnostics();
         // Before the file counts as checked (`State::open`).
-        self.add_errors_for_others(&checker.job, i);
+        if has_sign {
+            self.add_errors_for_others(i, checker.job.public_errors());
+        } else {
+            self.add_errors_for_others(i, checker.job.shared_errors());
+        }
         #[cfg(debug_assertions)]
         self.recheck(checker, depends_on_order);
         // The later work of the file is for the checker that has its types.
@@ -646,27 +671,54 @@ impl Pass {
         file.and_then(|file| self.position[file])
     }
 
-    /// The check of file `i` has found errors for other files.
-    fn add_errors_for_others(&self, job: &FileJob, i: usize) {
-        let mut errors = Vec::new();
-        for (error, is_public) in job.shared_errors() {
-            if let Some(file) = self.place_of(error)
-                && file != i
-            {
-                let error = error.clone();
-                errors.push(LaterError {
-                    job: i,
-                    file,
-                    is_public,
-                    error,
-                });
-            }
-        }
+    /// The job of file `i` has found `errors`, and the ones in other files are
+    /// for these. True for each that belongs to a public fact.
+    fn add_errors_for_others<'a>(
+        &self,
+        i: usize,
+        errors: impl Iterator<Item = (&'a Diagnostic, bool)>,
+    ) {
+        let errors = errors.filter_map(|(error, is_public)| {
+            let file = self.place_of(error).filter(|&file| file != i)?;
+            let error = error.clone();
+            Some(LaterError {
+                job: i,
+                file,
+                is_public,
+                error,
+            })
+        });
+        let errors: Vec<_> = errors.collect();
         if !errors.is_empty() {
             let mut state = self.lock();
             state.has_errors = true;
             state.later_errors.extend(errors);
         }
+    }
+
+    /// In a store: checks file `i` as Go does when a checker has no other file.
+    /// `wait` compares the errors. False when too many files have asked.
+    fn check_alone(&self, me: usize, checker: &mut Checker, i: usize, check: Check) -> bool {
+        let signs = {
+            let mut state = self.lock();
+            state.signs += 1;
+            state.signs
+        };
+        if signs > self.most_signs || self.is_stopped() {
+            return false;
+        }
+        let mut alone = Box::new(Checker::as_go(me));
+        alone.is_stopped.clone_from(&checker.is_stopped);
+        let (found, _) = with_lookups(|| check(&mut alone, self.files[i]));
+        // The start of `alone` has ended this for the thread.
+        goport_cell::writers::begin();
+        let errors = alone.job.diagnostics.all().iter();
+        self.add_errors_for_others(i, errors.map(|error| (error, false)));
+        self.lock().alone.push((i, found));
+        if self.works_after_check() {
+            checker.job.outputs().others.push(alone);
+        }
+        true
     }
 
     /// In a store: true when no file needs what the job of another file knows,
@@ -774,6 +826,19 @@ impl Pass {
             for_each_checker_parallel(|_, _| ());
             state = self.lock();
         }
+        let results = self.results(state, check);
+        if self.workers {
+            Stats::print();
+        }
+        results
+    }
+
+    /// The diagnostics of each file after the last job, or None.
+    fn results(
+        &self,
+        mut state: std::sync::MutexGuard<'_, State>,
+        check: Check,
+    ) -> Option<Vec<Vec<Diagnostic>>> {
         let places = std::cell::LazyCell::new(|| self.places_in_go());
         // True when one checker of Go checks both files, and `a` before `b`.
         let goes_before = |a: usize, b: usize| {
@@ -783,21 +848,15 @@ impl Pass {
         let is_good = !self.is_stopped() && self.owners_agree(&state, goes_before);
         #[cfg(feature = "stress")]
         let is_good = is_good && !(self.workers && crate::fast_mode::store_checks_again());
-        if self.workers {
-            Stats::print();
-        }
-        drop(state);
         if !is_good || (self.emit.as_ref()).is_some_and(|emit| !emit.wait()) {
             return None;
         }
-        let mut state = self.lock();
-        std::mem::take(&mut state.lookups)
-            .iter()
-            .for_each(use_lookups);
+        let lookups = std::mem::take(&mut state.lookups);
         let results = state.results.iter_mut();
         let mut results: Vec<_> = results.map(|r| r.take().unwrap_or_default()).collect();
         let mut errors = std::mem::take(&mut state.later_errors);
         let foreign = state.foreign.take();
+        let alone = std::mem::take(&mut state.alone);
         drop(state);
         errors.retain(|error| error.is_public || goes_before(error.job, error.file));
         let others = foreign.iter().flat_map(|foreign| foreign.errors());
@@ -811,7 +870,15 @@ impl Pass {
             })
         }));
         self.add_later_errors(&mut results, errors, check);
-        Some(results.into_iter().map(|r| r.diagnostics).collect())
+        let results: Vec<_> = results.into_iter().map(|r| r.diagnostics).collect();
+        let is_same = |(i, found): &&(usize, Vec<Diagnostic>)| is_equal(found, &results[*i]);
+        if let Some(&(i, _)) = alone.iter().find(|alone| !is_same(alone)) {
+            let name = source_file_file_name(self.files[i]);
+            Stats::add_redo(|| format!("{name}: a limit or the first file decides"));
+            return None;
+        }
+        lookups.iter().for_each(use_lookups);
+        Some(results)
     }
 
     /// Adds `errors` to the results of their files, without the ones that the

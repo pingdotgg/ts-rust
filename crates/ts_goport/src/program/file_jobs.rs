@@ -71,11 +71,10 @@ impl<R> FileJobs<R> {
     }
 
     /// Does the work for `file`, when it has some, in the job of the file that
-    /// this worker runs. `skip`: nobody needs the result. False when the answer
-    /// can depend on the order of the files.
-    pub(super) fn run_in_job(&self, file: Node, skip: bool) -> bool {
+    /// this worker runs. `skip`: nobody needs the result.
+    pub(super) fn run_in_job(&self, file: Node, skip: bool) {
         let Some(&at) = self.places.get(&file) else {
-            return true;
+            return;
         };
         let result = (!skip).then(|| with_lookups(|| (self.work)(file)));
         let (failed, globals) = with_worker_checker(|checker| {
@@ -90,7 +89,6 @@ impl<R> FileJobs<R> {
         if state.left == 0 || state.failed {
             self.done.notify_all();
         }
-        !failed
     }
 
     /// Does the work for the files that no other job takes (`has_job`), on
@@ -209,8 +207,10 @@ pub(crate) fn run_file_jobs<R: Send + 'static>(
 /// The answer of `work` about `file`, the file of the job of this thread.
 // A value that needs itself has the type that it gets where the cycle starts.
 // So an answer with such a value can depend on the order of the checks. A
-// second worker then gives the answer after a check in another order. When it
-// is not the same, Go's order decides.
+// second worker then gives the answer after a check in another order. When the
+// check of the file was not sure (`Pass::check_alone`), a checker of Go that
+// knows only this file gives it, too. When one is not the same, Go's order
+// decides.
 pub(crate) fn answer_in_job<R>(
     file: Node,
     work: impl Fn() -> R,
@@ -220,27 +220,26 @@ pub(crate) fn answer_in_job<R>(
     if worker_index().is_none() || !uses_store() {
         return answer;
     }
-    let other = with_worker_checker(|checker| {
-        let mut other = checker.job.outputs().other_order.take();
-        if std::mem::take(&mut checker.cycle_decides) && other.is_none() {
+    let others = with_worker_checker(|checker| {
+        if std::mem::take(&mut checker.cycle_decides) && checker.job.outputs().others.is_empty() {
             // Also with `noCheck`: it enters the cycles at other places.
             fast_check::check_backwards(checker, file, |checker, file| {
                 checker.get_diagnostics_exported(&context::background(), file)
             });
-            other = checker.job.outputs().other_order.take();
         }
-        other
+        std::mem::take(&mut checker.job.outputs().others)
     });
-    if let Some(mut other) = other {
+    for mut other in others {
         let swap = |other: &mut Checker| with_worker_checker(|mine| std::mem::swap(mine, other));
         swap(&mut other);
-        let (again, _) = with_lookups(work);
+        let (again, _) = with_lookups(&work);
         swap(&mut other);
         with_worker_checker(|checker| {
-            if !is_same(&answer, &again) || other.limit_decides.get() || other.first_file_decides {
-                checker.first_decides();
+            let has_sign = other.limit_decides.get() || other.first_file_decides;
+            if !is_same(&answer, &again) || has_sign && other.has_frames() {
+                checker.first_file_decides = true;
             }
-            checker.job.outputs().other_order = Some(other);
+            checker.job.outputs().others.push(other);
         });
     }
     answer
@@ -251,7 +250,7 @@ pub(crate) fn answer_in_job<R>(
 /// lost, some answers can be wrong. Then it runs again, and gets back what it
 /// has made.
 pub(crate) fn run_as_statement<R>(mut work: impl FnMut(Option<R>) -> R) -> R {
-    if worker_index().is_none() || !uses_store() {
+    if worker_index().is_none() || !with_worker_checker(|checker| checker.has_frames()) {
         return work(None);
     }
     let mut lost = None;

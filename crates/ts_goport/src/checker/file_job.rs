@@ -92,8 +92,10 @@ pub struct FileJob {
 /// What the job of a file in a store needs to make the outputs of the file.
 #[derive(Default)]
 pub(crate) struct Outputs {
-    /// The worker that has checked the file backwards. It does not run.
-    pub other_order: Option<Box<Checker>>,
+    /// The checkers that have checked the file again, in another order or as
+    /// Go. They do not run. When there is one, the outputs of the file can
+    /// depend on what is checked before (`file_jobs::answer_in_job`).
+    pub others: Vec<Box<Checker>>,
     pub(super) visible: Visible,
     /// The aliases that the running emit has marked
     /// (`Checker::mark_alias_symbol_as_referenced`). None when no emit runs.
@@ -344,12 +346,17 @@ impl FileJob {
     /// The errors that other jobs need, and true for each that its file has in
     /// any case (`Reach::All`). The others are for a file that comes later.
     pub(crate) fn shared_errors(&self) -> impl Iterator<Item = (&Diagnostic, bool)> {
-        let outputs = self.outputs.get();
-        let other = outputs.and_then(|outputs| outputs.other_order.as_deref());
-        (std::iter::once(self).chain(other.map(|other| &other.job)))
+        let others = self.outputs.get().into_iter();
+        let others = others.flat_map(|outputs| outputs.others.iter().map(|other| &other.job));
+        (std::iter::once(self).chain(others))
             .flat_map(|job| job.diagnostics.all().iter().zip(&job.reach))
             .filter(|&(_, &reach)| reach != Reach::Job)
             .map(|(error, &reach)| (error, reach == Reach::All))
+    }
+
+    /// The `shared_errors` that their files have in any case.
+    pub(crate) fn public_errors(&self) -> impl Iterator<Item = (&Diagnostic, bool)> {
+        self.shared_errors().filter(|&(_, is_public)| is_public)
     }
 
     /// The fact that has found an error or added a callback is public.
@@ -456,8 +463,7 @@ impl Checker {
     /// of the first check are there, so it does not find their errors.
     pub(crate) fn begin_file_again(&mut self, file: Node, first: &FileJob) {
         self.begin_file(file);
-        let errors = first.shared_errors().filter(|(_, is_public)| *is_public);
-        let errors = errors.map(|(error, _)| error.clone());
+        let errors = first.public_errors().map(|(error, _)| error.clone());
         self.job.add_public_errors(errors);
     }
 
@@ -465,7 +471,7 @@ impl Checker {
     /// this keeps the errors of the facts that are public now, for the check of
     /// their files (`ForeignNodes::errors`).
     pub(crate) fn keep_errors(&mut self) {
-        if let Some(other) = &mut self.job.outputs().other_order {
+        for other in &mut self.job.outputs().others {
             other.produce_deferred_diagnostics();
         }
         self.produce_deferred_diagnostics();
@@ -477,11 +483,13 @@ impl Checker {
     /// The job ends. Nothing that only this job can know stays in the checker.
     pub(crate) fn end_file(&mut self) {
         let mut job = std::mem::take(&mut self.job);
-        // Its heap holds objects that the others use.
-        let outputs = job.outputs.get_mut();
-        outputs
-            .and_then(|outputs| outputs.other_order.take())
-            .map(keep_heap);
+        if let Some(outputs) = job.outputs.get_mut() {
+            // The heap of a worker holds objects that all use.
+            let others = outputs.others.drain(..);
+            others
+                .filter(|other| other.has_frames())
+                .for_each(keep_heap);
+        }
         self.open_variances = OpenVariances::default();
         self.frames.drop_private_values();
         // These memos can have types of the private values.

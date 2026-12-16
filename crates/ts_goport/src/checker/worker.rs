@@ -224,7 +224,7 @@ mod tests {
             let file = get_source_file_of_node(types[1].symbol().declarations()[0]);
             const THREADS: usize = 8;
             for _ in 0..20 {
-                let mut first = Checker::first(THREADS, true);
+                let mut first = Checker::first(THREADS, true, false);
                 first.end_start();
                 let barrier = &Barrier::new(THREADS);
                 let types: Vec<Vec<TypeId>> = std::thread::scope(|scope| {
