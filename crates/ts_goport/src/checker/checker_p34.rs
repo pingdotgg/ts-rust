@@ -608,7 +608,7 @@ impl Checker {
         let resolved = self.resolve_structured_type_members(t);
         !resolved.signatures().is_empty()
             || self.get_member(t, BIND).is_some()
-                && self.is_type_subtype_of(t, self.global_function_type)
+                && self.is_type_subtype_of(t, self.global_function_type.go_read(0x0))
     }
 
     // Go: checker/checker.go:31794 getTypeWithFacts

@@ -1111,10 +1111,15 @@ impl Checker {
 
     // Go: checker/checker.go:21535 isArrayOrTupleSymbol
     pub fn is_array_or_tuple_symbol(&mut self, symbol: SymbolId) -> bool {
-        let global_array_symbol = self.global_array_type.symbol();
-        let global_readonly_array_symbol = self.global_readonly_array_type.symbol();
-        if symbol.is_nil() || global_array_symbol.is_nil() || global_readonly_array_symbol.is_nil()
-        {
+        if symbol.is_nil() {
+            return false;
+        }
+        let global_array_symbol = self.global_array_type.go_read(0x10).symbol();
+        if global_array_symbol.is_nil() {
+            return false;
+        }
+        let global_readonly_array_symbol = self.global_readonly_array_type.go_read(0x10).symbol();
+        if global_readonly_array_symbol.is_nil() {
             return false;
         }
         self.get_symbol_if_same_reference(symbol, global_array_symbol)
@@ -1126,8 +1131,11 @@ impl Checker {
 
     // Go: checker/checker.go:21542 isReadonlyArraySymbol
     pub fn is_readonly_array_symbol(&mut self, symbol: SymbolId) -> bool {
-        let global_readonly_array_symbol = self.global_readonly_array_type.symbol();
-        if symbol.is_nil() || global_readonly_array_symbol.is_nil() {
+        if symbol.is_nil() {
+            return false;
+        }
+        let global_readonly_array_symbol = self.global_readonly_array_type.go_read(0x10).symbol();
+        if global_readonly_array_symbol.is_nil() {
             return false;
         }
         self.get_symbol_if_same_reference(symbol, global_readonly_array_symbol)

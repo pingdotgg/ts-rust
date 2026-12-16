@@ -1050,7 +1050,7 @@ impl Checker {
         {
             let reduced = self.get_reduced_type(apparent_func_type);
             if !reduced.flags().intersects(TypeFlags::NEVER) {
-                let global_function_type = self.global_function_type;
+                let global_function_type = self.global_function_type.go_read(0x0);
                 return self.is_type_assignable_to(func_type, global_function_type);
             }
         }

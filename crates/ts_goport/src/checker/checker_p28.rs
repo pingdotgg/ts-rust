@@ -135,6 +135,7 @@ impl Checker {
         type_arguments: &[TypeId],
         object_flags: ObjectFlags,
     ) -> TypeId {
+        let target = target.go_read(0xc);
         let id = instantiation_key(target.bits(), get_type_list_key(type_arguments));
         if let Some(&t) = self.instantiations.get(&id) {
             return t;
@@ -166,6 +167,7 @@ impl Checker {
                 alias = TypeAliasId::new(&self.heap, alias.symbol(), self.list(&type_arguments));
             }
         }
+        let target = target.go_read(0x10);
         let t = self.new_object_type(ObjectFlags::REFERENCE, target.symbol());
         t.set_alias(alias);
         t.set_target(target);

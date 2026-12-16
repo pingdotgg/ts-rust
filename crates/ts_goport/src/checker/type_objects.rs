@@ -444,6 +444,23 @@ impl std::fmt::Display for LiteralValue {
     }
 }
 
+impl TypeId {
+    /// This type at a place where Go reads the field at `offset` of its `Type`
+    /// (types.go:786): `flags` 0x0, `objectFlags` 0x4, `kind` 0xc, `symbol`
+    /// 0x10. A nil type ends the process there. The global types are nil until
+    /// `initializeChecker` made them, and the merge of a global alias or a
+    /// spelling suggestion can check an expression by then.
+    #[inline(always)]
+    #[must_use]
+    #[track_caller]
+    pub fn go_read(self, offset: u64) -> TypeId {
+        if self.is_nil() {
+            crate::core::go_nil_dereference_at(offset);
+        }
+        self
+    }
+}
+
 // ── Casts ─────────────────────────────────────────────────────────────
 
 /// Go panics on a cast to the struct of another kind.

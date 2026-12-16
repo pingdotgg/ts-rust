@@ -989,7 +989,7 @@ impl Checker {
         if has_dot_dot_dot_token(node) && !is_binding_pattern(node.name()) {
             let symbol_type = self.get_type_of_symbol(node.symbol());
             let reduced = self.get_reduced_type(symbol_type);
-            let any_readonly_array_type = self.any_readonly_array_type;
+            let any_readonly_array_type = self.any_readonly_array_type.go_read(0x0);
             if !self.is_type_assignable_to(reduced, any_readonly_array_type) {
                 self.error(
                     node,

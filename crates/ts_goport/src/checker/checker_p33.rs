@@ -1271,6 +1271,7 @@ impl Checker {
                 },
                 true,
             );
+            let apparent_type = apparent_type.go_read(0x0);
             if apparent_type.flags().intersects(TypeFlags::UNION)
                 && is_object_literal_expression(node)
             {

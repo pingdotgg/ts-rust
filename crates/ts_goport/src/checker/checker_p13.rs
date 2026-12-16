@@ -246,7 +246,7 @@ impl Checker {
                 return apparent_type;
             }
             let skip_object_function_property_augment =
-                self.is_const_enum_object_type(apparent_type);
+                self.is_const_enum_object_type(apparent_type.go_read(0x4));
             // PERF: The lookup by the identifier's `Name`
             // compares ids, with no text read.
             prop = self.get_property_of_type_ex(
