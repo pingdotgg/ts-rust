@@ -109,6 +109,14 @@ impl OpenVariances {
             !times.is_empty()
         });
         self.questions.retain(|it| it.time < start);
+        self.answers.retain(|it| it.time < start);
+    }
+
+    /// For whose variances this job has asked since `start`.
+    fn asked_since(&self, start: Time) -> Vec<SymbolId> {
+        let is_new = |times: &[Time]| times.last().is_some_and(|&last| last >= start);
+        let asked = self.asked.iter().filter(|(_, times)| is_new(times));
+        asked.map(|(&symbol, _)| symbol).collect()
     }
 }
 
@@ -1496,6 +1504,7 @@ impl Checker {
         let found: Vec<_> = group.iter().map(|it| self.get(slot(self, it))).collect();
         let mut markers = self.open_variances.markers.clone();
         let pairs = self.compared_markers(&markers);
+        let asked = self.open_variances.asked_since(self.frames.values.start());
         self.forget(frame);
         // True when Go gives these variances after it was asked for `first`.
         let is_same = |c: &mut Self, first: &VarianceStackEntry| {
@@ -1545,6 +1554,9 @@ impl Checker {
         let new = markers.into_iter().filter(|it| seen.insert(it.t));
         let new = new.map(|it| OpenMarker { time, ..it });
         self.open_variances.markers.extend(new);
+        for symbol in asked {
+            self.note_ask(symbol, time);
+        }
         let is_right = right_after.iter().all(|&is_right| is_right);
         if !is_proved {
             for (key, result) in pairs {
