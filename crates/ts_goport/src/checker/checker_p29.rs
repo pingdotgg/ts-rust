@@ -1391,13 +1391,14 @@ impl Checker {
         let mut resolved_type = self.linked_type(node);
         if resolved_type.is_nil() {
             let frame = self.begin_fact(NodeType(node));
-            self.show_part(NodeType(node), self.circular_constraint_type);
+            self.show_cycle(NodeType(node), self.circular_constraint_type);
             if is_invalid_computed_property_name(node) {
                 return self.settle_part(frame, NodeType(node), self.error_type);
             }
             resolved_type = self.check_expression(node.expression());
             self.close_part();
-            resolved_type = lazy::settle(|| self.link_type(node, resolved_type));
+            // The tests below can ask for it again.
+            lazy::settle(|| self.set_unfinished(NodeType(node), resolved_type));
             // This will allow types number, string, symbol or any. It will also allow enums, the unknown
             // type, and any union of these types (like string | number).
             if resolved_type.flags().intersects(TypeFlags::NULLABLE)
@@ -1415,8 +1416,7 @@ impl Checker {
                     args![],
                 );
             }
-            self.end(frame);
-            resolved_type = self.linked_type(node);
+            resolved_type = self.settle(frame, NodeType(node), resolved_type);
         } else if resolved_type == self.circular_constraint_type {
             self.cycle_decides();
         }

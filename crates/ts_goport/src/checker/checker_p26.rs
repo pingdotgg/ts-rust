@@ -13,6 +13,9 @@ use goport_cell::writers::allow;
 const ZERO: Known = Known::new("0");
 const LENGTH: Known = Known::new("length");
 
+/// More constants that refer to each other are taken for a circle.
+const MOST_CONSTANTS: u32 = 1_000;
+
 impl Checker {
     // Go: checker/checker.go:23778 getTypeArgumentsFromNode
     pub fn get_type_arguments_from_node(&mut self, node: Node) -> Vec<TypeId> {
@@ -1061,10 +1064,7 @@ impl Checker {
                 );
                 t = self.error_type;
             }
-            if self.get(links.declared_type()).is_nil() {
-                return self.finish(frame, links.declared_type(), t);
-            }
-            self.end_known(frame, links.declared_type());
+            return self.finish_first(frame, links.declared_type(), t);
         }
         self.get(links.declared_type())
     }
@@ -1376,7 +1376,17 @@ impl Checker {
                                     location,
                                 ))
                     {
+                        // Go has no test for a circle of constants, and its stack
+                        // overflows. In a store the statements of a file can come
+                        // in an order that Go does not have, and then an import
+                        // that Go finds circular leads into such a circle.
+                        if self.has_frames() && self.constant_depth >= MOST_CONSTANTS {
+                            self.reach_limit();
+                            return new_result(None, false, false, false);
+                        }
+                        self.constant_depth += 1;
                         let result = self.evaluate(declaration.initializer(), declaration);
+                        self.constant_depth -= 1;
                         if location.is_some()
                             && get_source_file_of_node(location)
                                 != get_source_file_of_node(declaration)

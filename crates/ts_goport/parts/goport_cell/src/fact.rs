@@ -16,7 +16,9 @@
 // As in `heap.rs`.
 #![allow(clippy::inline_always)]
 
-use crate::heap::{EMPTY, NIL, raw, units};
+use crate::cost::{self, CostId, value_of};
+pub(crate) use crate::heap::NIL;
+use crate::heap::{EMPTY, raw, units};
 use crate::list::Word;
 use crate::shared::pause;
 use crate::stress::{Place, pause_at};
@@ -30,7 +32,7 @@ pub static WAITS: AtomicU64 = AtomicU64::new(0);
 /// The value of a fact while a thread commits a group that has it. No object
 /// has this handle. As a signed number it is -1, so a read has one test for it
 /// and for nil.
-const BUSY: u32 = u32::MAX;
+pub(crate) const BUSY: u32 = u32::MAX;
 
 /// True when a fact can have this value.
 pub(crate) fn is_value(bits: u32) -> bool {
@@ -97,7 +99,7 @@ impl<'a, T: Word> FactIn<'a, T> {
     }
 
     /// The value that all threads see, without a wait: `None` when it is nil
-    /// or when a thread commits it now (`is_held`). A fast path reads it, and
+    /// or when it needs more than a look (`is_held`). A fast path reads it, and
     /// `published` after it.
     // PERF: `published` has a call for the wait, so a small function gets a
     // stack frame. This has none.
@@ -105,16 +107,37 @@ impl<'a, T: Word> FactIn<'a, T> {
     #[must_use]
     pub fn ready(self) -> Option<T> {
         let value = self.load();
-        // One test for both: `NIL` is 0 and `BUSY` is the largest number.
-        (value.wrapping_add(1) > 1).then(|| T::from_bits(value))
+        // One test for all: `NIL` is 0, and `BUSY` and the costs are the
+        // largest numbers.
+        (value.wrapping_sub(1) < cost::FIRST - 1).then(|| T::from_bits(value))
     }
 
-    /// True while a thread commits a group with this fact. Then `ready` gives
-    /// nothing, and other facts of the group can have their values already.
+    /// True when `ready` gives nothing, but not because the fact is nil. A
+    /// thread commits a group with this fact, and other facts of the group can
+    /// have their values already. Or the value has a cost.
     #[inline(always)]
     #[must_use]
     pub fn is_held(self) -> bool {
-        self.load() == BUSY
+        self.load() >= cost::FIRST
+    }
+
+    /// The cost of the value, when it took many steps.
+    #[inline]
+    #[must_use]
+    pub fn cost(self) -> Option<CostId> {
+        CostId::of(self.load())
+    }
+
+    /// `published`, but the word of the fact when the value has a cost.
+    #[inline(always)]
+    #[must_use]
+    pub fn published_word(self) -> u32 {
+        let word = self.load();
+        if word == BUSY {
+            self.untyped().wait_for_word()
+        } else {
+            word
+        }
     }
 
     /// The value of a field that is in no `commit`: a read without a test.
@@ -145,7 +168,8 @@ impl<'a, T: Word> FactIn<'a, T> {
     }
 
     /// Sets the value when it is still nil. Returns the value that the fact
-    /// then has: all threads get the first one.
+    /// then has: all threads get the first one. `value` can be the word of a
+    /// cost, and it then gives back this word.
     ///
     /// # Panics
     ///
@@ -250,8 +274,18 @@ impl FactIn<'_> {
     #[cold]
     #[inline(never)]
     fn wait(self) -> u32 {
+        value_of(self.wait_for_word())
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn wait_for_word(self) -> u32 {
+        let word = self.load();
+        if word != BUSY {
+            return word;
+        }
         WAITS.fetch_add(1, Relaxed);
-        wait_for(|| Some(self.load()).filter(|&value| value != BUSY))
+        wait_for(|| Some(self.load()).filter(|&word| word != BUSY))
     }
 
     // PERF: no call but at its end, so the caller saves no registers for it.
@@ -262,7 +296,7 @@ impl FactIn<'_> {
         match raw::swap32(self.object, usize::from(self.offset), NIL, value) {
             NIL => value,
             BUSY => self.publish_after_wait(value),
-            before => before,
+            before => value_of(before),
         }
     }
 
@@ -272,12 +306,12 @@ impl FactIn<'_> {
         self.wait();
         match self.take(value) {
             NIL => value,
-            before => before,
+            before => value_of(before),
         }
     }
 
-    /// Changes a nil fact to `value`. Returns the value before: nil, or the
-    /// value that the fact keeps.
+    /// Changes a nil fact to `value`. Returns the word before: nil, or the
+    /// one that the fact keeps.
     fn take(self, value: u32) -> u32 {
         loop {
             let before = raw::swap32(self.object, usize::from(self.offset), NIL, value);
@@ -330,7 +364,7 @@ pub fn commit(group: &mut [Write<'_>], fill: impl FnOnce()) -> bool {
         if before == NIL {
             group[taken] = write;
             taken += 1;
-        } else if write.first || before != write.value {
+        } else if write.first || value_of(before) != value_of(write.value) {
             for write in &group[..taken] {
                 write.fact.store(NIL);
             }

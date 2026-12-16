@@ -231,7 +231,8 @@ impl Checker {
                 t.set_object_flags(t.object_flags() | ObjectFlags::IDENTICAL_BASE_TYPE_CALCULATED);
             }
             let frame = self.begin();
-            self.show_record(slot, t, t.bits());
+            self.set_unfinished_cycle(slot, t);
+            self.open_record(t.bits());
             base = self.compute_single_base_for_non_augmenting_subtype(t, target);
             if base.is_nil() {
                 base = t;

@@ -1505,7 +1505,7 @@ impl Checker {
             return self.set_final(slot, flags);
         }
         let frame = self.begin();
-        self.show_part(slot, flags);
+        self.show_cycle(slot, flags);
         if types
             .into_iter()
             .any(|t| self.is_empty_anonymous_object_type(t))
@@ -1690,7 +1690,7 @@ impl Checker {
             };
         }
         let frame = self.begin();
-        self.show_part(slot, t);
+        self.show_cycle(slot, t);
         let mut result = self.get_simplified_indexed_access_type_worker(t, writing);
         if result != t {
             // If the simplification is a union type that includes t, remove t from the type.
