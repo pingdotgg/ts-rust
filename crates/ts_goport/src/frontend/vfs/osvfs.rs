@@ -314,7 +314,8 @@ impl Fs for OsFs {
             return (String::new(), false);
         }
         if let Some(path) = same_os_path(path) {
-            return std::fs::read(path).map_or_else(|_| (String::new(), false), decode_bytes);
+            return goport_cell::files::read(path)
+                .map_or_else(|_| (String::new(), false), decode_bytes);
         }
         self.common.read_file(path)
     }

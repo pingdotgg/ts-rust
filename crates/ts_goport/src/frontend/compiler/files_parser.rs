@@ -657,7 +657,7 @@ impl FilesParser {
                 if let Some(other) = other {
                     other.discard();
                 }
-                PrefetchPool::new(config)
+                PrefetchPool::new(config, false)
             }
         };
         pool.add_workers(workers);
@@ -2530,6 +2530,9 @@ struct PrefetchShared {
     /// `queue.closed`, which a worker reads between resolutions.
     closed: AtomicBool,
     config: PrefetchConfig,
+    /// The workers use only files that they open (`files::own_table`): a
+    /// content mapper has pipes that another thread opens.
+    own_files: bool,
     /// The stat cache of the workers' file systems (`WorkerFs`).
     stats: OfThreads<SharedStatCache>,
     /// Set when the loader takes the workers (`FilesParser::parse`), or
@@ -2692,7 +2695,7 @@ thread_local! {
 }
 
 impl PrefetchShared {
-    fn new(config: PrefetchConfig) -> Self {
+    fn new(config: PrefetchConfig, own_files: bool) -> Self {
         let jobs = Arc::new(JobMap::default());
         Self {
             queue: Mutex::new(PrefetchQueue {
@@ -2706,6 +2709,7 @@ impl PrefetchShared {
             stopped: Condvar::new(),
             closed: AtomicBool::new(false),
             config,
+            own_files,
             stats: OfThreads::new(SharedStatCache::default()),
             resolve: OnceLock::new(),
             counts: crate::switch::var("GOPORT_PREFETCH_STATS").map(|_| {
@@ -3040,9 +3044,9 @@ struct PrefetchPool {
 
 impl PrefetchPool {
     /// A pool with no workers yet.
-    fn new(config: PrefetchConfig) -> Self {
+    fn new(config: PrefetchConfig, own_files: bool) -> Self {
         Self {
-            shared: OfThreads::new(PrefetchShared::new(config)),
+            shared: OfThreads::new(PrefetchShared::new(config, own_files)),
             workers: 0,
             mapped_workers: false,
             handed: false,
@@ -3192,11 +3196,13 @@ pub fn start_default_lib_prefetch(
         }
         index += 1;
     }
-    let mut pool = PrefetchPool::new(PrefetchConfig {
+    let pool_config = PrefetchConfig {
         current_directory: current_directory.to_string(),
         use_case_sensitive_file_names,
         default_library_path: default_library_path.clone(),
-    });
+    };
+    let own_files = roots && config.content_mappers().is_empty();
+    let mut pool = PrefetchPool::new(pool_config, own_files);
     let workers = prefetch_worker_count();
     // Set before the root jobs, so the workers resolve and parse them with
     // the program options.
@@ -3367,6 +3373,9 @@ pub(crate) static MAPPED_WAIT_FOR_WORKER: Mutex<Vec<String>> = Mutex::new(Vec::n
 /// Runs the queued jobs until the queue closes. `mapped_only`: a worker of
 /// `add_mapped_workers`, which takes only the content-mapped jobs.
 fn run_prefetch_worker(shared: &PrefetchShared, mapped_only: bool) {
+    if shared.own_files {
+        goport_cell::files::own_table();
+    }
     let mut worker = PrefetchWorker::new(shared);
     while let Some((job, text)) = worker.next_job(mapped_only) {
         let started = shared.counts.is_some().then(std::time::Instant::now);
@@ -5330,7 +5339,7 @@ mod stat_cache_tests {
             current_directory: "/".to_string(),
             use_case_sensitive_file_names: true,
             default_library_path: String::new(),
-        });
+        }, false);
         let stats = pool.shared.stats.clone();
         if let Some(old) = EARLY_POOL.with(|early| early.borrow_mut().replace(pool)) {
             old.discard();
