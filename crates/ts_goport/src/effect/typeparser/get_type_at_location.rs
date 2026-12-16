@@ -77,9 +77,8 @@ impl TypeParser<'_> {
             return TypeId::NIL;
         }
 
-        let c = &mut *self.checker;
         // Go: defer func() { if r := recover(); r != nil { result = nil } }()
-        go_recover(|| c.get_type_at_location(node)).unwrap_or(TypeId::NIL)
+        self.ask_checker(|c| c.get_type_at_location(node))
     }
 }
 

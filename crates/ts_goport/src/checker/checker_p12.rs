@@ -618,14 +618,16 @@ impl Checker {
             non_applicable_type: TypeId::NIL,
         };
         let result = self.instantiation_expression_get_instantiated_type(&mut state, expr_type);
-        // PORT: Go stores the type before it reports the error. An error is a
-        // part of the computation: who finds the type reports nothing.
         let error_type = if state.has_some_applicable_signature {
             state.non_applicable_type
         } else {
             expr_type
         };
         if error_type.is_some() {
+            // The text can ask for the type. Other threads get it together with
+            // the error: who finds the type reports nothing.
+            self.depends_on(self.now());
+            let _ = self.set(slot, result);
             let source_file = get_source_file_of_node(node);
             let loc = TextRange::new(
                 skip_trivia(&source_file_text(source_file), type_arguments.pos()),
@@ -1557,11 +1559,13 @@ impl Checker {
                 if self.no_implicit_any {
                     let symbol_string = self.symbol_to_string(symbol);
                     let flow_type_string = self.type_to_string_exported(flow_type);
-                    self.error(
-                        get_name_of_declaration(declaration),
-                        diag::Variable_0_implicitly_has_type_1_in_some_locations_where_its_type_cannot_be_determined,
-                        args![symbol_string, flow_type_string],
-                    );
+                    self.report_to_reader(|c| {
+                        c.error(
+                            get_name_of_declaration(declaration),
+                            diag::Variable_0_implicitly_has_type_1_in_some_locations_where_its_type_cannot_be_determined,
+                            args![symbol_string, flow_type_string],
+                        );
+                    });
                     let symbol_string = self.symbol_to_string(symbol);
                     let flow_type_string = self.type_to_string_exported(flow_type);
                     self.error(
