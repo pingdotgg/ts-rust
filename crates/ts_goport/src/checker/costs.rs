@@ -48,11 +48,15 @@ pub fn is_time_to_count(count: u32) -> bool {
 /// The note of `PERIOD` instantiations. A note is a part of a `Cost`.
 const TICK: u32 = PERIOD;
 
+const RECENT: usize = 64;
+
 /// What the check of one file knows about costs.
-#[derive(Default)]
 pub(super) struct Costs {
     /// The slots whose cost the file has paid, or made itself.
     known: FxHashSet<u64>,
+    /// Costs of slots in `known`, each at the place of its number.
+    // PERF: a file reads most costs many times.
+    recent: [u32; RECENT],
     /// The expression that the last notes are of (`Checker::expression`), and
     /// what it has paid for the values of other files. Less than 0 when Go has
     /// begun at 0 again in one of these.
@@ -64,10 +68,28 @@ pub(super) struct Costs {
     reads: u64,
 }
 
+impl Default for Costs {
+    fn default() -> Self {
+        Self {
+            known: FxHashSet::default(),
+            recent: [0; RECENT],
+            expression: (0, 0),
+            paid: 0,
+            ticked: 0,
+            reads: 0,
+        }
+    }
+}
+
 impl Costs {
     /// All costs are new again, for the check of another file.
     pub(super) fn forget(&mut self) {
         self.known.clear();
+        self.recent = [0; RECENT];
+    }
+
+    fn recent(&mut self, id: CostId) -> &mut u32 {
+        &mut self.recent[id.word() as usize % RECENT]
     }
 }
 
@@ -177,6 +199,11 @@ impl Checker {
     fn pay(&self, id: CostId, counts: bool) {
         let mut costs = self.frames.costs.borrow_mut();
         costs.reads += 1;
+        let recent = costs.recent(id);
+        if *recent == id.word() {
+            return;
+        }
+        *recent = id.word();
         let own = i64::from(self.instantiation_count);
         let (mut count, mut most) = (own + costs.paid, 0);
         // The next part is the last one.
