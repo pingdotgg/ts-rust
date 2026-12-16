@@ -121,6 +121,9 @@ fn yielded_with_step(
             return None;
         }
         text = tp.text_of(mapper);
+        if text.is_empty() {
+            return None;
+        }
     }
     Some(Yielded {
         node,

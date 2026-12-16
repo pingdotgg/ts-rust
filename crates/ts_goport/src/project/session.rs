@@ -152,7 +152,7 @@ pub struct Session {
     pub initial_user_preferences: RefCell<lsutil::UserPreferences>,
     // current preferences
     pub workspace_user_preferences: RefCell<lsutil::UserPreferences>,
-    pub compiler_options_for_inferred_projects: RefCell<Option<Rc<CompilerOptions>>>,
+    pub compiler_options_for_inferred_projects: RefCell<Option<Arc<CompilerOptions>>>,
     // PORT: set right after the session `Rc` exists (Go assigns it after
     // the composite literal). The installer holds the session as its host,
     // so the pair is a reference cycle that lives as long as the process.
@@ -701,7 +701,7 @@ impl Session {
     pub fn did_change_compiler_options_for_inferred_projects(
         self: &Rc<Self>,
         ctx: &Context,
-        options: Option<Rc<CompilerOptions>>,
+        options: Option<Arc<CompilerOptions>>,
     ) {
         *self.compiler_options_for_inferred_projects.borrow_mut() = options.clone();
         self.update_snapshot_exported(
@@ -1642,10 +1642,12 @@ impl Session {
     pub fn collect_project_info_telemetry(&self, project: &Project) -> lsproto::TelemetryEvent {
         // Go `CompilerOptions` is nil-safe, and a nil result becomes an empty
         // `core.CompilerOptions`.
-        let opts = project.command_line.as_ref().map_or_else(
-            || Rc::new(CompilerOptions::default()),
-            |command_line| command_line.compiler_options().clone(),
-        );
+        let opts = project
+            .command_line
+            .as_ref()
+            .map_or_else(Arc::default, |command_line| {
+                command_line.compiler_options().clone()
+            });
 
         let mut config_file_name = "other".to_string();
         if project.kind == Kind::CONFIGURED {

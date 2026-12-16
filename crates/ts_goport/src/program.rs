@@ -85,7 +85,7 @@ impl ResolvedModule {
 /// Go `*tsoptions.ParsedCommandLine` for a resolved project reference.
 #[derive(Clone)]
 pub struct ResolvedProjectReference {
-    compiler_options: CompilerOptions,
+    compiler_options: Arc<CompilerOptions>,
     common_source_directory: String,
     /// `ParsedCommandLine::common_source_directory_read` of the command
     /// line this copies.
@@ -97,7 +97,7 @@ impl ResolvedProjectReference {
     /// checker reads. `common_source_directory_read` is the command line's
     /// flag of the same name.
     pub(crate) fn new(
-        compiler_options: CompilerOptions,
+        compiler_options: Arc<CompilerOptions>,
         common_source_directory: String,
         common_source_directory_read: Arc<std::sync::atomic::AtomicBool>,
     ) -> Self {
@@ -4792,7 +4792,7 @@ mod tests {
         // The watch mode config check (Go `reflect.DeepEqual`) sees it too.
         use crate::frontend::tsoptions::parsed_options::ParsedOptions;
         let parsed = |options: CompilerOptions| ParsedOptions {
-            compiler_options: std::rc::Rc::new(options),
+            compiler_options: std::sync::Arc::new(options),
             ..ParsedOptions::default()
         };
         assert!(parsed(a.clone()) != parsed(b));
@@ -4813,7 +4813,7 @@ mod tests {
             .replace('\\', "/");
         let fs = osvfs_fs();
         let config = new_parsed_command_line(
-            Rc::new(CompilerOptions {
+            Arc::new(CompilerOptions {
                 ts_build_info_file: "interned_options.tsbuildinfo".into(),
                 ..CompilerOptions::default()
             }),
