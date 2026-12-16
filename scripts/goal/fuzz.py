@@ -2719,6 +2719,12 @@ def compare(go, our):
         elif name.endswith(".map") and GENERATED.search(go.files.get(name[:-4], b"")):
             continue
         kind = name.rsplit(".", 1)[-1]
+        if name.endswith("/trace.json") and go.single and None not in (x, y):
+            a, b = trace_events(x), trace_events(y)
+            k = next((k for k in range(max(len(a), len(b))) if a[k:k + 1] != b[k:k + 1]), None)
+            if k is not None:
+                out.append(("trace events", "", f"event {k}\n  go:   {a[k:k + 2]}\n  ours: {b[k:k + 2]}"[:1500]))
+            continue
         if "/trace/" in name:
             if "/types_" not in name:  # the events depend on the threads
                 continue
@@ -2742,6 +2748,13 @@ def compare(go, our):
         out.append((f"file .{kind}" + (f": {shape(p[1])} / {shape(q[1])}" if kind != "map" else ""), source,
                     f"{name}:{p[0]}\n  go:   {p[1][:600]}\n  ours: {q[1][:600]}"))
     return out
+
+
+def trace_events(raw):
+    """The events of a trace that do not depend on the time, with one thread. Go emits the files of an incremental
+    program in a random order."""
+    events = [json.dumps([e["ph"], e["cat"], e["name"], e.get("args"), e["tid"]], sort_keys=True) for e in json.loads(raw) if e["ph"] not in "XM"]
+    return sorted(events) if any('"emitBuildInfo"' in e for e in events) else events
 
 
 def first_change(x, y):
