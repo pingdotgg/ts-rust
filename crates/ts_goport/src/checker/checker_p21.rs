@@ -1364,19 +1364,20 @@ impl Checker {
             TypeSystemPropertyName::RESOLVED_BASE_TYPES,
         ) {
             self.end(frame);
-            let found = self.found_base_types.iter().rev();
-            return found
-                .copied()
-                .find_map(|(of, found)| (of == t).then_some(found))
-                .unwrap_or_default();
+            return self.base_types_so_far(t);
         }
         // The base types can be seen one by one.
         self.members_in_progress += 1;
-        self.found_base_types.push((t, List::EMPTY));
+        let found = self.base_types_so_far(t);
+        self.found_base_types.push(BaseTypesRun {
+            of: t,
+            found,
+            is_seen: false,
+        });
         let t_symbol = t.symbol();
         if t.object_flags().intersects(ObjectFlags::TUPLE) {
             let base = self.get_tuple_base_type(t);
-            self.add_base_type(base);
+            self.set_base_types_so_far(self.list(&[base]));
         } else if t_symbol
             .flags()
             .intersects(SymbolFlags::CLASS | SymbolFlags::INTERFACE)
@@ -1404,15 +1405,33 @@ impl Checker {
         self.clear(Members(t));
         self.drop_augment_filter_of(t);
         self.members_in_progress -= 1;
-        let (_, found) = (self.found_base_types.pop()).expect("it is added above");
-        self.finish(frame, slot, found)
+        let run = (self.found_base_types.pop()).expect("it is added above");
+        if let Some(outer) = self.base_types_run_of(t) {
+            outer.found = run.found;
+            outer.is_seen = true;
+        }
+        self.finish(frame, slot, run.found)
     }
 
-    /// Go `data.resolvedBaseTypes = append(data.resolvedBaseTypes, base)` in
-    /// the running `get_base_types`. A reentrant call sees each partial list.
-    fn add_base_type(&mut self, base: TypeId) {
-        let (_, found) = (self.found_base_types.last_mut()).expect("getBaseTypes runs");
-        *found = found.with(&self.heap, base);
+    fn base_types_run_of(&mut self, t: TypeId) -> Option<&mut BaseTypesRun> {
+        self.found_base_types.iter_mut().rfind(|run| run.of == t)
+    }
+
+    /// Go `data.resolvedBaseTypes` while `get_base_types(t)` runs. A reentrant
+    /// call sees each partial list.
+    fn base_types_so_far(&mut self, t: TypeId) -> List<TypeId> {
+        self.base_types_run_of(t)
+            .map_or(List::EMPTY, |run| run.found)
+    }
+
+    /// Go `data.resolvedBaseTypes = found` in the running `get_base_types`.
+    fn set_base_types_so_far(&mut self, found: List<TypeId>) {
+        let run = (self.found_base_types.last_mut()).expect("getBaseTypes runs");
+        run.found = found;
+        if run.is_seen {
+            let slot = run.of.as_interface_type().resolved_base_types();
+            let _ = self.set(slot, found);
+        }
     }
 
     // Go: checker/checker.go:19642 getTupleBaseType
@@ -1510,7 +1529,7 @@ impl Checker {
             );
             return;
         }
-        self.add_base_type(reduced_base_type);
+        self.set_base_types_so_far(self.list(&[reduced_base_type]));
     }
 
     // Go: checker/checker.go:19703 getBaseTypeNodeOfClass
@@ -1967,7 +1986,9 @@ impl Checker {
                     if !self.is_error_type(base_type) {
                         if self.is_valid_base_type(base_type) {
                             if t != base_type && !self.has_base_type(base_type, t) {
-                                self.add_base_type(base_type);
+                                // Go `append`
+                                let found = self.base_types_so_far(t).with(&self.heap, base_type);
+                                self.set_base_types_so_far(found);
                             } else {
                                 self.report_circular_base_type(declaration, t);
                             }
@@ -2011,6 +2032,15 @@ impl Checker {
             args![type_string],
         );
     }
+}
+
+/// A running call of `get_base_types`. Go has one list for each type, also when
+/// such a call runs inside of another one for the same type.
+pub struct BaseTypesRun {
+    of: TypeId,
+    found: List<TypeId>,
+    /// A call inside of this one has ended, so the type has a value now.
+    is_seen: bool,
 }
 
 /// PERF: 256-bit filters of the member names of the 4 types

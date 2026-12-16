@@ -1246,10 +1246,17 @@ impl Checker {
             head_message,
             IntersectionState::NONE,
         );
-        let (overflow, has_error_chain) = {
+        // PERF: one borrow for the three tests.
+        let ends = |r: &RefCell<Relater>| {
             let rb = r.borrow();
-            (rb.overflow, rb.error_chain.is_some())
+            let has_error_chain = rb.error_chain.is_some();
+            (rb.overflow, has_error_chain, rb.doubt.is_some())
         };
+        let (mut overflow, mut has_error_chain, has_doubt) = ends(&r);
+        if has_doubt {
+            self.settle_doubt(&r, source, target, head_message, result);
+            (overflow, has_error_chain, _) = ends(&r);
+        }
         if overflow {
             // Record this relation as having failed such that we don't attempt the overflowing operation again.
             let is_identity = Rc::ptr_eq(relation, &self.identity_relation);
