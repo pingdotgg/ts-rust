@@ -321,6 +321,8 @@ pub(super) struct Pass {
     early_signs: OfThreads<EarlySigns>,
     /// The nodes of all files that it checks.
     checked_nodes: u64,
+    /// `Pass::find_parts`.
+    parts: OnceLock<Vec<usize>>,
 }
 
 /// An error that the job of another file has found. Files are positions in
@@ -370,6 +372,9 @@ struct State {
     /// The files in which the order shows: `check_backwards` has found other
     /// errors, or an earlier file finds an error there.
     order_shows: Vec<usize>,
+    /// PERF: `Pass::has_too_many_cycles` looks again when there are so many
+    /// cycles and errors of cycles.
+    next_look: usize,
     /// The files whose answer is the same in each order of open types.
     known_order: FxHashSet<usize>,
     /// The files with an open order in the values of imports.
@@ -453,6 +458,7 @@ impl Pass {
             done: Condvar::new(),
             early_signs,
             checked_nodes,
+            parts: OnceLock::new(),
             files,
             position,
             imports: Arc::clone(&split.imports),
@@ -763,10 +769,10 @@ impl Pass {
             // Then the files with a cycle are checked again.
             self.early_signs.doubt(Doubt::Perhaps);
         }
+        state.cycle_errors.extend(cycle_errors);
         if is_known {
             state.known_order.insert(i);
         }
-        state.cycle_errors.extend(cycle_errors);
         let open_texts = open_texts.into_iter();
         (state.open_texts).extend(open_texts.filter_map(|file| self.position[file.file_index()]));
         state.results[i] = Some(checked);
@@ -774,6 +780,9 @@ impl Pass {
         state.open -= 1;
         if !firsts.is_empty() {
             state.firsts.push((i, firsts));
+        }
+        if state.open > 0 && self.has_too_many_cycles(&mut state) {
+            cause = Some(TOO_MUCH);
         }
         if let Some(cause) = cause {
             Stats::add_redo(|| format!("{}: {cause}", self.name(i)));
@@ -884,29 +893,68 @@ impl Pass {
     /// Not every order of the jobs shows a cycle: the values can go out before
     /// somebody enters it in another way. So a part of the program that has
     /// nothing to do with this one must not get another answer from it.
-    fn files_with_cycles(&self, state: &mut State) -> Vec<usize> {
+    ///
+    /// While jobs run these are the ones that are sure: later ones only add to
+    /// them.
+    fn files_with_cycles(&self, state: &State) -> Vec<usize> {
         let errors = &state.cycle_errors;
         let own = errors.iter().filter(|(job, file, ..)| job == file);
         let in_cycle: FxHashSet<usize> = own.map(|&(job, ..)| job).collect();
         let shared = errors.iter().filter_map(|&(job, file, code, pos)| {
             let is_shared = job != file && in_cycle.contains(&job);
-            (is_shared || !errors.contains(&(file, file, code, pos))).then_some(file)
+            let is_checked = || state.open == 0 || state.results[file].is_some();
+            let is_lost = || !errors.contains(&(file, file, code, pos)) && is_checked();
+            (is_shared || is_lost()).then_some(file)
         });
         let mut files: Vec<usize> = shared.collect();
-        files.append(&mut state.order_shows);
+        files.extend_from_slice(&state.order_shows);
         if files.is_empty() {
             return files;
         }
-        let parts = self.parts();
+        let parts = self.parts.get_or_init(|| self.find_parts());
         let with_cycle: FxHashSet<usize> = files.iter().map(|&file| parts[file]).collect();
-        let cycles = std::mem::take(&mut state.cycles).into_iter();
+        let cycles = state.cycles.iter().copied();
         files.extend(cycles.filter(|&file| with_cycle.contains(&parts[file])));
         files
     }
 
+    /// PERF: true when the files with cycles until now are too many for
+    /// `check_in_lines`. Then the pass has no result, so its other jobs are in
+    /// vain. In jest the last one takes a second.
+    fn has_too_many_cycles(&self, state: &mut State) -> bool {
+        if state.order_shows.is_empty() && state.cycle_errors.is_empty() {
+            return false;
+        }
+        let count = state.order_shows.len() + state.cycle_errors.len() + state.cycles.len();
+        if count < state.next_look {
+            return false;
+        }
+        state.next_look = count + count / 4 + 1;
+        self.is_too_much(&self.files_with_cycles(state))
+    }
+
+    /// Have the lines of `files`, up to the last of these, too many nodes
+    /// (`MOST_NODES_AGAIN`)?
+    fn is_too_much<'a>(&self, files: impl IntoIterator<Item = &'a usize>) -> bool {
+        let mut ends: FxHashMap<usize, usize> = FxHashMap::default();
+        for &i in files {
+            let (line, at) = place_in_line(self.files[i]);
+            let end = ends.entry(line).or_default();
+            *end = at.max(*end);
+        }
+        let checked = self.files.iter().filter(|file| {
+            self.position[file.file_index()].is_some() && {
+                let (line, at) = place_in_line(**file);
+                ends.get(&line).is_some_and(|&end| at <= end)
+            }
+        });
+        let nodes: u64 = checked.map(|&file| nodes_of(file)).sum();
+        nodes > MOST_NODES_AGAIN && nodes * 3 > self.checked_nodes
+    }
+
     /// The part of the program of each file. Imports connect the files of a part.
     /// The ones that are no modules see each other without an import.
-    fn parts(&self) -> Vec<usize> {
+    fn find_parts(&self) -> Vec<usize> {
         let tables = held_tables(prog());
         let order = &tables.source_files;
         let mut parts: Vec<usize> = (0..order.len()).collect();
@@ -970,6 +1018,9 @@ impl Pass {
         if files.is_empty() {
             return Some(Vec::new());
         }
+        if self.is_too_much(files) {
+            return None;
+        }
         Stats::add_sign(|| format!("{} files after the check", files.len()));
         let mut lines: BTreeMap<usize, BTreeMap<usize, usize>> = BTreeMap::new();
         for &i in files {
@@ -983,15 +1034,10 @@ impl Pass {
             line.push(last);
             (line, wanted)
         });
-        let jobs: Vec<_> = jobs.collect();
-        let files = jobs.iter().flat_map(|(line, _)| line);
-        let nodes: u64 = files.map(|&file| nodes_of(file)).sum();
-        if nodes > MOST_NODES_AGAIN && nodes * 3 > self.checked_nodes {
-            return None;
-        }
-        let results = self.check_lines(jobs, check)?;
+        let results = self.check_lines(jobs.collect(), check)?;
         let files = lines.values().flat_map(|wanted| wanted.values().copied());
-        Some(files.zip(results).collect())
+        // A check that has ended early has fewer.
+        (results.len() == files.clone().count()).then(|| files.zip(results).collect())
     }
 
     /// A new checker for each line checks its files. The results of the ones
@@ -1147,7 +1193,7 @@ impl Pass {
         let after_others = errors.iter().filter(|error| is_after_other(error));
         let after_others: Vec<usize> = after_others.map(|error| error.file).collect();
         state.order_shows.extend(after_others);
-        again.extend(self.files_with_cycles(&mut state));
+        again.extend(self.files_with_cycles(&state));
         // In Go the check of the file can lose the error, too. Also when the job
         // has it: it can come from a check that the job does only because another
         // one has the value (the parameters of a function expression).
