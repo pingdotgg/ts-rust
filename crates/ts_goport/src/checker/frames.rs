@@ -33,9 +33,9 @@
 //!
 //! A computation whose slot has another value at its end is lost. It leaves
 //! nothing: no private value, no error and no other change of the job
-//! (`FileJob::undo`). A value that others see met no error, so what a lost
-//! computation has reported comes from a mix of the values of two threads.
-//! Its caller goes on as if the value had been there before.
+//! (`FileJob::undo`). Its caller goes on as if the value had been there before.
+//! But the facts inside of it that are public stay, and so do their errors.
+//! An error is one more value of the computation that has found it (`Report`).
 //!
 //! To find a wrong fact (`store_stats.rs` has the counts):
 //! - `GOPORT_STORE_PRIVATE=<kind>,<kind>`: each thread keeps its own values of
@@ -62,6 +62,7 @@ pub use goport_cell::frames::{FINAL, Time};
 use goport_cell::list::{List, Word};
 use goport_cell::store_only::HAS_STORE;
 use goport_cell::stress::{Place as Pause, pause_at};
+use std::cell::Cell;
 
 /// The slot of a fact: a field of an object, or a key of a map. Nil means
 /// that the fact is not computed.
@@ -294,6 +295,8 @@ slot_kinds! {
     // Of a node.
     NodeType NodeSignature NodeSymbol ContextChecked InitializerIsUndefined EnumValues
     AssignmentsMarked
+    // Of the job of a file.
+    Report
 }
 
 /// `Kind(key) -> value` for each map, and `Slot::code` of a key.
@@ -936,12 +939,65 @@ impl Slot for Related {
     }
 }
 
+/// The place of what a fact has found, by its number in the job: an error or a
+/// callback (`file_job.rs`). It goes out with the values of the fact. Nobody
+/// reads it here: the job gives it to the files that need it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Report(pub u32);
+
+/// The value of a `Report`: the index of an error or of a callback of the job.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Found {
+    Error(usize),
+    Callback(usize),
+}
+
+impl Word for Found {
+    fn to_bits(self) -> u32 {
+        match self {
+            Self::Error(at) => at as u32 * 2 + 1,
+            Self::Callback(at) => at as u32 * 2 + 2,
+        }
+    }
+    fn from_bits(bits: u32) -> Self {
+        let at = (bits as usize).wrapping_sub(1) / 2;
+        if bits % 2 == 1 {
+            Self::Error(at)
+        } else {
+            Self::Callback(at)
+        }
+    }
+}
+
+impl Slot for Report {
+    type Value = Found;
+    fn look(self, _: &Checker, _: impl FnOnce(CostId)) -> Option<Found> {
+        None
+    }
+    fn store(self, _: &mut Checker, _: Found) {}
+    fn complete(self, c: &mut Checker, found: Found) {
+        c.job.make_public(found);
+    }
+    fn publish(self, c: &mut Checker, found: Found) -> Result<Found, Found> {
+        c.job.make_public(found);
+        Ok(found)
+    }
+    fn place(self) -> Place {
+        Place::Report(self)
+    }
+    fn code(self) -> u64 {
+        object_code(Kind::Report, self.0)
+    }
+}
+
 /// The state of the frames of one checker, and the maps of facts.
 pub struct Frames {
     pub(super) values: goport_cell::frames::Frames<Place>,
     pub(super) costs: RefCell<Costs>,
     /// The inference contexts of the running computations and their starts.
     contexts: Vec<(Time, InferenceContextId)>,
+    /// The newest loop that was read (`Checker::reads_loop`).
+    read_loop: Cell<Time>,
     /// `own_kinds` is not empty.
     has_own_kinds: bool,
     maps: Maps,
@@ -1056,6 +1112,7 @@ impl Frames {
             values: goport_cell::frames::Frames::new(on),
             costs: RefCell::default(),
             contexts: Vec::new(),
+            read_loop: Cell::new(0),
             has_own_kinds: HAS_STORE && on && (own_kinds().kinds | own_kinds().fields) != 0,
             maps: Maps::new(on),
             instantiations: Instantiations::new(on),
@@ -1076,6 +1133,11 @@ impl Frames {
     #[cfg(test)]
     pub(super) fn turn_on(&mut self) {
         self.values = goport_cell::frames::Frames::new(true);
+    }
+
+    /// True when no fact is computed now.
+    pub(super) fn runs_only_statements(&self) -> bool {
+        self.values.runs_only_statements()
     }
 
     /// The check of a file has ended, and no other computation runs.
@@ -1791,6 +1853,15 @@ impl Checker {
     #[inline]
     pub(crate) fn reads_loop(&self, time: Time) {
         self.frames.values.read_loop(time);
+        let newest = &self.frames.read_loop;
+        newest.set(newest.get().max(time));
+    }
+
+    /// True when a type that the running computation has read can come from a
+    /// loop that was not complete. The caches of a flow analysis keep it for
+    /// longer than the loop, as in Go (`sharedFlows`).
+    pub(super) fn can_know_loop(&self) -> bool {
+        self.low() <= self.frames.read_loop.get()
     }
 
     /// The flow analysis has walked a path that leads back to a loop. It has
