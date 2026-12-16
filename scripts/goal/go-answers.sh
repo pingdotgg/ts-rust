@@ -106,5 +106,6 @@ fi
 lane=$1
 shift
 pin() { python3 "$tree/scripts/upstream/pin.py" show "$1" | jq -er '"\(.key) \(.npm)"'; }
-# shellcheck disable=SC2046 # two words for each pin
-exec "$tree/scripts/goal/box.sh" -l "$lane" run scripts/goal/go-answers.sh --on-box $(pin "${GO_OLD:-3e9236361fa9}") $(pin "${GOPORT_PIN:-target}") "$@"
+# The tree of the lane can be older than this script, so the script goes to the box with the command.
+exec "$tree/scripts/goal/box.sh" -l "$lane" run "echo $(base64 -w0 "$self") | base64 -d > /tmp/go-answers.sh &&
+  bash /tmp/go-answers.sh --on-box $(pin "${GO_OLD:-3e9236361fa9}") $(pin "${GOPORT_PIN:-target}") $*"
