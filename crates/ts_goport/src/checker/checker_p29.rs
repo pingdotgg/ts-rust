@@ -36,10 +36,10 @@ impl Checker {
     // insertion order, and `contains` and `push` are Go `contains` and `add`
     // (checker/utilities.go:963, :971). Go `add` appends with no duplicate
     // test: each caller tests `contains` or a flag first
-    // (addTypeToIntersection, checker.go:26882 and :26865). Intersections
-    // are small, so a linear `contains` is cheaper than a hash set. The
-    // reductions below change the set in place, and `new_intersection_type`
-    // copies it only when it creates the type.
+    // (addTypeToIntersection, checker.go:26882 and :26865). The map of a
+    // large set is made in `add_types_to_intersection`. The reductions below
+    // change the set in place, and `new_intersection_type` copies it only
+    // when it creates the type.
     pub fn get_intersection_type_ex(
         &mut self,
         types: &[TypeId],
@@ -47,7 +47,12 @@ impl Checker {
         alias: TypeAliasId,
     ) -> TypeId {
         let mut type_set = TypeSet::with_capacity(types.len());
-        let includes = self.add_types_to_intersection(&mut type_set, TypeFlags::NONE, types);
+        let includes = self.add_types_to_intersection::<false>(
+            &mut type_set,
+            &mut FxHashSet::default(),
+            TypeFlags::NONE,
+            types,
+        );
         let mut object_flags = ObjectFlags::NONE;
         // An intersection type is considered empty if it contains
         // the type never, or
@@ -350,29 +355,39 @@ impl Checker {
     // Add the given types to the given type set. Order is preserved, freshness is removed from literal
     // types, duplicates are removed, and nested types of the given kind are flattened into the set.
     // Go: checker/checker.go:26852 addTypesToIntersection
-    pub fn add_types_to_intersection(
+    // PORT: with `MAP`, `map` has the types of `type_set`, as Go's
+    // `typeSet.valuesByKey`. A list that can make the set large uses it.
+    // PERF: this test is made for a list, not for each type: that costs 2%
+    // in a program with many small intersections.
+    pub fn add_types_to_intersection<const MAP: bool>(
         &mut self,
         type_set: &mut TypeSet,
+        map: &mut FxHashSet<TypeId>,
         mut includes: TypeFlags,
         types: &[TypeId],
     ) -> TypeFlags {
+        if !MAP && type_set.len() + types.len() > ORDERED_SET_MAP_THRESHOLD {
+            let mut map = type_set.iter().copied().collect();
+            return self.add_types_to_intersection::<true>(type_set, &mut map, includes, types);
+        }
         for &t in types {
             let regular = self.get_regular_type_of_literal_type(t);
-            includes = self.add_type_to_intersection(type_set, includes, regular);
+            includes = self.add_type_to_intersection::<MAP>(type_set, map, includes, regular);
         }
         includes
     }
 
     // Go: checker/checker.go:26859 addTypeToIntersection
-    pub fn add_type_to_intersection(
+    pub fn add_type_to_intersection<const MAP: bool>(
         &mut self,
         type_set: &mut TypeSet,
+        map: &mut FxHashSet<TypeId>,
         mut includes: TypeFlags,
         mut t: TypeId,
     ) -> TypeFlags {
         let flags = t.flags();
         if flags.intersects(TypeFlags::INTERSECTION) {
-            return self.add_types_to_intersection(type_set, includes, &t.types());
+            return self.add_types_to_intersection::<MAP>(type_set, map, includes, &t.types());
         }
         if self.is_empty_anonymous_object_type(t) {
             if !includes.intersects(TypeFlags::INCLUDES_EMPTY_OBJECT) {
@@ -381,6 +396,9 @@ impl Checker {
                 // appends with no duplicate test. The flag test above keeps
                 // a second empty object out.
                 type_set.push(t);
+                if MAP {
+                    map.insert(t);
+                }
             }
         } else {
             if flags.intersects(TypeFlags::ANY_OR_UNKNOWN) {
@@ -395,7 +413,12 @@ impl Checker {
                     includes |= TypeFlags::INCLUDES_MISSING_TYPE;
                     t = self.undefined_type;
                 }
-                if !type_set.contains(&t) {
+                let is_new = if MAP {
+                    map.insert(t)
+                } else {
+                    !type_set.contains(&t)
+                };
+                if is_new {
                     if t.flags().intersects(TypeFlags::UNIT) && includes.intersects(TypeFlags::UNIT)
                     {
                         // We have seen two distinct unit types which means we should reduce to an
