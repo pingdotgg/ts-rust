@@ -1952,13 +1952,16 @@ impl Checker {
         pin_print_scope();
     }
 
-    /// `run_statement` in two parts, for the transforms of an emit: they borrow
-    /// the checker for each question. `round`: how many times they were lost.
-    pub(crate) fn begin_emit(&mut self, round: usize) -> EmitStatement {
+    /// `run_statement` in two parts, for the transforms of an emit of `file`: they
+    /// borrow the checker for each question. `round`: how many times they were
+    /// lost.
+    pub(crate) fn begin_emit(&mut self, file: Node, round: usize) -> EmitStatement {
         if self.frames.values.is_idle() {
             self.job.keep_changes();
         }
+        let is_unchecked = !self.source_file_links(file).type_checked;
         let outputs = self.job.outputs();
+        outputs.is_unchecked = is_unchecked;
         outputs.marked_aliases = Some(FxHashSet::default());
         let visible = outputs.visible.clone();
         EmitStatement {

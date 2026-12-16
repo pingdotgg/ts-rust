@@ -121,6 +121,8 @@ pub(crate) struct Outputs {
     /// The aliases that the running emit has marked
     /// (`Checker::mark_alias_symbol_as_referenced`). None when no emit runs.
     pub(super) marked_aliases: Option<FxHashSet<SymbolId>>,
+    /// The running emit is for a file that this job did not check.
+    pub(super) is_unchecked: bool,
 }
 
 /// Checkers beside the one of the thread. The heap of a worker holds objects
@@ -356,6 +358,12 @@ impl FileJob {
     /// that after the check of all files, so nobody sees an error of it.
     pub(crate) fn emits(&self) -> bool {
         self.marked_aliases().is_some()
+    }
+
+    pub(super) fn emits_unchecked(&self) -> bool {
+        self.outputs
+            .get()
+            .is_some_and(|outputs| outputs.is_unchecked)
     }
 
     pub(super) fn marked_aliases(&self) -> Option<&FxHashSet<SymbolId>> {

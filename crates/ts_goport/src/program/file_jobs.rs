@@ -253,7 +253,7 @@ pub(crate) fn run_as_statement<R>(file: Node, mut work: impl FnMut(Option<R>) ->
     }
     let mut lost = None;
     for round in 0.. {
-        let statement = with_worker_checker(|checker| checker.begin_emit(round));
+        let statement = with_worker_checker(|checker| checker.begin_emit(file, round));
         let result = work(lost);
         if with_worker_checker(|checker| checker.end_emit(file, statement)) {
             return result;
