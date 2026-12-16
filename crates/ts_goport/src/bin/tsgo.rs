@@ -976,14 +976,15 @@ fn report_unported() -> bool {
     !unported.is_empty()
 }
 
-/// Keeps unported panics quiet (they are counted) and prints other panics, a
-/// `panic!` of the port as Go does (`core::print_go_text`).
-/// The run prints a Go panic. A panic that a Go `recover()` catches
+/// Keeps unported panics quiet (they are counted) and prints other panics.
+/// The run prints a Go panic, also a `panic!` of the port
+/// (`core::TEXT_IS_GO_PANIC`). A panic that a Go `recover()` catches
 /// (`core::go_recover`: an API request answers it) prints nothing, as in Go.
 /// The writes drop their errors: `eprintln!` panics when stderr is a pipe
 /// with no reader, and a panic inside the hook aborts the process, also for
 /// a panic that a caller catches (`tests/tsgo_panic_hook.rs`).
 fn install_panic_hook() {
+    ts_goport::core::TEXT_IS_GO_PANIC.store(true, std::sync::atomic::Ordering::Relaxed);
     std::panic::set_hook(Box::new(|info| {
         if info.payload().is::<GoPanic>() {
             return;
@@ -1005,12 +1006,7 @@ fn install_panic_hook() {
             .unwrap_or_default();
         // The output so far comes first, also in one file with stderr.
         ts_goport::execute::tsc::stdio::flush_cli_stdout_at_exit();
-        if !info
-            .location()
-            .is_some_and(|site| print_go_text(site, &message))
-        {
-            let _ = writeln!(std::io::stderr(), "tsgo: panic{location}: {message}");
-        }
+        let _ = writeln!(std::io::stderr(), "tsgo: panic{location}: {message}");
         if std::env::var_os("GOPORT_TRACE").is_some() {
             let _ = writeln!(
                 std::io::stderr(),
