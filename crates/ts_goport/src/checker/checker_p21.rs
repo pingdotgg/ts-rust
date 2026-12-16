@@ -2906,7 +2906,7 @@ export = o.s;
         ];
         let options = format!(r#"{STRICT}, "module": "commonjs""#);
         let (a_codes, y_codes) = with_checked_a(&files, &options, |c, codes, _| {
-            let y = (c.file_index_map.keys().copied())
+            let y = (c.program.source_files().map(|file| file.root))
                 .find(|&file| source_file_file_name(file).ends_with("/y.ts"))
                 .expect("y.ts is not in the program");
             let ctx = crate::gostd::context::background();
@@ -2956,7 +2956,7 @@ export const o12 = { k0: 0, k1: 0, k2: 0, k3: 0, k4: 0, k5: 0, k6: 0, k7: 0, k8:
         let files = [("a.ts", a.to_string())];
         let options = r#""strict": true, "noEmit": true, "target": "es2022", "module": "commonjs""#;
         let lines = with_checked_a(&files, options, |c, _, _| {
-            let file = (c.file_index_map.keys().copied())
+            let file = (c.program.source_files().map(|file| file.root))
                 .find(|&file| source_file_file_name(file).ends_with("/a.ts"))
                 .expect("a.ts is not in the program");
             let ctx = crate::gostd::context::background();

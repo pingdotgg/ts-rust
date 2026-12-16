@@ -291,10 +291,8 @@ fn get_token_at_position_unexported(
                         if is_js_doc_kind(current.kind()) {
                             return current;
                         }
-                        // PORT: Go `Kind.String()` prints "KindX"; this prints the
-                        // Rust `Debug` name. Panic text only.
                         panic!(
-                            "did not expect {:?} to have {:?} in its trivia",
+                            "did not expect Kind{:?} to have Kind{:?} in its trivia",
                             current.kind(),
                             token
                         );
@@ -842,10 +840,8 @@ pub fn find_next_token(previous_token: Node, parent: Node, file: Node) -> Node {
                     flags,
                 );
             }
-            // PORT: Go `%s` of `Kind` prints "KindX"; this prints the Rust
-            // `Debug` name. Panic text only.
             panic!(
-                "Expected to find next token at {}, got token {:?} at {}",
+                "Expected to find next token at {}, got token Kind{:?} at {}",
                 previous_token.end(),
                 token,
                 token_full_start

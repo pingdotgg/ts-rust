@@ -144,6 +144,9 @@ impl Checker {
 
     // Go: checker/checker.go:10577 assignContextualParameterTypes
     pub fn assign_contextual_parameter_types(&mut self, sig: SignatureId, context: SignatureId) {
+        if !context.type_parameters().is_empty() || context.this_parameter().is_some() {
+            self.change_signature(sig);
+        }
         if !context.type_parameters().is_empty() {
             if !sig.type_parameters().is_empty() {
                 // This signature has already has a contextual inference performed and cached on it

@@ -16,7 +16,7 @@ pub static EXTENDS_NATIVE_ERROR: Rule = Rule {
         for parent in get_extends_heritage_clause_elements(class) {
             let parent = parent.expression();
             let symbol = ctx.tp.get_symbol_at_location(parent);
-            let symbol = ctx.tp.resolve_aliased_symbol(symbol);
+            let symbol = aliased_symbol(ctx.tp.checker, symbol);
             if symbol == error || symbol.is_some() && instance_symbol(ctx.tp, parent) == error {
                 let name = class.name();
                 let place = if name.is_some() { name } else { parent };

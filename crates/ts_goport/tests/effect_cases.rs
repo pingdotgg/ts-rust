@@ -270,10 +270,13 @@ fn relative(from: &Path, to: &Path) -> String {
     parts.join("/")
 }
 
-/// Runs the case `name` of `suite` and compares its outputs.
+/// Runs the case `name` of `suite`.
 fn run(suite: &str, name: &str) {
-    let data = &SUITES[suite];
-    let case = &data.cases[name];
+    check(suite, name, &SUITES[suite].cases[name]);
+}
+
+/// Runs `case` with the packages of `suite` and compares its outputs.
+fn check(suite: &str, name: &str, case: &Case) {
     let dir = std::env::temp_dir().join(format!(
         "goport-effect-case-{}-{suite}-{name}",
         std::process::id()
@@ -284,7 +287,8 @@ fn run(suite: &str, name: &str) {
     for (path, text) in &case.files {
         write_file(&dir.join(path), text);
     }
-    let modules = (!case.links.is_empty()).then(|| data.modules.get_or_init(|| unpack(suite)));
+    let modules =
+        (!case.links.is_empty()).then(|| SUITES[suite].modules.get_or_init(|| unpack(suite)));
     for package in &case.links {
         // A package of the case's own files stays.
         let link = dir.join("node_modules").join(package);
@@ -343,6 +347,48 @@ fn run(suite: &str, name: &str) {
         problems.join("\n")
     );
     fs::remove_dir_all(&dir).unwrap_or_else(|e| panic!("remove {}: {e}", dir.display()));
+}
+
+/// Runs `text`, a program that Go has no case for, with the default rules.
+fn run_own(name: &str, text: &str, out: &str) {
+    let config = r#"{"compilerOptions":{"target":"esnext","module":"nodenext","strict":true,"noEmit":true,"skipLibCheck":true,"plugins":[{"name":"@effect/language-service"}]},"files":["main.ts"]}"#;
+    let file = |path: &str, text: &str| (path.to_string(), text.to_string());
+    let case = Case {
+        origin: "effect_cases.rs".to_string(),
+        links: ["@standard-schema/spec", "effect"]
+            .map(String::from)
+            .to_vec(),
+        files: vec![file("main.ts", text), file("tsconfig.json", config)],
+        config: "tsconfig.json".to_string(),
+        fails: !out.is_empty(),
+        out: out.to_string(),
+        ..Case::default()
+    };
+    check("effect_v4", name, &case);
+}
+
+/// `schemaOpaqueInstanceMember` is for a class without a brand type. The
+/// output is the one of effect-tsgo 0.51.1.
+#[test]
+fn an_opaque_schema_with_a_brand_can_have_members() {
+    let text = r#"import { Schema } from "effect"
+interface Brand { readonly brand: "User" }
+export class User extends Schema.Opaque<User, Brand>()(Schema.Struct({ name: Schema.String })) {
+  greet() { return "hi" }
+}
+"#;
+    run_own("opaque_with_a_brand", text, "");
+}
+
+/// The alias `A` resolves to itself here. effect-tsgo 0.51.1 does not end.
+#[test]
+fn a_class_that_is_exported_two_times_ends() {
+    let text = "export class A {}\nexport { A }\nexport class B extends A {}\n";
+    let out = "main.ts(1,14): error TS2323: Cannot redeclare exported variable 'A'.
+main.ts(2,10): error TS2323: Cannot redeclare exported variable 'A'.
+main.ts(2,10): error TS2484: Export declaration conflicts with exported declaration of 'A'.
+";
+    run_own("exported_two_times", text, out);
 }
 
 /// `names.rs` names every case of each suite file, in order, and every suite

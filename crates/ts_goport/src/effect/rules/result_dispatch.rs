@@ -48,8 +48,15 @@ pub fn tag_handler(tp: &mut TypeParser<'_>, node: Node, tagged: Tagged) -> Optio
         union = type_of_property(tp, union, "reason");
     }
     let tags = literal_tags(tp, union)?;
+    let dispatch = returning.dispatch;
+    if dispatch.fallback.is_nil() || !tests_one_value(tp, &dispatch.branches) {
+        return None;
+    }
+    if tagged == Tagged::Reason && !has_tag_of(tp, dispatch.branches[0].tag_subject, symbol) {
+        return None;
+    }
     let mut branches: Vec<TagBranch> = Vec::new();
-    for branch in returning.dispatch.branches {
+    for branch in dispatch.branches {
         let tag = branch.tag()?;
         let mut tested = unwrap_expression(branch.tag_subject);
         if tagged == Tagged::Reason {
@@ -59,7 +66,6 @@ pub fn tag_handler(tp: &mut TypeParser<'_>, node: Node, tagged: Tagged) -> Optio
             tested = unwrap_expression(tested.expression());
         }
         if !tp.is_name_of(tested, symbol)
-            || !tp.has_tag(branch.tag_subject)
             || !tags.contains(&tag)
             || branches.iter().any(|other| other.tag == tag)
             || !tp.is_effect_expression(branch.result)
@@ -73,10 +79,9 @@ pub fn tag_handler(tp: &mut TypeParser<'_>, node: Node, tagged: Tagged) -> Optio
             parameters: [""; 2],
         });
     }
-    let fail = unwrap_expression(returning.dispatch.fallback);
+    let fail = call_in(unwrap_expression(dispatch.fallback));
     let refailed = unwrap_expression(fail.arguments().at(0));
-    let refails = fail.kind() == SyntaxKind::CallExpression
-        && fail.arguments().len() == 1
+    let refails = fail.arguments().len() == 1
         && tp.is_effect_api(fail.expression(), member!("fail"))
         && tp.is_name_of(refailed, symbol);
     refails.then(|| TagHandler {
@@ -86,6 +91,39 @@ pub fn tag_handler(tp: &mut TypeParser<'_>, node: Node, tagged: Tagged) -> Optio
         branches,
         refailed,
     })
+}
+
+/// Each branch tests the `_tag` of the same variable or property.
+// Go: typeparser/result_dispatch.go CommonTagSubject
+fn tests_one_value(tp: &mut TypeParser<'_>, branches: &[DispatchBranch]) -> bool {
+    branches[1..].iter().all(|branch| {
+        let first = tp.get_symbol_at_location(branches[0].tag_subject);
+        let other = tp.get_symbol_at_location(branch.tag_subject);
+        same_symbol_reference(tp.checker, first, other)
+    })
+}
+
+/// `node` is `root` or a property in it, and its type has a `_tag`.
+// Go: rules/result_dispatch.go isResultDispatchTagReference
+pub fn has_tag_of(tp: &mut TypeParser<'_>, node: Node, root: SymbolId) -> bool {
+    let mut object = unwrap_expression(node);
+    while module_of(object).is_some() {
+        object = unwrap_expression(module_of(object));
+    }
+    let symbol = tp.get_symbol_at_location(object);
+    if !same_symbol_reference(tp.checker, symbol, root) {
+        return false;
+    }
+    let owner = tp.get_type_at_location(unwrap_expression(node));
+    if owner.is_nil() {
+        return false;
+    }
+    let mut owners = vec![owner];
+    owners.extend(tp.unroll_union_members(owner));
+    let checker = &mut tp.checker;
+    owners
+        .into_iter()
+        .any(|t| t.is_some() && checker.get_property_of_type_exported(t, "_tag").is_some())
 }
 
 /// The `_tag` of each member of a union. None when a member has no single one.
