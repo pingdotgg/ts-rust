@@ -7,8 +7,8 @@ The raw dir has one dir for each time that the training set ran. With more than 
 are the same; one of them is taken. Exits 3 when a run has no such pair yet.
 
 Counts: a block that ran less than LOW times gets the count RAN; the rest keeps its count. So a few steps more or less do
-not change the profile. The watch run and the editor sessions are short here, so they only say what is not cold: a block
-that ran only there gets RAN too.
+not change the profile. The watch run and the editor sessions are short here, so each of them counts as SHARE of all other
+runs. A block that ran only there gets RAN or more: with RAN alone, the editor was 3 to 15% slower.
 
 Tiers (the file of the LLVM option -forceattrs-csv-path): the smallest set of functions that has HOT of all counts is
 compiled for speed. All others get minsize. HOT = 0.99 makes the tsc 0.24 MB smaller and 1.3% slower.
@@ -22,7 +22,7 @@ import sys
 
 LOW, RAN = 4096, 256
 HOT = 0.999
-SESSIONS = ("watch", "lsp")
+SESSIONS, SHARE = ("watch", "lsp"), 0.02
 # std looks for CPU features, so these functions do not do the same on each machine. They get no counts.
 SKIP = "std_detect"
 
@@ -66,11 +66,14 @@ def main():
     runs = pick(sets, [n for n in names if not n.startswith(SESSIONS)], lambda f: hashlib.sha256(f.read_bytes()).digest())
     lines, functions = read(profdata, runs)
 
-    added = {}
+    def count(lines, functions):
+        return sum(int(lines[i]) for (name, _), at in functions.items() if SKIP not in name for i in at)
+
+    added, texts, whole = {}, {}, count(lines, functions)
     for name in names:
         if name.startswith(SESSIONS):
             for d in sets:
-                text, others = read(profdata, [d / name])
+                text, others = texts[d / name] = read(profdata, [d / name])
                 added[d / name] = frozenset(
                     at[n]
                     for function, at in functions.items()
@@ -80,6 +83,13 @@ def main():
                 )
     sessions = pick(sets, [n for n in names if n.startswith(SESSIONS)], added.get)
     added = frozenset().union(*map(added.get, sessions))
+    for f in sessions:
+        text, others = texts[f]
+        scale = SHARE * whole / count(text, others)
+        for function, at in functions.items():
+            for n, i in enumerate(others.get(function, ())):
+                if text[i] != "0":
+                    lines[at[n]] = str(int(lines[at[n]]) + int(int(text[i]) * scale))
 
     total = collections.Counter()
     for (name, _), at in functions.items():

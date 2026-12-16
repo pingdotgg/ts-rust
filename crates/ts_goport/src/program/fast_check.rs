@@ -481,7 +481,7 @@ impl Pass {
             checker.job.diagnostics.all().len()
         };
         let globals = checker.get_global_diagnostics().len();
-        checker.limit_decides = false;
+        checker.limit_decides.set(false);
         checker.first_file_decides = false;
         checker.cycle_decides = false;
         let diagnostics = check(checker, file);
@@ -495,7 +495,7 @@ impl Pass {
         // The errors do not tell each cycle.
         let has_cycle = std::mem::take(&mut checker.cycle_decides);
         let mut depends_on_order =
-            checker.limit_decides || checker.first_file_decides || has_cycle && !self.workers;
+            checker.limit_decides.get() || checker.first_file_decides || has_cycle && !self.workers;
         let mut asked = Vec::new();
         let mut errors = Vec::new();
         for found in &checker.job.diagnostics.all()[seen..] {
