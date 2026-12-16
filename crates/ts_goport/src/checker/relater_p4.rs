@@ -741,7 +741,7 @@ impl Checker {
         // PORT: one borrow for the stack pushes. The borrow is held across
         // isDeeplyNestedType, which cannot reach `r` (it is not in the
         // relater pool while in use).
-        let (maybe_start, save_expanding_flags, expanding_flags) = {
+        let (maybe_start, save_expanding_flags, expanding_flags, questions) = {
             let mut guard = r.borrow_mut();
             // Reborrow so the stack and its ids can be borrowed apart.
             let rb = &mut *guard;
@@ -794,7 +794,8 @@ impl Checker {
                     rb.expanding_flags |= nested.answer(&rb.doubt);
                 }
             }
-            (maybe_start, save_expanding_flags, rb.expanding_flags)
+            let flags = (save_expanding_flags, rb.expanding_flags);
+            (maybe_start, flags.0, flags.1, rb.questions)
         };
         let save_reliability_flags = self.reliability_flags;
         self.reliability_flags = RelationComparisonResult::NONE;
@@ -804,8 +805,6 @@ impl Checker {
         let result = if expanding_flags.contains(ExpandingFlags::BOTH) {
             if expanding_flags.intersects(ExpandingFlags::CUT) {
                 self.first_decides();
-            } else if expanding_flags.is_only_here() {
-                self.open_own_doubt(&mut r.borrow_mut());
             }
             if let Some(tr) = self.tracer {
                 let (depth, target_depth) = {
@@ -859,10 +858,8 @@ impl Checker {
                         && (result != Ternary::TRUE
                             || propagating_variance_flags != RelationComparisonResult::NONE))
             {
-                if expanding_flags.is_only_here() {
-                    self.open_own_doubt(rb);
-                } else if expanding_flags.is_unsure() && !save_expanding_flags.is_unsure() {
-                    self.open_doubt(rb);
+                if expanding_flags.has_question() && !save_expanding_flags.has_question() {
+                    self.open_question(rb, expanding_flags);
                 }
             }
             rb.source_stack.is_empty() && rb.target_stack.is_empty()
@@ -872,9 +869,10 @@ impl Checker {
                 if result == Ternary::TRUE || result == Ternary::MAYBE {
                     // If result is definitely true, record all maybe keys as having succeeded. Also, record Ternary.Maybe
                     // results as having succeeded once we reach depth 0, but never record Ternary.Unknown results.
-                    self.reset_maybe_stack(r, maybe_start, propagating_variance_flags, true);
+                    let flags = propagating_variance_flags;
+                    self.reset_maybe_stack(r, maybe_start, flags, Some(questions));
                 } else {
-                    self.reset_maybe_stack(r, maybe_start, propagating_variance_flags, false);
+                    self.reset_maybe_stack(r, maybe_start, propagating_variance_flags, None);
                 }
             }
             // Note: it's intentional that we don't reset in the else case;
@@ -886,7 +884,8 @@ impl Checker {
             let failed = RelationComparisonResult::FAILED | propagating_variance_flags;
             let mut rb = r.borrow_mut();
             if !(report_errors && self.has_frames()) {
-                self.keep_relation(&mut rb.doubt, kind, id, failed);
+                let doubt = rb.doubt_since(questions);
+                self.keep_relation(doubt, kind, id, failed);
             } else if entry == RelationComparisonResult::NONE && rb.doubt.is_none() {
                 // A comparison that reports errors can look at more and get
                 // more flags. In a store they must not depend on who was the
@@ -895,7 +894,7 @@ impl Checker {
             }
             rb.relation_count -= 1;
             drop(rb);
-            self.reset_maybe_stack(r, maybe_start, propagating_variance_flags, false);
+            self.reset_maybe_stack(r, maybe_start, propagating_variance_flags, None);
         }
         self.end(frame);
         result
@@ -908,16 +907,18 @@ impl Checker {
         r: &Rc<RefCell<Relater>>,
         maybe_start: i32,
         propagating_variance_flags: RelationComparisonResult,
-        mark_all_as_succeeded: bool,
+        mark_all_as_succeeded: Option<u32>,
     ) {
         let mut guard = r.borrow_mut();
         // Reborrow so the fields can be borrowed apart.
         let rb = &mut *guard;
         let maybe_start = maybe_start as usize;
-        if mark_all_as_succeeded {
-            for &(key, _) in &rb.maybe_keys[maybe_start..] {
+        if let Some(questions) = mark_all_as_succeeded {
+            for i in maybe_start..rb.maybe_keys.len() {
+                let key = rb.maybe_keys[i].0;
                 let succeeded = RelationComparisonResult::SUCCEEDED | propagating_variance_flags;
-                self.keep_relation(&mut rb.doubt, rb.kind, key, succeeded);
+                let kind = rb.kind;
+                self.keep_relation(rb.doubt_since(questions), kind, key, succeeded);
                 rb.relation_count -= 1;
             }
         } else if rb.maybe_keys.len() > maybe_start + 1 {

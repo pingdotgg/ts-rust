@@ -1434,6 +1434,9 @@ pub struct Relater {
     /// Not in Go: only the files that were checked before decide what this
     /// comparison finds (`Checker::settle_doubt`).
     pub doubt: Option<Box<Doubt>>,
+    /// Not in Go: how many open questions this comparison has met. A part of it
+    /// that has met none ends in the same way in each order.
+    pub questions: u32,
     /// Not in Go: this comparison makes an error, and it has used a failure of
     /// another file (`Checker::known_failure`).
     pub knows_failure: bool,
@@ -1586,6 +1589,7 @@ impl Checker {
             // The next user sets them first.
             flags_before: _,
             doubt,
+            questions: _,
             knows_failure,
         } = &mut *rb;
         *error_node = Node::NIL;

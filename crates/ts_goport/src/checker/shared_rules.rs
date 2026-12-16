@@ -223,22 +223,26 @@ impl ExpandingFlags {
         self.0 > 31 && (self.0 | self.0 >> 2 | self.0 >> 5) & 3 == 3 && !self.is_unsure()
     }
 
+    /// True when an answer to an open question makes this `BOTH`.
+    #[inline]
+    #[must_use]
+    pub fn has_question(self) -> bool {
+        self.0 > 3 && (self.0 | self.0 >> 2 | self.0 >> 5) & 3 == 3
+    }
+
     /// The flag that this one of `Checker::nested` is in this run of a
-    /// comparison.
+    /// comparison. It keeps its question.
     #[inline]
     #[must_use]
     pub fn answer(self, doubt: &Option<Box<Doubt>>) -> ExpandingFlags {
-        let is_open = self.0 & (3 << 2) != 0;
-        let is_own = self.0 & (3 << 5) != 0;
-        match doubt {
-            Some(doubt) if is_own && doubt.is_second && doubt.has_own => {
-                ExpandingFlags(if doubt.relates_more { self.0 >> 5 } else { 0 })
-            }
-            Some(doubt) if is_open && doubt.is_second => {
-                ExpandingFlags(if doubt.relates_more { self.0 >> 2 } else { 0 })
-            }
-            _ => self,
+        let Some(doubt) = doubt else {
+            return self;
+        };
+        let asks = self.0 >> 2 | if doubt.has_own { self.0 >> 5 } else { 0 };
+        if !doubt.is_second || asks & 3 == 0 {
+            return self;
         }
+        ExpandingFlags(self.0 & !3 | if doubt.relates_more { asks & 3 } else { 0 })
     }
 }
 
@@ -272,6 +276,14 @@ pub struct Doubt {
     /// The results of this run since the first open question. They are no
     /// facts yet.
     results: FxHashMap<RelationKey, RelationComparisonResult>,
+}
+
+impl Relater {
+    /// The doubt of a part of this comparison that began with `questions`.
+    #[inline]
+    pub fn doubt_since(&mut self, questions: u32) -> Option<&mut Doubt> {
+        self.doubt.as_deref_mut().filter(|_| self.questions != questions)
+    }
 }
 
 impl Doubt {
@@ -662,10 +674,25 @@ impl Checker {
     #[inline(never)]
     pub fn open_doubt(&mut self, r: &mut Relater) {
         if self.has_frames() {
+            r.questions += 1;
             r.doubt.get_or_insert_default().has_unsure = true;
             self.unsettled.get_or_insert_default();
         } else {
             self.first_decides();
+        }
+    }
+
+    /// `open_doubt` or `open_own_doubt` for a comparison with `flags`. The second
+    /// run has answers, but a result of it is still only for this run.
+    #[cold]
+    #[inline(never)]
+    pub fn open_question(&mut self, r: &mut Relater, flags: ExpandingFlags) {
+        if r.doubt.as_ref().is_some_and(|doubt| doubt.is_second) {
+            r.questions += 1;
+        } else if flags.is_only_here() {
+            self.open_own_doubt(r);
+        } else {
+            self.open_doubt(r);
         }
     }
 
@@ -674,6 +701,7 @@ impl Checker {
     #[inline(never)]
     pub fn open_own_doubt(&mut self, r: &mut Relater) {
         if self.has_frames() {
+            r.questions += 1;
             r.doubt.get_or_insert_default().has_own = true;
         } else {
             self.never_final();
@@ -699,6 +727,7 @@ impl Checker {
     fn related_in_doubt(&mut self, r: &mut Relater, key: RelationKey) -> RelationComparisonResult {
         let own = r.doubt.as_ref().and_then(|doubt| doubt.results.get(&key));
         if let Some(&result) = own {
+            r.questions += 1;
             return result;
         }
         let unsettled = self.unsettled.as_ref();
@@ -706,6 +735,7 @@ impl Checker {
         else {
             return RelationComparisonResult::NONE;
         };
+        r.questions += 1;
         let doubt = r.doubt.get_or_insert_default();
         doubt.has_unsure = true;
         if doubt.relates_more {
@@ -781,7 +811,7 @@ impl Checker {
     #[inline]
     pub fn keep_relation(
         &mut self,
-        doubt: &mut Option<Box<Doubt>>,
+        doubt: Option<&mut Doubt>,
         kind: RelationKind,
         key: RelationKey,
         result: RelationComparisonResult,
