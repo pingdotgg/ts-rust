@@ -663,12 +663,18 @@ impl Pass {
             depends_on_order = true;
             redo("the errors of a cycle depend on the order");
             let only = |a: &[Diagnostic], b: &[Diagnostic]| {
-                let mut only = a.iter().filter(|a| !b.iter().any(|b| equal_diagnostics(a, b)));
+                let mut only = a
+                    .iter()
+                    .filter(|a| !b.iter().any(|b| equal_diagnostics(a, b)));
                 only.next().map(|d| (d.code, d.pos))
             };
             Stats::add_redo(|| {
                 let (a, b) = (&checked.diagnostics, &backwards);
-                format!("only forwards {:?}, only backwards {:?}", only(a, b), only(b, a))
+                format!(
+                    "only forwards {:?}, only backwards {:?}",
+                    only(a, b),
+                    only(b, a)
+                )
             });
         } else if has_sign && let Err(why) = self.check_alone(me, checker, i, check) {
             depends_on_order = true;
