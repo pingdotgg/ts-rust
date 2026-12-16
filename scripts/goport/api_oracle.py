@@ -17,7 +17,7 @@ Upstream pins (UPSTREAM.json, scripts/upstream/pin.py): with GOPORT_PIN=<key> th
 again under `pin.py exec`, so the default oracle, Go checkout and traces/ show that pin's files (traces/
 is a pin cache; golden/ is keyed by the oracle anyway). The O pin dc37b5249ab6 speaks protocol 1, the
 bump A pin 52168999f3dc protocol 2, the bump B pin 16c25522e123 protocol 3, the bump C pin 673a5f17d713
-protocol 4, every later pin protocol 5.
+protocol 4, the pins fed0bf24149f and 3e9236361fa9 protocol 5, every later pin protocol 6.
 Protocol 2 (Go changed the API in bump A):
   - updateSnapshot takes openProjects: [config] (tsgo#4402), not openProject;
   - the type, symbol and signature property requests (objectId) need a project (tsgo#4341:
@@ -74,6 +74,20 @@ Protocol 5 (every pin after 673a5f17d713; bump D N' = microsoft/TypeScript fed0b
   event is the event of the protocol 4 pin's trace. The 7 new methods go as they are. Answers are normalized as
   protocol 5 answers, so a protocol 4 symbol answer is never `same`. As for --wire 3, it needs a reviewer ruling
   before its results are used; the result meta and manifest record "wire": 4.
+Protocol 6 (every pin after 3e9236361fa9; microsoft/TypeScript 37bcb0e907ba = typescript@7.2.0-dev.20261208.1) changes
+no trace, only the wire (SessionRun._handles) and the normalization (Normalizer), so the event keys and the
+normalized answers stay comparable with protocol 5:
+  - a project is named by its number "handle" (project.Handle, a global counter), not by its id: the "project" of
+    all requests, and of a snapshot-owned symbol reference. "changes" and ensurePrograms still have ids. The run
+    replaces @PROJECT@ by the handle. An answer gets the project's id in place of the handle ("#k" for the k-th
+    handle of one id), so an answer with another lifetime of a project is a diff;
+  - a node handle is "<index>.<kind>.#<file id>.<path>" in an answer and "<index>.#<file id>" in a request. The file
+    id is the node id of the source file, a global counter. Traces and "sent" keep the protocol 5 form
+    "<index>.<kind>.<path>"; the run gets the id of a file from a getSourceFile request that is in no record, one for
+    each snapshot, project and file. An answer gets the protocol 5 form back ("<index>.<kind>.<path>#k" when the
+    file has more than one id);
+  - zero values are left out (flags, checkFlags, value, ...). Those rules are Go's, the tool only compares;
+  - about 40 new methods. `build --kind ext` sends them in the ext_new traces.
 LSP API sessions (transport "lsp"): up to D_PIN (bump D N' fed0bf24149f) the server listens on the pipe path that
 custom/initializeAPISession requests, and the run connects to that path. From #64818 (every pin after D_PIN; bump E
 N' = microsoft/TypeScript 3e9236361fa9) the Unix server makes the requested path a private directory, listens on
@@ -193,6 +207,7 @@ A_PIN = "52168999f3dc"  # the last pin with API protocol 2
 B_PIN = "16c25522e123"  # the last pin with API protocol 3
 C_PIN = "673a5f17d713"  # the last pin with API protocol 4
 D_PIN = "fed0bf24149f"  # the last pin whose LSP API session listens on the requested pipe path (#64818)
+E_PIN = "3e9236361fa9"  # the last pin with API protocol 5
 
 
 def run_pin():
@@ -208,7 +223,9 @@ def run_pin():
 
 
 PIN = run_pin()
-PROTOCOL = 1 if PIN == O_PIN else 2 if PIN == A_PIN else 3 if PIN == B_PIN else 4 if PIN == C_PIN else 5
+PROTOCOL = 1 if PIN == O_PIN else 2 if PIN == A_PIN else 3 if PIN == B_PIN else 4 if PIN == C_PIN else \
+    5 if PIN in (D_PIN, E_PIN) else 6
+PROJECT_KEY = "handle" if PROTOCOL >= 6 else "id"  # the field of a ProjectResponse that names it in a request
 PROTOCOL2 = PROTOCOL >= 2
 # Connect an LSP API session to the pipe of the initializeAPISession answer (see the LSP API sessions note above).
 ANSWER_PIPE = PIN not in (O_PIN, A_PIN, B_PIN, C_PIN, D_PIN)
@@ -226,6 +243,7 @@ MISSING = object()
 # Go: checker/types.go TypeFlags and ObjectFlags; ast/symbolflags.go SymbolFlags (pinned).
 TF_TYPE_PARAMETER = 1 << 19
 TF_TEMPLATE_LITERAL = 1 << 22
+TF_UNDEFINED, TF_NULL, TF_CONDITIONAL = 1 << 2, 1 << 3, 1 << 26
 TF_UNION = 1 << 27
 TF_INTERSECTION = 1 << 28
 OF_CLASS_OR_INTERFACE = (1 << 0) | (1 << 1)
@@ -483,7 +501,7 @@ def find_unstable(a0, b0, max_rounds=64):
 # answers hold compact references {id, file}. Both name the file by its node id ("node", renamed by path).
 FILE_DESC = {"nodeId": "node"}
 CSYM = {"id": "sym", "file": "node"} if PROTOCOL >= 5 else "sym"
-SYM = {"reference": {"id": "sym", "file": FILE_DESC}, "parent": CSYM, "exportSymbol": CSYM, "name": "symname"} \
+SYM = {"reference": {"id": "sym", "file": FILE_DESC, **({"project": "project"} if PROTOCOL >= 6 else {})}, "parent": CSYM, "exportSymbol": CSYM, "name": "symname"} \
     if PROTOCOL >= 5 else {"id": "sym", "parent": "sym", "exportSymbol": "sym", "name": "symname"}
 TYPE = {"id": "type", "symbol": CSYM, "aliasSymbol": CSYM, "aliasTypeArguments": ["type"], "target": "type",
         "typeParameters": ["type"], "outerTypeParameters": ["type"], "localTypeParameters": ["type"],
@@ -491,12 +509,15 @@ TYPE = {"id": "type", "symbol": CSYM, "aliasSymbol": CSYM, "aliasTypeArguments":
         "substConstraint": "type", "freshType": "type", "regularType": "type",
         # protocol 4 (TypeResponse at N); B answers never have these keys
         "typeParameter": "type", "constraintType": "type", "nameType": "type", "templateType": "type",
-        "thisType": "type"}
+        "thisType": "type",
+        # protocol 6
+        "origin": "type", "escapedName": "symname"}
 SIG = {"id": "sig", "typeParameters": ["type"], "parameters": [CSYM], "thisParameter": CSYM, "target": "sig"}
 INDEX_INFO = {"keyType": TYPE, "valueType": TYPE}
 PREDICATE = {"type": TYPE}
 COMPLETIONS = {"entries": [{"symbol": SYM}]}
 REF_SYMBOL = {"symbol": SYM}
+PROJECT = {"handle": "project"}  # protocol 6
 
 SYM_METHODS = ["getSymbolAtPosition", "getSymbolAtLocation", "resolveName", "getParentOfSymbol",
                "getExportSymbolOfSymbol", "getSymbolOfType", "getAliasSymbolOfType", "getThisParameterOfSignature",
@@ -533,14 +554,30 @@ SHAPES.update({"getResolvedSignature": SIG, "getTargetOfSignature": SIG, "getSig
 SHAPES.update({"getSymbolOfSourceFile": SYM, "getSymbolsOfSourceFiles": [SYM], "getSymbolsInScope": [SYM],
                "getApparentPropertiesOfType": [SYM], "getApparentType": TYPE, "getDefaultFromTypeParameter": TYPE,
                "getTypeParameterAtPosition": TYPE, "getNonPrimitiveType": TYPE})
+if PROTOCOL >= 6:
+    SHAPES.update({"getOriginOfType": TYPE, "getNullableType": TYPE, "getStringLiteralType": TYPE,
+                   "getNumberLiteralType": TYPE, "getBigIntLiteralType": TYPE, "getTrueType": TYPE, "getFalseType": TYPE,
+                   "getTypeOfAssignmentPattern": TYPE, "getTypeArgumentsForResolvedSignature": [TYPE],
+                   "getRootSymbols": [SYM], "getAmbientModules": [SYM], "getJsxIntrinsicTagNamesAt": [SYM],
+                   "getPrivateIdentifierPropertyOfType": SYM, "getPropertySymbolOfDestructuringAssignment": SYM,
+                   "getSymbolsOfParameterPropertyDeclaration": {"parameter": SYM, "property": SYM},
+                   "getRootOfConditionalType": {"checkType": TYPE, "extendsType": TYPE, "inferTypeParameters": [TYPE],
+                                                "outerTypeParameters": [TYPE],
+                                                "alias": {"symbol": SYM, "typeArguments": [TYPE]}},
+                   "getDefaultProjectForFile": PROJECT})
 # Lists that come from Go map iteration (random order). Sorted before renumbering.
 UNORDERED = {"getMembersOfSymbol": "", "getExportsOfSymbol": "", "getCompletionsAtPosition": "/entries",
              "getSymbolsInScope": ""}
 # Methods that answer {snapshot, projects, changes?}: protocol 3 sends the last two, protocol 4 the first three.
 SNAPSHOT_METHODS = ("createSnapshot", "updateSnapshot", "getCurrentLanguageServerSnapshot", "updateTemporarySnapshot")
+if PROTOCOL >= 6:
+    SHAPES.update({m: {"projects": [PROJECT]} for m in SNAPSHOT_METHODS})
 # Methods whose msgpack answer is raw bytes (Go: RawBinary in session.go).
 BINARY_METHODS = {"getSourceFile", "typeToTypeNode", "signatureToSignatureDeclaration", "echo", "getConfigSourceFile",
-                  "getCachedSourceFile"}
+                  "getCachedSourceFile",
+                  # protocol 6
+                  "symbolToEntityName", "symbolToExpression", "symbolToParameterDeclaration", "typeParameterToDeclaration",
+                  "indexInfoToIndexSignatureDeclaration"}
 # Methods that answer an encoded source file. Protocol 5 writes the file's node id at header byte 44 (Go:
 # encodeSourceFileResponse, which these 3 handlers call).
 SOURCE_FILE_METHODS = {"getSourceFile", "getCachedSourceFile", "getConfigSourceFile"}
@@ -584,6 +621,25 @@ def walk_shape(shape, v, f, on_object=None):
         else:
             out[key] = walk_shape(sub, val, f, on_object)
     return out
+
+
+_HANDLE = re.compile(r"^(\d+)\.(\d+)\.(/.*)$")  # a node handle of the traces: index, kind, path
+_HANDLE6 = re.compile(r"^(\d+)\.(\d+)\.#(\d+)\.(.*)$", re.S)  # one of a protocol 6 answer: index, kind, file id, path
+
+
+def map_strings(v, f):
+    if isinstance(v, str):
+        return f(v)
+    if isinstance(v, list):
+        return [map_strings(e, f) for e in v]
+    if isinstance(v, dict):
+        return {k: map_strings(e, f) for k, e in v.items()}
+    return v
+
+
+def bare_handles(v):
+    """v with the node handles of a protocol 6 answer in the protocol 5 form."""
+    return map_strings(v, lambda t: _HANDLE6.sub(r"\1.\2.\4", t)) if PROTOCOL >= 6 else v
 
 
 def mask_name(val):
@@ -644,8 +700,8 @@ class Normalizer:
             ptr = UNORDERED[method]
             lst = pointer_get(v, ptr)
             if isinstance(lst, list):
-                key = (lambda e: canon(mask_ids(method, {"entries": [e]}))) if ptr else \
-                      (lambda e: canon(mask_ids(method, [e])))
+                key = (lambda e: canon(mask_ids(method, bare_handles({"entries": [e]})))) if ptr else \
+                      (lambda e: canon(mask_ids(method, bare_handles([e]))))
                 lst = sorted(lst, key=key)
                 v = pointer_set(v, ptr, lst) if ptr else lst
         if PROTOCOL >= 5 and method in SOURCE_FILE_METHODS and isinstance(v, dict) and isinstance(v.get("data"), str):
@@ -674,23 +730,35 @@ class Normalizer:
     def finalize(self, entries):
         """entries: [(method, raw answer)] of one process in order. Returns normalized answers."""
         pre = [(m, self.prepare(m, v)) for m, v in entries]
-        keyed, node_paths = {}, {}
+        keyed, node_paths, project_ids = {}, {}, {}
 
         def collect(shape, obj):
+            if shape is PROJECT:
+                project_ids.setdefault(obj.get("handle"), obj.get("id"))
+                return
             if shape is FILE_DESC and isinstance(obj.get("nodeId"), str):
                 node_paths.setdefault(obj["nodeId"], obj.get("path"))
                 return
             rid = (obj.get("reference") or {}).get("id") if PROTOCOL >= 5 else obj.get("id")
             if shape is SYM and isinstance(rid, int) and rid and rid not in keyed:
                 decls = obj.get("declarations") or []
-                decl0 = decls[0] if decls else (obj.get("valueDeclaration") or "-")
+                decl0 = bare_handles(decls[0] if decls else (obj.get("valueDeclaration") or "-"))
                 keyed[rid] = f"{mask_name(obj.get('name'))}@{decl0}"
 
+        def collect_file(text):
+            m = _HANDLE6.match(text)
+            if m:
+                node_paths.setdefault(m.group(3), m.group(4))
+            return text
+
         for m, v in pre:
+            if PROTOCOL >= 6:
+                map_strings(v, collect_file)
             if SHAPES.get(m) is not None:
                 walk_shape(SHAPES[m], v, lambda kind, val: val, collect)
         names, per_key, unknown = {}, collections.Counter(), [0]
         nodes, per_path, unknown_nodes = {}, collections.Counter(), [0]
+        projects, per_id = {}, collections.Counter()
 
         def nid(raw):
             if not isinstance(raw, str) or not raw:
@@ -704,6 +772,17 @@ class Normalizer:
                     per_path[path] += 1
                     nodes[raw] = path if per_path[path] == 1 else f"{path}#{per_path[path]}"
             return nodes[raw]
+
+        def pid(raw):
+            if raw not in projects:
+                key = project_ids.get(raw, "?")
+                per_id[key] += 1
+                projects[raw] = key if per_id[key] == 1 else f"{key}#{per_id[key]}"
+            return projects[raw]
+
+        def named_handle(text):
+            m = _HANDLE6.match(text)
+            return f"{m.group(1)}.{m.group(2)}.{nid(m.group(3))}" if m else text
 
         def cid(raw, from_name=False):
             if not isinstance(raw, int) or raw == 0:
@@ -725,6 +804,8 @@ class Normalizer:
                 return cid(val)
             if kind == "node":
                 return nid(val)
+            if kind == "project":
+                return pid(val) if val else val
             if kind == "symname" and isinstance(val, str):
                 m = _INTERNAL_AT.match(val)
                 if m:
@@ -734,12 +815,15 @@ class Normalizer:
                     return f"{m.group(1)}#\u27e8{cid(int(m.group(2)), True)}\u27e9@{m.group(3)}"
             return val
 
-        return [walk_shape(SHAPES[m], v, f) if SHAPES.get(m) is not None else v for m, v in pre]
+        out = [walk_shape(SHAPES[m], v, f) if SHAPES.get(m) is not None else v for m, v in pre]
+        return [map_strings(v, named_handle) for v in out] if PROTOCOL >= 6 else out
 
     def error(self, err):
         err = err if isinstance(err, dict) else {"message": str(err)}
         message = self.strings(str(err.get("message", "")).split("\n", 1)[0])
         message = re.sub(r"handle (\d+)", "handle #", message)
+        if PROTOCOL >= 6:
+            message = re.sub(r'(handle "\d+\.)#\d+"', r'\1#"', re.sub(r"project \d+ not found", "project # not found", message))
         # Go json v2 picks "cannot" or "unable to" at random (go-json-experiment errors.go:318).
         message = message.replace("unable to unmarshal", "cannot unmarshal").replace("unable to marshal",
                                                                                      "cannot marshal")
@@ -1301,8 +1385,8 @@ def expand(v, ctx):
             projects = ctx.get("projects") or []
             for p in projects:
                 if p.get("configFileName") == want:
-                    return p.get("id")
-            return projects[0].get("id") if projects and not m.group(1) else v
+                    return p.get(PROJECT_KEY)
+            return projects[0].get(PROJECT_KEY) if projects and not m.group(1) else v
         return v.replace("@PROJECT_DIR@", ctx["project_dir"]).replace("@RUN_DIR@", ctx["run_dir"])
     if isinstance(v, list):
         return [expand(e, ctx) for e in v]
@@ -1355,6 +1439,28 @@ class SessionRun:
         self.golden = golden  # event -> golden record (check mode)
         self.timeout = timeout or REQUEST_TIMEOUT[role]
         self.tmp_root, self.keep = tmp_root, keep
+        self.file_ids = {}  # protocol 6: (server, snapshot, project, path) -> the node id of the source file
+
+    def _handles(self, server, params):
+        """Protocol 6: params with the node handles of the trace and of earlier answers in the form of a request."""
+        def file_id(path):
+            scope = {k: params.get(k) for k in ("snapshot", "project")}
+            key = (server, canon(scope), path)
+            if key not in self.file_ids:
+                st, ans = server.api.request(1_000_000 + len(self.file_ids), "getSourceFile", {**scope, "file": path}, self.timeout)
+                data = base64.b64decode(ans["data"]) if st == "ok" and ans else b""
+                # An id of no file: the server then answers that the handle could not be resolved.
+                self.file_ids[key] = int.from_bytes(data[SOURCE_FILE_ID], "little") or 10**12
+            return self.file_ids[key]
+
+        def request_form(text):
+            m = _HANDLE6.match(text)
+            if m:
+                return f"{m.group(1)}.#{m.group(3)}"
+            m = _HANDLE.match(text)
+            return f"{m.group(1)}.#{file_id(m.group(3))}" if m else text
+
+        return map_strings(params, request_form) if PROTOCOL >= 6 and isinstance(params, dict) and "snapshot" in params else params
 
     def run(self):
         h = self.header
@@ -1407,13 +1513,15 @@ class SessionRun:
                     continue
                 if cbfs is not None:
                     cbfs.take_writes()
+                sent = norm.strings(bare_handles(params))
+                params = self._handles(server, params)
                 t0 = time.time()
                 status, ans = server.api.request(k + 1, method, params, self.timeout)
                 ms = int((time.time() - t0) * 1000)
                 writes = cbfs.take_writes() if cbfs is not None else []
                 if status == "ok" and isinstance(ans, dict) and (method == "emit" or writes):
                     ans = {**ans, "@writes": writes}
-                rec = {"event": k, "method": method, "status": status, "ms": ms, "sent": norm.strings(params)}
+                rec = {"event": k, "method": method, "status": status, "ms": ms, "sent": sent}
                 if restarts:
                     rec["epoch"] = restarts
                 if status == "ok":
@@ -1510,7 +1618,7 @@ class SessionRun:
         if "writeFile" not in (h.get("callbacks") or []) or not h.get("fixture"):
             return "emit guard: the trace has no writeFile callback or no fixture"
         pid = params.get("project") if isinstance(params, dict) else None
-        proj = next((p for p in self.ctx["projects"] if p.get("id") == pid), None)
+        proj = next((p for p in self.ctx["projects"] if p.get(PROJECT_KEY) == pid), None)
         cfg = str((proj or {}).get("configFileName") or "")
         if not cfg.startswith(os.path.join(run_dir, "")):
             return "emit guard: the project config is not under the run dir"
@@ -1551,6 +1659,7 @@ class SessionRun:
             params, _ = build_params(ev, raw, self.ctx)
             if params is MISSING or self._emit_guard(ev["method"], params, run_dir):
                 continue
+            params = self._handles(server, params)
             st, ans = server.api.request(j + 1, ev["method"], params, self.timeout)
             if st == "ok":
                 raw[j] = ans
@@ -2281,9 +2390,6 @@ def wire4_kinds():
     return {v: old[k] for v, k in names.items() if old.get(k) is not None}
 
 
-_HANDLE = re.compile(r"^(\d+)\.(\d+)\.(/.*)$")
-
-
 def old_kinds(v, kinds, method, key=None):
     """v with the SyntaxKind values of node handles "<index>.<kind>.<path>" (and the signatureToSignatureDeclaration
     "kind") mapped by kinds."""
@@ -2543,7 +2649,7 @@ def oracle_session(oracle, pdir, tsconfig, files, tmp_root, project_out=None):
         roots = set(proj["rootFiles"] if "rootFiles" in proj else proj["parsedCommandLine"]["fileNames"])
         encoded = {}
         for n, rel in enumerate(files):
-            st, ans = srv.api.request(3 + n, "getSourceFile", {"snapshot": snap["snapshot"], "project": proj["id"],
+            st, ans = srv.api.request(3 + n, "getSourceFile", {"snapshot": snap["snapshot"], "project": proj[PROJECT_KEY],
                                                                "file": os.path.join(pdir, rel)}, START_TIMEOUT)
             if st == "ok" and ans:
                 encoded[rel] = base64.b64decode(ans["data"])
@@ -2718,7 +2824,7 @@ def misc_trace(preset, files):
     tb.req("getCompletionsAtPosition", ck(file=first, position=0))
     # errors
     tb.req("getSymbolAtPosition", {"snapshot": 999, "project": "@PROJECT@", "file": first, "position": 0})
-    tb.req("getSymbolAtPosition", ck(project="/no/such/tsconfig.json", file=first, position=0))
+    tb.req("getSymbolAtPosition", ck(project=999999 if PROTOCOL >= 6 else "/no/such/tsconfig.json", file=first, position=0))
     tb.req("getSymbolAtPosition", ck(file="@PROJECT_DIR@/does/not/exist.ts", position=0))
     tb.req("getTypeOfSymbol", ck(symbol=0))
     tb.req("getTypeOfSymbol", ck(symbol=987654321))
@@ -3017,6 +3123,20 @@ def first_statement_end(enc, decl, K):
     return None
 
 
+def assignment_patterns(records, kinds):
+    """The object and array literals that are the left side of a binary expression."""
+    literals = (kinds["KindObjectLiteralExpression"], kinds["KindArrayLiteralExpression"])
+    return [j for j in range(2, len(records)) if records[j][0] in literals and records[j][4] == j - 1
+            and records[j - 1][0] == kinds["KindBinaryExpression"]]
+
+
+def parameter_properties(records, kinds):
+    """The parameters whose first modifier makes a property."""
+    modifiers = {kinds[f"Kind{x}Keyword"] for x in ("Public", "Private", "Protected", "Readonly")}
+    return [j for j in range(1, len(records) - 2) if records[j][0] == kinds["KindParameter"]
+            and records[j + 1][0] == 0xFFFFFFFF and records[j + 2][0] in modifiers]
+
+
 class ExtPlan:
     """The files of the ext traces (section 4.1), chosen from the root file list of `build`."""
 
@@ -3040,6 +3160,12 @@ class ExtPlan:
         by_nodes = sorted(ts_files, key=lambda f: (-self.enc[f].count, f))
         big = sorted(by_nodes[:max(cfg["files"], len(by_nodes) // 2)])
         self.ext_files = spread(big, cfg["files"])
+        # The new methods of protocol 6 need nodes that few files have.
+        self.new_files = list(self.ext_files)
+        if PROTOCOL >= 6:
+            records = {f: [self.enc[f].node(i) for i in range(self.enc[f].count)] for f in ts_files}
+            for find, n in ((assignment_patterns, 2), (parameter_properties, 2)):
+                self.new_files += [f for f in spread([f for f in ts_files if find(records[f], kinds)], n) if f not in self.new_files]
         # Import adder: target A, B1 = A's first imported root, B2 = the first big file that A does not import.
         self.adder = []
         for a in spread([f for f in big if imports[f]], 3):
@@ -3419,6 +3545,142 @@ def ext_transpile_trace(ext, declaration):
     return tb.events
 
 
+def ext_new_trace(ext, rel):
+    """Protocol 6: the new checker methods, on samples of one file."""
+    K, s, enc = ext.kinds, ext.samples[rel], ext.enc[rel]
+    tb = TraceBuilder()
+    open_session(tb, ext.preset)
+    ck, obj, file = tb.ck, tb.obj, pdir_file(rel)
+    records = [enc.node(i) for i in range(enc.count)]
+
+    def nodes(n, *names):
+        kinds = {K[x] for x in names}
+        return spread([j for j in range(1, enc.count) if records[j][0] in kinds], n)
+
+    def loc(j):
+        return ext.handle(rel, j)
+
+    def text(ev, ptr="/id"):
+        tb.req("typeToString", ck(), at(ev, ptr, "/type"))
+
+    def show(ev):
+        tb.req("printNode", {}, at(ev, "/data", "/data"))
+
+    def type_events(t):
+        o = tb.req("getOriginOfType", obj(), at(t, "/id", "/objectId", when=[{"pointer": "/origin", "nonzero": True}]))
+        text(o)
+        r = tb.req("getRootOfConditionalType", obj(), at(t, "/id", "/objectId", when=[{"pointer": "/flags", "mask": TF_CONDITIONAL}]))
+        text(r, "/checkType/id")
+        text(r, "/outerTypeParameters/0/id")
+        text(tb.req("getNullableType", ck(flags=TF_UNDEFINED), at(t, "/id", "/type")))
+
+    for i, pos in s.ids[:6]:
+        a = tb.req("getSymbolAtPosition", ck(file=file, position=pos))
+        sym = at(a, "/id", "/symbol")
+        for kw in ({}, {"flags": 0}, {"meaning": SF_TYPE}, {"location": loc(i), "flags": 1 | 2 | 4}):
+            tb.req("symbolToString", ck(**kw), sym)
+        tb.req("getRootSymbols", ck(), sym)
+        for meaning in (SF_VALUE, SF_TYPE):
+            show(tb.req("symbolToEntityName", ck(meaning=meaning, location=loc(i)), sym))
+            show(tb.req("symbolToExpression", ck(meaning=meaning), sym))
+        tb.req("symbolToTypeParameterDeclarations", ck(), sym)
+        type_events(tb.req("getTypeAtPosition", ck(file=file, position=pos)))
+    for j in nodes(4, "KindParameter") + spread(parameter_properties(records, K), 2):
+        a = tb.req("getSymbolOfNode", ck(location=loc(j)))
+        show(tb.req("symbolToParameterDeclaration", ck(), at(a, "/id", "/symbol")))
+        tb.req("isOptionalParameter", ck(location=loc(j)))
+        tb.req("getSymbolsOfParameterPropertyDeclaration", ck(location=loc(j)))
+    for j in nodes(3, "KindConditionalType") + nodes(3, "KindUnionType", "KindTypeOperator", "KindIndexedAccessType"):
+        type_events(tb.req("getTypeFromTypeNode", ck(location=loc(j))))
+    for i in s.calls[:3]:
+        g = tb.req("getResolvedSignature", ck(location=loc(i)))
+        tb.req("signatureToString", ck(), at(g, "/id", "/signature"))
+        tb.req("signatureToString", ck(location=loc(i), flags=TYPE_FORMAT_FLAGS), at(g, "/id", "/signature"))
+        ta = tb.req("getTypeArgumentsForResolvedSignature", obj(), at(g, "/id", "/objectId"))
+        text(ta, "/0/id")
+    # A type predicate node is a child of its function.
+    for j in nodes(3, "KindTypePredicate"):
+        t = tb.req("getTypeAtLocation", ck(location=loc(records[j][4])))
+        g = tb.req("getSignaturesOfType", ck(kind=SIG_CALL), at(t, "/id", "/type"))
+        tb.req("signatureToString", ck(), at(g, "/0/id", "/signature"))
+        q = tb.req("getTypePredicateOfSignature", ck(), at(g, "/0/id", "/signature"))
+        for kw in ({}, {"flags": 1}):
+            tb.req("typePredicateToString", ck(**kw), [at(q, "/kind", "/kind"), at(q, "/parameterIndex", "/parameterIndex"),
+                                                       at(q, "/parameterName", "/parameterName", optional=True),
+                                                       at(q, "/type/id", "/type", optional=True)])
+    for j in nodes(3, "KindIndexSignature"):
+        parent = records[j][4]
+        owner = records[parent][4] if records[parent][0] == 0xFFFFFFFF else parent
+        t = tb.req("getTypeAtLocation", ck(location=loc(owner)))
+        ii = tb.req("getIndexInfosOfType", ck(), at(t, "/id", "/type"))
+        for extra in ([], [at(ii, "/0/declaration", "/declaration", optional=True)]):
+            show(tb.req("indexInfoToIndexSignatureDeclaration", ck(), [
+                at(ii, "/0/keyType/id", "/keyType"), at(ii, "/0/valueType/id", "/valueType"),
+                at(ii, "/0/isReadonly", "/isReadonly", optional=True), *extra]))
+    for j in nodes(3, "KindTypeParameter"):
+        t = tb.req("getTypeAtLocation", ck(location=loc(j)))
+        show(tb.req("typeParameterToDeclaration", ck(), at(t, "/id", "/type")))
+    for j in nodes(5, "KindFunctionDeclaration", "KindMethodDeclaration", "KindConstructor"):
+        tb.req("isImplementationOfOverload", ck(location=loc(j)))
+    for j in nodes(4, "KindPropertyAccessExpression", "KindQualifiedName", "KindImportType"):
+        for name in ("length", "then", "notThere"):
+            tb.req("isValidPropertyAccess", ck(location=loc(j), propertyName=name))
+    for j in spread(assignment_patterns(records, K), 3) + nodes(1, "KindObjectLiteralExpression"):
+        text(tb.req("getTypeOfAssignmentPattern", ck(location=loc(j))))
+        for k in [k for k in range(j + 1, min(j + 12, enc.count)) if records[k][0] == K["KindIdentifier"]][:2]:
+            tb.req("getPropertySymbolOfDestructuringAssignment", ck(location=loc(k)))
+    for j in [j for j in nodes(40, "KindPrivateIdentifier") if records[records[j][4]][0] == K["KindPropertyAccessExpression"]][:3]:
+        t = tb.req("getTypeAtLocation", ck(location=loc(records[j][4] + 1)))
+        for name in (enc.string(records[j][5] & 0x00FFFFFF), "#notThere"):
+            tb.req("getPrivateIdentifierPropertyOfType", ck(name=name, location=loc(j)), at(t, "/id", "/type"))
+    if s.ids:
+        tb.req("getJsxIntrinsicTagNamesAt", ck(location=loc(s.ids[0][0])))
+        # errors: a node of another kind
+        for m in ("isOptionalParameter", "getSymbolsOfParameterPropertyDeclaration", "isImplementationOfOverload", "getTypeOfAssignmentPattern"):
+            tb.req(m, ck(location=loc(s.ids[0][0])))
+        tb.req("isValidPropertyAccess", ck(location=loc(s.ids[0][0]), propertyName="x"))
+    return tb.events
+
+
+def ext_new_misc_trace(ext):
+    """Protocol 6: the new methods that need no node, once for each project."""
+    tb = TraceBuilder()
+    open_session(tb, ext.preset)
+    ck = tb.ck
+    tb.req("getProgramStatistics", ck())
+    for m in ("getTrueType", "getFalseType"):
+        tb.req("typeToString", ck(), at(tb.req(m, ck()), "/id", "/type"))
+    for value in ("", "a", "a\"b\n\u00e9\U0001F600"):
+        tb.req("typeToString", ck(), at(tb.req("getStringLiteralType", ck(value=value)), "/id", "/type"))
+    for value in (0, 1.5, -3, 1e21, "NaN", "+Infinity", "-Infinity", "text", True):
+        tb.req("typeToString", ck(), at(tb.req("getNumberLiteralType", ck(value=value)), "/id", "/type"))
+    for kw in ({}, {"base10Value": "12"}, {"negative": True, "base10Value": "9007199254740993"}):
+        tb.req("typeToString", ck(), at(tb.req("getBigIntLiteralType", ck(**kw)), "/id", "/type"))
+    string = tb.req("getStringType", ck())
+    for flags in (0, TF_UNDEFINED, TF_NULL, TF_UNDEFINED | TF_NULL):
+        n = tb.req("getNullableType", ck(flags=flags), at(string, "/id", "/type"))
+        tb.req("typeToString", ck(), at(n, "/id", "/type"))
+        tb.req("typeToString", ck(), at(tb.req("getNullableType", ck(flags=flags), at(n, "/id", "/type")), "/id", "/type"))
+    am = tb.req("getAmbientModules", ck())
+    for k in range(3):
+        tb.req("symbolToString", ck(), at(am, f"/{k}/id", "/symbol"))
+        tb.req("getRootSymbols", ck(), at(am, f"/{k}/id", "/symbol"))
+    tb.req("getDefaultFormatCodeSettings")
+    out = {"outDir": "@PROJECT_DIR@/out", "rootDir": "@PROJECT_DIR@", "configFilePath": "@PROJECT_DIR@/tsconfig.json"}
+    for options in ({}, ext.options, {"typeRoots": ["a", "@PROJECT_DIR@/types"]}, {"configFilePath": "@PROJECT_DIR@/tsconfig.json"},
+                    {**out, "incremental": True}, {**out, "composite": True}, {"tsBuildInfoFile": "@PROJECT_DIR@/x.tsbuildinfo"},
+                    {"tsBuildInfoFile": "@PROJECT_DIR@/x.tsbuildinfo", "incremental": True}, {"incremental": True}):
+        tb.req("getEffectiveTypeRoots", {"compilerOptions": options})
+        tb.req("getTsBuildInfoEmitOutputFilePath", {"compilerOptions": options})
+    for name, body in (("tsconfig.json", "{ // a\n  \"compilerOptions\": { \"strict\": true, \"lib\": [\"es2022\",], /* b */ }, }"),
+                       ("@PROJECT_DIR@/x.json", "{\"a\": [1, -2, null, true, \"t\"], \"a\": {}}"), ("x.json", ""), ("x.json", "[]"),
+                       ("x.json", "{\"a\" 1}"), ("x.json", "{\"a\": b}"), ("x.json", "1 2")):
+        tb.req("parseConfigFileTextToJson", {"fileName": name, "jsonText": body})
+    tb.req("getSemanticDiagnostics", ck())
+    tb.req("getProgramStatistics", ck())
+    return tb.events
+
+
 def ext_traces(ext, battery):
     """(header, events) of every ext trace (section 3)."""
     h = lambda name, **kw: trace_header(name, battery, ext.preset, **kw)  # noqa: E731
@@ -3436,6 +3698,10 @@ def ext_traces(ext, battery):
         yield h("ext_emit_fixture", callbacks=["writeFile"], fixture=fx), events
     yield h("ext_transpile_module"), ext_transpile_trace(ext, False)
     yield h("ext_transpile_declaration"), ext_transpile_trace(ext, True)
+    if PROTOCOL >= 6:
+        for rel in ext.new_files:
+            yield h("ext_new_" + slug(rel), file=rel), ext_new_trace(ext, rel)
+        yield h("ext_new_misc"), ext_new_misc_trace(ext)
 
 
 def check_emit_guard(header, events):

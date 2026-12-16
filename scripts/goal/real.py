@@ -4,6 +4,7 @@
 usage: real.py prepare [options] [PROJECT...]            clone, install, write the added files. Or unpack a saved project
        real.py save    [options] [PROJECT...]            pack each repo into one file and delete the package store. Do it
                                                          before a snapshot: with a million new files a box starts slowly
+       real.py record  [options] [PROJECT[/CONFIG]...]   run only Go, 2 times for each mode, and save its answers. Again: 1 time more
        real.py run     [options] [PROJECT[/CONFIG]...]   compare every mode of every config with Go
        real.py time    [options] [PROJECT[/CONFIG]...]   wall time of --noEmit: ours, Go, tsrs, Bun
        real.py list    [options]                         print the projects and their configs
@@ -12,10 +13,12 @@ usage: real.py prepare [options] [PROJECT...]            clone, install, write t
   --list FILE      a list of projects (default: real.json beside this script). More than once: all lists
   --work DIR       repos, results and copies of the tools (default ~/real)
   --bin NAME=PATH  a tsc binary (default: ours=~/real/ship/tsc). More than once: each one is compared with `go`.
-                   `go=PATH` replaces the Go tsc of the npm package typescript@7.1.0-beta
+                   `go=PATH` replaces the Go tsc of the npm package typescript@7.2.0-dev.20261208.1
   --out NAME       result folder: <work>/out/NAME (default: the name of the list)
   -j N             run: configs at the same time (default 3). prepare: projects at the same time
-  --modes A,B      run: only these modes
+  --modes A,B      run, record: only these modes
+  --no-fast        run: without our flag --fast, for example with another Go tsc: --no-fast --bin old=PATH
+  --no-golden      run Go now, and do not use or save its answers
   --env NAME=TEXT  a variable for all tools, for example GOPORT_STORE=1. More than once
   --runs N         time: rounds (default 5)
   --force          time: also when the box is not idle. prepare: again from zero
@@ -34,19 +37,22 @@ The list is one JSON object, PROJECT -> {
                                    (known: a difference whose lines in the report contain TEXT is no DIFF)
 A config with options that TypeScript 7 removed stops before the type check. Add a variant of it in "files".
 
+The answers of Go are in <work>/golden/<sha256 of the Go tsc>/CONFIG.json.gz, with the sha256 of each written file. An answer counts
+only for the same Go tsc, project and steps. So a run needs Go only for a difference, or for a config or a mode without an answer.
+
 How a run works: tsc runs in a mount namespace with an overlay over the repo. So it writes nothing to the repo, and each
-file that it writes can be compared. Both tools are mounted at the same path (<work>/tool) with the lib files of the Go
-package, so all paths are equal. A step must have the same stdout, stderr, exit code, counts and written files as Go.
+file that it writes can be compared. Both tools are mounted at the same path (<work>/tool) with the lib files beside the tool,
+or else those of the Go package. So all paths are equal. A step must have the same stdout, stderr, exit code, counts and written files as Go.
 Modes (MODES below): each is a list of tsc runs in one copy of the repo. `edit` = one source file gets a new export with
 a type error. The modes in FAST also run N times with --fast (<mode>+fast) and must give the answer of Go each time.
-When an answer differs, Go runs 10 more times. `go varies`: ours is one of the answers of Go. `DIFF`: it is not. `known`: the
+When an answer differs, Go runs up to 11 times. `go varies`: ours is one of the answers of Go. `DIFF`: it is not. `known`: the
 list knows it, or it is this one: after an edit in a project with noEmit our build info has file versions in the place of d.ts
 signatures (docs/t3-code-dropin.md).
 
 Results in <work>/out/NAME: report.txt (a line for each config), results.json, default/ (the text of Go), and for each
 difference diff/PROJECT/CONFIG/MODE.<step>/{go,ours}.txt and the files that differ. The exit code is 1 with a DIFF.
 """
-import argparse, collections, concurrent.futures, dataclasses, hashlib, json, os, re, shlex, shutil, signal, subprocess, sys
+import argparse, collections, concurrent.futures, dataclasses, gzip, hashlib, json, os, re, shlex, shutil, signal, subprocess, sys
 import tempfile, threading, time
 from pathlib import Path
 
@@ -98,6 +104,8 @@ class Config:
     skip: dict = dataclasses.field(default_factory=dict)
     known: dict = dataclasses.field(default_factory=dict)
     time: object = ""
+    source: str = ""  # the project in the list: the answers of Go count only for the same one
+    go: dict = None   # mode -> the known answers of Go
 
     @property
     def id(self): return f"{self.project}/{self.name}"
@@ -136,6 +144,7 @@ def load(a):
             path = root / c.pop("config")
             cwd = root / c.pop("cwd") if "cwd" in c else path.parent
             cfg = Config(name, key, root, cwd, os.path.relpath(path, cwd), **c)
+            cfg.source = json.dumps([p.get(k) for k in ("repo", "commit", "sparse", "install", "after", "files")] + [str(cwd), cfg.file, cfg.edit])
             if not a.names or name in a.names or cfg.id in a.names: configs.append(cfg)
     wanted = {c.project for c in configs}
     if bad := [n for n in a.names if n.split("/")[0] not in wanted]: sys.exit(f"real.py: not in the list: {' '.join(bad)}")
@@ -193,10 +202,10 @@ def wipe(d):
 # ---- run -----------------------------------------------------------------------------------------------------------
 
 def add_tool(a, name, path):
-    """A copy of the tool with the lib files of Go beside it."""
+    """A copy of the tool with its lib files beside it."""
     d = a.work / "bin" / name
     wipe(d); d.mkdir(parents=True)
-    for f in GO.parent.glob("lib*.d.ts"): shutil.copy(f, d)
+    for f in list(path.parent.glob("lib*.d.ts")) or GO.parent.glob("lib*.d.ts"): shutil.copy(f, d)
     shutil.copy(path, d / "tsc")
     return f"{name}: {path}, sha256 {hashlib.sha256((d / 'tsc').read_bytes()).hexdigest()[:12]}, {(d / 'tsc').stat().st_size} bytes"
 
@@ -243,9 +252,43 @@ def steps(a, tool, c, mode, *extra):
     return done
 
 
+def sums(run):
+    """The sha256 of each written file in the place of its text."""
+    return [dataclasses.replace(s, files={f: hashlib.sha256(b).hexdigest() for f, b in s.files.items()}) for s in run]
+
+
+def golden(a, c): return a.work / "golden" / hashlib.sha256(a.bin["go"].read_bytes()).hexdigest()[:12] / f"{c.project}.{c.name}.json.gz"
+
+
+def answers(a, c, mode):
+    """The known answers of Go for a mode, with `sums`. The first one is the one to compare with."""
+    if c.go is None:
+        c.go, f = {}, golden(a, c)
+        saved = json.loads(gzip.decompress(f.read_bytes())) if not a.no_golden and f.exists() else {"modes": {}}
+        for m, (args, known) in saved["modes"].items():
+            if saved["source"] == c.source and args == MODES.get(m): c.go[m] = [[Step(*s) for s in r] for r in known]
+    if mode not in c.go: add_answer(c, mode, steps(a, "go", c, mode))
+    return c.go[mode]
+
+
+def add_answer(c, mode, run):
+    known = c.go.setdefault(mode, [])
+    if (r := sums(run)) not in known: known.append(r)
+
+
+def save_answers(a, c):
+    """Not an answer of a Go that was killed."""
+    modes = {m: [MODES[m], [[dataclasses.astuple(s) for s in r] for r in known]] for m, known in c.go.items()
+             if all(isinstance(s.rc, int) for r in known for s in r)}
+    f = golden(a, c)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.with_suffix(".new").write_bytes(gzip.compress(json.dumps({"source": c.source, "modes": modes}).encode(), 6))
+    f.with_suffix(".new").rename(f)
+
+
 def listed(a, c):
     """The files of the program, in the order of Go. A config with traceResolution prints more lines."""
-    names = [n for n in steps(a, "go", c, "files")[0].text.splitlines() if n and not n[0].isspace()]
+    names = [n for n in answers(a, c, "files")[0][0].text.splitlines() if n and not n[0].isspace()]
     return [n for n in names if "/tool/lib" in n or (c.cwd / n).is_file()]
 
 
@@ -280,22 +323,25 @@ def unsigned(s):
 def plain(run): return [dataclasses.replace(s, counts={}) for s in run]
 
 
-def judge(a, c, tool, mode, label, go, runs, again):
-    """Compares runs of our tool with the answer of Go."""
-    bad = [r for r in runs if r != go]
+def judge(a, c, tool, mode, label, runs, again, view=lambda r: r):
+    """Compares runs of our tool with the answers of Go. Go runs again until it gave each of our answers, or for all of `again`."""
+    known, seen = [view(r) for r in answers(a, c, mode)], [view(sums(r)) for r in runs]
+    bad = [i for i, r in enumerate(seen) if r != known[0]]
     if not bad: return "same"
-    if all([unsigned(s) for s in r] == [unsigned(s) for s in go] for r in bad): return "known: signatures in the build info"
-    answers = [go]
-    for extra in again:
-        r = [s if go[0].counts else dataclasses.replace(s, counts={}) for s in steps(a, "go", c, mode, *extra)]
-        if r not in answers: answers.append(r)
-    own = [r for i, r in enumerate(runs) if r not in runs[:i]]
-    n = f"{len(bad)} of {len(runs)} runs, answers: go {len(answers)}, ours {len(own)}"
-    counts = [[s.counts for s in r] for r in answers]
-    if all(r in answers for r in bad): return f"go varies: {n}"
-    if any(x != counts[0] for x in counts) and all(plain(r) in [plain(x) for x in answers] for r in bad): return f"go varies: only counts, {n}"
-    r = next(r for r in bad if r not in answers)
-    k, (g, o) = next((k, (g, o)) for k, (g, o) in enumerate(zip(go, r)) if g != o)
+    first = None
+    for extra in [[], *again]:
+        if all(seen[i] in known for i in bad): break
+        go = steps(a, "go", c, mode, *extra)
+        first = first or go
+        if all([unsigned(s) for s in runs[i]] == [unsigned(s) for s in go] for i in bad): return "known: signatures in the build info"
+        if not extra: add_answer(c, mode, go)
+        if (r := view(sums(go))) not in known: known.append(r)
+    own = [r for i, r in enumerate(seen) if r not in seen[:i]]
+    n = f"{len(bad)} of {len(runs)} runs, answers: go {len(known)}, ours {len(own)}"
+    if all(seen[i] in known for i in bad): return f"go varies: {n}"
+    if any([s.counts for s in r] != [s.counts for s in known[0]] for r in known) and all(plain(seen[i]) in [plain(x) for x in known] for i in bad): return f"go varies: only counts, {n}"
+    r = next(runs[i] for i in bad if seen[i] not in known)
+    k, (g, o) = next((k, (g, o)) for k, (g, o) in enumerate(zip(view(first), view(r))) if g != o)
     d = a.out / "diff" / c.id / f"{label}.{k + 1}"
     d.mkdir(parents=True, exist_ok=True)
     (d / "go.txt").write_text(g.text); (d / f"{tool}.txt").write_text(o.text)
@@ -323,24 +369,27 @@ def check(a, c, tools, log):
     names = listed(a, c)
     c.edit = c.edit or pick_edit(c, [n for n in names if "/tool/lib" not in n])
     res = {"files": len(names), "edit": c.edit, "modes": {}}
-    refs = re.search(r'"references":|"composite": true', steps(a, "go", c, "config")[0].text)
+    refs = re.search(r'"references":|"composite": true', answers(a, c, "config")[0][0].text)
     for mode in a.modes or MODES:
         if mode == "build" and not refs: continue
         if mode in c.skip or (EDIT in MODES[mode] and not c.edit):
             res["modes"][mode] = "skipped: " + c.skip.get(mode, "no source file to edit"); continue
-        go = steps(a, "go", c, mode)
+        if a.command == "record": answers(a, c, mode); add_answer(c, mode, steps(a, "go", c, mode))
+        go = answers(a, c, mode)[0]
         if mode == "default":
             codes = collections.Counter(re.findall(r"error (TS\d+)", go[0].text))
             res |= {"rc": go[0].rc, "errors": sum(codes.values()), "codes": dict(codes.most_common(4))}
             (a.out / "default" / f"{c.project}.{c.name}.txt").write_text(go[0].text)
         if mode in ("dts", "emit"): res[mode] = len(go[0].files)
         if mode == "one": res["counts"] = go[0].counts
+        if a.command == "record": res["modes"][mode] = "same" if len(c.go[mode]) == 1 else f"go varies: answers {len(c.go[mode])}"
         for t in tools:
             tag = "" if len(tools) == 1 else f"{t}:"
-            res["modes"][tag + mode] = judge(a, c, t, mode, tag + mode, go, [steps(a, t, c, mode) for _ in range(RUNS.get(mode, 1))], [[]] * AGAIN)
-            if mode in FAST:  # The answer of --fast can also be one that Go gives with other threads
+            res["modes"][tag + mode] = judge(a, c, t, mode, tag + mode, [steps(a, t, c, mode) for _ in range(RUNS.get(mode, 1))], [[]] * AGAIN)
+            if mode in FAST and not a.no_fast:  # The answer of --fast can also be one that Go gives with other threads
                 again = [[]] * AGAIN + [["--singleThreaded"], *(["--checkers", str(n)] for n in (2, 3, 8, 16))]
-                res["modes"][f"{tag}{mode}+fast"] = judge(a, c, t, mode, f"{tag}{mode}+fast", plain(go), [plain(steps(a, t, c, mode, "--fast")) for _ in range(FAST[mode])], again)
+                res["modes"][f"{tag}{mode}+fast"] = judge(a, c, t, mode, f"{tag}{mode}+fast", [steps(a, t, c, mode, "--fast") for _ in range(FAST[mode])], again, plain)
+    if not a.no_golden: save_answers(a, c)
     states = res["modes"]
     good = [m for m, s in states.items() if s == "same"]
     line = f"{c.id:34} {res['files']:6} files {res.get('errors', '-'):>5} errors  exit {res.get('rc', '-')}  dts {res.get('dts', '-'):>4}  emit {res.get('emit', '-'):>4}  "
@@ -354,7 +403,7 @@ def check(a, c, tools, log):
 def run(a, configs):
     tools = a.bin
     head = [add_tool(a, n, p) for n, p in tools.items()]
-    others = [t for t in tools if t != "go"]
+    others = [t for t in tools if t != "go"] if a.command == "run" else []
     for d in ("diff", "default"): wipe(a.out / d)
     (a.out / "default").mkdir(parents=True)
     for d in ("tmp", "tool"): (a.work / d).mkdir(exist_ok=True)
@@ -396,7 +445,7 @@ def errors(out):
 def time_flags(a, c):
     """No build info, so each run checks all. A composite project emits declarations also without `composite`."""
     if c.time: return c.time.split()
-    composite = '"composite": true' in steps(a, "go", c, "config")[0].text
+    composite = '"composite": true' in answers(a, c, "config")[0][0].text
     return ["--incremental", "false", *(["--composite", "false", "--declaration"] if composite else [])]
 
 
@@ -444,7 +493,7 @@ def time_all(a, configs):
                 note += "  RIVAL IS FASTER" + ("" if right else ", but not with the errors of Go")
                 slow[bool(right)].append(c.id)
             if mid[ours] > mid[ours.removesuffix("-fast")] * 1.05: note += "  --fast is slower than the default"
-            if any(e and not e[0] for e in seen["go"] - errors(steps(a, "go", c, "default")[0].text.encode())): note += "  a flag gives an option error: no check"
+            if any(e and not e[0] for e in seen["go"] - errors(answers(a, c, "default")[0][0].text.encode())): note += "  a flag gives an option error: no check"
             res[c.id] = {"files": files, "median": mid, "runs": r, "same": {t: seen[t] == seen["go"] for t in names}}
             say(f"{c.id:34} {files:6} " + " ".join(f"{mid[t]:9.3f}{' ' if seen[t] == seen['go'] else '!'}" for t in names) + f"  {rival} x{ratio:.2f}{note}", log)
             (a.out / "time.json").write_text(json.dumps(res))
@@ -454,18 +503,19 @@ def time_all(a, configs):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter, usage=argparse.SUPPRESS)
-    ap.add_argument("command", choices=["prepare", "save", "run", "time", "list", "probe"])
+    ap.add_argument("command", choices=["prepare", "save", "record", "run", "time", "list", "probe"])
     ap.add_argument("names", nargs="*")
     ap.add_argument("--list", action="append"); ap.add_argument("--work", type=Path, default=Path.home() / "real")
     ap.add_argument("--bin", action="append", default=[]); ap.add_argument("--out"); ap.add_argument("-j", type=int, default=3)
     ap.add_argument("--modes", type=lambda s: s.split(",")); ap.add_argument("--runs", type=int, default=5); ap.add_argument("--force", action="store_true")
-    ap.add_argument("--env", action="append", default=[])
+    ap.add_argument("--env", action="append", default=[]); ap.add_argument("--no-fast", action="store_true"); ap.add_argument("--no-golden", action="store_true")
     a = ap.parse_intermixed_args()
     ENV.update(e.split("=", 1) for e in a.env)
     a.list = [Path(f).resolve() for f in a.list or [Path(__file__).with_name("real.json")]]
     a.work = a.work.resolve()
     a.out = a.work / "out" / (a.out or a.list[0].stem)
-    a.bin = {"go": GO} | ({n: Path(p).resolve() for n, p in (b.split("=", 1) for b in a.bin)} or {"ours": a.work / "ship/tsc"})
+    a.bin = {"go": GO} | {n: Path(p).resolve() for n, p in (b.split("=", 1) for b in a.bin)}
+    if a.command in ("run", "time") and list(a.bin) == ["go"]: a.bin["ours"] = a.work / "ship/tsc"
     if bad := [m for m in a.modes or [] if m not in MODES]: sys.exit(f"real.py: no mode {' '.join(bad)}. The modes: {' '.join(MODES)}")
     projects, configs = load(a)
     if a.command != "list": wait_for_disk(a)
@@ -480,7 +530,7 @@ def main():
     elif a.command == "save":
         for n in projects: print(save(a, n), flush=True)
         wipe(a.work / "store")
-    elif a.command == "run": sys.exit(run(a, configs))
+    elif a.command in ("run", "record"): sys.exit(run(a, configs))
     elif a.command == "probe":
         add_tool(a, "go", a.bin["go"])
         for d in ("tmp", "tool"): (a.work / d).mkdir(exist_ok=True)
