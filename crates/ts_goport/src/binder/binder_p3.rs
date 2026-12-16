@@ -283,10 +283,15 @@ impl Binder<'_> {
             let normal_exit_antecedents = normal_exit_label.antecedents();
             let exception_antecedents = exception_label.antecedents();
             let return_antecedents = return_label.antecedents();
-            finally_label.set_antecedents(self.combine_flow_lists(
+            // Go: binder/binder.go:527 combineFlowLists
+            let all = [
                 normal_exit_antecedents,
-                self.combine_flow_lists(exception_antecedents, return_antecedents),
-            ));
+                exception_antecedents,
+                return_antecedents,
+            ];
+            let all = all.into_iter().flatten();
+            finally_label
+                .set_antecedents(all.fold(List::NIL, |list, flow| list.push(&self.heap, flow)));
             self.current_flow = finally_label;
             self.bind(finally_block);
             if self.current_flow.flags().intersects(FlowFlags::UNREACHABLE) {

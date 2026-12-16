@@ -157,24 +157,35 @@ impl ToProgramSnapshot<'_> {
         // PORT: perf. Go runs this loop in a WorkGroup. `getReferencedFiles`
         // runs on the file's checker thread (`start_referenced_files_job`),
         // so the jobs of every file are sent first and run in parallel; the
-        // loop takes each result in file order. Each checker still gets its files in
-        // the same order. Binding comes first, as in the first iteration of
-        // the loop (`file_affects_global_scope`).
+        // loop takes each result in file order. Binding comes first, as in
+        // the first iteration of the loop (`file_affects_global_scope`).
+        // With `--singleThreaded` the WorkGroup of Go is a stack: the last
+        // file is first, and its bind has no trace event.
+        let single_threaded = self.program.single_threaded();
+        if let Some(&first) = files.last().filter(|_| single_threaded) {
+            bind_without_event(first);
+        }
         bind_all();
         // PORT: perf. Each job gets the file's set of the old snapshot, and
         // returns that set when the new set is the same (see
         // `ReferencedFileSet::finish`). It also compares the two sets
         // (`ReferencedFiles::same_as_old`).
-        let reference_jobs: Vec<ReferencedFilesJob> = files
-            .iter()
-            .map(|&file| {
-                let old = old_snapshot.and_then(|old| {
-                    old.referenced_map
-                        .get_references_arc(source_file_info(file).path())
-                });
-                start_referenced_files_job(file, old)
-            })
-            .collect();
+        let start_job = |&file: &Node| {
+            let old = old_snapshot.and_then(|old| {
+                old.referenced_map
+                    .get_references_arc(source_file_info(file).path())
+            });
+            start_referenced_files_job(file, old)
+        };
+        // An import with attributes makes types in its job, so the order of
+        // the jobs shows in the type ids.
+        let reference_jobs: Vec<ReferencedFilesJob> = if single_threaded {
+            let mut jobs: Vec<_> = files.iter().rev().map(start_job).collect();
+            jobs.reverse();
+            jobs
+        } else {
+            files.iter().map(start_job).collect()
+        };
         for (file, references) in files.into_iter().zip(reference_jobs) {
             let file_path = source_file_info(file).path().clone();
             let version = match &versions {

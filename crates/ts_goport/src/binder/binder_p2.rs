@@ -358,7 +358,7 @@ impl Binder<'_> {
         {
             // !!! constructor functions
             panic!(
-                "Unhandled case in bindThisPropertyAssignment: {:?}",
+                "Unhandled case in bindThisPropertyAssignment: Kind{:?}",
                 self.this_container.kind()
             );
         }

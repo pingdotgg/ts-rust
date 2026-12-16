@@ -82,7 +82,7 @@ pub const NATIVE_PATH_FOLDING: bool = false;
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
 pub fn fold_native_path(_: &str) -> String {
-    panic!("fswatch: native path folding is not ported (CoreFoundation)");
+    std::panic!("fswatch: native path folding is not ported (CoreFoundation)");
 }
 
 // Go: fsevents_darwin_ffi.go:262 isASCII

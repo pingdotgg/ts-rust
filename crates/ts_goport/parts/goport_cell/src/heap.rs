@@ -20,19 +20,31 @@
 //!   write changes what all later reads of nil give, and the run ends with an
 //!   error (`nil_is_zero`). Debug builds test each write;
 //! - memory of the region is never unmapped. A freed chunk (`Bump::drop`)
-//!   reads as zeros and is then used again, so a stale handle reads zeros or
-//!   the data of another object. That is a logic error. But a write through
-//!   it can change the text of a `&str`, which is undefined behavior, and the
-//!   compiler does not find it: an owner must live longer than its handles. A
-//!   debug build fills freed memory with `FREED`, and `Node::kind` stops there;
-//! - `Slots::set` and `List::push` check the place that they write. Only
-//!   debug builds check a place that is read. `List::push` after `List::clear`
-//!   writes over an element, so no slice of the list may be in use;
+//!   reads as zeros and is then used again. A debug build fills it with
+//!   `FREED`, and `Node::kind` stops there;
 //! - each field access is one atomic operation of the field's size, so two
 //!   threads never race. `Relaxed` is a plain `mov` or `ldr`. Only a field
 //!   that never changes after its handle is known is read plain
 //!   (`raw::constant8`, `raw::elements`). wasm has one thread: there each
 //!   access is plain.
+//!
+//! What the compiler does not check, also in code without `unsafe`. Who breaks
+//! one of these rules has a wrong handle: a read gives the data of another
+//! object, and a write changes it. When that is the text of a `&str` or an
+//! element of a slice, it is undefined behavior.
+//! - An owner lives longer than the handles of its objects: `Bump` and `Pages`
+//!   free them on drop, and `Bump::rewind` and `clear` before.
+//! - A number that becomes a handle was one of that type: `of`, `from_bits`,
+//!   `FactIn::at` and `untyped`.
+//! - A place is in the object: `raw`, `Scalar::load` and `store`,
+//!   `lazy::load` and `store`, `Ids::give`. Of `Slots::get` and
+//!   `NameMap::entry_at` debug builds check it.
+//! - A map gets the `Bump` that made it: `NameMap::set`, `add` and `fill`,
+//!   `IndexTable::set`. Its blocks end with the `Bump` that gives them.
+//! - `NameMap::column` is read before the map gets a new name: another map can
+//!   have the memory after that.
+//! - A `NameMap` or a `Grow` that other threads read does not grow.
+//! - The objects of `Ids::free` are gone: else two objects have one id.
 //!
 //! Handle 0 is Go `nil`. It reads as zeros: all flags 0, all handles nil.
 //! `EMPTY` is the empty list and the empty string that is not nil.
@@ -96,7 +108,22 @@ pub const EMPTY: u32 = units(ALIGN);
 #[inline(always)]
 #[must_use]
 pub const fn units(bytes: usize) -> u32 {
-    (bytes.next_multiple_of(ALIGN) >> UNIT_SHIFT) as u32
+    all_units(bytes) as u32
+}
+
+/// `units` of a size that can be too large for a handle. The last 7 numbers of
+/// `usize` give 0.
+#[inline(always)]
+const fn all_units(bytes: usize) -> usize {
+    bytes.next_multiple_of(ALIGN) >> UNIT_SHIFT
+}
+
+/// Stops for a number of elements of `size` bytes that is too large for one
+/// object, as a difference below zero.
+#[inline(always)]
+pub(crate) fn check_len(n: usize, size: usize) {
+    let most = (isize::MAX as usize / (2 * size)).min(i32::MAX as usize);
+    assert!(n <= most, "too many elements");
 }
 
 /// The handle of the 8-byte word that is `bytes` bytes after `h`.
@@ -912,9 +939,8 @@ pub mod raw {
         // SAFETY: a list object has `n` elements from `offset` on, each the
         // bytes of a `T` (`PLAIN`), and `offset` is a multiple of the
         // alignment. `List::build` wrote them before it returned the handle.
-        // They do not change while the owner lives: `List::push` writes only
-        // after the end, or in a list that nothing reads any more
-        // (`List::clear`). The handles tie the slice to themselves (`Deref`),
+        // They do not change while the owner lives: `Grow::push` writes only
+        // after the end. The handles tie the slice to themselves (`Deref`),
         // and the memory stays mapped after the owner is gone, so a handle
         // that is kept too long reads other data (as in Go, a wrong program,
         // which the owners prevent: a file, a checker or a program frees its
@@ -972,7 +998,7 @@ fn write_all(from: u32, to: u32, word: u64) {
     }
 }
 
-/// Freed memory has this in a debug build, until `Bump::alloc` gives it out
+/// Freed memory has this in a debug build, until a `Bump` gives it out
 /// again as zeros. So a read through a stale handle is found.
 pub const FREED: u64 = u64::from_ne_bytes([0xdd; 8]);
 
@@ -1052,35 +1078,32 @@ impl Bump {
         self.owner
     }
 
-    /// `units` units of zeros. Returns their handle.
+    /// An object of `bytes` bytes, all zero. Returns its handle. The process
+    /// ends when there is no room, or for more than `isize::MAX` bytes.
     #[inline(always)]
-    pub fn alloc(&self, units: u32) -> u32 {
+    pub fn alloc_bytes(&self, bytes: usize) -> u32 {
+        let units = all_units(bytes);
         let h = self.next.get();
-        let h = if units > self.end.get() - h {
+        let h = if units > (self.end.get() - h) as usize {
             self.grow(units)
         } else {
-            self.next.set(h + units);
+            self.next.set(h + units as u32);
             h
         };
         if cfg!(debug_assertions) {
-            write_all(h, h + units, 0);
+            write_all(h, h + units as u32, 0);
         }
         h
     }
 
-    /// `alloc` for an object of `bytes` bytes.
-    #[inline(always)]
-    pub fn alloc_bytes(&self, bytes: usize) -> u32 {
-        self.alloc(units(bytes))
-    }
-
     #[cold]
     #[inline(never)]
-    fn grow(&self, units: u32) -> u32 {
+    fn grow(&self, units: usize) -> u32 {
         let (first, end) = self.add_chunk(units);
+        let next = first + units as u32;
         // Keep the chunk that has more room left.
-        if end - (first + units) >= self.end.get() - self.next.get() {
-            self.next.set(first + units);
+        if end - next >= self.end.get() - self.next.get() {
+            self.next.set(next);
             self.end.set(end);
         }
         first
@@ -1088,8 +1111,13 @@ impl Bump {
 
     /// Takes a chunk with room for `units`. Returns its first free unit and
     /// its end.
-    fn add_chunk(&self, units: u32) -> (u32, u32) {
-        let need = (units + HEAD).div_ceil(PAGE_UNITS);
+    fn add_chunk(&self, units: usize) -> (u32, u32) {
+        let need = if units > i32::MAX as usize {
+            // More than there are: `take_pages` ends the process.
+            u32::MAX / PAGE_UNITS
+        } else {
+            (units as u32 + HEAD).div_ceil(PAGE_UNITS)
+        };
         let chunk = self.take_spare(need).unwrap_or_else(|| {
             // A new chunk is a quarter of what the owner has, so a small file
             // takes one page and a checker takes large chunks.
@@ -1128,8 +1156,8 @@ impl Bump {
     /// Makes room for `bytes` bytes in one chunk, for an owner whose size is
     /// about known (a file: from the length of its text).
     pub fn reserve(&self, bytes: usize) {
-        let units = units(bytes);
-        if units > self.end.get() - self.next.get() {
+        let units = all_units(bytes);
+        if units > (self.end.get() - self.next.get()) as usize {
             let (first, end) = self.add_chunk(units);
             self.next.set(first);
             self.end.set(end);
@@ -1154,10 +1182,15 @@ impl Bump {
     }
 
     /// True when object `h` was made in this `Bump` after `mark`.
+    ///
+    /// # Panics
+    ///
+    /// When `mark` is of another `Bump`.
     #[must_use]
     pub fn made_after(&self, mark: Mark, h: u32) -> bool {
         let mut chunk = self.chunks.get();
         while chunk != mark.chunks {
+            assert!(chunk != NIL, "the mark is of another `Bump`");
             if (chunk..chunk_end(chunk)).contains(&h) {
                 return true;
             }
@@ -1169,6 +1202,10 @@ impl Bump {
     /// Frees the objects made after `mark`. Nothing may use them: their
     /// memory is zero again (`FREED` in a debug build), and the next objects
     /// take it. The marks after `mark` end too.
+    ///
+    /// # Panics
+    ///
+    /// When `mark` is of another `Bump`.
     pub fn rewind(&self, mark: Mark) {
         // The part of a chunk that can have objects. Only the current chunk
         // knows where they end.
@@ -1181,6 +1218,7 @@ impl Bump {
         };
         while self.chunks.get() != mark.chunks {
             let chunk = self.chunks.get();
+            assert!(chunk != NIL, "the mark is of another `Bump`");
             wipe(chunk + HEAD, used_end(chunk_end(chunk)));
             self.chunks.set(raw::load32(chunk, 0));
             raw::store32(chunk, 0, self.spare.get());
@@ -1386,7 +1424,7 @@ pub fn live_bytes() -> usize {
     LIVE_PAGES.load(Ordering::Relaxed) as usize * PAGE
 }
 
-/// A test that looks at freed memory runs alone: another one could use it.
+/// For the tests that take many MiB of the region: one at a time.
 #[cfg(test)]
 pub(crate) static ONE_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -1520,7 +1558,7 @@ mod region_tests {
         // Each list takes 2 MiB of the region, or pages that another test
         // gave back.
         let items: Vec<u32> = (0..300_000).collect();
-        let mut lists = Vec::new();
+        let mut lists: Vec<List<u32>> = Vec::new();
         while REGION.with(|region| region.next) <= other + RUN {
             assert!(lists.len() < 1024, "the region does not go on");
             lists.push(List::new(&heap, &items));

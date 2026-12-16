@@ -734,7 +734,7 @@ fn slot_tables(id: u32, slot: &Mutex<Option<Arc<VersionTables>>>) -> Arc<Version
     slot.lock()
         .unwrap_or_else(PoisonError::into_inner)
         .clone()
-        .unwrap_or_else(|| panic!("program version {id} is released"))
+        .unwrap_or_else(|| std::panic!("program version {id} is released"))
 }
 
 /// A copy of the tables of the current program, for a new thread
@@ -927,7 +927,7 @@ fn go_frontend() -> Option<Rc<crate::frontend::compiler::NewProgram>> {
     let id = prog().id;
     let frontend = FRONTENDS.with(|frontends| frontends.borrow().get(&id).cloned());
     if frontend.is_none() && with_tables(|tables| tables.go.is_some()) {
-        panic!("the Go frontend program is read on the loading thread only");
+        std::panic!("the Go frontend program is read on the loading thread only");
     }
     frontend
 }
@@ -1076,7 +1076,7 @@ pub fn new_alias_resolver_program(
 pub fn load(config_path: &str) -> &'static GoProgram {
     match try_load(config_path) {
         Ok(program) => program,
-        Err(message) => panic!("cannot load program {config_path}: {message}"),
+        Err(message) => std::panic!("cannot load program {config_path}: {message}"),
     }
 }
 
@@ -1187,6 +1187,16 @@ fn give_private_name_class_ids(files: &[Node]) {
         {
             crate::ast::get_symbol_id(class.symbol());
         }
+    }
+}
+
+/// In a trace, binds `file` with no "bindSourceFile" event, before
+/// `bind_all`: Go `fileAffectsGlobalScope`
+/// (incremental/programtosnapshot.go:262).
+pub fn bind_without_event(file: Node) {
+    if crate::tracing::get().is_some() && !source_file_is_bound(file) {
+        bind_source_file(file);
+        give_private_name_class_ids(&[file]);
     }
 }
 
@@ -1564,7 +1574,7 @@ impl BindThreads {
         }
         if let Some(payload) = panic {
             drop(bound);
-            std::panic::resume_unwind(payload);
+            resume_work_group_panic(payload);
         }
         for file in bound {
             file.install();
@@ -2795,8 +2805,8 @@ impl InlineChecker {
         match self {
             InlineChecker::Unmade => Box::new(Checker::new(index)),
             InlineChecker::Made(checker) => checker,
-            InlineChecker::Busy => panic!("checker {index} in use"),
-            InlineChecker::Released => panic!("checker {index} used after its release"),
+            InlineChecker::Busy => std::panic!("checker {index} in use"),
+            InlineChecker::Released => std::panic!("checker {index} used after its release"),
         }
     }
 }
@@ -2815,7 +2825,7 @@ pub fn release_checker(index: usize) {
     });
     // The drop runs outside the pool borrow.
     if let Some(InlineChecker::Busy) = slot {
-        panic!("checker {index} released while in use");
+        std::panic!("checker {index} released while in use");
     }
 }
 
@@ -2957,12 +2967,12 @@ fn leave_worker(program: u32, index: usize) {
     });
 }
 
-/// Waits for a job result. A panic in the job continues on this thread.
+/// Waits for a job result. A panic in the job continues on this thread. The
+/// callers are the loops of an incremental program, which Go runs on work
+/// groups too (incremental/programtosnapshot.go:99,
+/// affectedfileshandler.go:365).
 fn wait_job<R: 'static>(receiver: JobReceiver<R>) -> R {
-    match job_result(receiver) {
-        Ok(value) => value,
-        Err(payload) => std::panic::resume_unwind(payload),
-    }
+    job_result(receiver).unwrap_or_else(|payload| resume_work_group_panic(payload))
 }
 
 /// Waits for every job, then returns the results in order. The first
@@ -3073,7 +3083,7 @@ pub fn send_type_checker_job_for_file<R: Send + 'static>(
 // for the call, so `f` must not ask for it again.
 pub fn with_checker_at<R>(index: usize, f: impl FnOnce(&mut Checker) -> R) -> R {
     let Some(worker) = worker_index() else {
-        panic!("checker {index} used off its worker thread");
+        std::panic!("checker {index} used off its worker thread");
     };
     assert!(
         worker == index,

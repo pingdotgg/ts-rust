@@ -1098,6 +1098,11 @@ impl Printer {
 
     // Go: printer/printer.go:2223 emitTemplateTypeSpanNode
     pub(crate) fn emit_template_type_span_node(&mut self, node: Node) {
+        if node.kind() != SyntaxKind::TemplateLiteralTypeSpan {
+            // The node copier can put a type in the place of a span, because
+            // `IsTypeNode` is true for a span. Go stops in the cast.
+            crate::core::go_panic_fmt(format_args!("Invalid node cast to TemplateLiteralTypeSpan"));
+        }
         self.emit_template_type_span(node);
     }
 
