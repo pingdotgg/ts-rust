@@ -30,7 +30,8 @@
 //! - each field access is one atomic operation of the field's size, so two
 //!   threads never race. `Relaxed` is a plain `mov` or `ldr`. Only a field
 //!   that never changes after its handle is known is read plain
-//!   (`raw::constant8`, `raw::elements`).
+//!   (`raw::constant8`, `raw::elements`). wasm has one thread: there each
+//!   access is plain.
 //!
 //! Handle 0 is Go `nil`. It reads as zeros: all flags 0, all handles nil.
 //! `EMPTY` is the empty list and the empty string that is not nil.
@@ -756,12 +757,31 @@ pub mod raw {
             #[inline(always)]
             #[must_use]
             pub fn $load(h: u32, offset: usize) -> $int {
-                $at(h, offset).load(Ordering::Relaxed)
+                let field = $at(h, offset);
+                if cfg!(target_arch = "wasm32") {
+                    // PERF: the compiler joins two plain reads of a field.
+                    // SAFETY: as in `$at`, and wasm has only one thread.
+                    #[allow(unsafe_code)]
+                    unsafe {
+                        field.as_ptr().read()
+                    }
+                } else {
+                    field.load(Ordering::Relaxed)
+                }
             }
             #[inline(always)]
             pub fn $store(h: u32, offset: usize, value: $int) {
                 debug_assert!(h > EMPTY, "write to a nil object");
-                $at(h, offset).store(value, Ordering::Relaxed);
+                let field = $at(h, offset);
+                if cfg!(target_arch = "wasm32") {
+                    // SAFETY: as in `$load`.
+                    #[allow(unsafe_code)]
+                    unsafe {
+                        field.as_ptr().write(value);
+                    }
+                } else {
+                    field.store(value, Ordering::Relaxed);
+                }
             }
         };
     }
