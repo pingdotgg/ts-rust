@@ -104,6 +104,8 @@ pub struct FileJob {
     met_loops: FxIndexSet<FlowLoopKey>,
     /// The check of the file must begin again (`Ended::AllLost`).
     pub(super) is_lost: bool,
+    /// The job makes the outputs of its file (`Checker::begin_outputs`).
+    makes_outputs: bool,
     /// The check of the file can lose an error that others find: in a print
     /// inside of a print, or of a callback that a callback has added.
     pub hides_errors: bool,
@@ -643,6 +645,7 @@ impl Checker {
         self.begin_file_again(file, &old);
         self.job.backwards = old.backwards;
         self.job.special = old.special;
+        self.job.makes_outputs = old.makes_outputs;
         // As for a lost statement (`FileJob::undo`, `FileJob::log`).
         let callbacks = old.deferred_diagnostic_callbacks.into_iter();
         let callbacks = callbacks.filter(|callback| callback.reach == Reach::All);
@@ -656,6 +659,14 @@ impl Checker {
         mine.identifier_check_nodes = identifier_check_nodes;
         self.was_canceled = false;
         self.forget_signs();
+    }
+
+    /// The job has checked its file, or another job does, and makes the outputs
+    /// now. Go does that after the check of all files, so it shows no error that
+    /// only the outputs need (the type of a name in a `with` statement). When
+    /// the check of another file needs the same fact, it finds the error itself.
+    pub(crate) fn begin_outputs(&mut self) {
+        self.job.makes_outputs = true;
     }
 
     /// The job has worked for a file before or after the check of the file. So
@@ -840,7 +851,7 @@ impl Checker {
         let is_foreign = file.is_some() && file != self.checking_file;
         // Each checker of Go that needs a missing global type has the error. A
         // job that is lost must not have it, when nobody else needs the type.
-        let special = if file.is_nil() || CYCLE_CODES.contains(&code) {
+        let special = if file.is_nil() || CYCLE_CODES.contains(&code) || job.makes_outputs {
             Some(Reach::Job)
         } else if self.serialization_level > 0 {
             // The text of an error can need the fact, and the check of its own
@@ -969,7 +980,8 @@ impl Checker {
         self.log_change(Undo::Callback);
         // Go drops a callback that another one adds. So who needs the same fact
         // in a statement must add it again.
-        if in_statement || self.job.callback.is_some() || self.finds_alone() {
+        let job = &self.job;
+        if in_statement || job.callback.is_some() || job.makes_outputs || self.finds_alone() {
             self.only_for_job();
         } else if self.foreign_nodes.is_some() {
             self.wait_to_share(Found::Callback(at));

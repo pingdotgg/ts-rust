@@ -677,7 +677,7 @@ impl Checker {
     }
 
     /// A comparison for variances begins (`OrderTest`).
-    pub fn begin_order_test(&mut self, r: &mut Relater, order: OrderTest) {
+    pub(super) fn begin_order_test(&mut self, r: &mut Relater, order: OrderTest) {
         if order != OrderTest::OfJob {
             r.relation_count = TEST_SIZE;
             r.doubt = Some(Box::new(Doubt {
@@ -692,7 +692,7 @@ impl Checker {
     }
 
     /// The comparison `r` for variances has ended, and it has a doubt.
-    pub fn end_order_test(&mut self, r: &mut Relater, order: OrderTest) {
+    pub(super) fn end_order_test(&mut self, r: &mut Relater, order: OrderTest) {
         let Some(doubt) = r.doubt.take() else {
             return;
         };

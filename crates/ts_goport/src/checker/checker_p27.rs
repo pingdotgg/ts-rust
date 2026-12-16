@@ -1286,7 +1286,7 @@ impl Checker {
     /// mapped type too, or has one, these calls are nested.
     #[inline]
     fn is_generic_key_type(&mut self, t: TypeId) -> bool {
-        let can_nest = self.is_stopped.is_some()
+        let can_nest = (self.is_fast() || self.is_stopped.is_some())
             && (t.object_flags().intersects(ObjectFlags::MAPPED)
                 || (t.flags())
                     .intersects(TypeFlags::UNION_OR_INTERSECTION | TypeFlags::SUBSTITUTION)
