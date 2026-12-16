@@ -27,8 +27,10 @@ npx tsc-rs -p tsconfig.json --fast
 `--fast` checks with one thread for each CPU, at most 16, and all threads use one store of types. It
 is an option of `tsc-rs` only, and it is off by default. It prints the errors of a run without it in
 each program where TypeScript has one answer. The counts of `--extendedDiagnostics` are different. With
-`tsc -b`, put `-b` first: `tsc-rs -b --fast`. The language server does not have it. How it works, and
-what we know about its limits:
+`tsc -b`, put `-b` first: `tsc-rs -b --fast`. A build of a few large projects is faster with it, but a
+build of many projects can take longer
+([numbers](https://github.com/pingdotgg/ts-rust#builds-and-watch-mode)). The language server does not
+have it. How it works, and what we know about its limits:
 [How `--fast` works](https://github.com/pingdotgg/ts-rust#how---fast-works).
 
 ## Effect diagnostics

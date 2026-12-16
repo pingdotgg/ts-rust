@@ -177,3 +177,44 @@ some inputs, for all tools in the same way:
 | T3 Code `apps/mobile` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | T3 Code `client-runtime` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | T3 Code `shared` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+
+## Builds and watch mode
+
+The machine with 16 vCPUs, 2026-12-16, `tsc-rs` commit `9422afea8`. The times are in
+[README.md](../../README.md#builds-and-watch-mode).
+
+### CPU time in seconds
+
+| | `tsc` 7 | `tsc-rs` 0.8.0 | `tsc-rs` | `tsc-rs --fast` | `tsrs` | `tsrs --fast` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `-b`, TanStack Query | 19.2 | 8.2 | 4.2 | 5.1 | 4.7 | 4.2 |
+| `-b`, Effect | 87.5 | 35.3 | 16.8 | 22.1 | 20.7 | 22.3 |
+| `-b`, T3 Code | 100.6 | 33.5 | 14.4 | 13.2 | 17.0 | 28.1 |
+
+### Peak memory in MB
+
+| | `tsc` 7 | `tsc-rs` 0.8.0 | `tsc-rs` | `tsc-rs --fast` | `tsrs` | `tsrs --fast` | `bun check -b` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `-b`, TanStack Query | 1,494 | 708 | 444 | 515 | 403 | 460 | 749 |
+| `-b`, Effect | 6,285 | 4,001 | 2,060 | 2,360 | 1,776 | 2,139 | 1,564 |
+| `-b`, T3 Code | 8,123 | 5,191 | 2,448 | 1,976 | 1,877 | 2,857 | 1,620 |
+
+### Method
+
+- `-b`: `<tool> -b --force --pretty false <configs>`. One round that does not count, then 7 rounds. Each round
+  runs each tool one time, always in the same order.
+- TanStack Query: `packages/*/tsconfig.json`. We installed it without its install scripts, and each tool
+  reports the same 751 errors in it.
+- Effect: `tsconfig.packages.json`. We renamed the plugin `@effect/language-service` in its configs, so no tool
+  runs the Effect rules.
+- T3 Code: the 5 configs without the Effect plugin, on one command line. They have no references. The tools
+  write only the build info.
+- Bun: `bun check -b --force --no-pretty --all --no-script`, with a config that names the same projects. It ran
+  alone, after the other tools. It reports as many errors as `tsc` 7 (751, 0 and 1).
+- `-w`: `<tool> -w -p apps/server/tsconfig.noeffect.json --noEmit`, one session for each tool. A script adds one
+  line to `apps/server/src/config.ts` and takes the time until the tool prints "Watching for file changes."
+  There are 7 edits with a comment and 7 with an export, in turn. The first edit of a session takes about as long
+  as an edit with an export, in all tools except `tsrs`. The median does not show this.
+- We ran two sessions for `tsc` 7, `tsc-rs`, `tsc-rs --fast` and `tsrs`. The medians of the edits with an export
+  differ by less than 3%. The README has the second one. `tsc-rs` 0.8.0 ran only in the first session, and
+  `tsrs --fast` only in the second.

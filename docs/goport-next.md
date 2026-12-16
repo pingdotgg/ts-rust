@@ -15,6 +15,7 @@ Nodes, symbols, types, links and names are now objects in one heap with 4-byte h
 - Is `--fast` the default? A question for Theo. It needs some weeks of use first, and the random programs with 0 wrong.
 - zod and other projects with errors at a limit are checked two times. A limit that stops only one file and not the program would help.
 - A small project gains little. On trpc-server the store was 8 to 10 ms slower than the old `--fast`. The weights of the files and the idle time between load, check and exit are the next steps.
+- `tsc -b --fast` takes longer than the default mode in two builds of many projects (2026-12-16, 9422afea8, 16 vCPUs, 7 runs): TanStack Query 0.646 against 0.544 s, Effect 3.19 against 2.66 s, with 21% and 32% more CPU time. The five T3 Code projects take 0.990 against 1.89 s. With `--checkers 4`, Query is back at 0.548 s, but Effect stays at 3.07 s, so the number of threads is not the only cause. The old `--fast` did not have this cost (0.522 and 2.64 s). First idea: no store for a small program in a build.
 - Few files on many threads repeat work: one edit of T3 Code mobile needs 8.3 G instructions with 1 thread and 24.7 G with 16. Most lost computations are the members of types.
 - t3-server, incremental, first run: an error that Go does not print came in about 1 of 100 to 200 runs (`target/goal/lanes/store/s6emit.md`). Find the cause, or show that the last rules closed it.
 - The language server and the API do not use the store. Its owners (`checker/worker.rs`) end with the program. A design is needed first.

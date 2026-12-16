@@ -166,9 +166,11 @@ Three switches make some projects faster. They are off by default.
   change from run to run. We test this promise. We have not proved it: see
   [Known problems](#known-problems).
 
-  `--fast` also works with emit, `--incremental`, `--composite`, the Effect rules and `tsc -b` (there
-  `-b` must come first, as in Go). It is an option of the command line only: the language server, the
-  API and the WebAssembly module do not have it. With `--generateTrace` it changes nothing.
+  `--fast` also works with emit, `--incremental`, `--composite`, `--watch`, the Effect rules and
+  `tsc -b` (there `-b` must come first, as in Go). A build of many projects can take longer with it:
+  see [Builds and watch mode](#builds-and-watch-mode). It is an option of the command line only: the
+  language server, the API and the WebAssembly module do not have it. With `--generateTrace` it changes
+  nothing.
 
   On the machine with 16 vCPUs, VS Code checks in 0.716 s in place of 1.98 s, Sentry in
   0.636 s in place of 1.89 s, and T3 Code `apps/server` in 0.355 s in place of
@@ -282,7 +284,7 @@ What the tools report in these projects:
 | `tsc-rs` | 4,823 | 27 |
 | `tsc-rs --fast` | 4,823 | 27 |
 | `bun check` + `effect-tsgo` | 4,823 | 1 |
-| `tsc` 6 (Effect plugin) | 291 | 14 |
+| `tsc` 6 (Effect plugin) | 304 | 1 |
 
 Method: 2026-12-16, 16 vCPUs (AMD EPYC), 32 GB, each tool in turn, median of 5 runs (3 for `tsc` 6), `--noEmit --incremental false --composite false` and default thread counts. `@effect/tsgo` 0.51.1 gives the patched `tsc` 7 (TypeScript 7.0.2, not our pin). `tsc` 6 is 6.0.3 with `@effect/language-service` 0.87.4, on Node 26.13.1 with 16 GB of heap. Bun is 1.5.0-canary.1+c5362f7e8. The table without Effect is from the benchmark below, and its configs have no Effect plugin.
 
@@ -352,6 +354,27 @@ The tools do not do the same work:
 [docs/benchmarks/results.md](docs/benchmarks/results.md) has the CPU time and the peak memory of each
 tool, the versions, the commits of the projects, the changes that we made to their configs, and the
 commands.
+
+### Builds and watch mode
+
+`tsc -b --force` builds each project again. With `tsc -w`, the time is from an edit to the next result.
+Commit `9422afea8`, 2026-12-16, the machine with 16 vCPUs, median of 7, in seconds:
+
+| | `tsc` 7 | `tsc-rs` 0.8.0 | `tsc-rs` | `tsc-rs --fast` | `tsrs` | `tsrs --fast` | `bun check -b` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `-b`, [TanStack Query](https://github.com/TanStack/query/tree/6a85e7fcc91f1502a9180b47033bab60c2cc4559), 28 projects | 1.70 | 1.46 | 0.544 | 0.646 | 0.543 | **0.438** | 0.530 |
+| `-b`, [Effect](https://github.com/Effect-TS/effect/tree/6a4c7095b8fa6e34465b08fabd220cdad589c3c2), 53 projects | 12.65 | 6.02 | **2.66** | 3.19 | 3.30 | 3.33 | 3.14 |
+| `-b`, T3 Code, the 5 projects above | 14.56 | 4.79 | 1.89 | **0.990** | 2.67 | 2.54 | 1.72 |
+| `-w`, T3 Code `apps/server`, a new export in a file that about 200 files import | 14.00 | 2.76 | 1.19 | **0.301** | 2.28 | 1.14 | no `-w` |
+| `-w`, the same file, a new comment | 0.108 | 0.091 | 0.048 | 0.042 | **0.025** | 0.395 | no `-w` |
+
+- In the two builds of many projects, `--fast` takes longer than the default mode: 19% in Query and 20% in
+  Effect. In the build of 5 large projects it takes about half of the time.
+- In Query and Effect, `tsc-rs` gives the text, the exit code and each written file of `tsc` 7, byte for
+  byte, with `--fast` too (1,638 and 6,021 files).
+- `bun check -b` only checks. It writes no `.js` and no `.d.ts` files.
+
+[docs/benchmarks/results.md](docs/benchmarks/results.md#builds-and-watch-mode) tells how we measured this.
 
 ### How `--fast` works
 
