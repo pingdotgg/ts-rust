@@ -55,6 +55,7 @@ use crate::checker::checker_p01::{
 use crate::checker::checker_p21::SHOWS_PART;
 use crate::checker::costs::Costs;
 use crate::checker::file_job::Visible;
+use crate::checker::nodebuilder_impl_p1::CompositeTypeCacheIdentity;
 use crate::checker::relater_p1::{CacheKeyMap, RelationKey, RelationKind, fold_mul};
 use crate::checker::store_stats::Stats;
 use crate::checker::tables::{Instantiations, Table};
@@ -1020,6 +1021,9 @@ pub struct Frames {
     /// The accesses that ask for the type of their property
     /// (`Checker::link_before_type`).
     open_links: Vec<(Node, SymbolId)>,
+    /// The texts of types that the builder of the job keeps, and that have read
+    /// something that was not final (`Checker::keep_text`).
+    texts: TimedCache<TextKey, ()>,
     /// `own_kinds` is not empty.
     has_own_kinds: bool,
     maps: Maps,
@@ -1076,53 +1080,66 @@ fn own_kinds() -> &'static Kinds {
     &KINDS
 }
 
+/// Values that a job keeps with their `low`, for a cache that is not a fact.
+pub struct TimedCache<K, V> {
+    values: FxHashMap<K, (V, Time)>,
+    /// The keys with a value that is not final, and when each was made.
+    unfinished: Vec<(K, Time)>,
+}
+
+/// The place of a text and its type (`NodeBuilderLinks::serialized_types`).
+pub(super) type TextKey = (Node, CompositeTypeCacheIdentity);
+
 /// Go `flowTypeCache`: the types of expressions that need a flow analysis.
 ///
 /// The type of an expression can be another one when it is computed again: the
 /// first one came from a cycle, or from a loop with a part of its types. Go
 /// takes the first one. So this cache drops nothing but what is lost.
-#[derive(Default)]
-pub struct FlowTypeCache {
-    /// With the `low` of each.
-    types: FxHashMap<Node, (TypeId, Time)>,
-    /// The nodes with a type that is not final, and when each was made.
-    unfinished: Vec<(Node, Time)>,
+pub type FlowTypeCache = TimedCache<Node, TypeId>;
+
+impl<K, V> Default for TimedCache<K, V> {
+    fn default() -> Self {
+        TimedCache {
+            values: FxHashMap::default(),
+            unfinished: Vec::new(),
+        }
+    }
 }
 
-impl FlowTypeCache {
-    pub(crate) fn get(&self, node: Node) -> Option<(TypeId, Time)> {
-        self.types.get(&node).copied()
+impl<K: Copy + Eq + std::hash::Hash, V: Copy> TimedCache<K, V> {
+    pub(crate) fn get(&self, key: K) -> Option<(V, Time)> {
+        self.values.get(&key).copied()
     }
 
-    fn insert(&mut self, node: Node, t: TypeId, low: Time, now: Time) {
-        self.types.insert(lasting(node), (t, low));
+    fn insert(&mut self, key: K, value: V, low: Time, now: Time) {
+        self.values.insert(key, (value, low));
         if low != FINAL {
-            self.unfinished.push((node, now));
+            self.unfinished.push((key, now));
         }
     }
 
     pub(crate) fn clear(&mut self) {
-        self.types.clear();
+        self.values.clear();
         self.unfinished.clear();
     }
 
     fn drop_unfinished(&mut self, start: Time) {
-        while let Some(&(node, made)) = self.unfinished.last()
+        while let Some(&(key, made)) = self.unfinished.last()
             && made >= start
         {
             self.unfinished.pop();
-            if self.types.get(&node).is_some_and(|&(_, low)| low != FINAL) {
-                self.types.remove(&node);
+            if self.values.get(&key).is_some_and(|&(_, low)| low != FINAL) {
+                self.values.remove(&key);
             }
         }
     }
 
     fn lower(&mut self, start: Time, low: Time) {
-        for (node, made) in self.unfinished.iter().rev() {
+        for (key, made) in self.unfinished.iter().rev() {
             if *made < start {
                 break;
             }
-            if let Some((_, old)) = self.types.get_mut(node)
+            if let Some((_, old)) = self.values.get_mut(key)
                 && *old != FINAL
             {
                 *old = low.min(*old);
@@ -1132,8 +1149,8 @@ impl FlowTypeCache {
 
     /// No computation runs any more. What is not `never_final` is final.
     fn settle(&mut self) {
-        for (node, _) in self.unfinished.drain(..) {
-            if let Some((_, low)) = self.types.get_mut(&node)
+        for (key, _) in self.unfinished.drain(..) {
+            if let Some((_, low)) = self.values.get_mut(&key)
                 && *low != 0
             {
                 *low = FINAL;
@@ -1181,6 +1198,7 @@ impl Frames {
             contexts: Vec::new(),
             read_loop: Cell::new(0),
             open_links: Vec::new(),
+            texts: TimedCache::default(),
             has_own_kinds: HAS_STORE && on && (own_kinds().kinds | own_kinds().fields) != 0,
             maps: Maps::new(on),
             instantiations: Instantiations::new(on),
@@ -1838,7 +1856,28 @@ impl Checker {
     /// `flow_type_cache` gets the type of `node`.
     pub(crate) fn keep_flow_type(&mut self, node: Node, t: TypeId) {
         let (low, now) = (self.low_for_cache(), self.now());
-        self.flow_type_cache.insert(node, t, low, now);
+        self.flow_type_cache.insert(lasting(node), t, low, now);
+    }
+
+    /// The node builder keeps the text that the running print has made.
+    pub(super) fn keep_text(&mut self, key: TextKey) {
+        if self.has_read_unfinished() {
+            let (low, now) = (self.low_for_cache(), self.now());
+            self.frames.texts.insert(key, (), low, now);
+        }
+    }
+
+    /// The running print takes a text that the node builder has kept.
+    pub(super) fn take_text(&self, key: TextKey) {
+        if self.has_frames()
+            && let Some(((), low)) = self.frames.texts.get(key)
+        {
+            self.depends_on(low);
+        }
+    }
+
+    pub(super) fn forget_texts(&mut self) {
+        self.frames.texts.clear();
     }
 
     /// The caches drop what is not final and was made since `start`: see
@@ -1869,6 +1908,7 @@ impl Checker {
     #[inline(never)]
     fn lower_unfinished_caches(&mut self, start: Time, low: Time) {
         self.flow_type_cache.lower(start, low);
+        self.frames.texts.lower(start, low);
         let active = self.active_mappers.len();
         for cache in &mut self.active_type_mappers_caches[..active] {
             if cache.low != FINAL {
@@ -1908,6 +1948,7 @@ impl Checker {
         let (mark, has_changed) = self.frames.values.end_trial(changes);
         self.undo_changes(mark);
         self.lose_memos(start);
+        self.forget_printed_types();
         self.set_back(older);
         self.note_tried(last_type);
         (result, has_changed)
@@ -2143,6 +2184,7 @@ impl Checker {
     /// The outermost statement has ended: a time says nothing after it.
     fn settle_memos(&mut self) {
         self.flow_type_cache.settle();
+        self.frames.texts.settle();
         self.popped_contextual_info = Default::default();
         debug_assert!(self.active_mappers.is_empty() && self.contextual_infos.is_empty());
     }

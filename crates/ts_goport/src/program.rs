@@ -1094,6 +1094,7 @@ pub fn new_alias_resolver_program(
         single_threaded: options.single_threaded.is_true(),
         state: OnceLock::new(),
         checks_as_go: Default::default(),
+        shares_cores: Default::default(),
         checks_again: Default::default(),
         run_context: Default::default(),
     }));
@@ -2764,31 +2765,36 @@ fn checker_count() -> usize {
     )
 }
 
-/// What the checker count of fast mode depends on.
+/// What fast mode knows of a program before the check.
 fn program_size(np: &crate::frontend::compiler::NewProgram) -> crate::fast_mode::Size {
     let mut size = crate::fast_mode::Size::default();
     for file in np.files.iter() {
         if !file.is_declaration_file {
             size.source_files += 1;
             size.source_nodes += file.node_count;
+            size.largest_file = size.largest_file.max(file.node_count);
         }
     }
     size
 }
 
-/// PORT: not in Go. False when fast mode has nothing to share out: one checker
-/// or one source file. Go has one answer for such a program, so its check
-/// needs no rules (`shared_rules.rs`).
+/// `Size::pays_beside_others` of `np`.
+pub fn pays_beside_others(np: &crate::frontend::compiler::NewProgram) -> bool {
+    program_size(np).pays_beside_others()
+}
+
+/// PORT: not in Go. False when fast mode has nothing to share out: one checker,
+/// or a program that is too small for a store (`Size::pays_for_store`). Then it
+/// is checked as in default mode.
 fn has_files_to_share(np: &crate::frontend::compiler::NewProgram) -> bool {
     if crate::fast_mode::enabled() && crate::tracing::get().is_some() {
         // A trace tells what each checker of Go does, and with which types.
         return false;
     }
-    // A test of the store with few threads has the rules too.
-    crate::fast_mode::enabled() && crate::fast_mode::store_threads().is_some()
+    crate::fast_mode::enabled() && crate::fast_mode::tests_store()
         || !np.single_threaded()
             && np.options().checkers != Some(1)
-            && program_size(np).source_files > 1
+            && program_size(np).pays_for_store()
 }
 
 // Go: compiler/checkerpool.go:309 newCheckerPoolWithTracing (the count)
@@ -3532,6 +3538,8 @@ fn for_each_checker_group_do(
 struct PendingCheckerGroup {
     /// Fast mode: the pass that checks the files, and its check of a file.
     pass: Option<(OfThreads<fast_check::Pass>, fast_check::Check)>,
+    /// What the pass has found (`end_pass`).
+    found: Option<Vec<Vec<Diagnostic>>>,
     files: Arc<Vec<Node>>,
     receivers: Vec<JobReceiver<Vec<(usize, Vec<Diagnostic>)>>>,
 }
@@ -3539,15 +3547,9 @@ struct PendingCheckerGroup {
 impl PendingCheckerGroup {
     /// Waits for every checker and returns the results of `cb` by file
     /// position (see `for_each_checker_group_do`).
-    fn wait(self) -> Vec<Vec<Diagnostic>> {
-        if let Some((pass, cb)) = self.pass {
-            let Some(diagnostics) = pass.wait(cb) else {
-                restart_checkers();
-                return for_each_checker_group_do(&self.files, cb);
-            };
-            if options().no_emit_on_error.is_true() {
-                keep_checked(&self.files, cb, &diagnostics);
-            }
+    fn wait(mut self) -> Vec<Vec<Diagnostic>> {
+        while self.end_pass() {}
+        if let Some(diagnostics) = self.found {
             return diagnostics;
         }
         let mut diagnostics = vec![Vec::new(); self.files.len()];
@@ -3555,6 +3557,25 @@ impl PendingCheckerGroup {
             diagnostics[i] = result;
         }
         diagnostics
+    }
+
+    /// Waits for the pass. True when it has no answer, because the order of the
+    /// files decides. Then this group is the check of the same files by the
+    /// checkers of Go, which has started.
+    fn end_pass(&mut self) -> bool {
+        let Some((pass, cb)) = self.pass.take() else {
+            return false;
+        };
+        let Some(diagnostics) = pass.wait(cb) else {
+            restart_checkers();
+            *self = start_checker_group_do(&self.files, cb);
+            return true;
+        };
+        if options().no_emit_on_error.is_true() {
+            keep_checked(&self.files, cb, &diagnostics);
+        }
+        self.found = Some(diagnostics);
+        false
     }
 }
 
@@ -3580,6 +3601,7 @@ fn start_checker_group_do(
     if prog().is_cancelled() {
         return PendingCheckerGroup {
             pass: None,
+            found: None,
             files: Arc::new(files.to_vec()),
             receivers: Vec::new(),
         };
@@ -3599,6 +3621,7 @@ fn start_checker_group_do(
         }
         return PendingCheckerGroup {
             pass: Some((pass, cb)),
+            found: None,
             files,
             receivers: Vec::new(),
         };
@@ -3631,6 +3654,7 @@ fn start_checker_group_do(
         .collect();
     PendingCheckerGroup {
         pass: None,
+        found: None,
         files,
         receivers,
     }
@@ -3900,6 +3924,11 @@ impl PendingSemanticDiagnostics {
     #[must_use]
     pub fn files(&self) -> &[Node] {
         &self.0.files
+    }
+
+    /// `PendingCheckerGroup::end_pass`.
+    pub fn check_again(&mut self) -> bool {
+        self.0.end_pass()
     }
 
     /// Waits for the check. Same result as

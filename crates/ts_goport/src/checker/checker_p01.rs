@@ -352,9 +352,9 @@ pub struct WideningContext {
     /// Name of property in parent
     pub property_name: String,
     /// Types of siblings
-    pub siblings: Vec<TypeId>,
+    pub siblings: Option<Rc<[TypeId]>>,
     /// Properties occurring in sibling object literals
-    pub resolved_properties: Vec<SymbolId>,
+    pub resolved_properties: Option<Rc<[SymbolId]>>,
     pub child_contexts: FxHashMap<String, Rc<RefCell<WideningContext>>>,
     pub widened_types: FxHashMap<TypeId, TypeId>,
 }

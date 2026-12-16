@@ -181,8 +181,11 @@ const MOST_TYPES: u32 = 8_000;
 /// Each of them makes the types of the declaration files that it needs. When
 /// these are almost the whole program, one such check can take as long as all
 /// four checkers of Go. So only small ones fit then.
+///
+/// They also take the cores from the other projects of a build, and later ones
+/// wait for these.
 fn most_work(checked: u64, all: u64) -> u64 {
-    if checked * 8 < all {
+    if checked * 8 < all || prog().shares_cores.load(Ordering::Relaxed) {
         return all / 8;
     }
     500_000 + 2 * all
@@ -621,7 +624,9 @@ impl Pass {
         // without the cycle.
         let is_silent = has_cycle && cycle_errors.is_empty();
         let order_shows = is_silent
-            || has_cycle && !is_equal(&check_backwards(checker, file, check), &checked.diagnostics);
+            || has_cycle
+                && (checker.job.has_late_nodes
+                    || !is_equal(&check_backwards(checker, file, check), &checked.diagnostics));
         if has_doubt {
             // The outputs are of the types of one order.
             has_doubt = self.emit.is_some()

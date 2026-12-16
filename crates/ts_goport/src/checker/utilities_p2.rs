@@ -708,6 +708,11 @@ impl Checker {
     // Go: checker/utilities.go:1795 checkNotCanceled
     pub fn check_not_canceled(&self) {
         if self.was_canceled {
+            // PORT: fast mode has ended its pass while this job made the outputs
+            // of its file. Nobody uses them.
+            if self.has_frames() && self.is_canceled() {
+                self.leave_job();
+            }
             panic!("Checker was previously cancelled");
         }
     }

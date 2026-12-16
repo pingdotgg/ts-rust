@@ -441,6 +441,7 @@ mod tests {
             single_threaded: false,
             state: goport_cell::once::OnceLock::new(),
             checks_as_go: Default::default(),
+            shares_cores: Default::default(),
             checks_again: Default::default(),
             run_context: Default::default(),
         }))

@@ -35,12 +35,16 @@ fn tsgo(dir: &Path, args: &[&str], vars: &[(&str, &str)]) -> Output {
     run_bin(env!("CARGO_BIN_EXE_tsgo"), dir, args, vars)
 }
 
-/// Runs the bin `exe` as `tsgo` does.
+/// Runs the bin `exe` as `tsgo` does. The programs are small, so `--fast` uses a
+/// store only when a test asks for it (`fast_mode::tests_store`).
 fn run_bin(exe: &str, dir: &Path, args: &[&str], vars: &[(&str, &str)]) -> Output {
     let mut command = Command::new(exe);
     command.args(args).current_dir(dir);
     for var in FAST_VARS {
         command.env_remove(var);
+    }
+    if args.contains(&"--fast") {
+        command.env("GOPORT_STORE_THREADS", "4");
     }
     command.envs(vars.iter().copied()).output().unwrap()
 }
@@ -226,6 +230,17 @@ fn same_output_on_every_run() {
         let vars = [("GOPORT_STORE_ORDER", seed)];
         check_with(&["--fast"], &vars, 4, &format!("--fast, order {seed}"));
         check_with(&[], &vars, 4, &format!("order {seed} without --fast"));
+    }
+    // In a build the second check starts behind the other projects
+    // (`BuildTask::check_again`). The errors have the order of the build.
+    let projects = ["1.json", "2.json", "3.json"];
+    for project in projects {
+        fs::copy(dir.join("tsconfig.json"), dir.join(project)).unwrap();
+    }
+    for run in 0..3 {
+        let args = [&["-b", "--force", "--fast"], &projects[..]].concat();
+        let text = stdout(&tsgo(&dir, &args, &[]));
+        assert_eq!(text, split_go(4).repeat(3), "-b --fast, run {run}");
     }
     fs::remove_dir_all(&dir).unwrap();
 }

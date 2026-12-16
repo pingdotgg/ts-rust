@@ -848,6 +848,7 @@ fn build_program(
         single_threaded: np.single_threaded(),
         state: OnceLock::new(),
         checks_as_go: Default::default(),
+        shares_cores: Default::default(),
         checks_again: Default::default(),
         run_context: Default::default(),
     }));
