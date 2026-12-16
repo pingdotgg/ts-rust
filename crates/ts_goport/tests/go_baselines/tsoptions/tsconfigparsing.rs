@@ -1091,7 +1091,7 @@ fn content_mappers_validation() {
         ValidationTest {
             name: "built-in extension",
             content_mappers: r#"[{ "package": "x", "extensions": [".ts"] }]"#,
-            expected_code: diag::Content_mapper_file_extension_0_is_a_built_in_extension_and_cannot_be_registered_by_a_content_mapper.code() as i32,
+            expected_code: diag::Content_mapper_file_extension_0_cannot_be_registered_because_it_ends_in_a_built_in_extension.code() as i32,
         },
         ValidationTest {
             name: "missing extensions",
@@ -1224,7 +1224,7 @@ fn content_mapper_extension_validation_uses_host_case_sensitivity() {
         content_mappers: &'static str,
         expected_code: i32,
     }
-    let built_in = diag::Content_mapper_file_extension_0_is_a_built_in_extension_and_cannot_be_registered_by_a_content_mapper.code() as i32;
+    let built_in = diag::Content_mapper_file_extension_0_cannot_be_registered_because_it_ends_in_a_built_in_extension.code() as i32;
     let tests = [
         CaseTest {
             name: "built-in extension on case-insensitive host",
@@ -1302,7 +1302,7 @@ fn content_mapper_extension_validation_uses_host_case_sensitivity() {
 // Go: tsconfigparsing_test.go:1617 TestContentMapperCompoundExtensionValidation (ts#64581)
 #[test]
 fn content_mapper_compound_extension_validation() {
-    let built_in = diag::Content_mapper_file_extension_0_is_a_built_in_extension_and_cannot_be_registered_by_a_content_mapper.code() as i32;
+    let built_in = diag::Content_mapper_file_extension_0_cannot_be_registered_because_it_ends_in_a_built_in_extension.code() as i32;
     let mut t = Subtests::new("TestContentMapperCompoundExtensionValidation");
     for use_case_sensitive_file_names in [false, true] {
         let mut extensions: Vec<String> =

@@ -307,10 +307,11 @@ pub fn prog() -> &'static GoProgram {
 // PORT: Go release builds set it with `-ldflags -X ...core.version=<v>`
 // (Herebyfile.mjs getReleaseBuildFlags). The port reads the build-time env
 // var GOPORT_BUILD_VERSION instead (build-release.sh: RELEASE_VERSION).
-// Without it the value is Go's default, as in the pinned reference build.
+// Without it the value is the one of the npm build of the pinned commit
+// (Go's default is `7.2.0-dev`).
 pub(crate) const VERSION: &str = match option_env!("GOPORT_BUILD_VERSION") {
     Some(version) => version,
-    None => "7.1.0-beta",
+    None => "7.2.0-dev.20261208.1",
 };
 
 // Go: core/version.go:10 Version
