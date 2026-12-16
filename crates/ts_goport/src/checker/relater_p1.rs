@@ -129,7 +129,7 @@ pub enum RelationKey {
 /// The content of a plain relation key (Go `getRelationKey` writes `'s'`,
 /// then these three values).
 #[allow(clippy::derived_hash_with_manual_eq)]
-#[derive(Clone, Copy, Debug, Default, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Eq, Hash)]
 pub struct PlainRelationKey {
     pub source: u32,
     pub target: u32,
@@ -182,13 +182,6 @@ impl FlatKey for PlainRelationKey {
 fn fold_mul(x: u64, y: u64) -> u64 {
     let p = u128::from(x ^ 0x243f_6a88_85a3_08d3) * u128::from(0x9e37_79b9_7f4a_7c15 ^ y);
     (p >> 64) as u64 ^ p as u64
-}
-
-/// The key that no pair has: it marks an empty slot of `FlatMap`.
-impl Default for RelationKey {
-    fn default() -> Self {
-        RelationKey::Plain(PlainRelationKey::default())
-    }
 }
 
 impl FlatKey for RelationKey {

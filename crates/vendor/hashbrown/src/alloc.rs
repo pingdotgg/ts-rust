@@ -6,7 +6,9 @@
 compile_error!("this copy of hashbrown has no `nightly` and no `allocator-api2` feature");
 
 use core::ptr::NonNull;
-use stdalloc::alloc::{Layout, alloc, dealloc};
+#[cfg(not(target_family = "wasm"))]
+use stdalloc::alloc::dealloc;
+use stdalloc::alloc::{Layout, alloc};
 
 #[derive(Debug)]
 pub struct AllocError;
@@ -20,8 +22,8 @@ pub unsafe trait Allocator {
     unsafe fn deallocate(&self, ptr: NonNull<u8>, layout: Layout);
 }
 
-/// The global allocator. A map with it has its own machine code, as upstream. The compiler has no
-/// such map: the tests compare the shared code with it.
+/// The global allocator. A map with it has its own machine code, as upstream. The hot caches of
+/// the checker are such maps (`FlatMap`), and the tests compare the shared code with one.
 #[derive(Copy, Clone, Default)]
 pub struct Global;
 
@@ -33,8 +35,19 @@ unsafe impl Allocator for Global {
             None => Err(AllocError),
         }
     }
+    /// The global allocator of the shipped wasm module frees nothing. A table can be large, so on
+    /// wasm it goes to the `free` of C, which is the same allocator (`goport_cell/src/alloc.rs`).
     #[inline]
     unsafe fn deallocate(&self, ptr: NonNull<u8>, layout: Layout) {
+        #[cfg(target_family = "wasm")]
+        unsafe {
+            unsafe extern "C" {
+                fn free(ptr: *mut u8);
+            }
+            let _ = layout;
+            free(ptr.as_ptr());
+        }
+        #[cfg(not(target_family = "wasm"))]
         unsafe {
             dealloc(ptr.as_ptr(), layout);
         }
@@ -53,22 +66,9 @@ unsafe impl Allocator for Shared {
     fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
         Global.allocate(layout)
     }
-    /// The global allocator of the shipped wasm module frees nothing. A table can be large, so on
-    /// wasm it goes to the `free` of C, which is the same allocator (`goport_cell/src/alloc.rs`).
     #[inline]
     unsafe fn deallocate(&self, ptr: NonNull<u8>, layout: Layout) {
-        #[cfg(target_family = "wasm")]
-        unsafe {
-            unsafe extern "C" {
-                fn free(ptr: *mut u8);
-            }
-            let _ = layout;
-            free(ptr.as_ptr());
-        }
-        #[cfg(not(target_family = "wasm"))]
-        unsafe {
-            Global.deallocate(ptr, layout)
-        }
+        unsafe { Global.deallocate(ptr, layout) }
     }
 }
 

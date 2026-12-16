@@ -14,7 +14,7 @@ use goport_cell::small::{SmallVec, smallvec};
 // ts#64553 (Go N' inference.go:11 InferenceKey): the key also holds the
 // priority and the variance of the inference state, so a cached inference
 // from type arguments is reused only in the same state.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct InferenceKey {
     pub source: TypeId,
     pub target: TypeId,
@@ -36,16 +36,6 @@ impl InferenceKey {
         ((self.priority.bits() as u32 as u64) << 2)
             | ((self.contravariant as u64) << 1)
             | self.bivariant as u64
-    }
-}
-
-// PORT: the ids are hashed as one word and the state as a second word. No
-// code iterates maps with these keys.
-impl std::hash::Hash for InferenceKey {
-    #[inline]
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        state.write_u64(self.ids_word());
-        state.write_u64(self.state_word());
     }
 }
 

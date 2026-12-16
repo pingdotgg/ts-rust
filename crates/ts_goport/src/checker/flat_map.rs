@@ -1,30 +1,25 @@
-//! PORT: perf. Not in Go. A small open-addressing hash map for the hot caches
-//! of the checker: the results of a `Relation`, `Checker::instantiations` and
-//! the other tables that find a type by its content, `Checker::cached_types`
-//! and `InferenceStack::top`. An `FxHashMap` runs code that does not know its
-//! types (`crates/vendor`), so a lookup costs more there. `ClearMap` is the
-//! map of this kind for a cache that is emptied often.
+//! PORT: perf. Not in Go. The hash maps of the hot caches of the checker: the
+//! results of a `Relation`, `Checker::instantiations` and the other tables
+//! that find a type by its content, `Checker::cached_types` and
+//! `InferenceStack::top`. All maps of the type `FxHashMap` run one copy of the
+//! table code, which does not know their types (`crates/vendor`), so a lookup
+//! costs more there.
 //!
-//! All slots are `(key, value)` pairs in one array, with linear probing and a
-//! power-of-two capacity. A probe reads the key from the same cache line as
-//! its value; hashbrown reads a control group first and then the slot, which
-//! costs one more cache miss on a large table.
+//! - `FlatMap` is a table of hashbrown with its own copy of the code.
+//! - `ClearMap` is for a cache that is emptied often.
 //!
-//! `K::default()` marks an empty slot. A real key equal to `K::default()` is
-//! kept in a side slot. `remove` uses backward-shift deletion, so the map
-//! never needs tombstones. No code of the compiler iterates such a map, so its
-//! layout cannot change any output.
-//!
-//! The methods have the names of those of `HashMap`. `at` is Go `m[key]` for
-//! a write.
+//! No code of the compiler iterates such a map, so its layout cannot change
+//! any output.
 
 use goport_cell::frees::{Frees, frees};
 use goport_cell::lazy;
 use goport_cell::list::Word;
+use hashbrown::HashTable;
+use hashbrown::hash_table::Entry;
 
-/// A key for `FlatMap`. `flat_hash` must be well mixed in its low bits,
-/// because the table index is `flat_hash() & (capacity - 1)`.
-pub trait FlatKey: Copy + Eq + Default {
+/// A key of a `FlatMap`. The low bits of `flat_hash` pick the slot and the
+/// high bits are its tag, so both must be well mixed.
+pub trait FlatKey: Copy + Eq {
     fn flat_hash(&self) -> u64;
 }
 
@@ -37,88 +32,42 @@ pub fn mix(x: u64) -> u64 {
     x ^ (x >> 32)
 }
 
-impl<A: Word + Eq + Default, B: Word + Eq + Default> FlatKey for (A, B) {
+impl<A: Word + Eq, B: Word + Eq> FlatKey for (A, B) {
     #[inline]
     fn flat_hash(&self) -> u64 {
         mix(u64::from(self.0.to_bits()) << 32 | u64::from(self.1.to_bits()))
     }
 }
 
-/// Slot count of the first allocation.
-const MIN_SLOTS: usize = 8;
+/// A map of small keys and values.
+// PERF: a search of hashbrown looks at a group of slots with one branch. With
+// linear probing, a check had 7% more branch misses and 2% more cycles.
+#[derive(Clone, Debug)]
+pub struct FlatMap<K, V>(HashTable<(K, V)>);
 
-/// The most keys that `slots` slots hold: 3/4.
-// PERF: with 1/2, a search is a bit shorter, but the peak memory of a check
-// with one thread was 1.1 to 5.8% higher (VS Code: 3.8%).
-const fn max_used(slots: usize) -> usize {
-    slots * 3 / 4
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct FlatMap<K, V> {
-    /// Empty (no allocation) until the first insert; else a power of two.
-    slots: Frees<Box<[(K, V)]>>,
-    /// Keys in `slots`. The side slot is not counted.
-    used: usize,
-    /// Value of the key that equals `K::default()`.
-    zero: Option<V>,
+impl<K, V> Default for FlatMap<K, V> {
+    fn default() -> Self {
+        Self(HashTable::new())
+    }
 }
 
 impl<K: FlatKey, V: Copy + Default> FlatMap<K, V> {
-    /// An empty map that holds `n` keys before it grows, like
-    /// `HashMap::with_capacity`. It has the smallest power-of-two slot count
-    /// that holds `n` keys under the load rule, and no allocation for 0.
+    /// An empty map that holds `n` keys before it grows.
     #[must_use]
     pub fn with_capacity(n: usize) -> Self {
-        let mut map = Self::default();
-        if n > 0 {
-            map.slots = empty_slots(slots_for(n));
-        }
-        map
+        Self(HashTable::with_capacity(n))
     }
 
-    /// Makes room for `additional` more keys, like `HashMap::reserve`. The
-    /// keys move at most once, to a table sized as by `with_capacity`.
+    /// Makes room for `additional` more keys.
     pub fn reserve(&mut self, additional: usize) {
-        let n = self.used + additional;
-        if n > max_used(self.slots.len()) {
-            self.rehash(slots_for(n));
-        }
-    }
-
-    /// The slot of `key`, or the empty slot where it goes. `slots` is not
-    /// empty, and the load rule keeps an empty slot, so the search ends.
-    // PERF: always inlined, because a call costs as much as the search.
-    #[inline(always)]
-    fn slot(&self, key: &K) -> usize {
-        let mask = self.slots.len() - 1;
-        let mut i = key.flat_hash() as usize & mask;
-        while self.slots[i].0 != *key && self.slots[i].0 != K::default() {
-            i = (i + 1) & mask;
-        }
-        i
-    }
-
-    /// `slot` for a key that the caller writes: it makes room for a new key.
-    #[inline(always)]
-    fn slot_to_write(&mut self, key: &K) -> usize {
-        if self.used >= max_used(self.slots.len()) {
-            self.rehash((self.slots.len() * 2).max(MIN_SLOTS));
-        }
-        self.slot(key)
+        self.0.reserve(additional, |slot| slot.0.flat_hash());
     }
 
     #[inline]
     #[must_use]
     pub fn get(&self, key: &K) -> Option<&V> {
-        if *key == K::default() {
-            return self.zero.as_ref();
-        }
-        if self.slots.is_empty() {
-            return None;
-        }
-        let slot = &self.slots[self.slot(key)];
-        (slot.0 == *key).then_some(&slot.1)
+        let slot = self.0.find(key.flat_hash(), |slot| slot.0 == *key)?;
+        Some(&slot.1)
     }
 
     #[inline]
@@ -127,120 +76,76 @@ impl<K: FlatKey, V: Copy + Default> FlatMap<K, V> {
         self.get(key).is_some()
     }
 
-    /// Inserts or overwrites. Returns the old value, like `HashMap::insert`.
+    #[inline]
+    fn entry(&mut self, key: K) -> Entry<'_, (K, V)> {
+        let hash = key.flat_hash();
+        self.0
+            .entry(hash, |slot| slot.0 == key, |slot| slot.0.flat_hash())
+    }
+
+    /// Inserts or overwrites. Returns the old value.
     #[inline]
     pub fn insert(&mut self, key: K, value: V) -> Option<V> {
-        if key == K::default() {
-            return self.zero.replace(value);
+        match self.entry(key) {
+            Entry::Occupied(slot) => Some(std::mem::replace(&mut slot.into_mut().1, value)),
+            Entry::Vacant(slot) => {
+                slot.insert((key, value));
+                None
+            }
         }
-        let i = self.slot_to_write(&key);
-        let old = std::mem::replace(&mut self.slots[i], (key, value));
-        if old.0 == key {
-            return Some(old.1);
-        }
-        self.used += 1;
-        None
     }
 
     /// Go `m[key]` to write to: an absent key gets `V::default()`.
     #[inline]
     pub fn at(&mut self, key: K) -> &mut V {
-        if key == K::default() {
-            return self.zero.get_or_insert_default();
-        }
-        let i = self.slot_to_write(&key);
-        if self.slots[i].0 != key {
-            self.slots[i].0 = key;
-            self.used += 1;
-        }
-        &mut self.slots[i].1
+        let hash = key.flat_hash();
+        // PERF: most keys are there. `entry` also looks for a free slot, which
+        // cost 0.9% more instructions on Sentry (`Relation::templates`).
+        let slot = match self.0.find_entry(hash, |slot| slot.0 == key) {
+            Ok(slot) => slot,
+            Err(absent) => {
+                let new = (key, V::default());
+                let table = absent.into_table();
+                table.insert_unique(hash, new, |slot| slot.0.flat_hash())
+            }
+        };
+        &mut slot.into_mut().1
     }
 
-    /// Removes a key. Returns its value, like `HashMap::remove`.
-    ///
-    /// Backward-shift deletion: each later key of the probe run moves back
-    /// into the hole when its home slot is not between the hole and its
-    /// slot, so every key stays reachable from its home slot and no
-    /// tombstone is needed.
+    /// Removes a key. Returns its value.
     #[inline]
     pub fn remove(&mut self, key: &K) -> Option<V> {
-        if *key == K::default() {
-            return self.zero.take();
-        }
-        if self.slots.is_empty() {
-            return None;
-        }
-        let mask = self.slots.len() - 1;
-        let mut hole = self.slot(key);
-        let (found, value) = self.slots[hole];
-        if found != *key {
-            return None;
-        }
-        let mut j = (hole + 1) & mask;
-        // The load rule keeps an empty slot, so the run ends.
-        loop {
-            let slot = self.slots[j];
-            if slot.0 == K::default() {
-                break;
-            }
-            let home = (slot.0.flat_hash() as usize) & mask;
-            // The key at `j` can fill the hole when the hole is on its probe
-            // path, which is `home..=j` with wrap.
-            if (j.wrapping_sub(home) & mask) >= (j.wrapping_sub(hole) & mask) {
-                self.slots[hole] = slot;
-                hole = j;
-            }
-            j = (j + 1) & mask;
-        }
-        self.slots[hole] = (K::default(), V::default());
-        self.used -= 1;
-        Some(value)
+        let slot = self.0.find_entry(key.flat_hash(), |slot| slot.0 == *key);
+        Some(slot.ok()?.remove().0.1)
     }
 
     #[inline]
     #[must_use]
     pub fn len(&self) -> usize {
-        self.used + usize::from(self.zero.is_some())
+        self.0.len()
     }
 
     #[inline]
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.len() == 0
+        self.0.is_empty()
     }
 
     /// The values in the order of the slots, only for tests.
     pub fn values(&self) -> impl Iterator<Item = V> + '_ {
-        let used = self.slots.iter().filter(|slot| slot.0 != K::default());
-        self.zero.into_iter().chain(used.map(|slot| slot.1))
+        self.0.iter().map(|slot| slot.1)
     }
 
     /// Removes all keys and keeps the allocation.
     pub fn clear(&mut self) {
-        if self.used != 0 {
-            self.slots.fill((K::default(), V::default()));
-            self.used = 0;
-        }
-        self.zero = None;
+        self.0.clear();
     }
 
-    /// Keys the map can hold before it grows, like `HashMap::capacity`.
+    /// The keys that the map can hold before it grows.
     #[inline]
     #[must_use]
     pub fn capacity(&self) -> usize {
-        max_used(self.slots.len())
-    }
-
-    /// Moves every key to a new table of `new_len` slots.
-    #[cold]
-    fn rehash(&mut self, new_len: usize) {
-        let old = std::mem::replace(&mut self.slots, empty_slots(new_len));
-        for slot in &*old {
-            if slot.0 != K::default() {
-                let i = self.slot(&slot.0);
-                self.slots[i] = *slot;
-            }
-        }
+        self.0.capacity()
     }
 }
 
@@ -258,21 +163,22 @@ impl<K: FlatKey, V: Copy + Default + PartialEq> lazy::Table for FlatMap<K, V> {
     }
 }
 
-/// The smallest power-of-two slot count that holds `n` keys under the load
-/// rule.
-fn slots_for(n: usize) -> usize {
-    (n * 4).div_ceil(3).next_power_of_two()
+/// Slot count of the first allocation of a `ClearMap`.
+const MIN_SLOTS: usize = 8;
+
+/// The most keys that `slots` slots of a `ClearMap` hold: 3/4.
+// PERF: with 1/2, a check has 0.9% fewer branch misses, but it needs the same
+// cycles and 0.3% more memory.
+const fn max_used(slots: usize) -> usize {
+    slots * 3 / 4
 }
 
-fn empty_slots<K: FlatKey, V: Copy + Default>(len: usize) -> Frees<Box<[(K, V)]>> {
-    frees(vec![(K::default(), V::default()); len].into_boxed_slice())
-}
-
-/// A `FlatMap` for a cache that is emptied often. Each slot keeps the
-/// generation that wrote it, and a slot of another generation is empty. So
-/// `clear` starts a new generation and writes no slot. The map keeps the slots
-/// of its largest use: on T3 server a `FlatMap::clear` of
-/// `InferenceState::visited` wrote 454 slots for 5 keys on average.
+/// A map for a cache that is emptied often, with linear probing. Each slot
+/// keeps the generation that wrote it, and a slot of another generation is
+/// empty. So `clear` starts a new generation and writes no slot.
+// PERF: a map keeps the slots of its largest use. On T3 server,
+// `InferenceState::visited` had 454 slots for 5 keys on average. With a
+// `FlatMap` for each `ClearMap`, a check needs 1.2% more instructions.
 pub struct ClearMap<K, V> {
     /// Empty until the first insert; else a power of two.
     slots: Frees<Box<[ClearSlot<K, V>]>>,
@@ -299,8 +205,9 @@ impl<K, V> Default for ClearMap<K, V> {
     }
 }
 
-impl<K: FlatKey, V: Copy + Default> ClearMap<K, V> {
-    /// As `FlatMap::slot`.
+impl<K: FlatKey + Default, V: Copy + Default> ClearMap<K, V> {
+    /// The slot of `key`, or the empty slot where it goes. There is always an
+    /// empty slot (`max_used`), so the search ends.
     #[inline(always)]
     fn slot(&self, key: &K) -> usize {
         let mask = self.slots.len() - 1;
@@ -458,15 +365,19 @@ mod tests {
             assert_eq!(flat.remove(&k), std_map.remove(&k));
         }
         assert_eq!(flat.len(), 0);
-        assert!(flat.slots.iter().all(|s| *s == (WrapKey(0), 0)));
+        assert_eq!(flat.values().count(), 0);
     }
 
     #[test]
     fn with_capacity_and_reserve() {
-        assert_eq!(FlatMap::<Key, u32>::with_capacity(0).capacity(), 0);
-        for n in 1..300 {
-            let cap = FlatMap::<Key, u32>::with_capacity(n).capacity();
-            assert!(cap >= n && cap / 2 < n, "n {n} capacity {cap}");
+        for n in 0..300 {
+            let mut flat = FlatMap::<Key, u32>::with_capacity(n);
+            let cap = flat.capacity();
+            assert!(cap >= n);
+            for key in 0..n as u64 {
+                flat.insert(Key(key), 0);
+            }
+            assert_eq!(flat.capacity(), cap);
         }
         let mut flat: FlatMap<Key, u32> = FlatMap::default();
         for n in 1..20u64 {
