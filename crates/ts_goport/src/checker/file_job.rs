@@ -37,8 +37,7 @@ pub struct FileJob {
     checked: FxIndexMap<(Once, u32), usize>,
     /// How many errors the job has given in all files that are checked.
     pub(crate) errors: usize,
-    /// Go `sourceFileLinks`.
-    files: FxHashMap<Node, SourceFileLinks>,
+    files: FileLinks,
     /// How many of the nodes in `ForeignNodes` this job has.
     taken: usize,
     /// How to take back each change of a running computation, in a store.
@@ -50,6 +49,33 @@ pub struct FileJob {
     /// Each list of statements is checked from its end
     /// (`Pass::is_same_backwards`).
     pub backwards: bool,
+}
+
+/// Go `sourceFileLinks`.
+#[derive(Default)]
+struct FileLinks {
+    places: FxHashMap<Node, usize>,
+    links: Vec<SourceFileLinks>,
+    /// The file of the last `get`, and its place.
+    // PERF: nearly all calls are for the file of the call before.
+    last: (Node, usize),
+}
+
+impl FileLinks {
+    fn get(&mut self, file: Node) -> &mut SourceFileLinks {
+        if self.last.0 != file || self.links.is_empty() {
+            let place = *self.places.entry(file).or_insert(self.links.len());
+            if place == self.links.len() {
+                self.links.push(SourceFileLinks::default());
+            }
+            self.last = (file, place);
+        }
+        &mut self.links[self.last.1]
+    }
+
+    fn find(&self, file: Node) -> Option<&SourceFileLinks> {
+        Some(&self.links[*self.places.get(&file)?])
+    }
 }
 
 /// The step that takes back one change of a job.
@@ -124,7 +150,7 @@ impl ForeignNodes {
             if nodes.len() <= index {
                 nodes.resize_with(index + 1, || None);
             }
-            let found = start.files.get(&file);
+            let found = start.files.find(file);
             let found = found.map(|links| links.deferred_nodes.clone());
             nodes[index] = Some(Mutex::new(NodesOfFile {
                 nodes: found.unwrap_or_default(),
@@ -203,7 +229,7 @@ impl FileJob {
                 }
                 Undo::Check => self.checked.truncate(self.checked.len() - 1),
                 Undo::Helpers(file, requested, missing) => {
-                    let links = self.files.entry(file).or_default();
+                    let links = self.files.get(file);
                     links.requested_external_emit_helpers = requested;
                     links.missing_external_emit_helpers = missing;
                 }
@@ -272,13 +298,13 @@ impl Checker {
 
     /// Go `sourceFileLinks.Get(file)`.
     pub fn source_file_links(&mut self, file: Node) -> &mut SourceFileLinks {
-        self.job.files.entry(file).or_default()
+        self.job.files.get(file)
     }
 
     /// Go `sourceFileLinks.TryGet(file)`.
     #[must_use]
     pub fn find_source_file_links(&self, file: Node) -> Option<&SourceFileLinks> {
-        self.job.files.get(&file)
+        self.job.files.find(file)
     }
 
     /// Go `c.diagnostics.Add(diagnostic)`.
