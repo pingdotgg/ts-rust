@@ -365,9 +365,9 @@ fn elements_add_the_counts_of_go() {
         .map(|(name, count)| (name, count.trim()))
         .collect();
     let go = [
-        ("Symbols", "78"),
-        ("Types", "126"),
-        ("Instantiations", "106"),
+        ("Symbols", "79"),
+        ("Types", "127"),
+        ("Instantiations", "108"),
     ];
     assert_eq!(counts, go, "{text}");
     fs::remove_dir_all(&dir).unwrap();

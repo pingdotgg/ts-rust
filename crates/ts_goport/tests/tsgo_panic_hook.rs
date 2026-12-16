@@ -114,6 +114,7 @@ fn a_bad_server_flag_with_no_stderr_reader_ends_by_sigpipe() {
                 "  -clientProcessId int\n    \tuse the given PID for the parent process watchdog\n",
                 "  -pipe string\n    \tuse named pipe for communication\n",
                 "  -pprofDir string\n    \tGenerate pprof CPU/memory profiles to the given directory.\n",
+                "  -runExternalCode\n    \tallow projects to execute configured external plugins\n",
                 "  -socket string\n    \tuse socket for communication\n",
                 "  -stdio\n    \tuse stdio for communication\n",
             ] {

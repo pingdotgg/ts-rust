@@ -18,7 +18,6 @@
 "false"
 "true"
 "true"
-"boolean"
 
 
 
@@ -26,18 +25,19 @@
 
 
 
-"string | number"
-"string | number | symbol"
-"number | bigint"
-"`${number}`"
-"string | number | bigint | boolean | null | undefined"
+
+
+
+
+
+
 
 "{}"
 "{}"
 "{}"
 "{}"
 "{}"
-"{} | null | undefined"
+
 "{}"
 "{}"
 "{}"
@@ -59,7 +59,7 @@
 "\"string\""
 "\"symbol\""
 "\"undefined\""
-"\"bigint\" | \"boolean\" | \"function\" | \"number\" | \"object\" | \"string\" | \"symbol\" | \"undefined\""
+
 
 "typeof globalThis"
 
@@ -89,22 +89,22 @@
 
 "1"
 "2"
-"1 | 2"
 
 
-"number | undefined"
+
+
 
 
 "{ e: [string, (number | undefined)?]; f: readonly string[]; }"
 "() => void"
-"(() => void) | undefined"
 
 
 
 
 
 
-"`x${string}`"
+
+
 "Big"
 "\"a\""
 "\"b\""
@@ -150,7 +150,7 @@
 "Color.Green"
 "Color.Blue"
 "Color.Blue"
-"Color"
+
 "typeof Color"
 
 
@@ -174,21 +174,21 @@
 "{ k: number; }"
 "{ a: number; b: string; c: boolean[]; d: { e: [string, number]; f: string[]; }; h: { k: number; }; }"
 
-"{ a: number; b: string; c: boolean[]; d: { e: [string, number]; f: string[]; }; h: { k: number; }; } | undefined"
 
 
 
-"keyof Big"
 
-"(T[K] extends Function ? never : T[K]) | undefined"
 
-"string | undefined"
+
+
+
+
 "{ a: number; z: string; }"
 "<T>(x: T, y: Box<T>) => Box<readonly [T, T]>"
 
 
 "(x: number) => string"
-"(<T>(x: T, y: Box<T>) => Box<readonly [T, T]>) | undefined"
+
 "<U>(f: (x: T) => U) => Box<U>"
 "<U>(f: (x: T) => U) => Box<U>"
 
@@ -201,7 +201,7 @@
 
 
 
-"? | ?"
+
 
 
 
@@ -246,14 +246,14 @@
 
 "{ [s]: number; }"
 "{ other: number; }"
-"LateKeys | undefined"
+
 "\"a\""
-"\"a\" | 1 | true"
+
 
 "{ s: \"a\"; }"
 
 "{ n: 1; }"
-"{ s: \"a\"; } | { n: 1; }"
+
 "{ s: number; }"
 "{ p: number; q: string; }"
 "<T extends object>(x: T) => keyof T"
@@ -268,7 +268,7 @@
 "(x: unknown) => x is number"
 "(x: unknown) => x is string"
 
-"Box<number> | undefined"
+
 
 
 
@@ -278,10 +278,10 @@
 
 
 
-"(T[\"z\"] extends Function ? never : T[\"z\"]) | undefined"
 
 
-"T[\"z\"] & Function"
+
+
 "{ z: number; }"
 "{ z: number; }"
 "{ a: number; }"
@@ -394,7 +394,7 @@
 "\"a49\""
 "\"a50\""
 "\"a50\""
-"LongUnion"
+
 "D0"
 "D1"
 "D2"
@@ -428,7 +428,7 @@
 "{ x: { a: number; b: string; c: boolean[]; d: { e: [string, number]; f: string[]; }; h: { k: number; }; }; y: <T>(x: T, y: Box<T>) => Box<readonly [T, T]>; z: LateKeys; w: Klass; }"
 "(x: number) => string"
 "{ x: Big; y: (x: number) => string; }"
-"{ x: { a: number; b: string; c: boolean[]; d: { e: [string, number]; f: string[]; }; h: { k: number; }; }; y: <T>(x: T, y: Box<T>) => Box<readonly [T, T]>; z: LateKeys; w: Klass; } | undefined"
+
 "(x: number) => string"
 "{ x: Big; y: (x: number) => string; }"
 
@@ -436,7 +436,6 @@
 "{ a: number; }"
 "{ a: number; }"
 "{ z: number; }"
-"\"nope\""
 "{ value: string; map: {}; }"
 
 "<U>(f: (x: 1) => U) => Box<U>"
@@ -500,10 +499,10 @@
 
 
 
-"Map<number, T> | undefined"
+
 "(key: K, value: V) => this"
 "(key: number, value: T) => Map<number, T>"
-"T | undefined"
+
 
 
 
@@ -522,7 +521,7 @@
 "(key: K) => V | undefined"
 "(key: ?) => V | undefined"
 "(key: ?) => V | undefined"
-"V | undefined"
+
 "(key: K) => boolean"
 "(key: ?) => boolean"
 "(key: ?) => boolean"
@@ -565,9 +564,6 @@
 
 
 
-"[] | [TNext]"
-
-"[] | [unknown]"
 
 
 
@@ -578,50 +574,53 @@
 
 
 
-"IteratorResult<T, TReturn>"
 
 
-"IteratorResult<T, TReturn>"
 
 
-"IteratorResult<?, undefined>"
 
-"IteratorResult<?, undefined>"
-"false | undefined"
+
+
+
+
+
+
+
+
 "(value?: TReturn | undefined) => IteratorResult<T, TReturn>"
-"((value?: TReturn | undefined) => IteratorResult<T, TReturn>) | undefined"
+
 "(value?: undefined) => IteratorResult<?, undefined>"
-"((value?: undefined) => IteratorResult<?, undefined>) | undefined"
+
 "(value?: undefined) => IteratorResult<?, undefined>"
-"((value?: undefined) => IteratorResult<?, undefined>) | undefined"
-"TReturn | undefined"
+
+
 "(e?: any) => IteratorResult<T, TReturn>"
-"((e?: any) => IteratorResult<T, TReturn>) | undefined"
+
 "(e?: any) => IteratorResult<?, undefined>"
-"((e?: any) => IteratorResult<?, undefined>) | undefined"
+
 "(e?: any) => IteratorResult<?, undefined>"
-"((e?: any) => IteratorResult<?, undefined>) | undefined"
-"boolean | undefined"
-"? | undefined"
-"? | ?"
-
-"V | ?"
 
 
-"V | ?"
 
+
+
+
+
+
+
+
+
+"() => MapIterator<K>"
+"() => MapIterator<?>"
+"() => MapIterator<?>"
+
+"() => MapIterator<V>"
+"() => MapIterator<V>"
+"() => MapIterator<V>"
 
 "() => MapIterator<[K, V]>"
 "() => MapIterator<[?, V]>"
 "() => MapIterator<[?, V]>"
-"() => MapIterator<K>"
-"() => MapIterator<?>"
-"() => MapIterator<?>"
-
-"() => MapIterator<V>"
-"() => MapIterator<V>"
-"() => MapIterator<V>"
-
 
 
 "() => void"
@@ -634,7 +633,7 @@
 "(value: ?, key: K, map: Map<K, ?>) => void"
 "(key: K) => ? | undefined"
 "(key: K) => ? | undefined"
-"? | undefined"
+
 "(key: K) => boolean"
 "(key: K) => boolean"
 "(key: K, value: ?) => Map<K, ?>"
@@ -649,21 +648,21 @@
 
 
 
-"K | ?"
 
 
-"K | ?"
 
 
-"() => MapIterator<[K, ?]>"
-"() => MapIterator<[K, ?]>"
+
+
 "() => MapIterator<K>"
 "() => MapIterator<K>"
 "() => MapIterator<?>"
 "() => MapIterator<?>"
+"() => MapIterator<[K, ?]>"
+"() => MapIterator<[K, ?]>"
 "(t: T) => number"
-"Map<string, T> | undefined"
-"((t: T) => number) | undefined"
+
+
 "() => void"
 "(key: string) => boolean"
 "(callbackfn: (value: T, key: string, map: Map<string, T>) => void, thisArg?: any) => void"
@@ -671,10 +670,10 @@
 "(key: string) => boolean"
 "(key: string, value: T) => Map<string, T>"
 "() => MapIterator<[string, T]>"
-"() => MapIterator<[string, T]>"
 "() => MapIterator<string>"
 "() => MapIterator<T>"
-"Map<string, T> | ((t: T) => number)"
+"() => MapIterator<[string, T]>"
+
 
 
 
@@ -701,7 +700,7 @@
 "{ list: string[]; }"
 "{ deep: { list: string[]; }; }"
 
-"Wrapper<{ deep: { list: number[]; fn: (x: number) => number; }; }> | undefined"
+
 
 
 "() => T"

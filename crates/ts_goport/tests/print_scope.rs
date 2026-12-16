@@ -14,9 +14,10 @@
 //! same files: `-p tsconfig.json --pretty false`, and
 //! `-p tsconfig.decl.json --pretty false --outDir <dir>`, run in the
 //! fixture dir. `types.txt` has the `display` text of each type of the
-//! `types_0.json` that Go at pin 3e9236361fa9 writes with `-p tsconfig.json
-//! --singleThreaded --generateTrace <dir>`: one line per type, empty for a
-//! type with no such text.
+//! `types_0.json` that the npm build of `typescript@7.2.0-dev.20261208.1`
+//! writes with `-p tsconfig.json --singleThreaded --generateTrace <dir>`:
+//! one line per type, empty for a type with no such text. Only anonymous
+//! object types and literal types have one (ts#65685).
 
 use std::fs;
 use std::path::{Path, PathBuf};
