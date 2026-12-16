@@ -286,15 +286,15 @@ impl Checker {
         &mut self,
         nodes: impl IntoIterator<Item = Node, IntoIter: DoubleEndedIterator>,
     ) {
-        let mut nodes = nodes.into_iter();
-        while let Some(node) = if self.job.backwards {
-            nodes.next_back()
-        } else {
-            nodes.next()
-        } {
-            if self.is_canceled() {
-                break;
-            }
+        let nodes = nodes.into_iter();
+        if self.job.backwards {
+            return nodes.rev().for_each(|node| self.check_next_element(node));
+        }
+        nodes.for_each(|node| self.check_next_element(node));
+    }
+
+    fn check_next_element(&mut self, node: Node) {
+        if !self.is_canceled() {
             self.check_source_element(node);
         }
     }
