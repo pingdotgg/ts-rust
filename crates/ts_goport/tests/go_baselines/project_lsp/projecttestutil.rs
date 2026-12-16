@@ -21,7 +21,8 @@ use ts_goport::frontend::vfs::{Entries, FileInfo, Fs, FsError, OsOverride, insta
 use ts_goport::gostd::{self, Context, GoError, context};
 use ts_goport::lsp::lsproto;
 use ts_goport::project::{
-    self, Client, Session, SessionInit, SessionOptions, WatcherID, ata, logging,
+    self, Client, ContentMapperSelector, Session, SessionInit, SessionOptions, WatcherID, ata,
+    logging,
 };
 
 use crate::support::vfstest::{MapFile, MapFs};
@@ -153,8 +154,8 @@ pub type SetLocaleFunc = Box<dyn Fn(&str)>;
 
 pub type RefreshCodeLensFunc = Box<dyn Fn(&Context) -> Result<(), GoError>>;
 
-pub type RegisterContentMapperExtensionsFunc =
-    Box<dyn Fn(&Context, &[String]) -> Result<(), GoError>>;
+pub type RegisterContentMapperSelectorsFunc =
+    Box<dyn Fn(&Context, &[ContentMapperSelector]) -> Result<(), GoError>>;
 
 // Go: clientmock_generated.go:58 ClientMock
 #[derive(Default)]
@@ -166,12 +167,11 @@ pub struct ClientMock {
     pub set_locale_func: RefCell<Option<SetLocaleFunc>>,
     // Go `RefreshCodeLensFunc`.
     pub refresh_code_lens_func: RefCell<Option<RefreshCodeLensFunc>>,
-    // Go `RegisterContentMapperExtensionsFunc` (tsgo#4712).
-    pub register_content_mapper_extensions_func:
-        RefCell<Option<RegisterContentMapperExtensionsFunc>>,
+    // Go `RegisterContentMapperSelectorsFunc` (tsgo#4712).
+    pub register_content_mapper_selectors_func: RefCell<Option<RegisterContentMapperSelectorsFunc>>,
     watch_files: RefCell<Vec<WatchFilesCall>>,
     unwatch_files: RefCell<Vec<WatcherID>>,
-    register_content_mapper_extensions: RefCell<Vec<Vec<String>>>,
+    register_content_mapper_selectors: RefCell<Vec<Vec<ContentMapperSelector>>>,
     refresh_diagnostics: RefCell<usize>,
     publish_diagnostics: RefCell<Vec<lsproto::PublishDiagnosticsParams>>,
     refresh_inlay_hints: RefCell<usize>,
@@ -190,9 +190,9 @@ impl ClientMock {
     pub fn unwatch_files_calls(&self) -> Vec<WatcherID> {
         self.unwatch_files.borrow().clone()
     }
-    /// Go `RegisterContentMapperExtensionsCalls()`: the `Extensions` of each call.
-    pub fn register_content_mapper_extensions_calls(&self) -> Vec<Vec<String>> {
-        self.register_content_mapper_extensions.borrow().clone()
+    /// Go `RegisterContentMapperSelectorsCalls()`: the `Selectors` of each call.
+    pub fn register_content_mapper_selectors_calls(&self) -> Vec<Vec<ContentMapperSelector>> {
+        self.register_content_mapper_selectors.borrow().clone()
     }
     /// Go `len(RefreshDiagnosticsCalls())`.
     pub fn refresh_diagnostics_calls(&self) -> usize {
@@ -245,17 +245,17 @@ impl Client for ClientMock {
         self.unwatch_files.borrow_mut().push(id);
         Ok(())
     }
-    // Go: clientmock_generated.go:463 ClientMock.RegisterContentMapperExtensions (tsgo#4712)
-    fn register_content_mapper_extensions(
+    // Go: clientmock_generated.go:463 ClientMock.RegisterContentMapperSelectors (tsgo#4712, ts#65047)
+    fn register_content_mapper_selectors(
         &self,
         ctx: &Context,
-        extensions: &[String],
+        selectors: &[ContentMapperSelector],
     ) -> Result<(), GoError> {
-        self.register_content_mapper_extensions
+        self.register_content_mapper_selectors
             .borrow_mut()
-            .push(extensions.to_vec());
-        match &*self.register_content_mapper_extensions_func.borrow() {
-            Some(f) => f(ctx, extensions),
+            .push(selectors.to_vec());
+        match &*self.register_content_mapper_selectors_func.borrow() {
+            Some(f) => f(ctx, selectors),
             None => Ok(()),
         }
     }
@@ -662,6 +662,8 @@ pub fn default_session_options() -> SessionOptions {
         telemetry_enabled: false,
         push_diagnostics_enabled: true,
         run_external_code: false,
+        initial_workspace_roots: None,
+        initial_workspace_folders: Vec::new(),
         debounce_delay: Duration::ZERO,
         checker_pool_options: Default::default(),
     }

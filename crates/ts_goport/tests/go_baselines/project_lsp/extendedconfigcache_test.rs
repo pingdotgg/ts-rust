@@ -28,8 +28,12 @@ impl Client for NoopClient {
     fn unwatch_files(&self, _: &Context, _: WatcherID) -> Result<(), GoError> {
         Ok(())
     }
-    // Go: extendedconfigcache_test.go:28 noopClient.RegisterContentMapperExtensions (tsgo#4712)
-    fn register_content_mapper_extensions(&self, _: &Context, _: &[String]) -> Result<(), GoError> {
+    // Go: extendedconfigcache_test.go:28 noopClient.RegisterContentMapperSelectors (tsgo#4712, ts#65047)
+    fn register_content_mapper_selectors(
+        &self,
+        _: &Context,
+        _: &[project::ContentMapperSelector],
+    ) -> Result<(), GoError> {
         Ok(())
     }
     fn refresh_diagnostics(&self, _: &Context) -> Result<(), GoError> {
