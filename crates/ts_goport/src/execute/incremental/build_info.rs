@@ -223,6 +223,9 @@ impl Custom<Json> for BuildInfoRoot {
             b'[' => read_pair(dec, &mut self.start, &mut self.end),
             b'0' => self.start.read(dec),
             b'"' => self.non_incremental.unmarshal_json_from(dec),
+            // Go keeps a nil element of the list. Here it is a root without
+            // a file.
+            b'n' => dec.skip_value(),
             _ => Err(invalid()),
         }
     }
@@ -1346,12 +1349,13 @@ mod tests {
     #[test]
     fn rejects_invalid_shapes() {
         let mut info = BuildInfo::default();
+        // Go keeps a nil root (seen with typescript@7.1.0-beta).
+        assert!(json_unmarshal(br#"{"root":[null,1]}"#, &mut info, &[]).is_ok());
         assert!(json_unmarshal(br#"{"root":[[1,2,3]]}"#, &mut info, &[]).is_err());
         assert!(json_unmarshal(br#"{"root":[1.5]}"#, &mut info, &[]).is_err());
         assert!(json_unmarshal(br#"{"emitSignatures":[[1,[1]]]}"#, &mut info, &[]).is_err());
         for list in [
             r#""root":[true]"#,
-            r#""root":[null]"#,
             r#""root":[[1]]"#,
             r#""referencedMap":[[1,2,3]]"#,
             r#""referencedMap":[1]"#,
