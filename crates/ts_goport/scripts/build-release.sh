@@ -46,7 +46,7 @@ rustup -q toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component ll
 sysroot=$(path "$(rustc --print sysroot)")
 llvm=$sysroot/lib/rustlib/$host/bin
 std=$sysroot/lib/rustlib/$target/lib
-mkdir -p "$1/bin" "$1/work" "${RELEASE_TRAIN:=/tmp/tsc-train}"
+mkdir -p "$1/bin" "$1/work" "${RELEASE_TRAIN:=/tmp/tsc-train}" "${CARGO_HOME:-$HOME/.cargo}"
 out=$(path "$1") work=$(path "$1")/work RELEASE_TRAIN=$(path "$RELEASE_TRAIN")
 cd "$repo"
 
@@ -91,6 +91,9 @@ case $target in
     ;;
   *)
     [[ $target != *-windows-msvc ]] || flags+=" -Ctarget-feature=+crt-static"
+    # LLVM 22 copies a 32 bit register on Apple CPUs as a 64 bit one that it marks as undefined. Then the outliner takes the
+    # register of a live handle for the return address (5 places in the tsc). Without this feature the copy has 32 bits.
+    [[ $target != aarch64-apple-darwin ]] || flags+=" -Ctarget-feature=-zcm-gpr64"
     gen+="$(llvm instrprof-atomic-counter-update-all)"
     use+="$(llvm "${opt[@]}")"
     ;;

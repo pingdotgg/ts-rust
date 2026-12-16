@@ -42,7 +42,14 @@ pub(crate) struct TypeOrder {
     /// The pairs of types (their `bits`) with equal parts, for
     /// `compare_type_structure`.
     pub(crate) equal_parts: RefCell<FxHashSet<(u32, u32)>>,
+    /// How many pairs of parts were compared without ids.
+    pub(crate) compared_parts: Cell<u32>,
+    /// The results of long compares (`compare_members`).
+    long_compares: RefCell<FxHashMap<(u32, u32), i32>>,
 }
+
+/// A compare with more parts than this is a long one.
+const LONG_COMPARE: u32 = 64;
 
 /// The bit of `includes` for a fresh literal type. Go has no such flag and
 /// looks at each member.
@@ -70,6 +77,39 @@ impl Checker {
         true
     }
 
+    /// `compare_types`. In a store it keeps the result of a long compare.
+    // PERF: without ids two mapped types of one declaration can have 10,000
+    // parts that are equal. t3-mobile makes the same few unions of such types
+    // 200 times, and that was 6% of the instructions of a store.
+    #[inline]
+    fn compare_members(&self, t1: TypeId, t2: TypeId) -> i32 {
+        // The others have no parts.
+        let can_be_long = TypeFlags::STRUCTURED_OR_INSTANTIABLE;
+        if self.has_frames() && t1.flags().intersects(can_be_long) {
+            return self.compare_in_store(t1, t2);
+        }
+        self.compare_types(t1, t2)
+    }
+
+    #[inline(never)]
+    fn compare_in_store(&self, t1: TypeId, t2: TypeId) -> i32 {
+        let order = &self.type_order;
+        let pair = (t1.bits(), t2.bits());
+        let long = order.long_compares.borrow();
+        if !long.is_empty()
+            && let Some(&known) = long.get(&pair)
+        {
+            return known;
+        }
+        drop(long);
+        let before = order.compared_parts.get();
+        let c = self.compare_types(t1, t2);
+        if order.compared_parts.get().wrapping_sub(before) > LONG_COMPARE && !order.needs_id.get() {
+            order.long_compares.borrow_mut().insert(pair, c);
+        }
+        c
+    }
+
     /// The merged list, or `None` when `types` is one run.
     fn merge_runs(&self, types: &[TypeId], unions: &[(usize, usize)]) -> Option<TypeSet> {
         // The start of each run but the first.
@@ -79,7 +119,7 @@ impl Checker {
         let mut i = 0;
         while i < types.len() {
             if i > 0 {
-                let c = self.compare_types(types[i - 1], types[i]);
+                let c = self.compare_members(types[i - 1], types[i]);
                 repeats |= c == 0;
                 if c > 0 {
                     starts.push(i);
@@ -140,7 +180,7 @@ impl Checker {
             j = 1;
         }
         while i < a.len() && j < b.len() {
-            let c = self.compare_types(a[i], b[j]);
+            let c = self.compare_members(a[i], b[j]);
             out.push(if c > 0 { b[j] } else { a[i] });
             i += usize::from(c <= 0);
             j += usize::from(c >= 0);

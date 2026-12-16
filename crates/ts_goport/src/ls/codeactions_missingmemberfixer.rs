@@ -362,11 +362,7 @@ impl<'a> MissingMemberFixer<'a> {
             return ModifierList::NIL;
         }
         let factory = self.change_tracker.node_factory();
-        let modifiers =
-            create_modifiers_from_modifier_flags(modifier_flags, &mut |kind: SyntaxKind| {
-                factory.new_modifier(kind)
-            });
-        factory.new_modifier_list(&modifiers)
+        factory.new_modifier_list(&factory.new_modifiers(modifier_flags))
     }
 
     // Go: ls/codeactions_missingmemberfixer.go:204 shouldAddOverrideKeyword
