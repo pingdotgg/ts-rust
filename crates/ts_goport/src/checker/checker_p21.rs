@@ -669,15 +669,6 @@ impl Checker {
                 return prop;
             }
             if !skip_object_function_property_augment {
-                // PERF: the second search can only find a member of Object or
-                // of a function type.
-                if let Some(key) = name.name()
-                    && let Some(all) = &self.augment_filters.all
-                    && !augment_filter_has(all, augment_filter_bits(&key))
-                    && t.types().into_iter().all(is_resolved_plain_object)
-                {
-                    return SymbolId::NIL;
-                }
                 return self.get_property_of_union_or_intersection_type_key(
                     t,
                     name,
