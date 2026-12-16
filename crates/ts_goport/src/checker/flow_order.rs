@@ -63,9 +63,9 @@ pub struct MetLoops {
     has_grown_part: bool,
     /// After that, the walk has come to a shared node.
     can_differ: bool,
-    /// The same for a loop that has not grown. Only a walk that ends with
-    /// `never` can have another answer then: a type that is not complete gives
-    /// `silentNeverType` in its place.
+    /// The same for a loop that has not grown. Then only these walks can have
+    /// another answer: one that ends with `never` (a type that is not complete
+    /// gives `silentNeverType` in its place), and one with a `has_grown_part`.
     can_differ_in_never: bool,
     /// Another job has walked one of them, and this job meets it now for the
     /// first time.
@@ -120,7 +120,8 @@ impl MetLoops {
     }
 
     fn can_give_another(&self, found: TypeId) -> bool {
-        self.can_differ || self.can_differ_in_never && found.flags().intersects(TypeFlags::NEVER)
+        let is_never = || found.flags().intersects(TypeFlags::NEVER);
+        self.can_differ || self.can_differ_in_never && (self.has_grown_part || is_never())
     }
 
     /// The walk has met the ones that `inside` has met.
@@ -424,9 +425,12 @@ impl Checker {
             let (order, is_final) = trials.next().expect("two trials");
             self.try_order(f, order, |c, f| {
                 let before = c.job.finds;
-                let t = walk(c, f).t;
+                let found = walk(c, f);
                 *is_final = c.low() != 0;
-                (t, c.job.finds - before)
+                // Then the loop has no type yet. The next walk through it can
+                // find more.
+                let is_part = found.incomplete && f.loops.has_grown_part;
+                (found.t, c.job.finds - before, is_part)
             })
         });
         if first != later || first.0.0 != found.t || finds > first.0.1 {
