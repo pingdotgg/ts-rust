@@ -10,14 +10,37 @@ use crate::diagnostics::Message;
 use crate::prelude::*;
 use std::cell::Cell;
 
+/// The index of each file in the program, by `Node::file_index`. Less than 0:
+/// another file.
 // Go: checker/checker.go:1154 createFileIndexMap
-pub fn create_file_index_map(files: &[Node]) -> FxHashMap<Node, i32> {
-    let mut result: FxHashMap<Node, i32> = FxHashMap::default();
-    result.reserve(files.len());
-    for (i, file) in files.iter().enumerate() {
-        result.insert(*file, i as i32);
+pub struct FileIndexMap(Vec<i32>);
+
+impl FileIndexMap {
+    pub(super) fn new(files: &[Node]) -> Self {
+        let mut indexes = Vec::new();
+        for (i, file) in files.iter().enumerate() {
+            let id = file.file_index();
+            if indexes.len() <= id {
+                indexes.resize(id + 1, -1);
+            }
+            indexes[id] = i as i32;
+        }
+        FileIndexMap(indexes)
     }
-    result
+
+    pub fn get(&self, file: Node) -> Option<i32> {
+        let index = self.0.get(file.file_index()).copied();
+        index.filter(|&index| index >= 0)
+    }
+}
+
+/// Whether `initialize_checker` finds something in the bound `file`.
+pub(crate) fn changes_globals(file: Node) -> bool {
+    let bind = file_bind_data(file);
+    !is_external_or_common_js_module(file)
+        || !bind.pattern_ambient_modules.is_empty()
+        || !bind.global_exports.is_empty()
+        || !source_file_info(file).module_augmentations.is_empty()
 }
 
 impl Checker {
@@ -179,7 +202,8 @@ impl Checker {
     }
 
     // Go: checker/checker.go:1332 initializeChecker
-    // PORT: `files` is Go `c.files`. Nothing else reads it.
+    // PORT: `files` is Go `c.files`, less those that change nothing here
+    // (`changes_globals`). Nothing else reads it.
     pub fn initialize_checker(&mut self, files: &[Node]) {
         // Initialize global symbol table
         let mut ambient_module_symbols: Vec<SymbolId> = Vec::new();

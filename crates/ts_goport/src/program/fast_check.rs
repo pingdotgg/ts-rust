@@ -61,6 +61,7 @@ use super::*;
 use crate::checker::file_job::{CYCLE_CODES, ForeignNodes, Others};
 use crate::checker::store_stats::Stats;
 use crate::emitter::program_emit::PrintedFile;
+use crate::frontend::compiler::ImportGraph;
 use crate::gostd::slices::stable_sort_by;
 
 /// Checks one file with a checker.
@@ -72,7 +73,7 @@ pub(super) struct Split {
     /// The work of each program file.
     pub(super) weights: Vec<u64>,
     /// The program files that each file imports.
-    pub(super) imports: Vec<Vec<usize>>,
+    pub(super) imports: Arc<ImportGraph>,
     pub(super) workers: usize,
     pub(super) threads: Threads,
 }
@@ -231,7 +232,7 @@ fn check_in_other_order(checker: &mut Checker, file: Node, check: Check) -> Vec<
 
 /// One check of files by all checkers of a program.
 pub(super) struct Pass {
-    files: Arc<Vec<Node>>,
+    pub(super) files: Arc<Vec<Node>>,
     /// The position in `files` of each file that is checked, by file index.
     position: Vec<Option<usize>>,
     /// The declaration diagnostics follow (`noEmit` or `noEmitOnError` with
@@ -326,8 +327,12 @@ impl Pass {
         let tables = held_tables(prog());
         let order = &tables.source_files;
         let mut position = vec![None; tables.file_id_limit()];
+        let mut is_checked = vec![false; tables.file_id_limit()];
+        for file in checked_files() {
+            is_checked[file.file_index()] = true;
+        }
         for (i, &file) in files.iter().enumerate() {
-            if !skip_type_checking(file, false) {
+            if is_checked[file.file_index()] {
                 position[file.file_index()] = Some(i);
             }
         }
@@ -339,8 +344,9 @@ impl Pass {
                 all.push(i);
                 weights[i] = split.weights[at];
                 // A later file is part of a cycle.
-                let before = split.imports[at].iter().filter(|&&import| import < at);
-                let places = before.map(|&import| position[order[import].file_index()]);
+                let before = split.imports.of(at).iter().map(|&import| import as usize);
+                let before = before.filter(|&import| import < at);
+                let places = before.map(|import| position[order[import].file_index()]);
                 imports[i] = places.flatten().collect();
             }
         }

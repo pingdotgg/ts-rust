@@ -38,6 +38,7 @@ use crate::gostd::context;
 use crate::prelude::*;
 use goport_cell::index_map::Entry;
 use goport_cell::list::Word;
+use goport_cell::once::OnceLock;
 use goport_cell::store_only::StoreOnly;
 use std::cell::Cell;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -266,8 +267,10 @@ pub(crate) enum Once {
 }
 
 /// The nodes that a thread found in the files of other jobs, by the index of
-/// the file. The job of the file checks them.
-pub(crate) struct ForeignNodes(Vec<Option<Mutex<NodesOfFile>>>);
+/// the file. The job of the file checks them. `None`: the file is not checked.
+// PERF: most files have none, so their memory comes with the first one. To
+// write it for all files took 1 ms for VS Code, before the first check.
+pub(crate) struct ForeignNodes(Vec<Option<OnceLock<Box<Mutex<NodesOfFile>>>>>);
 
 #[derive(Default)]
 struct NodesOfFile {
@@ -284,30 +287,31 @@ struct NodesOfFile {
 }
 
 impl ForeignNodes {
-    /// With the nodes that the start found. A file that is not checked has
-    /// no list.
-    pub fn new(program: &'static GoProgram, start: &FileJob) -> Self {
-        let mut nodes = Vec::new();
-        for file in program.source_files().map(|file| file.root) {
-            if crate::program::skip_type_checking(file, false) {
-                continue;
-            }
+    /// With the nodes that the start found.
+    pub fn new(start: &FileJob) -> Self {
+        let files = crate::program::checked_files();
+        let mut nodes = Self(Vec::new());
+        for &file in &files {
             let index = file.file_index();
-            if nodes.len() <= index {
-                nodes.resize_with(index + 1, || None);
+            if nodes.0.len() <= index {
+                nodes.0.resize_with(index + 1, || None);
             }
-            let found = start.files.find(file);
-            let found = found.map(|links| links.deferred_nodes.clone());
-            nodes[index] = Some(Mutex::new(NodesOfFile {
-                nodes: found.unwrap_or_default(),
-                ..NodesOfFile::default()
-            }));
+            nodes.0[index] = Some(OnceLock::new());
         }
-        Self(nodes)
+        for file in files {
+            if let Some(links) = start.files.find(file)
+                && !links.deferred_nodes.is_empty()
+                && let Some(mut found) = nodes.of(file)
+            {
+                found.nodes = links.deferred_nodes.clone();
+            }
+        }
+        nodes
     }
 
     fn of(&self, file: Node) -> Option<std::sync::MutexGuard<'_, NodesOfFile>> {
         let nodes = self.0.get(file.file_index())?.as_ref()?;
+        let nodes = nodes.get_or_init(Box::default);
         Some(nodes.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
@@ -326,7 +330,7 @@ impl ForeignNodes {
     /// check of their file. The check of the file of the error does not find
     /// them again.
     pub fn errors(&self) -> Vec<Diagnostic> {
-        let files = self.0.iter().flatten();
+        let files = self.0.iter().flatten().filter_map(OnceLock::get);
         files
             .flat_map(|found| {
                 let found = found.lock().unwrap_or_else(PoisonError::into_inner);
@@ -339,7 +343,7 @@ impl ForeignNodes {
     /// and the member.
     pub fn hidden_uses(&self) -> Vec<(usize, Node)> {
         let mut hidden = Vec::new();
-        for found in self.0.iter().flatten() {
+        for found in self.0.iter().flatten().filter_map(OnceLock::get) {
             let found = found.lock().unwrap_or_else(PoisonError::into_inner);
             let uses = found.uses.iter();
             let uses = uses.filter(|(member, _)| found.unused.contains(member));
