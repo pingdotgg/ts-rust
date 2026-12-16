@@ -1098,10 +1098,12 @@ impl Checker {
             if self.has_frames() {
                 self.sees_open_variances(symbol);
             }
-        } else if self.has_frames()
-            && let Some(first) = self.find_variance_links(symbol).first().ready()
-        {
-            self.sees_variances_after(symbol, first);
+        } else if self.has_frames() {
+            // `first` is of one group with the variances. So this waits for it.
+            let first = self.find_variance_links(symbol).first().published();
+            if first.is_some() {
+                self.sees_variances_after(symbol, first);
+            }
         }
         variances
     }
@@ -1231,7 +1233,7 @@ impl Checker {
             return;
         }
         let same_as_first = self.find_variance_links(symbol).same_as_first();
-        let is_right = first == symbol || same_as_first.ready().is_some();
+        let is_right = first == symbol || same_as_first.published() != 0;
         if !is_right {
             self.never_final();
         }
@@ -1451,10 +1453,11 @@ impl Checker {
     /// `interface Chain<T> { value: T; lift?: Chain<(x: T) => void> }`.
     fn marker_matters(&mut self, symbol: SymbolId) -> bool {
         let links = self.find_variance_links(symbol);
-        let Some(variances) = links.variances().ready() else {
+        let variances = links.variances().published();
+        if variances.is_nil() {
             // This checker has not asked for them.
             return false;
-        };
+        }
         if let Some(known) = links.marker().ready() {
             return known == 2;
         }
