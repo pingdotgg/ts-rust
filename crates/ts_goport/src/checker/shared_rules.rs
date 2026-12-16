@@ -820,13 +820,13 @@ impl Checker {
     /// comparison that is not done yet as related (`Maybe`) if it does not know
     /// that it failed.
     ///
-    /// Go also takes types that are nested too deep as related. When it knows a
-    /// failure from before, it does not look at the types below, which can be
-    /// nested on top of the ones above.
-    ///
     /// So when another job has made the failure, there are two answers:
     /// this job knows it, or it compares the types here. The second run of
     /// `settle_doubt` takes the other answer.
+    ///
+    /// Go also takes types that are nested too deep as related, but it does not
+    /// look at the types below a failure that it knows. Then the second run
+    /// knows no failure at all: this job can have made some from that one.
     #[cold]
     #[inline(never)]
     pub fn known_failure(
@@ -835,21 +835,21 @@ impl Checker {
         key: RelationKey,
         result: RelationComparisonResult,
     ) -> RelationComparisonResult {
-        let has_text = r.error_node.is_some();
-        let above = r.source_stack.len().min(r.target_stack.len());
-        let is_deep = above > 0 && above + result.failure_depth() >= 3;
-        // PERF: the first test needs no lookup.
-        if !(has_text || is_deep) || !self.relation_of(r.kind).borrow().is_failure_of_other(key) {
+        let is_of_other = || self.relation_of(r.kind).borrow().is_failure_of_other(key);
+        if r.error_node.is_nil() || !(r.knows_deep_failure || is_of_other()) {
             return result;
         }
-        r.knows_failure |= has_text;
-        r.knows_deep_failure |= is_deep;
         match &r.doubt {
             Some(doubt) if doubt.is_second => {
                 r.questions += 1;
                 doubt.results.get(&key).copied().unwrap_or_default()
             }
-            _ => result,
+            _ => {
+                let above = r.source_stack.len().min(r.target_stack.len());
+                r.knows_deep_failure |= above > 0 && above + result.failure_depth() >= 3;
+                r.knows_failure = true;
+                result
+            }
         }
     }
 

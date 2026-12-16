@@ -1443,8 +1443,7 @@ pub struct Relater {
     /// Not in Go: this comparison makes an error, and it has used a failure of
     /// another file (`Checker::known_failure`).
     pub knows_failure: bool,
-    /// Not in Go: Go could have taken types as nested too deep, if it did not
-    /// know a failure of another file (`Checker::known_failure`).
+    /// Not in Go: the types below that failure can be nested too deep.
     pub knows_deep_failure: bool,
 }
 

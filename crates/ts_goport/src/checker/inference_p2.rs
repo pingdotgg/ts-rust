@@ -693,10 +693,7 @@ impl Checker {
             IntersectionState::NONE,
             RecursionFlags::BOTH,
         );
-        let has_doubt = |rb: &Relater| {
-            rb.doubt.is_some() || result == Ternary::FALSE && rb.knows_deep_failure
-        };
-        if has_doubt(&r.borrow()) {
+        if r.borrow().doubt.is_some() {
             self.settle_doubt(&r, source, target, None, result);
         }
         let (overflow, has_error_chain) = {
