@@ -44,7 +44,7 @@ impl<P: ProgramView> LanguageService<P> {
                 continue;
             }
             let mut entries: Vec<Rc<RefCell<ReferenceEntry>>> = Vec::new();
-            let possible_references = get_possible_symbol_reference_nodes(
+            let possible_references = astnav::get_possible_symbol_reference_nodes(
                 source_file,
                 node.text(),
                 Node::NIL, /*container*/
@@ -252,7 +252,7 @@ pub fn get_label_references_in_node(
     let label_name = target_label.text();
     // core.MapNonNil
     let references: Vec<Rc<RefCell<ReferenceEntry>>> =
-        get_possible_symbol_reference_nodes(source_file, label_name, container)
+        astnav::get_possible_symbol_reference_nodes(source_file, label_name, container)
             .into_iter()
             .filter_map(|node| {
                 // Only pick labels that are either the target label, or have a target that is the target label
@@ -339,7 +339,7 @@ pub fn get_references_for_this_keyword(
         } else {
             search_space_node
         };
-        for node in get_possible_symbol_reference_nodes(source_file, "this", container) {
+        for node in astnav::get_possible_symbol_reference_nodes(source_file, "this", container) {
             let keep = (|| {
                 if !is_this(node) {
                     return false;
@@ -433,7 +433,7 @@ pub fn get_references_for_super_keyword(super_keyword: Node) -> Vec<Rc<RefCell<S
     let source_file = get_source_file_of_node(search_space_node);
     // core.MapNonNil
     let references: Vec<Rc<RefCell<ReferenceEntry>>> =
-        get_possible_symbol_reference_nodes(source_file, "super", search_space_node)
+        astnav::get_possible_symbol_reference_nodes(source_file, "super", search_space_node)
             .into_iter()
             .filter_map(|node| {
                 if node.kind() != SyntaxKind::SuperKeyword {
@@ -470,7 +470,7 @@ pub fn get_all_references_for_import_meta(
     // core.FlatMap / core.MapNonNil
     let mut references: Vec<Rc<RefCell<ReferenceEntry>>> = Vec::new();
     for &source_file in source_files {
-        for node in get_possible_symbol_reference_nodes(source_file, "meta", source_file) {
+        for node in astnav::get_possible_symbol_reference_nodes(source_file, "meta", source_file) {
             let parent = node.parent();
             if is_import_meta(parent) {
                 references.push(new_node_entry(parent));
@@ -503,7 +503,7 @@ pub fn get_all_references_for_keyword(
     let mut references: Vec<Rc<RefCell<ReferenceEntry>>> = Vec::new();
     for &source_file in source_files {
         // cancellationToken.throwIfCancellationRequested();
-        for reference_location in get_possible_symbol_reference_nodes(
+        for reference_location in astnav::get_possible_symbol_reference_nodes(
             source_file,
             token_to_string(keyword_kind),
             source_file,
@@ -527,30 +527,6 @@ pub fn get_all_references_for_keyword(
         references,
     )]
 }
-
-// Go: ls/findallreferences.go:1637 getPossibleSymbolReferenceNodes
-// PORT: the crate prelude also exports the checker/services.go function of
-// this name; this file uses its own, as Go package `ls` does.
-pub fn get_possible_symbol_reference_nodes(
-    source_file: Node,
-    symbol_name: &str,
-    container: Node,
-) -> Vec<Node> {
-    // core.MapNonNil
-    let mut result: Vec<Node> = Vec::new();
-    for pos in get_possible_symbol_reference_positions(source_file, symbol_name, container) {
-        let reference_location = astnav::get_touching_property_name(source_file, pos);
-        if reference_location != source_file {
-            result.push(reference_location);
-        }
-    }
-    result
-}
-
-// Go: ls/findallreferences.go:1646 getPossibleSymbolReferencePositions
-// PORT: Go has the same body in checker/services.go:655. The port keeps one copy, in
-// checker/services.rs (the lower crate), and re-exports it here.
-pub use crate::checker::services::get_possible_symbol_reference_positions;
 
 // Go: ls/findallreferences.go:1692 findFirstJsxNode
 // findFirstJsxNode recursively searches for the first JSX element, self-closing element, or fragment
@@ -1350,7 +1326,7 @@ impl<'c, P: ProgramView> RefState<'c, P> {
         }
 
         for position in
-            get_possible_symbol_reference_positions(source_file, &search.text, container)
+            astnav::get_possible_symbol_reference_positions(source_file, &search.text, container)
         {
             self.get_references_at_location(source_file, position, search, add_references_here);
         }
@@ -2265,20 +2241,20 @@ mod tests {
     // PORT: no Go test. Go searches the Go bytes of the text. The text is in
     // the source form, where a lone surrogate is 3 invalid byte units, and a
     // string literal's name in the value form, where it is one surrogate unit
-    // (see `scanner_util::GO_STRING_MARKER`). The bytes next to a match are
-    // Go bytes: 0xC5 (`Å`) and 0xFF (`ÿ`) are identifier parts, 0x80 is not.
-    // The checker's copy of the search gives the same positions.
+    // (see `scanner_util::GO_STRING_MARKER`). The runes next to a match decide
+    // (ts#65478): an invalid byte is U+FFFD, which is no identifier part.
     #[test]
     fn possible_reference_positions_search_go_bytes() {
         let mut lone = String::new();
         push_js_string_rune(&mut lone, 0xD800);
-        let cases: [(&[u8], &str, &[i32]); 3] = [
+        let cases: [(&[u8], &str, &[i32]); 4] = [
             (
                 b"a = \"\xed\xa0\x80\"; b = \"\xed\xa0\x80\";",
                 &lone,
                 &[5, 16],
             ),
-            (b"\xc5foo foo\x80 foo\xff", "foo", &[5]),
+            (b"\xc5foo foo\x80 foo\xff", "foo", &[1, 5, 10]),
+            ("\u{e9}foo foo\u{e9} foo foo\u{b7}".as_bytes(), "foo", &[12]),
             // A real U+FDD0 is M + M in both forms.
             ("x\u{FDD0}y \u{FDD0}y".as_bytes(), "\u{FDD0}\u{FDD0}y", &[6]),
         ];
@@ -2293,20 +2269,12 @@ mod tests {
                 crate::ast::FileText::new(text.clone(), false),
                 ScriptKind::TS,
             );
-            let got = get_possible_symbol_reference_positions(file.root, name, Node::NIL);
+            let got = astnav::get_possible_symbol_reference_positions(file.root, name, Node::NIL);
             let want: Vec<i32> = want.iter().map(|&g| port_byte_offset(&text, g)).collect();
             assert_eq!(got, want, "{bytes:?} {name:?}");
-            // Go checker/services.go:655, the identifier search of
-            // `IsSymbolReferencedInFile`, has the same body.
-            let checker_got = crate::checker::services::get_possible_symbol_reference_positions(
-                file.root, name, file.root,
-            );
-            assert_eq!(checker_got, want, "checker: {bytes:?} {name:?}");
         }
-        // A container that does not start the text: as in Go, the first
-        // index is relative to it and is used as an absolute position. Here
-        // that is Go offset 11, inside an `é` (0xC3 before it) or after an
-        // invalid byte 0xFF, both identifier parts, so it is no match.
+        // A container that does not start the text: the positions are
+        // positions in the text.
         let cases: [(&[u8], i32, &[i32]); 2] = [
             (
                 "let ééééé = 1;function f(x = 1) { return x; }".as_bytes(),
@@ -2336,7 +2304,7 @@ mod tests {
                 .parent();
             assert_eq!(function.kind(), SyntaxKind::FunctionDeclaration);
             assert_eq!(function.pos(), port_byte_offset(&text, go_container_pos));
-            let got = get_possible_symbol_reference_positions(file.root, "x", function);
+            let got = astnav::get_possible_symbol_reference_positions(file.root, "x", function);
             let want: Vec<i32> = want.iter().map(|&g| port_byte_offset(&text, g)).collect();
             assert_eq!(got, want, "{bytes:?}");
         }

@@ -9,6 +9,8 @@ use crate::astnav::prelude::*;
 use crate::frontend::core_binarysearch::binary_search_unique_func;
 use crate::frontend::scanner::Scanner;
 use crate::frontend::scanner::scanner_ls;
+use crate::gostd::strings::memmem;
+use std::borrow::Cow;
 use std::cell::Cell;
 
 // Go: astnav/tokens.go:12 shouldRescanLessThanLessThanToken
@@ -41,6 +43,130 @@ pub fn get_touching_property_name(source_file: Node, position: i32) -> Node {
                 || is_private_identifier(node)
         }),
     )
+}
+
+// Go: astnav/tokens.go:32 GetPossibleSymbolReferenceNodes
+pub fn get_possible_symbol_reference_nodes(
+    source_file: Node,
+    symbol_name: &str,
+    container: Node,
+) -> Vec<Node> {
+    // core.MapNonNil
+    let mut result = Vec::new();
+    for pos in get_possible_symbol_reference_positions(source_file, symbol_name, container) {
+        let reference_location = get_touching_property_name(source_file, pos);
+        if reference_location.is_some() && reference_location != source_file {
+            result.push(reference_location);
+        }
+    }
+    result
+}
+
+/// The first or the last char of a text, as Go `utf8.DecodeRuneInString` and
+/// `DecodeLastRuneInString`: a byte that is not valid UTF-8 is U+FFFD.
+fn rune_at_edge(text: &[u8], last: bool) -> char {
+    (1..=text.len().min(4))
+        .find_map(|size| {
+            let part = if last {
+                &text[text.len() - size..]
+            } else {
+                &text[..size]
+            };
+            std::str::from_utf8(part).ok()?.chars().next()
+        })
+        .unwrap_or(char::REPLACEMENT_CHARACTER)
+}
+
+// Go: astnav/tokens.go:41 GetPossibleSymbolReferencePositions
+// PORT: Go indexes the text by byte. The search runs on the bytes, because
+// `position + symbolNameLength + 1` can fall inside a multi-byte character,
+// where a `&str` slice would panic.
+// PORT: Go searches the Go bytes. The text is in the source form and a
+// string literal's name in the value form (see
+// `scanner_util::GO_STRING_MARKER`): a lone surrogate is 3 invalid byte
+// units in the text and one surrogate unit in the name, so a port search
+// does not find it. A name with a marker unit, or with a char that can be
+// the second char of one (lead byte 0xF4), is searched on the Go bytes
+// (`go_string_bytes`) and the Go positions are mapped back
+// (`port_byte_offset`, with one scan for all of them: `GoOffsets`).
+// Otherwise the port search finds the same positions: each is a match of
+// whole chars. A marker unit next to a match is no identifier part, and
+// neither is the U+FFFD that Go reads there.
+// PERF: Go `strings.Index` is one `memmem::Finder`, built once per call. It
+// returns the same first index. A byte-by-byte compare cost 29% to 56% of
+// find-references time on large files such as lib.dom.d.ts.
+pub fn get_possible_symbol_reference_positions(
+    source_file: Node,
+    symbol_name: &str,
+    container: Node,
+) -> Vec<i32> {
+    let mut positions: Vec<i32> = Vec::new();
+
+    // TODO: Cache symbol existence for files to save text search
+    // Also, need to make this work for unicode escapes.
+
+    // Be resilient in the face of a symbol with no name or zero length name
+    if symbol_name.is_empty() {
+        return positions;
+    }
+
+    let port_text = source_file_text(source_file);
+
+    let container = if container.is_nil() {
+        source_file
+    } else {
+        container
+    };
+
+    let go_search =
+        contains_go_string_marker(symbol_name) || symbol_name.as_bytes().contains(&0xF4);
+    let (text, symbol_name, container_pos, end_pos) = if go_search {
+        (
+            go_string_bytes(&port_text),
+            go_string_bytes(symbol_name),
+            go_byte_offset(&port_text, container.pos()),
+            go_byte_offset(&port_text, container.end()),
+        )
+    } else {
+        (
+            Cow::Borrowed(port_text.as_bytes()),
+            Cow::Borrowed(symbol_name.as_bytes()),
+            container.pos(),
+            container.end(),
+        )
+    };
+    let source_length = text.len();
+    let symbol_name_length = symbol_name.len();
+    let finder = memmem::Finder::new(&symbol_name);
+
+    let mut start_index = container_pos as usize;
+    while let Some(found_index) = finder.find(&text[start_index..]) {
+        let position = start_index + found_index;
+        if position >= end_pos as usize {
+            break;
+        }
+        // We found a match. Make sure the runes before and after it are not identifier parts.
+        let end_position = position + symbol_name_length;
+        if (position == 0 || !is_identifier_part(rune_at_edge(&text[..position], true)))
+            && (end_position == source_length
+                || !is_identifier_part(rune_at_edge(&text[end_position..], false)))
+        {
+            // Found a real match.  Keep searching.
+            positions.push(position as i32);
+        }
+        start_index = position + symbol_name_length + 1;
+        if start_index > source_length {
+            break;
+        }
+    }
+
+    if go_search {
+        let offsets = GoOffsets::new(&port_text);
+        for position in &mut positions {
+            *position = offsets.port_offset(*position);
+        }
+    }
+    positions
 }
 
 // Go: astnav/tokens.go:30 GetTouchingToken

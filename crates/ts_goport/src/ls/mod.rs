@@ -125,10 +125,7 @@ pub mod prelude {
 
     // Names that the crate prelude also exports. The package item wins.
     pub use super::callhierarchy::is_variable_like;
-    pub use super::findallreferences_p2::{
-        get_possible_symbol_reference_nodes, get_possible_symbol_reference_positions,
-        is_method_or_accessor,
-    };
+    pub use super::findallreferences_p2::is_method_or_accessor;
     pub use super::utilities::{
         get_meaning_from_declaration, is_export_specifier_alias, is_jump_statement_target,
         is_label_of_labeled_statement, is_no_substitution_template_literal,
