@@ -424,7 +424,11 @@ impl Pass {
         let more = 1..crate::fast_mode::store_workers();
         let mut more = with_checker_at(me, |checker| {
             checker.is_stopped = Some(OfThreads::clone(&self.stopped));
-            self.lock().foreign = checker.foreign_nodes.get().cloned();
+            let foreign = checker.foreign_nodes.get().cloned();
+            if let Some(foreign) = &foreign {
+                foreign.begin_pass(|file| self.position.get(file).copied().flatten().is_some());
+            }
+            self.lock().foreign = foreign;
             let more = more.map(|_| {
                 let mut other = Box::new(checker.worker());
                 other.is_stopped.clone_from(&checker.is_stopped);

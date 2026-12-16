@@ -41,6 +41,7 @@ use goport_cell::list::Word;
 use goport_cell::once::OnceLock;
 use goport_cell::store_only::StoreOnly;
 use std::cell::Cell;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// What the check of a file makes, and what it has checked.
@@ -272,10 +273,16 @@ pub(crate) enum Once {
 }
 
 /// The nodes that a thread found in the files of other jobs, by the index of
-/// the file. The job of the file checks them. `None`: the file is not checked.
-// PERF: most files have none, so their memory comes with the first one. To
-// write it for all files took 1 ms for VS Code, before the first check.
-pub(crate) struct ForeignNodes(Vec<Option<OnceLock<Box<Mutex<NodesOfFile>>>>>);
+/// the file. The job of the file checks them.
+pub(crate) struct ForeignNodes {
+    /// `None`: the program does not check the file.
+    // PERF: most files have none, so their memory comes with the first one. To
+    // write it for all files took 1 ms for VS Code, before the first check.
+    files: Vec<Option<OnceLock<Box<Mutex<NodesOfFile>>>>>,
+    /// True for each of `files` that the running pass does not check, as the
+    /// ones that an incremental check leaves out.
+    without_job: Vec<AtomicBool>,
+}
 
 #[derive(Default)]
 struct NodesOfFile {
@@ -295,14 +302,18 @@ impl ForeignNodes {
     /// With the nodes that the start found.
     pub fn new(start: &FileJob) -> Self {
         let files = crate::program::checked_files();
-        let mut nodes = Self(Vec::new());
+        let mut nodes = Vec::new();
         for &file in &files {
             let index = file.file_index();
-            if nodes.0.len() <= index {
-                nodes.0.resize_with(index + 1, || None);
+            if nodes.len() <= index {
+                nodes.resize_with(index + 1, || None);
             }
-            nodes.0[index] = Some(OnceLock::new());
+            nodes[index] = Some(OnceLock::new());
         }
+        let nodes = Self {
+            without_job: nodes.iter().map(|_| AtomicBool::new(false)).collect(),
+            files: nodes,
+        };
         for file in files {
             if let Some(links) = start.files.find(file)
                 && !links.deferred_nodes.is_empty()
@@ -314,8 +325,21 @@ impl ForeignNodes {
         nodes
     }
 
+    /// A pass starts that checks the files with a `has_job` of true. Each of its
+    /// workers calls this before its first job.
+    pub fn begin_pass(&self, has_job: impl Fn(usize) -> bool) {
+        for (file, without_job) in self.without_job.iter().enumerate() {
+            without_job.store(!has_job(file), Ordering::Relaxed);
+        }
+    }
+
+    fn has_job(&self, file: Node) -> bool {
+        let without_job = self.without_job.get(file.file_index());
+        without_job.is_none_or(|without_job| !without_job.load(Ordering::Relaxed))
+    }
+
     fn of(&self, file: Node) -> Option<std::sync::MutexGuard<'_, NodesOfFile>> {
-        let nodes = self.0.get(file.file_index())?.as_ref()?;
+        let nodes = self.files.get(file.file_index())?.as_ref()?;
         let nodes = nodes.get_or_init(Box::default);
         Some(nodes.lock().unwrap_or_else(PoisonError::into_inner))
     }
@@ -335,7 +359,7 @@ impl ForeignNodes {
     /// check of their file. The check of the file of the error does not find
     /// them again.
     pub fn errors(&self) -> Vec<Diagnostic> {
-        let files = self.0.iter().flatten().filter_map(OnceLock::get);
+        let files = self.files.iter().flatten().filter_map(OnceLock::get);
         files
             .flat_map(|found| {
                 let found = found.lock().unwrap_or_else(PoisonError::into_inner);
@@ -348,7 +372,7 @@ impl ForeignNodes {
     /// and the member.
     pub fn hidden_uses(&self) -> Vec<(usize, Node)> {
         let mut hidden = Vec::new();
-        for found in self.0.iter().flatten().filter_map(OnceLock::get) {
+        for found in self.files.iter().flatten().filter_map(OnceLock::get) {
             let found = found.lock().unwrap_or_else(PoisonError::into_inner);
             let uses = found.uses.iter();
             let uses = uses.filter(|(member, _)| found.unused.contains(member));
@@ -1070,8 +1094,10 @@ impl Checker {
         if file == self.checking_file {
             return false;
         }
-        if self.can_know_loop() || self.finds_alone() {
-            // As for an error (`wait_to_share`).
+        if (self.can_know_loop() || self.finds_alone()) && foreign.has_job(file) {
+            // As for an error (`wait_to_share`). PERF: nobody looks for the
+            // errors of a file without a job, and one such node keeps the type
+            // of a whole function private.
             self.only_for_job();
         } else if let Some(mut found) = foreign.of(file)
             && found.nodes.insert(node)
