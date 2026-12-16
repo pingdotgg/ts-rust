@@ -127,7 +127,7 @@ impl TypeParser<'_> {
             let first = place + 1;
             found.set_pipe_arguments(List::new(&tp.checker.heap, &arguments[first..]));
             found.set_subject_type(tp.effect_fn_return_type(node, first));
-            let mut out_types = List::NIL;
+            let mut out_types = Grow::NIL;
             for i in first..arguments.len() {
                 let step = tp
                     .checker
@@ -135,7 +135,7 @@ impl TypeParser<'_> {
                 let out_type = tp.first_return_type(step);
                 out_types = out_types.push(&tp.checker.heap, out_type);
             }
-            found.set_out_types(out_types);
+            found.set_out_types(out_types.list());
             Some(found)
         })
     }

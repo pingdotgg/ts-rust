@@ -1255,7 +1255,7 @@ fn skip_dts_output_of_composite(
     }
     if new_signature.is_empty() {
         new_signature = compute_hash(
-            get_text_handling_source_map_for_signature(text, data),
+            &get_text_handling_source_map_for_signature(text, data),
             context.hash_with_text,
         );
     }

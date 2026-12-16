@@ -647,13 +647,13 @@ impl NodeFactory {
 
     /// `Nodes::push` of a list.
     #[inline(never)]
-    fn append(&self, list: List<Node>, node: Node) -> List<Node> {
+    fn append(&self, list: Grow<Node>, node: Node) -> Grow<Node> {
         self.with_heap(|heap| list.push(heap, node))
     }
 
     /// `Nodes::extend` of a list.
     #[inline(never)]
-    fn append_all(&self, list: List<Node>, nodes: &[Node]) -> List<Node> {
+    fn append_all(&self, list: Grow<Node>, nodes: &[Node]) -> Grow<Node> {
         self.with_heap(|heap| nodes.iter().fold(list, |list, &node| list.push(heap, node)))
     }
 }
@@ -664,7 +664,7 @@ impl NodeFactory {
 ///
 /// It is not `Clone`: a copy would see the nodes of a later `push`.
 #[derive(Debug, Default)]
-pub struct Nodes(List<Node>);
+pub struct Nodes(Grow<Node>);
 
 impl Nodes {
     #[must_use]
@@ -728,7 +728,7 @@ impl Nodes {
 
     /// Go `nodes = nodes[:0]`.
     pub fn clear(&mut self) {
-        self.0.clear();
+        *self = Self::new();
     }
 }
 
