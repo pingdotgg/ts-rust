@@ -703,7 +703,9 @@ fn pack(data: &[u8]) -> Vec<u8> {
     let size = u32::try_from(data.len()).expect("data under 4 GB");
     let mut packed = size.to_le_bytes().to_vec();
     packed.extend(if is_wasm() {
-        goport_packed::pack_bytes(data)
+        let packed = goport_packed::pack_bytes(data);
+        assert_eq!(goport_packed::unpack_bytes(&packed, data.len()), data);
+        packed
     } else {
         miniz_oxide::deflate::compress_to_vec(data, 10)
     });
