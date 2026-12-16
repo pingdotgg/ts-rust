@@ -298,7 +298,7 @@ impl ToBuildInfo<'_> {
                 let mut differs = true;
                 if let Some(emitted) = snapshot.emit_signatures.get(&file_path) {
                     let other_text = emitted.signature != info.signature;
-                    differs = other_text || emitted.with_different_options;
+                    differs = emitted.same_options_signature() != info.signature;
                     signature.differs_only_in_dts_map = !other_text;
                     signature.differs_in_options = other_text && emitted.with_different_options;
                     if other_text {
