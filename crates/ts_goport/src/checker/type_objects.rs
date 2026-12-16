@@ -52,11 +52,10 @@ heap_struct! {
         // Go: checker/types.go:786 Type
         flags, set_flags: TypeFlags = 0;
         object_flags, set_object_flags: ObjectFlags = OBJECT_FLAGS, bits;
-        /// The number of this type in its checker, from 1 in creation order
-        /// (`id`). With `SharedRules::heights` the height of this type and
-        /// `IS_HEIGHT`, or 0 before the first question for it
-        /// (`Checker::type_height`).
-        number, set_number: u32 = 8, shared;
+        /// The number of this type in its checker, from 1 in creation order.
+        /// In a store the numbers of all checkers are different, and those of
+        /// one checker still grow (`ObjectIds`).
+        number, set_number: u32 = 8;
         symbol, set_symbol: SymbolId = 12;
         alias, set_alias: TypeAliasId = 16;
         /// The Go struct of the data (`TypeKind`).
@@ -340,6 +339,10 @@ heap_bits! {
     /// PORT: no Go field. `getRestrictiveTypeParameter` made it. The bit of
     /// `contains_error`, which only a mapped type has.
     is_restrictive, set_is_restrictive = 2;
+    // Conditional
+    /// PORT: no Go field. The distributive constraint of the type decided a
+    /// result (`Checker::need_distributive_constraint`).
+    needs_constraint, set_needs_constraint, put_needs_constraint = 0;
     // Object
     /// PORT: no Go field. The constructor of the type set its members, so they
     /// are not lazy (`Checker::for_each_part`). The bit of `is_distributed`.
@@ -736,19 +739,12 @@ casts! { nil_struct:
 // ── Methods of the Go structs ─────────────────────────────────────────
 
 impl TypeId {
-    /// The bit of `number` that says: a height, not an id.
-    pub const IS_HEIGHT: u32 = 1 << 31;
-
     // Go: checker/types.go:827 (*Type).Id
-    /// The name of this type in trace files and in the API. Two types never
-    /// have the same one. With heights it is the handle, which has no order.
+    /// The name of this type in keys, in trace files and in the API. An order
+    /// reads `number`.
+    #[inline(always)]
     pub fn id(self) -> u32 {
-        let number = self.number();
-        if number.wrapping_sub(1) < Self::IS_HEIGHT - 1 {
-            number
-        } else {
-            self.bits()
-        }
+        self.number()
     }
 
     /// A new type of `kind`, all fields but the kind zero. Only the checker

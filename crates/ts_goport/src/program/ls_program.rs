@@ -1051,9 +1051,54 @@ impl SplitInputs {
             })
             .unzip();
         let weights = get_checker_association_weights(&base_weights, &import_counts);
-        let weights = weights.into_iter().map(|weight| weight as u64).collect();
-        let split = Split::new(weights, self.imports(redirect), checker_count);
-        (split.checkers(), Some(split))
+        let split = Split {
+            weights: weights.into_iter().map(|weight| weight as u64).collect(),
+            imports: self.imports(redirect),
+            workers: checker_count,
+            threads: Threads::default(),
+        };
+        // The check of a file gives it to the worker that checks it.
+        let checkers = (0..self.files.len()).map(|i| i % checker_count);
+        (checkers.collect(), Some(split))
+    }
+}
+
+/// True when a resolution whose path is no program file can name one. Only the
+/// program finds it.
+fn has_redirects(program: &NewProgram) -> bool {
+    let mapper = program.mapper();
+    !mapper.source_to_project_reference.is_empty()
+        || !mapper.output_dts_to_project_reference.is_empty()
+        || !mapper.realpath_dts_to_source.borrow().is_empty()
+}
+
+/// The checker that Go gives each file of a program in fast mode.
+// PORT: not in Go.
+// PERF: few programs need it, so the first question makes it, on any thread.
+#[derive(Default)]
+pub(super) struct GoSplit {
+    inputs: OnceLock<(SplitInputs, usize)>,
+    checkers: OnceLock<Vec<usize>>,
+}
+
+impl GoSplit {
+    /// `checker_count`: the one of Go.
+    pub fn plan(&self, program: &NewProgram, checker_count: usize) {
+        if has_redirects(program) {
+            let checkers = || get_checker_associations(program, checker_count);
+            self.checkers.get_or_init(checkers);
+        } else {
+            let inputs = || (SplitInputs::of(program), checker_count);
+            self.inputs.get_or_init(inputs);
+        }
+    }
+
+    /// In the order of the files.
+    pub fn checkers(&self) -> &[usize] {
+        self.checkers.get_or_init(|| {
+            let (inputs, count) = self.inputs.get().expect("a program in fast mode");
+            inputs.associations(*count, |_| None)
+        })
     }
 }
 
@@ -1099,24 +1144,18 @@ pub(super) fn start_checker_associations(program: &NewProgram) {
     if checker_count <= 1 {
         return;
     }
-    {
-        let mapper = program.mapper();
-        if !mapper.source_to_project_reference.is_empty()
-            || !mapper.output_dts_to_project_reference.is_empty()
-            || !mapper.realpath_dts_to_source.borrow().is_empty()
-        {
-            return;
-        }
+    if has_redirects(program) {
+        return;
     }
     let inputs = SplitInputs::of(program);
     let files = Arc::clone(&inputs.files);
-    let shares_files = crate::fast_mode::shares_files();
+    let is_fast = crate::fast_mode::enabled();
     let skip_lib_check = program.options().skip_lib_check.is_true();
     // With no thread, the pool makes the split.
     let Ok(split) = std::thread::Builder::new()
         .name("goport-split".to_string())
         .spawn(crate::core::thread_main(move || {
-            if shares_files {
+            if is_fast {
                 return inputs.fast_split(checker_count, skip_lib_check, |_| None);
             }
             (inputs.associations(checker_count, |_| None), None)
@@ -1147,7 +1186,7 @@ pub(super) fn take_checker_split(program: &NewProgram, checker_count: usize) -> 
             .join()
             .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
     }
-    if crate::fast_mode::shares_files_among(checker_count) {
+    if crate::fast_mode::enabled() {
         let skip_lib_check = program.options().skip_lib_check.is_true();
         return SplitInputs::of(program).fast_split(checker_count, skip_lib_check, |resolved| {
             program.get_source_file_for_resolved_module(resolved)
