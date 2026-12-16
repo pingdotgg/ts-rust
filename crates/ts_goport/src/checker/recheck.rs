@@ -775,6 +775,7 @@ impl Checker {
             K::REGULAR_OBJECT_LITERAL => self.get_regular_type_of_object_literal(t),
             K::PROMISED_TYPE_OF_PROMISE => self.get_promised_type_of_promise(t),
             K::AWAITED_TYPE => self.get_awaited_type_no_alias(t),
+            K::NON_DISTRIBUTED_CONDITIONAL_TYPE => self.get_non_distributed_conditional_type(t),
             // The others depend only on their key.
             _ => t,
         };
