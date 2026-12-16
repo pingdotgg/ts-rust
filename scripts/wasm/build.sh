@@ -9,17 +9,17 @@
 #        WASM_OPT        wasm-opt flags (default: see `opt` below);
 #                        "none" skips wasm-opt and the function order, and
 #                        the module keeps its function names
-# needs: rustup, node. The script gets the pinned tools: the toolchain of the
-#        `wasm` profile through rustup, and binaryen when wasm-opt is not
-#        that version. With WASM_PROFILE=release the toolchain is yours:
+# needs: rustup, node, patch. The script gets the pinned tools: the toolchain
+#        of the `wasm` profile through rustup, and binaryen when wasm-opt is
+#        not that version. With WASM_PROFILE=release the toolchain is yours:
 #        rustup target add wasm32-wasip1
 set -euo pipefail
 repo="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 out="${1:-$repo/npm/wasm/ts_rust.wasm}"
 profile="${WASM_PROFILE:-wasm}"
 target_dir="${CARGO_TARGET_DIR:-$repo/target}"
-tools="$target_dir/wasm-tools"
-mkdir -p "$tools" "$(dirname "$out")"
+mkdir -p "$target_dir/wasm-tools" "$(dirname "$out")"
+tools="$(cd -- "$target_dir/wasm-tools" && pwd)"
 
 cargo_cmd=(cargo)
 # The capped runner needs a systemd user session (Linux hosts such as
@@ -51,6 +51,27 @@ if [[ "$profile" == wasm ]]; then
   parts="$(rustup component list --installed 2>/dev/null || true)"
   [[ "$parts" == *llvm-tools* && "$parts" == *rust-src* && "$parts" == *rust-std-wasm32-wasip1* ]] ||
     rustup toolchain install "$RUSTUP_TOOLCHAIN" --no-self-update --profile minimal -c llvm-tools -c rust-src -t wasm32-wasip1
+  if [[ "$(rustc --version)" != "rustc $RUSTUP_TOOLCHAIN "* ]]; then
+    echo "error: $(command -v rustc) is not the rustc of rustup, so it is not Rust $RUSTUP_TOOLCHAIN" >&2
+    exit 1
+  fi
+  # std.patch: a std without the code that only frees memory. Cargo builds
+  # the std in the directory of this variable. The variable is for the tests
+  # of Cargo, but the toolchain is pinned. Without it, the build needs a copy
+  # of the whole toolchain. Cargo does not see a change in a std, so each
+  # patch has its own directory.
+  patch="$repo/scripts/wasm/std.patch"
+  std="$(rustc --print sysroot)/lib/rustlib/src/rust/library"
+  export __CARGO_TESTS_ONLY_SRC_ROOT="$tools/std-$RUSTUP_TOOLCHAIN-$(cksum <"$patch" | cut -d ' ' -f 1)"
+  if [[ ! -d "$__CARGO_TESTS_ONLY_SRC_ROOT" ]]; then
+    rm -rf "$tools"/std*
+    cp -R "$std" "$tools/std"
+    if ! patch -d "$tools/std" -p1 -F0 -s <"$patch"; then
+      echo "error: $patch does not fit the std of Rust $RUSTUP_TOOLCHAIN ($std)" >&2
+      exit 1
+    fi
+    mv "$tools/std" "$__CARGO_TESTS_ONLY_SRC_ROOT"
+  fi
   # Build std for size, with a panic that is one trap: no panic text, no
   # location, no hook. A Go panic and a panic with a text for the user end
   # the run themselves (gopanic.rs `end_run`).
@@ -68,8 +89,10 @@ if [[ "$profile" == wasm ]]; then
     -Cllvm-args=-inline-call-penalty=40 -Cllvm-args=-inline-memaccess-cost=5
     # A struct copy is one `memory.copy`, not a load and a store per word.
     -Cllvm-args=-max-store-memcpy=1 -Cllvm-args=-max-store-memmove=1
-    # Loop strength reduction adds locals: larger code on wasm.
-    -Cllvm-args=-disable-lsr
+    # Loop strength reduction adds locals: larger code on wasm. So does a
+    # value that moves out of a loop or into a branch, to compute it once.
+    -Cllvm-args=-disable-lsr -Cllvm-args=-disable-licm-promotion
+    -Cllvm-args=-enable-scalar-pre=false -Cllvm-args=-enable-load-pre=false
   )
   # The multivalue ABI: a function returns a pair (a slice, an Option) as
   # two wasm results, not through memory. rustc has no option for it, but
@@ -101,10 +124,12 @@ fi
 # --flatten --rereloop builds the control flow of each function again from
 # its basic blocks, and -O1 -Oz then shrink it.
 # No local-cse: a value in a local in place of a second load makes the module
-# 27 KB smaller, but 7 KB larger with brotli and 8 KB with gzip.
+# 17 KB smaller, but 6 KB larger with gzip and with brotli.
+# --generate-global-effects: the next passes know what a function changes.
 # -ocimfs 20: a function with one caller stays a function, unless it is very
 # small. gzip and brotli then find more matches.
-opt="${WASM_OPT:--lmu -Oz --flatten --rereloop -O1 -Oz -ocimfs 20 --skip-pass=local-cse}"
+opt="${WASM_OPT:--lmu --generate-global-effects -Oz --flatten --rereloop -O1 --generate-global-effects -Oz
+  -ocimfs 20 --skip-pass=local-cse}"
 if [[ "$opt" != none && "$(wasm-opt --version 2>/dev/null)" != "wasm-opt version 134"* ]]; then
   binaryen=version_134.a
   case "$(uname -sm)" in
@@ -136,6 +161,7 @@ remaps=("$repo/=" "$sysroot/lib/rustlib/src/rust=/rustc/$commit")
 for registry in "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/; do
   [[ -d "$registry" ]] && remaps+=("$registry=")
 done
+[[ -z "${__CARGO_TESTS_ONLY_SRC_ROOT:-}" ]] || remaps+=("$__CARGO_TESTS_ONLY_SRC_ROOT=/rustc/$commit/library")
 for remap in "${remaps[@]}"; do
   [[ "$remap" == *[[:space:]]* ]] || rustflags="${rustflags:+$rustflags }--remap-path-prefix=$remap"
 done
@@ -152,19 +178,13 @@ fi
 if [[ "$opt" == none ]]; then
   cp "$built" "$out"
 else
-  # The order of the functions changes the compressed size a lot (see
-  # order-functions.mjs). wasm-opt --reorder-functions made it worse.
-  # 1. strip: wasm-opt's choices depend on the function names.
-  # 2. wasm-opt: optimize.
-  # 3. order: name each function with its position in the new order.
-  # 4. Reorder, and strip the names. -s 2 runs no pass, but lets the writer
-  #    optimize the stack IR as the -Oz run did (else about 8 KB larger).
+  # The order of the functions and the numbers of their locals change the
+  # compressed size a lot (see order-functions.mjs). wasm-opt
+  # --reorder-functions made it worse.
   node "$repo/scripts/wasm/order-functions.mjs" strip "$built" "$tmp/stripped.wasm"
   # shellcheck disable=SC2086
   wasm-opt $opt "${features[@]}" "$tmp/stripped.wasm" -o "$tmp/opt.wasm"
-  node "$repo/scripts/wasm/order-functions.mjs" order "$tmp/opt.wasm" "$tmp/ordered.wasm"
-  wasm-opt -s 2 --reorder-functions-by-name "${features[@]}" --strip-debug --strip-producers \
-    "$tmp/ordered.wasm" -o "$out"
+  node "$repo/scripts/wasm/order-functions.mjs" order "$tmp/opt.wasm" "$out"
 fi
 
 # The module must not hold a mapped build path (see remaps above).

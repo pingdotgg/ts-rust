@@ -3,7 +3,6 @@
 //! types, reachability, post-super analysis and assignment marking.
 
 use crate::prelude::*;
-use goport_cell::writers::allow;
 
 impl Checker {
     // Go: checker/flow.go:1876 getReferenceRoot
@@ -643,7 +642,9 @@ impl Checker {
         if t.is_some() {
             return t;
         }
-        self.get_type_of_expression(node)
+        // It can report an error that the check of the variable does not have
+        // (`getQuickTypeOfExpression`), and only who comes before that check.
+        self.report_first(|c| c.get_type_of_expression(node))
     }
 
     // Go: checker/flow.go:2273 getInitialTypeOfBindingElement
@@ -1346,7 +1347,7 @@ impl Checker {
                             self.links.mark_last_assignment(links, last_assignment_pos);
                         }
                         if assignment_kind == AssignmentKind::DEFINITE {
-                            allow(|| links.set_has_definite_assignment(true));
+                            links.set_has_definite_assignment(true);
                         }
                     }
                 }

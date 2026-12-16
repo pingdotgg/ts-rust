@@ -3,7 +3,7 @@
 
 use super::checker_p32::as_strs;
 use crate::prelude::*;
-use smallvec::SmallVec;
+use goport_cell::small::SmallVec;
 
 /// What `enter_check_expression` saved for `exit_check_expression`: the
 /// trace event (it ends when this drops) and Go `saveCurrentNode`.
@@ -1038,7 +1038,7 @@ impl Checker {
         } else {
             self.error_type
         };
-        let resolved_symbol = self.get_resolved_symbol_or_nil(node);
+        let resolved_symbol = self.linked_property(node);
         let flow_type = self.get_flow_type_of_access_expression(
             node,
             resolved_symbol,

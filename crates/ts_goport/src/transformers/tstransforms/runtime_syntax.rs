@@ -783,7 +783,7 @@ impl RuntimeSyntaxTransformer<'_> {
         if !self.is_export_of_namespace(node) {
             //  export var ${name} = ${moduleReference};
             //  var ${name} = ${moduleReference};
-            let var_decl = f.new_plain_variable(node.name() /*type*/, module_reference);
+            let var_decl = f.new_plain_variable(node.name(), module_reference);
             ec.set_original(var_decl, node);
             let var_list =
                 f.new_variable_declaration_list(f.new_node_list(&[var_decl]), NodeFlags::NONE);

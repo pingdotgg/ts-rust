@@ -3,7 +3,7 @@
 
 use crate::jsnum::Number;
 use crate::prelude::*;
-use smallvec::SmallVec;
+use goport_cell::small::SmallVec;
 use std::borrow::Cow;
 
 // Go: checker/checker.go:29773 maxTemplateLiteralTypeLength, maxTemplateLiteralTypeSpans
@@ -13,9 +13,7 @@ use std::borrow::Cow;
 const MAX_TEMPLATE_LITERAL_TYPE_LENGTH: usize = 50_000_000;
 const MAX_TEMPLATE_LITERAL_TYPE_SPANS: usize = 100_000;
 
-/// The texts for `get_template_literal_type` from a caller that owns them.
-// SIZE: the function has a copy for each type of text (2 KB). With this it
-// has two: `Name`, which is hot, and `&str`.
+/// The texts for `get_template_literal_type`.
 pub(super) fn as_strs<T: AsRef<str>>(texts: &[T]) -> SmallVec<[&str; 8]> {
     texts.iter().map(AsRef::as_ref).collect()
 }
@@ -229,11 +227,7 @@ impl Checker {
     }
 
     // Go: checker/checker.go:29777 getTemplateLiteralType
-    pub fn get_template_literal_type<T: AsRef<str>>(
-        &mut self,
-        texts: &[T],
-        types: &[TypeId],
-    ) -> TypeId {
+    pub fn get_template_literal_type(&mut self, texts: &[&str], types: &[TypeId]) -> TypeId {
         let union_index = types
             .iter()
             .position(|t| t.flags().intersects(TypeFlags::NEVER | TypeFlags::UNION));
@@ -289,10 +283,10 @@ impl Checker {
                 | TypeFlags::VOID.bits()
                 | TypeFlags::NON_PRIMITIVE.bits(),
         );
-        let mut capacity: usize = texts.iter().map(|text| text.as_ref().len()).sum();
+        let mut capacity: usize = texts.iter().map(|text| text.len()).sum();
         for &t in types {
             if t.flags().intersects(STRING_SPAN) {
-                capacity = texts[0].as_ref().len();
+                capacity = texts[0].len();
                 break;
             }
             if t.flags().intersects(TypeFlags::STRING_LITERAL) {
@@ -300,16 +294,16 @@ impl Checker {
             }
         }
         let mut buf = String::with_capacity(capacity.min(MAX_TEMPLATE_LITERAL_TYPE_LENGTH + 1));
-        buf.push_str(texts[0].as_ref());
+        buf.push_str(texts[0]);
         let mut text_length = 0usize; // combined length of the segments already moved into newTexts
         let mut too_large = false;
         // PORT: Go uses a recursive closure `addSpans` that captures `sb`,
         // `newTypes`, `newTexts`, `textLength` and `tooLarge`. Here the
         // captured state is passed explicitly. `text_length` is in Go bytes.
         #[allow(clippy::too_many_arguments)]
-        fn add_spans<T: AsRef<str>>(
+        fn add_spans(
             c: &mut Checker,
-            texts: &[T],
+            texts: &[&str],
             types: &[TypeId],
             buf: &mut String,
             ends: &mut SmallVec<[usize; 5]>,
@@ -321,13 +315,13 @@ impl Checker {
                 let flags = t.flags();
                 if flags.intersects(TypeFlags::LITERAL | TypeFlags::NULL | TypeFlags::UNDEFINED) {
                     c.get_template_string_for_type(t, buf);
-                    buf.push_str(texts[i + 1].as_ref());
+                    buf.push_str(texts[i + 1]);
                 } else if flags.intersects(TypeFlags::TEMPLATE_LITERAL) {
                     let inner_texts = t.as_template_literal_type().texts();
                     buf.push_str(inner_texts[0].as_str());
                     if !add_spans(
                         c,
-                        &inner_texts,
+                        &as_strs(&inner_texts),
                         &t.types(),
                         buf,
                         ends,
@@ -337,7 +331,7 @@ impl Checker {
                     ) {
                         return false;
                     }
-                    buf.push_str(texts[i + 1].as_ref());
+                    buf.push_str(texts[i + 1]);
                 } else if c.is_generic_index_type(t) || c.is_pattern_literal_placeholder_type(t) {
                     new_types.push(t);
                     // Go: `textLength += sb.Len()`, the Go bytes of the segment
@@ -345,7 +339,7 @@ impl Checker {
                     let sb_start = ends.last().copied().unwrap_or(0);
                     *text_length += go_len(&buf[sb_start..]);
                     end_template_text(buf, ends);
-                    buf.push_str(texts[i + 1].as_ref());
+                    buf.push_str(texts[i + 1]);
                 } else {
                     return false;
                 }
@@ -421,7 +415,7 @@ impl Checker {
                 text
             })
             .collect();
-        debug_assert_eq!(key, get_template_type_key(&new_texts, &new_types));
+        debug_assert_eq!(key, get_template_type_key(&as_strs(&new_texts), &new_types));
         let t = self.new_template_literal_type(&new_texts, &new_types);
         self.tables
             .template_literal_types

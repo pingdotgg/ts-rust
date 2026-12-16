@@ -42,7 +42,7 @@ pub fn node_module_package_root_for_directory(resolved: &str) -> String {
 // the string is normalized first, as Go `ParseNodeModuleFromPath` did before
 // ts#64544.
 fn parse_node_module_package_root(path: &str, is_directory: bool) -> String {
-    let path = normalize_path(path);
+    let path = normalize_path_cow(path);
     let Some(idx) = path.rfind("/node_modules/") else {
         return String::new();
     };

@@ -18,6 +18,7 @@ pub use crate::program::*;
 pub use crate::pseudochecker;
 pub use crate::scanner_util::*;
 pub use crate::unported;
+pub use goport_cell::frees::{Frees, frees};
 pub use goport_cell::heap::Bump;
 #[cfg(target_family = "wasm")]
 pub use goport_cell::heap::nil_is_zero;

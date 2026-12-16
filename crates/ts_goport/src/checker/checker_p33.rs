@@ -5,8 +5,7 @@
 
 use crate::jsnum::Number;
 use crate::prelude::*;
-use goport_cell::writers::allow;
-use smallvec::{SmallVec, smallvec};
+use goport_cell::small::{SmallVec, smallvec};
 
 impl Checker {
     // Go: checker/checker.go:30564 getContextualTypeForObjectLiteralElement
@@ -330,10 +329,8 @@ impl Checker {
                 last = i as i32;
             }
         }
-        allow(|| {
-            links.set_first_spread(first + 2);
-            links.set_last_spread(last + 2);
-        });
+        links.set_first_spread(first + 2);
+        links.set_last_spread(last + 2);
         (first, last)
     }
 
@@ -369,7 +366,7 @@ impl Checker {
         if decorator_signature.is_nil() {
             let frame = self.begin();
             decorator_signature = self.any_signature;
-            self.set_unfinished(slot, decorator_signature);
+            self.set_unfinished_cycle(slot, decorator_signature);
             match node.kind() {
                 SyntaxKind::ClassDeclaration | SyntaxKind::ClassExpression => {
                     // For a class decorator, the `target` is the type of the class (e.g. the
@@ -577,7 +574,7 @@ impl Checker {
         if decorator_signature.is_nil() {
             let frame = self.begin();
             decorator_signature = self.any_signature;
-            self.set_unfinished(slot, decorator_signature);
+            self.set_unfinished_cycle(slot, decorator_signature);
             match node.kind() {
                 SyntaxKind::ClassDeclaration | SyntaxKind::ClassExpression => {
                     // Class decorators have a `context` of `ClassDecoratorContext<Class>`, where the `Class` type
@@ -1172,10 +1169,18 @@ impl Checker {
                 return rest_type;
             }
         }
-        if name_type.is_nil() {
+        // PERF: most types have no index signature. Without a store the literal
+        // type is made first in any case: the later types get their ids after it.
+        if name_type.is_nil() && !self.has_frames() {
             name_type = self.get_string_literal_type(name);
         }
         let infos = self.get_index_infos_of_structured_type(t);
+        if infos.is_empty() {
+            return TypeId::NIL;
+        }
+        if name_type.is_nil() {
+            name_type = self.get_string_literal_type(name);
+        }
         let index_info = self.find_applicable_index_info(infos, name_type);
         if index_info.is_nil() {
             return TypeId::NIL;

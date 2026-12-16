@@ -1,7 +1,7 @@
 use crate::checker::infer_memo::{InferenceAction, InferenceCall};
 use crate::checker::inference_p2::NormalizedSlot;
 use crate::prelude::*;
-use smallvec::SmallVec;
+use goport_cell::small::{SmallVec, smallvec};
 
 // PORT: Go `*InferenceState` is pooled on the checker
 // (`Checker::freeinference_state: Option<Rc<RefCell<InferenceState>>>`).
@@ -54,6 +54,10 @@ impl FlatKey for InferenceKey {
 /// the pair as one word and `(generation << 1) | answer`; a slot of an
 /// earlier inference on this pooled state has another generation, so
 /// nothing is cleared between inferences.
+///
+/// In a store a hit needs no `depends_on`: no computation that begins inside
+/// of an inference has its state. So the one that finds an answer has put it
+/// there, and depends on all that the answer has read.
 pub struct DefinitelyUnrelatedCache {
     slots: Box<[(u64, u64); Self::SLOTS]>,
     /// The `lazy::changes` of the answers.
@@ -1387,7 +1391,7 @@ impl Checker {
             };
             // PERF: the flags and the unmatched list below are temporaries,
             // so they live on the stack up to 16 and 8 entries.
-            let mut matched: SmallVec<[bool; 16]> = smallvec::smallvec![false; sources.len()];
+            let mut matched: SmallVec<[bool; 16]> = smallvec![false; sources.len()];
             let mut inference_circularity = false;
             let mut unsure = false;
             // First infer to types that are not naked type variables. For each source type we

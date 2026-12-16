@@ -44,23 +44,47 @@ pub fn is_time_to_count(count: u32) -> bool {
 /// The note of `PERIOD` instantiations. All others are the word of a `CostId`.
 const TICK: u32 = 0;
 
+const RECENT: usize = 64;
+
 /// What the check of one file knows about costs.
-#[derive(Default)]
 pub(super) struct Costs {
     /// The slots whose cost the file has paid, or made itself.
     known: FxHashSet<u64>,
+    /// Costs of slots in `known`, each at the place of its number.
+    // PERF: a file reads most costs many times.
+    recent: [u32; RECENT],
     /// The expression that all notes are of (`Checker::expression`), and what
     /// it has paid for the values of other files.
     expression: (u32, u32),
     paid: u32,
     /// `total_instantiation_count` at the last `TICK`.
     ticked: u32,
+    /// `Checker::cost_reads`.
+    reads: u64,
+}
+
+impl Default for Costs {
+    fn default() -> Self {
+        Self {
+            known: FxHashSet::default(),
+            recent: [0; RECENT],
+            expression: (0, 0),
+            paid: 0,
+            ticked: 0,
+            reads: 0,
+        }
+    }
 }
 
 impl Costs {
     /// All costs are new again, for the check of another file.
     pub(super) fn forget(&mut self) {
         self.known.clear();
+        self.recent = [0; RECENT];
+    }
+
+    fn recent(&mut self, id: CostId) -> &mut u32 {
+        &mut self.recent[id.word() as usize % RECENT]
     }
 }
 
@@ -84,7 +108,7 @@ impl Checker {
 
     /// A memo has the result of `n` instantiations that Go does here.
     #[inline]
-    pub(super) fn add_instantiations(&mut self, n: u32) {
+    pub(crate) fn add_instantiations(&mut self, n: u32) {
         let first = self.instantiation_count;
         self.instantiation_count += n;
         self.total_instantiation_count += n;
@@ -142,10 +166,34 @@ impl Checker {
         self.pay(id, !is_own);
     }
 
+    /// Moves when a value with a cost is read. Each file must pay for it. So a
+    /// memo that lives longer than the check of a file gives work with such a
+    /// read only to the same file.
+    #[inline]
+    pub(super) fn cost_reads(&self) -> u64 {
+        if self.has_frames() {
+            self.frames.costs.borrow().reads
+        } else {
+            0
+        }
+    }
+
+    /// A memo gives work that has read a value with a cost.
+    #[cold]
+    pub(super) fn repeat_cost_read(&self) {
+        self.frames.costs.borrow_mut().reads += 1;
+    }
+
     /// After `note`. `counts` is false when this file has done the same work
     /// itself.
     fn pay(&self, id: CostId, counts: bool) {
         let mut costs = self.frames.costs.borrow_mut();
+        costs.reads += 1;
+        let recent = costs.recent(id);
+        if *recent == id.word() {
+            return;
+        }
+        *recent = id.word();
         let mut steps = 0;
         let mut parts = Vec::new();
         let mut next = Some(id);

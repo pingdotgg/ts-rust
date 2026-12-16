@@ -2,13 +2,14 @@
 
 use super::mapper::init_inference_type_mapper;
 use crate::prelude::*;
-use smallvec::SmallVec;
+use goport_cell::small::SmallVec;
 
 /// PERF (identmatch1, not in Go): the slot of one member in
 /// `infer_from_identical_types` (`normalize_for_matching`). `normalized` is
 /// the kept normalized type, NIL until one is kept. `resolves` is the
 /// `Checker::empty_anonymous_resolves` count when it was kept: the type is
-/// used only while that count is the same.
+/// used only while that count is the same. As with `DefinitelyUnrelatedCache`,
+/// only the computation that has kept it finds it.
 #[derive(Clone, Copy)]
 pub(crate) struct NormalizedSlot {
     normalized: TypeId,

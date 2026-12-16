@@ -8,7 +8,6 @@ use crate::checker::recheck::Call;
 use crate::jsnum::Number;
 use crate::prelude::*;
 use goport_cell::atom::Known;
-use goport_cell::writers::allow;
 
 const ZERO: Known = Known::new("0");
 const LENGTH: Known = Known::new("length");
@@ -1118,13 +1117,12 @@ impl Checker {
             } else {
                 self.create_computed_enum_type(symbol)
             };
-            if enum_type.flags().intersects(TypeFlags::UNION) {
-                // Another thread can have made the union, for the same symbol.
-                allow(|| {
-                    enum_type.set_flags(enum_type.flags() | TypeFlags::ENUM_LITERAL);
-                    enum_type.set_symbol(symbol);
-                });
-            }
+            // Go sets `ENUM_LITERAL` and the symbol of a union here
+            // (`get_union_type_from_sorted_list`).
+            debug_assert!(
+                !enum_type.flags().intersects(TypeFlags::UNION) || enum_type.symbol() == symbol,
+                "the union of an enum has no symbol"
+            );
             enum_type = self.finish(frame, declared_type, enum_type);
         }
         enum_type
@@ -1136,8 +1134,11 @@ impl Checker {
         let value = self.find_enum_member_links(node).value();
         if self.get_optional(value).is_nil() {
             // The running computation of the parent did not come to `node`.
-            // Who asks for the type of the enum first gets a value.
-            self.first_decides();
+            // Who asks for the type of the enum first gets a value. This is no
+            // silent sign: in one order of the files each file has the errors
+            // that it has alone, in another order one file has not, and then
+            // the whole program is checked. Go has other errors in the two.
+            self.reach_limit();
         }
         self.enum_member_value(node)
     }
@@ -1474,8 +1475,9 @@ impl Checker {
         let is_other_enum = location.parent() != declaration.parent();
         if is_other_enum && self.is_unfinished(EnumValues(declaration.parent())) {
             // A circle of enums. A member that has a value here has none for
-            // who enters the circle at the other enum.
-            self.first_decides();
+            // who enters the circle at the other enum. No silent sign, as in
+            // `get_enum_member_value`.
+            self.reach_limit();
         }
         let value = self.get_enum_member_value(declaration);
         if is_other_enum {
