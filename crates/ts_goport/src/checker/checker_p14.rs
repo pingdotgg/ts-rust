@@ -306,6 +306,12 @@ impl Checker {
         if self.has_frames() && check_mode.intersects(early) {
             self.job.early_assertion_types.insert(node, expr_type);
         } else {
+            if check_mode.intersects(CheckMode::FORCE_TUPLE) {
+                // The text of an error about an argument checks its elements again
+                // and makes tuples of the arrays. Who reads the signature of the
+                // call does not see that.
+                self.only_for_job();
+            }
             self.job.assertion_types.insert(node, expr_type);
             self.job.early_assertion_types.remove(&node);
         }
