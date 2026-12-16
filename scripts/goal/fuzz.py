@@ -1285,6 +1285,18 @@ readonly [...(«t»)[], «t», «t»]
 ((<X>() => X extends «t» ? 1 : 2) extends (<X>() => X extends «t» ? 1 : 2) ? «t» : «t»)
 ((«t») extends («t») ? «t» : «t»)
 Uncapitalize<`${«ks»}${«ks»}`>
+`${«t»}`
+`${«t»}-${«s»}`
+`x${«t»}${«t»}`
+((«t») extends `${string}-${infer X extends «t»}` ? `${X}x` : never)
+((«t») extends `${infer X extends «t»}${infer Y}` ? `${Y}${X}` : «t:X»)
+{ [K in «keys» as «t:K»]: K }
+{ [K in «keys» as `${K}-${«s» | «s»}`]: «t:K» }
+{ [K in «t»]: «t:K» }
+{ [K in «t» as «t:K»]?: K }
+(«t»)[«t»]
+Lowercase<(«t») & string>
+keyof { [K in keyof («t») as `${K & string}1`]: («1»)[K] }
 """.strip().split("\n")
 MORE_MEMBERS = MEMBER_FORMS + """
 [«lb»]: «t»
@@ -2288,11 +2300,25 @@ def jsx_module(rng):
     return "\n".join(head + lines) + "\nexport {};\n"
 
 
+REFERENCES = "o.a.c o.a.b o.a.b?.v o.a.b!.v o.d.v o.d o.a o.d.w o.d.w?.v o.a['c'] o['a'].c o.d.kind v kind u o.a.b?.w?.w?.v (o.a.c)".split()
+# Statements that narrow a reference, or must not: 9 is a number.
+NARROW = ["if («e» === 9) «f»;", "if (typeof «e» === \"string\") «f»; else «e»;", "if (isS(«e»)) «f»;", "is(«e»);", "is(«e» !== 9);", "if (!«e») no();", "«e» && «f»;", "«e» ?? «f»;",
+          "if (o.d.kind === 9) { o.d.v; «f»; } else o.d;", "if (kind === 9) v;", "switch (o.d.kind) { case 9: o.d.v; break; case 1: «f»; default: «e»; }", "o.a.c = 9;", "o.a.c = \"9\";", "o.a.b = o.d;",
+          "o.d = { kind: 9, v: null! };", "o.a = o.a;", "for (;;) { if («e») break; «f»; }", "try { «e»; o.a.c = 9; } finally { «f»; }", "(() => { «e»; })();", "if (\"w\" in o.d) «f»;",
+          "if («e» === «f») «e»; else «f»;", "if (u instanceof Error || «e») «f»;", "do { «e»; o.a.c = undefined; } while («f»);", "«e» ? «f» : o.a.c;", "o.a.c ??= 9;", "if (o.a.b?.kind === 9) «f»;", "u = «e»;"]
+# Names that are not declared: the checker keeps its suggestions for the second time.
+UNKNOWN = """Arary Obejct Strng parseItn JSNO consle docment Widgte Thign Spcae setTimeot Promis Mpa Infinty undefned NaM Errro prat inenr
+x:Arary<1> x:Strng x:Thign x:Widgte x:Promis<1> x:Spcae.Inner x:Space.Innr x:Partail<1> x:Recrod<"a",1> x:Parms x:Mpa<1,2> x:Iterabel<1>
+Space.innr new.Widgte new.Mpa new.Thing typeof.Widgte Thing Partial Space""".split()
+UNKNOWN = [f"{{ let y: {u[2:]}; }}" if u[:2] == "x:" else u.replace("new.", "new ").replace("typeof.", "typeof ") + ";" for u in UNKNOWN]
+
+
 def big_module(rng):
     """One module with a few long things of the same size that meet each other."""
     n = choose(rng, SIZES)
     few, k, j = min(n, 60), rng.randrange(n), rng.randrange(n)
     rows = lambda f, sep=" ", m=n: sep.join(f(i) for i in range(m))
+    affix = lambda i: choose(rng, [f"`p{i}-${{string}}`", f"`p{i}-${{string}}`", f"`${{string}}-q{i}`", f"`p{i}${{number}}`", f"`p${{string}}x{i % 3}`", f"`${{number}}-q{i}`", f"`p{i}-${{Uppercase<string>}}`"])
     leaf = lambda i: choose(rng, ["string", "number", f'"k{i}"', "boolean", f"{i}", "null", "string[]", f"{{ a: {i} }}", "() => void", "undefined"])
     kinds = [rng.choice(["string", "number", "boolean"]) for _ in range(7)]
     forms = {
@@ -2302,6 +2328,16 @@ def big_module(rng):
         "kinds": lambda: f'type D = {rows(lambda i: f"{{ kind: {chr(34)}k{i}{chr(34)}; a{i % 5}: {kinds[i % 7]}; b?: {i} }}", " | ")}; declare let d: D; switch (d.kind) {{ '
                          f'{rows(lambda i: f"case {chr(34)}k{i}{chr(34)}: d.a{i % 5}; {"break;" if i % 3 else ""}", m=n - 1)} default: const x: never = d; }} '
                          f'd = {{ kind: "k{k}", a0: 1 }}; d = {{ kind: "none" }}; if (d.kind === "k{j}") d.a1; else if ("a2" in d) d.a2; d.a0; const e = {{ ...d, b: 1 }}; d = e; const f: D["kind"] = d.kind + "";',
+        "index": lambda: f'type V = "a" | "b" | "c-1"; interface I {{ {rows(lambda i: f"[k: {affix(i)}]: {leaf(i)};", m=few)} {choose(rng, ["", "[k: string]: any;", "[k: number]: 1;"])} }} declare let i: I, s: string, n: number; '
+                         f'i["p{k}-a"]; i["p{j}-"]; i["none"]; i["a-q{j}"]; i[`p{k}-${{s}}`]; i[`${{n}}-q{j}`]; i[s]; i = {{ "p{k}-a": 1, "x-q{j}": "", q: 1 }}; type M = {{ [K in keyof I]: I[K] }}; let m: M = i; i = m; m["p{j}-b"]; '
+                         f'type N = {{ [K in keyof I as `${{K & string}}z`]: I[K] }}; let o: N = i; o["p{k}-az"]; type P = {{ [K in `p${{{rows(str, " | ", few)}}}-${{V}}`]: K }}; let p: P = i; i = p; '
+                         f'type Q = {{ [K in keyof P]: I[K] }}; type R = {{ readonly [K in keyof Q as K extends `${{string}}-${{infer X extends V}}` ? `${{X}}-q{k}` : never]?: Q[K] }}; let r: R = p; r["a-q{k}"]; i = r; export {{ i, m, o, p, r }};',
+        "refs": lambda: f'type D = {rows(lambda i: f"{{ kind: {i % 9}; v: {leaf(i)}; w?: D }}", " | ", few)}; declare let o: {{ a: {{ b?: D; c: string | number | undefined }}; d: D }}, u: unknown; declare function is(x: unknown): asserts x; '
+                        f'declare function isS(x: unknown): x is string; declare function no(): never; const {{ kind, v }} = o.d; '
+                        f'{rows(lambda i: choose(rng, NARROW).replace("9", str(i % 9)).replace("«e»", choose(rng, REFERENCES)).replace("«f»", choose(rng, REFERENCES)), m=few)} o.a.c; o.a.b; o.d.v; '
+                        f'while (o.a.c) {{ {rows(lambda i: choose(rng, NARROW).replace("9", str(i % 9)).replace("«e»", choose(rng, REFERENCES)).replace("«f»", choose(rng, REFERENCES)), m=min(n, 9))} }} export const e = [o.a.c, o.a.b, o.d.v, v, () => o.a.c];',
+        "names": lambda: f'interface Thing {{ size: 1 }} class Widget {{ part = 1; other() {{ prat; }} }} namespace Space {{ export const inner = 1; export type Inner = 1; }} {rows(lambda i: choose(rng, UNKNOWN), chr(10))} '
+                         f'function f(argument: 1) {{ {rows(lambda i: choose(rng, UNKNOWN), m=min(n, 20))} argumnt; type Loacl = 1; let local = 1; loacl; Local; }} {rows(lambda i: choose(rng, UNKNOWN), chr(10), min(n, 30))}',
         "object": lambda: f'const o = {{ {rows(lambda i: f"p{i}: {choose(rng, LITERALS[:9])},")} }}; interface I {{ {rows(lambda i: f"p{i}: {kinds[i % 7]};")} }} let i: I = o; '
                           f'const p = {{ ...o, p{k}: () => 1 }}; const {{ p{j}, ...r }} = p; r.p{j}; i = r; o.q{k}; const q: Partial<I> = {{ p{k}: null, zz: 1 }}; for (const z in o) o[z]; '
                           f'let v: I[keyof I] = o.p{k}; type K = {{ [P in keyof I as I[P] extends string ? P : never]: P }}; const w: K = o; export {{ p, r, w }};',
