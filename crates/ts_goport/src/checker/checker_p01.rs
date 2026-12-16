@@ -822,6 +822,9 @@ pub struct Checker {
     /// Fast mode (`program/fast_check.rs`), not in Go: what this checker met
     /// since the check of the current file started.
     pub order_signs: crate::program::OrderSigns,
+    /// Not in Go: the tables that `get_resolved_members_or_exports_of_symbol`
+    /// makes now. For fast mode and `merge_can_follow`.
+    pub open_tables: Vec<(SymbolId, MembersOrExportsResolutionKind)>,
     /// Fast mode, not in Go: the types whose base constraint depends on a
     /// cut (`OrderSigns::cut_constraint`).
     pub cut_constraints: FxHashSet<TypeId>,
@@ -1305,6 +1308,7 @@ impl Checker {
             object_type_without_abstract_construct_signatures: FxHashMap::default(),
             total_instantiation_count: 0,
             order_signs: Default::default(),
+            open_tables: Vec::new(),
             cut_constraints: FxHashSet::default(),
             empty_anonymous_resolves: 0,
             instantiation_count: 0,

@@ -206,11 +206,28 @@ impl Checker {
             self.find_resolution_cycle_start_index(target, property_name);
         if resolution_cycle_start_index >= 0 {
             // A cycle was found
-            for i in resolution_cycle_start_index as usize..self.type_resolutions.len() {
+            let start = resolution_cycle_start_index as usize;
+            // Fast mode, not in Go (`OrderSigns::silent`): another value is
+            // in the cycle, or the type of a symbol is asked for in its own
+            // call again. All base constraints of a cycle get the same answer.
+            self.order_signs.silent |= start + 1 < self.type_resolutions.len()
+                && property_name != TypeSystemPropertyName::RESOLVED_BASE_CONSTRAINT
+                || property_name == TypeSystemPropertyName::TYPE
+                    && self.type_resolutions[..start]
+                        .iter()
+                        .any(|r| r.target == target && r.property_name == property_name);
+            for i in start..self.type_resolutions.len() {
                 self.type_resolutions[i].result = false;
             }
             return false;
         }
+        // A call hides the resolutions around it from the search above, so a
+        // value can be asked for again in itself.
+        self.order_signs.silent |= !self.open_tables.is_empty()
+            && self
+                .type_resolutions
+                .iter()
+                .any(|r| r.target == target && r.property_name == property_name);
         self.type_resolutions.push(TypeResolution {
             target,
             property_name,
@@ -749,10 +766,8 @@ impl Checker {
     /// and :14414), and a type with no late bound members has that map as
     /// its members (`combineSymbolTables` returns it, :14331-14336).
     /// `initialize_checker` calls this after each module augmentation
-    /// merge. No Go counterpart. The layouts read the same maps, so they
-    /// are made again too.
+    /// merge. No Go counterpart.
     pub fn rebuild_augment_filters(&mut self) {
-        self.member_layouts.clear();
         self.long_lists.clear();
         let of = self.augment_filters.of;
         self.augment_filters = AugmentFilters::default();
@@ -1130,7 +1145,7 @@ impl Checker {
         if *type_parameters != *type_arguments {
             mapper = self.new_type_mapper_shared(type_parameters, type_arguments);
             named_members = self.declared_named_members(declared_members);
-            lazy = self.new_lazy_members(named_members, mapper);
+            lazy = self.new_lazy_members(source.symbol(), &mut named_members, mapper);
             call_signatures = self.instantiate_shared_list(
                 call_signatures,
                 mapper,

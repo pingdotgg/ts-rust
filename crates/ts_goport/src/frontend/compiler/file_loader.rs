@@ -30,7 +30,7 @@ pub struct LibResolution {
 }
 
 // Go: fileloader.go:38 LibFile
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LibFile {
     pub name: String,
     pub path: String,
@@ -198,6 +198,9 @@ pub struct ProcessedFiles {
     pub project_reference_file_mapper: Option<Rc<RefCell<ProjectReferenceFileMapper>>>,
     pub missing_files: Vec<String>,
     pub resolved_modules: Arc<FxHashMap<Path, ModeAwareCache<Arc<ResolvedModule>>>>,
+    /// The values of `resolved_modules` that have a symlink or a diagnostic.
+    // PERF: Go walks the whole map for each of these two (VS Code: 3 ms each).
+    pub noted_resolutions: Arc<Vec<Arc<ResolvedModule>>>,
     pub type_resolutions_in_file:
         Rc<FxHashMap<Path, ModeAwareCache<Rc<ResolvedTypeReferenceDirective>>>>,
     pub source_file_meta_datas: Arc<FxHashMap<Path, SourceFileMetaData>>,
@@ -458,9 +461,9 @@ pub fn process_all_program_files(
         loader.add_automatic_type_directive_tasks();
     }
 
-    let mut root_tasks = std::mem::take(&mut loader.root_tasks);
+    let root_tasks = std::mem::take(&mut loader.root_tasks);
     let mut files_parser = FilesParser::new(max_node_module_js_depth, single_threaded);
-    files_parser.parse(&loader, &mut root_tasks);
+    files_parser.parse(&loader, root_tasks);
     if let Some(resolve_ahead) = resolve_ahead
         && let Some(resolver) = loader
             .resolver
@@ -503,13 +506,13 @@ pub fn process_all_program_files(
         mapper.host = None;
     }
 
-    let processed_files = files_parser.get_processed_files(&loader, &root_tasks);
+    let processed_files = files_parser.get_processed_files(&loader);
     let module_resolution_error = loader.module_resolution_error.borrow().clone();
     // PERF: in a one-program process the loader state (every parse task)
     // lives until the process ends anyway; freeing it is serial work before
     // the bind. Go leaves it to the garbage collector.
     if FORGET_LOADER_STATE.with(Cell::get) {
-        std::mem::forget((loader, files_parser, root_tasks));
+        std::mem::forget((loader, files_parser));
     }
     (processed_files, module_resolution_error)
 }
@@ -1890,6 +1893,7 @@ impl FileLoader {
             }
 
             t.resolutions_in_file = resolutions_in_file;
+            t.may_note = true;
             t.resolutions_trace = resolutions_trace;
         }
     }
@@ -1920,16 +1924,16 @@ impl FileLoader {
         specifiers
     }
 
-    /// Notes the lookup logs of a worker answer that the loader took
-    /// (`take_file_load`), once per log (`noted_worker_logs`): the
+    /// Notes the lookup logs of a worker answer that the loader uses
+    /// (`FileLoad`), once per log (`noted_worker_logs`): the
     /// package.json lookups for the build info, and the `tsc -b` stat
     /// lookups for the build host's cache, as the resolver notes a shared
-    /// answer that it reads.
+    /// answer that it reads. Go makes no lookup for an answer that it does
+    /// not use, so do not note one.
     // PORT: not in Go (loadpar1).
-    pub(crate) fn note_worker_logs(
+    pub(super) fn note_worker_logs(
         &self,
-        package_jsons: &Arc<[PackageJsonLookup]>,
-        lookups: &Option<Arc<[StatLookup]>>,
+        (package_jsons, lookups): &super::files_parser::LookupLogs,
     ) {
         let Some(resolver) = self
             .resolver
@@ -2879,6 +2883,146 @@ export declare namespace JSX { interface IntrinsicElements { [name: string]: any
         LOADS_TAKEN.with(|loads| std::mem::take(&mut *loads.borrow_mut()))
     }
 
+    // The order of the references decides these programs (`FilesParser`): a
+    // file that the depth limit drops in one place only, a file with two
+    // package ids, and the output of a project reference that has more
+    // references. Go gives other answers from run to run. Each load here gives
+    // the one of `--singleThreaded`: these files, with so many include reasons.
+    #[test]
+    fn each_load_gives_the_program_of_a_single_threaded_load() {
+        let index_d_ts = r#"{ "name": "pkg", "version": "1.0.0", "types": "index.d.ts" }"#;
+        let inner = r#"{ "name": "inner", "version": "1.0.0", "types": "index.d.ts" }"#;
+        let class = "export declare class C { private x: number; }";
+        let reference = r#"{ "compilerOptions": { "composite": true, "outDir": "dist",
+            "rootDir": ".", "noLib": true, "types": [] }, "files": ["index.ts", "two.ts"] }"#;
+        let a_and_reference = r#"{ "compilerOptions": { "noLib": true, "types": [] },
+            "references": [{ "path": "./ref" }], "files": ["a.ts"] }"#;
+        let all_and_reference = r#"{ "compilerOptions": { "noLib": true, "types": [] },
+            "references": [{ "path": "./ref" }] }"#;
+        let root = r#"{ "compilerOptions": { "allowJs": true, "noLib": true, "types": [] },
+            "files": ["a.ts"] }"#;
+        type Program<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a [(&'a str, usize)]);
+        let programs: [Program; 5] = [
+            (
+                root,
+                &[
+                    ("a.ts", "import 'pkg'; import 'other/impl.js';"),
+                    ("node_modules/other/impl.js", "require('./dep');"),
+                    ("node_modules/other/dep.d.ts", "declare const dep: 1;"),
+                    ("node_modules/pkg/package.json", index_d_ts),
+                    (
+                        "node_modules/pkg/index.d.ts",
+                        "/// <reference path='../other/impl.js' />",
+                    ),
+                ],
+                // The references of `impl.js` never start.
+                &[
+                    ("node_modules/other/impl.js", 2),
+                    ("node_modules/pkg/index.d.ts", 1),
+                    ("a.ts", 1),
+                ],
+            ),
+            (
+                root,
+                &[
+                    ("a.ts", "import 'pkg';"),
+                    ("node_modules/pkg/package.json", index_d_ts),
+                    (
+                        "node_modules/pkg/index.d.ts",
+                        "import './impl.js'; import './other';",
+                    ),
+                    (
+                        "node_modules/pkg/other.d.ts",
+                        "/// <reference path='./impl.js' />",
+                    ),
+                    ("node_modules/pkg/impl.js", "require('./dep');"),
+                    ("node_modules/pkg/dep.d.ts", "export declare const d: 1;"),
+                ],
+                &[
+                    ("node_modules/pkg/dep.d.ts", 1),
+                    ("node_modules/pkg/impl.js", 2),
+                    ("node_modules/pkg/other.d.ts", 1),
+                    ("node_modules/pkg/index.d.ts", 1),
+                    ("a.ts", 1),
+                ],
+            ),
+            (
+                root,
+                &[
+                    (
+                        "a.ts",
+                        "import 'pkg/sub/index'; import 'pkg/sub'; import 'other';",
+                    ),
+                    ("node_modules/pkg/package.json", index_d_ts),
+                    ("node_modules/pkg/sub/package.json", inner),
+                    ("node_modules/pkg/sub/index.d.ts", class),
+                    ("node_modules/other/index.d.ts", "import 'inner';"),
+                    ("node_modules/other/node_modules/inner/package.json", inner),
+                    ("node_modules/other/node_modules/inner/index.d.ts", class),
+                ],
+                // The second `inner` is the first one: `pkg/sub` gave the id.
+                &[
+                    ("node_modules/pkg/sub/index.d.ts", 2),
+                    ("node_modules/other/index.d.ts", 1),
+                    ("a.ts", 1),
+                ],
+            ),
+            (
+                a_and_reference,
+                &[
+                    ("a.ts", "import './c'; import './ref/index';"),
+                    ("c.ts", "import './d';"),
+                    ("d.ts", "import './e'; import './ref/two';"),
+                    ("e.ts", "import './ref/two';"),
+                    ("ref/tsconfig.json", reference),
+                    ("ref/index.ts", "export * from './two';"),
+                    ("ref/two.ts", "export const two = 2;"),
+                    ("ref/dist/index.d.ts", "export * from './two';"),
+                    ("ref/dist/two.d.ts", "export declare const two = 2;"),
+                ],
+                &[
+                    ("ref/dist/two.d.ts", 3),
+                    ("e.ts", 1),
+                    ("d.ts", 1),
+                    ("c.ts", 1),
+                    ("ref/dist/index.d.ts", 1),
+                    ("a.ts", 1),
+                ],
+            ),
+            (
+                all_and_reference,
+                &[
+                    ("ref/tsconfig.json", reference),
+                    ("ref/index.ts", "export * from './two';"),
+                    ("ref/two.ts", "export const two = 2;"),
+                    ("ref/dist/index.d.ts", "export * from './two';"),
+                    ("ref/dist/two.d.ts", "export declare const two = 2;"),
+                ],
+                &[("ref/dist/two.d.ts", 2), ("ref/dist/index.d.ts", 2)],
+            ),
+        ];
+        for (index, (tsconfig, files, expected)) in programs.iter().enumerate() {
+            let label = format!("order_{index}");
+            let single_threaded = load_text(&label, tsconfig, files, true, None);
+            let mut found: Vec<(&str, usize)> = Vec::new();
+            for line in single_threaded.lines() {
+                if let Some(name) = line.strip_prefix("file <dir>/") {
+                    found.push((name, 0));
+                } else if line.starts_with("  reason ") {
+                    found.last_mut().unwrap().1 += 1;
+                }
+            }
+            assert_eq!(found, *expected, "{single_threaded}");
+            for _ in 0..4 {
+                assert_eq!(
+                    parallel_load(&label, tsconfig, files),
+                    single_threaded,
+                    "program {index}"
+                );
+            }
+        }
+    }
+
     // The parse workers read the import names, usages and flags of each parse,
     // resolve each import with the mode of its usage, and make the references
     // of the file (`FileLoad`). A load that takes them finds what a load that
@@ -3277,6 +3421,41 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
                 .any(|(name, complete)| name.ends_with("/lib/out/amb.d.ts") && *complete),
             "{taken:?}"
         );
+    }
+
+    // Only `lib` has `allowJs`, so one of its files finds a JS file that the
+    // program does not support. Go gives an error for that file and reads
+    // nothing of it (filesparser.go:129). The loader does the same when a
+    // worker has the load of the file: `other`, which the JS file imports, is
+    // not in the package.json lookups of the build info.
+    #[test]
+    fn a_file_that_only_a_referenced_project_supports_is_an_error() {
+        let lib_tsconfig = REFERENCE_FILES[0].1.replace(
+            r#""composite": true,"#,
+            r#""composite": true, "allowJs": true,"#,
+        );
+        let mut files = REFERENCE_FILES.to_vec();
+        files[0].1 = &lib_tsconfig;
+        files.extend([
+            ("lib/src/js.d.ts", "import \"../../js/impl.js\";\n"),
+            ("js/impl.js", "import \"other\";\n"),
+            (
+                "node_modules/other/package.json",
+                r#"{ "name": "other", "version": "1.0.0", "types": "index.d.ts" }"#,
+            ),
+            ("node_modules/other/index.d.ts", "export {};\n"),
+            ("src/z.ts", "import \"../lib/src/js\";\n"),
+        ]);
+        let load = |prep: bool, single_threaded: bool| {
+            set_load_prep(Some(prep));
+            let text = load_text("refused", REFERENCE_TSCONFIG, &files, single_threaded, None);
+            set_load_prep(None);
+            text
+        };
+        let single = load(false, true);
+        assert!(single.contains("processing diagnostic"), "{single}");
+        assert!(!single.contains("node_modules/other"), "{single}");
+        assert_eq!(load(true, false), single);
     }
 
     /// Loads a one-file project with `compilerOptions` and returns the base

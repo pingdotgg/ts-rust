@@ -15,9 +15,8 @@
 //! never needs tombstones. No code of the compiler iterates such a map, so its
 //! layout cannot change any output.
 //!
-//! The API is the subset of `std::collections::HashMap` that the users need,
-//! with the same signatures, so a type alias can switch a map back to
-//! hashbrown for an A/B run.
+//! The methods have the names of those of `HashMap`. `at` is Go `m[key]` for
+//! a write.
 
 use goport_cell::lazy;
 use goport_cell::list::Word;

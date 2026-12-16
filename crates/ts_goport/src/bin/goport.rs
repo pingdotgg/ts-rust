@@ -253,8 +253,8 @@ impl ProgramLike for GuardedProgram {
     fn options(&self) -> &'static CompilerOptions {
         options()
     }
-    fn get_bind_diagnostics(&self, file: Node) -> Vec<Diagnostic> {
-        guard(|| get_bind_diagnostics(file))
+    fn bind_source_files(&self) {
+        guard(bind_all);
     }
     fn get_global_diagnostics(&self) -> Vec<Diagnostic> {
         guard(get_global_diagnostics)
