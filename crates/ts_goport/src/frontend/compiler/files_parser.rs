@@ -3997,10 +3997,9 @@ impl WorkerResolver {
     }
 }
 
-/// The names of the packages that the imports at the top of `text` name, with
-/// `"@tabler/icons"` for `import .. from "@tabler/icons/list"`. A guess from the
-/// text: a line that starts as an import or an export, or with the end of its
-/// list, and has `from ".."`.
+/// The packages and the files of packages that the imports at the top of `text`
+/// name. A guess from the text: a line that starts as an import or an export, or
+/// with the end of its list, and has `from ".."`.
 fn imported_packages(text: &str) -> impl Iterator<Item = &str> {
     const TOP: usize = 8 << 10;
     const FROM: &str = " from ";
@@ -4020,11 +4019,7 @@ fn imported_packages(text: &str) -> impl Iterator<Item = &str> {
         let name = &text[end..];
         let quote = name.chars().next().filter(|c| matches!(c, '"' | '\''))?;
         let (name, _) = name[1..].split_once(quote)?;
-        if name.starts_with(['.', '/']) {
-            return None;
-        }
-        let slash = usize::from(name.starts_with('@'));
-        Some(name.match_indices('/').nth(slash).map_or(name, |(at, _)| &name[..at]))
+        (!name.starts_with(['.', '/'])).then_some(name)
     })
 }
 
