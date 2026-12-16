@@ -89,8 +89,9 @@ impl Checker {
     }
 
     /// PERF, not in Go: moves when the checker makes, instantiates or reports
-    /// something, starts a flow analysis, or reads a value that can still
-    /// change. A sum: during an evaluation no part gets smaller (the callbacks
+    /// something, checks an expression (this sets `instantiation_count` to
+    /// 0), starts a flow analysis, or reads a value that can still change. A
+    /// sum: during an evaluation no part gets smaller (the callbacks
     /// are emptied only at the end of a file, and `make_lazy_member` takes back
     /// only what it counted just before). When it is equal before and after an
     /// evaluation, the next one gives the same answer and has no effect, if the
@@ -108,6 +109,7 @@ impl Checker {
             + u64::from(self.total_instantiation_count)
             + self.job.deferred_diagnostic_callbacks.len() as u64
             + self.flow_invocation_count as u64
+            + u64::from(self.infer_memo.checked_expressions)
             + self.lazy_touches()
     }
 
@@ -650,7 +652,7 @@ impl Checker {
         let resolved = self.resolve_structured_type_members(t);
         !resolved.signatures().is_empty()
             || self.get_member(resolved, BIND).is_some()
-                && self.is_type_subtype_of(t, self.global_function_type)
+                && self.is_type_subtype_of(t, self.global_function_type.go_read(0x0))
     }
 
     // Go: checker/checker.go:31794 getTypeWithFacts

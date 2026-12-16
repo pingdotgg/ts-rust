@@ -2044,7 +2044,9 @@ impl Checker {
      */
     pub fn get_property_name_from_type(&self, t: TypeId) -> String {
         if t.flags().intersects(TypeFlags::STRING_LITERAL) {
-            return literal_string_value(t).to_string();
+            return self
+                .property_name_of_text(literal_string_value(t))
+                .to_string();
         }
         if t.flags().intersects(TypeFlags::NUMBER_LITERAL) {
             return literal_number_value(t).to_string();

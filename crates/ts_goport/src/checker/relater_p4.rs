@@ -2199,7 +2199,7 @@ impl Checker {
             }
             let source_is_primitive = source_flags.intersects(TypeFlags::PRIMITIVE);
             if !relation_is(r, RelationKind::Identity) {
-                source = self.get_apparent_type(source);
+                source = self.get_apparent_type_read(source, 0x4);
             } else if self.is_generic_mapped_type(source) {
                 return Ternary::FALSE;
             }
