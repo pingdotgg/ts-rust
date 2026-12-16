@@ -249,14 +249,35 @@ impl ExpandingFlags {
 }
 
 impl InferencePriority {
-    /// Not in Go. `CIRCULARITY` or a greater priority: only the files that
-    /// were checked before decide (`ExpandingFlags::is_unsure`). A circularity
-    /// that is sure is less, so it wins.
-    pub const UNSURE: InferencePriority = InferencePriority(-2);
+    /// Not in Go. A bit beside the priority: in another order of the files
+    /// this is `CIRCULARITY` (`ExpandingFlags::is_unsure`).
+    pub const UNSURE: InferencePriority = InferencePriority(1 << 16);
 
     /// Not in Go. As `UNSURE`, but the order of this job says that it is no
     /// circularity (`ExpandingFlags::is_only_here`).
-    pub const ONLY_HERE: InferencePriority = InferencePriority(-1);
+    pub const ONLY_HERE: InferencePriority = InferencePriority(1 << 17);
+
+    const QUESTIONS: i32 = Self::UNSURE.0 | Self::ONLY_HERE.0;
+
+    /// The lower one, with the questions of both. A circularity that is sure
+    /// is one in each order.
+    #[inline]
+    #[must_use]
+    pub fn lower(self, other: InferencePriority) -> InferencePriority {
+        let both = self.0 | other.0;
+        if both < Self::UNSURE.0 {
+            return std::cmp::min(self, other);
+        }
+        let lower = std::cmp::min(self.0 & !Self::QUESTIONS, other.0 & !Self::QUESTIONS);
+        InferencePriority(lower | both & Self::QUESTIONS)
+    }
+
+    /// The priority of Go in the order of this job.
+    #[inline]
+    #[must_use]
+    pub fn without_questions(self) -> InferencePriority {
+        InferencePriority(self.0 & !Self::QUESTIONS)
+    }
 }
 
 /// The results that a comparison found in its two runs, when they are not the
