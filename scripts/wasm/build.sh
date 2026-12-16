@@ -9,10 +9,10 @@
 #        WASM_OPT        wasm-opt flags (default: see `opt` below);
 #                        "none" skips wasm-opt and the function order, and
 #                        the module keeps its function names
-# needs: rustup, node, patch. The script gets the pinned tools: the toolchain
-#        of the `wasm` profile through rustup, and binaryen when wasm-opt is
-#        not that version. With WASM_PROFILE=release the toolchain is yours:
-#        rustup target add wasm32-wasip1
+# needs: rustup, node, curl, patch. The script gets the pinned tools: the
+#        toolchain of the `wasm` profile through rustup, and binaryen when
+#        wasm-opt is not that version. With WASM_PROFILE=release the
+#        toolchain is yours: rustup target add wasm32-wasip1
 set -euo pipefail
 repo="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 out="${1:-$repo/npm/wasm/ts_rust.wasm}"
@@ -44,6 +44,10 @@ trap 'rm -rf "$tmp"' EXIT
 features=(--enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext
   --enable-mutable-globals --enable-multivalue --enable-reference-types)
 if [[ "$profile" == wasm ]]; then
+  if ! command -v patch >/dev/null; then
+    echo "error: there is no program \`patch\` on the PATH. This script needs it to change the std (std.patch)" >&2
+    exit 1
+  fi
   # The size settings. They are unstable, so the pinned stable toolchain
   # needs RUSTC_BOOTSTRAP=1 for them. Its LLVM (23) is the first one with
   # -force-remove-attribute.
@@ -55,11 +59,11 @@ if [[ "$profile" == wasm ]]; then
     echo "error: $(command -v rustc) is not the rustc of rustup, so it is not Rust $RUSTUP_TOOLCHAIN" >&2
     exit 1
   fi
-  # std.patch: a std without the code that only frees memory. Cargo builds
-  # the std in the directory of this variable. The variable is for the tests
-  # of Cargo, but the toolchain is pinned. Without it, the build needs a copy
-  # of the whole toolchain. Cargo does not see a change in a std, so each
-  # patch has its own directory.
+  # std.patch: changes to std that make the module smaller. Cargo builds the
+  # std in the directory of this variable. The variable is for the tests of
+  # Cargo, but the toolchain is pinned. Without it, the build needs a copy of
+  # the whole toolchain. Cargo does not see a change in a std, so each patch
+  # has its own directory.
   patch="$repo/scripts/wasm/std.patch"
   std="$(rustc --print sysroot)/lib/rustlib/src/rust/library"
   export __CARGO_TESTS_ONLY_SRC_ROOT="$tools/std-$RUSTUP_TOOLCHAIN-$(cksum <"$patch" | cut -d ' ' -f 1)"

@@ -1001,7 +1001,7 @@ fn new_span(index: usize) -> Option<(*mut u8, *mut u8)> {
     all(windows, target_env = "gnu", not(target_abi = "llvm"))
 ))]
 mod small {
-    use super::{Free, KINDS, LARGE, Shared, Stats, bin, free_large, new_span, null_mut};
+    use super::{BINS, Free, KINDS, LARGE, Shared, Stats, bin, free_large, new_span, null_mut};
 
     /// Each thread has its own lists.
     pub const CACHES: bool = false;
@@ -1038,8 +1038,13 @@ mod small {
     /// As `super::free`. `index` is the kind of its granule.
     #[inline(always)]
     pub unsafe fn free(p: *mut u8, index: usize) {
-        if index == LARGE {
-            return free_large(p);
+        if index.wrapping_sub(1) >= BINS {
+            // The kind is 0 for the pointer of an empty list. In the wasm
+            // module such a list calls this too (scripts/wasm/std.patch).
+            if index == LARGE {
+                free_large(p);
+            }
+            return;
         }
         LISTS.with(|lists| {
             // SAFETY: `index` is a bin, and the caller gave the object up.
