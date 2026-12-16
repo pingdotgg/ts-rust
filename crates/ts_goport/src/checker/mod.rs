@@ -41,6 +41,7 @@ pub mod costs;
 pub mod emit_resolver_p1;
 pub mod emit_resolver_p2;
 pub mod exports;
+pub mod exports_api;
 pub mod extras;
 pub mod file_job;
 pub mod flat_map;
