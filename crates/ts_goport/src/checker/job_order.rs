@@ -43,6 +43,9 @@ pub struct JobOrder {
     /// type, when this job has asked for that form. True when it has asked for
     /// their distributive constraint before: Go keeps that one.
     restrictive: Notes<bool>,
+    /// The restrictive forms that only a lost computation has asked for. The next
+    /// one can find what it has made, and then it does not ask.
+    lost_forms: Vec<TypeId>,
     /// Rule `known`: the conditional types whose distributive constraint this
     /// job has asked for. The ones without a constraint are not here.
     distributive: Notes<()>,
@@ -110,6 +113,7 @@ impl JobOrder {
 
     /// All computations since `start` are lost, and what they have noted, too.
     pub fn lose(&mut self, start: Time) {
+        self.lost_forms.extend(self.restrictive.since(start));
         self.restrictive.lose(start);
         self.distributive.lose(start);
         self.aliases.lose(start);
@@ -150,10 +154,15 @@ impl<T: Copy> Notes<T> {
         self.0.insert(t, (value, now)).is_none()
     }
 
+    /// The types that were noted since `start`.
+    fn since(&self, start: Time) -> impl Iterator<Item = TypeId> {
+        let notes = self.0.iter().rev();
+        let lost = notes.take_while(move |(_, (_, made))| *made >= start);
+        lost.map(|(&t, _)| t)
+    }
+
     fn lose(&mut self, start: Time) {
-        let notes = self.0.values().rev();
-        let lost = notes.take_while(|&&(_, made)| made >= start).count();
-        self.0.truncate(self.0.len() - lost);
+        self.0.truncate(self.0.len() - self.since(start).count());
     }
 }
 
@@ -214,10 +223,17 @@ fn is_declared_conditional(t: TypeId) -> bool {
 impl Checker {
     /// The job of `file` begins.
     pub fn begin_order(&mut self, file: Node) {
+        let before = std::mem::take(&mut self.job_order);
+        // Else a lost check of this file begins again.
+        let is_new = before.file != file;
         self.job_order = JobOrder {
             file,
+            lost_forms: before.lost_forms,
             ..JobOrder::default()
         };
+        if is_new {
+            self.job_order.lost_forms.clear();
+        }
         self.type_ids.start_job(self.type_count);
         for kind in RelationKind::ALL {
             let mut relation = self.relation_of(kind).borrow_mut();
@@ -786,7 +802,10 @@ impl Checker {
     /// The check of the file has ended. Another job can have made a constraint
     /// since `ask_restrictive_form`.
     pub fn end_restrictive_forms(&mut self) {
-        for (form, _) in std::mem::take(&mut self.job_order.restrictive.0) {
+        let mut forms = std::mem::take(&mut self.job_order.lost_forms);
+        forms.extend(self.job_order.restrictive.since(0));
+        self.job_order.restrictive.0.clear();
+        for form in forms {
             self.test_restrictive_form(form);
         }
     }

@@ -16,6 +16,7 @@
 //! Go, and the port stops with the Rust stack overflow message.
 
 use goport_cell::once::OnceLock;
+use std::cell::Cell;
 
 /// The stack size with no limit: the Go maximum (1e9 bytes), rounded up.
 const MAX_STACK_SIZE: usize = 1 << 30;
@@ -37,6 +38,29 @@ const LIMIT_SHARE: u64 = 64;
 pub fn max_stack_size() -> usize {
     static SIZE: OnceLock<usize> = OnceLock::new();
     *SIZE.get_or_init(|| stack_size_for(address_space_limit()))
+}
+
+thread_local! {
+    /// The place in the stack of this thread where it is half full. Zero before
+    /// `begin_depth`.
+    static HALF: Cell<usize> = const { Cell::new(0) };
+}
+
+/// A place in the frame of the caller.
+#[inline(always)]
+fn here() -> usize {
+    let local = 0u8;
+    std::ptr::from_ref(std::hint::black_box(&local)).addr()
+}
+
+/// `is_half_full` counts from here.
+pub fn begin_depth() {
+    HALF.set(here().saturating_sub(max_stack_size() / 2));
+}
+
+/// Do the calls since `begin_depth` use half of the stack of this thread?
+pub fn is_half_full() -> bool {
+    here() < HALF.get()
 }
 
 /// The stack size under the address space limit `limit` (`None`: no limit).
