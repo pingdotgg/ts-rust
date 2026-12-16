@@ -1039,7 +1039,11 @@ impl Checker {
 
     // Go: checker/checker.go:23333 getTypeFromTypeNode
     pub fn get_type_from_type_node(&mut self, node: Node) -> TypeId {
-        let t = self.get_type_from_type_node_worker(node);
+        let t = if self.has_frames() && is_in_js_file(node) && self.is_type_for_reader(node) {
+            self.report_to_reader(|c| c.get_type_from_type_node_worker(node))
+        } else {
+            self.get_type_from_type_node_worker(node)
+        };
         self.get_conditional_flow_type_of_type(t, node)
     }
 

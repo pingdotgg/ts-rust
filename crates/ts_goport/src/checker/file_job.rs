@@ -1087,6 +1087,39 @@ impl Checker {
         symbol
     }
 
+    /// Go asks for the type of a comment on an assignment, a property or an
+    /// export, and does not check the type node. So only who needs the members of
+    /// that type evaluates the nodes in a function type or a literal in it.
+    pub(crate) fn is_type_for_reader(&self, node: Node) -> bool {
+        if get_source_file_of_node(node) == self.checking_file {
+            return false;
+        }
+        let (mut node, mut is_in_members) = (node, false);
+        loop {
+            let parent = node.parent();
+            match parent.kind() {
+                SyntaxKind::BinaryExpression
+                | SyntaxKind::PropertyAssignment
+                | SyntaxKind::ShorthandPropertyAssignment
+                | SyntaxKind::ExportAssignment => {
+                    return is_in_members && parent.type_() == node;
+                }
+                SyntaxKind::FunctionType
+                | SyntaxKind::ConstructorType
+                | SyntaxKind::TypeLiteral
+                | SyntaxKind::MappedType => is_in_members = true,
+                _ if parent.is_nil()
+                    || is_statement(parent)
+                    || is_declaration_statement(parent) =>
+                {
+                    return false;
+                }
+                _ => {}
+            }
+            node = parent;
+        }
+    }
+
     /// Runs `check` for a parameter or a part of its pattern. Without a body the
     /// check of the parameter can end before it needs the type
     /// (`check_variable_like_declaration`).
