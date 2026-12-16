@@ -90,8 +90,10 @@ if [[ "$profile" == wasm ]]; then
     -Cllvm-args=-inline-call-penalty=40 -Cllvm-args=-inline-memaccess-cost=5
     # A struct copy is one `memory.copy`, not a load and a store per word.
     -Cllvm-args=-max-store-memcpy=1 -Cllvm-args=-max-store-memmove=1
-    # Loop strength reduction adds locals: larger code on wasm.
-    -Cllvm-args=-disable-lsr
+    # Loop strength reduction adds locals: larger code on wasm. So does a
+    # value that moves out of a loop or into a branch, to compute it once.
+    -Cllvm-args=-disable-lsr -Cllvm-args=-disable-licm-promotion
+    -Cllvm-args=-enable-scalar-pre=false -Cllvm-args=-enable-load-pre=false
   )
   # The multivalue ABI: a function returns a pair (a slice, an Option) as
   # two wasm results, not through memory. rustc has no option for it, but
@@ -123,10 +125,14 @@ fi
 # --flatten --rereloop builds the control flow of each function again from
 # its basic blocks, and -O1 -Oz then shrink it.
 # No local-cse: a value in a local in place of a second load makes the module
-# 27 KB smaller, but 7 KB larger with brotli and 8 KB with gzip.
+# 27 KB smaller, but 7 KB larger with brotli and 8 KB with gzip. The same for
+# simplify-locals (a value moves to its only use): 10 KB smaller, but 1 KB and
+# 2 KB larger.
+# --generate-global-effects: the next passes know what a function changes.
 # -ocimfs 20: a function with one caller stays a function, unless it is very
 # small. gzip and brotli then find more matches.
-opt="${WASM_OPT:--lmu -Oz --flatten --rereloop -O1 -Oz -ocimfs 20 --skip-pass=local-cse}"
+opt="${WASM_OPT:--lmu --generate-global-effects -Oz --flatten --rereloop -O1 --generate-global-effects -Oz
+  -ocimfs 20 --skip-pass=local-cse --skip-pass=simplify-locals}"
 if [[ "$opt" != none && "$(wasm-opt --version 2>/dev/null)" != "wasm-opt version 134"* ]]; then
   binaryen=version_134.a
   case "$(uname -sm)" in
