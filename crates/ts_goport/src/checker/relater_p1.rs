@@ -2480,7 +2480,7 @@ impl Checker {
         }
     }
 
-    fn for_each_mapper_target(m: MapperId, f: &mut dyn FnMut(TypeId)) {
+    pub(crate) fn for_each_mapper_target(m: MapperId, f: &mut dyn FnMut(TypeId)) {
         if m.is_nil() {
             return;
         }

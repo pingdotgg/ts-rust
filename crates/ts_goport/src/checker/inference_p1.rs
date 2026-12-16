@@ -1039,11 +1039,15 @@ impl Checker {
 
     /// Go stops at this level of `n` or goes on: only the files that were
     /// checked before decide that. So this looks first if the levels from here
-    /// on infer something. When they do, this goes on. When nobody knows it, this
-    /// stops and leaves a sign.
+    /// on infer something. Mostly they do not have the type parameters. When
+    /// they infer, this goes on. When nobody knows it, this stops and leaves a
+    /// sign.
     #[cold]
     #[inline(never)]
     fn infer_in_doubt(&mut self, n: &mut InferenceState, call: InferenceCall) {
+        if !self.can_infer_in(call.0.target, n.inferences, &mut 500) {
+            return;
+        }
         let read = |n: &InferenceState| {
             let mut words = Vec::new();
             Self::push_inferences(n.inferences, &mut words);

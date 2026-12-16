@@ -428,6 +428,43 @@ impl Checker {
         found
     }
 
+    /// Can an inference that goes into `t` find one of the type parameters of
+    /// `inferences`? When not, it changes nothing at any depth. `budget` is how
+    /// many types this looks at.
+    pub fn can_infer_in(&self, t: TypeId, inferences: Inferences, budget: &mut u32) -> bool {
+        if *budget == 0 || inferences.iter().any(|it| it.type_parameter() == t) {
+            return true;
+        }
+        *budget -= 1;
+        let mut found = false;
+        let mut look = |p| found = found || self.can_infer_in(p, inferences, budget);
+        let is_instance = t.object_flags().intersects(ObjectFlags::INSTANTIATED);
+        match t.kind() {
+            TypeKind::TypeReference if t.node().is_nil() => {
+                (t.resolved_type_arguments().plain().into_iter()).for_each(look);
+            }
+            TypeKind::Object if t.has_given_members() => self.for_each_part(t, &mut look),
+            TypeKind::Object | TypeKind::Mapped | TypeKind::InstantiationExpression
+                if is_instance =>
+            {
+                Self::for_each_mapper_target(t.mapper(), &mut look);
+            }
+            // Its declaration can name them.
+            TypeKind::TypeReference | TypeKind::InstantiationExpression => return true,
+            TypeKind::Conditional if t.mapper().is_nil() => return true,
+            TypeKind::Object | TypeKind::Mapped => {
+                let parameters = t.instantiation_parameters().plain();
+                if parameters.is_nil() {
+                    let flags = ObjectFlags::ANONYMOUS | ObjectFlags::MAPPED;
+                    return t.object_flags().intersects(flags);
+                }
+                parameters.iter().copied().for_each(look);
+            }
+            _ => self.for_each_part(t, &mut look),
+        }
+        found
+    }
+
     /// Do the last of the types in `same` get larger and larger? That is a
     /// recursion that does not end: `F<T>` that has an `F<G<T>>`, or an
     /// `F<[...T, K]>`. Some generic types can take turns in it.
