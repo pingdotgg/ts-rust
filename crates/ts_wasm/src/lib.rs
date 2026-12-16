@@ -309,7 +309,7 @@ mod wasm_tests {
         ts_goport::program::release_checker(0);
         let released = bytes();
         let freed = held - released;
-        // About 0.8 MB of 41 MB here; 0 when the checker is not dropped.
+        // About 0.45 MB of 31 MB here; 0 when the checker is not dropped.
         assert!(freed > 256 << 10, "the release freed {freed} bytes");
         ts_goport::program::release_checker(0);
         ts_goport::program::release_checker(usize::MAX);
