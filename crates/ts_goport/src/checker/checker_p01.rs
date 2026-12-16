@@ -825,6 +825,8 @@ pub struct Checker {
     /// Not in Go. True when nobody needs the result of the running check of
     /// all files any more (`fast_check::Pass`).
     pub(crate) is_stopped: Option<OfThreads<AtomicBool>>,
+    /// For the job of a file without outputs (`Checker::tell_sign`).
+    pub(crate) early_signs: Option<OfThreads<super::job_order::EarlySigns>>,
     /// PERF (identmatch1, not in Go): the count of member resolves of
     /// anonymous object types (ObjectFlags `ANONYMOUS`, so also reverse
     /// mapped types) that ended with an empty resolved type. Go's
@@ -1117,6 +1119,7 @@ impl Checker {
             cycle_decides: false,
             open_tables: Vec::new(),
             is_stopped: None,
+            early_signs: None,
             empty_anonymous_resolves: 0,
             instantiation_count: 0,
             instantiation_stack: Vec::new(),

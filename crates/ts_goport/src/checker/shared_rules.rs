@@ -605,6 +605,7 @@ impl Checker {
         }
         if self.shared_rules.limits {
             self.limit_decides.set(true);
+            self.tell_sign();
             Stats::add_sign_place(|| self.checked_file_index(), Location::caller());
         }
         self.never_final();
@@ -635,6 +636,7 @@ impl Checker {
         }
         if self.shared_rules.creators {
             self.first_file_decides.set(true);
+            self.tell_sign();
             Stats::add_sign_place(|| self.checked_file_index(), Location::caller());
         }
         self.never_final();

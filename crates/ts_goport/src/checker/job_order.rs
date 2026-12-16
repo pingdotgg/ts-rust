@@ -30,6 +30,7 @@ use std::cell::{Cell, OnceCell};
 use std::hash::{BuildHasher, Hash};
 use std::panic::Location;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
 use rustc_hash::FxBuildHasher;
 
@@ -100,6 +101,8 @@ pub struct JobOrder {
     pub has_ended: bool,
     /// Pays for this check (`Checker::is_over_budget`).
     pub budget: Option<OfThreads<Budget>>,
+    /// `Checker::tell_sign` has told that the file has a sign.
+    pub has_told: Cell<bool>,
     /// The part of `Checker::all_work` that is paid.
     paid: Cell<u64>,
     /// `Checker::own_order_decides`.
@@ -129,9 +132,12 @@ pub struct First {
     pub is_public: bool,
 }
 
-/// What the checks that follow a sign cost together (`Checker::all_work`).
+/// What the checks that follow a sign cost together (`Checker::all_work`). The
+/// largest one is free: in Go one checker has all these files, and more, so a
+/// check of the whole program takes as long.
 pub struct Budget {
     spent: AtomicU64,
+    largest: AtomicU64,
     most: u64,
 }
 
@@ -140,13 +146,80 @@ impl Budget {
     pub fn new(most: u64) -> Budget {
         Budget {
             spent: AtomicU64::new(0),
+            largest: AtomicU64::new(0),
             most,
         }
     }
 
     #[must_use]
     pub fn is_over(&self) -> bool {
-        self.spent.load(Ordering::Relaxed) >= self.most
+        let spent = self.spent.load(Ordering::Acquire);
+        spent - self.largest.load(Ordering::Relaxed) >= self.most
+    }
+
+    /// A check has done `new` more work, and `work` together.
+    fn pay(&self, new: u64, work: u64) {
+        // The order matters: so nobody sees too much.
+        self.largest.fetch_max(work, Ordering::Relaxed);
+        self.spent.fetch_add(new, Ordering::Release);
+    }
+}
+
+/// The files with a sign whose job still runs. A thread without a file begins
+/// their second check (`fast_check::Pass::run_early`).
+pub struct EarlySigns {
+    /// None after the last file.
+    files: Mutex<Option<Vec<Node>>>,
+    changed: Condvar,
+}
+
+impl EarlySigns {
+    #[must_use]
+    pub fn new(has_files: bool) -> EarlySigns {
+        EarlySigns {
+            files: Mutex::new(has_files.then(Vec::new)),
+            changed: Condvar::new(),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Option<Vec<Node>>> {
+        self.files.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The last file has ended.
+    pub fn end(&self) {
+        *self.lock() = None;
+        self.changed.notify_all();
+    }
+
+    fn add(&self, file: Node) {
+        if let Some(files) = &mut *self.lock() {
+            files.push(file);
+            self.changed.notify_one();
+        }
+    }
+
+    /// The job of `file` has ended, and it makes the second check itself. False
+    /// when another thread has begun it.
+    #[must_use]
+    pub fn take_back(&self, file: Node) -> bool {
+        let mut files = self.lock();
+        let Some(files) = &mut *files else {
+            return false;
+        };
+        let at = files.iter().position(|&it| it == file);
+        at.map(|at| files.swap_remove(at)).is_some()
+    }
+
+    /// Waits for a file. None when there is none any more.
+    pub fn next(&self) -> Option<Node> {
+        let mut files = self.lock();
+        loop {
+            if let Some(file) = files.as_mut()?.pop() {
+                return Some(file);
+            }
+            files = (self.changed.wait(files)).unwrap_or_else(PoisonError::into_inner);
+        }
     }
 }
 
@@ -286,10 +359,12 @@ impl Checker {
         self.job_order = JobOrder {
             file,
             lost_forms: before.lost_forms,
+            has_told: before.has_told,
             ..JobOrder::default()
         };
         if is_new {
             self.job_order.lost_forms.clear();
+            self.job_order.has_told.set(false);
         }
         self.type_ids.start_job(self.type_count);
         for kind in RelationKind::ALL {
@@ -463,8 +538,19 @@ impl Checker {
             return false;
         };
         let work = self.all_work();
-        let new = work - self.job_order.paid.replace(work);
-        budget.spent.fetch_add(new, Ordering::Relaxed) + new >= budget.most
+        budget.pay(work - self.job_order.paid.replace(work), work);
+        budget.is_over()
+    }
+
+    /// The file has a sign now. So a new checker checks it again
+    /// (`fast_check::Pass::check_alone`), and that can begin while this check
+    /// still runs.
+    pub(super) fn tell_sign(&self) {
+        if let Some(signs) = &self.early_signs
+            && !self.job_order.has_told.replace(true)
+        {
+            signs.add(self.job_order.file);
+        }
     }
 
     // ── The files before this one ─────────────────────────────────────
@@ -479,6 +565,7 @@ impl Checker {
     pub fn own_order_decides(&self) {
         if self.has_files_before() && !self.fails_guess() {
             self.job_order.own_order_decides.set(true);
+            self.tell_sign();
             Stats::add_sign_place(|| self.checked_file_index(), Location::caller());
         }
         self.never_final();
