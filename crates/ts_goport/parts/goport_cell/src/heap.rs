@@ -1175,6 +1175,10 @@ impl Bump {
     }
 
     /// True when object `h` was made in this `Bump` after `mark`.
+    ///
+    /// # Panics
+    ///
+    /// When `mark` is of another `Bump`.
     #[must_use]
     pub fn made_after(&self, mark: Mark, h: u32) -> bool {
         let mut chunk = self.chunks.get();
@@ -1191,6 +1195,10 @@ impl Bump {
     /// Frees the objects made after `mark`. Nothing may use them: their
     /// memory is zero again (`FREED` in a debug build), and the next objects
     /// take it. The marks after `mark` end too.
+    ///
+    /// # Panics
+    ///
+    /// When `mark` is of another `Bump`.
     pub fn rewind(&self, mark: Mark) {
         // The part of a chunk that can have objects. Only the current chunk
         // knows where they end.
