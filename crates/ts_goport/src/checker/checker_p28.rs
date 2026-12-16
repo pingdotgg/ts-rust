@@ -9,7 +9,7 @@ use crate::checker::union_runs::INCLUDES_FRESH_LITERAL;
 use crate::jsnum::{Number, PseudoBigInt};
 use crate::prelude::*;
 use goport_cell::list::Str;
-use smallvec::SmallVec;
+use goport_cell::small::SmallVec;
 use std::hash::Hasher;
 
 /// The object flags of a union with the `includes` of `add_types_to_union`.
@@ -1317,8 +1317,7 @@ impl Checker {
             }
             if named_types_count + reduced_types.len() == type_set.len() {
                 for &t in &named_unions {
-                    let (inserted, _) = self.insert_type(&reduced_types, t);
-                    reduced_types = inserted;
+                    self.insert_type(&mut reduced_types, t);
                 }
                 self.union_calls.origins += 1;
                 if self.tracer.is_some() {
@@ -1591,7 +1590,7 @@ impl Checker {
             for &t in types.iter() {
                 if let Some((variable, primitive)) = self.constrained_type_variable_parts_p28(t) {
                     if variable == type_variable {
-                        (primitives, _) = self.insert_type(&primitives, primitive);
+                        self.insert_type(&mut primitives, primitive);
                     }
                 }
             }
@@ -1921,13 +1920,13 @@ fn types_not_in_named_unions(
 /// call with more than 2^16 types is not kept.
 pub(crate) struct UnionCalls {
     /// A power of two of slots.
-    slots: Box<[KeptUnionCall]>,
+    slots: Frees<Box<[KeptUnionCall]>>,
     /// A hash shifted right by this amount is a slot index.
     shift: u32,
     /// Calls kept since the table last grew or was cleared.
     added: usize,
     /// The types and alias type arguments of the kept calls, end to end.
-    types: Vec<TypeId>,
+    types: Frees<Vec<TypeId>>,
     /// Moves at each step of `get_union_type_worker` that makes its call
     /// unsafe to keep.
     pub(crate) mark: u32,
@@ -1947,10 +1946,10 @@ impl UnionCalls {
 
     fn with_slots(len: usize) -> Self {
         Self {
-            slots: vec![KeptUnionCall::default(); len].into_boxed_slice(),
+            slots: frees(vec![KeptUnionCall::default(); len].into_boxed_slice()),
             shift: 64 - len.trailing_zeros(),
             added: 0,
-            types: Vec::new(),
+            types: frees(Vec::new()),
             mark: 0,
             origins: 0,
         }
@@ -2012,10 +2011,8 @@ impl UnionCalls {
     #[cold]
     fn grow(&mut self) {
         let len = self.slots.len() * 4;
-        let old = std::mem::replace(
-            &mut self.slots,
-            vec![KeptUnionCall::default(); len].into_boxed_slice(),
-        );
+        let new = vec![KeptUnionCall::default(); len].into_boxed_slice();
+        let old = std::mem::replace(&mut self.slots, frees(new));
         self.shift = 64 - len.trailing_zeros();
         self.added = 0;
         for kept in old.iter().filter(|kept| kept.types != 0) {
@@ -2034,7 +2031,7 @@ impl UnionCalls {
             kept.start = types.len() as u32;
             types.extend_from_slice(&self.types[start..end]);
         }
-        self.types = types;
+        self.types = frees(types);
     }
 
     #[cold]

@@ -1277,7 +1277,7 @@ fn xxh3_hash128(p: &[u8]) -> (u64, u64) {
 #[derive(Clone)]
 pub struct KeyBuilder {
     pub inline_length: usize,
-    pub overflow_buffer: Vec<u8>,
+    pub overflow_buffer: Frees<Vec<u8>>,
     pub inline_buffer: [u8; KEY_BUILDER_INLINE_BUFFER_LEN],
 }
 
@@ -1289,7 +1289,7 @@ impl Default for KeyBuilder {
     fn default() -> Self {
         KeyBuilder {
             inline_length: 0,
-            overflow_buffer: Vec::new(),
+            overflow_buffer: frees(Vec::new()),
             inline_buffer: [0; KEY_BUILDER_INLINE_BUFFER_LEN],
         }
     }
@@ -1865,16 +1865,16 @@ pub fn get_indexed_access_key(
 }
 
 // Go: checker/checker.go:18021 getTemplateTypeKey
-pub fn get_template_type_key(texts: &[impl AsRef<str>], types: &[TypeId]) -> CacheHashKey {
+pub fn get_template_type_key(texts: &[&str], types: &[TypeId]) -> CacheHashKey {
     let mut b = KeyBuilder::default();
     b.write_types(types);
     b.write_byte(b'|');
     for s in texts {
-        b.write_int(s.as_ref().len() as i32);
+        b.write_int(s.len() as i32);
     }
     b.write_byte(b'|');
     for s in texts {
-        b.write_string(s.as_ref());
+        b.write_string(s);
     }
     b.hash()
 }
