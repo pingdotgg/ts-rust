@@ -42,14 +42,14 @@ func main() {
 	fs := bundled.WrapFS(osvfs.FS())
 	name := tspath.RootedFilePathFromPath(tspath.RootedPathFromAbsolute(config))
 	key := fs.CaseSensitivity().PathKey(tspath.RootedPath(name))
-	parsed, errs := tsoptions.GetParsedCommandLineOfConfigFilePath(name, key, &core.CompilerOptions{}, nil, fs, nil)
+	parsed, errs := tsoptions.GetParsedCommandLineOfConfigFilePath(name, key, &core.CompilerOptions{}, nil, tsoptions.NewDefaultParseConfigHost(fs), nil)
 	if len(errs) > 0 {
 		panic(fmt.Sprintf("%d errors in %s", len(errs), config))
 	}
-	program := compiler.NewProgram(compiler.ProgramOptions{
-		Config: parsed,
-		Host:   compiler.NewCachedFSCompilerHost(fs, bundled.LibPath(), nil, nil, nil),
-	})
+	program := must(compiler.NewProgram(context.Background(), compiler.ProgramOptions{
+		ProgramConfig: compiler.ProgramConfig{Config: parsed},
+		ProgramHosts:  compiler.ProgramHosts{Host: compiler.NewCachedFSCompilerHost(fs, bundled.LibPath(), nil, nil, nil)},
+	}))
 	// The check comes first: the ids of types and symbols depend on its order, and the texts on the ids.
 	diagnostics := compiler.GetDiagnosticsOfAnyProgram(context.Background(), program, nil, false,
 		program.GetBindDiagnostics, program.GetSemanticDiagnostics)

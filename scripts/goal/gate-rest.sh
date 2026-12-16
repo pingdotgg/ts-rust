@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # gate-rest.sh: the three stages of the gate that no other script of scripts/goal covers, for any number of builds
-# against Go (pin 3e9236361fa9 = typescript@7.1.0-beta). It runs on a Boat box from the snapshot `goal-gate`. All its
-# inputs come from public sources (gate-rest/setup.sh makes them).
+# against Go. It runs on a Boat box from the snapshot `goal-gate72`. All its inputs come from public sources
+# (gate-rest/setup.sh makes them). The Go version is the `target` of UPSTREAM.json (typescript@7.2.0-dev.20261208.1), or
+# GOPORT_PIN=<key>: GOPORT_PIN=3e9236361fa9 is TypeScript 7.1.0-beta with the snapshot `goal-gate`.
 #
 # usage: scripts/goal/gate-rest.sh --bin NAME=PATH [--bin NAME=PATH...] [options] [TEXT...]
-#        scripts/goal/gate-rest.sh --new-snapshot      makes the snapshot `goal-gate` again, from `goal-lsp` (11 min)
+#        scripts/goal/gate-rest.sh --new-snapshot      makes the snapshot for the target again, from `goal-gate` (6 min)
 # PATH: a linux-x64 tsc or tsgo, or a folder with it (tsc or tsgo, and goport_typesyms for the stage typesyms). For
 #   goport_typesyms: cargo build --release -p ts_goport --bin tsgo --bin goport_typesyms (scripts/goal/box.sh does it).
-#   Give main as one of the builds: the last lines then show what the others lose against it.
+#   A build with the name `main` is the base: the last lines then show what the others lose against it. main itself follows
+#   an older TypeScript. So give an earlier build of the 7.2 branch that name, or none: Go alone is the judge.
 # TEXT: only the items that contain one of these texts, for example build/hono or typesyms/zod/one
 # options:
 #   --stages LIST    some of typesyms,build,editor (default: all three)
@@ -33,6 +35,7 @@
 set -euo pipefail
 export PATH="$HOME/.local/bin:$HOME/.ascii/bin:$PATH" BOAT_NO_UPDATE=1
 repo=$(cd "$(dirname "$0")/../.." && pwd)
+main=$(dirname "$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir)") # results go to the main checkout
 bins=() pass=() label='' out='' box='' keep=0 snapshot=0 H=/home/theo
 usage() { sed -n '2,/^set -euo/p' "$repo/scripts/goal/gate-rest.sh" | sed '$d; s/^# \{0,1\}//'; }
 die() { echo "gate-rest.sh: $*" >&2; exit 2; }
@@ -54,8 +57,11 @@ done
 ((snapshot || ${#bins[@]})) || die "give --bin NAME=PATH (try help)"
 label=${label:-$(date +%m%d-%H%M%S)}
 [[ $label =~ ^[A-Za-z0-9._-]+$ ]] || die "a label has letters, digits, '.', '_' and '-' only"
-out=${out:-$repo/target/goal/evidence/gate-rest/$label}
+out=${out:-$main/target/goal/evidence/gate-rest/$label}
 [[ ! -e $out ]] || die "$out exists"
+
+pin=$(python3 "$repo/scripts/upstream/pin.py" show "${GOPORT_PIN:-target}" | jq -er 'select(.boat != null)') || die "no snapshots for this Go version"
+snap=goal-gate$(jq -r .boat <<< "$pin")
 
 start=$SECONDS made=''
 say() { echo "[$((SECONDS - start))s] $*"; }
@@ -82,6 +88,7 @@ args=()
 for spec in "${bins[@]}"; do
   name=${spec%%=*} path=${spec#*=}
   [[ $spec == *=* && $name =~ ^[A-Za-z0-9._-]+$ && ! -e $stage/in/$name ]] || die "--bin $spec: give NAME=PATH, each name one time"
+  [[ $name != go ]] || die "--bin $spec: go is the name of the base in the results, take another one"
   tsc=$path
   if [[ -d $path ]]; then tsc=$path/tsc; [[ -f $tsc ]] || tsc=$path/tsgo; fi
   [[ -f $tsc && -x $tsc ]] || die "--bin $spec: no executable tsc or tsgo"
@@ -93,8 +100,8 @@ done
 tar -C "$stage" -czf "$stage/up.tgz" gate-rest in
 
 if [[ -z $box ]]; then
-  from=goal-gate
-  ((!snapshot)) || from=goal-lsp
+  from=$snap
+  ((!snapshot)) || from=goal-gate
   box=$(boat new --name "goal-gate-$label" --type xlarge --from "$from" --ttl 10800 --json | jq -r 'select(.event == "ready").id')
   [[ $box == bx_* ]] || die "no box"
   made=1
@@ -107,8 +114,8 @@ on_box "mkdir -p $H/gate && cd $H/gate && rm -rf gate-rest in && tar -xzf /tmp/g
 say "files are on the box"
 
 if ((snapshot)); then
-  on_box "bash $H/gate/gate-rest/setup.sh" || die "setup.sh failed"
-  boat snapshot "$box" goal-gate
+  on_box "$(jq -r '"COMMIT=\(.commit) NPM=\(.npm)"' <<< "$pin") bash $H/gate/gate-rest/setup.sh" || die "setup.sh failed"
+  boat snapshot "$box" "$snap"
   exit 0
 fi
 rc=0

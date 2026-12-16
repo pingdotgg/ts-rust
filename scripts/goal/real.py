@@ -12,7 +12,8 @@ usage: real.py prepare [options] [PROJECT...]            clone, install, write t
 
   --list FILE      a list of projects (default: real.json beside this script). More than once: all lists
   --work DIR       repos, results and copies of the tools (default ~/real)
-  --bin NAME=PATH  a tsc binary (default: ours=~/real/ship/tsc). More than once: each one is compared with `go`.
+  --bin NAME=PATH  a tsc binary (default: ours=~/real/ship/tsc). More than once: each one is compared with `go`. Build ours with
+                   --features noembed: Go's tsc of npm reads the lib files from its own folder too.
                    `go=PATH` replaces the Go tsc of the npm package typescript@7.2.0-dev.20261208.1
   --out NAME       result folder: <work>/out/NAME (default: the name of the list)
   -j N             run: configs at the same time (default 3). prepare: projects at the same time
@@ -207,6 +208,10 @@ def add_tool(a, name, path):
     wipe(d); d.mkdir(parents=True)
     for f in list(path.parent.glob("lib*.d.ts")) or GO.parent.glob("lib*.d.ts"): shutil.copy(f, d)
     shutil.copy(path, d / "tsc")
+    with tempfile.TemporaryDirectory() as t:
+        Path(t, "a.ts").write_text("export {}\n")
+        if "bundled://" in subprocess.run([d / "tsc", "--listFilesOnly", "--types", "", "a.ts"], cwd=t, capture_output=True, text=True).stdout:
+            sys.exit(f"real.py: {name} has the lib files inside, so its paths differ from Go's. Build it with --features noembed")
     return f"{name}: {path}, sha256 {hashlib.sha256((d / 'tsc').read_bytes()).hexdigest()[:12]}, {(d / 'tsc').stat().st_size} bytes"
 
 

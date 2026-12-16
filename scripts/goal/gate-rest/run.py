@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""run.py: the stages of gate-rest.sh. It runs on a Boat box from the snapshot goal-gate (setup.sh makes it).
+"""run.py: the stages of gate-rest.sh. It runs on a Boat box from the snapshot goal-gate72 (setup.sh makes it).
 
 usage: run.py --bin NAME=DIR [--bin NAME=DIR...] [--stages typesyms,build,editor] [--out DIR] [--no-fast] [-j N] [TEXT...]
        run.py --golden     writes the answers of Go for the stage typesyms again (setup.sh does it)
 
 DIR holds `tsc`, and `goport_typesyms` for the stage typesyms. A tsc without embedded lib files is compared with the
-tsc of npm typescript@7.1.0-beta, one with embedded lib files with a Go build of the same commit. TEXT: only the items
+tsc of npm typescript@7.2.0-dev.20261208.1, one with embedded lib files with a Go build of the same commit. TEXT: only the items
 that contain one of these texts. Each build runs in the default mode and in fast mode (NAME+fast): `--fast` in the
 stage build, GOPORT_FAST=1 in typesyms and editor.
 

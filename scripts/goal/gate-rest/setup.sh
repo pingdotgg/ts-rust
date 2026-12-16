@@ -1,19 +1,24 @@
 #!/usr/bin/env bash
-# setup.sh: makes the data of the Boat snapshot `goal-gate` in ~/gate, on a box from the snapshot `goal-lsp`.
-# usage (on the box, with HOME=/home/theo, from the uploaded folder ~/gate/gate-rest): bash setup.sh [stage...]
-# All of it comes from public sources. `gate-rest.sh --new-snapshot` does the whole work: about 11 minutes.
+# setup.sh: makes the data of the Boat snapshot `goal-gate72` in ~/gate, on a box from the snapshot `goal-gate` or `goal-lsp`.
+# usage (on the box, with HOME=/home/theo, from the uploaded folder ~/gate/gate-rest):
+#   COMMIT=<of microsoft/TypeScript> NPM=<version of typescript> bash setup.sh [stage...]
+# All of it comes from public sources. `gate-rest.sh --new-snapshot` does the whole work: about 6 minutes.
 #   env      env.sh: node 24.13.0 and Go in the PATH
-#   go       go/embed/tsc: Go's tsc with embedded lib files. go/files: tsc and lib files of npm typescript@7.1.0-beta
-#   dump     typesymdump: a small Go program, built inside of the Go source at the pin (typesymdump.go)
+#   go       go/embed/tsc: Go's tsc with embedded lib files, built from its source at COMMIT. go/files: tsc and lib files of
+#            npm typescript@NPM
+#   dump     typesymdump: a small Go program, built inside of the Go source at COMMIT (typesymdump.go)
 #   ts       typescript 6.0.3 and 7.0.2 of npm: they write the build info of another version
 #   repos    img/*.sqfs: Query, Hono, Effect, Zod and ts-pattern with their packages, from the images of goal-lsp
-#            (scripts/goal/lsp-api/setup-box.sh clones them at the commits of docs/project-inputs), and typescript-eslint
+#            (scripts/goal/lsp-api/setup-box.sh clones them at the commits of docs/project-inputs), and typescript-eslint.
+#            It keeps the images that are there: a box from `goal-gate` has all of them
 #   golden   golden/*.tgz: the types and symbols that Go gives (stage typesyms), 3 runs for each project and mode
 #   clean    deletes everything else of the box. Run it last, before `boat snapshot`
 set -euo pipefail
 [[ -d /opt/ascii-agent ]] || { echo "setup.sh runs on a Boat box only" >&2; exit 2; }
 G=$HOME/gate
-TS=$G/make/typescript/tsc # the Go source at the pin
+: "${COMMIT:?}" "${NPM:?}"
+export GOTOOLCHAIN=go1.27.4 CGO_ENABLED=0 GOAMD64=v1 # the Go that built NPM
+TS=$G/make/typescript/tsc # the Go source
 ESLINT=d97e372439b0998590dbc06e499e5f44deeb3a04 # typescript-eslint v8.76.0
 mkdir -p "$G"/{img,make,ts,go/embed,tmp}
 [[ ! -f $G/env.sh ]] || . "$G/env.sh"
@@ -26,24 +31,34 @@ ENV
   . "$G/env.sh"
 }
 s_go() {
-  cp "$HOME/.local/bin/tsgo-oracle-3e9236361fa9" "$G/go/embed/tsc"
+  local npm
+  if [[ $(git -C "$TS" rev-parse HEAD 2> /dev/null) != "$COMMIT" ]]; then
+    rm -rf "${TS%/tsc}"
+    git init -q "${TS%/tsc}"
+    git -C "${TS%/tsc}" fetch -q --depth 1 --no-tags https://github.com/microsoft/TypeScript.git $COMMIT
+    git -C "${TS%/tsc}" checkout -q --detach FETCH_HEAD
+  fi
+  (cd "$TS" && go build -o "$G/go/embed/tsc" ./cmd/tsc)
+  npm=$(mktemp -d)
+  (cd "$npm" && npm pack @typescript/typescript-linux-x64@$NPM --silent > /dev/null && tar -xzf ./*.tgz)
   rm -rf "$G/go/files"
-  cp -r "$HOME/lsp-api/files/lib" "$G/go/files"
-  find "$G/go/files" -maxdepth 1 -type f ! -name 'lib*.d.ts' ! -name tsc -delete
+  mkdir "$G/go/files"
+  cp "$npm"/package/lib/{tsc,lib*.d.ts} "$G/go/files/"
+  rm -rf "$npm"
   "$G/go/embed/tsc" --version
   "$G/go/files/tsc" --version
 }
 s_dump() {
   local here=$G/gate-rest
-  [[ -d $TS ]] || unsquashfs -no-progress -quiet -d "$G/make/typescript" "$HOME/lsp-api/images/typescript.sqfs" > /dev/null
   jq -n --arg ts "$TS" --arg here "$here" '{Replace: {($ts + "/cmd/typesymdump/main.go"): ($here + "/typesymdump.go"),
     ($ts + "/internal/testutil/tsbaseline/export.go"): ($here + "/tsbaseline_export.go")}}' > "$G/make/overlay.json"
-  (cd "$TS" && GOTOOLCHAIN=go1.27.1 CGO_ENABLED=0 GOAMD64=v1 go build -overlay "$G/make/overlay.json" -o "$G/typesymdump" ./cmd/typesymdump)
+  (cd "$TS" && go build -overlay "$G/make/overlay.json" -o "$G/typesymdump" ./cmd/typesymdump)
 }
 s_ts() {
   local spec dir
   for spec in typescript@6.0.3 @typescript/typescript-linux-x64@7.0.2; do
     dir=$G/ts/${spec##*@}
+    [[ ! -d $dir/package ]] || continue
     rm -rf "$dir" && mkdir -p "$dir"
     (cd "$dir" && npm pack "$spec" --silent > /dev/null && tar -xzf ./*.tgz && rm ./*.tgz)
   done
@@ -56,6 +71,7 @@ pack() { # NAME DIR: an image where each folder has write permission: a copy-on-
 s_repos() {
   local n dir=$G/make/typescript-eslint
   for n in query hono effect zod ts-pattern; do
+    [[ ! -f $G/img/$n.sqfs ]] || continue
     rm -rf "$G/make/$n"
     unsquashfs -no-progress -quiet -d "$G/make/$n" "$HOME/lsp-api/images/$n.sqfs" > /dev/null
     chmod -R u+w "$G/make/$n"
@@ -64,6 +80,7 @@ s_repos() {
       xargs sed -i 's#"@effect/language-service"#"no-plugin"#'
     pack "$n" "$G/make/$n"
   done
+  [[ ! -f $G/img/eslint.sqfs ]] || return 0
   rm -rf "$dir" && git init -q "$dir"
   cd "$dir"
   git remote add origin https://github.com/typescript-eslint/typescript-eslint
@@ -83,7 +100,7 @@ s_clean() {
   local p
   for p in $(mount | grep -o "$G/repos/[^ ]*"); do sudo umount "$p"; done
   cd /
-  chmod -R u+rwX "$G/tmp" "$HOME/go" # folders without write permission: overlay layers, the module cache of Go
+  chmod -R u+rwX "$G/tmp" "$HOME/go" 2> /dev/null || true # folders without write permission: overlay layers, the module cache of Go
   rm -rf "$G"/{make,tmp,out,bin,repos,tool,in,t,o,src,bins,unpack} "$HOME"/{lsp-api,cand,Code,.explore,go,boat-jobs,.cache,.npm,.local}
   du -sh "$G" "$HOME"
 }
