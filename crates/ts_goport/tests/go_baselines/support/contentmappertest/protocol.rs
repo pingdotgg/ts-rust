@@ -83,11 +83,11 @@ pub fn identity_mapped_output(content: &str) -> Result<MappedOutput, GoError> {
         features: Feature::ALL,
         ..Segment::default()
     }])
-    .marshal()?;
+    .tuples();
     Ok(MappedOutput {
         text: content.to_string(),
         extension: ".ts".to_string(),
-        mappings: JsonValue(mappings),
+        mappings,
         ..MappedOutput::default()
     })
 }

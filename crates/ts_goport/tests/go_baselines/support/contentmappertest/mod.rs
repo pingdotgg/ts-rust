@@ -63,8 +63,8 @@ mod prelude {
     pub use ts_goport::contentmapper::{
         self, CloseProjectParams, DiagnosticDirectivePolicy, DiagnosticDirectives,
         InitializeResult, MappedOutput, OpenProjectParams, OpenProjectResult,
-        OptionDiagnosticResult, PositionEncoding, SupplementalOutput, TransformParams,
-        TransformResult, UnusedExpectDirectiveDiagnostic,
+        OptionDiagnosticResult, PositionEncoding, SpanMapSegment, SupplementalOutput,
+        TransformParams, TransformResult, UnusedExpectDirectiveDiagnostic,
     };
     pub use ts_goport::frontend::json::json_unmarshal;
     pub use ts_goport::frontend::json_ext::{AnyValue, JsonValue};

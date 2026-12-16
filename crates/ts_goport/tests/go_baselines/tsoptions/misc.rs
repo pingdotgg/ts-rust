@@ -1,6 +1,7 @@
 //! Rust port of `internal/tsoptions/decls_test.go`,
-//! `internal/tsoptions/parsinghelpers_test.go` and
-//! `internal/tsoptions/wildcarddirectories_test.go`.
+//! `internal/tsoptions/parsinghelpers_test.go`,
+//! `internal/tsoptions/wildcarddirectories_test.go` and the comparisons of
+//! `internal/tsoptions/compileroptions_test.go`.
 //!
 //! PORT: the Go tests read the fields and `json` tags of
 //! `core.CompilerOptions` by reflection. The port reads the field list from
@@ -109,6 +110,133 @@ fn check_compiler_option_json_tag_name(errors: &mut Vec<String>, field_name: &st
 }
 
 // ---------------------------------------------------------------------------
+// compileroptions_test.go
+// ---------------------------------------------------------------------------
+
+/// Checks that a change from `a` to `b` invalidates the output and the
+/// diagnostics, or that it does not.
+fn check_invalidates(a: &CompilerOptions, b: &CompilerOptions, want: bool) {
+    let (a, b) = (Some(a), Some(b));
+    assert_eq!(compiler_options_affect_emit(a, b), want, "{a:?} {b:?}");
+    let semantic = compiler_options_affect_semantic_diagnostics(a, b);
+    assert_eq!(semantic, want, "{a:?} {b:?}");
+}
+
+/// The options with only `paths`: each key of `keys` has `values`.
+fn with_paths(keys: &[&str], values: Option<&[&str]>) -> CompilerOptions {
+    let values = values.map(|values| values.iter().map(ToString::to_string).collect::<Vec<_>>());
+    let paths = keys.iter().map(|key| (key.to_string(), values.clone()));
+    CompilerOptions {
+        paths: Some(paths.collect()),
+        ..Default::default()
+    }
+}
+
+// Go: compileroptions_test.go:264 TestCompilerOptionInvalidationComparisons
+#[test]
+fn compiler_option_invalidation_comparisons() {
+    let lists: [Option<&[&str]>; 5] = [
+        None,
+        Some(&[]),
+        Some(&[""]),
+        Some(&["/first", "/second"]),
+        Some(&["/second", "/first"]),
+    ];
+    let set: [fn(&mut CompilerOptions, Option<Vec<String>>); 4] = [
+        |options, list| options.custom_conditions = list,
+        |options, list| options.root_dirs = list,
+        |options, list| options.type_roots = list,
+        |options, list| options.types = list,
+    ];
+    for set in set {
+        let options = lists.map(|list| {
+            let mut options = CompilerOptions::default();
+            let list = list.map(|list| list.iter().map(ToString::to_string).collect());
+            set(&mut options, list);
+            options
+        });
+        for (i, a) in options.iter().enumerate() {
+            for (j, b) in options.iter().enumerate() {
+                check_invalidates(a, &b.clone(), i != j);
+            }
+        }
+    }
+    let mut paths = vec![CompilerOptions::default(), with_paths(&[], None)];
+    for values in [
+        None,
+        Some(&[][..]),
+        Some(&["first", "second"]),
+        Some(&["second", "first"]),
+    ] {
+        paths.push(with_paths(&["a", "b"], values));
+        paths.push(with_paths(&["b", "a"], values));
+    }
+    for (i, a) in paths.iter().enumerate() {
+        for (j, b) in paths.iter().enumerate() {
+            check_invalidates(a, &b.clone(), i != j);
+        }
+    }
+}
+
+// Go: compileroptions_test.go:312 TestCompilerOptionInvalidationPathsBasePath
+#[test]
+fn compiler_option_invalidation_paths_base_path() {
+    for (paths, want) in [
+        (CompilerOptions::default(), false),
+        (with_paths(&[], None), false),
+        (with_paths(&["short"], Some(&["./thing.ts"])), true),
+    ] {
+        let at = |base: &str| CompilerOptions {
+            paths_base_path: base.to_string(),
+            ..paths.clone()
+        };
+        check_invalidates(&at("/first"), &at("/second"), want);
+        check_invalidates(&at("/first"), &at("/first"), false);
+    }
+}
+
+// Go: compileroptions_test.go:333 TestDisableDynamicImportExtensionRewritingInvalidation
+#[test]
+fn disable_dynamic_import_extension_rewriting_invalidation() {
+    let at = |value| CompilerOptions {
+        disable_dynamic_import_extension_rewriting: value,
+        ..Default::default()
+    };
+    let (before, after) = (at(Tristate::False), at(Tristate::True));
+    let affects = |a, b| compiler_options_affect_semantic_diagnostics(Some(a), Some(b));
+    assert!(affects(&before, &after));
+    assert!(!affects(&after, &after.clone()));
+}
+
+// Go: compileroptions_test.go:345 TestCompilerOptionInvalidationStrictDefaults
+#[test]
+fn compiler_option_invalidation_strict_defaults() {
+    let default = CompilerOptions::default();
+    let strict = |strict| CompilerOptions {
+        strict,
+        ..Default::default()
+    };
+    check_invalidates(&default, &strict(Tristate::True), false);
+    check_invalidates(&default, &strict(Tristate::False), true);
+    let a = CompilerOptions {
+        no_implicit_any: Tristate::False,
+        no_implicit_this: Tristate::False,
+        strict_bind_call_apply: Tristate::False,
+        strict_builtin_iterator_return: Tristate::False,
+        strict_function_types: Tristate::False,
+        strict_null_checks: Tristate::True,
+        strict_property_initialization: Tristate::False,
+        use_unknown_in_catch_variables: Tristate::False,
+        ..strict(Tristate::False)
+    };
+    let b = CompilerOptions {
+        strict: Tristate::True,
+        ..a.clone()
+    };
+    check_invalidates(&a, &b, false);
+}
+
+// ---------------------------------------------------------------------------
 // parsinghelpers_test.go
 // ---------------------------------------------------------------------------
 
@@ -155,7 +283,7 @@ fn non_zero_value_like(zero: &CompilerOptionsValue) -> CompilerOptionsValue {
     match zero {
         V::Tristate(_) => V::Bool(true),
         V::String(_) => V::String("x".to_string()),
-        V::StringList(_) => V::List(vec![V::String("x".to_string())]),
+        V::NilList => V::List(vec![V::String("x".to_string())]),
         V::IntPtr(_) => V::Int(1),
         V::Paths(_) => {
             let mut paths: IndexMap<String, CompilerOptionsValue> = IndexMap::default();

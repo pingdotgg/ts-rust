@@ -69,7 +69,7 @@ impl HoistingWriter<'_> {
 // that are contiguous in the original but disjoint in the virtual text, so the original position at a
 // splice point (importsStart) lies on the boundary of two verbatim segments and projects to two distinct
 // exact virtual positions.
-fn transform_hoisting(content: &str) -> Result<(String, JsonValue), GoError> {
+fn transform_hoisting(content: &str) -> Result<(String, Vec<SpanMapSegment>), GoError> {
     let mut w = HoistingWriter {
         content,
         virtual_: String::new(),
@@ -88,8 +88,8 @@ fn transform_hoisting(content: &str) -> Result<(String, JsonValue), GoError> {
     w.virtual_
         .push_str("\n;\nreturn { props: {} as Record<string, never> }}\n");
 
-    let mappings = spanmap::new(&w.segments).marshal()?;
-    Ok((w.virtual_, JsonValue(mappings)))
+    let mappings = spanmap::new(&w.segments).tuples();
+    Ok((w.virtual_, mappings))
 }
 
 // Go: hoisting.go:88 scriptRange

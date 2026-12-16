@@ -16,12 +16,12 @@ fn last_index(s: &str, substr: &str) -> i32 {
 }
 
 /// The `TransformResult` of a `.ts` output with these mappings.
-fn ts_result(text: String, mappings: Vec<u8>) -> TransformResult {
+fn ts_result(text: String, mappings: Vec<SpanMapSegment>) -> TransformResult {
     TransformResult {
         mapped_output: MappedOutput {
             text,
             extension: ".ts".to_string(),
-            mappings: JsonValue(mappings),
+            mappings,
             ..MappedOutput::default()
         },
         ..TransformResult::default()
@@ -58,7 +58,7 @@ impl MapperHandler for DuplicateHandler {
                         copy_segment(first, length, Feature::HOVER),
                         copy_segment(second, length, Feature::HOVER),
                     ])
-                    .marshal()?;
+                    .tuples();
                     return reply(ts_result(virtual_, mappings));
                 }
                 if p.file_name.contains("hover-concat") {
@@ -71,7 +71,7 @@ impl MapperHandler for DuplicateHandler {
                         copy_segment(first, length, Feature::HOVER),
                         copy_segment(second, length, Feature::HOVER),
                     ])
-                    .marshal()?;
+                    .tuples();
                     return reply(ts_result(virtual_, mappings));
                 }
                 if p.file_name.contains("signature-fallback") {
@@ -84,7 +84,7 @@ impl MapperHandler for DuplicateHandler {
                         copy_segment(first, length, Feature::SIGNATURE_HELP),
                         copy_segment(second, length, Feature::SIGNATURE_HELP),
                     ])
-                    .marshal()?;
+                    .tuples();
                     return reply(ts_result(virtual_, mappings));
                 }
                 if p.file_name.contains("rename-conflict") {
@@ -101,7 +101,7 @@ impl MapperHandler for DuplicateHandler {
                         copy_segment(second, length, Feature::RENAME),
                         copy_segment(third, length, Feature::RENAME),
                     ])
-                    .marshal()?;
+                    .tuples();
                     return reply(ts_result(virtual_, mappings));
                 }
                 let virtual_ = format!("export const {content} = 1;\n{content};\n");
@@ -120,7 +120,7 @@ impl MapperHandler for DuplicateHandler {
                     copy_segment(first, length, semantic_features),
                     copy_segment(second, length, navigation_features),
                 ])
-                .marshal()?;
+                .tuples();
                 reply(ts_result(virtual_, mappings))
             }
             _ => Err(unexpected_method(method)),

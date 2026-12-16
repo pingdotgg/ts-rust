@@ -4112,12 +4112,11 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
                 kind: crate::spanmap::Kind::VERBATIM,
                 ..Default::default()
             }])
-            .marshal()
-            .unwrap();
+            .tuples();
             MappedOutput {
                 text: text.to_string(),
                 extension: extension.to_string(),
-                mappings: JsonValue(mappings),
+                mappings,
                 diagnostic_directives: None,
             }
         }
@@ -4144,7 +4143,7 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
                     mapped_output: MappedOutput {
                         text: "export const supplemental = 1;\n".to_string(),
                         extension: ".ts".to_string(),
-                        mappings: JsonValue(b"[]".to_vec()),
+                        mappings: Vec::new(),
                         diagnostic_directives: None,
                     },
                 });
