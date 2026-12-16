@@ -15,6 +15,10 @@ stress = []
 hashbrown = { version = "=0.17.1", default-features = false }
 rustc-hash = "=2.1.2"
 
+# src/small.rs has a smaller form for wasm.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+smallvec = "=1.15.1"
+
 [target.'cfg(unix)'.dependencies]
 libc = "=0.2.186"
 

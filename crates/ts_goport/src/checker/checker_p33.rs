@@ -5,7 +5,7 @@
 
 use crate::jsnum::Number;
 use crate::prelude::*;
-use smallvec::{SmallVec, smallvec};
+use goport_cell::small::{SmallVec, smallvec};
 
 impl Checker {
     // Go: checker/checker.go:30564 getContextualTypeForObjectLiteralElement

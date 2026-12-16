@@ -13,7 +13,7 @@
 use crate::frontend::prelude::*;
 
 use super::tokens::{ASSIGNMENT, OPERAND, has_use};
-use smallvec::SmallVec;
+use goport_cell::small::SmallVec;
 
 // PORT: Go reads `p.diagnostics` directly. The parser and the scanner share
 // the diagnostics through `Rc<ParseDiagnostics>`.
