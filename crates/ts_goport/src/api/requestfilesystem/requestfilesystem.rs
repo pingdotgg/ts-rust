@@ -13,7 +13,7 @@
 
 use crate::prelude::*;
 
-use super::filechanges::add_file_changes;
+use super::filechanges::{add_file_changes, add_rebase_file_changes};
 use super::pathtree::{
     RequestDirectory, RequestEntry, RequestFallback, RequestFile, RequestInfo, RequestPathNode,
     RequestPathNodeRef, RequestSymlinkEntry, compose_request_paths, contains_file_ancestor, ensure,
@@ -38,6 +38,8 @@ impl Kind {
     pub const FULL: Kind = Kind(Cow::Borrowed("full"));
     // KindLayer checks the supplied filesystem before falling back to the host.
     pub const LAYER: Kind = Kind(Cow::Borrowed("layer"));
+    // KindSnapshot overlays a retained snapshot's request entries before applying an optional filesystem.
+    pub const SNAPSHOT: Kind = Kind(Cow::Borrowed("snapshot"));
 }
 
 impl std::fmt::Display for Kind {
@@ -77,6 +79,10 @@ pub struct RequestSymlink {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RequestFileSystem {
     pub kind: Kind,
+    // Snapshot identifies the retained snapshot supplying request entries for KindSnapshot.
+    pub snapshot: u64,
+    // FileSystem is an optional layer or full filesystem applied on top of KindSnapshot.
+    pub file_system: Option<Box<RequestFileSystem>>,
     // Files maps file names to their complete contents.
     pub files: FxHashMap<String, String>,
     // Directories maps directory names to complete listing results. Directory
@@ -101,11 +107,25 @@ json_struct!("requestfilesystem" RequestSymlink {
 
 json_struct!("requestfilesystem" RequestFileSystem {
     kind: "kind" plain,
+    snapshot: "snapshot" omitempty,
+    file_system: "fileSystem" omitempty,
     files: "files" plain,
     directories: "directories" omitempty,
     symlinks: "symlinks" omitempty,
     removed_paths: "removedPaths" omitempty,
 });
+
+// Go: api/requestfilesystem/requestfilesystem.go:64 RequestFileSystem.ReplacesFileSystem
+// ReplacesFileSystem reports whether the request includes an explicit full replacement.
+pub fn replaces_file_system(request: Option<&RequestFileSystem>) -> bool {
+    request.is_some_and(|r| {
+        r.kind == Kind::FULL
+            || r.kind == Kind::SNAPSHOT
+                && r.file_system
+                    .as_ref()
+                    .is_some_and(|file_system| file_system.kind == Kind::FULL)
+    })
+}
 
 /// Go map keys in sorted order (see `RequestFileSystem`).
 fn sorted_keys<V>(map: &FxHashMap<String, V>) -> Vec<&String> {
@@ -150,10 +170,12 @@ struct RequestPathLookup {
 // PORT: Go returns the `*requestFileSystem` pointer; the port returns a copy
 // (the fields are shared handles).
 pub fn get_request_file_system(file_system: &dyn vfs::Fs) -> Option<RequestFileSystemImpl> {
-    file_system
-        .as_any()?
-        .downcast_ref::<RequestFileSystemImpl>()
-        .cloned()
+    request_file_system_of(file_system).cloned()
+}
+
+/// `get_request_file_system` without the copy: its address is Go's pointer.
+fn request_file_system_of(file_system: &dyn vfs::Fs) -> Option<&RequestFileSystemImpl> {
+    file_system.as_any()?.downcast_ref()
 }
 
 // Go: api/requestfilesystem/requestfilesystem.go NewForUpdate
@@ -202,7 +224,47 @@ pub fn has_full_file_system(file_system: Option<&dyn vfs::Fs>) -> bool {
         .is_some_and(|request_file_system| request_file_system.kind == Kind::FULL)
 }
 
-// Go: api/requestfilesystem/requestfilesystem.go newRequestFileSystemWorker
+// Go: api/requestfilesystem/requestfilesystem.go:136 Rebase
+// Rebase reapplies fileSystem's request entries over base. baseContents is the
+// target snapshot's cached/editor view, used only to report changes relative to
+// that snapshot; it must not become part of the composed filesystem.
+pub fn rebase(
+    file_system: &dyn vfs::Fs,
+    base: Rc<dyn vfs::Fs>,
+    base_contents: &dyn vfs::Fs,
+    file_changes: &mut project::FileChangeSummary,
+) -> Rc<dyn vfs::Fs> {
+    let Some(source) = request_file_system_of(file_system) else {
+        return base;
+    };
+    let mut result = source.clone();
+    result.base = base.clone();
+    let target = request_file_system_of(&*base);
+    if let Some(target) = target {
+        result.base = target.base.clone();
+        if source.kind == Kind::LAYER {
+            result.paths = compose_request_paths(
+                Some(target.paths.clone()),
+                Some(&source.paths),
+                RequestFallback::Allowed,
+                source.use_case_sensitive_names,
+            )
+            .expect("a composed tree is non-nil");
+            result.kind = target.kind.clone();
+        }
+    }
+    if !target.is_some_and(|target| std::ptr::eq(source, target)) {
+        add_rebase_file_changes(file_changes, source, &*base, base_contents, &result);
+        // Listings need not expose every readable entry, so only a self-rebase can
+        // establish that a full replacement preserves all of the target's paths.
+        if source.kind == Kind::FULL {
+            file_changes.invalidate_all = true;
+        }
+    }
+    Rc::new(result)
+}
+
+// Go: api/requestfilesystem/requestfilesystem.go:169 newRequestFileSystemWorker
 pub fn new_request_file_system_worker(
     params: &RequestFileSystem,
     base: Rc<dyn vfs::Fs>,
@@ -311,8 +373,11 @@ pub fn new_request_file_system_worker(
         result.register_directory(directory_name);
     }
     for path in &params.removed_paths {
-        let path = result.to_path(&result.to_absolute_path(path));
-        ensure(&result.paths, &path).borrow_mut().fallback = RequestFallback::Missing;
+        let absolute_path = result.to_absolute_path(path);
+        let node = ensure(&result.paths, &result.to_path(&absolute_path));
+        let mut node = node.borrow_mut();
+        node.fallback = RequestFallback::Missing;
+        node.fallback_path = absolute_path;
     }
     result.paths = compose_request_paths(
         None,
