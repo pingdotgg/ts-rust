@@ -2821,6 +2821,13 @@ fn checker_count_of(
     limit_checkers(checker_count, files)
 }
 
+/// The checker count of exact mode, also when the program is in fast mode.
+fn go_checker_count(np: &crate::frontend::compiler::NewProgram) -> usize {
+    let count = np.options().checkers.map_or(4, i64::from);
+    let count = if np.single_threaded() { 1 } else { count };
+    limit_checkers(count, np.files.len())
+}
+
 /// The count of Go for a program that wants `count` checkers.
 fn limit_checkers(count: i64, files: usize) -> usize {
     count.min(files as i64).min(256).max(1) as usize
@@ -2855,10 +2862,7 @@ fn create_checkers() -> CheckerPool {
         Some(np) => {
             let (associations, split) = ls_program::take_checker_split(&np, count);
             if split.is_some() {
-                // Not the count of threads that the check has.
-                let count = np.options().checkers.map_or(4, i64::from);
-                let count = if np.single_threaded() { 1 } else { count };
-                (tables.go_split).plan(&np, limit_checkers(count, tables.source_files.len()));
+                (tables.go_split).plan(&np, go_checker_count(&np));
             }
             pool.split = split;
             associations
@@ -2905,6 +2909,29 @@ pub fn goes_before(file: Node, other: Node) -> bool {
 /// jobs of the check make the outputs (`file_jobs`).
 pub(crate) fn uses_store() -> bool {
     crate::fast_mode::enabled()
+}
+
+/// PORT: not in Go. Starts the split that the current program needs when it
+/// leaves its store before it has checkers (`leave_store`).
+pub(crate) fn start_go_split() {
+    if let Some(np) = go_frontend_program() {
+        ls_program::start_checker_associations(&np);
+    }
+}
+
+/// PORT: not in Go. The current program has the checkers of Go's default split
+/// from now on, and no store. Before the first checker is made this costs
+/// nothing.
+pub(crate) fn leave_store() {
+    if !uses_store() {
+        return;
+    }
+    let id = prog().id;
+    if POOLS.with(|pools| pools.borrow().contains_key(&id)) {
+        restart_checkers();
+    } else {
+        crate::fast_mode::check_as_go(prog());
+    }
 }
 
 /// PORT: not in Go. Ends the checkers of the current program and makes new

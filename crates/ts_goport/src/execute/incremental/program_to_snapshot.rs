@@ -6,6 +6,7 @@
 //! every file is sent to its checker thread first
 //! (`start_referenced_files_job`), and the rest runs in file order.
 
+use super::affected_files::prints_signatures;
 use super::build_info::BuildInfoDiagnostic;
 use super::checker_access::*;
 use super::hash::FileInfo;
@@ -152,8 +153,38 @@ impl ToProgramSnapshot<'_> {
         // programtosnapshot.go:99) the loop makes the hash. The hash values
         // do not depend on the thread.
         let hash_with_text = self.snapshot.hash_with_text;
-        let versions = (crate::switch::THREADS && !self.program.single_threaded())
-            .then(|| start_text_hashes(&files, hash_with_text));
+        let mut versions: Box<dyn Iterator<Item = String>> =
+            if crate::switch::THREADS && !self.program.single_threaded() {
+                Box::new(start_text_hashes(&files, hash_with_text).into_iter())
+            } else {
+                let texts = files.clone().into_iter().map(version_text);
+                Box::new(texts.map(move |text| compute_hash(&text, hash_with_text)))
+            };
+        // PORT: not in Go. A program with a store cannot print a declaration
+        // signature (`compute_dts_signature`). When the walk will print one, it
+        // has the checkers of Go from the start. This is a guess from what is
+        // known without a checker.
+        if let Some(old_program) = self.old_program
+            && let Some(old) = old_snapshot
+            && crate::program::uses_store()
+        {
+            // PERF: it runs beside the rest.
+            crate::program::start_go_split();
+            let known: Vec<String> = versions.collect();
+            let is_changed = |&(file, version): &(&Node, &String)| {
+                let old = old.file_infos.get(source_file_info(*file).path());
+                old.is_none_or(|old| old.version != *version)
+            };
+            let changed = files.iter().zip(&known).filter(is_changed);
+            let changed: Vec<Node> = changed.map(|(&file, _)| file).collect();
+            if old_file_deleted
+                || !self.snapshot.changed_files_set.is_empty()
+                || prints_signatures(old_program, &changed)
+            {
+                crate::program::leave_store();
+            }
+            versions = Box::new(known.into_iter());
+        }
         // PORT: perf. Go runs this loop in a WorkGroup. `getReferencedFiles`
         // runs on the file's checker thread (`start_referenced_files_job`),
         // so the jobs of every file are sent first and run in parallel; the
@@ -188,10 +219,7 @@ impl ToProgramSnapshot<'_> {
         };
         for (file, references) in files.into_iter().zip(reference_jobs) {
             let file_path = source_file_info(file).path().clone();
-            let version = match &versions {
-                Some(versions) => versions.recv().expect("one text hash per file"),
-                None => compute_hash(&version_text(file), hash_with_text),
-            };
+            let version = versions.next().expect("one text hash per file");
             let implied_node_format = get_source_file_meta_data(&file_path).implied_node_format;
             let affects_global_scope = file_affects_global_scope(file);
             let mut signature = String::new();
