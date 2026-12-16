@@ -3,6 +3,9 @@
 //! PORT: Go `gen` is `generator` (`gen` is a Rust keyword). Go
 //! `assert.NilError(t, err)` is `.unwrap()`, and Go `assert.Error(t, err,
 //! msg)` compares the `Err` text.
+//!
+//! Go removed some of these tests in ts#65813, because its baselines have the
+//! same cases. They stay here.
 
 use ts_goport::frontend::tspath::ComparePathsOptions;
 use ts_goport::sourcemap::generator::{RawSourceMap, new_generator};

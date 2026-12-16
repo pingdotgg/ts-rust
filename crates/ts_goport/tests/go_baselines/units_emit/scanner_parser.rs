@@ -1,17 +1,14 @@
 //! Ports of internal/scanner/scanner_test.go and
-//! internal/parser/parser_test.go (TestHeritageClauseElementKinds,
-//! TestParseStaticSourcePhaseImport, TestParseSourceAsImportEqualsBinding,
-//! TestParseInvalidStaticSourcePhaseImports,
-//! TestParseDynamicSourcePhaseImport, TestParseEscapedDynamicImportPhase,
-//! TestJSDocImportTypeParentChain,
-//! TestJSDocTypeSourceSurvivesReparse,
-//! TestJSDocTypeSourcePropagatesToConstructedReparse,
-//! TestJSDocAugmentsHeritage and
-//! TestSourceFilePositionMapWithNonASCIIStringLiteral; the Go benchmark and
-//! fuzz target are not ported). TestNormalizeJSDocTypeSourceText,
-//! TestIsJSDocTypeExpressionOrChild and
+//! internal/parser/parser_test.go. The Go benchmark and fuzz target are not
+//! ported. TestNormalizeJSDocTypeSourceText, TestIsJSDocTypeExpressionOrChild,
+//! TestConflictMarkerLineStart and
 //! TestGetTextOfNodeFromJSDocTypePreservesAsteriskType call private scanner
 //! functions, so they are in `src/scanner_util/scanner_test.rs`.
+//! TestLookupKeywordMatchesKeywordMap is `text_to_keyword_matches_table` in
+//! `src/frontend/scanner/scanner_p1.rs`.
+//!
+//! Go removed some of these tests in ts#65813, because its baselines have the
+//! same cases. They stay here.
 
 use super::Subtests;
 use super::childprog::{in_child, install_map_fs, new_program, source_file};
@@ -86,7 +83,10 @@ fn test_reg_exp_literal_replacement_character_in_class_range() {
             "range ending in literal U+FFFD with u flag",
             "export const r = /[\\uFFF9-\u{FFFD}]/u;",
         ),
-        ("escaped U+FFFD range end", r"export const r = /[￹-�]/;"),
+        (
+            "escaped U+FFFD range end",
+            r"export const r = /[\uFFF9-\uFFFD]/;",
+        ),
         ("lone literal U+FFFD", "export const r = /\u{FFFD}/;"),
         (
             "range starting with literal U+FFFD",
