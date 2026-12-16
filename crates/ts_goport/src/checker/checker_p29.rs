@@ -635,6 +635,9 @@ impl Checker {
             if self.strict_null_checks && self.is_dead_cross_product_row(&constituents) {
                 continue;
             }
+            if self.has_frames() && self.count_work(1) {
+                break;
+            }
             let t = self.get_intersection_type_ex(
                 &constituents,
                 flags,
