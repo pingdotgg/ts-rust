@@ -2587,7 +2587,17 @@ fn test_linux_fanotify_unsupported_tag_survives_dir_watch_error() {
     t.finish();
 }
 
-// Go: fsevents_darwin_{shared,nfd}_test.go share this Go package.
+// Go: fsevents_darwin_{shared,nfd}_test.go and kqueue_test.go share this Go
+// package.
 #[cfg(target_os = "macos")]
 #[path = "fswatch_fsevents_darwin.rs"]
 mod fsevents_darwin;
+#[cfg(any(
+    target_vendor = "apple",
+    target_os = "freebsd",
+    target_os = "openbsd",
+    target_os = "netbsd",
+    target_os = "dragonfly"
+))]
+#[path = "fswatch_kqueue.rs"]
+mod kqueue;

@@ -13,7 +13,7 @@
 //!
 //! The darwin FSEvents tests (`fswatch/fsevents_darwin_{nfd,shared}_test.go`)
 //! run on macOS; `fswatch_fsevents_darwin.rs` lists those that are not
-//! ported. `fswatch/fsevents_darwin_ffi_arm64_test.go` (Go's assembly) and
+//! ported. The kqueue tests (`fswatch_kqueue.rs`) run on macOS and the BSDs. `fswatch/fsevents_darwin_ffi_arm64_test.go` (Go's assembly) and
 //! `nativepath/symlink_windows_test.go` (4 tests, `windows`) are not ported.
 
 mod bundled;
