@@ -1028,6 +1028,12 @@ impl<P: Copy + PartialEq> Frames<P> {
         self.put_with(code, place, value, self.low(), false);
     }
 
+    /// As `put`, for a value that never goes to its place. The running
+    /// computation does not depend on it, but who reads it does.
+    pub fn put_for_job(&mut self, code: u64, place: P, value: u32) {
+        self.put_with(code, place, value, 0, false);
+    }
+
     /// Sets a value that says "this is being computed", until `put` changes it.
     /// Who reads it depends on the running computation. `is_cycle`: the value
     /// of who reads it is never final.
