@@ -352,134 +352,68 @@ pub(crate) static TEXT_TO_PUNCTUATION: &[(&str, SyntaxKind)] = &[
     ("`", SyntaxKind::BacktickToken),
 ];
 
+/// The place in `KEYWORD_SLOTS` of a text with these bytes and this length.
+/// Each keyword has its own place. The factors come from a search, and
+/// `KEYWORD_SLOTS` does not compile when a new keyword needs other ones.
+const fn keyword_slot(first: u8, second: u8, last: u8, len: usize) -> usize {
+    let start = u16::from_le_bytes([first, second]) as u32;
+    ((start.wrapping_mul(0x94f27) >> 12) as usize + last as usize + len * 4) & 255
+}
+
+/// The index in `TEXT_TO_KEYWORD` of the one keyword that a text can be.
+static KEYWORD_SLOTS: [u8; 256] = {
+    let mut slots = [u8::MAX; 256];
+    let mut i = 0;
+    while i < TEXT_TO_KEYWORD.len() {
+        let text = TEXT_TO_KEYWORD[i].0.as_bytes();
+        let slot = keyword_slot(text[0], text[1], text[text.len() - 1], text.len());
+        assert!(slots[slot] == u8::MAX, "two keywords have one place");
+        assert!(text.len() <= 12, "`same_word` compares 12 bytes");
+        slots[slot] = i as u8;
+        i += 1;
+    }
+    slots
+};
+
 /// Go `textToKeyword[text]`. Returns `SyntaxKind::Unknown` (the Go zero
 /// value) on a miss.
-// PERF: a match on the length, then on the bytes, so a lookup does not hash
-// the text. It holds the same entries as `TEXT_TO_KEYWORD`
-// (`tests::text_to_keyword_matches_table` checks this). `crate::scanner_util`
-// uses it too.
+// PERF: one table read and one compare. A match on the bytes has fewer
+// instructions, but the processor guesses its branches wrong: it takes 1.4
+// times the cycles, and 5 KB of code. `crate::scanner_util` uses this too.
 pub(crate) fn text_to_keyword(text: &str) -> SyntaxKind {
-    use crate::astdata::SyntaxKind as K;
-    let b = text.as_bytes();
-    match b.len() {
-        2 => match b {
-            b"as" => K::AsKeyword,
-            b"do" => K::DoKeyword,
-            b"if" => K::IfKeyword,
-            b"in" => K::InKeyword,
-            b"is" => K::IsKeyword,
-            b"of" => K::OfKeyword,
-            _ => K::Unknown,
-        },
-        3 => match b {
-            b"any" => K::AnyKeyword,
-            b"for" => K::ForKeyword,
-            b"get" => K::GetKeyword,
-            b"let" => K::LetKeyword,
-            b"new" => K::NewKeyword,
-            b"out" => K::OutKeyword,
-            b"set" => K::SetKeyword,
-            b"try" => K::TryKeyword,
-            b"var" => K::VarKeyword,
-            _ => K::Unknown,
-        },
-        4 => match b {
-            b"case" => K::CaseKeyword,
-            b"else" => K::ElseKeyword,
-            b"enum" => K::EnumKeyword,
-            b"from" => K::FromKeyword,
-            b"null" => K::NullKeyword,
-            b"this" => K::ThisKeyword,
-            b"true" => K::TrueKeyword,
-            b"type" => K::TypeKeyword,
-            b"void" => K::VoidKeyword,
-            b"with" => K::WithKeyword,
-            _ => K::Unknown,
-        },
-        5 => match b {
-            b"async" => K::AsyncKeyword,
-            b"await" => K::AwaitKeyword,
-            b"break" => K::BreakKeyword,
-            b"catch" => K::CatchKeyword,
-            b"class" => K::ClassKeyword,
-            b"const" => K::ConstKeyword,
-            b"defer" => K::DeferKeyword,
-            b"false" => K::FalseKeyword,
-            b"infer" => K::InferKeyword,
-            b"keyof" => K::KeyOfKeyword,
-            b"never" => K::NeverKeyword,
-            b"super" => K::SuperKeyword,
-            b"throw" => K::ThrowKeyword,
-            b"using" => K::UsingKeyword,
-            b"while" => K::WhileKeyword,
-            b"yield" => K::YieldKeyword,
-            _ => K::Unknown,
-        },
-        6 => match b {
-            b"assert" => K::AssertKeyword,
-            b"bigint" => K::BigIntKeyword,
-            b"delete" => K::DeleteKeyword,
-            b"export" => K::ExportKeyword,
-            b"global" => K::GlobalKeyword,
-            b"import" => K::ImportKeyword,
-            b"module" => K::ModuleKeyword,
-            b"number" => K::NumberKeyword,
-            b"object" => K::ObjectKeyword,
-            b"public" => K::PublicKeyword,
-            b"return" => K::ReturnKeyword,
-            b"source" => K::SourceKeyword,
-            b"static" => K::StaticKeyword,
-            b"string" => K::StringKeyword,
-            b"switch" => K::SwitchKeyword,
-            b"symbol" => K::SymbolKeyword,
-            b"typeof" => K::TypeOfKeyword,
-            b"unique" => K::UniqueKeyword,
-            _ => K::Unknown,
-        },
-        7 => match b {
-            b"asserts" => K::AssertsKeyword,
-            b"boolean" => K::BooleanKeyword,
-            b"declare" => K::DeclareKeyword,
-            b"default" => K::DefaultKeyword,
-            b"extends" => K::ExtendsKeyword,
-            b"finally" => K::FinallyKeyword,
-            b"package" => K::PackageKeyword,
-            b"private" => K::PrivateKeyword,
-            b"require" => K::RequireKeyword,
-            b"unknown" => K::UnknownKeyword,
-            _ => K::Unknown,
-        },
-        8 => match b {
-            b"abstract" => K::AbstractKeyword,
-            b"accessor" => K::AccessorKeyword,
-            b"continue" => K::ContinueKeyword,
-            b"debugger" => K::DebuggerKeyword,
-            b"function" => K::FunctionKeyword,
-            b"override" => K::OverrideKeyword,
-            b"readonly" => K::ReadonlyKeyword,
-            _ => K::Unknown,
-        },
-        9 => match b {
-            b"immediate" => K::ImmediateKeyword,
-            b"interface" => K::InterfaceKeyword,
-            b"intrinsic" => K::IntrinsicKeyword,
-            b"namespace" => K::NamespaceKeyword,
-            b"protected" => K::ProtectedKeyword,
-            b"satisfies" => K::SatisfiesKeyword,
-            b"undefined" => K::UndefinedKeyword,
-            _ => K::Unknown,
-        },
-        10 => match b {
-            b"implements" => K::ImplementsKeyword,
-            b"instanceof" => K::InstanceOfKeyword,
-            _ => K::Unknown,
-        },
-        11 => match b {
-            b"constructor" => K::ConstructorKeyword,
-            _ => K::Unknown,
-        },
-        _ => K::Unknown,
+    let text = text.as_bytes();
+    let (&[first, second, ..], &[.., last]) = (text, text) else {
+        return SyntaxKind::Unknown;
+    };
+    let slot = keyword_slot(first, second, last, text.len());
+    match TEXT_TO_KEYWORD.get(KEYWORD_SLOTS[slot] as usize) {
+        Some(&(keyword, kind)) if same_word(keyword.as_bytes(), text) => kind,
+        _ => SyntaxKind::Unknown,
     }
+}
+
+/// `a == b` for a keyword and a text, of 2 to 12 bytes.
+// PERF: two or three words of 4 bytes, not a call of `memcmp`.
+#[inline]
+fn same_word(a: &[u8], b: &[u8]) -> bool {
+    /// The 4 bytes at `at`.
+    #[inline]
+    fn word(text: &[u8], at: usize) -> u32 {
+        match text[at..] {
+            [a, b, c, d, ..] => u32::from_le_bytes([a, b, c, d]),
+            _ => 0,
+        }
+    }
+    let len = a.len();
+    if len != b.len() {
+        return false;
+    }
+    if len < 4 {
+        return a[0] == b[0] && a[1] == b[1] && a[len - 1] == b[len - 1];
+    }
+    word(a, 0) == word(b, 0)
+        && word(a, len - 4) == word(b, len - 4)
+        && (len <= 8 || word(a, 4) == word(b, 4))
 }
 
 /// Go `kind, ok := textToToken[text]`.
@@ -2261,22 +2195,20 @@ mod tests {
         assert!(answers > 1500, "{answers}");
     }
 
-    // `text_to_keyword` is a hand-written match. Every keyword and some near
-    // misses (longer, shorter, other case, other last byte) must give the
-    // table result.
+    // Every keyword and some near misses (longer, shorter, other case, one
+    // other byte) must give the table result.
     #[test]
     fn text_to_keyword_matches_table() {
         for &(text, kind) in TEXT_TO_KEYWORD {
             assert_eq!(text_to_keyword(text), kind, "{text}");
-            let last = text.len() - 1;
             let near = [
                 format!("{text}s"),
-                text[..last].to_string(),
+                text[..text.len() - 1].to_string(),
                 text.to_ascii_uppercase(),
-                format!("{}z", &text[..last]),
             ];
-            for miss in &near {
-                assert_eq!(text_to_keyword(miss), table_keyword(miss), "{miss}");
+            let other_byte = (0..text.len()).map(|i| format!("{}z{}", &text[..i], &text[i + 1..]));
+            for miss in near.into_iter().chain(other_byte) {
+                assert_eq!(text_to_keyword(&miss), table_keyword(&miss), "{miss}");
             }
         }
         assert_eq!(text_to_keyword(""), SyntaxKind::Unknown);

@@ -3,8 +3,9 @@
 use super::checker_p32::as_strs;
 use super::relater_p2::last_parameter;
 use crate::diagnostics::Message;
+use crate::gostd::strings::memmem;
 use crate::prelude::*;
-use smallvec::SmallVec;
+use goport_cell::small::SmallVec;
 use std::borrow::Cow;
 
 impl Checker {
@@ -1148,7 +1149,7 @@ impl Checker {
                 let mut s = seg;
                 let mut p = pos;
                 loop {
-                    if let Some(d) = memchr::memmem::find(&get_source_text(s)[p..], delim) {
+                    if let Some(d) = memmem::find(&get_source_text(s)[p..], delim) {
                         p += d;
                         break;
                     }
@@ -1199,7 +1200,7 @@ impl Checker {
         {
             return t;
         }
-        self.get_template_literal_type(&[Name::EMPTY, Name::EMPTY], &[t])
+        self.get_template_literal_type(&["", ""], &[t])
     }
 
     // Go: checker/relater.go:2510 isValidTypeForTemplateLiteralPlaceholder
@@ -1385,7 +1386,7 @@ pub struct Relater {
     pub overflow: bool,
     pub relation_count: i32,
     /// Not in Go: the texts of `Checker::relation_text` in this run.
-    pub texts: FxHashMap<(u32, u32), (u64, [String; 2])>,
+    pub texts: FxHashMap<(u32, u32), (u64, Rc<[String; 2]>)>,
     pub next: Option<Rc<RefCell<Relater>>>,
 }
 

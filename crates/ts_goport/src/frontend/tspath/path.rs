@@ -561,17 +561,22 @@ impl Path {
 }
 
 // Go: tspath/path.go:280 GetPathFromPathComponents
-pub fn get_path_from_path_components(path_components: &[String]) -> String {
-    if path_components.is_empty() {
+pub fn get_path_from_path_components(path_components: &[impl AsRef<str>]) -> String {
+    let Some((root, rest)) = path_components.split_first() else {
         return String::new();
-    }
+    };
 
-    let mut root = path_components[0].clone();
-    if !root.is_empty() {
-        root = ensure_trailing_directory_separator(&root);
+    let mut path = root.as_ref().to_string();
+    if !path.is_empty() && !has_trailing_directory_separator(&path) {
+        path.push('/');
     }
-
-    root + &path_components[1..].join("/")
+    for (i, component) in rest.iter().enumerate() {
+        if i > 0 {
+            path.push('/');
+        }
+        path.push_str(component.as_ref());
+    }
+    path
 }
 
 // Go: tspath/path.go:293 NormalizeSlashes
@@ -619,30 +624,29 @@ fn reduce_path_components(components: Vec<String>) -> Vec<String> {
     reduced
 }
 
-/// `reduce_path_components` of borrowed parts.
-fn reduce_path_component_refs(components: Vec<&str>) -> Vec<&str> {
-    let mut components = components.into_iter();
-    let Some(first) = components.next() else {
-        return Vec::new();
-    };
-    let mut reduced = vec![first];
-    for component in components {
+/// `reduce_path_components` of borrowed parts, in place.
+fn reduce_path_component_refs(mut components: Vec<&str>) -> Vec<&str> {
+    let mut len = components.len().min(1);
+    for i in 1..components.len() {
+        let component = components[i];
         if component.is_empty() || component == "." {
             continue;
         }
         if component == ".." {
-            if reduced.len() > 1 {
-                if reduced[reduced.len() - 1] != ".." {
-                    reduced.pop();
+            if len > 1 {
+                if components[len - 1] != ".." {
+                    len -= 1;
                     continue;
                 }
-            } else if !reduced[0].is_empty() {
+            } else if !components[0].is_empty() {
                 continue;
             }
         }
-        reduced.push(component);
+        components[len] = component;
+        len += 1;
     }
-    reduced
+    components.truncate(len);
+    components
 }
 
 // Go: tspath/path.go:333 ResolvePath
@@ -1055,6 +1059,11 @@ fn has_relative_path_segment_go(p: &str) -> bool {
 
 // Go: tspath/path.go:622 NormalizePath
 pub fn normalize_path(path: &str) -> String {
+    normalize_path_cow(path).into_owned()
+}
+
+/// `normalize_path` that borrows `path` when it is normal.
+pub fn normalize_path_cow(path: &str) -> Cow<'_, str> {
     let path = normalize_slashes_cow(path);
     // PORT: the common case of `simpleNormalizePath` with no copy. A path
     // with no relative segment is normal, except a root with no trailing
@@ -1062,9 +1071,9 @@ pub fn normalize_path(path: &str) -> String {
     if !has_relative_path_segment(&path) {
         let root_length = get_root_length(&path);
         if root_length == 0 || path.len() > root_length {
-            return path.into_owned();
+            return path;
         }
-        return ensure_trailing_directory_separator(&path);
+        return Cow::Owned(ensure_trailing_directory_separator(&path));
     }
     // ts#64159: Go `getNormalizedAbsolutePathFromNormalizedSlashes`, which
     // this is with no current directory.
@@ -1072,7 +1081,7 @@ pub fn normalize_path(path: &str) -> String {
     if !normalized.is_empty() && has_trailing_directory_separator(&path) {
         normalized = ensure_trailing_directory_separator(&normalized);
     }
-    normalized
+    Cow::Owned(normalized)
 }
 
 /// True when `normalize_path(path)` is `path` itself: it has no backslash,
@@ -1095,10 +1104,15 @@ fn is_bare_root(path: &str) -> bool {
 // Go: tspath/path.go:612 GetCanonicalFileName (at 673a5f17d713;
 // ts#64159 makes it CaseSensitivity.PathKey, tspath/pathkey.go:43)
 pub fn get_canonical_file_name(file_name: &str, use_case_sensitive_file_names: bool) -> String {
+    canonical_file_name(file_name, use_case_sensitive_file_names).into_owned()
+}
+
+/// `get_canonical_file_name` that borrows `file_name` when it is the result.
+fn canonical_file_name(file_name: &str, use_case_sensitive_file_names: bool) -> Cow<'_, str> {
     if use_case_sensitive_file_names {
-        return file_name.to_string();
+        return Cow::Borrowed(file_name);
     }
-    to_file_name_lower_case(file_name)
+    Cow::Owned(to_file_name_lower_case(file_name))
 }
 
 // Go: tspath/path.go:629 TrimFilePathPrefix (at 673a5f17d713, tsgo#4900; ts#64159
@@ -1240,7 +1254,7 @@ pub fn to_path(file_name: &str, base_path: &str, use_case_sensitive_file_names: 
         if is_encoded_dynamic_file_name(file_name) {
             return Path::from(canonical_dynamic_uri_path(file_name).into_owned());
         }
-        return Path::from(get_canonical_file_name(
+        return Path::from(&*canonical_file_name(
             file_name,
             use_case_sensitive_file_names,
         ));
@@ -1253,7 +1267,7 @@ pub fn to_path(file_name: &str, base_path: &str, use_case_sensitive_file_names: 
     if is_encoded_dynamic_file_name(&non_canonicalized_path) {
         return Path::from(canonical_dynamic_uri_path(&non_canonicalized_path).into_owned());
     }
-    Path::from(get_canonical_file_name(
+    Path::from(&*canonical_file_name(
         &non_canonicalized_path,
         use_case_sensitive_file_names,
     ))
@@ -1324,31 +1338,33 @@ impl Path {
 //// Relative Paths
 
 // Go: tspath/path.go:738 GetPathComponentsRelativeTo
-pub fn get_path_components_relative_to(
+// PORT: the callers combine `from` and `to` with the current directory, so
+// that the parts can borrow `to`.
+pub fn get_path_components_relative_to<'a>(
     from: &str,
-    to: &str,
-    options: &ComparePathsOptions,
-) -> Vec<String> {
+    to: &'a str,
+    use_case_sensitive_file_names: bool,
+) -> Vec<&'a str> {
     path_components_relative_to(
-        reduce_path_components(get_path_components(from, &options.current_directory)),
-        reduce_path_components(get_path_components(to, &options.current_directory)),
-        options.use_case_sensitive_file_names,
+        &reduce_path_component_refs(get_path_component_refs(from)),
+        reduce_path_component_refs(get_path_component_refs(to)),
+        use_case_sensitive_file_names,
     )
 }
 
 // Go: tspath/path.go:754 getPathComponentsRelativeTo
 // PORT: the case sensitivity is the bool.
-fn path_components_relative_to(
-    from_components: Vec<String>,
-    to_components: Vec<String>,
+fn path_components_relative_to<'a>(
+    from_components: &[&str],
+    to_components: Vec<&'a str>,
     use_case_sensitive_file_names: bool,
-) -> Vec<String> {
+) -> Vec<&'a str> {
     let mut start = 0;
     let max_common_components = from_components.len().min(to_components.len());
     let string_equaler = get_string_equality_comparer(!use_case_sensitive_file_names);
     while start < max_common_components {
-        let from_component = &from_components[start];
-        let to_component = &to_components[start];
+        let from_component = from_components[start];
+        let to_component = to_components[start];
         if start == 0 {
             if !equate_string_case_insensitive(from_component, to_component) {
                 break;
@@ -1366,13 +1382,11 @@ fn path_components_relative_to(
     let num_dot_dot_slashes = from_components.len() - start;
     let mut result = Vec::with_capacity(1 + num_dot_dot_slashes + to_components.len() - start);
 
-    result.push(String::new());
+    result.push("");
     // Add all the relative components until we hit a common directory.
-    for _ in 0..num_dot_dot_slashes {
-        result.push("..".to_string());
-    }
+    result.extend(std::iter::repeat_n("..", num_dot_dot_slashes));
     // Now add all the remaining components of the "to" path.
-    result.extend(to_components.into_iter().skip(start));
+    result.extend_from_slice(&to_components[start..]);
 
     result
 }
@@ -1386,8 +1400,11 @@ pub fn get_relative_path_from_directory(
     if (get_root_length(from_directory) > 0) != (get_root_length(to) > 0) {
         crate::go_panic!("paths must either both be absolute or both be relative");
     }
-    let path_components = get_path_components_relative_to(from_directory, to, options);
-    get_path_from_path_components(&path_components)
+    get_path_from_path_components(&get_path_components_relative_to(
+        &combine_with_directory(&options.current_directory, from_directory),
+        &combine_with_directory(&options.current_directory, to),
+        options.use_case_sensitive_file_names,
+    ))
 }
 
 // Go: tspath/path.go:811 GetRelativePathFromFile
@@ -1442,14 +1459,12 @@ fn relative_path_from_normalized_paths(
     to: &str,
     use_case_sensitive_file_names: bool,
 ) -> String {
-    let mut from_components = path_components(from, get_root_length(from));
-    let mut to_components = path_components(to, get_root_length(to));
+    let mut from_components = path_component_refs(from, get_root_length(from));
+    let mut to_components = path_component_refs(to, get_root_length(to));
     let mut use_case_sensitive_file_names = use_case_sensitive_file_names;
     if is_encoded_dynamic_file_name(from) || is_encoded_dynamic_file_name(to) {
         for root in [&mut from_components[0], &mut to_components[0]] {
-            if root.ends_with('/') {
-                root.pop();
-            }
+            *root = root.strip_suffix('/').unwrap_or(root);
         }
         if from_components[0] != to_components[0] {
             return to.to_string();
@@ -1457,7 +1472,7 @@ fn relative_path_from_normalized_paths(
         use_case_sensitive_file_names = true;
     }
     get_path_from_path_components(&path_components_relative_to(
-        from_components,
+        &from_components,
         to_components,
         use_case_sensitive_file_names,
     ))
@@ -1653,17 +1668,23 @@ pub fn get_relative_path_to_directory_or_url(
     is_absolute_path_an_url: bool,
     options: &ComparePathsOptions,
 ) -> String {
-    let mut path_components =
-        get_path_components_relative_to(directory_path_or_url, relative_or_absolute_path, options);
+    let to = combine_with_directory(&options.current_directory, relative_or_absolute_path);
+    let mut path_components = get_path_components_relative_to(
+        &combine_with_directory(&options.current_directory, directory_path_or_url),
+        &to,
+        options.use_case_sensitive_file_names,
+    );
 
-    let first_component = path_components[0].clone();
-    if is_absolute_path_an_url && is_rooted_disk_path(&first_component) {
+    let first_component = path_components[0];
+    let root;
+    if is_absolute_path_an_url && is_rooted_disk_path(first_component) {
         let prefix = if first_component.as_bytes()[0] == DIRECTORY_SEPARATOR {
             "file://"
         } else {
             "file:///"
         };
-        path_components[0] = format!("{prefix}{first_component}");
+        root = format!("{prefix}{first_component}");
+        path_components[0] = &root;
     }
 
     get_path_from_path_components(&path_components)
@@ -1838,8 +1859,8 @@ impl ComparePathsOptions {
 
 // Go: tspath/path.go:1067 ComparePaths
 pub fn compare_paths(a: &str, b: &str, options: &ComparePathsOptions) -> i32 {
-    let a = combine_paths(&options.current_directory, &[a]);
-    let b = combine_paths(&options.current_directory, &[b]);
+    let a = combine_with_directory(&options.current_directory, a);
+    let b = combine_with_directory(&options.current_directory, b);
 
     if a == b {
         return 0;
@@ -1870,8 +1891,8 @@ pub fn compare_paths(a: &str, b: &str, options: &ComparePathsOptions) -> i32 {
 
     // The path contains a relative path segment. Normalize the paths and perform a slower component
     // by component comparison.
-    let a_components = reduce_path_components(get_path_components(&a, ""));
-    let b_components = reduce_path_components(get_path_components(&b, ""));
+    let a_components = reduce_path_component_refs(get_path_component_refs(&a));
+    let b_components = reduce_path_component_refs(get_path_component_refs(&b));
     let shared_length = a_components.len().min(b_components.len());
     for i in 1..shared_length {
         let result = options.get_comparer()(&a_components[i], &b_components[i]);
@@ -1957,10 +1978,8 @@ pub fn contains_path(parent: &str, child: &str, options: &ComparePathsOptions) -
     // owned `get_path_components` copied each part.
     let parent = normalize_slashes_cow(&parent);
     let child = normalize_slashes_cow(&child);
-    let parent_components =
-        reduce_path_component_refs(path_component_refs(&parent, get_root_length(&parent)));
-    let child_components =
-        reduce_path_component_refs(path_component_refs(&child, get_root_length(&child)));
+    let parent_components = reduce_path_component_refs(get_path_component_refs(&parent));
+    let child_components = reduce_path_component_refs(get_path_component_refs(&child));
     if child_components.len() < parent_components.len() {
         return false;
     }

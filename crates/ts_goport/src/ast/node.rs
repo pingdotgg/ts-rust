@@ -159,7 +159,9 @@ impl Node {
     }
 
     /// The field at `offset` of `class`, for a field that one class has.
-    #[inline(always)]
+    // SIZE: a call in the module. It has about 430 of these reads.
+    #[cfg_attr(not(target_family = "wasm"), inline(always))]
+    #[cfg_attr(target_family = "wasm", inline(never))]
     pub(super) fn one<T: Scalar>(self, class: u8, offset: usize) -> T {
         T::load(
             if self.class_byte() == class {

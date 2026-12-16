@@ -1,3 +1,4 @@
+use crate::gostd::strings::memmem;
 use crate::prelude::*;
 use goport_cell::once::LazyLock;
 use std::borrow::Cow;
@@ -991,7 +992,7 @@ pub fn get_possible_symbol_reference_positions(
     let source_length = text.len() as i32;
     let symbol_name_length = symbol_name.len() as i32;
     // Go `strings.Index(s, symbolName)` is `finder.find(s)`; -1 is `None`.
-    let finder = memchr::memmem::Finder::new(&symbol_name);
+    let finder = memmem::Finder::new(&symbol_name);
 
     // PORT: as in Go, the first index is relative to `container.Pos()` and is
     // compared with the absolute `container.End()`.
