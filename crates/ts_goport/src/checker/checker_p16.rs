@@ -773,6 +773,11 @@ impl Checker {
             if has_late_bindable {
                 // force late binding of members/exports. This will set the late-bound symbol
                 let parent = self.get_merged_symbol(symbol.parent());
+                if parent.is_nil() {
+                    // An expando member of an unknown target. Go reads
+                    // `parent.flags`.
+                    crate::core::go_nil_dereference_at(0x0);
+                }
                 if declarations.iter().any(|&d| has_static_modifier(d)) {
                     self.get_exports_of_symbol(parent);
                 } else {
