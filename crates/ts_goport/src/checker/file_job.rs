@@ -335,16 +335,15 @@ impl ForeignNodes {
             .collect()
     }
 
-    /// The files with an unused private member that another file uses: the
-    /// index of the other file, then the one of the class.
-    pub fn hidden_uses(&self) -> Vec<(usize, usize)> {
+    /// The unused private members that another file uses: the index of that file,
+    /// and the member.
+    pub fn hidden_uses(&self) -> Vec<(usize, Node)> {
         let mut hidden = Vec::new();
-        for (file, found) in self.0.iter().enumerate() {
-            let Some(found) = found else { continue };
+        for found in self.0.iter().flatten() {
             let found = found.lock().unwrap_or_else(PoisonError::into_inner);
             let uses = found.uses.iter();
             let uses = uses.filter(|(member, _)| found.unused.contains(member));
-            hidden.extend(uses.map(|&(_, user)| (user, file)));
+            hidden.extend(uses.map(|&(member, user)| (user, member.value_declaration())));
         }
         hidden
     }
@@ -523,6 +522,7 @@ impl Checker {
         if self.has_frames() {
             self.job.outputs().file = file;
         }
+        self.begin_order(file);
         let has_rules = self.has_frames() && self.compiler_options.effect.is_some();
         self.job.flow_types = FlowTypes::new(has_rules, FxHashMap::default);
     }
@@ -546,6 +546,16 @@ impl Checker {
         self.begin_file_again(file, first);
         self.job.backwards = true;
         self.job.special = Some(Reach::Job);
+    }
+
+    /// As `begin_file`, for a check of the file of `first` in which the types of
+    /// other jobs are nested where only their order decides
+    /// (`fast_check::check_in_other_order`).
+    pub(crate) fn begin_file_in_other_order(&mut self, file: Node, first: &Checker) {
+        self.begin_file_again(file, &first.job);
+        self.job.special = Some(Reach::Job);
+        self.type_ids.join_job(&first.type_ids);
+        self.job_order.in_other_order = true;
     }
 
     /// As `begin_file`, for the second check of the file of `first`. The facts
@@ -591,12 +601,16 @@ impl Checker {
         // The first check has told its signs. In this one, a loop that the first
         // one has walked counts as a loop of another job.
         let limit = self.limit_decides.get();
-        let (first, cycle) = (self.first_file_decides, self.cycle_decides);
+        let (first, cycle) = (self.first_file_decides.get(), self.cycle_decides);
+        let has_open_order = self.has_open_order.get();
+        let open_imports = self.job_order.open_imports.take();
         self.begin_lost_job(file);
         let again = self.get_diagnostics_exported(&ctx, file).len();
         self.limit_decides.set(limit);
-        self.first_file_decides = first || again != errors;
+        self.first_file_decides.set(first || again != errors);
         self.cycle_decides = cycle;
+        self.has_open_order.set(has_open_order);
+        self.job_order.open_imports.replace(open_imports);
         *self.job.outputs() = outputs;
     }
 
@@ -619,9 +633,7 @@ impl Checker {
         mine.deferred_nodes = deferred_nodes;
         mine.identifier_check_nodes = identifier_check_nodes;
         self.was_canceled = false;
-        self.limit_decides.set(false);
-        self.first_file_decides = false;
-        self.cycle_decides = false;
+        self.forget_signs();
     }
 
     /// The job has worked for a file before or after the check of the file. So
@@ -1038,11 +1050,7 @@ impl Checker {
         let Some(foreign) = self.foreign_nodes.get() else {
             return false;
         };
-        let user = if node.is_some() {
-            get_source_file_of_node(node)
-        } else {
-            self.checking_file
-        };
+        let user = get_source_file_of_node(node);
         let file = get_source_file_of_node(member.value_declaration());
         if user == file {
             return false;
