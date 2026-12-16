@@ -1958,6 +1958,17 @@ impl Checker {
         check_mode: CheckMode,
     ) -> TypeId {
         if check_mode == CheckMode::NORMAL {
+            // Rule `known`: an element of an import can have another type when
+            // somebody has asked for the type of the whole pattern before.
+            if self.stops_at_sign
+                && self.shared_rules.known
+                && node.type_().is_nil()
+                && node.initializer().is_some()
+                && !is_parameter_typed_by_context(node)
+                && has_default_in_part(node.name())
+            {
+                self.note_doubt();
+            }
             // We can use a cached resolved type if no optionality was included in that type.
             let symbol = self.get_symbol_of_declaration(node);
             if symbol.is_some() {
@@ -1985,6 +1996,28 @@ impl Checker {
             check_mode,
         )
     }
+}
+
+/// Does an element of `pattern` have a default for a property that the type of
+/// the initializer does not have? Go adds the properties that are missing, but
+/// only those with a name and not those of an inner pattern (`padObjectLiteralType`,
+/// checker.go:17231).
+fn has_default_in_part(pattern: Node) -> bool {
+    fn has_default(pattern: Node) -> bool {
+        is_binding_pattern(pattern)
+            && pattern.elements().iter().any(|element| {
+                is_binding_element(element)
+                    && (element.initializer().is_some() || has_default(element.name()))
+            })
+    }
+    is_binding_pattern(pattern)
+        && pattern.elements().iter().any(|element| {
+            is_binding_element(element)
+                && (has_default(element.name())
+                    || element.initializer().is_some()
+                        && element.property_name().is_some()
+                        && is_computed_property_name(element.property_name()))
+        })
 }
 
 /// Does assignParameterType (checker.go:10632) give this parameter its type?
