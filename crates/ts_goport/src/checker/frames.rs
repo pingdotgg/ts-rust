@@ -51,9 +51,11 @@ use crate::checker::checker_p01::{
 };
 use crate::checker::checker_p21::SHOWS_PART;
 use crate::checker::costs::Costs;
+use crate::checker::file_job::Visible;
 use crate::checker::relater_p1::{CacheKeyMap, RelationKey, RelationKind, fold_mul};
 use crate::checker::store_stats::Stats;
 use crate::checker::tables::{Instantiations, Table};
+use crate::modulespecifiers::host::{forget_lookups, lookup_count};
 use crate::prelude::*;
 use goport_cell::cost::{CostId, value_of};
 use goport_cell::fact::{Fact, Write, commit, wait_for};
@@ -1164,6 +1166,17 @@ impl Frames {
     }
 }
 
+/// What `Checker::end_emit` needs of `begin_emit`.
+pub(crate) struct EmitStatement {
+    statement: Statement,
+    /// `FileJob::changes` at the start.
+    changes: u32,
+    /// `lookup_count` at the start.
+    lookups: usize,
+    /// `Outputs::visible` at the start.
+    visible: Visible,
+}
+
 // PERF: in exact mode each call here is one test and at most one store. What
 // frames need is in functions of its own, so the callers stay small. Such a
 // function has a path without a call for a value that is final at once: it
@@ -1565,8 +1578,14 @@ impl Checker {
         Stats::add_lost(place.kind_name());
         let changes_stay = self.frames.values.has_changed_older(start);
         Stats::add(|stats| &stats.older_changes, usize::from(changes_stay));
-        Stats::add(|stats| &stats.undone_errors, self.job.undo(mark));
+        self.undo_job(mark);
         self.lose_memos(start);
+    }
+
+    /// Takes back what a lost computation has changed in the job.
+    fn undo_job(&mut self, mark: u32) {
+        Stats::add(|stats| &stats.undone_errors, self.job.undo(mark));
+        self.forget_printed_types();
     }
 
     /// The values go to their slots in one step, or none of them does because
@@ -1736,6 +1755,7 @@ impl Checker {
             self.job.keep_changes();
         }
         let mark = self.job.changes();
+        let lookups = lookup_count();
         for round in 0.. {
             // A fault: the values of the other threads must fit together. It
             // ends with values that can be a mix.
@@ -1749,10 +1769,50 @@ impl Checker {
                 Stats::add_rounds(round);
                 return;
             }
-            Stats::add(|stats| &stats.undone_errors, self.job.undo(mark));
+            self.undo_job(mark);
+            self.forget_specifiers(lookups);
             // The statement counts from 0 again, also what it has paid.
             self.frames.costs.get_mut().forget();
         }
+    }
+
+    /// Forgets the module specifiers of texts, and the lookups for them since
+    /// `lookup_count` was `count`.
+    fn forget_specifiers(&mut self, count: usize) {
+        forget_lookups(count);
+        // It has the specifiers, and would find them without a lookup.
+        self.type_to_string_nodebuilder = None;
+    }
+
+    /// `run_statement` in two parts, for the transforms of an emit: they borrow
+    /// the checker for each question. `round`: how many times they were lost.
+    pub(crate) fn begin_emit(&mut self, round: usize) -> EmitStatement {
+        if self.frames.values.is_idle() {
+            self.job.keep_changes();
+        }
+        let outputs = self.job.outputs();
+        outputs.marked_aliases = Some(FxHashSet::default());
+        let visible = outputs.visible.clone();
+        EmitStatement {
+            changes: self.job.changes(),
+            lookups: lookup_count(),
+            visible,
+            statement: self.frames.values.begin_statement(round == 10),
+        }
+    }
+
+    /// False when the statement is lost: the transforms must run again.
+    pub(crate) fn end_emit(&mut self, emit: EmitStatement) -> bool {
+        self.job.outputs().marked_aliases = None;
+        let is_good =
+            self.end_quiet_statement(&emit.statement) || !self.end_statement(emit.statement);
+        if !is_good {
+            self.job.undo(emit.changes);
+            self.job.outputs().visible = emit.visible;
+            self.forget_specifiers(emit.lookups);
+            self.frames.costs.get_mut().forget();
+        }
+        is_good
     }
 
     /// False when the statement has read or left something that is not final.

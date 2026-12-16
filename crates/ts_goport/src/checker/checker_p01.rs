@@ -9,7 +9,7 @@
 //! `crate::flags` and are not repeated here.
 
 use crate::checker::member_layout::MemberLayouts;
-use crate::checker::shared_rules::{RulesOfMode, SharedRules};
+use crate::checker::shared_rules::{RulesOfMode, SharedRules, Unsettled};
 use crate::checker::tables::ObjectIds;
 use crate::checker::worker::{Start, Tables};
 use crate::diagnostics::Message;
@@ -204,28 +204,18 @@ impl FlatKey for CachedSignatureKey {
     }
 }
 
-// PORT: Go `CacheHashKey(xxh3.HashString128(s))`. A streaming xxh3 hash of
-// the same bytes equals the one-shot hash, so this goes through the Go
-// `keyBuilder` port (`KeyBuilder`) that owns the hashing.
-fn signature_key_of(s: &str) -> CacheHashKey {
-    let mut b = KeyBuilder::default();
-    b.write_string(s);
-    b.hash()
-}
-
 // Go: checker/checker.go:180 SignatureKeyErased
 // PORT: Go package vars become lazily computed statics. Read with
 // `*SIGNATURE_KEY_ERASED`.
-pub static SIGNATURE_KEY_ERASED: LazyLock<CacheHashKey> = LazyLock::new(|| signature_key_of("-"));
+pub static SIGNATURE_KEY_ERASED: LazyLock<CacheHashKey> = LazyLock::new(|| text_key("-"));
 // Go: checker/checker.go:181 SignatureKeyCanonical
-pub static SIGNATURE_KEY_CANONICAL: LazyLock<CacheHashKey> =
-    LazyLock::new(|| signature_key_of("*"));
+pub static SIGNATURE_KEY_CANONICAL: LazyLock<CacheHashKey> = LazyLock::new(|| text_key("*"));
 // Go: checker/checker.go:182 SignatureKeyBase
-pub static SIGNATURE_KEY_BASE: LazyLock<CacheHashKey> = LazyLock::new(|| signature_key_of("#"));
+pub static SIGNATURE_KEY_BASE: LazyLock<CacheHashKey> = LazyLock::new(|| text_key("#"));
 // Go: checker/checker.go:183 SignatureKeyInner
-pub static SIGNATURE_KEY_INNER: LazyLock<CacheHashKey> = LazyLock::new(|| signature_key_of("<"));
+pub static SIGNATURE_KEY_INNER: LazyLock<CacheHashKey> = LazyLock::new(|| text_key("<"));
 // Go: checker/checker.go:184 SignatureKeyOuter
-pub static SIGNATURE_KEY_OUTER: LazyLock<CacheHashKey> = LazyLock::new(|| signature_key_of(">"));
+pub static SIGNATURE_KEY_OUTER: LazyLock<CacheHashKey> = LazyLock::new(|| text_key(">"));
 
 // StringMappingKey
 
@@ -454,8 +444,6 @@ impl ActiveMapperCache {
     }
 }
 
-// PORT: perf. The nil id is the empty-slot marker; `FlatMap` keeps that key
-// in its side slot.
 impl FlatKey for TypeId {
     #[inline]
     fn flat_hash(&self) -> u64 {
@@ -463,7 +451,7 @@ impl FlatKey for TypeId {
     }
 }
 
-/// `Checker::string_literal_types`. The empty name is the empty-slot marker.
+/// For `Checker::string_literal_types`.
 impl FlatKey for Name {
     #[inline]
     fn flat_hash(&self) -> u64 {
@@ -599,6 +587,8 @@ pub struct Fixed {
     pub zero_type: TypeId,
     pub zero_big_int_type: TypeId,
     pub typeof_type: TypeId,
+    /// See `Checker::is_fast`.
+    fast: bool,
     /// What takes the place of answers that depend on time (`shared_rules`).
     pub shared_rules: RulesOfMode,
     /// nevfast1: `GOPORT_FAST_NEVER_ORDER=1` (`fast_never_order_from_env`).
@@ -624,7 +614,7 @@ impl std::ops::Deref for Checker {
 
 impl Fixed {
     /// `store`: the checkers share one store of types.
-    fn new(program: &'static GoProgram, files: &[Node], store: bool) -> Self {
+    fn new(program: &'static GoProgram, files: &[Node], store: bool, is_fast: bool) -> Self {
         let compiler_options = &program.options;
         Self {
             program,
@@ -752,7 +742,8 @@ impl Fixed {
             zero_type: TypeId::NIL,
             zero_big_int_type: TypeId::NIL,
             typeof_type: TypeId::NIL,
-            shared_rules: SharedRules::of_mode(),
+            fast: is_fast,
+            shared_rules: SharedRules::of_mode(is_fast),
             start_type_count: 0,
             import_defaults: Arc::new(if store {
                 PairMap::shared()
@@ -812,6 +803,9 @@ pub struct Checker {
     /// As `limit_decides`: the first file that asked for a value decided a
     /// result (`Checker::first_decides`).
     pub first_file_decides: bool,
+    /// Fast mode, not in Go: the comparisons that end in two ways, in the
+    /// check of the current file (`Checker::settle_doubt`).
+    pub unsettled: Option<Box<Unsettled>>,
     /// As `limit_decides`: a value needed itself, so its type depends on
     /// where the cycle started (`Checker::cycle_decides`).
     pub cycle_decides: bool,
@@ -1108,6 +1102,7 @@ impl Checker {
             total_instantiation_count: 0,
             limit_decides: Cell::new(false),
             first_file_decides: false,
+            unsettled: None,
             cycle_decides: false,
             open_tables: Vec::new(),
             is_stopped: None,
@@ -1231,16 +1226,28 @@ impl Checker {
     }
 
     pub fn new(checker_index: usize) -> Checker {
-        Self::first(checker_index, crate::program::uses_store())
+        let store = crate::program::uses_store();
+        Self::first(checker_index, store, crate::fast_mode::enabled())
+    }
+
+    /// A checker that does what Go does, also in fast mode. It shares nothing.
+    pub fn as_go(checker_index: usize) -> Checker {
+        Self::first(checker_index, false, false)
+    }
+
+    /// The checker is one of fast mode (`crate::fast_mode`). Never on wasm.
+    #[inline]
+    pub fn is_fast(&self) -> bool {
+        !cfg!(target_family = "wasm") && self.fast
     }
 
     /// `store`: more checkers can go on after its start (`Checker::start`).
-    pub(crate) fn first(checker_index: usize, store: bool) -> Checker {
+    pub(crate) fn first(checker_index: usize, store: bool, is_fast: bool) -> Checker {
         goport_cell::writers::end();
         bind_all();
         let program = prog();
         let files: Vec<Node> = program.source_files().map(|f| f.root).collect();
-        let fixed = Fixed::new(program, &files, store);
+        let fixed = Fixed::new(program, &files, store, is_fast);
         let mut c = Checker::with_start(checker_index, Start::new(fixed, store));
         // Go: compiler/checkerpool.go:375 makes the tracer when the pool
         // has a tracing session; NewChecker stores it (checker.go:941).

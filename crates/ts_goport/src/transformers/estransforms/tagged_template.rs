@@ -158,8 +158,15 @@ fn get_raw_literal(f: &NodeFactory, node: Node) -> Node {
         // Last template piece ends with "`", others with "${"
         let is_last = node.kind() == SyntaxKind::NoSubstitutionTemplateLiteral
             || node.kind() == SyntaxKind::TemplateTail;
-        let end_len = if is_last { 1 } else { 2 };
-        text = text[1..text.len() - end_len].to_string();
+        let end = text.len() as i32 - if is_last { 1 } else { 2 };
+        if end < 1 {
+            // The end of the file cut the template. The slice of Go stops.
+            let start = if end < 0 { "" } else { "1" };
+            crate::core::go_panic(format!(
+                "runtime error: slice bounds out of range [{start}:{end}]"
+            ));
+        }
+        text = text[1..end as usize].to_string();
     }
 
     // Newline normalization:

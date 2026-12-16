@@ -5,8 +5,8 @@
 //! process: tsc, the LSP and the API server) turns on, together:
 //!
 //! - more checkers (`checker_count`). An explicit `--checkers N` or
-//!   `--singleThreaded` still wins, and `tsc -b` keeps Go's 4 (it can check
-//!   several projects at once);
+//!   `--singleThreaded` still wins, and `tsc -b` keeps Go's 4 when they do not
+//!   share a store (it can check several projects at once);
 //! - checkers that share out the files while they check
 //!   (`program/fast_check.rs`), in a tsc process with one program
 //!   (`shares_files`);
@@ -47,7 +47,8 @@ pub struct Size {
     pub declaration_nodes: usize,
 }
 
-/// 0: not read yet, 1: off, 2: on.
+/// 0: not read yet, 1: off, 2: on, 3: on, but not for each program
+/// (`check_as_go`).
 static STATE: AtomicU8 = AtomicU8::new(0);
 
 /// Set by `take_flag` for `tsc -b` (a build flag comes first in Go:
@@ -150,6 +151,8 @@ pub fn enabled() -> bool {
             STATE.store(if on { 2 } else { 1 }, Ordering::Relaxed);
             on
         }
+        3 => !(crate::core::try_prog())
+            .is_some_and(|program| program.checks_as_go.load(Ordering::Relaxed)),
         state => state == 2,
     }
 }
@@ -163,14 +166,16 @@ pub fn shares_files() -> bool {
 /// `shares_files` with this number of checkers. One checker shares with
 /// nobody, but with `store` or `random_split` it checks its files as many do.
 pub fn shares_files_among(checkers: usize) -> bool {
-    shares_files() && (checkers > 1 || store() || random_split().is_some())
+    store() || shares_files() && (checkers > 1 || random_split().is_some())
 }
 
 /// True when the threads of a check share one store of types
 /// (`checker/worker.rs`): with `GOPORT_STORE=1`, until it is a part of fast
-/// mode. `program::uses_store` says it for a program.
+/// mode. Also in `tsc -b`. `program::uses_store` says it for a program.
 pub fn store() -> bool {
-    shares_files() && crate::switch::var("GOPORT_STORE").as_deref() == Some("1")
+    enabled()
+        && (ONE_PROGRAM.load(Ordering::Relaxed) || BUILD.load(Ordering::Relaxed))
+        && crate::switch::var("GOPORT_STORE").as_deref() == Some("1")
 }
 
 /// Tests of the store: the number of its threads, also with `--checkers`.
@@ -214,10 +219,16 @@ pub fn store_order() -> Option<String> {
     crate::switch::var("GOPORT_STORE_ORDER")
 }
 
-/// Turns fast mode off for the checkers that this process makes from now on.
-/// A part of fast mode that can change a diagnostic must ask `enabled` when
-/// the checker is made, not once for the process.
-pub fn check_as_go() {
+/// Turns fast mode off for the checkers that are made from now on for
+/// `program`. A part of fast mode that can change a diagnostic must ask
+/// `enabled` when the checker is made, not once for the process.
+pub fn check_as_go(program: &crate::core::GoProgram) {
+    program.checks_as_go.store(true, Ordering::Relaxed);
+    STATE.store(3, Ordering::Relaxed);
+}
+
+/// `check_as_go` for the one program of the process, before it is made.
+pub fn turn_off() {
     STATE.store(1, Ordering::Relaxed);
 }
 
@@ -229,7 +240,7 @@ pub fn random_split() -> Option<u64> {
 
 /// The checker count of fast mode without an explicit `--checkers`: at most
 /// one per core (`available_parallelism`, which reads the CPU affinity and
-/// the cgroup quota), at least Go's 4. Go's 4 in `tsc -b`.
+/// the cgroup quota), at least Go's 4. Go's 4 in `tsc -b` without a store.
 // PERF (sched): each checker makes its own types of the declarations it uses.
 // With few source nodes for each declaration node that is most of the work,
 // and then a second thread on a core makes the run slower. Measured in ms, 6
@@ -243,7 +254,7 @@ pub fn random_split() -> Option<u64> {
 // measured.
 #[must_use]
 pub fn checker_count(size: Size) -> usize {
-    if BUILD.load(Ordering::Relaxed) {
+    if BUILD.load(Ordering::Relaxed) && !store() {
         return 4;
     }
     static CORES: OnceLock<(usize, bool)> = OnceLock::new();
@@ -264,7 +275,9 @@ fn count_for(size: Size, cores: usize, shared: bool, store: bool) -> usize {
     };
     let useful = for_repeated_work + 4 * (size.source_nodes / size.declaration_nodes.max(1));
     let filled = (size.source_files.div_ceil(32)).max(size.source_nodes / 5000);
-    cores.min(16).min(useful).min(filled).max(4)
+    // Go has 4 checkers. A worker of a store without a CPU only waits.
+    let least = if store { cores.min(4) } else { 4 };
+    cores.min(16).min(useful).min(filled).max(least)
 }
 
 /// True when two hardware threads share a core.
@@ -316,6 +329,9 @@ mod tests {
         }
         assert_eq!(count_for(small, 6, false, false), 4);
         assert_eq!(count_for(small, 6, false, true), 6);
+        assert_eq!(count_for(small, 8, true, true), 4);
+        assert_eq!(count_for(small, 2, true, true), 2);
+        assert_eq!(count_for(small, 1, false, true), 1);
         // Few declarations: one for each thread, at most 16.
         let large = size(5_000, 10_000_000, 500_000);
         assert_eq!(count_for(large, 12, true, false), 12);

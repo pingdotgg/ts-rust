@@ -15,14 +15,17 @@
 //! `release_program`. The loading thread keeps the frontend program and the
 //! checker pool of each version, by program id.
 
+use crate::checker::worker::{forget_ended_checkers, free_ended_checkers};
 use crate::execute::tsc::compile::CompileTimes;
 use crate::frontend::compiler::json_file_may_be_emitted;
 use crate::frontend::parser::ExternalModuleIndicatorOptions;
 use crate::frontend::tspath::{self, Path};
 use crate::gostd::{Context, context};
+use crate::modulespecifiers::host::{Lookups, use_lookups, with_lookups};
 use crate::prelude::*;
 use crate::switch::{OfThreads, Threads};
 use goport_cell::once::OnceLock;
+use goport_cell::store_only::{HAS_STORE, StoreOnly};
 use std::borrow::Cow;
 use std::ops::Deref;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -34,8 +37,13 @@ use std::{
 };
 
 mod fast_check;
+mod file_jobs;
 mod file_queue;
 mod go_frontend;
+use file_jobs::run_file_jobs;
+pub(crate) use file_jobs::{
+    plan_emit, print_files, run_as_statement, run_on_workers, start_planned_emit,
+};
 pub mod ls_program;
 
 // ---------------------------------------------------------------------------
@@ -190,7 +198,17 @@ struct CheckerPool {
     /// signatures of an incremental build), so the checkers are not equal.
     worked: bool,
     /// The checkers are workers of a store (`checker/worker.rs`).
-    store: bool,
+    store: StoreOnly<StoreAnswers>,
+}
+
+/// What the pool of a store knows from jobs that have ended.
+#[derive(Default)]
+struct StoreAnswers {
+    /// With `noEmitOnError`: the answers of `check_file_of_program`. The emit
+    /// asks for them again.
+    checked: FxHashMap<Node, Vec<Diagnostic>>,
+    /// The global diagnostics that the jobs after the check found.
+    late_globals: Vec<Diagnostic>,
 }
 
 impl CheckerPool {
@@ -239,13 +257,18 @@ impl CheckerPool {
             workers,
             mut threads,
             emit,
+            store,
             ..
         } = self;
         // A pool that only ends with the process forgets its checkers and
         // synthetic nodes (see `create_checkers`);
         // a released program frees them here.
+        let heaps = Arc::new((Mutex::new(workers.len()), Condvar::new()));
         for worker in &workers {
-            let _ = worker.send(Box::new(|| {
+            let heap = store.is_some().then(|| HeapInUse(Arc::clone(&heaps)));
+            let _ = worker.send(Box::new(move || {
+                heap.map(HeapInUse::end_all);
+                free_ended_checkers();
                 drop(WORKER_CHECKER.with(|slot| slot.borrow_mut().take()));
                 free_synthetic_nodes();
                 WORKER_RELEASED.with(|released| released.set(true));
@@ -270,6 +293,32 @@ impl CheckerPool {
     fn stop(self) -> Vec<std::thread::JoinHandle<()>> {
         drop(self.checkers);
         Vec::new()
+    }
+}
+
+/// A worker of a store, which can use the heaps of all others. The number of
+/// them is behind the lock.
+#[cfg(not(target_family = "wasm"))]
+struct HeapInUse(Arc<(Mutex<usize>, Condvar)>);
+
+#[cfg(not(target_family = "wasm"))]
+impl HeapInUse {
+    /// This worker does no more work. Waits until that is true for all.
+    fn end_all(self) {
+        let workers = Arc::clone(&self.0);
+        drop(self);
+        let (count, ended) = &*workers;
+        let count = count.lock().unwrap_or_else(PoisonError::into_inner);
+        drop(ended.wait_while(count, |count| *count > 0));
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl Drop for HeapInUse {
+    fn drop(&mut self) {
+        let (count, ended) = &*self.0;
+        *count.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
+        ended.notify_all();
     }
 }
 
@@ -584,9 +633,11 @@ pub(crate) struct VersionTables {
     /// (`fast_check`) and `restart_checkers` change an entry; Go never does.
     file_associations: OnceLock<Vec<AtomicUsize>>,
     /// Go `Program.declarationDiagnosticCache`.
-    declaration_diagnostic_cache: Mutex<FxHashMap<Node, Vec<Diagnostic>>>,
+    declaration_diagnostic_cache: Mutex<DeclarationDiagnostics>,
     /// Fast mode: see `with_shared_variances`. Not in Go.
     shared_variances: Mutex<FxHashMap<Node, Vec<crate::flags::VarianceFlags>>>,
+    /// In a program with a store: see `file_jobs::plan_emit`.
+    planned_emit: Mutex<file_jobs::PlannedEmit>,
     /// The file system answers of Go `p.Host().FS()`, a `cachedvfs.FS`
     /// (compiler/host.go:52), that worker threads read
     /// (`go_frontend::file_exists`). Only its `file_exists` part is used.
@@ -616,6 +667,10 @@ pub(crate) struct VersionTables {
     packages_map: OnceLock<Arc<FxHashMap<String, bool>>>,
 }
 
+/// The declaration diagnostics of files, and what the work for them has looked
+/// up.
+type DeclarationDiagnostics = FxHashMap<Node, (Vec<Diagnostic>, Lookups)>;
+
 impl VersionTables {
     /// Tables with only the program files set.
     fn new(source_files: Vec<Node>) -> Self {
@@ -625,6 +680,7 @@ impl VersionTables {
             file_associations: OnceLock::new(),
             declaration_diagnostic_cache: Mutex::new(FxHashMap::default()),
             shared_variances: Mutex::default(),
+            planned_emit: Mutex::default(),
             host_fs_cache: Default::default(),
             package_json_cache: Arc::default(),
             go: None,
@@ -1034,6 +1090,7 @@ pub fn new_alias_resolver_program(
         id: next_program_id(),
         options: intern_compiler_options(&options),
         state: OnceLock::new(),
+        checks_as_go: Default::default(),
     }));
     let program_state = ProgramState {
         cwd: intern_program_str(current_directory),
@@ -2543,6 +2600,10 @@ thread_local! {
     /// holds the first value of each thread local and every thread copies it
     /// (9 KB for a `Checker`).
     static WORKER_CHECKER: RefCell<Option<Box<Checker>>> = const { RefCell::new(None) };
+    /// The panic of `Checker::new` on a worker thread. Each job that needs the
+    /// checker ends with it.
+    static NEW_CHECKER_PANIC: std::cell::OnceCell<go_frontend::PanicCopy> =
+        const { std::cell::OnceCell::new() };
     /// The pool index of the checker of a worker thread.
     static WORKER_INDEX: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
     /// Set on a worker thread when `CheckerPool::stop` freed its checker and
@@ -2634,9 +2695,13 @@ fn program_size(np: &crate::frontend::compiler::NewProgram) -> crate::fast_mode:
 /// or one source file. Go has one answer for such a program, so its check
 /// needs no rules (`shared_rules.rs`).
 fn has_files_to_share(np: &crate::frontend::compiler::NewProgram) -> bool {
+    let store = crate::fast_mode::store();
+    if store && crate::tracing::get().is_some() {
+        // A trace tells what each checker of Go does, and with which types.
+        return false;
+    }
     // A test of the store with few threads has the rules too.
-    let tests_store = crate::fast_mode::store() && crate::fast_mode::store_threads().is_some();
-    tests_store
+    store && crate::fast_mode::store_threads().is_some()
         || !np.single_threaded()
             && np.options().checkers != Some(1)
             && program_size(np).source_files > 1
@@ -2714,18 +2779,11 @@ fn create_checkers() -> CheckerPool {
 }
 
 /// True when the checkers of the current program are workers of a store
-/// (`checker/worker.rs`). Only when the check of the files is all that the
-/// process does with them: what comes after it (emit, build info) asks a
-/// checker about facts that a worker forgets with the file.
+/// (`checker/worker.rs`). They forget what belongs to a file with the job of
+/// the file, so each later question about a file is a job of its own, and the
+/// jobs of the check make the outputs (`file_jobs`).
 pub(crate) fn uses_store() -> bool {
-    let options = options();
     crate::fast_mode::store()
-        && options.no_emit.is_true()
-        && !options.is_incremental()
-        // These print or collect what each checker does.
-        && !options.diagnostics.is_true()
-        && !options.extended_diagnostics.is_true()
-        && crate::tracing::get().is_none()
 }
 
 /// PORT: not in Go. Ends the checkers of the current program and makes new
@@ -2735,12 +2793,15 @@ fn restart_checkers() {
     // while one still checks a file.
     for_each_checker_parallel(|_, _| ());
     goport_cell::writers::stop();
-    crate::fast_mode::check_as_go();
+    crate::fast_mode::check_as_go(prog());
     let id = prog().id;
     let pool = POOLS.with(|pools| pools.borrow_mut().remove(&id));
     // This waits, so the old checkers do not see the new state.
     pool.expect("checker pool").shut_down();
     with_declaration_diagnostic_cache(FxHashMap::clear);
+    file_jobs::drop_planned_emit();
+    // Makes the new ones: a file has another checker now.
+    with_pool(|_| ());
 }
 
 /// PORT: not in Go. Gives this worker thread a new checker
@@ -2751,47 +2812,75 @@ fn renew_checker(index: usize) {
     std::mem::forget(WORKER_CHECKER.with(|slot| slot.borrow_mut().replace(checker)));
 }
 
+/// What the first checker of a store gives to the others.
+#[cfg(not(target_family = "wasm"))]
+type FirstStart = Result<crate::checker::worker::Start, go_frontend::PanicCopy>;
+
+/// The checker of worker `index`, or the panic that ended its start. The
+/// first one of a store also gives its start to the others.
+#[cfg(not(target_family = "wasm"))]
+fn new_worker_checker(
+    index: usize,
+    store: bool,
+    start: Option<goport_cell::channel::Receiver<FirstStart>>,
+    give: Vec<goport_cell::channel::Sender<FirstStart>>,
+) -> Result<Box<Checker>, go_frontend::PanicCopy> {
+    let start = match start {
+        Some(start) => Some(start.recv().expect("the start of the first checker")?),
+        None => None,
+    };
+    let is_first = store && index == 0;
+    let new = std::panic::AssertUnwindSafe(|| match start {
+        Some(start) => Box::new(Checker::with_start(index, start)),
+        None => {
+            let mut checker = Box::new(Checker::new(index));
+            if is_first {
+                checker.end_start();
+            }
+            checker
+        }
+    });
+    let checker =
+        std::panic::catch_unwind(new).map_err(|payload| go_frontend::PanicCopy::of(&*payload));
+    for give in give {
+        let _ = give.send(match &checker {
+            Ok(checker) => Ok(checker.start()),
+            Err(panic) => Err(panic.copy()),
+        });
+    }
+    Ok(if is_first {
+        checker?.into_worker()
+    } else {
+        checker?
+    })
+}
+
 /// Starts `count` checker workers, each on its own thread with its own
 /// checker, and returns the pool.
 #[cfg(not(target_family = "wasm"))]
 fn start_checkers(count: usize) -> CheckerPool {
     let store = uses_store();
     // The checkers of a store go on after one start, which the first makes.
-    let (mut give, take): (Vec<_>, Vec<_>) = (1..count)
-        .map(|_| goport_cell::channel::channel::<crate::checker::worker::Start>())
+    let others = if store { count - 1 } else { 0 };
+    let (mut give, take): (Vec<_>, Vec<_>) = (0..others)
+        .map(|_| goport_cell::channel::channel::<FirstStart>())
         .unzip();
     let mut take = take.into_iter();
     let (workers, threads): (Vec<_>, Vec<_>) = (0..count)
         .map(|index| {
             let (sender, receiver) = goport_cell::channel::channel::<Job>();
             let seed = WorkerSeed::take();
-            let start = if store && index > 0 {
-                take.next()
-            } else {
-                None
-            };
+            let start = if index > 0 { take.next() } else { None };
             let give = std::mem::take(&mut give);
             let thread = crate::core::GoThread::new()
                 .name(format!("checker-{index}"))
                 .stack_size(crate::gostd::stack::max_stack_size())
                 .spawn(move || {
                     seed.install();
-                    let mut checker = Box::new(match start {
-                        // Else the first thread has a panic.
-                        Some(start) => match start.recv() {
-                            Ok(start) => Checker::with_start(index, start),
-                            Err(_) => return,
-                        },
-                        None => Checker::new(index),
-                    });
-                    if store && index == 0 {
-                        checker.end_start();
-                        for give in give {
-                            let _ = give.send(checker.start());
-                        }
-                        checker = checker.into_worker();
+                    match new_worker_checker(index, store, start, give) {
+                        Ok(checker) => WORKER_CHECKER.set(Some(checker)),
+                        Err(panic) => NEW_CHECKER_PANIC.with(|slot| drop(slot.set(panic))),
                     }
-                    WORKER_CHECKER.with(|slot| *slot.borrow_mut() = Some(checker));
                     WORKER_INDEX.with(|slot| slot.set(Some(index)));
                     for job in receiver {
                         job();
@@ -2806,6 +2895,7 @@ fn start_checkers(count: usize) -> CheckerPool {
                     // not leak them.
                     if !WORKER_RELEASED.with(std::cell::Cell::get) {
                         std::mem::forget(WORKER_CHECKER.with(|slot| slot.borrow_mut().take()));
+                        forget_ended_checkers();
                         forget_synthetic_nodes();
                     }
                 });
@@ -2819,7 +2909,7 @@ fn start_checkers(count: usize) -> CheckerPool {
         split: None,
         pass: None,
         worked: false,
-        store,
+        store: StoreOnly::new(store, StoreAnswers::default),
     }
 }
 
@@ -2832,7 +2922,7 @@ fn start_checkers(count: usize) -> CheckerPool {
         split: None,
         pass: None,
         worked: false,
-        store: false,
+        store: StoreOnly::default(),
     }
 }
 
@@ -3025,13 +3115,24 @@ fn wait_job<R: 'static>(receiver: JobReceiver<R>) -> R {
 }
 
 /// Waits for every job, then returns the results in order. The first
-/// panic, in job order, continues on this thread after all jobs end.
+/// panic, in job order, continues on this thread after all jobs end. The
+/// jobs are the tasks of one Go work group.
 fn wait_jobs<R: 'static>(receivers: Vec<JobReceiver<R>>) -> Vec<R> {
     let results: Vec<JobResult<R>> = receivers.into_iter().map(job_result).collect();
     results
         .into_iter()
-        .map(|result| result.unwrap_or_else(|payload| std::panic::resume_unwind(payload)))
+        .map(|result| result.unwrap_or_else(|payload| resume_work_group_panic(payload)))
         .collect()
+}
+
+/// Continues the panic of a task of Go `core.NewWorkGroup(p.SingleThreaded())`
+/// on the thread that waits for the group.
+#[cold]
+fn resume_work_group_panic(payload: Box<dyn std::any::Any + Send>) -> ! {
+    if single_threaded() {
+        std::panic::resume_unwind(payload)
+    }
+    crate::core::go_work_group_task(|| std::panic::resume_unwind(payload))
 }
 
 /// True once the checker pool of the current program exists.
@@ -3081,7 +3182,32 @@ pub fn with_type_checker_for_file<R: Send + 'static>(
     if worker_index().is_some() {
         return with_checker_at(index, f);
     }
-    wait_job(send_job(index, f))
+    wait_job(send_question(index, file, f))
+}
+
+/// True when the checkers of the current program are workers of a store. It
+/// makes them when there are none.
+fn pool_has_store() -> bool {
+    HAS_STORE && with_pool(|pool| pool.store.is_some())
+}
+
+/// `send_job` for a question about `file`. In a store it is a job of the file
+/// (`checker/file_job.rs`).
+fn send_question<R: Send + 'static>(
+    index: usize,
+    file: Node,
+    f: impl FnOnce(&mut Checker) -> R + Send + 'static,
+) -> JobReceiver<R> {
+    if !pool_has_store() {
+        return send_job(index, f);
+    }
+    send_job(index, move |checker| {
+        checker.begin_file(file);
+        let answer = f(checker);
+        checker.keep_errors();
+        checker.end_file();
+        answer
+    })
 }
 
 /// A job sent to the checker thread of a file by `send_type_checker_job_for_file`.
@@ -3113,7 +3239,7 @@ pub fn send_type_checker_job_for_file<R: Send + 'static>(
     if worker_index().is_some() {
         return CheckerJob::Inline(with_checker_at(index, f));
     }
-    CheckerJob::Sent(send_job(index, f))
+    CheckerJob::Sent(send_question(index, file, f))
 }
 
 // PORT: replaces EmitResolver.checkerMu. Lends checker `index` to `f`. Only
@@ -3127,7 +3253,18 @@ pub fn with_checker_at<R>(index: usize, f: impl FnOnce(&mut Checker) -> R) -> R 
         worker == index,
         "checker {index} used on the thread of checker {worker}"
     );
-    WORKER_CHECKER.with(|slot| f(slot.borrow_mut().as_deref_mut().expect("worker checker")))
+    WORKER_CHECKER.with(|slot| match slot.borrow_mut().as_deref_mut() {
+        Some(checker) => f(checker),
+        None => resume_new_checker_panic(),
+    })
+}
+
+/// Continues the panic of this thread's `Checker::new` in a job. Go makes the
+/// checkers on a work group (compiler/checkerpool.go:370).
+#[cold]
+fn resume_new_checker_panic() -> ! {
+    let panic = NEW_CHECKER_PANIC.with(|slot| slot.get().map(go_frontend::PanicCopy::copy));
+    resume_work_group_panic(panic.expect("worker checker").into_payload())
 }
 
 // Go: compiler/checkerpool.go:451 forEachCheckerParallel
@@ -3141,6 +3278,19 @@ pub fn for_each_checker_parallel<R: Send + 'static>(cb: fn(usize, &mut Checker) 
 
 // Go: compiler/checkerpool.go:464 GetGlobalDiagnostics
 fn pool_get_global_diagnostics() -> Vec<Diagnostic> {
+    if pool_has_store() {
+        let mut found = wait_job(send_job(0, |checker| checker.start_global_diagnostics()));
+        with_pool(|pool| {
+            found.extend(pool.pass.iter().flat_map(|pass| pass.globals()));
+            found.extend(
+                pool.store
+                    .get()
+                    .into_iter()
+                    .flat_map(|store| store.late_globals.clone()),
+            );
+        });
+        return sort_and_deduplicate_diagnostics(found);
+    }
     // PORT: fast mode. The checkers of a new pool are all equal, so one
     // answers for all, and the check starts before the others are ready.
     let (is_new, pass) = with_pool(|pool| {
@@ -3187,10 +3337,14 @@ impl PendingCheckerGroup {
     /// position (see `for_each_checker_group_do`).
     fn wait(self) -> Vec<Vec<Diagnostic>> {
         if let Some((pass, cb)) = self.pass {
-            return pass.wait(cb).unwrap_or_else(|| {
+            let Some(diagnostics) = pass.wait(cb) else {
                 restart_checkers();
-                for_each_checker_group_do(&self.files, cb)
-            });
+                return for_each_checker_group_do(&self.files, cb);
+            };
+            if options().no_emit_on_error.is_true() {
+                keep_checked(&self.files, cb, &diagnostics);
+            }
+            return diagnostics;
         }
         let mut diagnostics = vec![Vec::new(); self.files.len()];
         for (i, result) in wait_jobs(self.receivers).into_iter().flatten() {
@@ -3211,8 +3365,14 @@ fn start_checker_group_do(
     if !cfg!(target_family = "wasm")
         && let Some(split) = with_pool(|pool| pool.split.take())
     {
-        let store = with_pool(|pool| pool.store);
-        let pass = OfThreads::new(fast_check::Pass::new(Arc::clone(&files), &split, store));
+        let store = pool_has_store();
+        let mut pass = fast_check::Pass::new(Arc::clone(&files), &split, store);
+        pass.emit = file_jobs::begin_planned_emit();
+        let pass = OfThreads::new(pass);
+        if store {
+            // Each check of files is a pass there.
+            with_pool(|pool| pool.split = Some(split));
+        }
         with_pool(|pool| pool.pass = Some(pass.clone()));
         for index in 0..count {
             let pass = pass.clone();
@@ -3297,13 +3457,56 @@ pub fn collect_checker_diagnostics_with(
         if skip_type_checking(file, false) {
             return Vec::new();
         }
-        let result = with_type_checker_for_file(file, move |c| collect(c, file));
+        let result = match known_diagnostics(&[file], collect) {
+            Some(known) => known.concat(),
+            // Each check of files is a pass there.
+            None if pool_has_store() => for_each_checker_group_do(&[file], collect).concat(),
+            None => with_type_checker_for_file(file, move |c| collect(c, file)),
+        };
         // #4712
         return filter_and_sort_diagnostics(result);
     }
     let files = source_files();
-    let diagnostics = collect_checker_diagnostics_from_files(&files, collect);
+    let diagnostics = known_diagnostics(&files, collect)
+        .unwrap_or_else(|| collect_checker_diagnostics_from_files(&files, collect));
     filter_and_sort_diagnostics(diagnostics.into_iter().flatten().collect())
+}
+
+/// PORT: not in Go. In a store, after a check of `files` with `check`: keeps
+/// what `check_file_of_program` says about them (`known_diagnostics`).
+fn keep_checked(files: &[Node], check: fast_check::Check, diagnostics: &[Vec<Diagnostic>]) {
+    let is = |other: fast_check::Check| std::ptr::fn_addr_eq(check, other);
+    let (is_same, is_near) = (is(check_file_of_program), is(check_file_for_incremental));
+    let answer = |(&file, found): (&Node, &Vec<Diagnostic>)| {
+        if is_same {
+            return Some((file, found.clone()));
+        }
+        let is_known = is_near && found.is_empty();
+        is_known.then(|| (file, get_include_processor_diagnostics(file)))
+    };
+    if pool_has_store() {
+        let answers: Vec<_> = files.iter().zip(diagnostics).filter_map(answer).collect();
+        with_pool(|pool| {
+            pool.store
+                .get_mut()
+                .map(|store| store.checked.extend(answers))
+        });
+    }
+}
+
+/// PORT: not in Go. In a store with `noEmitOnError`, the emit asks for the
+/// diagnostics of the check. What `check` says about `files`, when a check of
+/// them has ended.
+fn known_diagnostics(files: &[Node], check: fast_check::Check) -> Option<Vec<Vec<Diagnostic>>> {
+    if !HAS_STORE {
+        return None;
+    }
+    with_pool(|pool| {
+        let checked = &pool.store.get()?.checked;
+        let is_known = std::ptr::fn_addr_eq(check, check_file_of_program as fast_check::Check);
+        let known = files.iter().map(|file| checked.get(file).cloned());
+        if is_known { known.collect() } else { None }
+    })
 }
 
 // Go: compiler/program.go:732 filterAndSortDiagnostics (#4712)
@@ -3434,9 +3637,20 @@ pub fn get_bind_diagnostics(source_file: Node) -> Vec<Diagnostic> {
 // PORT: the compile path has no context; Go tsc passes context.Background()
 // (execute/tsc/emit.go:76). The same holds for the two functions below.
 pub fn get_semantic_diagnostics(source_file: Node) -> Vec<Diagnostic> {
-    collect_checker_diagnostics_with(source_file, |c, f| {
-        get_semantic_diagnostics_with_checker(&context::background(), c, f)
-    })
+    collect_checker_diagnostics_with(source_file, check_file_of_program)
+}
+
+fn check_file_of_program(c: &mut Checker, file: Node) -> Vec<Diagnostic> {
+    get_semantic_diagnostics_with_checker(&context::background(), c, file)
+}
+
+/// PORT: not in Go. In a store, with `noEmitOnError`: checks `files` together,
+/// before the emit of each one asks for its diagnostics.
+pub(crate) fn check_before_emit(files: &[Node]) {
+    let files = files.iter().copied();
+    let is_new = |file: &Node| known_diagnostics(&[*file], check_file_of_program).is_none();
+    let files: Vec<Node> = files.filter(is_new).collect();
+    for_each_checker_group_do(&files, check_file_of_program);
 }
 
 // Go: compiler/program.go:833 GetSemanticDiagnosticsForIncremental
@@ -3480,14 +3694,19 @@ impl PendingSemanticDiagnostics {
 pub fn start_semantic_diagnostics_for_incremental(
     source_files: &[Node],
 ) -> PendingSemanticDiagnostics {
-    PendingSemanticDiagnostics(start_checker_group_do(source_files, |c, f| {
-        get_bind_and_check_diagnostics_with_checker(
-            &context::background(),
-            c,
-            f,
-            true, /*includeDeferredGlobals*/
-        )
-    }))
+    PendingSemanticDiagnostics(start_checker_group_do(
+        source_files,
+        check_file_for_incremental,
+    ))
+}
+
+fn check_file_for_incremental(c: &mut Checker, file: Node) -> Vec<Diagnostic> {
+    get_bind_and_check_diagnostics_with_checker(
+        &context::background(),
+        c,
+        file,
+        true, /*includeDeferredGlobals*/
+    )
 }
 
 // Go: compiler/program.go:844 GetSuggestionDiagnostics
@@ -3594,6 +3813,7 @@ pub fn get_declaration_diagnostics(source_file: Node) -> Vec<Diagnostic> {
     // order decides which file's declaration emit first resolves a shared
     // type, and so the checker's Symbols count. The results stay in file
     // order.
+    find_declaration_diagnostics(files.iter().copied());
     let last_queued_first = single_threaded();
     let mut queued = files;
     if last_queued_first {
@@ -3635,23 +3855,42 @@ pub fn send_declaration_diagnostics_job(source_file: Node) -> CheckerJob<Vec<Dia
     ))
 }
 
+/// PORT: not in Go. In a program with a store, each of `files` gets a job that
+/// finds its declaration diagnostics. The questions for them then find the
+/// answers in the cache.
+pub fn find_declaration_diagnostics(files: impl Iterator<Item = Node>) {
+    if uses_store() {
+        run_file_jobs(
+            &files.collect::<Vec<_>>(),
+            get_declaration_diagnostics_for_file,
+        );
+    }
+}
+
 // Go: compiler/program.go:1655 getDeclarationDiagnosticsForFile
 fn get_declaration_diagnostics_for_file(source_file: Node) -> Vec<Diagnostic> {
     if source_file_info(source_file).is_declaration_file {
         return Vec::new();
     }
 
-    if let Some(cached) =
+    if let Some((cached, lookups)) =
         with_declaration_diagnostic_cache(|cache| cache.get(&source_file).cloned())
     {
+        use_lookups(&lookups);
         return cached;
     }
 
     let host = new_emit_host(source_file);
-    let diagnostics = get_declaration_diagnostics_worker(host, source_file);
+    let work =
+        || run_as_statement(|_| get_declaration_diagnostics_worker(host.clone(), source_file));
+    let (diagnostics, lookups) = with_lookups(|| {
+        file_jobs::answer_in_job(source_file, work, |a, b| fast_check::is_equal(a, b))
+    });
+    use_lookups(&lookups);
     // Go `LoadOrStore`: keep the first stored value.
     with_declaration_diagnostic_cache(|cache| {
-        cache.entry(source_file).or_insert(diagnostics).clone()
+        let entry = cache.entry(source_file).or_insert((diagnostics, lookups));
+        entry.0.clone()
     })
 }
 
@@ -3670,9 +3909,7 @@ pub(crate) fn with_shared_variances<R>(
 }
 
 /// Runs `f` with Go `Program.declarationDiagnosticCache`, locked.
-fn with_declaration_diagnostic_cache<R>(
-    f: impl FnOnce(&mut FxHashMap<Node, Vec<Diagnostic>>) -> R,
-) -> R {
+fn with_declaration_diagnostic_cache<R>(f: impl FnOnce(&mut DeclarationDiagnostics) -> R) -> R {
     with_tables(|tables| {
         f(&mut tables
             .declaration_diagnostic_cache
@@ -5158,7 +5395,7 @@ mod tests {
                 bind.private_name_classes
                     .iter()
                     .map(|class| {
-                        let id = crate::ast::get_symbol_id(class.symbol());
+                        let id = crate::ast::symbol_number(class.symbol());
                         let name = class.name();
                         let name = if name.is_nil() { "" } else { name.text() };
                         (name.to_string(), id)

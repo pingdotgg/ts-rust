@@ -1,6 +1,7 @@
 //! Port of Go `transformers/estransforms/namedevaluation.go`.
 
 use super::class_this::is_class_this_assignment_block;
+use crate::core::go_panic;
 use crate::prelude::*;
 use crate::printer::EmitContext;
 
@@ -161,6 +162,10 @@ pub(crate) fn get_assigned_name_of_property_name(
         return (assigned_name, name);
     }
 
+    // The name of `{ 1n: class {} }` has no expression. Go's accessor stops.
+    if name.kind() == SyntaxKind::BigIntLiteral {
+        go_panic("Unhandled case in Node.Expression: KindBigIntLiteral".to_string());
+    }
     let expression = name.expression();
     if is_property_name_literal(expression) && !is_identifier(expression) {
         let assigned_name = factory.new_string_literal_from_node(expression);

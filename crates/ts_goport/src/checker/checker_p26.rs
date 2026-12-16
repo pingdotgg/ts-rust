@@ -433,12 +433,12 @@ impl Checker {
 
     // Go: checker/checker.go:24055 isMutableTupleType
     pub fn is_mutable_tuple_type(&self, t: TypeId) -> bool {
-        self.is_tuple_type(t) && !t.target_tuple_type().readonly()
+        self.is_tuple_type(t) && !t.target().as_tuple_type().readonly()
     }
 
     // Go: checker/checker.go:24063 isSingleElementGenericTupleType
     pub fn is_single_element_generic_tuple_type(&self, t: TypeId) -> bool {
-        self.is_generic_tuple_type(t) && t.target_tuple_type().element_infos().len() == 1
+        self.is_generic_tuple_type(t) && t.target().element_infos().len() == 1
     }
 
     // Go: checker/checker.go:24067 isArrayOrTupleType
@@ -449,7 +449,7 @@ impl Checker {
     // Go: checker/checker.go:24071 isMutableArrayOrTuple
     pub fn is_mutable_array_or_tuple(&self, t: TypeId) -> bool {
         self.is_array_type(t) && !self.is_readonly_array_type(t)
-            || self.is_tuple_type(t) && !t.target_tuple_type().readonly()
+            || self.is_tuple_type(t) && !t.target().as_tuple_type().readonly()
     }
 
     // Go: checker/checker.go:24075 getElementTypeOfArrayType
@@ -1137,7 +1137,7 @@ impl Checker {
         if self.get_optional(value).is_nil() {
             // The running computation of the parent did not come to `node`.
             // Who asks for the type of the enum first gets a value.
-            self.reach_limit();
+            self.first_decides();
         }
         self.enum_member_value(node)
     }
@@ -1475,7 +1475,7 @@ impl Checker {
         if is_other_enum && self.is_unfinished(EnumValues(declaration.parent())) {
             // A circle of enums. A member that has a value here has none for
             // who enters the circle at the other enum.
-            self.reach_limit();
+            self.first_decides();
         }
         let value = self.get_enum_member_value(declaration);
         if is_other_enum {

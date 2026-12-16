@@ -9,7 +9,6 @@ use super::source_file_ls::FileCaches;
 use crate::frontend::parser::SourceFileParseOptions;
 use crate::frontend::tspath::Path;
 use crate::prelude::*;
-use goport_cell::heap::Pages;
 use goport_cell::once::OnceLock;
 use std::ops::Deref;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -189,13 +188,18 @@ pub struct SourceFile {
     /// Made by the first reader that caches something.
     pub(super) caches: OnceLock<Box<Mutex<FileCaches>>>,
     /// The memory of the nodes. Empty for a factory SourceFile.
-    nodes: Pages,
+    nodes: FileNodes,
     /// In `FREEABLE_FILES` of the registry.
     freeable: bool,
 }
 
 impl SourceFile {
-    pub(super) fn new(root: Node, info: Arc<SourceFileInfo>, nodes: Pages, freeable: bool) -> Self {
+    pub(super) fn new(
+        root: Node,
+        info: Arc<SourceFileInfo>,
+        nodes: FileNodes,
+        freeable: bool,
+    ) -> Self {
         Self {
             root,
             info,
@@ -289,7 +293,7 @@ static FACTORY_FILES: RwLock<FxHashMap<Node, Arc<SourceFile>>> =
 /// Gives the factory SourceFile `root` its data. `original` is the
 /// SourceFile that it comes from, or nil.
 pub(super) fn set_factory_file(root: Node, info: Arc<SourceFileInfo>, original: Node) {
-    let mut file = SourceFile::new(root, info, Pages::default(), false);
+    let mut file = SourceFile::new(root, info, FileNodes::default(), false);
     if original.is_some() {
         file.copied_common_js_module_indicator =
             with_source_file(original, SourceFile::common_js_module_indicator);

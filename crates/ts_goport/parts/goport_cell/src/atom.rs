@@ -15,7 +15,11 @@ use std::sync::{Mutex, Once, PoisonError};
 #[repr(transparent)]
 pub struct Atom(u32);
 
-crate::word!(Atom);
+// The macro makes an `unsafe impl`.
+#[allow(unsafe_code)]
+const _: () = {
+    crate::word!(Atom);
+};
 
 /// The offset of the text in the object.
 const TEXT: usize = 8;
