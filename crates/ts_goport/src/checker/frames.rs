@@ -2365,13 +2365,28 @@ impl Checker {
     pub fn get<S: Slot>(&self, slot: S) -> S::Value {
         match slot.load(self) {
             Some(value) if value.to_bits() != 0 => value,
-            _ => {
-                if S::COUNTS_NIL && !self.has_frames() {
-                    lazy::touch();
-                }
-                self.get_private(slot)
-            }
+            _ => self.get_not_public(slot),
         }
+    }
+
+    /// As `get`, where Go only looks if the value is there, and does not make it.
+    /// So the file has not needed it yet: it does not pay for it, and does not
+    /// meet what its computation has found (`costs.rs`).
+    #[inline(always)]
+    pub(crate) fn peek<S: Slot>(&self, slot: S) -> S::Value {
+        let value = self.look(slot, |_| ());
+        if value.to_bits() != 0 {
+            return value;
+        }
+        self.get_not_public(slot)
+    }
+
+    #[inline(always)]
+    fn get_not_public<S: Slot>(&self, slot: S) -> S::Value {
+        if S::COUNTS_NIL && !self.has_frames() {
+            lazy::touch();
+        }
+        self.get_private(slot)
     }
 
     /// As `get`, for a fact that most objects never get: no value does not
@@ -2407,7 +2422,7 @@ impl Checker {
     /// `get_final`, and it waits when another thread commits the fact now. It
     /// is no read: the running computation asks if another thread was faster.
     #[inline]
-    fn settled<S: Slot>(&self, slot: S) -> S::Value {
+    pub(super) fn settled<S: Slot>(&self, slot: S) -> S::Value {
         self.look(slot, |_| ())
     }
 
