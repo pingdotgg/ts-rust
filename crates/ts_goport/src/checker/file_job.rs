@@ -696,6 +696,7 @@ impl Checker {
         self.begin_file_again(file, &first.job);
         self.job.special = Some(Reach::Job);
         self.type_ids.join_job(&first.type_ids);
+        self.job_order.join_trials(&first.job_order);
         self.job_order.in_other_order = true;
     }
 
@@ -862,7 +863,10 @@ impl Checker {
     /// True when only this job finds that `symbol`, of another file, is used
     /// (`report_to_reader`). The check of that file does not count the use.
     pub(crate) fn is_use_of_reader(&self, symbol: SymbolId) -> bool {
-        self.job.special == Some(Reach::Later)
+        // `job.special` is set without a store, too, and there nobody evaluates
+        // the declaration again.
+        self.has_frames()
+            && self.job.special == Some(Reach::Later)
             && self.reference_kinds(symbol).is_empty()
             && self.is_foreign_name(symbol)
     }
