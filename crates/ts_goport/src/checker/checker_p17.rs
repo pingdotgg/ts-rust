@@ -638,9 +638,7 @@ impl Checker {
                     if find_ancestor(location, is_emittable_import).is_some() {
                         let ts_extension = tspath::try_extract_ts_extension(module_reference);
                         if ts_extension.is_empty() {
-                            panic!(
-                                "should be able to extract TS extension from string that passes IsDeclarationFileName"
-                            );
+                            crate::core::go_panic("should be able to extract TS extension from string that passes IsDeclarationFileName".to_string());
                         }
                         let suggested =
                             self.get_suggested_import_source(module_reference, ts_extension, mode);
@@ -669,9 +667,7 @@ impl Checker {
                             }
                         }
                         if ts_extension.is_empty() {
-                            panic!(
-                                "should be able to extract TS extension from string when resolvedUsingTsExtension is true"
-                            );
+                            crate::core::go_panic("should be able to extract TS extension from string when resolvedUsingTsExtension is true".to_string());
                         }
                         self.error(
                             error_node,

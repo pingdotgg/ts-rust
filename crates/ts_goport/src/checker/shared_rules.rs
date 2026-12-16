@@ -88,13 +88,13 @@ impl SharedRules {
     /// `GOPORT_SHARED_RULES` is for tests: names of rules, or `all`, with
     /// commas between them. With an empty value no rule is on.
     /// `scramble=<seed>` makes each order random that a rule calls arbitrary.
-    pub fn of_mode() -> RulesOfMode {
+    pub fn of_mode(is_fast: bool) -> RulesOfMode {
+        if !is_fast && crate::fast_mode::enabled() {
+            // `Checker::as_go`.
+            return RulesOfMode(SharedRules::default());
+        }
         let names = crate::switch::var("GOPORT_SHARED_RULES");
-        let mode = if crate::fast_mode::enabled() {
-            "all"
-        } else {
-            ""
-        };
+        let mode = if is_fast { "all" } else { "" };
         RulesOfMode(SharedRules::named(names.as_deref().unwrap_or(mode)))
     }
 
@@ -156,12 +156,64 @@ impl ExpandingFlags {
     pub fn is_unsure(self) -> bool {
         self.0 > 3 && self.0 & 3 != 3 && (self.0 | self.0 >> 2) & 3 == 3
     }
+
+    /// The flag for this unsure one (or `NONE`) in this run of a comparison.
+    #[inline]
+    #[must_use]
+    pub fn answer(self, doubt: &Option<Box<Doubt>>) -> ExpandingFlags {
+        if self != ExpandingFlags::NONE && doubt.as_ref().is_some_and(|doubt| doubt.is_nested) {
+            return ExpandingFlags(self.0 >> 2);
+        }
+        self
+    }
 }
 
 impl InferencePriority {
     /// Not in Go. `CIRCULARITY` or a greater priority: only the first
     /// creators decide (`ExpandingFlags::is_unsure`).
     pub const UNSURE: InferencePriority = InferencePriority(-2);
+}
+
+/// The results that a comparison found in its two runs, when they are not the
+/// same (`Checker::settle_doubt`).
+pub type Unsettled = FxHashMap<(RelationKind, RelationKey), [RelationComparisonResult; 2]>;
+
+/// The comparison of a relater depends on an open question
+/// (`Checker::settle_doubt`).
+#[derive(Default)]
+pub struct Doubt {
+    /// The answer that this run takes.
+    pub is_nested: bool,
+    /// The results of this run since the first open question. They are no
+    /// facts yet.
+    results: FxHashMap<RelationKey, RelationComparisonResult>,
+}
+
+impl Doubt {
+    #[cold]
+    #[inline(never)]
+    fn keep(&mut self, key: RelationKey, result: RelationComparisonResult) {
+        self.results.insert(key, result);
+    }
+}
+
+/// True when `a` and `b` print the same.
+fn is_same_error(a: &ErrorState, b: &ErrorState) -> bool {
+    let (infos, other_infos) = (a.related_info.as_slice(), b.related_info.as_slice());
+    let (mut a, mut b) = (a.error_chain.as_deref(), b.error_chain.as_deref());
+    while let (Some(link), Some(other)) = (a, b) {
+        if link.message.code() != other.message.code() || link.args != other.args {
+            return false;
+        }
+        (a, b) = (link.next.as_deref(), other.next.as_deref());
+    }
+    a.is_none()
+        && b.is_none()
+        && infos.len() == other_infos.len()
+        && infos
+            .iter()
+            .zip(other_infos)
+            .all(|(a, b)| equal_diagnostics(a, b))
 }
 
 /// True when the word `default` is in the text of `file`, so that its code
@@ -284,12 +336,13 @@ impl Checker {
         let depth = self.instantiation_stack.len() + usize::from(depth);
         self.deepest_instantiation = self.deepest_instantiation.max(depth).min(100);
         if depth > 100 {
-            self.reach_limit();
+            self.reach_silent_limit();
         }
     }
 
     /// A limit decides a result here. A checker that knows more or less than
-    /// this one can miss the limit, or reach it at another place.
+    /// this one can miss the limit, or reach it at another place. So the
+    /// program is checked again as Go does.
     #[cold]
     #[inline(never)]
     pub fn reach_limit(&self) {
@@ -297,6 +350,19 @@ impl Checker {
             self.limit_decides.set(true);
             self.stop_workers("a limit");
         }
+    }
+
+    /// `reach_limit` where Go reports no error. A new checker that checks this
+    /// file alone says if it shows (`fast_check::Pass::check_alone`). What the
+    /// running computations find is only for this file: each other file that
+    /// asks needs its own sign.
+    #[cold]
+    #[inline(never)]
+    pub fn reach_silent_limit(&self) {
+        if self.shared_rules.limits {
+            self.limit_decides.set(true);
+        }
+        self.never_final();
     }
 
     /// The program is checked again as Go does, because of `cause`. So all
@@ -313,14 +379,13 @@ impl Checker {
     }
 
     /// The first file that asked for a value, or made an object, decides a
-    /// result here. In Go that is a file of the same checker.
+    /// result here. In Go that is a file of the same checker. As
+    /// `reach_silent_limit`.
     #[cold]
     #[inline(never)]
     pub fn first_decides(&mut self) {
-        if self.shared_rules.creators {
-            self.first_file_decides = true;
-            self.stop_workers("the first file that asks decides");
-        }
+        self.first_file_decides |= self.shared_rules.creators;
+        self.never_final();
     }
 
     /// A value needs itself. It gets another type or an error where the cycle
@@ -330,6 +395,135 @@ impl Checker {
     #[inline(never)]
     pub fn cycle_decides(&mut self) {
         self.cycle_decides = true;
+    }
+
+    /// The end of the outermost comparison with the relater `r`. When it has a
+    /// doubt it has met an open question: only the first creator of a type
+    /// decides if that type is nested too deep (`ExpandingFlags::is_unsure`).
+    ///
+    /// Go takes types that are nested too deep as related and does not look
+    /// at them. So the more of them there are, the more types are related. The
+    /// first run took "no" as the answer of each question. A second one takes
+    /// "yes". When both end with the same answer, flags and error, the
+    /// comparison ends so for each creator. Else the first file decides.
+    ///
+    /// A result inside of them that is not the same stays open
+    /// (`Checker::unsettled`): who asks for it has an open question, too. A
+    /// `FAILED` that only one run has found is no such result: the types can
+    /// be compared again.
+    #[cold]
+    #[inline(never)]
+    pub fn settle_doubt(
+        &mut self,
+        r: &Rc<RefCell<Relater>>,
+        source: TypeId,
+        target: TypeId,
+        head_message: Option<&'static Message>,
+        answer: Ternary,
+    ) {
+        let take = |r: &mut Relater, next| {
+            let doubt = std::mem::replace(&mut r.doubt, next).unwrap_or_default();
+            let error = ErrorState {
+                error_chain: r.error_chain.take(),
+                related_info: std::mem::take(&mut r.related_info),
+            };
+            (doubt.results, error)
+        };
+        let flags = self.reliability_flags;
+        let (first, error, reports) = {
+            let rb = &mut *r.borrow_mut();
+            self.reliability_flags = rb.flags_before;
+            let size = self.relation_of(rb.kind).borrow().size();
+            rb.relation_count = (16_000_000 - size) / 8;
+            let nested = Doubt {
+                is_nested: true,
+                ..Doubt::default()
+            };
+            let (first, error) = take(rb, Some(Box::new(nested)));
+            (first, error, rb.error_node.is_some())
+        };
+        let other_answer = self.is_related_to_ex(
+            r,
+            source,
+            target,
+            RecursionFlags::BOTH,
+            reports,
+            head_message,
+            IntersectionState::NONE,
+        );
+        let rb = &mut *r.borrow_mut();
+        let (second, other_error) = take(rb, None);
+        if (answer == Ternary::FALSE) != (other_answer == Ternary::FALSE)
+            || self.reliability_flags != flags
+            || !is_same_error(&error, &other_error)
+        {
+            self.first_decides();
+        }
+        self.reliability_flags = flags;
+        (rb.error_chain, rb.related_info) = (error.error_chain, error.related_info);
+        let mut unsettled = self.unsettled.take().unwrap_or_default();
+        let only_second = second.keys().filter(|&key| !first.contains_key(key));
+        for &key in first.keys().chain(only_second) {
+            let [mut fewest, mut most] = unsettled.remove(&(rb.kind, key)).unwrap_or_default();
+            fewest = first.get(&key).copied().unwrap_or(fewest);
+            most = second.get(&key).copied().unwrap_or(most);
+            if fewest == most {
+                let _ = self.set(Related(rb.kind, key), fewest);
+            } else if (fewest | most).intersects(RelationComparisonResult::SUCCEEDED) {
+                unsettled.insert((rb.kind, key), [fewest, most]);
+            }
+        }
+        self.unsettled = Some(unsettled);
+    }
+
+    /// Only the first creator of a type decides the comparison that the relater
+    /// `r` has just made. In a store the outermost one then runs twice. Without
+    /// a store a new checker checks the file again.
+    #[cold]
+    #[inline(never)]
+    pub fn open_doubt(&mut self, r: &mut Relater) {
+        if self.has_frames() {
+            r.doubt.get_or_insert_default();
+            self.unsettled.get_or_insert_default();
+        } else {
+            self.first_decides();
+        }
+    }
+
+    /// The result for `key` in this run of the relater `r`, when
+    /// `Checker::related` has none.
+    #[inline]
+    pub fn related_in_run(
+        &mut self,
+        r: &mut Relater,
+        key: RelationKey,
+    ) -> RelationComparisonResult {
+        if r.doubt.is_none() && r.source_stack.is_empty() && r.target_stack.is_empty() {
+            r.flags_before = self.reliability_flags;
+        }
+        if self.unsettled.is_none() {
+            return RelationComparisonResult::NONE;
+        }
+        self.related_in_doubt(r, key)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn related_in_doubt(&mut self, r: &mut Relater, key: RelationKey) -> RelationComparisonResult {
+        let own = r.doubt.as_ref().and_then(|doubt| doubt.results.get(&key));
+        if let Some(&result) = own {
+            return result;
+        }
+        let unsettled = self.unsettled.as_ref();
+        let Some(&[fewest, most]) = unsettled.and_then(|results| results.get(&(r.kind, key)))
+        else {
+            return RelationComparisonResult::NONE;
+        };
+        if r.doubt.get_or_insert_default().is_nested {
+            most
+        } else {
+            fewest
+        }
     }
 
     /// The file of `specifier` asks for the type of `import()`. `t` is the
@@ -428,6 +622,32 @@ impl Checker {
                 .any(|t| self.has_origin(t, origin));
         }
         origin_of_reference(target) == Some(origin)
+    }
+
+    /// Go `relation.set(key, result)` for a result of a comparison. In a doubt
+    /// only this run knows it. When another thread has found the other answer,
+    /// the caller has read values that do not fit to it: the statement runs
+    /// again.
+    #[inline]
+    pub fn keep_relation(
+        &mut self,
+        doubt: &mut Option<Box<Doubt>>,
+        kind: RelationKind,
+        key: RelationKey,
+        result: RelationComparisonResult,
+    ) {
+        if self.has_frames() {
+            if let Some(doubt) = doubt {
+                return doubt.keep(key, result);
+            }
+            let known = self.set(Related(kind, key), result);
+            let answer = |it: RelationComparisonResult| it & RelationComparisonResult::SUCCEEDED;
+            if answer(known) != answer(result) {
+                self.lose();
+            }
+        } else {
+            let _ = self.set(Related(kind, key), result);
+        }
     }
 
     /// An error at Go's `c.currentNode`: what is checked now, not what is

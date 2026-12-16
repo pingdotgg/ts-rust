@@ -1367,7 +1367,9 @@ mod tests {
         let payload = std::panic::catch_unwind(AssertUnwindSafe(|| printer.emit(decl, Node::NIL)))
             .expect_err("no panic");
         assert_eq!(
-            payload.downcast_ref::<String>().map(String::as_str),
+            payload
+                .downcast_ref::<crate::core::GoPanic>()
+                .map(|panic| panic.message.as_str()),
             Some("unhandled statement: KindJSImportDeclaration")
         );
     }

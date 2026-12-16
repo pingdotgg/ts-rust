@@ -229,6 +229,7 @@ pub use on::{begin, end, stop};
 pub(crate) use on::{check, give, note, take};
 
 #[cfg(all(test, debug_assertions, target_pointer_width = "64"))]
+#[allow(unsafe_code)] // `heap_struct!`
 mod tests {
     use super::*;
     use crate::heap::Bump;

@@ -410,7 +410,9 @@ impl Checker {
                 TypeFacts::STRING_FACTS
             }
         } else if flags.intersects(TypeFlags::STRING_LITERAL | TypeFlags::TEMPLATE_LITERAL) {
+            // Without a name, the text is empty or a long one.
             let is_empty = flags.intersects(TypeFlags::STRING_LITERAL)
+                && t.literal_name().plain().is_empty()
                 && self.get_string_literal_value(t).is_empty();
             match (strict, is_empty) {
                 (true, true) => TypeFacts::EMPTY_STRING_STRICT_FACTS,
@@ -1287,8 +1289,8 @@ impl Checker {
             return self.get_actual_type_variable(t.as_substitution_type().base_type());
         }
         if flags.intersects(TypeFlags::INDEXED_ACCESS) {
-            let t_object_type = t.as_indexed_access_type().object_type();
-            let t_index_type = t.as_indexed_access_type().index_type();
+            let t_object_type = t.object_type();
+            let t_index_type = t.index_type();
             let object_type = self.get_actual_type_variable(t_object_type);
             let index_type = self.get_actual_type_variable(t_index_type);
             if object_type != t_object_type || index_type != t_index_type {
@@ -1627,7 +1629,8 @@ mod tests {
     /// Go `getStringLiteralType` (checker.go:25839) keys its map on the
     /// value. Here the key is the name (`goport_cell::atom`), and the table
     /// of the names finds a text by its hash. Two texts with one hash have
-    /// types of their own.
+    /// types of their own. A long text has one type for its node and for its
+    /// name.
     #[test]
     fn string_literal_types_compare_values_in_a_hash_bucket() {
         let mut texts = FxHashMap::default();
@@ -1638,14 +1641,15 @@ mod tests {
                 Some((texts.insert(hash, text.clone())?, text))
             })
             .expect("two texts with one hash");
-        let aliases = [format!("\"{a}\""), format!("\"{b}\"")];
-        let aliases = [aliases[0].as_str(), aliases[1].as_str()];
+        let texts = [a, b, "x".repeat(2000)];
+        let aliases = texts.each_ref().map(|text| format!("\"{text}\""));
+        let aliases = aliases.each_ref().map(String::as_str);
         let got = with_alias_types("strlit_bucket", &aliases, true, move |checker, types| {
             let values = types
                 .iter()
                 .map(|&t| checker.get_string_literal_value(t).to_string());
-            assert_eq!(values.collect::<Vec<_>>(), [a.as_str(), &b]);
-            [a, b].map(|text| checker.get_string_literal_type(text.as_str())) == *types
+            assert_eq!(values.collect::<Vec<_>>(), texts);
+            texts.map(|text| checker.get_string_literal_type(text.as_str())) == *types
         });
         assert!(got);
     }

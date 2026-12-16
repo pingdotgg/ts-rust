@@ -159,7 +159,7 @@ impl Checker {
             if self.is_unfinished(slot) {
                 // The type of an index signature asks for the members that
                 // shall have it. Who starts with the type gets another answer.
-                self.reach_limit();
+                self.first_decides();
             }
             return known;
         }
@@ -539,6 +539,10 @@ impl Checker {
                 );
                 param_symbol = resolved_symbol;
             }
+            if i == 0 && param_symbol.is_nil() {
+                // Go stops: the binder does not reach the parameters of `x: { set k(y`.
+                crate::core::go_nil_dereference_at(0x10);
+            }
             if i == 0 && param_symbol.name() == INTERNAL_SYMBOL_NAME_THIS {
                 has_this_parameter = true;
                 this_parameter = param.symbol();
@@ -817,7 +821,7 @@ impl Checker {
 
     // Go: checker/checker.go:20487 getNonCircularReturnTypeOfSignature
     pub fn get_non_circular_return_type_of_signature(&mut self, sig: SignatureId) -> TypeId {
-        if self.is_resolving_return_type_of_signature(sig) {
+        if self.is_resolving_return_type_of_signature(sig, Node::NIL) {
             return self.any_type;
         }
         self.get_return_type_of_signature(sig)

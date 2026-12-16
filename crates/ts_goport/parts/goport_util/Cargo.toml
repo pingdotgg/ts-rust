@@ -23,12 +23,15 @@ ryu-js = { version = "=1.0.2", features = ["small"] }
 # gostd/compress.rs (the one user of the deflate code on native).
 miniz_oxide = { version = "=0.9.1", default-features = false, features = ["with-alloc"] }
 
-# build.rs packs data: with deflate for a native build, with LZMA for wasm
-# (src/packed.rs and src/unlzma.rs unpack it).
+# build.rs packs data: with deflate for a native build, with goport_packed for
+# wasm (src/packed.rs unpacks it).
 [build-dependencies]
+goport_packed = { path = "../goport_packed" }
 miniz_oxide = { version = "=0.9.1", default-features = false, features = ["with-alloc"] }
 xxhash-rust = { version = "=0.8.15", features = ["xxh3"] }
-lzma-rust2 = { version = "=0.21.0", default-features = false, features = ["std", "encoder", "optimization"] }
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+goport_packed = { path = "../goport_packed" }
 
 # Native only (see ts_goport's Cargo.toml).
 [target.'cfg(not(target_family = "wasm"))'.dependencies]

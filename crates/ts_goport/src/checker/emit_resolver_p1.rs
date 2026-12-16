@@ -1,5 +1,4 @@
 use crate::prelude::*;
-use goport_cell::writers::allow;
 use std::cell::OnceCell;
 use std::rc::Weak;
 
@@ -196,7 +195,7 @@ impl EmitResolver {
 
             let mut next_symbol = SymbolId::NIL;
             for declaration in export_symbol.declarations() {
-                allow(|| c.node_links(declaration).set_is_visible(Tristate::True));
+                c.make_visible(declaration);
 
                 if is_internal_module_import_equals_declaration(declaration) {
                     // Add the referenced top container visible
@@ -252,18 +251,34 @@ impl Checker {
             return false;
         }
 
+        if self.has_frames() {
+            if let Some(&visible) = self.job.outputs().visible.nodes.get(&node) {
+                return visible;
+            }
+            let visible = self.determine_if_declaration_is_visible(node);
+            self.job.outputs().visible.nodes.insert(node, visible);
+            return visible;
+        }
         let links = self.node_links(node);
         if links.is_visible() == Tristate::Unknown {
-            let is_visible = if self.determine_if_declaration_is_visible(node) {
+            links.set_is_visible(if self.determine_if_declaration_is_visible(node) {
                 Tristate::True
             } else {
                 Tristate::False
-            };
-            // Not right yet in a store: another thread can have written `True`
-            // for a name that is exported by now.
-            allow(|| links.set_is_visible(is_visible));
+            });
         }
         links.is_visible() == Tristate::True
+    }
+
+    /// Go `declarationLinks.Get(node).isVisible = core.TSTrue`.
+    // In a store the mark is for the file of the job only: in Go it is for the
+    // files of one checker, so it depends on the split if another file sees it.
+    fn make_visible(&mut self, node: Node) {
+        if self.has_frames() {
+            self.job.outputs().visible.nodes.insert(node, true);
+        } else {
+            self.node_links(node).set_is_visible(Tristate::True);
+        }
     }
 
     // Go: checker/emitsupport.go:31 determineIfDeclarationIsVisible (ts#64649 moved it from the emit resolver)
@@ -463,7 +478,7 @@ impl Checker {
         let mut add_visible_alias =
             |c: &mut Checker, declaration: Node, aliasing_statement: Node| {
                 if should_compute_alias_to_make_visible {
-                    allow(|| c.node_links(declaration).set_is_visible(Tristate::True));
+                    c.make_visible(declaration);
                     aliases_to_make_visible_set.insert(declaration, aliasing_statement);
                 }
             };
@@ -648,6 +663,10 @@ fn alias_marking_target(node: Node) -> Option<Node> {
 // The emit resolver and node_copy.rs (Go nodecopy.go) both call it.
 pub(super) fn get_meaning_of_entity_name_reference(entity_name: Node) -> SymbolFlags {
     let parent = entity_name.parent();
+    if parent.is_nil() {
+        // Go stops: the copy of a node has no parent.
+        crate::core::go_nil_dereference_at(0x0);
+    }
     // get symbol of the first identifier of the entityName
     if parent.kind() == SyntaxKind::TypeQuery
         || parent.kind() == SyntaxKind::ExpressionWithTypeArguments && !is_part_of_type_node(parent)
@@ -776,7 +795,12 @@ impl crate::printer::EmitResolver for EmitResolver {
     // Go: checker/emitresolver.go:130 EmitResolver.PrecalculateDeclarationEmitVisibility
     fn precalculate_declaration_emit_visibility(&self, file: Node) {
         self.with_checker(|c| {
-            if std::mem::replace(&mut c.source_file_links(file).aliases_marked, true) {
+            let marked = if c.has_frames() {
+                &mut c.job.outputs().visible.aliases_marked
+            } else {
+                &mut c.source_file_links(file).aliases_marked
+            };
+            if std::mem::replace(marked, true) {
                 return;
             }
             // TODO: Does this even *have* to be an upfront walk? If it's not possible for a
