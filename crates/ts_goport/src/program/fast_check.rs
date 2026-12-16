@@ -148,7 +148,7 @@ impl AsGo {
     fn new(checker: &mut Checker, file: Node, check: Check) -> AsGo {
         let seen = checker.job.diagnostics.all().len();
         let diagnostics = check(checker, file);
-        let globals = checker.get_global_diagnostics();
+        checker.produce_deferred_diagnostics();
         let found = &mut checker.job.diagnostics;
         let others = found.all()[seen..].iter();
         AsGo {
@@ -156,7 +156,7 @@ impl AsGo {
             checked: Checked {
                 diagnostics,
                 own: found.get_diagnostics_for_file(file),
-                globals,
+                globals: found.get_global_diagnostics(),
                 hides_errors: false,
                 is_as_go: true,
             },
@@ -594,6 +594,10 @@ impl Pass {
                 }
                 AsGo::new(&mut alone, file, check)
             });
+            if self.is_stopped() {
+                // The check can have ended early.
+                return Err("the check has ended");
+            }
             let known = imports.len();
             let deciding = alone.job_order.imports.take().into_iter();
             imports.extend(deciding.filter_map(|file| self.position[file.file_index()]));

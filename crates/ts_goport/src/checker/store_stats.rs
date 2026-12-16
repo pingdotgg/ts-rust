@@ -2,7 +2,8 @@
 //! in Go. `GOPORT_STORE_STATS=1` turns them on and prints them at the end.
 
 use goport_cell::store_only::HAS_STORE;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::panic::Location;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{LazyLock, Mutex, PoisonError};
 
@@ -40,6 +41,9 @@ pub(crate) struct Stats {
     most_instantiations: AtomicU64,
     /// The files that a checker without the store has checked again.
     signs: Mutex<Vec<String>>,
+    /// The lines of this source that left a sign, for each file (its index)
+    /// with one.
+    places: Mutex<BTreeMap<usize, BTreeSet<(&'static str, u32)>>>,
     /// Why the program is checked again, as Go does.
     redos: Mutex<Vec<String>>,
 }
@@ -110,6 +114,15 @@ impl Stats {
         }
     }
 
+    /// `place` leaves a sign in the check of the file with this index.
+    pub fn add_sign_place(file: impl FnOnce() -> usize, place: &'static Location<'static>) {
+        if is_on() {
+            let mut places = STATS.places.lock().unwrap_or_else(PoisonError::into_inner);
+            let places = places.entry(file()).or_default();
+            places.insert((place.file(), place.line()));
+        }
+    }
+
     pub fn print() {
         if !is_on() {
             return;
@@ -149,6 +162,19 @@ impl Stats {
         let signs = STATS.signs.lock().unwrap_or_else(PoisonError::into_inner);
         for sign in &*signs {
             eprintln!("store: files with a sign: {sign}");
+        }
+        let places = STATS.places.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut counts: BTreeMap<_, (usize, usize)> = BTreeMap::new();
+        for of_file in places.values() {
+            for place in of_file {
+                let (files, alone) = counts.entry(place).or_default();
+                *files += 1;
+                *alone += usize::from(of_file.len() == 1);
+            }
+        }
+        for ((name, line), (files, alone)) in counts {
+            let name = name.rsplit('/').next().unwrap_or(name);
+            eprintln!("store: signs of {name}:{line}: {files} files, {alone} have no other one");
         }
         let redos = STATS.redos.lock().unwrap_or_else(PoisonError::into_inner);
         for redo in &*redos {

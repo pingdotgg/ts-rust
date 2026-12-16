@@ -31,6 +31,7 @@ use crate::checker::store_stats::Stats;
 use crate::diagnostics::Message;
 use crate::prelude::*;
 use goport_cell::shared::pair;
+use std::panic::Location;
 use std::sync::atomic::Ordering;
 
 macro_rules! rules {
@@ -394,6 +395,11 @@ impl Checker {
         }
     }
 
+    fn checked_file_index(&self) -> usize {
+        let file = self.checking_file;
+        file.is_some().then(|| file.file_index()).unwrap_or_default()
+    }
+
     /// The check of a file starts, and it has no sign yet.
     pub(crate) fn forget_signs(&mut self) {
         self.limit_decides.set(false);
@@ -425,9 +431,11 @@ impl Checker {
     /// asks needs its own sign.
     #[cold]
     #[inline(never)]
+    #[track_caller]
     pub fn reach_silent_limit(&self) {
         if self.shared_rules.limits {
             self.limit_decides.set(true);
+            Stats::add_sign_place(|| self.checked_file_index(), Location::caller());
         }
         self.never_final();
     }
@@ -450,9 +458,11 @@ impl Checker {
     /// `reach_silent_limit`.
     #[cold]
     #[inline(never)]
+    #[track_caller]
     pub fn first_decides(&self) {
         if self.shared_rules.creators {
             self.first_file_decides.set(true);
+            Stats::add_sign_place(|| self.checked_file_index(), Location::caller());
         }
         self.never_final();
     }

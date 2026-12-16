@@ -732,10 +732,7 @@ impl Checker {
             // Rule `known`: Go calls a module or a reverse mapped type with no
             // members empty only after somebody resolved it. An object literal
             // has its members from the start.
-            if self.shared_rules.known
-                && !object_flags.intersects(ObjectFlags::OBJECT_LITERAL)
-                && !is_empty_literal(self)
-            {
+            if self.shared_rules.known && !t.has_given_members() && !is_empty_literal(self) {
                 self.first_decides();
             }
             return true;
