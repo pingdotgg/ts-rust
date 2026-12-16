@@ -123,7 +123,7 @@ pub struct JobOrder {
     open_levels: Cell<u32>,
     /// PERF: what `Checker::last_import_of` has found.
     last_files: RefCell<FxHashMap<TypeId, Node>>,
-    /// PERF: `Checker::parts_of` of the types on the stacks.
+    /// PERF: `Checker::all_parts_of` of the types on the stacks.
     parts: RefCell<FxHashMap<TypeId, Box<[u32]>>>,
     /// PERF: what `Checker::size_of_type` has counted.
     sizes: RefCell<FxHashMap<TypeId, u32>>,
@@ -829,13 +829,13 @@ impl Checker {
     /// of the start.
     fn contains_part(&self, t: TypeId, part: TypeId) -> bool {
         let mut parts = self.job_order.parts.borrow_mut();
-        let parts = parts.entry(t).or_insert_with(|| self.parts_of(t));
+        let parts = parts.entry(t).or_insert_with(|| self.all_parts_of(t));
         parts.binary_search(&part.number()).is_ok()
     }
 
     /// The numbers of the parts of `t` and of their parts, sorted. At most
     /// `BUDGET`, and none of the start: these have only parts of the start.
-    fn parts_of(&self, t: TypeId) -> Box<[u32]> {
+    fn all_parts_of(&self, t: TypeId) -> Box<[u32]> {
         let mut parts: Vec<TypeId> = vec![t];
         let mut seen: FxHashSet<TypeId> = FxHashSet::default();
         let mut next = 0;

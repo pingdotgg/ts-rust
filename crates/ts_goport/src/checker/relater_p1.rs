@@ -3,7 +3,7 @@
 //! simple and enum relations, error elaboration, weak type and known
 //! property checks, recursion identities, and best matching type selection.
 
-use crate::checker::relater_p2::{OrderTest, SMALL};
+use crate::checker::relater_p2::{OpenAnswer, OrderTest, SMALL};
 use crate::checker::tables::Table;
 use crate::diagnostics::Message;
 use crate::prelude::*;
@@ -816,8 +816,11 @@ impl Checker {
                 if self.has_frames() {
                     // Go computes the relation of two marker types here, so
                     // its variances get the flags. Another thread that needs
-                    // the same variances can be faster.
-                    self.reliability_flags |= related & RelationComparisonResult::REPORTS_MASK;
+                    // the same variances can be faster. A result that is not
+                    // public is of this job: a circle has started again, and
+                    // Go adds nothing.
+                    let public = self.relation_of(kind).borrow().get(id);
+                    self.reliability_flags |= public & RelationComparisonResult::REPORTS_MASK;
                 }
                 return related.intersects(RelationComparisonResult::SUCCEEDED);
             }
@@ -1406,6 +1409,11 @@ impl Checker {
             }
         }
         self.put_relater(r);
+        // The comparisons of `compute_variances` have an `order`.
+        if result == Ternary::UNKNOWN && order.is_none() && self.has_frames() {
+            let answer = OpenAnswer::Related(source, target, self.relation_kind(relation));
+            self.open_variances.answers.push((self.now(), answer));
+        }
         result != Ternary::FALSE
     }
 }

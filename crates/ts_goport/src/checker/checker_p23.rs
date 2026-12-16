@@ -157,25 +157,33 @@ impl Checker {
         if function_flags != FunctionFlags::NORMAL {
             return TypePredicateId::NIL;
         }
-        // Only attempt to infer a type predicate if there's exactly one return.
-        let mut single_return = Node::NIL;
+        let single_return = self.single_return(fn_);
+        if single_return.is_nil() {
+            return TypePredicateId::NIL;
+        }
+        self.check_if_expression_refines_any_parameter(fn_, single_return)
+    }
+
+    /// The expression that `fn_` returns. Only attempt to infer a type predicate if
+    /// there's exactly one return.
+    pub(super) fn single_return(&mut self, fn_: Node) -> Node {
         let body = fn_.body();
         if body.is_some() && !is_block(body) {
             // arrow function
-            single_return = body;
-        } else {
-            let bailed_early = for_each_return_statement(body, |return_statement: Node| {
-                if single_return.is_some() || return_statement.expression().is_nil() {
-                    return true;
-                }
-                single_return = return_statement.expression();
-                false
-            });
-            if bailed_early || single_return.is_nil() || self.function_has_implicit_return(fn_) {
-                return TypePredicateId::NIL;
-            }
+            return body;
         }
-        self.check_if_expression_refines_any_parameter(fn_, single_return)
+        let mut single_return = Node::NIL;
+        let bailed_early = for_each_return_statement(body, |return_statement: Node| {
+            if single_return.is_some() || return_statement.expression().is_nil() {
+                return true;
+            }
+            single_return = return_statement.expression();
+            false
+        });
+        if bailed_early || self.function_has_implicit_return(fn_) {
+            return Node::NIL;
+        }
+        single_return
     }
 
     // Go: checker/checker.go:21001 checkIfExpressionRefinesAnyParameter
