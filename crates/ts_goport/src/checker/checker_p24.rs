@@ -1704,7 +1704,7 @@ impl Checker {
         self.instantiate_type_with_alias_impl(t, m, TypeAliasId::NIL /*alias*/)
     }
 
-    // Go: checker/checker.go:22601 instantiateTypeWithAlias
+    // Go: checker/checker.go:22893 instantiateTypeWithAlias
     #[inline(never)]
     pub fn instantiate_type_with_alias(
         &mut self,
@@ -1752,29 +1752,25 @@ impl Checker {
             return self.instantiation_depth_limit(t);
         }
         let index = self.find_active_mapper(m);
-        if index == -1 {
-            self.push_active_mapper(m);
-        }
-        // PERF: a key with no alias is `t` itself, in the `plain` map
-        // (`ActiveMapperCache`). `None` here means that key. A key with an
-        // alias is made in Go's place even when no lookup follows: it gives
-        // the alias symbol its id (`get_symbol_id`).
-        let alias_key = alias.is_some().then(|| {
-            let mut b = KeyBuilder::default();
-            b.write_type(t);
-            b.write_alias(alias);
-            b.hash()
-        });
-        // PERF: a mapper that was not active got a new cache at
-        // the top, and the caches past the active length are always empty
-        // (`pop_active_mapper`), so Go's lookup in it always misses and is
-        // skipped. Only an active mapper's cache gets the result.
+        // Only the cache of an active mapper gets the result.
         let mut cache_key: Option<(usize, Option<CacheHashKey>)> = None;
         if index == -1 {
+            // A newly pushed mapper has an empty cache, and the result is not
+            // cached below. So there is no key, and the alias symbol gets no
+            // id here (ts#64871).
+            self.push_active_mapper(m);
             debug_assert!(
                 self.active_type_mappers_caches[self.active_mappers.len() - 1].is_empty()
             );
         } else {
+            // PERF: a key with no alias is `t` itself, in the `plain` map
+            // (`ActiveMapperCache`). `None` here means that key.
+            let alias_key = alias.is_some().then(|| {
+                let mut b = KeyBuilder::default();
+                b.write_type(t);
+                b.write_alias(alias);
+                b.hash()
+            });
             let cache_index = index as usize;
             let cache = &self.active_type_mappers_caches[cache_index];
             let cached = match &alias_key {
@@ -1938,7 +1934,7 @@ impl Checker {
     // Return true if the given type could possibly reference a type parameter for which
     // we perform type inference (i.e. a type parameter of a generic function). We cache
     // results for union and intersection types for performance reasons.
-    // Go: checker/checker.go:22710 couldContainTypeVariablesWorker
+    // Go: checker/checker.go:23010 couldContainTypeVariablesWorker
     pub fn could_contain_type_variables_worker(&mut self, t: TypeId) -> bool {
         let flags = t.flags();
         if !flags.intersects(TypeFlags::STRUCTURED_OR_INSTANTIABLE) {
@@ -1970,6 +1966,7 @@ impl Checker {
                                     | SymbolFlags::OBJECT_LITERAL,
                             )
                             && !symbol.declarations().is_empty()
+                            && !is_module_wrapper_symbol(symbol)
                     }
                     || object_flags.intersects(
                         ObjectFlags::MAPPED
@@ -2132,6 +2129,15 @@ impl Checker {
         }
         t
     }
+}
+
+/// Whether `symbol` is that of the object type wrapping a module, which
+/// `getTypeWithSyntheticDefaultImportType` and `cloneTypeAsModuleType` make.
+/// It has the declarations of the module.
+// Go: checker/checker.go:16218 isModuleWrapperSymbol
+fn is_module_wrapper_symbol(symbol: SymbolId) -> bool {
+    let d = symbol.declarations()[0];
+    is_source_file(d) || is_module_declaration(d)
 }
 
 /// Go `core.AppendIfUnique` for the declarations list of
