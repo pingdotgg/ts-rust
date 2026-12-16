@@ -496,6 +496,7 @@ impl<'a> AffectedFilesHandler<'a> {
         self.update_shape_signatures(&[file], true);
         let options = self.snapshot.options;
         let emit_kind = if invalidate_js_files {
+            // Can be empty (`emitDeclarationOnly` without `declaration`): Go adds the file then too.
             get_file_emit_kind(options)
         } else if !options.get_emit_declarations() {
             // If not dts emit, nothing more to do

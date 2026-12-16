@@ -159,6 +159,16 @@ pub struct EmitSignature {
 }
 
 impl EmitSignature {
+    /// Go `emitSignature.signature`: empty for a signature with other options.
+    #[must_use]
+    pub fn same_options_signature(&self) -> &str {
+        if self.with_different_options {
+            ""
+        } else {
+            &self.signature
+        }
+    }
+
     // Go: incremental/snapshot.go:118 getNewEmitSignature
     // Covert to Emit signature based on oldOptions and EmitSignature format
     // If d.ts map options differ then swap the format, otherwise use as is
