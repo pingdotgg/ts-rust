@@ -187,6 +187,7 @@ pub struct SourceFile {
     position_map: OnceLock<PositionMap>,
     declaration_map: OnceLock<FxHashMap<&'static str, Vec<Node>>>,
     identifiers: OnceLock<FxHashSet<&'static str>>,
+    has_go_string_marker: OnceLock<bool>,
     /// Made by the first reader that caches something.
     pub(super) caches: OnceLock<Box<Mutex<FileCaches>>>,
     /// The memory of the nodes. Empty for a factory SourceFile.
@@ -214,6 +215,7 @@ impl SourceFile {
             position_map: OnceLock::new(),
             declaration_map: OnceLock::new(),
             identifiers: OnceLock::new(),
+            has_go_string_marker: OnceLock::new(),
             caches: OnceLock::new(),
             nodes,
             freeable,
@@ -246,6 +248,15 @@ impl SourceFile {
             Some(hash) => *hash,
             None => xxhash_rust::xxh3::xxh3_128(self.text.as_bytes()),
         }
+    }
+
+    /// Whether an offset in the text can differ from the offset of Go
+    /// (`GO_STRING_MARKER`).
+    #[must_use]
+    pub fn has_go_string_marker(&self) -> bool {
+        *self
+            .has_go_string_marker
+            .get_or_init(|| contains_go_string_marker(&self.text))
     }
 
     // Go: ast.go:2761 (*SourceFile).ECMALineMap

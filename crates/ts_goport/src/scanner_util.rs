@@ -261,7 +261,7 @@ fn special_casing_mapping(r: char) -> Option<(CaseMapping, CaseMapping)> {
         let (_, lower, upper) = special[index];
         return Some((CaseMapping::Str(lower), CaseMapping::Str(upper)));
     }
-    let (lower, upper) = (unicode::to_lower(r), unicode::to_upper(r));
+    let (lower, upper) = unicode::to_lower_and_upper(r);
     let is_mapped = (lower, upper) != (r, r) && !unicode::contains(newer, r);
     is_mapped.then_some((CaseMapping::Char(lower), CaseMapping::Char(upper)))
 }
@@ -277,6 +277,8 @@ pub fn to_lower_js(str: &str) -> String {
     // "cased", which is the backward half of the Final_Sigma context. We
     // accumulate it as we stream so we never have to scan (or decode) backwards.
     let mut cased_before = false;
+    // PERF: a text without a sigma needs no `cased_before`.
+    let has_sigma = str.contains(FINAL_SIGMA.0);
     let mut i = 0usize;
     while i < str.len() {
         let (code, size) = decode_js_string_rune(&str[i..]);
@@ -298,7 +300,7 @@ pub fn to_lower_js(str: &str) -> String {
             // PORT: keeps the U+FDD0 escape (see GO_STRING_MARKER).
             push_js_string_rune(&mut builder, code);
         }
-        if !is_unicode_case_ignorable(r) {
+        if has_sigma && !is_unicode_case_ignorable(r) {
             cased_before = is_sigma_cased(r);
         }
     }

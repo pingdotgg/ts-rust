@@ -97,7 +97,7 @@ impl TextList {
 include!(concat!(env!("OUT_DIR"), "/text_lists.rs"));
 
 /// The texts of the libs, in the order of `PACKED_LIBS`.
-#[cfg(target_family = "wasm")]
+#[cfg(all(target_family = "wasm", not(feature = "noembed")))]
 pub static LIBS: LazyTexts =
     LazyTexts::new(include_bytes!(concat!(env!("OUT_DIR"), "/libs.bin")), 14);
 

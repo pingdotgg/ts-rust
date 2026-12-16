@@ -78,34 +78,47 @@ impl Partition {
     }
 }
 
-/// A property that the code points of some categories have.
-struct PropertyTable {
-    /// Bit n is set for category n.
-    categories: u32,
-    /// Where the property is not the one of the category.
-    exceptions: Ranges,
-}
-
 struct CategoryTables {
     /// The 30 categories with a two-letter name.
     categories: Partition,
-    /// In the order of `Property`.
-    properties: Vec<PropertyTable>,
+    /// In the order of `Property`: the sorted bounds of each one. The code
+    /// points from an odd bound to the next bound have the property.
+    properties: Vec<Vec<u32>>,
 }
 
 static CATEGORIES: LazyLock<CategoryTables> = LazyLock::new(|| {
     let packed = include_bytes!(concat!(env!("OUT_DIR"), "/unicode.bin"));
     let mut reader = Reader(unpack_bytes(packed).leak());
+    let categories = Partition::read(&mut reader);
+    let properties = (0..reader.int()).map(|_| read_property(&mut reader, &categories));
     CategoryTables {
-        categories: Partition::read(&mut reader),
-        properties: (0..reader.int())
-            .map(|_| PropertyTable {
-                categories: reader.int(),
-                exceptions: reader.ranges(),
-            })
-            .collect(),
+        properties: properties.collect(),
+        categories,
     }
 });
+
+/// The bounds of a property that the code points of some categories have, with
+/// exceptions.
+// PERF: one table for `has_property`. A search in the categories and one in the
+// exceptions cost 4% of a program with only non-ASCII names.
+fn read_property(reader: &mut Reader, categories: &Partition) -> Vec<u32> {
+    // Bit n is set for category n.
+    let sets = reader.int();
+    let (mut bounds, mut has_property) = (Vec::new(), false);
+    for &(start, set) in &categories.runs {
+        if has_property != (sets >> set & 1 != 0) {
+            has_property = !has_property;
+            bounds.push(start);
+        }
+    }
+    for (first, last) in reader.ranges() {
+        for bound in [first, last + 1] {
+            let next = bounds.partition_point(|&other| other < bound);
+            bounds.insert(next, bound);
+        }
+    }
+    bounds
+}
 
 /// The properties in Go's stringutil tables, which are of Unicode 15.1.0.
 #[derive(Clone, Copy)]
@@ -123,13 +136,8 @@ pub enum Property {
 /// Go `unicode.Is(table, r)` for the table of `property`.
 #[must_use]
 pub fn has_property(property: Property, r: char) -> bool {
-    let CategoryTables {
-        categories,
-        properties,
-    } = &*CATEGORIES;
-    let table = &properties[property as usize];
-    let of_category = table.categories >> categories.set_of(r) & 1 != 0;
-    of_category != contains(&table.exceptions, r)
+    let bounds = &CATEGORIES.properties[property as usize];
+    bounds.partition_point(|&bound| bound <= u32::from(r)) % 2 != 0
 }
 
 /// Whether `r` is in one of the sorted `ranges`.
@@ -278,21 +286,8 @@ static CASE_TABLES: LazyLock<CaseTables> = LazyLock::new(|| {
 /// lookupCaseRange returns the CaseRange mapping for rune r or nil if no
 /// mapping exists for r.
 fn lookup_case_range(r: u32, case_range: &[CaseRange]) -> Option<&CaseRange> {
-    // binary search over ranges
-    let (mut lo, mut hi) = (0, case_range.len());
-    while lo < hi {
-        let m = (lo + hi) / 2;
-        let cr = &case_range[m];
-        if cr.0 <= r && r <= cr.1 {
-            return Some(cr);
-        }
-        if r < cr.0 {
-            hi = m;
-        } else {
-            lo = m + 1;
-        }
-    }
-    None
+    let next = case_range.partition_point(|range| range.1 < r);
+    case_range.get(next).filter(|range| range.0 <= r)
 }
 
 // Go: unicode/letter.go:231 convertCase
@@ -357,6 +352,15 @@ pub fn to_lower(r: char) -> char {
         return r.to_ascii_lowercase();
     }
     to_case(LOWER_CASE, r)
+}
+
+/// `to_lower(r)` and `to_upper(r)`, with one search.
+pub fn to_lower_and_upper(r: char) -> (char, char) {
+    let Some(range) = lookup_case_range(u32::from(r), &CASE_TABLES.ranges) else {
+        return (r, r);
+    };
+    let to = |case| char::from_u32(convert_case(case, u32::from(r), range)).unwrap_or(r);
+    (to(LOWER_CASE), to(UPPER_CASE))
 }
 
 // Go: unicode/letter.go:354 SimpleFold
