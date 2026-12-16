@@ -1243,6 +1243,11 @@ impl Checker {
                 if c != 0 {
                     return c;
                 }
+                // A generic class is its own target. Two of them have one symbol
+                // when two files made the type of a class before one was final.
+                if t1.target() == t1 && t2.target() == t2 {
+                    return 0;
+                }
                 // Go instantiates the members of a union in their order.
                 self.compare_type_parts(t1.target(), t2.target())
             }
