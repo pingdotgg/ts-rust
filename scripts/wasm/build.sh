@@ -88,8 +88,9 @@ if [[ "$profile" == wasm ]]; then
     # `inline(always)` is for native speed. Here each function is inlined
     # only when that makes the code smaller, also in std and in hashbrown.
     -Cllvm-args=-force-remove-attribute=alwaysinline -Cllvm-args=-inline-threshold=0
-    # The cost of a call and of a load for that choice. The defaults (25 and
-    # 0) give the same size, and a run takes 2% more instructions.
+    # The cost of a call and of a load for that choice. With the defaults (25
+    # and 0) the module is 0.4% smaller, and a run takes 1.6% more
+    # instructions.
     -Cllvm-args=-inline-call-penalty=40 -Cllvm-args=-inline-memaccess-cost=5
     # A struct copy is one `memory.copy`, not a load and a store per word.
     -Cllvm-args=-max-store-memcpy=1 -Cllvm-args=-max-store-memmove=1
