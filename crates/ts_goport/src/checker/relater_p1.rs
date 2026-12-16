@@ -3,7 +3,7 @@
 //! simple and enum relations, error elaboration, weak type and known
 //! property checks, recursion identities, and best matching type selection.
 
-use crate::checker::relater_p2::{OrderTest, SMALL};
+use crate::checker::relater_p2::{OpenAnswer, OrderTest, SMALL};
 use crate::checker::tables::Table;
 use crate::diagnostics::Message;
 use crate::prelude::*;
@@ -1341,6 +1341,11 @@ impl Checker {
             }
         }
         self.put_relater(r);
+        // The comparisons of `compute_variances` have an `order`.
+        if result == Ternary::UNKNOWN && order.is_none() && self.has_frames() {
+            let answer = OpenAnswer::Related(source, target, self.relation_kind(relation));
+            self.open_variances.answers.push((self.now(), answer));
+        }
         result != Ternary::FALSE
     }
 }

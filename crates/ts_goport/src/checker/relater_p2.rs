@@ -30,6 +30,8 @@ pub(crate) struct OpenVariances {
     pub(super) order: Option<OrderTest>,
     /// The questions about the order of the types in these comparisons.
     pub(super) questions: Vec<OrderQuestion>,
+    /// What open variances have answered, and when.
+    pub(super) answers: Vec<(Time, OpenAnswer)>,
     /// What the comparisons of a test have found that depends on a question.
     pub(super) results: FxHashMap<RelationKey, RelationComparisonResult>,
     /// A comparison of a test has reached a limit, so the test has no result.
@@ -74,6 +76,17 @@ pub(crate) struct OrderQuestion {
     pub(super) is_open: bool,
 }
 
+/// An answer of variances that are open. Go keeps what it makes with it, for
+/// example the branch of a conditional type, also when the variances say
+/// something else at the end.
+#[derive(Clone, Copy)]
+pub(super) enum OpenAnswer {
+    /// `source` is related to `target` (`Ternary::UNKNOWN`).
+    Related(TypeId, TypeId, RelationKind),
+    /// An inference took the type parameters of this symbol as covariant.
+    Covariant(SymbolId),
+}
+
 impl OpenVariances {
     /// The markers from `start` on stay for the rest of the job: Go never
     /// forgets one (`markerTypes`). So the check of a later variance annotation
@@ -93,6 +106,7 @@ impl OpenVariances {
             !times.is_empty()
         });
         self.questions.retain(|it| it.time < start);
+        self.answers.retain(|&(time, _)| time < start);
     }
 }
 
@@ -1079,6 +1093,7 @@ impl Checker {
             let start = self.now();
             let mut computed = None;
             let group_start = self.variance_group.len();
+            let answers_start = self.open_variances.answers.len();
             let markers = self.open_variances.markers.len();
             // Go defers the end of the event to the function return and adds
             // the final variances to its args first (see the end of this block).
@@ -1152,10 +1167,16 @@ impl Checker {
                         let _ = self.set(slot, variances);
                     }
                     let group = self.variance_group.split_off(group_start);
+                    let answers = self.open_variances.answers.split_off(answers_start);
+                    let has_changed = self.change_answers(&group, &answers);
                     if self.open_variances.test != VarianceTest::None {
                         self.never_final();
-                    } else if let Some((group, question)) = self.group_of_variances(symbol, group) {
-                        frame = match self.settle_variances(frame, symbol, &group, question) {
+                    } else if let Some((group, question)) =
+                        self.group_of_variances(symbol, group, has_changed)
+                    {
+                        let settled =
+                            self.settle_variances(frame, symbol, &group, question, has_changed);
+                        frame = match settled {
                             Ok(frame) => frame,
                             Err(frame) => {
                                 return self.settle_each_variance(frame, symbol, type_parameters);
@@ -1170,6 +1191,7 @@ impl Checker {
                 if is_last {
                     self.variance_group.clear();
                     self.open_variances.questions.clear();
+                    self.open_variances.answers.clear();
                 }
             }
             if let Some(variances) = computed {
@@ -1387,6 +1409,43 @@ impl Checker {
         }
     }
 
+    /// True when the variances of `group` give another answer now than they gave
+    /// while they were open. Then the order decides: in Go a file that asks for
+    /// them first keeps the old answer in what it has made with it, and another
+    /// file does not.
+    fn change_answers(
+        &mut self,
+        group: &[VarianceStackEntry],
+        answers: &[(Time, OpenAnswer)],
+    ) -> bool {
+        // PERF: nearly always empty (0 to 10 answers in a large project).
+        if answers.is_empty() || self.open_variances.test != VarianceTest::None {
+            return false;
+        }
+        let slot = |c: &Self, symbol: SymbolId| c.find_variance_links(symbol).variances();
+        let found: Vec<_> = group
+            .iter()
+            .map(|it| self.get(slot(self, it.symbol)))
+            .collect();
+        self.try_variances(VarianceTest::None, |c| {
+            for (it, &variances) in group.iter().zip(&found) {
+                let _ = c.set(slot(c, it.symbol), variances);
+            }
+            answers.iter().any(|&(_, answer)| match answer {
+                OpenAnswer::Related(source, target, kind) => {
+                    !c.is_type_related_to_kind(source, target, kind)
+                }
+                OpenAnswer::Covariant(symbol) => {
+                    let variances = c.get(slot(c, symbol));
+                    let is_contravariant = |it: &VarianceFlags| {
+                        *it & VarianceFlags::VARIANCE_MASK == VarianceFlags::CONTRAVARIANT
+                    };
+                    variances.iter().any(is_contravariant)
+                }
+            })
+        })
+    }
+
     /// The types of a computation of variances that go out together, when there
     /// is a question about them. `first` was asked first, so it is the first.
     /// With them, if there is one about the order of the types.
@@ -1394,6 +1453,7 @@ impl Checker {
         &mut self,
         first: SymbolId,
         mut group: Vec<VarianceStackEntry>,
+        has_changed: bool,
     ) -> Option<(Vec<VarianceStackEntry>, bool)> {
         let questions = (self.open_variances.questions)
             .extract_if(.., |it| group.iter().any(|entry| entry.symbol == it.symbol));
@@ -1406,7 +1466,7 @@ impl Checker {
         // Another thread can have been faster.
         let at = group.iter().position(|it| it.symbol == first)?;
         group.swap(0, at);
-        (group.len() > 1 || self.open_variances.reads_marker || has_question)
+        (group.len() > 1 || self.open_variances.reads_marker || has_question || has_changed)
             .then_some((group, has_question))
     }
 
@@ -1422,12 +1482,14 @@ impl Checker {
     ///
     /// `has_question`: the order of the types decides something in them. When
     /// they can be other ones in another order, this fails and gives `frame` back.
+    /// `has_changed`: see `change_answers`.
     fn settle_variances(
         &mut self,
         frame: Frame,
         mut first: SymbolId,
         group: &[VarianceStackEntry],
         has_question: bool,
+        has_changed: bool,
     ) -> Result<Frame, Frame> {
         let mut seen = FxHashSet::default();
         let reads_marker = std::mem::take(&mut self.open_variances.reads_marker);
@@ -1460,17 +1522,17 @@ impl Checker {
         let mut right_after = vec![is_proved; group.len()];
         // Few groups need this. A large one takes too long: 20 ms for 17 types
         // of a table library, 200 ms for 27 of a server.
-        if !is_proved && group.len() <= 20 {
+        if !is_proved && !has_changed && group.len() <= 20 {
             for (it, is_right) in group.iter().zip(&mut right_after) {
                 *is_right = self.try_variances(VarianceTest::First, |c| is_same(c, it));
             }
         }
-        if reads_marker {
-            if !self.try_variances(VarianceTest::Marked, |c| is_same(c, &group[0])) {
-                right_after.fill(false);
-                // Nobody asks for its variances.
-                first = self.unknown_symbol;
-            }
+        if has_changed
+            || reads_marker && !self.try_variances(VarianceTest::Marked, |c| is_same(c, &group[0]))
+        {
+            right_after.fill(false);
+            // Nobody asks for its variances.
+            first = self.unknown_symbol;
         }
         let frame = self.begin();
         let time = self.now();
@@ -1560,6 +1622,7 @@ impl Checker {
         let reads_marker = std::mem::take(&mut self.open_variances.reads_marker);
         let group_len = self.variance_group.len();
         let questions = self.open_variances.questions.len();
+        let answers = self.open_variances.answers.len();
         let counts = (self.instantiation_count, self.total_instantiation_count);
         let frame = self.begin();
         self.depends_on(self.now());
@@ -1570,6 +1633,7 @@ impl Checker {
         (self.instantiation_count, self.total_instantiation_count) = counts;
         self.variance_group.truncate(group_len);
         self.open_variances.questions.truncate(questions);
+        self.open_variances.answers.truncate(answers);
         self.open_variances.reads_marker = reads_marker;
         self.open_variances.test = outer;
         result
