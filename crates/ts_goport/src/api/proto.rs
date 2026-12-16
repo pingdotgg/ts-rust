@@ -4472,7 +4472,7 @@ mod config_file_response_tests {
     #[test]
     fn errors_hold_the_common_source_directory_errors_like_go() {
         let command_line = new_parsed_command_line(
-            Rc::new(CompilerOptions {
+            Arc::new(CompilerOptions {
                 root_dir: "/p/src".to_string(),
                 out_dir: "/p/out".to_string(),
                 ..Default::default()

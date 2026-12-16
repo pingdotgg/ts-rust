@@ -215,7 +215,7 @@ pub struct Watcher {
     sys: Rc<dyn System>,
     config_file_name: String,
     config: Rc<ParsedCommandLine>,
-    compiler_options_from_command_line: Rc<CompilerOptions>,
+    compiler_options_from_command_line: Arc<CompilerOptions>,
     command_line_raw: Option<IndexMap<String, CompilerOptionsValue>>,
     report_diagnostic: DiagnosticReporter,
     report_error_summary: DiagnosticsReporter,
@@ -297,7 +297,7 @@ pub(crate) fn test_watch_backend() -> Option<Rc<dyn WatchBackend>> {
 pub fn create_watcher(
     sys: Rc<dyn System>,
     config_parse_result: Rc<ParsedCommandLine>,
-    compiler_options_from_command_line: Rc<CompilerOptions>,
+    compiler_options_from_command_line: Arc<CompilerOptions>,
     command_line_raw: Option<IndexMap<String, CompilerOptionsValue>>,
     report_diagnostic: DiagnosticReporter,
     report_error_summary: DiagnosticsReporter,

@@ -47,7 +47,7 @@ use std::task::{Poll, Waker};
 #[derive(Clone, Debug, Default)]
 pub struct TypingsInfo {
     pub type_acquisition: Option<Rc<TypeAcquisition>>,
-    pub compiler_options: Option<Rc<CompilerOptions>>,
+    pub compiler_options: Option<Arc<CompilerOptions>>,
     pub unresolved_imports: Option<Rc<FxHashSet<String>>>,
 }
 
@@ -233,7 +233,7 @@ pub struct TypingsInstallRequest {
     pub typings_info: Rc<TypingsInfo>,
     pub file_names: Vec<String>,
     pub project_root_path: String,
-    pub compiler_options: Option<Rc<CompilerOptions>>,
+    pub compiler_options: Option<Arc<CompilerOptions>>,
     pub current_directory: String,
     pub get_script_kind: Rc<dyn Fn(&str) -> ScriptKind>,
     pub fs: Rc<dyn vfs::Fs>,
@@ -375,7 +375,7 @@ impl TypingsInstaller {
             // ts#64299
             let resolver = module::new_resolver(module::ResolverOptions {
                 host: Some(host),
-                compiler_options: Some(Rc::new(CompilerOptions {
+                compiler_options: Some(Arc::new(CompilerOptions {
                     module_resolution: ModuleResolutionKind::NODE_NEXT,
                     ..CompilerOptions::default()
                 })),
@@ -1065,7 +1065,7 @@ impl TypingsInstaller {
             // ts#64299
             let resolver = module::new_resolver(module::ResolverOptions {
                 host: Some(host),
-                compiler_options: Some(Rc::new(CompilerOptions {
+                compiler_options: Some(Arc::new(CompilerOptions {
                     module_resolution: ModuleResolutionKind::NODE_NEXT,
                     ..CompilerOptions::default()
                 })),
