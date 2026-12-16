@@ -224,15 +224,15 @@ impl Checker {
     #[cold]
     #[inline(never)]
     pub fn instantiate_deeper(&mut self) -> bool {
+        if self.has_frames() && is_time_to_count(self.instantiation_count) {
+            self.note_instantiations();
+        }
         let depth = self.instantiation_stack.len();
         if depth == 100 || self.instantiation_count >= INSTANTIATION_LIMIT {
             return false;
         }
         if depth >= self.deepest_instantiation {
             self.deepest_instantiation = depth + 1;
-        }
-        if self.has_frames() && is_time_to_count(self.instantiation_count) {
-            self.note_instantiations();
         }
         true
     }

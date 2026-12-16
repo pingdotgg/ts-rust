@@ -102,6 +102,11 @@ impl Checker {
             self.note(TICK);
             self.test_count();
         }
+        if self.is_canceled() {
+            // The program is checked again, so nobody needs the rest of this
+            // statement. It can have millions of steps before it.
+            self.instantiation_count = INSTANTIATION_LIMIT;
+        }
     }
 
     /// A memo has the result of `n` instantiations that Go does here.
