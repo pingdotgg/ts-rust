@@ -2270,6 +2270,18 @@ pub fn options() -> &'static CompilerOptions {
     &prog().options
 }
 
+// Go: compiler/program.go:609 ContentMapperExtensionForFileName (#4712, ts#65047)
+/// The extension of the content mapper that takes the file, or "".
+// PORT: without the `include` globs of the mappers. Lane program has the whole
+// function: at the join, take that one.
+pub fn content_mapper_extension_for_file_name(file_name: &str) -> String {
+    crate::frontend::tspath::get_longest_extension_from_path(
+        file_name,
+        &content_mapper_extensions(),
+        !use_case_sensitive_file_names(),
+    )
+}
+
 // Go: compiler/program.go:550 ContentMapperExtensions (#4712)
 // PORT: the Go frontend program copies the extensions of its command line
 // (`GoSharedState`), so checker threads can read them. An alias resolver
@@ -4206,6 +4218,11 @@ impl crate::declarations::DeclarationEmitHost for EmitHost {
         get_current_directory().to_string()
     }
 
+    // Go: compiler/emitHost.go:114 emitHost.ContentMapperExtensionForFileName (#4712, ts#65047)
+    fn content_mapper_extension_for_file_name(&self, file_name: &str) -> String {
+        content_mapper_extension_for_file_name(file_name)
+    }
+
     // Go: compiler/emitHost.go:118 emitHost.ContentMapperExtensionRewrites (ts#64581)
     fn content_mapper_extension_rewrites(&self) -> Vec<crate::frontend::tspath::ExtensionRewrite> {
         content_mapper_extension_rewrites()
@@ -4255,6 +4272,11 @@ impl crate::printer::EmitHost for EmitHost {
     // Go: compiler/emitHost.go:105 emitHost.SourceFiles
     fn source_files(&self) -> Vec<Node> {
         source_files()
+    }
+
+    // Go: compiler/emitHost.go:114 emitHost.ContentMapperExtensionForFileName (#4712, ts#65047)
+    fn content_mapper_extension_for_file_name(&self, file_name: &str) -> String {
+        content_mapper_extension_for_file_name(file_name)
     }
 
     // Go: compiler/emitHost.go:118 emitHost.ContentMapperExtensionRewrites (ts#64581)

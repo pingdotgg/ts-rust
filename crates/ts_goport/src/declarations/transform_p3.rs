@@ -109,16 +109,24 @@ impl DeclarationTransformer<'_> {
             let specifier = input.text();
             let rewrites = self.host.content_mapper_extension_rewrites();
             let use_case_sensitive_file_names = self.host.use_case_sensitive_file_names();
+            let current_source_file = self.state.borrow().current_source_file;
+            let rewrites = crate::contentmapper::rewrites_for_import(
+                &rewrites,
+                source_file_file_name(current_source_file),
+                specifier,
+                Some(&|file: &str| self.host.content_mapper_extension_for_file_name(file)),
+                use_case_sensitive_file_names,
+            );
             if !crate::frontend::tspath::should_rewrite_module_specifier_extension(
                 specifier,
-                &rewrites,
+                rewrites,
                 use_case_sensitive_file_names,
             ) {
                 return input;
             }
             if let Some(rewritten) = crate::frontend::tspath::rewrite_module_specifier_extension(
                 specifier,
-                &rewrites,
+                rewrites,
                 use_case_sensitive_file_names,
             ) {
                 let result = self

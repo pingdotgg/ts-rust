@@ -578,14 +578,26 @@ impl Checker {
         {
             let rewrites = crate::program::content_mapper_extension_rewrites();
             let case_sensitive = crate::program::use_case_sensitive_file_names();
+            let enclosing_file = nb_enclosing_file(b);
+            let rewrites = if enclosing_file.is_some() {
+                crate::contentmapper::rewrites_for_import(
+                    &rewrites,
+                    source_file_file_name(enclosing_file),
+                    &specifier,
+                    Some(&crate::program::content_mapper_extension_for_file_name),
+                    case_sensitive,
+                )
+            } else {
+                &rewrites[..]
+            };
             if crate::frontend::tspath::should_rewrite_module_specifier_extension(
                 &specifier,
-                &rewrites,
+                rewrites,
                 case_sensitive,
             ) && let Some(rewritten) =
                 crate::frontend::tspath::rewrite_module_specifier_extension(
                     &specifier,
-                    &rewrites,
+                    rewrites,
                     case_sensitive,
                 )
             {

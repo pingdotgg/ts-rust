@@ -38,6 +38,7 @@ pub struct CommonJSModuleTransformer<'a> {
     pub(super) current_node: Node,
     /// ts#64581: the output extension rewrites of the content mappers.
     pub(super) content_mapper_extension_rewrites: Vec<crate::frontend::tspath::ExtensionRewrite>,
+    pub(super) content_mapper_extension_for_file_name: Option<fn(&str) -> String>,
     /// ts#64581: Go `caseSensitivity`.
     pub(super) use_case_sensitive_file_names: bool,
 }
@@ -58,6 +59,7 @@ pub fn new_commonjs_module_transformer<'a>(opts: &TransformOptions<'a>) -> Trans
         parent_node: Node::NIL,
         current_node: Node::NIL,
         content_mapper_extension_rewrites: opts.content_mapper_extension_rewrites.clone(),
+        content_mapper_extension_for_file_name: opts.content_mapper_extension_for_file_name,
         use_case_sensitive_file_names: opts.use_case_sensitive_file_names,
     })
 }
@@ -65,6 +67,19 @@ pub fn new_commonjs_module_transformer<'a>(opts: &TransformOptions<'a>) -> Trans
 impl_transformer!(CommonJSModuleTransformer);
 
 impl CommonJSModuleTransformer<'_> {
+    /// Go `rewriteModuleSpecifier` with the fields of this transformer.
+    pub(super) fn rewrite_module_specifier(&self, node: Node) -> Node {
+        rewrite_module_specifier(
+            self.emit_context,
+            node,
+            self.compiler_options,
+            &self.content_mapper_extension_rewrites,
+            self.use_case_sensitive_file_names,
+            self.current_source_file,
+            self.content_mapper_extension_for_file_name,
+        )
+    }
+
     /// Go `tx.currentModuleInfo`.
     pub(super) fn module_info(&self) -> Rc<ExternalModuleInfo> {
         self.current_module_info
@@ -845,16 +860,7 @@ impl CommonJSModuleTransformer<'_> {
             self.compiler_options,
         );
         if module_name.is_some() {
-            args.push(
-                f,
-                rewrite_module_specifier(
-                    ec,
-                    module_name,
-                    self.compiler_options,
-                    &self.content_mapper_extension_rewrites,
-                    self.use_case_sensitive_file_names,
-                ),
-            );
+            args.push(f, self.rewrite_module_specifier(module_name));
         }
         f.new_call(f.new_identifier("require"), &args)
     }

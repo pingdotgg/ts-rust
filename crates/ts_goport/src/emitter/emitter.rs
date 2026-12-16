@@ -824,6 +824,9 @@ pub fn get_script_transformers<'a>(
         }),
         // ts#64581
         content_mapper_extension_rewrites: host.content_mapper_extension_rewrites(),
+        content_mapper_extension_for_file_name: Some(
+            crate::program::content_mapper_extension_for_file_name,
+        ),
         use_case_sensitive_file_names: host.use_case_sensitive_file_names(),
     };
 

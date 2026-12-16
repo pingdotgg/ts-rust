@@ -974,6 +974,7 @@ impl ParsedCommandLine {
                 result.push(ExtensionRewrite {
                     source: source.clone(),
                     target: target.to_string(),
+                    runtime: true,
                 });
             }
         }

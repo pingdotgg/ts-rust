@@ -1210,13 +1210,7 @@ impl CommonJSModuleTransformer<'_> {
             external_module_name
         } else if first_argument.is_some() && rewrite_or_shim {
             if is_string_literal_like(first_argument) {
-                rewrite_module_specifier(
-                    ec,
-                    first_argument,
-                    self.compiler_options,
-                    &self.content_mapper_extension_rewrites,
-                    self.use_case_sensitive_file_names,
-                )
+                self.rewrite_module_specifier(first_argument)
             } else {
                 f.new_rewrite_relative_import_extensions_helper(
                     first_argument,
@@ -1305,13 +1299,7 @@ impl CommonJSModuleTransformer<'_> {
             let mut first_argument = self.visit_node(args[0]);
             let first_argument_changed;
             if is_string_literal_like(first_argument) {
-                let rewritten = rewrite_module_specifier(
-                    ec,
-                    first_argument,
-                    self.compiler_options,
-                    &self.content_mapper_extension_rewrites,
-                    self.use_case_sensitive_file_names,
-                );
+                let rewritten = self.rewrite_module_specifier(first_argument);
                 first_argument_changed = rewritten != first_argument;
                 first_argument = rewritten;
             } else {

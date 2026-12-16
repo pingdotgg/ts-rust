@@ -17,6 +17,7 @@ fn test_content_mapper_output_extension_case_insensitive_paths() {
         content_mapper_extension_rewrites: vec![ExtensionRewrite {
             source: ".y.z".to_string(),
             target: ".mjs".to_string(),
+            runtime: false,
         }],
     };
     let options = CompilerOptions {

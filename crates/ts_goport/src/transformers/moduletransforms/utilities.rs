@@ -1,5 +1,6 @@
 //! Port of Go `transformers/moduletransforms/utilities.go`.
 
+use crate::contentmapper::rewrites_for_import;
 use crate::frontend::outputpaths::get_output_extension;
 use crate::frontend::tspath;
 use crate::prelude::*;
@@ -21,7 +22,7 @@ pub(crate) fn is_declaration_name_of_enum_or_namespace(
     false
 }
 
-// Go: transformers/moduletransforms/utilities.go:22 rewriteModuleSpecifier (ts#64581)
+// Go: transformers/moduletransforms/utilities.go:23 rewriteModuleSpecifier (ts#64581, ts#65047)
 /// A relative module specifier with an output extension: the extension of a
 /// content mapper rewrite, else the output extension of its TS extension.
 // PORT: Go `caseSensitivity` is `use_case_sensitive_file_names`.
@@ -31,6 +32,8 @@ pub(crate) fn rewrite_module_specifier(
     compiler_options: &CompilerOptions,
     rewrites: &[tspath::ExtensionRewrite],
     use_case_sensitive_file_names: bool,
+    source_file: Node,
+    get_mapper_extension: Option<fn(&str) -> String>,
 ) -> Node {
     if node.is_nil()
         || !is_string_literal_like(node)
@@ -41,6 +44,15 @@ pub(crate) fn rewrite_module_specifier(
         return node;
     }
     let specifier = node.text();
+    let rewrites = rewrites_for_import(
+        rewrites,
+        source_file_file_name(source_file),
+        specifier,
+        get_mapper_extension
+            .as_ref()
+            .map(|extension| extension as &dyn Fn(&str) -> String),
+        use_case_sensitive_file_names,
+    );
     if !tspath::should_rewrite_module_specifier_extension(
         specifier,
         rewrites,

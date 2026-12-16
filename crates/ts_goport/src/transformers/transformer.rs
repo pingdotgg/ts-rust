@@ -75,6 +75,9 @@ pub struct TransformOptions<'a> {
     pub get_emit_module_format_of_file: Rc<dyn Fn(Node) -> ModuleKind>,
     /// ts#64581: the output extension rewrites of the content mappers.
     pub content_mapper_extension_rewrites: Vec<crate::frontend::tspath::ExtensionRewrite>,
+    /// ts#65047: the extension of the content mapper that takes a file, or "".
+    /// `None` is Go nil.
+    pub content_mapper_extension_for_file_name: Option<fn(&str) -> String>,
     pub use_case_sensitive_file_names: bool,
 }
 
