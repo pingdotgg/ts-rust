@@ -129,9 +129,13 @@ impl Nesting {
     }
 }
 
-/// How many levels `Checker::nesting` goes on when it is not known. No types of
-/// the 11 benchmark projects need more.
+/// How many levels `Checker::nesting` goes on when it is not known, before it
+/// looks if the types are growing.
 const MORE_LEVELS: usize = 6;
+
+/// The most levels for which an inference goes on. It looks at each pair of types
+/// one time.
+const MORE_LEVELS_OF_INFERENCE: usize = 40;
 
 /// How many types a walk through the parts of a type looks at.
 const BUDGET: u32 = 200;
@@ -338,12 +342,13 @@ impl Checker {
     /// `F<[...T, K]>`. Some generic types can take turns in it.
     fn is_growing(&self, same: &[TypeId]) -> bool {
         let mut known = FxHashMap::default();
-        let first = same.len() - MORE_LEVELS;
-        let sizes: Vec<u32> = same[first - 3..]
-            .iter()
+        let sizes: Vec<u32> = (same.iter().rev().take(MORE_LEVELS + 3))
             .map(|&t| self.size_of_type(t, 0, &mut known))
             .collect();
-        (1..=3).any(|turns| (3..sizes.len()).all(|i| sizes[i] > sizes[i - turns]))
+        (1..=3).any(|turns| {
+            sizes.len() >= MORE_LEVELS + turns
+                && (0..MORE_LEVELS).all(|i| sizes[i] > sizes[i + turns])
+        })
     }
 
     /// How many levels of parts `t` has (`for_each_part`), and elements of the
@@ -534,10 +539,12 @@ impl Checker {
             Nesting::Yes
         } else if highest < max_depth + MORE_LEVELS {
             Nesting::Unsure
-        } else if same.len() >= MORE_LEVELS + 3 && self.is_growing(same) {
+        } else if self.is_growing(same) {
             // Each order cuts this at some level, and nothing until here
             // depends on the level.
             Nesting::Yes
+        } else if max_depth == 2 && highest < max_depth + MORE_LEVELS_OF_INFERENCE {
+            Nesting::Unsure
         } else {
             Nesting::Cut
         }

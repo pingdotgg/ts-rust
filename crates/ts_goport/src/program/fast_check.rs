@@ -488,7 +488,7 @@ impl Pass {
         }
         let mut cause = None;
         if has_sign {
-            match self.check_alone(me, checker, i, check) {
+            match self.check_alone(me, checker, i, &checked.diagnostics, check) {
                 Ok(found) if has_limit => {
                     let mut globals = checker.start_global_diagnostics();
                     globals.extend_from_slice(&checked.globals);
@@ -563,13 +563,18 @@ impl Pass {
     }
 
     /// Checks file `i` as Go does when a checker has no other file, or only the
-    /// imports that decide a result here. The error is the cause for a check of
-    /// the whole program.
+    /// imports that decide a result here. `answer` is what the job has found.
+    /// The error is the cause for a check of the whole program.
+    ///
+    /// An import can come before another one in the same way, so each round can
+    /// have more imports. When two of them give the same answer, the imports
+    /// decide nothing that shows.
     fn check_alone(
         &self,
         me: usize,
         checker: &mut Checker,
         i: usize,
+        answer: &[Diagnostic],
         check: Check,
     ) -> Result<Checked, &'static str> {
         let signs = {
@@ -582,8 +587,8 @@ impl Pass {
         }
         let file = self.files[i];
         let mut imports: Vec<usize> = Vec::new();
-        // An import can come before another one in the same way.
-        for _ in 0..4 {
+        let mut answer = answer.to_vec();
+        for round in 1.. {
             let mut alone = Box::new(Checker::of_one_file(me, file));
             alone.is_stopped.clone_from(&checker.is_stopped);
             // The start of `alone` has ended this for the thread.
@@ -603,7 +608,9 @@ impl Pass {
             imports.extend(deciding.filter_map(|file| self.position[file.file_index()]));
             imports.sort_unstable_by_key(|&import| place_in_go(self.files[import]));
             imports.dedup();
-            if imports.len() > known {
+            let is_same = is_equal(&found.checked.diagnostics, &answer);
+            if imports.len() > known && !is_same && round < 4 {
+                answer = found.checked.diagnostics;
                 continue;
             }
             Stats::add_sign(|| {
@@ -617,7 +624,7 @@ impl Pass {
             }
             return Ok(found.checked);
         }
-        Err("the imports of an import decide")
+        unreachable!("the last round has an answer")
     }
 
     fn goes_before(&self, a: usize, b: usize) -> bool {
