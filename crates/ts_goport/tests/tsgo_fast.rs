@@ -454,6 +454,31 @@ export function get() {{ return options; }}
     fs::remove_dir_all(&dir).unwrap();
 }
 
+/// After an edit, Go prints the declarations of the changed file and checks it
+/// then, with the same checker. Only that order gives this error: the first run
+/// has none.
+#[test]
+fn a_run_after_an_edit_finds_the_errors_of_go() {
+    let text = "export function listen({ server: { port = 8080 } } = { server: {} }): number { return port; }\n";
+    let config = r#"{ "compilerOptions": { "incremental": true, "noEmit": true, "strict": true, "types": [], "lib": ["es2015"] }, "files": ["a.ts", "b.ts"] }"#;
+    let files = [
+        ("a.ts", text),
+        ("b.ts", "export {};\n"),
+        ("tsconfig.json", config),
+    ];
+    let dir = scratch(
+        "edit",
+        &files.map(|(name, text)| (name.into(), text.into())),
+    );
+    assert_eq!(stdout(&tsgo(&dir, &["--fast"], &[])), "");
+    fs::write(dir.join("a.ts"), format!("// An edit.\n{text}")).unwrap();
+    let output = tsgo(&dir, &["--fast"], &[]);
+    let go = "a.ts(2,36): error TS2339: Property 'port' does not exist on type '{}'.\n";
+    assert_eq!(stdout(&output), go);
+    assert_eq!(output.status.code(), Some(2));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
 /// The text of a program without `--fast`. With it the text is the same in the
 /// order of the program, in the other order and in random orders of the files,
 /// with 1 and 4 threads.
