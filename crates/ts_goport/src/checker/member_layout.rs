@@ -22,8 +22,8 @@ use goport_cell::fact::Fact;
 use goport_cell::list::{Column, Scalar, Slots, Word};
 use goport_cell::map::{HashIndex, PairMap, hash_words};
 use goport_cell::shared::{self, HandleSet, pair};
+use goport_cell::small::{SmallVec, smallvec};
 use goport_cell::store_only::StoreOnly;
-use smallvec::SmallVec;
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// The places of the two fields of `ResolvedMembers`. With `has_lazy_members` the
@@ -631,7 +631,7 @@ impl Checker {
         let store = store.get().filter(|_| self.globals_complete);
         let symbols = store.and_then(|store| store.named.get(key));
         let symbols = symbols.unwrap_or_else(|| {
-            let mut named = Vec::with_capacity(declared.slots());
+            let mut named = frees(Vec::with_capacity(declared.slots()));
             for (id, symbol) in declared {
                 if self.is_named_member(symbol, &id) {
                     named.push(symbol);
@@ -822,7 +822,7 @@ impl Checker {
         named: List<SymbolId>,
         bases: &[LayoutBase],
     ) -> MemberLayout {
-        let mut key: SmallVec<[u32; 8]> = smallvec::smallvec![source.bits(), named.bits()];
+        let mut key: SmallVec<[u32; 8]> = smallvec![source.bits(), named.bits()];
         key.extend(bases.iter().map(|base| {
             if base.lazy.is_some() {
                 base.lazy.layout().bits()

@@ -34,8 +34,8 @@ use TypeKind as K;
 use goport_cell::fact::{Fact, Write};
 use goport_cell::heap::{Bump, raw};
 use goport_cell::list::{List, Scalar, Span, Str};
+use goport_cell::small::{SmallVec, smallvec};
 use goport_cell::{heap_bits, heap_struct, scalar_enum};
-use smallvec::SmallVec;
 
 /// Scratch list for the type set of a union or intersection under
 /// construction. Most sets have at most 16 members, so they stay on the
@@ -888,7 +888,7 @@ impl TypeId {
         if flags.intersects(TypeFlags::NEVER) {
             return TypeSet::new();
         }
-        smallvec::smallvec![self]
+        smallvec![self]
     }
 
     // Go: checker/types.go:1301 TupleType.IsReadonly
