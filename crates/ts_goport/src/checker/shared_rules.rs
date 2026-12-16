@@ -625,7 +625,9 @@ impl Checker {
     }
 
     /// Go `relation.set(key, result)` for a result of a comparison. In a doubt
-    /// only this run knows it.
+    /// only this run knows it. When another thread has found the other answer,
+    /// the caller has read values that do not fit to it: the statement runs
+    /// again.
     #[inline]
     pub fn keep_relation(
         &mut self,
@@ -634,12 +636,18 @@ impl Checker {
         key: RelationKey,
         result: RelationComparisonResult,
     ) {
-        if self.has_frames()
-            && let Some(doubt) = doubt
-        {
-            return doubt.keep(key, result);
+        if self.has_frames() {
+            if let Some(doubt) = doubt {
+                return doubt.keep(key, result);
+            }
+            let known = self.set(Related(kind, key), result);
+            let answer = |it: RelationComparisonResult| it & RelationComparisonResult::SUCCEEDED;
+            if answer(known) != answer(result) {
+                self.lose();
+            }
+        } else {
+            let _ = self.set(Related(kind, key), result);
         }
-        let _ = self.set(Related(kind, key), result);
     }
 
     /// An error at Go's `c.currentNode`: what is checked now, not what is

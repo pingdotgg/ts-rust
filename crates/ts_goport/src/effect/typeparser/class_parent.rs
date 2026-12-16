@@ -101,8 +101,10 @@ impl TypeParser<'_> {
         let call = |which| if which == First { first } else { last };
         let mut self_type = Node::NIL;
         if let Some(which) = maker.self_type {
-            self_type = call(which).type_arguments().at(0);
-            if self_type.is_nil() {
+            let types = call(which).type_arguments();
+            self_type = types.at(0);
+            // Go takes an opaque class only with one type argument.
+            if self_type.is_nil() || maker.member.name == "Opaque" && types.len() != 1 {
                 return None;
             }
         }

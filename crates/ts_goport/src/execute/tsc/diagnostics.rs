@@ -734,6 +734,13 @@ fn write_code_snippet(
     if has_more_than_five_lines {
         gutter_width = (ELLIPSIS.len() as i32).max(gutter_width);
     }
+    let write_gutter = |text: &str| {
+        write_str(writer, indent);
+        write_str(writer, GUTTER_STYLE_SEQUENCE);
+        write_str(writer, &go_pad(text, gutter_width, false));
+        write_str(writer, RESET_ESCAPE_SEQUENCE);
+        write_str(writer, GUTTER_SEPARATOR);
+    };
 
     let mut i = first_line;
     while i <= last_line {
@@ -742,11 +749,7 @@ fn write_code_snippet(
         // If the error spans over 5 lines, we'll only show the first 2 and last 2 lines,
         // so we'll skip ahead to the second-to-last line.
         if has_more_than_five_lines && first_line + 1 < i && i < last_line - 1 {
-            write_str(writer, indent);
-            write_str(writer, GUTTER_STYLE_SEQUENCE);
-            write_str(writer, &go_pad(ELLIPSIS, gutter_width, false));
-            write_str(writer, RESET_ESCAPE_SEQUENCE);
-            write_str(writer, GUTTER_SEPARATOR);
+            write_gutter(ELLIPSIS);
             write_str(writer, &format_opts.new_line);
             i = last_line - 1;
         }
@@ -767,20 +770,12 @@ fn write_code_snippet(
         let line_content = line_content.replace('\t', " "); // convert tabs to single spaces
 
         // Output the gutter and the actual contents of the line.
-        write_str(writer, indent);
-        write_str(writer, GUTTER_STYLE_SEQUENCE);
-        write_str(writer, &go_pad(&(i + 1).to_string(), gutter_width, false));
-        write_str(writer, RESET_ESCAPE_SEQUENCE);
-        write_str(writer, GUTTER_SEPARATOR);
+        write_gutter(&(i + 1).to_string());
         write_str(writer, &line_content);
         write_str(writer, &format_opts.new_line);
 
         // Output the gutter and the error span for the line using tildes.
-        write_str(writer, indent);
-        write_str(writer, GUTTER_STYLE_SEQUENCE);
-        write_str(writer, &go_pad("", gutter_width, false));
-        write_str(writer, RESET_ESCAPE_SEQUENCE);
-        write_str(writer, GUTTER_SEPARATOR);
+        write_gutter("");
         write_str(writer, squiggle_color);
         if i == first_line {
             // If we're on the last line, then limit it to the last character of the last line.

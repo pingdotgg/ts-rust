@@ -291,21 +291,29 @@ impl Checker {
         let slot = sig.resolved_type_predicate();
         let mut resolved = self.get(slot);
         if resolved.is_nil() {
-            let frame = self.begin_fact(slot);
-            if self.infers_type_predicate(sig) {
-                // avoid infinite loop
-                self.show_record(slot, self.no_type_predicate, sig.bits());
-                resolved = self.get_type_predicate_from_body(sig.declaration());
-                if resolved.is_nil() {
-                    resolved = self.no_type_predicate;
+            if Self::can_infer_type_predicate(sig) {
+                let frame = self.begin_fact(slot);
+                resolved = self.no_type_predicate;
+                if self.infers_type_predicate(sig) {
+                    // avoid infinite loop
+                    self.set_unfinished_cycle(slot, self.no_type_predicate);
+                    self.open_record(sig.bits());
+                    let inferred = self.get_type_predicate_from_body(sig.declaration());
+                    if inferred.is_some() {
+                        resolved = inferred;
+                    }
+                    resolved = self.settle_record(frame, slot, resolved);
+                } else {
+                    resolved = self.finish(frame, slot, resolved);
                 }
-                resolved = self.settle_record(frame, slot, resolved);
             } else {
+                let light = self.begin_light();
                 resolved = self.compute_type_predicate_of_signature(sig);
                 if resolved.is_nil() {
                     resolved = self.no_type_predicate;
                 }
-                resolved = self.finish(frame, slot, resolved);
+                resolved = self.set(slot, resolved);
+                self.end_light(light);
             }
         }
         self.infer_memo.read(sig.bits());
@@ -315,24 +323,26 @@ impl Checker {
         resolved
     }
 
-    /// Does the body of the function give its type predicate?
-    fn infers_type_predicate(&mut self, sig: SignatureId) -> bool {
+    /// Is it a function without a return type, so that its body can give its
+    /// type predicate?
+    fn can_infer_type_predicate(sig: SignatureId) -> bool {
         let declaration = sig.declaration();
-        if sig.target().is_some()
-            || sig.composite().is_some()
-            || declaration.is_nil()
-            || declaration.type_().is_some()
-            || !is_function_like_declaration(declaration)
-        {
-            return false;
-        }
+        sig.target().is_nil()
+            && sig.composite().is_nil()
+            && declaration.is_some()
+            && declaration.type_().is_nil()
+            && is_function_like_declaration(declaration)
+    }
+
+    /// Does the body give it? After `can_infer_type_predicate`.
+    fn infers_type_predicate(&mut self, sig: SignatureId) -> bool {
         let resolved_return_type = self.get(sig.resolved_return_type());
         (resolved_return_type.is_nil()
             || resolved_return_type.flags().intersects(TypeFlags::BOOLEAN))
             && self.get_parameter_count(sig) > 0
     }
 
-    /// The type predicate of a signature without `infers_type_predicate`.
+    /// The type predicate of a signature without `can_infer_type_predicate`.
     fn compute_type_predicate_of_signature(&mut self, sig: SignatureId) -> TypePredicateId {
         let target = sig.target();
         let composite = sig.composite();
@@ -476,10 +486,18 @@ impl Checker {
         TypePredicateId::new(&self.heap, kind, parameter_index, parameter_name, t)
     }
 
+    /// `asker` is the function whose return expressions ask for the return type
+    /// of their context. This can be the signature of the function itself, when
+    /// a call around it infers its type arguments from it. Then the evaluation
+    /// is the one of `asker`, for each checker.
     // Go: checker/relater.go:2146 isResolvingReturnTypeOfSignature
-    pub fn is_resolving_return_type_of_signature(&mut self, signature: SignatureId) -> bool {
+    pub fn is_resolving_return_type_of_signature(
+        &mut self,
+        signature: SignatureId,
+        asker: Node,
+    ) -> bool {
         for s in signature.composite().signatures() {
-            if self.is_resolving_return_type_of_signature(s) {
+            if self.is_resolving_return_type_of_signature(s, asker) {
                 return true;
             }
         }
@@ -488,6 +506,10 @@ impl Checker {
                 TypeSystemEntity::Signature(signature),
                 TypeSystemPropertyName::RESOLVED_RETURN_TYPE,
             ) >= 0;
+        if resolving && (asker.is_nil() || signature.declaration() != asker) {
+            // Who asks after the evaluation gets the type.
+            self.never_final();
+        }
         resolving
     }
 

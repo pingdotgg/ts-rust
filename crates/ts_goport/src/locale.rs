@@ -34,6 +34,9 @@ use crate::prelude::*;
 
 use crate::gostd::context::{self, Context, ContextKey};
 
+#[cfg(any(test, target_family = "wasm"))]
+mod valid;
+
 // Go: locale/locale.go:9 contextKey
 static CONTEXT_KEY: ContextKey<Locale> = ContextKey::new("contextKey(0)");
 
@@ -70,7 +73,8 @@ impl Locale {
     /// The locale tag text, or "" for the default locale.
     #[must_use]
     pub fn string(&self) -> String {
-        if *self == DEFAULT {
+        // Every locale of the wasm build is the default one (`parse`).
+        if cfg!(target_family = "wasm") || *self == DEFAULT {
             return String::new();
         }
         self.0.string()
@@ -79,9 +83,16 @@ impl Locale {
 
 // Go: locale/locale.go:36 Parse
 pub fn parse(locale_str: &str) -> (Locale, bool) {
-    // Parse gracefully fails.
-    let (tag, err) = language::parse(locale_str);
-    (Locale(tag), err.is_none())
+    // The wasm build has no messages in other languages and starts no process
+    // that could have some. So nothing reads the tag there.
+    #[cfg(target_family = "wasm")]
+    return (DEFAULT, valid::is_valid(locale_str));
+    #[cfg(not(target_family = "wasm"))]
+    {
+        // Parse gracefully fails.
+        let (tag, err) = language::parse(locale_str);
+        (Locale(tag), err.is_none())
+    }
 }
 
 /// Go: `golang.org/x/text/language` (language.go, parse.go, match.go).
@@ -2286,10 +2297,12 @@ pub mod internal_language {
                 }
                 i = tag::next(PARSE.lang, &s[..2], i);
             }
-            let i = tag::index(ALT_LANG_ISO3, s);
+            let i = tag::index(PARSE.alt_lang_iso3, s);
             if i != -1 {
                 return (
-                    Language(ALT_LANG_INDEX[usize::from(tag::elem(ALT_LANG_ISO3, i as usize)[3])]),
+                    Language(
+                        ALT_LANG_INDEX[usize::from(tag::elem(PARSE.alt_lang_iso3, i as usize)[3])],
+                    ),
                     None,
                 );
             }
@@ -2353,8 +2366,8 @@ pub mod internal_language {
                 i = tag::next(PARSE.region_iso, &s[..1], i);
             }
             let mut i = 0;
-            while i < ALT_REGION_ISO3.len() {
-                if tag::compare(&ALT_REGION_ISO3[i..i + 3], s) == 0 {
+            while i < PARSE.alt_region_iso3.len() {
+                if tag::compare(&PARSE.alt_region_iso3[i..i + 3], s) == 0 {
                     return (Region(ALT_REGION_IDS[i / 3]), None);
                 }
                 i += 3;
@@ -2374,8 +2387,8 @@ pub mod internal_language {
             const REGION_BITS: u32 = 9;
             const REGION_MASK: u16 = (1 << REGION_BITS) - 1;
             let idx = (n >> SEARCH_BITS) as usize;
-            let lo = M49_INDEX[idx] as usize;
-            let hi = M49_INDEX[idx + 1] as usize;
+            let lo = usize::from(PARSE.m49_index[idx]);
+            let hi = usize::from(PARSE.m49_index[idx + 1]);
             let buf = &PARSE.from_m49[lo..hi];
             let val = (n as u16).wrapping_shl(REGION_BITS); // we rely on bits shifting out
             let i = tag::search(buf.len(), |i| buf[i] >= val);
@@ -2489,7 +2502,7 @@ pub mod internal_language {
     /// grandfatheredMap holds a mapping from legacy and grandfathered tags to
     /// their base language or index to more elaborate tag.
     /// PORT: Go keys are `[maxLen]byte` arrays padded with zero bytes.
-    static GRANDFATHERED_MAP: [(&str, i16); 28] = [
+    pub(super) static GRANDFATHERED_MAP: [(&str, i16); 28] = [
         ("art-lojban", _JBO as i16), // art-lojban
         ("i-ami", _AMI as i16),      // i-ami
         ("i-bnn", _BNN as i16),      // i-bnn
@@ -3416,11 +3429,14 @@ mod tables {
         pub(super) script: &'static [u8],
         pub(super) region_iso: &'static [u8],
         pub(super) lang_no_index: &'static [u8],
+        pub(super) alt_lang_iso3: &'static [u8],
+        pub(super) alt_region_iso3: &'static [u8],
         pub(super) suppress_script: &'static [u8],
         pub(super) alias_map: Vec<FromTo>,
         pub(super) alias_types: Vec<i8>,
         pub(super) m49: Vec<i16>,
         pub(super) from_m49: Vec<u16>,
+        pub(super) m49_index: Vec<u16>,
         /// Go `variantIndex` (a map), sorted by key.
         pub(super) variant_index: Vec<(&'static str, u8)>,
     }
@@ -3432,11 +3448,14 @@ mod tables {
             script: r.bytes(),
             region_iso: r.bytes(),
             lang_no_index: r.bytes(),
+            alt_lang_iso3: r.bytes(),
+            alt_region_iso3: r.bytes(),
             suppress_script: r.bytes(),
             alias_map: r.rows(|[from, to]| FromTo { from, to }),
             alias_types: r.rows(|[kind]| kind as i8),
             m49: r.rows(|[code]| code as i16),
             from_m49: r.rows(|[code]| code),
+            m49_index: r.rows(|[index]| index),
             variant_index: (0..r.int()).map(|_| (r.text(), r.int() as u8)).collect(),
         }
     });
@@ -3623,13 +3642,9 @@ mod tables {
     pub(super) const _ZINH: u16 = 255;
     pub(super) const _ZZZZ: u16 = 261;
     pub(super) const _MD: u16 = 189;
-    pub(super) const ALT_LANG_ISO3: &[u8] = b"\
-    ---\x00cor\x00hbs\x01heb\x02kin\x03spa\x04yid\x05\xff\xff\xff\xff";
     pub(super) static ALT_LANG_INDEX: [u16; 6] = [0x0281, 0x0407, 0x01fb, 0x03e5, 0x013e, 0x0208];
     pub(super) static ALT_TAG_INDEX: [u8; 8] = [0, 17, 31, 45, 61, 74, 86, 102];
     pub(super) const ALT_TAGS: &str = "xtg-x-cel-gaulishen-GB-oxendicten-x-i-defaultund-x-i-enochiansee-x-i-mingonan-x-zh-minen-US-u-va-posix";
-    pub(super) const ALT_REGION_ISO3: &[u8] = b"\
-    SCGQUUSGSCOMPRKCYMSPMSRBATFMYTATN";
     pub(super) static ALT_REGION_IDS: [u16; 11] = [
         0x0058, 0x0071, 0x0089, 0x00a9, 0x00ab, 0x00ae, 0x00eb, 0x0106, 0x0122, 0x0160, 0x00dd,
     ];
@@ -3655,7 +3670,6 @@ mod tables {
         ft(0x15e, 0x15f),
         ft(0x164, 0x4b),
     ];
-    pub(super) static M49_INDEX: [i16; 9] = [0, 59, 108, 143, 181, 220, 259, 291, 333];
     pub(super) static REGION_CONTAINMENT: [u64; 33] = [
         0x00000001ffffffff,
         0x00000000200007a2,
