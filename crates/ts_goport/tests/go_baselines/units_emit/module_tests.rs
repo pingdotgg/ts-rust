@@ -1831,6 +1831,17 @@ struct MockModuleSpecifierGenerationHost {
     redirect_targets: Vec<String>,
 }
 
+impl MockModuleSpecifierGenerationHost {
+    // Go: specifiers_test.go:131 ContentMapperExtensionForFileName (tsgo#4712, ts#65047)
+    fn longest_content_mapper_extension(&self, file_name: &str) -> String {
+        tspath::get_longest_extension_from_path(
+            file_name,
+            &self.content_mapper_extensions,
+            !self.use_case_sensitive_file_names,
+        )
+    }
+}
+
 impl OutputPathsHost for MockModuleSpecifierGenerationHost {
     fn common_source_directory(&self) -> String {
         self.current_dir.clone()
@@ -1841,9 +1852,9 @@ impl OutputPathsHost for MockModuleSpecifierGenerationHost {
     fn use_case_sensitive_file_names(&self) -> bool {
         self.use_case_sensitive_file_names
     }
-    // tsgo#4712
-    fn content_mapper_extensions(&self) -> Vec<String> {
-        self.content_mapper_extensions.clone()
+    // tsgo#4712, ts#65047
+    fn content_mapper_extension_for_file_name(&self, file_name: &str) -> String {
+        self.longest_content_mapper_extension(file_name)
     }
     // Go: specifiers_test.go:135 ContentMapperExtensionRewrites (ts#64581)
     fn content_mapper_extension_rewrites(&self) -> Vec<ExtensionRewrite> {
@@ -1858,9 +1869,8 @@ impl ModuleSpecifierGenerationHost for MockModuleSpecifierGenerationHost {
     fn common_source_directory(&self) -> String {
         self.current_dir.clone()
     }
-    // Go: specifiers_test.go:131 ContentMapperExtensions (tsgo#4712)
-    fn content_mapper_extensions(&self) -> Vec<String> {
-        self.content_mapper_extensions.clone()
+    fn content_mapper_extension_for_file_name(&self, file_name: &str) -> String {
+        self.longest_content_mapper_extension(file_name)
     }
     // Go: specifiers_test.go:135 ContentMapperExtensionRewrites (ts#64581)
     fn content_mapper_extension_rewrites(&self) -> Vec<ExtensionRewrite> {

@@ -276,6 +276,9 @@ impl LanguageService {
                 compiler_options: Some(Arc::new(no_dts_options)),
                 typings_location: program.get_global_typings_cache_location(),
                 extra_extensions: program.command_line().content_mapper_extensions(),
+                content_mapper_file_matcher: Some(
+                    program.command_line().content_mapper_file_matcher().clone(),
+                ),
                 ..Default::default()
             }),
             parsed_files: None,

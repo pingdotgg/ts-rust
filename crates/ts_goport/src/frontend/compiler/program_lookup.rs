@@ -1100,9 +1100,9 @@ impl OutputPathsHost for NewProgram {
     fn use_case_sensitive_file_names(&self) -> bool {
         NewProgram::use_case_sensitive_file_names(self)
     }
-    // tsgo#4712
-    fn content_mapper_extensions(&self) -> Vec<String> {
-        NewProgram::content_mapper_extensions(self)
+    // tsgo#4712, ts#65047
+    fn content_mapper_extension_for_file_name(&self, file_name: &str) -> String {
+        NewProgram::content_mapper_extension_for_file_name(self, file_name)
     }
     // ts#64581
     fn content_mapper_extension_rewrites(&self) -> Vec<ExtensionRewrite> {

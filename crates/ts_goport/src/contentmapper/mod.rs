@@ -8,12 +8,14 @@
 //! (`hostimpl::ConcurrentTransform`), as Go's parse goroutines do.
 
 pub mod contentmapper;
+pub mod filematcher;
 pub mod host;
 pub mod hostimpl;
 pub mod muxconn;
 pub mod transform;
 
 pub use contentmapper::*;
+pub use filematcher::*;
 pub use host::*;
 pub use hostimpl::*;
 pub use transform::*;

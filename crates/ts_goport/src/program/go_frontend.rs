@@ -75,9 +75,8 @@ pub(super) struct GoSharedState {
     /// Go `Program.toPath` inputs.
     current_directory: String,
     use_case_sensitive_file_names: bool,
-    /// #4712: Go `Program.ContentMapperExtensions` (the extensions of the
-    /// command line).
-    content_mapper_extensions: Vec<String>,
+    /// ts#65047: which files the content mappers of the command line take.
+    content_mapper_file_matcher: Arc<crate::contentmapper::FileMatcher>,
     /// ts#64581: Go `Program.ContentMapperExtensionRewrites` (the output
     /// extension rewrites of the command line).
     content_mapper_extension_rewrites: Vec<crate::frontend::tspath::ExtensionRewrite>,
@@ -90,12 +89,7 @@ pub(super) struct GoSharedState {
 /// Go `projectReferenceFileMapper` after the load, for every thread.
 /// PORT: a thread-safe copy. Go reads `CommonSourceDirectory` of a reference
 /// only when it needs it (output names with outDir or declarationDir, the
-/// checker for `rewriteRelativeImportExtensions`), and that call records
-/// TS6059 errors on the reference. The copy needs the value now, so it reads
-/// it without the check (`common_source_directory_unchecked`). The checker's
-/// call on the copy marks the reference (`common_source_directory_read`), and
-/// the next reader of the reference's errors records them, as Go does from
-/// the checker thread.
+/// checker for `rewriteRelativeImportExtensions`). The copy has the value.
 struct ProjectReferences {
     source_to_project_reference: FxHashMap<Path, Arc<SourceOutputAndProjectReference>>,
     output_dts_to_project_reference: FxHashMap<Path, Arc<SourceOutputAndProjectReference>>,
@@ -117,8 +111,7 @@ impl ProjectReferences {
             let copy = copies.entry(Rc::as_ptr(parsed)).or_insert_with(|| {
                 Arc::new(ResolvedProjectReference::new(
                     parsed.compiler_options().clone(),
-                    parsed.common_source_directory_unchecked(),
-                    parsed.common_source_directory_read.clone(),
+                    parsed.common_source_directory().to_string(),
                 ))
             });
             Arc::clone(copy)
@@ -536,7 +529,7 @@ impl SymlinkSeed {
         let options = frontend.options();
         if !frontend.host().is_plain_os_fs()
             || !frontend.get_resolved_project_references().is_empty()
-            || !frontend.content_mapper_extensions().is_empty()
+            || !frontend.command_line().content_mappers().is_empty()
             || (options.get_emit_declarations() && !options.no_emit.is_true())
         {
             if let Some(stats) = stats {
@@ -610,6 +603,7 @@ impl SymlinkSeed {
             typings_location: self.typings_location,
             project_name: self.project_name,
             extra_extensions: Vec::new(),
+            content_mapper_file_matcher: None,
             package_json_cache: None,
         });
         let symlinks = self.seed.finish(|dep, package_json_name| {
@@ -1044,8 +1038,7 @@ impl GoSharedState {
             // The directory of the program's path keys (`NewProgram::to_path`).
             current_directory: p.host().get_current_directory(),
             use_case_sensitive_file_names: p.use_case_sensitive_file_names(),
-            // #4712
-            content_mapper_extensions: p.command_line().content_mapper_extensions(),
+            content_mapper_file_matcher: p.command_line().content_mapper_file_matcher().clone(),
             // ts#64581
             content_mapper_extension_rewrites: p.content_mapper_extension_rewrites().to_vec(),
             content_mapper_option_diagnostics,
@@ -1076,7 +1069,7 @@ impl GoSharedState {
             source_file_info(origin).file_name(),
             r,
             options(),
-            &self.content_mapper_extensions,
+            &self.content_mapper_file_matcher.extensions(),
             self.use_case_sensitive_file_names,
             |file_name| {
                 let file = self.get_source_file_with_redirect(file_name, &self.to_path(file_name));
@@ -1099,9 +1092,10 @@ impl GoSharedState {
         self.lib_files.contains_key(path)
     }
 
-    // Go: compiler/program.go:550 ContentMapperExtensions (#4712)
-    pub(super) fn content_mapper_extensions(&self) -> &[String] {
-        &self.content_mapper_extensions
+    // Go: compiler/program.go:609 ContentMapperExtensionForFileName (#4712, ts#65047)
+    pub(super) fn content_mapper_extension_for_file_name(&self, file_name: &str) -> String {
+        self.content_mapper_file_matcher
+            .extension_for_file_name(file_name)
     }
 
     // Go: compiler/program.go:552 ContentMapperExtensionRewrites (ts#64581)

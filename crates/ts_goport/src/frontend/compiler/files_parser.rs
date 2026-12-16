@@ -16,7 +16,7 @@ use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering as AtomicOrdering};
 use std::sync::{Arc, Condvar, Mutex, Weak};
 
-use crate::contentmapper::{ConcurrentTransform, PrefetchedTransform};
+use crate::contentmapper::{ConcurrentTransform, FileMatcher, PrefetchedTransform};
 
 /// What the first reference to a file name makes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -700,7 +700,7 @@ impl FilesParser {
             // lib and a normal file, and only a normal file has package.json
             // lookups (for the build info): `start_in_order` cannot undo them.
             self.in_order = loader.shared_resolution.is_none()
-                || !loader.content_mapper_extensions.is_empty()
+                || loader.content_mapper_file_matcher.is_some()
                 || loader
                     .opts
                     .config
@@ -1083,15 +1083,7 @@ impl FilesParser {
         // once the loader's transform of a file of the mapper opened the
         // mapper project (`FileLoader::concurrent_content_mapper_transform`);
         // the host takes the result (`take_prefetched_mapped`).
-        let mapped = if !loader.content_mapper_extensions.is_empty()
-            && file_extension_is_one_of(
-                file_name,
-                &loader
-                    .content_mapper_extensions
-                    .iter()
-                    .map(String::as_str)
-                    .collect::<Vec<_>>(),
-            ) {
+        let mapped = if loader.is_content_mapped_file(file_name) {
             Some(loader.concurrent_content_mapper_transform(file_name)?)
         } else {
             None
@@ -2389,6 +2381,7 @@ struct WorkerResolveConfig {
     /// Go `opts.Config.ContentMapperExtensions()`, the resolver's extra
     /// extensions (tsgo#4712).
     extra_extensions: Vec<String>,
+    content_mapper_file_matcher: Option<Arc<FileMatcher>>,
     /// The cache that the loader's resolver reads (`FileLoader::shared_resolution`).
     /// `None`: the worker answers are only hints for the parse queue.
     shared: Option<OfThreads<SharedResolutionCache>>,
@@ -2463,7 +2456,8 @@ impl WorkerResolveConfig {
             options: options.clone(),
             typings_location: loader.opts.typings_location.clone(),
             project_name: loader.opts.project_name.clone(),
-            extra_extensions: loader.content_mapper_extensions.clone(),
+            extra_extensions: loader.opts.config.content_mapper_extensions(),
+            content_mapper_file_matcher: loader.content_mapper_file_matcher.clone(),
             prep: shared.is_some() && load_prep_enabled(),
             package_jsons: shared
                 .as_ref()
@@ -2493,6 +2487,7 @@ impl WorkerResolveConfig {
             typings_location: String::new(),
             project_name: String::new(),
             extra_extensions: Vec::new(),
+            content_mapper_file_matcher: None,
             package_jsons: shared.package_jsons.clone(),
             shared: Some(shared),
             references: Vec::new(),
@@ -2502,7 +2497,8 @@ impl WorkerResolveConfig {
     }
 
     /// True when the workers resolve the same with both configs: equal
-    /// fields and the same shared resolution cache.
+    /// fields and the same shared resolution cache. The config of an early
+    /// pool has no content mappers.
     fn same(&self, other: &Self) -> bool {
         let shared = match (&self.shared, &other.shared) {
             (Some(a), Some(b)) => OfThreads::ptr_eq(a, b),
@@ -2512,7 +2508,8 @@ impl WorkerResolveConfig {
             && self.options == other.options
             && self.typings_location == other.typings_location
             && self.project_name == other.project_name
-            && self.extra_extensions == other.extra_extensions
+            && self.content_mapper_file_matcher.is_none()
+            && other.content_mapper_file_matcher.is_none()
             && self.references == other.references
             && self.redirects == other.redirects
             && self.prep == other.prep
@@ -3694,6 +3691,7 @@ impl WorkerResolver {
             typings_location: config.typings_location.clone(),
             project_name: config.project_name.clone(),
             extra_extensions: config.extra_extensions.clone(),
+            content_mapper_file_matcher: config.content_mapper_file_matcher.clone(),
             package_json_cache: None,
         });
         resolver.caches.shared = config.shared.clone().map(|cache| SharedResolutionLink {

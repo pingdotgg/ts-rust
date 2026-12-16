@@ -10,7 +10,7 @@
 //! PORT: Go `time.Time` is `Option<SystemTime>` (`None` = zero) and
 //! `time.Duration` is `Duration`, as in build_task.rs.
 
-use crate::contentmapper::{self, Mapper, Project, SourceFiles};
+use crate::contentmapper::{self, FileMatcher, Mapper, Project, SourceFiles};
 #[cfg(not(target_family = "wasm"))]
 use crate::execute::build::cached_fs::{BuildCachedFs, cachedvfs_from};
 use crate::execute::build::command_line::ParsedBuildCommandLine;
@@ -859,7 +859,7 @@ impl ParseConfigHost for BuildHost {
         config_file_specs: &ConfigFileSpecs,
         base_path: &str,
         options: Option<&CompilerOptions>,
-        extra_extensions: &[String],
+        mapper_matcher: &FileMatcher,
     ) -> (Vec<String>, i32) {
         let fs = ParseConfigHost::fs(self);
         match (&*self.config_prefetch.borrow(), self.stat_cache()) {
@@ -868,7 +868,7 @@ impl ParseConfigHost for BuildHost {
                 config_file_specs,
                 base_path,
                 options,
-                extra_extensions,
+                mapper_matcher,
                 &*fs,
                 &stats,
             ),
@@ -877,7 +877,7 @@ impl ParseConfigHost for BuildHost {
                 base_path,
                 options,
                 &*fs,
-                extra_extensions,
+                mapper_matcher,
                 1,
             ),
         }

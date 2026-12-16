@@ -679,15 +679,17 @@ pub struct Fields {
 // Go: packagejson.go:117 ContentMapperFields (tsgo#4712, ts#64581)
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ContentMapperFields {
+    pub extensions: Expected<Vec<String>>,
     pub exec: Expected<Vec<String>>,
     pub compiler_options: Expected<Vec<String>>,
     pub dynamic_config: Expected<bool>,
     pub output_extensions: Expected<FxHashMap<String, String>>,
 }
 
-// PORT: the JSON v2 struct arshaler for `ContentMapperFields` (tags `exec`,
-// `compilerOptions`, `dynamicConfig`, `outputExtensions`).
+// PORT: the JSON v2 struct arshaler for `ContentMapperFields` (tags
+// `extensions`, `exec`, `compilerOptions`, `dynamicConfig`, `outputExtensions`).
 json_struct!("packagejson" ContentMapperFields {
+    extensions: "extensions" plain,
     exec: "exec" plain,
     compiler_options: "compilerOptions" plain,
     dynamic_config: "dynamicConfig" plain,

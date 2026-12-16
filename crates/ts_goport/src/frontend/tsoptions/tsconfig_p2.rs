@@ -1,5 +1,5 @@
 use super::content_mappers::parse_content_mappers;
-use crate::contentmapper::{Mapper, OptionPathSegment};
+use crate::contentmapper::{FileMatcher, Mapper, OptionPathSegment};
 use crate::frontend::prelude::*;
 use rustc_hash::FxBuildHasher;
 use std::hash::BuildHasher;
@@ -136,6 +136,8 @@ fn parse_own_config_of_json(
         unresolved_paths,
         type_acquisition: Some(type_acquisition),
         extended_config_path: Some(extended_config_path),
+        content_mappers_config_file: config_file_name.to_string(),
+        content_mapper_source_file: Node::NIL,
     };
     (parsed_config, errors)
 }
@@ -262,7 +264,7 @@ pub fn parse_extended_config(
         Some(&mut extended_result),
         host,
         &get_directory_path(file_name),
-        &get_base_file_name(file_name),
+        file_name,
         resolution_stack,
         extended_config_cache,
     );
@@ -293,7 +295,7 @@ fn raw_as_map_mut(raw: &mut CompilerOptionsValue) -> &mut IndexMap<String, Compi
 
 // parseConfig just extracts options/include/exclude/files out of a config file.
 // It does not resolve the included files.
-// Go: tsoptions/tsconfigparsing.go:976 parseConfig (ts#64755)
+// Go: tsoptions/tsconfigparsing.go:1004 parseConfig (ts#64755, ts#65091, ts#65474)
 // PORT: Go `json` is a nilable map pointer (`Option`, owned). Go
 // `sourceFile` is a nilable pointer that this function changes, so it is
 // `Option<&mut TsConfigSourceFile>`. The Go `applyExtendedConfig` closure
@@ -319,31 +321,23 @@ pub fn parse_config(
     if resolution_stack.contains(&resolved_path) {
         errors.push(new_compiler_diagnostic(
             diag::Circularity_detected_while_resolving_configuration_Colon_0,
-            args![],
+            args![resolution_stack.cycle(&resolved_path)],
         ));
-        let result;
-        if json.as_ref().map_or(0, IndexMap::len) == 0 {
-            // PORT: Go stores the (maybe nil) map pointer. A nil map is `Nil`.
-            result = ParsedTsconfig {
-                raw: json.map_or(CompilerOptionsValue::Nil, CompilerOptionsValue::Map),
+        let raw = match json {
+            Some(json) => CompilerOptionsValue::Map(json),
+            None => {
+                let (raw, err) = convert_to_object(tsconfig_to_source_file(source_file.as_deref()));
+                errors.extend(err);
+                raw
+            }
+        };
+        return (
+            ParsedTsconfig {
+                raw,
                 ..Default::default()
-            };
-        } else {
-            // PORT: Go reads `sourceFile.SourceFile` here, which panics when
-            // `sourceFile` is nil (the `json` path). Kept as Go does.
-            let (raw_result, err) = convert_to_object(
-                source_file
-                    .as_deref()
-                    .expect("nil pointer dereference: sourceFile")
-                    .source_file,
-            );
-            errors.extend(err);
-            result = ParsedTsconfig {
-                raw: raw_result,
-                ..Default::default()
-            };
-        }
-        return (result, errors);
+            },
+            errors,
+        );
     }
 
     let (mut own_config, err) = match &json {
@@ -391,6 +385,30 @@ pub fn parse_config(
             {
                 let extends_raw = &extended_config.raw;
                 let mut relative_difference = String::new();
+                let mut rebase_extended_specs = |specs: &[CompilerOptionsValue]| {
+                    let rebase = |value: &CompilerOptionsValue| {
+                        let CompilerOptionsValue::String(spec) = value else {
+                            return value.clone();
+                        };
+                        if starts_with_config_dir_template(spec) || is_rooted_disk_path(spec) {
+                            return value.clone();
+                        }
+                        if relative_difference.is_empty() {
+                            let options = ComparePathsOptions {
+                                use_case_sensitive_file_names: host
+                                    .fs()
+                                    .use_case_sensitive_file_names(),
+                                current_directory: base_path.clone(),
+                            };
+                            relative_difference = convert_to_relative_path(
+                                &get_directory_path(extended_config_path),
+                                &options,
+                            );
+                        }
+                        CompilerOptionsValue::String(combine_paths(&relative_difference, &[spec]))
+                    };
+                    CompilerOptionsValue::List(specs.iter().map(rebase).collect())
+                };
                 for property_name in ["include", "exclude", "files"] {
                     // Go: setPropertyValue(propertyName)
                     if let Some(raw_map) = raw_as_map(&own_config.raw)
@@ -402,54 +420,38 @@ pub fn parse_config(
                         && raw_map.contains_key(property_name)
                         && let Some(CompilerOptionsValue::List(slice)) = raw_map.get(property_name)
                     {
-                        let value: Vec<CompilerOptionsValue> = slice
-                            .iter()
-                            .map(|path| {
-                                let CompilerOptionsValue::String(path_str) = path else {
-                                    return path.clone();
-                                };
-                                if starts_with_config_dir_template(path_str)
-                                    || is_rooted_disk_path(path_str)
-                                {
-                                    CompilerOptionsValue::String(path_str.clone())
-                                } else {
-                                    if relative_difference.is_empty() {
-                                        let t = ComparePathsOptions {
-                                            use_case_sensitive_file_names: host
-                                                .fs()
-                                                .use_case_sensitive_file_names(),
-                                            current_directory: base_path.clone(),
-                                        };
-                                        relative_difference = convert_to_relative_path(
-                                            &get_directory_path(extended_config_path),
-                                            &t,
-                                        );
-                                    }
-                                    CompilerOptionsValue::String(combine_paths(
-                                        &relative_difference,
-                                        &[path_str],
-                                    ))
-                                }
-                            })
-                            .collect();
+                        let value = Some(rebase_extended_specs(slice));
                         match property_name {
-                            "include" => result.include = Some(value),
-                            "exclude" => result.exclude = Some(value),
-                            _ => result.files = Some(value),
+                            "include" => result.include = value,
+                            "exclude" => result.exclude = value,
+                            _ => result.files = value,
                         }
                     }
                 }
                 // tsgo#4712. PORT: Go `result.contentMappers, _ = ....([]any)`
                 // sets nil for a value that is not an array.
-                if let Some(extended_raw_map) = raw_as_map(extends_raw)
-                    && extended_raw_map.contains_key("contentMappers")
+                if let Some(content_mappers) =
+                    raw_as_map(extends_raw).and_then(|raw| raw.get("contentMappers"))
                 {
-                    result.content_mappers = match extended_raw_map.get("contentMappers") {
-                        Some(CompilerOptionsValue::List(content_mappers)) => {
-                            Some(content_mappers.clone())
-                        }
+                    result.content_mapper_source_file = extended_config.content_mapper_source_file;
+                    result
+                        .content_mappers_config_file
+                        .clone_from(&extended_config.content_mappers_config_file);
+                    result.content_mappers = match content_mappers {
+                        CompilerOptionsValue::List(_) => Some(content_mappers.clone()),
                         _ => None,
                     };
+                    if let Some(CompilerOptionsValue::List(mappers)) = &mut result.content_mappers {
+                        for mapper in mappers {
+                            if let CompilerOptionsValue::Map(mapper) = mapper
+                                && let Some(CompilerOptionsValue::List(include)) =
+                                    mapper.get("include")
+                            {
+                                let include = rebase_extended_specs(include);
+                                mapper.insert("include".to_string(), include);
+                            }
+                        }
+                    }
                 }
                 if let Some(extended_raw_map) = raw_as_map(extends_raw)
                     && extended_raw_map.contains_key("compileOnSave")
@@ -477,29 +479,22 @@ pub fn parse_config(
             .compile_on_save
             .then_some(CompilerOptionsValue::Bool(true));
         for (name, value) in [
-            (
-                "include",
-                result.include.take().map(CompilerOptionsValue::List),
-            ),
-            (
-                "exclude",
-                result.exclude.take().map(CompilerOptionsValue::List),
-            ),
-            ("files", result.files.take().map(CompilerOptionsValue::List)),
+            ("include", result.include.take()),
+            ("exclude", result.exclude.take()),
+            ("files", result.files.take()),
             // tsgo#4712
-            (
-                "contentMappers",
-                result
-                    .content_mappers
-                    .take()
-                    .map(CompilerOptionsValue::List),
-            ),
+            ("contentMappers", result.content_mappers.take()),
             ("compileOnSave", compile_on_save),
         ] {
             if let Some(value) = value {
                 let raw = raw_as_map_mut(&mut own_config.raw);
                 if !raw.contains_key(name) {
                     raw.insert(name.to_string(), value);
+                    if name == "contentMappers" {
+                        own_config.content_mappers_config_file =
+                            std::mem::take(&mut result.content_mappers_config_file);
+                        own_config.content_mapper_source_file = result.content_mapper_source_file;
+                    }
                 }
             }
         }
@@ -920,6 +915,8 @@ pub fn parse_json_config_file_content_worker(
     }
 
     // tsgo#4712
+    // ts#65105: inherited mappers resolve from the config that declares them.
+    let content_mapper_source_file = parsed_config.content_mapper_source_file;
     let content_mappers_of_raw = get_prop_from_raw(
         &raw_config,
         is_json,
@@ -928,10 +925,12 @@ pub fn parse_json_config_file_content_worker(
         is_map_element,
         "object",
     );
-    let containing_file = if config_file_name.is_empty() {
-        combine_paths(&base_path_for_file_names, &["tsconfig.json"])
-    } else {
+    let containing_file = if !parsed_config.content_mappers_config_file.is_empty() {
+        parsed_config.content_mappers_config_file
+    } else if !config_file_name.is_empty() {
         config_file_name.to_string()
+    } else {
+        combine_paths(&base_path_for_file_names, &["tsconfig.json"])
     };
     let content_mappers = parse_content_mappers(
         content_mappers_of_raw
@@ -940,14 +939,16 @@ pub fn parse_json_config_file_content_worker(
             .unwrap_or_default(),
         host,
         &containing_file,
+        &base_path_for_file_names,
         parsed_config.options.as_ref(),
-        tsconfig_node,
+        content_mapper_source_file,
         &mut errors,
     );
-    let content_mapper_extensions: Vec<String> = content_mappers
-        .iter()
-        .flat_map(|mapper| mapper.definition.extensions.iter().cloned())
-        .collect();
+    let mapper_matcher = FileMatcher::new(
+        content_mappers.iter(),
+        &base_path_for_file_names,
+        host.fs().use_case_sensitive_file_names(),
+    );
 
     // Effect-TS/tsgo patch 030: validate the final Effect plugin options.
     if let Some(options) = parsed_config.options.as_ref() {
@@ -962,7 +963,7 @@ pub fn parse_json_config_file_content_worker(
             &config_file_specs,
             &base_path_for_file_names,
             parsed_config_options,
-            &content_mapper_extensions,
+            &mapper_matcher,
         );
         if should_report_no_input_files(
             &file_names,
@@ -1585,16 +1586,16 @@ fn stem_of_all_extensions(file: &str) -> &str {
 // host is the host used to resolve files and directories.
 // extraExtensions are additional file extensions (e.g. from content mappers) to treat as supported.
 // threads: more than 1 only when host is the OS file system (`read_os_directory`).
-// Go: tsoptions/tsconfigparsing.go:1851 getFileNamesFromConfigSpecs
+// Go: tsoptions/tsconfigparsing.go:1993 getFileNamesFromConfigSpecs (ts#65047)
 // PORT: Go `options` can be nil only after a config cycle; Go
 // `GetSupportedExtensions` then panics on the nil pointer, and so does this
-// port.
+// port. `extraExtensions` is `mapper_matcher.extensions()`.
 pub(crate) fn get_file_names_from_config_specs(
     config_file_specs: &ConfigFileSpecs,
     base_path: &str, // considering this is the current directory
     options: Option<&CompilerOptions>,
     host: &dyn Fs,
-    extra_extensions: &[String],
+    mapper_matcher: &FileMatcher,
     threads: usize,
 ) -> (Vec<String>, i32) {
     let base_path = normalize_path(base_path);
@@ -1620,7 +1621,7 @@ pub(crate) fn get_file_names_from_config_specs(
     // once and store it on the expansion context.
     let supported_extensions = get_supported_extensions(
         options.expect("nil pointer dereference: options"),
-        extra_extensions,
+        &mapper_matcher.extensions(),
     );
     let supported_extensions_with_json_if_resolve_json_module =
         get_supported_extensions_with_json_if_resolve_json_module(
@@ -1635,6 +1636,9 @@ pub(crate) fn get_file_names_from_config_specs(
     // add a "files" entry again.
     for file_name in validated_files_spec {
         let file = get_normalized_absolute_path(file_name, &base_path);
+        if mapper_matcher.is_unclaimed(&file) {
+            continue;
+        }
         literal_file_map.insert(key_mappper(&file), file);
     }
 
@@ -1696,6 +1700,9 @@ pub(crate) fn get_file_names_from_config_specs(
         // insensitive key.
         let mut wildcard_file_map: FxHashMap<String, usize> = FxHashMap::default();
         for file in files {
+            if mapper_matcher.is_unclaimed(&file) {
+                continue;
+            }
             if file_extension_is(&file, EXTENSION_JSON) {
                 if json_only_include_matchers
                     .as_ref()

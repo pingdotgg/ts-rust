@@ -5,9 +5,9 @@
 //! (`crate::tracing::get`).
 
 use crate::contentmapper::{
-    ConcurrentTransform, DiagnosticDirectiveError, DiagnosticDirectiveErrorKind, InitializeError,
-    InitializeErrorKind, InvalidVirtualExtensionError, Mapper, ProjectError, ProjectErrorKind,
-    SupplementalFileCollisionError, TransformError, TransformErrorKind,
+    ConcurrentTransform, DiagnosticDirectiveError, DiagnosticDirectiveErrorKind, FileMatcher,
+    InitializeError, InitializeErrorKind, InvalidVirtualExtensionError, Mapper, ProjectError,
+    ProjectErrorKind, SupplementalFileCollisionError, TransformError, TransformErrorKind,
 };
 use crate::frontend::prelude::*;
 use crate::gostd::{GoError, errors};
@@ -64,8 +64,8 @@ pub struct FileLoader {
     pub compare_paths_options: ComparePathsOptions,
     pub supported_extensions: Vec<Vec<String>>,
     pub supported_extensions_with_json_if_resolve_json_module: Vec<Vec<String>>,
-    // tsgo#4712
-    pub content_mapper_extensions: Vec<String>,
+    /// ts#65047: which files the content mappers take. `None`: there are no content mappers.
+    pub content_mapper_file_matcher: Option<Arc<FileMatcher>>,
 
     pub root_tasks: Vec<SubTask>,
     /// The diagnostics of the root files that failed (`TaskKind::FailedLookup`).
@@ -308,7 +308,8 @@ pub fn process_all_program_files(
         first_listed_root: root_files.len(),
         supported_extensions,
         supported_extensions_with_json_if_resolve_json_module,
-        content_mapper_extensions: opts.config.content_mapper_extensions(),
+        content_mapper_file_matcher: (!opts.config.content_mappers().is_empty())
+            .then(|| opts.config.content_mapper_file_matcher().clone()),
         resolver: None,
         total_file_count: Cell::new(0),
         lib_file_count: Cell::new(0),
@@ -348,6 +349,7 @@ pub fn process_all_program_files(
         typings_location: loader.opts.typings_location.clone(),
         project_name: loader.opts.project_name.clone(),
         extra_extensions: loader.opts.config.content_mapper_extensions(),
+        content_mapper_file_matcher: loader.content_mapper_file_matcher.clone(),
         package_json_cache: None,
     };
     if let Some(create_module_resolver) = factories.create_module_resolver {
@@ -1220,21 +1222,18 @@ impl FileLoader {
             ),
         };
         // tsgo#4712
-        // PERF: with no content mappers (most programs) the list is empty,
-        // so the check makes no list.
-        if !self.content_mapper_extensions.is_empty()
-            && file_extension_is_one_of(
-                &t.normalized_file_path,
-                &self
-                    .content_mapper_extensions
-                    .iter()
-                    .map(String::as_str)
-                    .collect::<Vec<_>>(),
-            )
-        {
+        if self.is_content_mapped_file(&t.normalized_file_path) {
             return self.parse_content_mapped_file(parse_options);
         }
         self.host.get_source_file(&parse_options)
+    }
+
+    /// A content mapper takes the file: Go `GetContentMapperForFileName(fileName) != nil`
+    /// (ts#65047).
+    pub fn is_content_mapped_file(&self, file_name: &str) -> bool {
+        self.content_mapper_file_matcher
+            .as_ref()
+            .is_some_and(|matcher| matcher.find(file_name).is_some())
     }
 
     // Go: fileloader.go:437 (*fileLoader).parseContentMappedFile (tsgo#4712)

@@ -942,9 +942,11 @@ impl NewProgram {
         None
     }
 
-    // Go: program.go:550 (*Program).ContentMapperExtensions (tsgo#4712)
-    pub fn content_mapper_extensions(&self) -> Vec<String> {
-        self.opts.config.content_mapper_extensions()
+    // Go: program.go:609 (*Program).ContentMapperExtensionForFileName (tsgo#4712, ts#65047)
+    pub fn content_mapper_extension_for_file_name(&self, file_name: &str) -> String {
+        self.opts
+            .config
+            .content_mapper_extension_for_file_name(file_name)
     }
 
     // Go: program.go:552 (*Program).ContentMapperExtensionRewrites (ts#64581)

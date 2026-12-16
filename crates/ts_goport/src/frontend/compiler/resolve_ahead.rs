@@ -34,6 +34,7 @@
 // PORT: not in Go (perf). Go resolves in each parse task, on all threads;
 // the port's loader resolves on one thread (contract 10).
 
+use crate::contentmapper::FileMatcher;
 use crate::frontend::prelude::*;
 use crate::switch::{OfThreads, Threads};
 use std::cell::Cell;
@@ -256,6 +257,7 @@ struct ResolverConfig {
     typings_location: String,
     project_name: String,
     extra_extensions: Vec<String>,
+    content_mapper_file_matcher: Option<Arc<FileMatcher>>,
     /// The current directory of the loader resolver's host.
     current_directory: String,
 }
@@ -277,6 +279,7 @@ impl ResolverConfig {
             typings_location: self.typings_location.clone(),
             project_name: self.project_name.clone(),
             extra_extensions: self.extra_extensions.clone(),
+            content_mapper_file_matcher: self.content_mapper_file_matcher.clone(),
             package_json_cache,
         })
     }
@@ -301,6 +304,7 @@ impl ResolveAhead {
             typings_location: resolver.typings_location.clone(),
             project_name: resolver.project_name.clone(),
             extra_extensions: resolver.extra_extensions.clone(),
+            content_mapper_file_matcher: resolver.content_mapper_file_matcher.clone(),
             current_directory: resolver.host.get_current_directory().to_string(),
         });
         let previous_keys = host
@@ -1485,6 +1489,7 @@ mod tests {
                 typings_location: String::new(),
                 project_name: String::new(),
                 extra_extensions: Vec::new(),
+                content_mapper_file_matcher: None,
                 current_directory: root.to_string(),
             }),
             inject_panic,

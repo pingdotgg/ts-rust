@@ -1342,6 +1342,7 @@ fn extension_rewrites(entries: &[(&str, &str)]) -> Vec<tspath::ExtensionRewrite>
         .map(|(source, target)| tspath::ExtensionRewrite {
             source: (*source).to_string(),
             target: (*target).to_string(),
+            runtime: false,
         })
         .collect()
 }

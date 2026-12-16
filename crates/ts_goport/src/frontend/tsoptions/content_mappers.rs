@@ -4,20 +4,21 @@ use super::parsed_command_line::get_content_mapper_output_extension;
 use super::parsing_helpers::parse_content_mapper;
 use super::tsconfig_p2::{
     get_content_mapper_extension_syntax, get_content_mapper_syntax, get_content_mappers_key_syntax,
+    get_substituted_path_with_config_dir_template, spec_to_diagnostic,
 };
-use crate::contentmapper::{Manifest, Mapper, has_reserved_source_extension, is_valid_extension};
+use crate::contentmapper::{
+    Definition, Manifest, Mapper, has_reserved_source_extension, is_valid_extension,
+};
 use crate::frontend::prelude::*;
 use crate::frontend::stringutil_ls::equate_string_case_insensitive;
 use goport_cell::sorted_map::SortedMap;
 
-// Go: tsoptions/contentmappers.go:35 resolveContentMapperManifest (ts#64581)
-// resolveContentMapperManifest locates packageName in node_modules (walking up from the directory of
-// containingFile via node module resolution) and reads its package.json to produce the mapper's manifest
+// Go: tsoptions/contentmappers.go:34 resolveContentMapperManifest (ts#64581, ts#64837, ts#65105)
+// resolveContentMapperManifest locates packageName as a directory path relative to containingFile or in
+// node_modules (walking up via node module resolution) and reads its package.json to produce the mapper's manifest
 // and package directory. It never executes the package. On failure it returns a diagnostic describing why
 // the mapper could not be resolved; on success the diagnostic is nil.
-// PORT: Go nil `*ast.Diagnostic` is `None`. Go passes the `ParseConfigHost`
-// as the resolution host; `ResolverHost` keeps its `FS()` and
-// `GetCurrentDirectory()` values, as for `extends`.
+// PORT: Go nil `*ast.Diagnostic` is `None`.
 pub fn resolve_content_mapper_manifest(
     host: &dyn ParseConfigHost,
     containing_file: &str,
@@ -25,7 +26,7 @@ pub fn resolve_content_mapper_manifest(
 ) -> (Manifest, String, Option<Diagnostic>) {
     let resolver_host: Rc<dyn ResolutionHost> = Rc::new(ResolverHost {
         fs: host.fs(),
-        current_directory: host.get_current_directory(),
+        current_directory: get_directory_path(containing_file),
     });
     let resolver = new_resolver(ResolverOptions {
         host: Some(resolver_host),
@@ -35,10 +36,35 @@ pub fn resolve_content_mapper_manifest(
         })),
         ..Default::default()
     });
-    let package_directory = resolver
-        .resolve_package_directory(package_name, containing_file, RESOLUTION_MODE_NONE, None)
-        .map_or_else(String::new, |resolved| resolved.resolved_file_name);
-    match read_content_mapper_manifest(host, &package_directory, package_name) {
+    let mut package_directory = String::new();
+    let manifest = match resolver.resolve_package_directory(
+        package_name,
+        containing_file,
+        RESOLUTION_MODE_NONE,
+        None,
+    ) {
+        Some(resolved) if !resolved.resolved_file_name.is_empty() => {
+            let logical_package_directory = if resolved.original_path.is_empty() {
+                &resolved.resolved_file_name
+            } else {
+                &resolved.original_path
+            };
+            if host.is_content_mapper_package_allowed(logical_package_directory) {
+                package_directory = resolved.resolved_file_name;
+                read_content_mapper_manifest(host, &package_directory, package_name)
+            } else {
+                Err((
+                    diag::The_content_mapper_package_0_is_outside_the_open_workspace_and_will_not_be_loaded,
+                    args![package_name],
+                ))
+            }
+        }
+        _ => Err((
+            diag::The_content_mapper_package_0_could_not_be_resolved,
+            args![package_name],
+        )),
+    };
+    match manifest {
         Ok(manifest) => (manifest, package_directory, None),
         Err((message, args)) => (
             Manifest::default(),
@@ -49,17 +75,14 @@ pub fn resolve_content_mapper_manifest(
 }
 
 /// The part of `resolve_content_mapper_manifest` that reads the package.json
-/// in `package_directory`, which is empty when the package was not found. The
-/// error is the message and the arguments of its diagnostic.
+/// in `package_directory`. The error is the message and the arguments of its
+/// diagnostic.
 fn read_content_mapper_manifest(
     host: &dyn ParseConfigHost,
     package_directory: &str,
     package_name: &str,
 ) -> Result<Manifest, (&'static Message, Vec<String>)> {
     let error = |message| Err((message, args![package_name]));
-    if package_directory.is_empty() {
-        return error(diag::The_content_mapper_package_0_could_not_be_resolved);
-    }
     let package_json_path = combine_paths(package_directory, &["package.json"]);
     let (contents, ok) = host.fs().read_file(&package_json_path);
     if !ok {
@@ -92,6 +115,13 @@ fn read_content_mapper_manifest(
         );
     }
     let (compiler_options, _) = cm.compiler_options.get_value();
+    let (extensions, extensions_valid) = cm.extensions.get_value();
+    if cm.extensions.is_present() && !extensions_valid {
+        return Err((
+            diag::Compiler_option_0_requires_a_value_of_type_1,
+            args!["typescript.contentMapper.extensions", "string[]"],
+        ));
+    }
     let (dynamic_config, _) = cm.dynamic_config.get_value();
     let (output_extensions, valid) = cm.output_extensions.get_value();
     if cm.output_extensions.is_present() && !valid {
@@ -126,22 +156,26 @@ fn read_content_mapper_manifest(
         compiler_options,
         dynamic_config,
         default_output_extensions: output_extensions,
+        default_extensions: extensions_valid.then_some(extensions),
     })
 }
 
-// Go: tsoptions/tsconfigparsing.go:1135 parseJsonConfigFileContentWorker (tsgo#4712, ts#64581)
+// Go: tsoptions/tsconfigparsing.go:1342 parseJsonConfigFileContentWorker (tsgo#4712, ts#64581, ts#65047)
 /// The content mappers of a config: the part of the Go function for the list
-/// `contentMappers` (`values`). `source_file` is nil for a config from JSON,
-/// and its errors then have no location.
+/// `contentMappers` (`values`). `containing_file` is the config that declares
+/// them, and `base_path` is the directory of the config that is parsed.
+/// `source_file` is nil for a config from JSON, and its errors then have no
+/// location.
 pub(super) fn parse_content_mappers(
     values: &[CompilerOptionsValue],
     host: &dyn ParseConfigHost,
     containing_file: &str,
+    base_path: &str,
     options: Option<&CompilerOptions>,
     source_file: Node,
     errors: &mut Vec<Diagnostic>,
 ) -> Vec<Mapper> {
-    // Go: tsoptions/tsconfigparsing.go:1735 setContentMapperDiagnosticLocation, on a new compiler diagnostic
+    // Go: tsoptions/tsconfigparsing.go:1863 setContentMapperDiagnosticLocation, on a new compiler diagnostic
     let mut report = |node: Node, message: &'static Message, args: Vec<String>| {
         errors.push(
             create_diagnostic_for_node_in_source_file_or_compiler_diagnostic(
@@ -152,13 +186,15 @@ pub(super) fn parse_content_mappers(
             ),
         );
     };
+    let raw_has = |index: i32, name: &str| matches!(&values[index as usize], CompilerOptionsValue::Map(raw) if raw.contains_key(name));
+    let run_external_code = options.is_some_and(|options| options.run_external_code.is_true());
 
     // Each mapper with its index in the list.
     let mut mappers: Vec<(i32, Mapper)> = Vec::new();
     for (index, value) in (0..).zip(values) {
-        match parse_content_mapper(value) {
-            Ok(Some(mapper)) => mappers.push((index, mapper)),
-            Ok(None) => {}
+        let mut mapper = match parse_content_mapper(value) {
+            Ok(Some(mapper)) => mapper,
+            Ok(None) => continue,
             Err(wrong_types) => {
                 for (option, type_name) in wrong_types {
                     report(
@@ -167,14 +203,63 @@ pub(super) fn parse_content_mappers(
                         args![option, type_name],
                     );
                 }
+                continue;
+            }
+        };
+        // Read the package.json now so the name, version, and run command of the mapper are available to
+        // everything downstream (diagnostics, build-info staleness) without executing anything.
+        if run_external_code {
+            let (manifest, package_directory, diagnostic) =
+                resolve_content_mapper_manifest(host, containing_file, &mapper.definition.package);
+            mapper.package_directory = package_directory;
+            if let Some(diagnostic) = diagnostic {
+                report(
+                    get_content_mapper_syntax(source_file, index, "package"),
+                    diagnostic.message,
+                    diagnostic.message_args,
+                );
+            } else {
+                mapper.manifest = manifest;
+                if !raw_has(index, "extensions") {
+                    let Some(extensions) = mapper.manifest.default_extensions.clone() else {
+                        report(
+                            get_content_mapper_syntax(source_file, index, "package"),
+                            diag::Content_mapper_0_must_specify_extensions_in_tsconfig_or_its_package_manifest,
+                            args![&mapper.definition.package],
+                        );
+                        continue;
+                    };
+                    mapper.definition.extensions = extensions;
+                }
+                // ts#64581: a null `outputExtensions` counts as present.
+                if !raw_has(index, "outputExtensions") {
+                    mapper.definition.output_extensions =
+                        mapper.manifest.default_output_extensions.clone();
+                }
             }
         }
+        for spec in mapper.definition.include.iter_mut().flatten() {
+            if let Some(message) = spec_to_diagnostic(spec, true, base_path) {
+                report(
+                    get_content_mapper_syntax(source_file, index, "include"),
+                    message,
+                    args![&*spec],
+                );
+            }
+            if starts_with_config_dir_template(spec) {
+                *spec = get_substituted_path_with_config_dir_template(spec, base_path);
+            }
+        }
+        mappers.push((index, mapper));
     }
 
     let ignore_case = !host.fs().use_case_sensitive_file_names();
     let canonical = |extension: &str| get_canonical_file_name(extension, !ignore_case);
+    // The extensions of the mappers that take every file.
     let mut seen_extensions: FxHashSet<String> = FxHashSet::default();
     for (index, Mapper { definition, .. }) in &mut mappers {
+        let takes_every_file = definition.include.is_none();
+        let mut seen_mapper_extensions: FxHashSet<String> = FxHashSet::default();
         definition.extensions.retain(|ext| {
             let message = if !ext.starts_with('.') {
                 diag::Content_mapper_file_extension_0_must_begin_with_a
@@ -182,12 +267,18 @@ pub(super) fn parse_content_mappers(
                 diag::Content_mapper_extension_0_must_not_contain_path_separators
             } else if has_reserved_source_extension(ext) {
                 diag::Content_mapper_file_extension_0_cannot_be_registered_because_it_ends_in_a_built_in_extension
-            } else if !seen_extensions.insert(canonical(ext)) {
+            } else if !seen_mapper_extensions.insert(canonical(ext))
+                || takes_every_file && !seen_extensions.insert(canonical(ext))
+            {
                 diag::Content_mapper_file_extension_0_is_registered_by_more_than_one_content_mapper
             } else {
                 return true;
             };
-            let ext_node = get_content_mapper_extension_syntax(source_file, *index, ext);
+            let ext_node = if raw_has(*index, "extensions") {
+                get_content_mapper_extension_syntax(source_file, *index, ext)
+            } else {
+                get_content_mapper_syntax(source_file, *index, "package")
+            };
             report(ext_node, message, args![ext]);
             false
         });
@@ -210,10 +301,11 @@ pub(super) fn parse_content_mappers(
                 }
             }
             let source_extension_key = canonical(source_extension);
-            if !definition
-                .extensions
-                .iter()
-                .any(|extension| canonical(extension) == source_extension_key)
+            if raw_has(*index, "outputExtensions")
+                && !definition
+                    .extensions
+                    .iter()
+                    .any(|extension| canonical(extension) == source_extension_key)
             {
                 report(
                     node,
@@ -226,7 +318,7 @@ pub(super) fn parse_content_mappers(
     if mappers.is_empty() {
         return Vec::new();
     }
-    if !options.is_some_and(|options| options.run_external_code.is_true()) {
+    if !run_external_code {
         report(
             get_content_mappers_key_syntax(source_file),
             diag::Content_mappers_require_the_runExternalCode_command_line_flag_to_be_enabled,
@@ -236,54 +328,120 @@ pub(super) fn parse_content_mappers(
         // not registered and their files are not intercepted (they are treated as unknown foreign files).
         return Vec::new();
     }
+    // A mapper with no name: manifest resolution failed.
+    mappers.retain(|(_, mapper)| !mapper.manifest.name.is_empty());
 
-    // Resolve each mapper's package.json now so its name, version, and run command are available to
-    // everything downstream (diagnostics, build-info staleness) without executing anything.
+    // Go `extensionOutputs`: each extension with its output and whether `outputExtensions` has it.
     let rewrites =
         options.is_some_and(|options| options.rewrite_relative_import_extensions.is_true());
-    let mut resolved: Vec<Mapper> = Vec::with_capacity(mappers.len());
-    for (index, mut mapper) in mappers {
-        let (manifest, package_directory, diagnostic) =
-            resolve_content_mapper_manifest(host, containing_file, &mapper.definition.package);
-        if let Some(diagnostic) = diagnostic {
-            report(
-                get_content_mapper_syntax(source_file, index, "package"),
-                diagnostic.message,
-                diagnostic.message_args,
-            );
-            continue;
-        }
-        mapper.package_directory = package_directory;
-        mapper.manifest = manifest;
-        // ts#64581: a mapper without its own `outputExtensions` member
-        // (a null one counts as present) takes the manifest default.
-        let raw_has_output_extensions = matches!(
-            &values[index as usize],
-            CompilerOptionsValue::Map(raw) if raw.contains_key("outputExtensions")
-        );
-        if !raw_has_output_extensions {
-            mapper.definition.output_extensions = mapper.manifest.default_output_extensions.clone();
-        }
+    let mut extension_outputs: Vec<ExtensionOutput> = Vec::new();
+    for (index, mapper) in &mappers {
         for source_extension in &mapper.definition.extensions {
-            let Some(output_extension) = get_content_mapper_output_extension(
+            let output_extension = get_content_mapper_output_extension(
                 mapper.definition.output_extensions.as_ref(),
                 source_extension,
                 ignore_case,
-            ) else {
-                continue;
-            };
-            let identity = source_extension == output_extension
-                || ignore_case
-                    && equate_string_case_insensitive(source_extension, output_extension);
+            );
+            let output = output_extension.unwrap_or(source_extension);
+            let identity = source_extension == output
+                || ignore_case && equate_string_case_insensitive(source_extension, output);
             if !identity && !rewrites {
                 report(
-                    get_content_mapper_syntax(source_file, index, ""),
+                    get_content_mapper_syntax(source_file, *index, ""),
                     diag::Content_mapper_output_extension_mapping_from_0_to_1_requires_rewriteRelativeImportExtensions_to_be_enabled,
-                    args![source_extension, output_extension],
+                    args![source_extension, output],
                 );
             }
+            extension_outputs.push(ExtensionOutput {
+                extension: canonical(source_extension),
+                output: canonical(output),
+                mapped: output_extension.is_some(),
+                index: *index,
+                definition: &mapper.definition,
+            });
         }
-        resolved.push(mapper);
     }
-    resolved
+    for (place, extension) in extension_outputs.iter().enumerate() {
+        for other in &extension_outputs[place + 1..] {
+            if extension.index != other.index && outputs_conflict(extension, other) {
+                errors.push(output_conflict_diagnostic(
+                    extension,
+                    other.index,
+                    raw_has(extension.index, "outputExtensions"),
+                    source_file,
+                ));
+            }
+        }
+    }
+    mappers.into_iter().map(|(_, mapper)| mapper).collect()
+}
+
+/// An extension of a mapper with the extension of its output, both in canonical case.
+struct ExtensionOutput<'a> {
+    extension: String,
+    output: String,
+    /// `outputExtensions` has the extension.
+    mapped: bool,
+    /// The place of the mapper in the config.
+    index: i32,
+    definition: &'a Definition,
+}
+
+/// Whether two mappers can take the same file name and then write different output file names.
+fn outputs_conflict(first: &ExtensionOutput<'_>, second: &ExtensionOutput<'_>) -> bool {
+    let (longer, shorter) = if first.extension.len() < second.extension.len() {
+        (second, first)
+    } else {
+        (first, second)
+    };
+    let Some(rest) = longer.extension.strip_suffix(shorter.extension.as_str()) else {
+        return false;
+    };
+    if longer.definition.include.is_none() && shorter.definition.include.is_none() {
+        return false;
+    }
+    // A runtime rewrite cannot select an include filter. Compare resulting names:
+    // .part.vue -> .js and .vue -> .js remove different amounts of the source name.
+    longer.output.strip_prefix(rest) != Some(shorter.output.as_str())
+}
+
+/// The error at the mapper `other` for an extension that `extension` has with another output.
+fn output_conflict_diagnostic(
+    extension: &ExtensionOutput<'_>,
+    other: i32,
+    raw_has_output_extensions: bool,
+    source_file: Node,
+) -> Diagnostic {
+    let (message, related_message) = if !extension.mapped {
+        (
+            diag::Content_mapper_0_is_also_registered_for_the_extension_1_but_has_no_outputExtensions_mapping_Each_registration_for_this_extension_must_produce_the_same_output_file_name,
+            diag::The_conflicting_mapper_registration_is_declared_here,
+        )
+    } else {
+        (
+            diag::Content_mapper_0_is_also_registered_for_the_extension_1_but_has_a_conflicting_outputExtensions_mapping_Each_registration_for_this_extension_must_produce_the_same_output_file_name,
+            if raw_has_output_extensions {
+                diag::The_conflicting_mapper_registration_is_declared_here
+            } else {
+                diag::The_conflicting_mapper_registration_is_declared_here_Its_outputExtensions_setting_is_inherited_from_the_mapper_s_package_json
+            },
+        )
+    };
+    let at_mapper = |index, message, args| {
+        create_diagnostic_for_node_in_source_file_or_compiler_diagnostic(
+            source_file,
+            get_content_mapper_syntax(source_file, index, ""),
+            message,
+            args,
+        )
+    };
+    let mut diagnostic = at_mapper(
+        other,
+        message,
+        args![&extension.definition.package, &extension.extension],
+    );
+    diagnostic
+        .related_information
+        .push(at_mapper(extension.index, related_message, args![]));
+    diagnostic
 }

@@ -80,6 +80,9 @@ pub struct ResolvedModule {
     pub is_custom_resolution: bool,
     pub alternate_result: String,
     pub resolution_diagnostics: Vec<Diagnostic>,
+    /// ts#65047 (module/types.go:101): a file found during a failed resolution that was skipped
+    /// because its content mapper extension is outside every mapper's include.
+    pub unclaimed_content_mapper_file: String,
 }
 
 impl ResolvedModule {
@@ -95,24 +98,18 @@ impl ResolvedModule {
 pub struct ResolvedProjectReference {
     compiler_options: Arc<CompilerOptions>,
     common_source_directory: String,
-    /// `ParsedCommandLine::common_source_directory_read` of the command
-    /// line this copies.
-    common_source_directory_read: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl ResolvedProjectReference {
     /// A copy of the parts of a referenced project's command line that the
-    /// checker reads. `common_source_directory_read` is the command line's
-    /// flag of the same name.
+    /// checker reads.
     pub(crate) fn new(
         compiler_options: Arc<CompilerOptions>,
         common_source_directory: String,
-        common_source_directory_read: Arc<std::sync::atomic::AtomicBool>,
     ) -> Self {
         ResolvedProjectReference {
             compiler_options,
             common_source_directory,
-            common_source_directory_read,
         }
     }
 
@@ -122,19 +119,9 @@ impl ResolvedProjectReference {
         &self.compiler_options
     }
 
-    // Go: tsoptions/parsedcommandline.go:188 (*ParsedCommandLine).CommonSourceDirectory
-    // PORT: Go's first call appends the TS6059 errors to the command line's
-    // `Errors` (`checkSourceFilesBelongToPath`), here on a checker thread.
-    // The copy holds the value; it marks the command line, and its next
-    // reader of the errors records them
-    // (`ParsedCommandLine::errors_with_common_source_directory_errors`).
+    // Go: tsoptions/parsedcommandline.go:189 (*ParsedCommandLine).CommonSourceDirectory
     #[must_use]
     pub fn common_source_directory(&self) -> &str {
-        use std::sync::atomic::Ordering;
-        if !self.common_source_directory_read.load(Ordering::Relaxed) {
-            self.common_source_directory_read
-                .store(true, Ordering::Release);
-        }
         &self.common_source_directory
     }
 }
@@ -2270,25 +2257,25 @@ pub fn options() -> &'static CompilerOptions {
     &prog().options
 }
 
-// Go: compiler/program.go:550 ContentMapperExtensions (#4712)
-// PORT: the Go frontend program copies the extensions of its command line
-// (`GoSharedState`), so checker threads can read them. An alias resolver
+// Go: compiler/program.go:609 ContentMapperExtensionForFileName (#4712, ts#65047)
+/// The extension of the content mapper that takes the file, or "".
+// PORT: the Go frontend program shares the matcher of its command line
+// (`GoSharedState`), so checker threads can read it. An alias resolver
 // program has none.
-pub fn content_mapper_extensions() -> Vec<String> {
+pub fn content_mapper_extension_for_file_name(file_name: &str) -> String {
     with_tables(|tables| {
         tables
             .go
             .as_ref()
-            .map(|go| go.content_mapper_extensions().to_vec())
+            .map(|go| go.content_mapper_extension_for_file_name(file_name))
             .unwrap_or_default()
     })
 }
 
 // Go: compiler/program.go:552 ContentMapperExtensionRewrites (ts#64581)
 /// The output extension rewrites of the content mappers.
-// PORT: copied from the command line like `content_mapper_extensions`, so
-// checker and emit threads can read them. An alias resolver program has
-// none.
+// PORT: copied from the command line, so checker and emit threads can read
+// them. An alias resolver program has none.
 pub fn content_mapper_extension_rewrites() -> Vec<crate::frontend::tspath::ExtensionRewrite> {
     with_tables(|tables| {
         tables
@@ -4172,9 +4159,9 @@ impl crate::frontend::outputpaths::OutputPathsHost for EmitHost {
         common_source_directory().to_string()
     }
 
-    // Go: compiler/emitHost.go:114 emitHost.ContentMapperExtensions (#4712)
-    fn content_mapper_extensions(&self) -> Vec<String> {
-        content_mapper_extensions()
+    // Go: compiler/emitHost.go:114 emitHost.ContentMapperExtensionForFileName (#4712, ts#65047)
+    fn content_mapper_extension_for_file_name(&self, file_name: &str) -> String {
+        content_mapper_extension_for_file_name(file_name)
     }
 
     // Go: compiler/emitHost.go:118 emitHost.ContentMapperExtensionRewrites (ts#64581)
@@ -4204,6 +4191,11 @@ impl crate::declarations::DeclarationEmitHost for EmitHost {
     // Go: compiler/emitHost.go:109 emitHost.GetCurrentDirectory (at 673a5f17d713; ts#64159 makes it BaseDirectory, compiler/emitHost.go:106)
     fn get_current_directory(&self) -> String {
         get_current_directory().to_string()
+    }
+
+    // Go: compiler/emitHost.go:114 emitHost.ContentMapperExtensionForFileName (#4712, ts#65047)
+    fn content_mapper_extension_for_file_name(&self, file_name: &str) -> String {
+        content_mapper_extension_for_file_name(file_name)
     }
 
     // Go: compiler/emitHost.go:118 emitHost.ContentMapperExtensionRewrites (ts#64581)
@@ -4255,6 +4247,11 @@ impl crate::printer::EmitHost for EmitHost {
     // Go: compiler/emitHost.go:105 emitHost.SourceFiles
     fn source_files(&self) -> Vec<Node> {
         source_files()
+    }
+
+    // Go: compiler/emitHost.go:114 emitHost.ContentMapperExtensionForFileName (#4712, ts#65047)
+    fn content_mapper_extension_for_file_name(&self, file_name: &str) -> String {
+        content_mapper_extension_for_file_name(file_name)
     }
 
     // Go: compiler/emitHost.go:118 emitHost.ContentMapperExtensionRewrites (ts#64581)

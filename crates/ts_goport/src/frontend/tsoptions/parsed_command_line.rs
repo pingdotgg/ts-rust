@@ -1,10 +1,9 @@
-use crate::contentmapper::Mapper;
+use crate::contentmapper::{FileMatcher, Mapper};
 use crate::frontend::prelude::*;
 use crate::frontend::stringutil_ls::equate_string_case_insensitive;
 use std::cell::OnceCell;
 use std::rc::Weak;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 // This file ports tsoptions/parsedcommandline.go. `ParsedOptions` is in
 // `parsed_options.rs` (tsgo#4712 moves it from core to tsoptions).
@@ -447,18 +446,6 @@ pub struct ParsedCommandLine {
     pub source_and_output_maps: OnceCell<SourceAndOutputMaps>,
 
     pub common_source_directory: OnceCell<String>,
-    /// Go appends these to `Errors` from `CommonSourceDirectory`. Readers of
-    /// Go `Errors` read `errors` and then these
-    /// (`errors_with_common_source_directory_errors`).
-    pub common_source_directory_errors: RefCell<Vec<Diagnostic>>,
-    /// Set when a checker thread read `CommonSourceDirectory` of this
-    /// command line through its thread-safe copy
-    /// (`program::ResolvedProjectReference`). Go records the TS6059 errors
-    /// on that thread; the copy cannot reach this command line there, so
-    /// the next reader of the errors records them
-    /// (`errors_with_common_source_directory_errors`).
-    pub common_source_directory_read: Arc<AtomicBool>,
-
     pub resolved_project_reference_paths: OnceCell<Vec<String>>,
 
     // PORT: Go `int` is `i32`.
@@ -472,6 +459,8 @@ pub struct ParsedCommandLine {
 
     /// ts#64581: the cache of `content_mapper_extension_rewrites`.
     pub content_mapper_extension_rewrites: OnceCell<Vec<ExtensionRewrite>>,
+    /// ts#65047: the cache of `content_mapper_file_matcher`.
+    pub content_mapper_file_matcher: OnceCell<Arc<FileMatcher>>,
 
     pub locale: OnceCell<crate::locale::Locale>,
 }
@@ -502,8 +491,7 @@ impl ParsedCommandLine {
     // PORT: Go returns a new pointer; this returns the value. Go copies the
     // cached `wildcardDirectories` map and `includeGlobs` slice but not their
     // `sync.Once`; this clones both cache cells, as
-    // `reload_file_names_of_parsed_command_line` does. Go `p.Errors` holds
-    // the common source directory errors so far, so the copy's `errors` do.
+    // `reload_file_names_of_parsed_command_line` does.
     #[must_use]
     pub fn with_file_names(&self, file_names: Vec<String>) -> ParsedCommandLine {
         let mut parsed_config = self.parsed_config.clone();
@@ -511,7 +499,7 @@ impl ParsedCommandLine {
         ParsedCommandLine {
             parsed_config,
             config_file: self.config_file.clone(),
-            errors: self.errors_with_common_source_directory_errors(),
+            errors: self.errors.clone(),
             raw: self.raw.clone(),
             compile_on_save: self.compile_on_save,
             compare_paths_options: self.compare_paths_options.clone(),
@@ -606,50 +594,21 @@ impl ParsedCommandLine {
         });
     }
 
-    // Go: tsoptions/parsedcommandline.go:188 (*ParsedCommandLine).CommonSourceDirectory
-    // PORT: Go passes `checkSourceFilesBelongToPath`, which appends to
-    // `Errors`. This method takes `&self`, so those diagnostics go to
-    // `common_source_directory_errors` instead, and the readers of Go
-    // `Errors` read both (`errors_with_common_source_directory_errors`).
-    // Call it only where Go calls `CommonSourceDirectory`: an extra call
-    // adds TS6059 errors that Go does not report
-    // (`common_source_directory_unchecked` reads the value without them).
+    // Go: tsoptions/parsedcommandline.go:189 (*ParsedCommandLine).CommonSourceDirectory (ts#64193)
     pub fn common_source_directory(&self) -> &str {
         self.common_source_directory.get_or_init(|| {
-            let mut check = |source_files: &[String], root_directory: &str| -> bool {
-                self.check_source_files_belong_to_path(source_files, root_directory)
-            };
             get_common_source_directory(
                 &self.parsed_config.compiler_options,
                 || self.common_source_directory_files(),
                 self.get_current_directory(),
                 self.use_case_sensitive_file_names(),
-                Some(&mut check),
+                None,
             )
         })
     }
 
-    /// The value of `common_source_directory` without its TS6059 check, so
-    /// no error is recorded. Not in Go: the port reads it where it copies a
-    /// referenced project for the checker threads
-    /// (`go_frontend::ProjectReferences::of`), which Go does not do. The check
-    /// does not change the value. A checker's read of the copy records the
-    /// errors later (`common_source_directory_read`).
-    pub fn common_source_directory_unchecked(&self) -> String {
-        if let Some(common_source_directory) = self.common_source_directory.get() {
-            return common_source_directory.clone();
-        }
-        get_common_source_directory(
-            &self.parsed_config.compiler_options,
-            || self.common_source_directory_files(),
-            self.get_current_directory(),
-            self.use_case_sensitive_file_names(),
-            None,
-        )
-    }
-
     // The `files` closure of Go CommonSourceDirectory
-    // (tsoptions/parsedcommandline.go:190).
+    // (tsoptions/parsedcommandline.go:192).
     fn common_source_directory_files(&self) -> Vec<String> {
         self.parsed_config
             .file_names
@@ -665,37 +624,6 @@ impl ParsedCommandLine {
             })
             .cloned()
             .collect()
-    }
-
-    // Go: tsoptions/parsedcommandline.go:207 (*ParsedCommandLine).checkSourceFilesBelongToPath
-    // Go tests rooted paths (:210 `ContainsFilePath`): the root directory
-    // and the config's file names are rooted and normalized.
-    // Go makes the path key of a file only for its diagnostic (:211
-    // `PathKey`): a dynamic name keeps its case (`to_path`).
-    pub fn check_source_files_belong_to_path(
-        &self,
-        source_files: &[String],
-        root_directory: &str,
-    ) -> bool {
-        let mut all_files_belong_to_path = true;
-        let use_case_sensitive_file_names = self.use_case_sensitive_file_names();
-        for file in source_files {
-            if !contains_rooted_path(root_directory, file, use_case_sensitive_file_names) {
-                let absolute_source_file_path = to_path(
-                    file,
-                    self.get_current_directory(),
-                    use_case_sensitive_file_names,
-                )
-                .into_string();
-                self.common_source_directory_errors.borrow_mut().push(new_compiler_diagnostic(
-                    diag::File_0_is_not_under_rootDir_1_rootDir_is_expected_to_contain_all_source_files,
-                    args![absolute_source_file_path, root_directory],
-                ));
-                all_files_belong_to_path = false;
-            }
-        }
-
-        all_files_belong_to_path
     }
 
     // Go: tsoptions/parsedcommandline.go:189 (*ParsedCommandLine).GetCurrentDirectory (at 673a5f17d713;
@@ -928,15 +856,11 @@ impl ParsedCommandLine {
         &self.parsed_config.content_mappers
     }
 
-    // Go: tsoptions/parsedcommandline.go:396 (*ParsedCommandLine).ContentMapperExtensions (tsgo#4712)
+    // Go: tsoptions/parsedcommandline.go:385 (*ParsedCommandLine).ContentMapperExtensions (tsgo#4712)
     // ContentMapperExtensions returns the flattened list of file extensions registered by the
     // config's content mappers.
-    // PORT: Go builds a new slice on each call (`core.FlatMap`).
     pub fn content_mapper_extensions(&self) -> Vec<String> {
-        self.content_mappers()
-            .iter()
-            .flat_map(|m| m.definition.extensions.iter().cloned())
-            .collect()
+        self.content_mapper_file_matcher().extensions()
     }
 
     // Go: tsoptions/parsedcommandline.go:402 (*ParsedCommandLine).ContentMapperExtensionRewrites (ts#64581)
@@ -949,7 +873,7 @@ impl ParsedCommandLine {
             .get_or_init(|| self.compute_content_mapper_extension_rewrites())
     }
 
-    // Go: tsoptions/parsedcommandline.go:409 (*ParsedCommandLine).computeContentMapperExtensionRewrites (ts#64581)
+    // Go: tsoptions/parsedcommandline.go:399 (*ParsedCommandLine).computeContentMapperExtensionRewrites (ts#64581)
     fn compute_content_mapper_extension_rewrites(&self) -> Vec<ExtensionRewrite> {
         let mut result: Vec<ExtensionRewrite> = Vec::new();
         let mut has_non_identity_mapping = false;
@@ -974,6 +898,7 @@ impl ParsedCommandLine {
                 result.push(ExtensionRewrite {
                     source: source.clone(),
                     target: target.to_string(),
+                    runtime: mapper.definition.include.is_none(),
                 });
             }
         }
@@ -989,26 +914,30 @@ impl ParsedCommandLine {
         result
     }
 
-    // Go: tsoptions/parsedcommandline.go:452 (*ParsedCommandLine).GetContentMapperForFileName (tsgo#4712)
-    // GetContentMapperForFileName returns the configured content mapper whose extensions include fileName,
-    // or nil if no content mapper is registered for the file's extension.
+    // Go: tsoptions/parsedcommandline.go:442 (*ParsedCommandLine).GetContentMapperForFileName (tsgo#4712, ts#65047)
+    // GetContentMapperForFileName selects a mapper without executing it. Explicit include filters take
+    // precedence over extension-only registrations; otherwise preserve longest-extension matching.
     // PORT: Go nil is `None`.
     pub fn get_content_mapper_for_file_name(&self, file_name: &str) -> Option<Rc<Mapper>> {
-        let ignore_case = !self.use_case_sensitive_file_names();
-        let extension = get_longest_extension_from_path(
-            file_name,
-            &self.content_mapper_extensions(),
-            ignore_case,
-        );
-        for mapper in self.content_mappers() {
-            if mapper.definition.extensions.iter().any(|mapper_extension| {
-                extension == *mapper_extension
-                    || ignore_case && equate_string_case_insensitive(&extension, mapper_extension)
-            }) {
-                return Some(mapper.clone());
-            }
-        }
-        None
+        let (place, _) = self.content_mapper_file_matcher().find(file_name)?;
+        Some(self.content_mappers()[place].clone())
+    }
+
+    // Go: tsoptions/parsedcommandline.go:446 (*ParsedCommandLine).ContentMapperFileMatcher (ts#65047)
+    pub fn content_mapper_file_matcher(&self) -> &Arc<FileMatcher> {
+        self.content_mapper_file_matcher.get_or_init(|| {
+            Arc::new(FileMatcher::new(
+                self.content_mappers().iter().map(|mapper| &**mapper),
+                self.get_current_directory(),
+                self.use_case_sensitive_file_names(),
+            ))
+        })
+    }
+
+    // Go: tsoptions/parsedcommandline.go:453 (*ParsedCommandLine).ContentMapperExtensionForFileName (ts#65047)
+    pub fn content_mapper_extension_for_file_name(&self, file_name: &str) -> String {
+        self.content_mapper_file_matcher()
+            .extension_for_file_name(file_name)
     }
 
     // Go: tsoptions/parsedcommandline.go:465 (*ParsedCommandLine).ResolvedProjectReferencePaths
@@ -1031,30 +960,14 @@ impl ParsedCommandLine {
     }
 
     // Go: tsoptions/parsedcommandline.go:479 (*ParsedCommandLine).GetConfigFileParsingDiagnostics
-    // PORT: Go `p.Errors` is `errors_with_common_source_directory_errors`.
     pub fn get_config_file_parsing_diagnostics(&self) -> Vec<Diagnostic> {
         if let Some(config_file) = &self.config_file {
             // todo: !!! should be ConfigFile.ParseDiagnostics, check if they are the same
             let mut result = source_file_diagnostics(config_file.source_file).to_vec();
-            result.extend(self.errors_with_common_source_directory_errors());
+            result.extend_from_slice(&self.errors);
             return result;
         }
-        self.errors_with_common_source_directory_errors()
-    }
-
-    /// Go `p.Errors` as it is now: `errors`, then the TS6059 errors that
-    /// `CommonSourceDirectory` appended (Go appends them to `Errors`, so they
-    /// come last). Go reads `p.Errors` when it is called, so a reader after
-    /// `CommonSourceDirectory` sees them and a reader before it does not.
-    /// A checker's call through a copy (`common_source_directory_read`)
-    /// counts as a call: its errors are recorded here first.
-    pub fn errors_with_common_source_directory_errors(&self) -> Vec<Diagnostic> {
-        if self.common_source_directory_read.load(Ordering::Acquire) {
-            self.common_source_directory();
-        }
-        let mut errors = self.errors.clone();
-        errors.extend(self.common_source_directory_errors.borrow().iter().cloned());
-        errors
+        self.errors.clone()
     }
 
     // Go: tsoptions/parsedcommandline.go:489 (*ParsedCommandLine).PossiblyMatchesFileName
@@ -1124,6 +1037,35 @@ impl ParsedCommandLine {
         false
     }
 
+    // Go: tsoptions/parsedcommandline.go:529 (*ParsedCommandLine).IsExcludedDirectory (ts#65475)
+    /// Whether an `exclude` spec of the config names this directory, which must be a full path.
+    pub fn is_excluded_directory(&self, directory_path: &str) -> bool {
+        let Some(specs) = self
+            .config_file
+            .as_ref()
+            .and_then(|c| c.config_file_specs.as_ref())
+        else {
+            return false;
+        };
+        // Match excluded directories themselves, not just the files beneath them.
+        let directory_specs: Vec<String> = specs
+            .validated_exclude_specs
+            .iter()
+            .map(|spec| match spec.strip_suffix("/*") {
+                Some(before) => format!("{before}/**"),
+                None if is_implicit_glob(&get_base_file_name(spec)) => combine_paths(spec, &["**"]),
+                None => spec.clone(),
+            })
+            .collect();
+        new_spec_matcher(
+            &directory_specs,
+            self.get_current_directory(),
+            Usage::Exclude,
+            self.use_case_sensitive_file_names(),
+        )
+        .is_some_and(|matcher| matcher.match_string(directory_path))
+    }
+
     // Go: tsoptions/parsedcommandline.go:537 (*ParsedCommandLine).GetMatchedFileSpec
     pub fn get_matched_file_spec(&self, file_name: &str) -> String {
         self.config_file_specs()
@@ -1158,9 +1100,7 @@ impl ParsedCommandLine {
 
     // Go: tsoptions/parsedcommandline.go:554 (*ParsedCommandLine).ReloadFileNamesOfParsedCommandLine
     // PORT: Go copies the cached `wildcardDirectories` map pointer and the
-    // `includeGlobs` slice; this clones both cache cells. Go `p.Errors`
-    // holds the common source directory errors so far, so the copy's
-    // `errors` do.
+    // `includeGlobs` slice; this clones both cache cells.
     pub fn reload_file_names_of_parsed_command_line(&self, fs: &dyn Fs) -> ParsedCommandLine {
         let mut parsed_config = self.parsed_config.clone();
         let (file_names, literal_file_names_len) = get_file_names_from_config_specs(
@@ -1168,14 +1108,14 @@ impl ParsedCommandLine {
             self.get_current_directory(),
             Some(&**self.compiler_options()),
             fs,
-            &self.content_mapper_extensions(),
+            self.content_mapper_file_matcher(),
             1,
         );
         parsed_config.file_names = file_names;
         ParsedCommandLine {
             parsed_config,
             config_file: self.config_file.clone(),
-            errors: self.errors_with_common_source_directory_errors(),
+            errors: self.errors.clone(),
             raw: self.raw.clone(),
             compile_on_save: self.compile_on_save,
             compare_paths_options: self.compare_paths_options.clone(),
@@ -1246,9 +1186,9 @@ impl OutputPathsHost for ParsedCommandLine {
     fn use_case_sensitive_file_names(&self) -> bool {
         ParsedCommandLine::use_case_sensitive_file_names(self)
     }
-    // tsgo#4712
-    fn content_mapper_extensions(&self) -> Vec<String> {
-        ParsedCommandLine::content_mapper_extensions(self)
+    // tsgo#4712, ts#65047
+    fn content_mapper_extension_for_file_name(&self, file_name: &str) -> String {
+        ParsedCommandLine::content_mapper_extension_for_file_name(self, file_name)
     }
     // ts#64581
     fn content_mapper_extension_rewrites(&self) -> Vec<ExtensionRewrite> {
@@ -1313,149 +1253,32 @@ mod glob_tests {
 mod common_source_directory_tests {
     use super::*;
 
-    fn command_line(options: CompilerOptions) -> ParsedCommandLine {
-        new_parsed_command_line(
-            Arc::new(options),
+    // Go: tsoptions/parsedcommandline.go:189 CommonSourceDirectory makes no TS6059 for a file
+    // outside `rootDir` (ts#64193): the program reports it.
+    #[test]
+    fn common_source_directory_adds_no_config_errors() {
+        let command_line = new_parsed_command_line(
+            Arc::new(CompilerOptions {
+                root_dir: "/p/src".to_string(),
+                out_dir: "/p/out".to_string(),
+                ..Default::default()
+            }),
             vec!["/p/src/a.ts".to_string(), "/p/other/b.ts".to_string()],
             None,
             ComparePathsOptions {
                 use_case_sensitive_file_names: true,
                 current_directory: "/p".to_string(),
             },
-        )
-    }
-
-    fn codes(command_line: &ParsedCommandLine) -> Vec<i32> {
-        command_line
-            .get_config_file_parsing_diagnostics()
-            .iter()
-            .map(Diagnostic::code)
-            .collect()
-    }
-
-    // followups74 (R226 reviewer item 2): Go checkSourceFilesBelongToPath
-    // (parsedcommandline.go:210) tests rooted paths
-    // (`CaseSensitivity.ContainsFilePath`). On a case-insensitive file system
-    // Go folds case with ToLower, which keeps 'ſ' (EqualFold would match it
-    // to 's'), and compares an encoded dynamic name with case. Go answers
-    // from a probe at 3e9236361fa9
-    // (target/continuation-r97-goport/after226/followups74/goprobe).
-    #[test]
-    fn source_files_belong_to_root_dir_like_go() {
-        let command_line = new_parsed_command_line(
-            Arc::new(CompilerOptions::default()),
-            Vec::new(),
-            None,
-            ComparePathsOptions {
-                use_case_sensitive_file_names: false,
-                current_directory: "/p".to_string(),
-            },
         );
-        for (root, file, want) in [
-            ("/p/\u{17f}rc", "/p/src/a.ts", false),
-            (
-                "^/~ts-uri~/custom/authority/Dir",
-                "^/~ts-uri~/custom/authority/dir/a.ts",
-                false,
-            ),
-            ("/p/src", "/p/SRC/a.ts", true),
-        ] {
-            assert_eq!(
-                command_line.check_source_files_belong_to_path(&[file.to_string()], root),
-                want,
-                "{root} {file}"
-            );
-        }
-        assert_eq!(codes(&command_line), [6059, 6059]);
-    }
-
-    // followups76 (R228 reviewer item 9): Go prints the path key of the file
-    // in TS6059 (`CaseSensitivity.PathKey`, parsedcommandline.go:211). On a
-    // case-insensitive file system the key of an encoded dynamic name keeps
-    // its case; the key of a disk path is lower case. Go answers from a probe
-    // at 3e9236361fa9 (`TestF76TsoptionsProbe`).
-    #[test]
-    fn source_file_outside_root_dir_prints_go_path_key() {
-        let command_line = new_parsed_command_line(
-            Arc::new(CompilerOptions::default()),
-            Vec::new(),
-            None,
-            ComparePathsOptions {
-                use_case_sensitive_file_names: false,
-                current_directory: "/p".to_string(),
-            },
-        );
-        for (root, file) in [
-            (
-                "^/~ts-uri~/custom/authority/Src",
-                "^/~ts-uri~/custom/authority/Dir/A.ts",
-            ),
-            ("/p/src", "/P/Dir/A.ts"),
-        ] {
-            assert!(!command_line.check_source_files_belong_to_path(&[file.to_string()], root));
-        }
-        // Go prints "File '^/~ts-uri~/custom/authority/Dir/A.ts' is not under
-        // 'rootDir' '^/~ts-uri~/custom/authority/Src'. ..." and "File
-        // '/p/dir/a.ts' is not under 'rootDir' '/p/src'. ...".
-        let args: Vec<Vec<String>> = command_line
-            .common_source_directory_errors
-            .borrow()
-            .iter()
-            .map(|diagnostic| diagnostic.message_args().to_vec())
-            .collect();
+        assert_eq!(command_line.common_source_directory(), "/p/src/");
         assert_eq!(
-            args,
-            [
-                [
-                    "^/~ts-uri~/custom/authority/Dir/A.ts",
-                    "^/~ts-uri~/custom/authority/Src"
-                ],
-                ["/p/dir/a.ts", "/p/src"],
-            ]
-        );
-    }
-
-    // Go: tsoptions/parsedcommandline.go:207 checkSourceFilesBelongToPath
-    // appends TS6059 to `p.Errors`, which GetConfigFileParsingDiagnostics
-    // (:479) and WithFileNames (:101) read. GetOutputFileNames (:241) is
-    // lazy: only a name under outDir or declarationDir reads
-    // CommonSourceDirectory (outputpaths.go:209).
-    #[test]
-    fn common_source_directory_errors_are_config_errors_like_go() {
-        let out_dir = command_line(CompilerOptions {
-            root_dir: "/p/src".to_string(),
-            out_dir: "/p/out".to_string(),
-            ..Default::default()
-        });
-        assert!(codes(&out_dir).is_empty());
-        assert_eq!(
-            out_dir.get_output_file_names().next().as_deref(),
+            command_line.get_output_file_names().next().as_deref(),
             Some("/p/out/a.js")
         );
-        assert_eq!(codes(&out_dir), [6059]);
-        assert_eq!(codes(&out_dir.with_file_names(Vec::new())), [6059]);
-
-        // The first name (a.js next to a.ts) does not read the directory.
-        let declaration_dir = command_line(CompilerOptions {
-            root_dir: "/p/src".to_string(),
-            declaration: Tristate::True,
-            declaration_dir: "/p/types".to_string(),
-            ..Default::default()
-        });
-        assert_eq!(
-            declaration_dir.get_output_file_names().next().as_deref(),
-            Some("/p/src/a.js")
+        assert!(
+            command_line
+                .get_config_file_parsing_diagnostics()
+                .is_empty()
         );
-        assert!(codes(&declaration_dir).is_empty());
-        assert_eq!(
-            declaration_dir.get_output_file_names().collect::<Vec<_>>(),
-            [
-                "/p/src/a.js",
-                "/p/types/a.d.ts",
-                "/p/other/b.js",
-                "/p/other/b.d.ts"
-            ]
-        );
-        assert_eq!(codes(&declaration_dir), [6059]);
     }
 }

@@ -120,7 +120,7 @@ pub fn parse_project_reference(json: &CompilerOptionsValue) -> Option<ProjectRef
     None
 }
 
-// Go: tsoptions/parsinghelpers.go:138 parseContentMapper (tsgo#4712, ts#64581)
+// Go: tsoptions/parsinghelpers.go:144 parseContentMapper (tsgo#4712, ts#64581, ts#65047)
 // PORT: Go returns a nilable `*contentmapper.Mapper` and the errors; the
 // mapper is nil when there is an error. All errors have the message
 // "Compiler option '{0}' requires a value of type {1}.": here each error is
@@ -140,9 +140,19 @@ pub(super) fn parse_content_mapper(
         }
         _ => errors.push(("contentMapper.package", "string")),
     }
-    match v.get("extensions").and_then(parse_string_array_strict) {
-        Some(extensions) => definition.extensions = extensions,
-        None => errors.push(("contentMapper.extensions", "string[]")),
+    // PORT: a mapper with no `extensions` member has a nil list in Go. The
+    // caller looks for the member.
+    if let Some(extensions) = v.get("extensions") {
+        match parse_string_array_strict(extensions) {
+            Some(extensions) => definition.extensions = extensions,
+            None => errors.push(("contentMapper.extensions", "string[]")),
+        }
+    }
+    if let Some(include) = v.get("include") {
+        definition.include = parse_string_array_strict(include);
+        if definition.include.is_none() {
+            errors.push(("contentMapper.include", "string[]"));
+        }
     }
     // A null `outputExtensions` leaves the map nil, and the caller then does
     // not apply the manifest default (ts#64581).

@@ -204,6 +204,9 @@ struct GlobPattern {
     case_sensitive: bool,
     /// for "files" patterns, exclude .min.js by default
     exclude_min_js: bool,
+    /// Hidden names and package folders match too. PORT: Go `matchAllNames`, and set for an
+    /// exclude pattern, because Go asks `!p.isExclude && !p.matchAllNames` each time.
+    match_all_names: bool,
     /// PERF (cfgwalk1): bit `i` is set when component `i` is `**` (see
     /// `step_states`).
     double_asterisks: u64,
@@ -262,7 +265,7 @@ enum SegmentKind {
     Question,
 }
 
-// Go: vfs/vfsmatch/vfsmatch.go:143 compileGlobPattern
+// Go: vfs/vfsmatch/vfsmatch.go:155 compileGlobPattern
 /// Compiles a glob spec (e.g., "src/**/*.ts") into a pattern.
 /// Returns `None` if the pattern would match nothing.
 fn compile_glob_pattern(
@@ -300,6 +303,7 @@ fn compile_glob_pattern(
         is_exclude: usage == Usage::Exclude,
         case_sensitive,
         exclude_min_js: usage == Usage::Files,
+        match_all_names: matches!(usage, Usage::Exclude | Usage::ContentMapperInclude),
         // Avoid slice growth during compilation.
         components: Vec::with_capacity(parts.len()),
         double_asterisks: 0,
@@ -307,8 +311,7 @@ fn compile_glob_pattern(
     };
 
     for part in &parts {
-        p.components
-            .push(parse_component(part, usage != Usage::Exclude));
+        p.components.push(parse_component(part, !p.match_all_names));
     }
     if p.has_states() {
         for (i, comp) in p.components.iter().enumerate() {
@@ -447,7 +450,7 @@ impl GlobPattern {
                     {
                         return true;
                     }
-                    if !self.is_exclude
+                    if !self.match_all_names
                         && (is_hidden_path(path_part) || is_package_folder(path_part))
                     {
                         return false;
@@ -539,7 +542,7 @@ impl GlobPattern {
             let comp = &self.components[i];
             match comp.kind {
                 ComponentKind::DoubleAsterisk => {
-                    if self.is_exclude || !(is_hidden_path(part) || is_package_folder(part)) {
+                    if self.match_all_names || !(is_hidden_path(part) || is_package_folder(part)) {
                         next |= 1 << i;
                     }
                 }
@@ -645,7 +648,7 @@ impl GlobPattern {
     // is compared by its Go bytes (see `scanner_util::GO_STRING_MARKER`).
     fn match_wildcard(&self, segs: &[Segment], s: &[u8]) -> bool {
         // Include patterns: wildcards at start cannot match hidden files
-        if !self.is_exclude
+        if !self.match_all_names
             && !segs.is_empty()
             && is_hidden_path_bytes(s)
             && (segs[0].kind == SegmentKind::Star || segs[0].kind == SegmentKind::Question)

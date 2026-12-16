@@ -192,6 +192,7 @@ fn copy_resolver_options(opts: &module::ResolverOptions) -> module::ResolverOpti
         typings_location: opts.typings_location.clone(),
         project_name: opts.project_name.clone(),
         extra_extensions: opts.extra_extensions.clone(),
+        content_mapper_file_matcher: opts.content_mapper_file_matcher.clone(),
         package_json_cache: opts.package_json_cache.clone(),
     }
 }
