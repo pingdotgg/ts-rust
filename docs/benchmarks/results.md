@@ -1,12 +1,12 @@
 # Benchmark results
 
-These are the full tables of the benchmark in [README.md](../../README.md#benchmark-real-world-apps). Each
-number is the median of the timed runs of one tool on one project. Compare numbers only inside one table: the
-machines are not the same.
+These are the full tables of the benchmark in [README.md](../../README.md#benchmark-real-world-apps).
+Each number is the median of the timed runs of one tool on one project. Compare numbers only inside one
+table: the machines are not the same.
 
 ## Machines and versions
 
-| | 16 vCPUs | Quiet machine |
+|  | 16 vCPUs | Quiet machine |
 | --- | --- | --- |
 | Machine | 16 vCPUs (AMD EPYC), 32 GB, a cloud machine | 6 cores, 12 threads (AMD EPYC 4245P), a machine with no other work |
 | Date | 2026-12-16 | 2026-12-15 |
@@ -17,8 +17,9 @@ machines are not the same.
 | `tsrs` | 7.1.0-rc.5 | 7.1.0-rc.5 |
 | Bun | 1.5.0-canary.1+cf142b07c | 1.5.0-canary.1+07641907c |
 
-On the machine with 16 vCPUs other machines share the hardware, so its times change more from run to run. All
-tools are direct native binaries. `tsc-rs` is the release build (`crates/ts_goport/scripts/build-release.sh`).
+On the machine with 16 vCPUs other machines share the hardware, so its times change more from run to
+run. All tools are direct native binaries. `tsc-rs` is the release build
+(`crates/ts_goport/scripts/build-release.sh`).
 
 ## Method
 
@@ -27,18 +28,26 @@ tools are direct native binaries. `tsc-rs` is the release build (`crates/ts_gopo
 - Flags: `--noEmit --incremental false --pretty false`, and `--composite false` in T3 Code. Bun:
   `bun check --noEmit --no-pretty --all`. Default thread counts for all tools.
 - CPU time is user and system time. Peak memory is the largest resident size that Linux reports.
+- A time ends when the process ends. On Linux, a helper process gives the memory of `tsc-rs` back after that
+  ([Known problems](../../README.md#known-problems)). Its work is not in the times.
+- The scripts that make these tables are not in the repository yet.
+  [scripts/bench-apps](../../scripts/bench-apps) measures the same projects, but without `tsrs`.
+
+`tsrs` is another port of TypeScript 7 to Rust
+([oxc-project/tsrs](https://github.com/oxc-project/tsrs)). `npm install @tsrs/linux-x64-gnu@7.1.0-rc.5`
+gives the binary that we measured.
 
 ## Projects
 
-The commits are in the links of the table in [README.md](../../README.md#benchmark-real-world-apps). We changed
-some inputs, for all tools in the same way:
+The commits are in the links of the table in [README.md](../../README.md#benchmark-real-world-apps). We
+changed some inputs, for all tools in the same way:
 
 - Excalidraw: no `baseUrl`, because native TypeScript does not support it any more.
 - TypeORM: `nodenext` module resolution.
 - VS Code: the Electron types, which its postinstall adds.
 - Playwright: the generated sources, which its build adds.
-- T3 Code: copies of the configs without the Effect plugin. The Effect table of the README uses the configs as
-  they are.
+- T3 Code: copies of the configs without the Effect plugin. The Effect table of the README uses the
+  configs as they are.
 
 [scripts/bench-apps](../../scripts/bench-apps) prepares the projects in this way.
 
@@ -111,7 +120,9 @@ some inputs, for all tools in the same way:
 
 ## Quiet machine
 
-`tsc-rs` is commit `9422afea8`. The columns of `tsc` 7 and `tsc-rs` 0.8.0 are from a run on another machine of the same type, some hours before. The times of `tsrs` and Bun in the two runs differ by less than 3%.
+`tsc-rs` is commit `9422afea8`. The columns of `tsc` 7 and `tsc-rs` 0.8.0 are from a run on another
+machine of the same type, some hours before. The times of `tsrs` and Bun in the two runs differ by less
+than 3%.
 
 ### Time in seconds
 
@@ -180,20 +191,30 @@ some inputs, for all tools in the same way:
 
 ## Builds and watch mode
 
-The machine with 16 vCPUs, 2026-12-16, `tsc-rs` commit `9422afea8`. The times are in
-[README.md](../../README.md#builds-and-watch-mode).
+16 vCPUs (AMD EPYC, family 26 model 2), 32 GB, 2026-12-16, `tsc-rs` commit `9422afea8`, `tsrs` 7.1.0-rc.5,
+Bun 1.5.0-canary.1+cf142b07c. The medians are in [README.md](../../README.md#builds-and-watch-mode).
+
+### Fastest and slowest run in seconds
+
+|  | `tsc` 7 | `tsc-rs` 0.8.0 | `tsc-rs` | `tsc-rs --fast` | `tsrs` | `tsrs --fast` | `bun check -b` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `-b`, TanStack Query | 1.62 to 1.78 | 1.40 to 1.53 | 0.512 to 0.620 | 0.619 to 0.687 | 0.529 to 0.550 | 0.423 to 0.448 | 0.517 to 0.542 |
+| `-b`, Effect | 12.23 to 14.58 | 5.75 to 6.29 | 2.58 to 2.81 | 3.12 to 3.49 | 3.21 to 3.57 | 3.24 to 3.65 | 3.04 to 3.20 |
+| `-b`, T3 Code | 14.17 to 14.85 | 4.62 to 5.14 | 1.80 to 2.08 | 0.963 to 1.05 | 2.55 to 2.88 | 2.17 to 2.71 | 1.69 to 1.77 |
+| `-w`, a new export | 13.57 to 14.53 | 2.65 to 2.91 | 1.15 to 1.23 | 0.286 to 0.307 | 2.19 to 2.33 | 1.11 to 1.20 | no `-w` |
+| `-w`, a new comment | 0.108 to 0.108 | 0.091 to 0.091 | 0.048 to 0.048 | 0.042 to 0.042 | 0.025 to 0.025 | 0.395 to 0.395 | no `-w` |
 
 ### CPU time in seconds
 
-| | `tsc` 7 | `tsc-rs` 0.8.0 | `tsc-rs` | `tsc-rs --fast` | `tsrs` | `tsrs --fast` |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `-b`, TanStack Query | 19.2 | 8.2 | 4.2 | 5.1 | 4.7 | 4.2 |
-| `-b`, Effect | 87.5 | 35.3 | 16.8 | 22.1 | 20.7 | 22.3 |
-| `-b`, T3 Code | 100.6 | 33.5 | 14.4 | 13.2 | 17.0 | 28.1 |
+|  | `tsc` 7 | `tsc-rs` 0.8.0 | `tsc-rs` | `tsc-rs --fast` | `tsrs` | `tsrs --fast` | `bun check -b` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `-b`, TanStack Query | 19.2 | 8.2 | 4.2 | 5.1 | 4.7 | 4.2 | not measured |
+| `-b`, Effect | 87.5 | 35.3 | 16.8 | 22.1 | 20.7 | 22.3 | not measured |
+| `-b`, T3 Code | 100.6 | 33.5 | 14.4 | 13.2 | 17.0 | 28.1 | not measured |
 
 ### Peak memory in MB
 
-| | `tsc` 7 | `tsc-rs` 0.8.0 | `tsc-rs` | `tsc-rs --fast` | `tsrs` | `tsrs --fast` | `bun check -b` |
+|  | `tsc` 7 | `tsc-rs` 0.8.0 | `tsc-rs` | `tsc-rs --fast` | `tsrs` | `tsrs --fast` | `bun check -b` |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `-b`, TanStack Query | 1,494 | 708 | 444 | 515 | 403 | 460 | 749 |
 | `-b`, Effect | 6,285 | 4,001 | 2,060 | 2,360 | 1,776 | 2,139 | 1,564 |
@@ -201,20 +222,21 @@ The machine with 16 vCPUs, 2026-12-16, `tsc-rs` commit `9422afea8`. The times ar
 
 ### Method
 
-- `-b`: `<tool> -b --force --pretty false <configs>`. One round that does not count, then 7 rounds. Each round
-  runs each tool one time, always in the same order.
-- TanStack Query: `packages/*/tsconfig.json`. We installed it without its install scripts, and each tool
-  reports the same 751 errors in it.
-- Effect: `tsconfig.packages.json`. We renamed the plugin `@effect/language-service` in its configs, so no tool
-  runs the Effect rules.
+- `-b`: `<tool> -b --force --pretty false <configs>`. One run of each tool that does not count: we
+  compare its text, exit code and files with `tsc` 7. Then 7 rounds. Each round runs each tool one time
+  and starts with another tool.
+- TanStack Query: `packages/*/tsconfig.json`. We installed it without its install scripts. So it has
+  errors, the same ones with each tool.
+- Effect: `tsconfig.packages.json`. We renamed the plugin `@effect/language-service` in its configs, so
+  no tool runs the Effect rules.
 - T3 Code: the 5 configs without the Effect plugin, on one command line. They have no references. The tools
   write only the build info.
-- Bun: `bun check -b --force --no-pretty --all --no-script`, with a config that names the same projects. It ran
-  alone, after the other tools. It reports as many errors as `tsc` 7 (751, 0 and 1).
-- `-w`: `<tool> -w -p apps/server/tsconfig.noeffect.json --noEmit`, one session for each tool. A script adds one
-  line to `apps/server/src/config.ts` and takes the time until the tool prints "Watching for file changes."
-  There are 7 edits with a comment and 7 with an export, in turn. The first edit of a session takes about as long
-  as an edit with an export, in all tools except `tsrs`. The median does not show this.
-- We ran two sessions for `tsc` 7, `tsc-rs`, `tsc-rs --fast` and `tsrs`. The medians of the edits with an export
-  differ by less than 3%. The README has the second one. `tsc-rs` 0.8.0 ran only in the first session, and
-  `tsrs --fast` only in the second.
+- Bun: `bun check -b --force --no-pretty --all --no-script`, with a config that names the same projects.
+- `tsc` 7 reports these errors: 751 in TanStack Query, 0 in Effect and 1 in T3 Code. Bun reports 751 in
+  TanStack Query, 0 in Effect and 1 in T3 Code.
+- `-w`: `<tool> -w -p apps/server/tsconfig.noeffect.json --noEmit`, one session for each tool. A script
+  adds one line to `apps/server/src/config.ts`. It takes the time until the tool prints "Watching for
+  file changes." and then prints nothing for one second. This second is not in the time. There are 7
+  edits with a comment and 7 with an export, in turn.
+- The first edit of a session takes about as long as an edit with an export, in all tools except `tsrs`. The
+  median does not show this.
