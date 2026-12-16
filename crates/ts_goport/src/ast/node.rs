@@ -27,7 +27,7 @@
 
 use super::ast_generated::{
     CLASSES, END_FLOW_NODE, FLOW_NODE, FULL_SIGNATURE, LOCAL_SYMBOL, LOCALS, NAME_FIRST,
-    NEXT_CONTAINER, RETURN_FLOW_NODE, SYMBOL, TYPE_FIRST, WALK,
+    NEXT_CONTAINER, REQUIRED, RETURN_FLOW_NODE, SYMBOL, TYPE_FIRST, WALK,
 };
 use crate::prelude::*;
 use goport_cell::heap::{self, raw};
@@ -677,30 +677,47 @@ impl Node {
         }
     }
 
-    /// `child_slots` in the order of Go `VisitEachChild`, each with the index
-    /// of its slot. Go visits the name of a JSDoc parameter tag before the
-    /// type, also when the type is first in the text.
-    pub(super) fn visit_slots(self) -> impl Iterator<Item = (usize, (u32, u32))> {
-        let type_first = self.class_byte() == TYPE_FIRST;
-        self.child_slots().enumerate().map(move |(i, slot)| {
-            if type_first && (i == 1 || i == 2) {
-                (3 - i, (slot.0, self.slot(3 - i)))
-            } else {
-                (i, slot)
-            }
-        })
+    /// Whether a visit must not remove the child in slot `i`.
+    pub(super) fn is_required_child(self, i: usize) -> bool {
+        let i = self.name_first_slot(i);
+        REQUIRED[usize::from(self.kind().0) % REQUIRED.len()] >> i & 1 != 0
+    }
+
+    /// Slot `i`, where the name of a JSDoc parameter tag is before the type,
+    /// also when the type is first in the text.
+    fn name_first_slot(self, i: usize) -> usize {
+        if self.class_byte() == TYPE_FIRST && (i == 1 || i == 2) {
+            3 - i
+        } else {
+            i
+        }
     }
 
     /// The child fields in the order of Go `VisitEachChild`, nil fields too.
-    /// For the API encoder.
     pub fn child_fields(self) -> impl Iterator<Item = ChildField> {
+        self.fields(|i| i)
+    }
+
+    // Go: api/encoder/encoder.go:367 visitChildrenInEncodingOrder
+    /// The child fields in the order of the property mask of the API encoder,
+    /// nil fields too.
+    pub fn child_fields_in_encoding_order(self) -> impl Iterator<Item = ChildField> {
+        self.fields(move |i| self.name_first_slot(i))
+    }
+
+    /// The child fields. `order` gives the slot that comes at each place.
+    fn fields(self, order: impl Fn(usize) -> usize) -> impl Iterator<Item = ChildField> {
         let full_signature = usize::from(FULL_SIGNATURE[self.class()]);
-        self.visit_slots().map(move |(i, (hook, word))| match hook {
-            hook::MODIFIERS => ChildField::Modifiers(ModifierList::of(word)),
-            hook::SLICE => ChildField::Slice(NodeList::of(word).nodes()),
-            hook::LIST.. => ChildField::List(NodeList::of(word)),
-            _ if HEADER + 4 * i == full_signature => ChildField::FullSignature(Node::of(word)),
-            _ => ChildField::Node(Node::of(word)),
+        self.child_slots().enumerate().map(move |(i, (hook, _))| {
+            let i = order(i);
+            let word = self.slot(i);
+            match hook {
+                hook::MODIFIERS => ChildField::Modifiers(ModifierList::of(word)),
+                hook::SLICE => ChildField::Slice(NodeList::of(word).nodes()),
+                hook::LIST.. => ChildField::List(NodeList::of(word)),
+                _ if HEADER + 4 * i == full_signature => ChildField::FullSignature(Node::of(word)),
+                _ => ChildField::Node(Node::of(word)),
+            }
         })
     }
 
