@@ -350,7 +350,7 @@ impl Checker {
     /// first. In Go that is one of the check of the file itself, which goes
     /// from top to bottom. A job of another file asks for one inside. When the
     /// complete loop gives another type, only Go's order knows which one is
-    /// right.
+    /// right, so the program is checked again as Go does.
     #[cold]
     #[inline(never)]
     fn check_partial_type(&mut self, f: &FlowState, flow: FlowNodeId, found: TypeId) {
@@ -369,7 +369,7 @@ impl Checker {
         let complete = self.get_type_at_flow_node(&mut again, flow).t;
         self.shared_flows.truncate(start);
         if complete != found {
-            self.first_decides();
+            self.reach_limit();
         }
     }
 
