@@ -300,9 +300,36 @@ impl Checker {
             }
             return self.get_regular_type_of_literal_type(expr_type);
         }
-        self.job.assertion_types.insert(node, expr_type);
+        let early = CheckMode::INFERENTIAL
+            | CheckMode::SKIP_CONTEXT_SENSITIVE
+            | CheckMode::SKIP_GENERIC_FUNCTIONS;
+        if self.has_frames() && check_mode.intersects(early) {
+            self.job.early_assertion_types.insert(node, expr_type);
+        } else {
+            self.job.assertion_types.insert(node, expr_type);
+            self.job.early_assertion_types.remove(&node);
+        }
         self.check_node_deferred(node);
         self.get_type_from_type_node(type_node)
+    }
+
+    /// `call` has failed. Go checks some of its arguments not again, so an
+    /// assertion in them keeps the type of the first pass. Who reads the
+    /// signature does not see that type.
+    pub(crate) fn keep_early_assertions(&mut self, call: Node) {
+        if self.job.early_assertion_types.is_empty() {
+            return;
+        }
+        // The children of a JSX element are an argument too.
+        let is_jsx = is_jsx_opening_element(call);
+        let around = if is_jsx { call.parent() } else { call };
+        let early = &mut self.job.early_assertion_types;
+        let types = early.extract_if(|&node, _| is_node_descendant_of(node, around));
+        let types: Vec<_> = types.collect();
+        if !types.is_empty() {
+            self.job.assertion_types.extend(types);
+            self.only_for_job();
+        }
     }
 
     // Go: checker/checker.go:12551 checkAssertionDeferred

@@ -35,7 +35,7 @@ mod ls_tests;
 mod ls_userprefs;
 mod module_tests;
 mod outputpaths_tests;
-mod parsetestutil;
+pub(crate) mod parsetestutil;
 mod printer_emit;
 mod printer_misc;
 mod printer_namegenerator;

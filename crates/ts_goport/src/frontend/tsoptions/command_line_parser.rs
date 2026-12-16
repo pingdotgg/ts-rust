@@ -578,7 +578,7 @@ pub fn convert_json_option_of_enum_type(
         return (CompilerOptionsValue::Nil, Vec::new());
     };
     if let Some(val) = type_map.get(&key) {
-        return validate_json_option_value(opt, val.clone(), value_expression, source_file);
+        return validate_json_option_value(opt, val, value_expression, source_file);
     }
     (
         CompilerOptionsValue::Nil,

@@ -147,7 +147,7 @@ fn test_ordered_map_with_size_hint() {
 fn test_ordered_map_unmarshal_json() {
     let mut m: IndexMap<String, LspAny> = IndexMap::new();
     let result = json_unmarshal(br#"{"a": 1, "b": "two", "c": { "d": 4 } }"#, &mut m, &[]);
-    assert!(result.is_ok(), "{:?}", result.err().map(|e| e.message));
+    assert!(result.is_ok(), "{:?}", result.err().map(|e| e.to_string()));
 
     assert_eq!(m.len(), 3);
     assert_eq!(m.get("a").cloned().unwrap_or_default(), LspAny::Number(1.0));
@@ -157,14 +157,13 @@ fn test_ordered_map_unmarshal_json() {
     );
 
     let result = json_unmarshal(b"null", &mut m, &[]);
-    assert!(result.is_ok(), "{:?}", result.err().map(|e| e.message));
+    assert!(result.is_ok(), "{:?}", result.err().map(|e| e.to_string()));
 
     let err = json_unmarshal(br#""foo""#, &mut m, &[]).expect_err("a string is not a map");
     assert!(
-        err.message
+        err.to_string()
             .contains("cannot unmarshal non-object JSON value into Map"),
-        "{}",
-        err.message
+        "{err}"
     );
 }
 

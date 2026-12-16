@@ -380,9 +380,7 @@ fn symbol_class_error(file: &str, line: usize, class: &str, id: usize, member: &
 /// default lib path. The test system's own libs are small stubs, and Go's
 /// ids here come from the checks of the real libs.
 fn with_real_libs(files: Vec<(&str, String)>) -> TscInput {
-    let libs = ts_goport::frontend::tsoptions::LIB_FILES_SET
-        .iter()
-        .map(String::as_str)
+    let libs = ts_goport::frontend::tsoptions::lib_files()
         .chain(["lib.d.ts"])
         .filter_map(|name| {
             let text =

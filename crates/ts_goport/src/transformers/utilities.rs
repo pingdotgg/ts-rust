@@ -184,55 +184,37 @@ fn convert_binding_element_to_object_assignment_element(
 }
 
 // Go: transformers/utilities.go:169 ConvertBindingPatternToAssignmentPattern
+// Go: transformers/utilities.go:180 convertBindingElementToObjectAssignmentPattern
+// Go: transformers/utilities.go:193 convertBindingElementToArrayAssignmentPattern
 pub fn convert_binding_pattern_to_assignment_pattern(
     emit_context: &EmitContext,
     element: Node,
 ) -> Node {
-    match element.kind() {
-        SyntaxKind::ArrayBindingPattern => {
-            convert_binding_element_to_array_assignment_pattern(emit_context, element)
-        }
-        SyntaxKind::ObjectBindingPattern => {
-            convert_binding_element_to_object_assignment_pattern(emit_context, element)
-        }
-        _ => panic!("Unknown binding pattern"),
+    let f = emit_context.factory();
+    let is_array = element.kind() == SyntaxKind::ArrayBindingPattern;
+    if !is_array && element.kind() != SyntaxKind::ObjectBindingPattern {
+        panic!("Unknown binding pattern");
     }
-}
-
-// Go: transformers/utilities.go:180 convertBindingElementToObjectAssignmentPattern
-fn convert_binding_element_to_object_assignment_pattern(
-    emit_context: &EmitContext,
-    element: Node,
-) -> Node {
-    let properties: Vec<Node> = element
-        .elements()
-        .iter()
-        .map(|e| convert_binding_element_to_object_assignment_element(emit_context, e))
-        .collect();
-    let f = emit_context.factory();
-    let property_list = f.new_node_list_with_loc(&properties, element.element_list().loc());
-    let object = f.new_object_literal_expression(property_list, false /*multiLine*/);
-    emit_context.set_original(object, element);
-    emit_context.assign_comment_and_source_map_ranges(object, element);
-    object
-}
-
-// Go: transformers/utilities.go:193 convertBindingElementToArrayAssignmentPattern
-fn convert_binding_element_to_array_assignment_pattern(
-    emit_context: &EmitContext,
-    element: Node,
-) -> Node {
-    let elements: Vec<Node> = element
-        .elements()
-        .iter()
-        .map(|e| convert_binding_element_to_array_assignment_element(emit_context, e))
-        .collect();
-    let f = emit_context.factory();
-    let element_list = f.new_node_list_with_loc(&elements, element.element_list().loc());
-    let object = f.new_array_literal_expression(element_list, false /*multiLine*/);
-    emit_context.set_original(object, element);
-    emit_context.assign_comment_and_source_map_ranges(object, element);
-    object
+    let mut elements = Nodes::new();
+    for e in element.elements() {
+        elements.push(
+            f,
+            if is_array {
+                convert_binding_element_to_array_assignment_element(emit_context, e)
+            } else {
+                convert_binding_element_to_object_assignment_element(emit_context, e)
+            },
+        );
+    }
+    let list = f.new_node_list_with_loc(&elements, element.element_list().loc());
+    let pattern = if is_array {
+        f.new_array_literal_expression(list, false /*multiLine*/)
+    } else {
+        f.new_object_literal_expression(list, false /*multiLine*/)
+    };
+    emit_context.set_original(pattern, element);
+    emit_context.assign_comment_and_source_map_ranges(pattern, element);
+    pattern
 }
 
 // Go: transformers/utilities.go:206 convertBindingNameToAssignmentElementTarget

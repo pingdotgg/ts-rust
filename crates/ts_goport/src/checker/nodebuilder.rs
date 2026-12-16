@@ -115,9 +115,7 @@ fn simplify_class_declaration(
     replace_modifiers(
         f,
         class_decl,
-        f.new_modifier_list(&create_modifiers_from_modifier_flags(modifiers, &mut |k| {
-            f.new_modifier(k)
-        })),
+        f.new_modifier_list(&f.new_modifiers(modifiers)),
     )
 }
 
@@ -138,9 +136,7 @@ fn simplify_modifiers(
     replace_modifiers(
         f,
         new_decl,
-        f.new_modifier_list(&create_modifiers_from_modifier_flags(modifiers, &mut |k| {
-            f.new_modifier(k)
-        })),
+        f.new_modifier_list(&f.new_modifiers(modifiers)),
     )
 }
 
@@ -573,6 +569,17 @@ impl Checker {
             .set_print_owned();
         self.type_to_string_nodebuilder = Some(nb.clone());
         nb
+    }
+
+    /// A lost computation has printed types. Their texts are kept for each
+    /// declaration around them, and they can have parts that nobody has now.
+    pub(crate) fn forget_printed_types(&self) {
+        let Some(nb) = &self.type_to_string_nodebuilder else {
+            return;
+        };
+        for links in nb.borrow().impl_.borrow_mut().links.values_mut() {
+            links.serialized_types.clear();
+        }
     }
 
     // Go: checker/nodebuilder.go:299 Checker.getNodeBuilderEx
