@@ -595,7 +595,8 @@ impl Checker {
         types: &[TypeId],
         flags: IntersectionFlags,
     ) -> Vec<TypeId> {
-        let count = self.get_cross_product_union_size(types);
+        // Below the limit of `check_cross_product_union`.
+        let count = self.get_cross_product_union_size(types) as i32;
         let mut intersections: Vec<TypeId> = Vec::new();
         let mut constituents = types.to_vec();
         for i in 0..count {
@@ -1085,18 +1086,17 @@ impl Checker {
     }
 
     // Go: checker/checker.go:27265 getCrossProductUnionSize
-    // PORT: Go `int` is `i32` (PORTING.md), so the overflow cap is `i32::MAX`
-    // in place of `math.MaxInt`. Both are far above the 100_000 limit.
-    pub fn get_cross_product_union_size(&self, types: &[TypeId]) -> i32 {
-        let mut size: i32 = 1;
+    // PORT: Go `int` is `i64` here, as a trace shows the size.
+    pub fn get_cross_product_union_size(&self, types: &[TypeId]) -> i64 {
+        let mut size: i64 = 1;
         for &t in types {
             if t.flags().intersects(TypeFlags::UNION) {
-                let n = t.types().len() as i32;
+                let n = t.types().len() as i64;
                 // Cap the result to avoid integer overflow when computing the cross product of many large unions.
                 // In TypeScript, number overflow produces Infinity which naturally exceeds the limit check;
                 // in Go, we must guard against int wrapping to zero or negative.
-                if n > 0 && size > i32::MAX / n {
-                    return i32::MAX;
+                if n > 0 && size > i64::MAX / n {
+                    return i64::MAX;
                 }
                 size *= n;
             } else if t.flags().intersects(TypeFlags::NEVER) {
