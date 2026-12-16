@@ -19,7 +19,7 @@
 //! expression, also for one inside of a computation, as a literal type. What
 //! the computation has done before that counts for who asks for the value, and
 //! he goes on with the work after it. So a cost has its work in order, with a
-//! `RESTART` at each such place. When there are fewer than `KEPT` steps before
+//! `RESTART` at each such place. When there are fewer than `MANY` steps before
 //! it, they go away: the sum can be too small by these once, because it begins
 //! at 0 then.
 //! A small value has no cost. So the sum is a little too small when an
@@ -28,7 +28,7 @@
 use crate::checker::frames::Slot;
 use crate::checker::store_stats::Stats;
 use crate::prelude::*;
-use goport_cell::cost::{CostId, RESTART, total_of, value_of};
+use goport_cell::cost::{CostId, MANY, RESTART, total_of, value_of};
 use goport_cell::list::Word;
 
 // PERF: with 256, t3-server has 49,000 values with a cost, and one read of 150
@@ -47,9 +47,6 @@ pub fn is_time_to_count(count: u32) -> bool {
 
 /// The note of `PERIOD` instantiations. A note is a part of a `Cost`.
 const TICK: u32 = PERIOD;
-
-/// See the head of this file.
-const KEPT: u32 = 1 << 16;
 
 /// What the check of one file knows about costs.
 #[derive(Default)]
@@ -135,9 +132,8 @@ impl Checker {
         if costs.expression != expression {
             costs.expression = expression;
             costs.paid = 0;
-            self.frames.values.mark_notes(RESTART, |notes| {
-                let total = |&(_, note): &(_, u32)| u64::from(total_of(note));
-                notes.iter().map(total).sum::<u64>() >= u64::from(KEPT)
+            (self.frames.values).mark_notes(RESTART, |notes| {
+                total_of(notes.iter().map(|&(_, note)| note)) == MANY
             });
         }
     }
