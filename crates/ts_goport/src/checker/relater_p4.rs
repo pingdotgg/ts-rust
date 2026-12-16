@@ -663,6 +663,15 @@ impl Checker {
                 // The failure stays: Go answers with it when the comparison
                 // asks for the same types without a report.
             } else {
+                // Another thread can have compared them. Go counts what it
+                // compares itself.
+                if self.has_frames() {
+                    let mut rb = r.borrow_mut();
+                    if rb.relation_count <= 0 {
+                        self.reach_limit();
+                    }
+                    rb.relation_count -= 1;
+                }
                 self.reliability_flags |= entry
                     & (RelationComparisonResult::REPORTS_UNMEASURABLE
                         | RelationComparisonResult::REPORTS_UNRELIABLE);
@@ -822,10 +831,14 @@ impl Checker {
             }
             rb.expanding_flags = save_expanding_flags;
             // Go does not look into types that are nested too deep.
+            // PERF: without a store a doubt can cost a second check of the
+            // program, so there only `False` is one (vscode: 2.8 to 1.0 s).
             if expanding_flags.is_unsure()
                 && !save_expanding_flags.is_unsure()
-                && (result != Ternary::TRUE
-                    || propagating_variance_flags != RelationComparisonResult::NONE)
+                && (result == Ternary::FALSE
+                    || self.has_frames()
+                        && (result != Ternary::TRUE
+                            || propagating_variance_flags != RelationComparisonResult::NONE))
             {
                 self.open_doubt(rb);
             }
@@ -847,12 +860,15 @@ impl Checker {
         } else {
             // A false result goes straight into global cache (when something is false under
             // assumptions it will also be false without assumptions)
-            // In a store the flags must not depend on who was the first, and a
-            // comparison that reports errors can look at more and get more flags.
+            let failed = RelationComparisonResult::FAILED | propagating_variance_flags;
             let mut rb = r.borrow_mut();
             if !(report_errors && self.has_frames()) {
-                let failed = RelationComparisonResult::FAILED | propagating_variance_flags;
                 self.keep_relation(&mut rb.doubt, kind, id, failed);
+            } else if entry == RelationComparisonResult::NONE && rb.doubt.is_none() {
+                // A comparison that reports errors can look at more and get
+                // more flags. In a store they must not depend on who was the
+                // first, so only this job knows the failure.
+                self.set_for_job(Related(kind, id), failed);
             }
             rb.relation_count -= 1;
             drop(rb);
