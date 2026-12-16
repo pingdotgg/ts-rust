@@ -949,7 +949,7 @@ impl Checker {
                         {
                             // A circle of interfaces (TS2310): the one that is
                             // asked for first decides which get a `this` type.
-                            self.reach_limit();
+                            self.first_decides();
                         }
                         if declared.as_interface_type().this_type().is_some() {
                             return false;

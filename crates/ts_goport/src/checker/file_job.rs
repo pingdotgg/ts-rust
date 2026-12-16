@@ -284,6 +284,11 @@ impl FileJob {
             .map(|(error, &reach)| (error, reach == Reach::All))
     }
 
+    /// The `shared_errors` that their files have in any case.
+    pub(crate) fn public_errors(&self) -> impl Iterator<Item = (&Diagnostic, bool)> {
+        self.shared_errors().filter(|&(_, is_public)| is_public)
+    }
+
     /// The fact that has found an error or added a callback is public.
     pub(super) fn make_public(&mut self, found: Found) {
         match found {
@@ -388,8 +393,7 @@ impl Checker {
     /// of the first check are there, so it does not find their errors.
     pub(crate) fn begin_file_again(&mut self, file: Node, first: &FileJob) {
         self.begin_file(file);
-        let errors = first.shared_errors().filter(|(_, is_public)| *is_public);
-        let errors = errors.map(|(error, _)| error.clone());
+        let errors = first.public_errors().map(|(error, _)| error.clone());
         self.job.add_public_errors(errors);
     }
 

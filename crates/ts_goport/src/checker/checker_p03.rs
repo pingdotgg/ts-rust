@@ -278,7 +278,7 @@ impl Checker {
     /// Fast mode: true when `node` is not in the file that this checker
     /// checks now.
     pub fn is_foreign_file_node(&self, node: Node) -> bool {
-        crate::fast_mode::enabled() && get_source_file_of_node(node) != self.checking_file
+        self.is_fast() && get_source_file_of_node(node) != self.checking_file
     }
 
     // Go: checker/checker.go:2299 checkSourceElements
