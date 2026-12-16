@@ -142,7 +142,7 @@ impl Checker {
                 .any(|(kind, most)| kind == ANY_KIND || most + count(kind) >= 3)
         };
         let is_nested = [ExpandingFlags::SOURCE, ExpandingFlags::TARGET]
-            .map(|side| r.expanding_flags.intersects(side));
+            .map(|side| r.expanding_flags.intersects(side | side.unsure()));
         if (0..2).any(|i| !is_nested[i] && !has_three(i)) {
             return false;
         }

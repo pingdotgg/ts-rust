@@ -758,7 +758,14 @@ impl Checker {
         // PORT: one borrow for the stack pushes. The borrow is held across
         // isDeeplyNestedType, which cannot reach `r` (it is not in the
         // relater pool while in use).
-        let (maybe_start, save_expanding_flags, expanding_flags, questions, save_failures) = {
+        let (
+            maybe_start,
+            save_expanding_flags,
+            expanding_flags,
+            questions,
+            save_failures,
+            open_end,
+        ) = {
             let mut guard = r.borrow_mut();
             // Reborrow so the stack and its ids can be borrowed apart.
             let rb = &mut *guard;
@@ -778,6 +785,7 @@ impl Checker {
             let maybe_start = rb.maybe_keys.len() as i32;
             rb.push_maybe_key(id, self.now());
             let save_expanding_flags = rb.expanding_flags;
+            let mut new_flags = ExpandingFlags::NONE;
             let save_failures = (
                 std::mem::take(&mut rb.deepest_failure),
                 rb.failed_parts.len(),
@@ -798,7 +806,8 @@ impl Checker {
                         3,
                         is_nested,
                     );
-                    rb.expanding_flags |= nested.answer(&rb.doubt);
+                    new_flags |= nested;
+                    rb.expanding_flags |= nested.answer(&rb.doubt, true);
                 }
             }
             if recursion_flags.intersects(RecursionFlags::TARGET) {
@@ -817,15 +826,18 @@ impl Checker {
                         3,
                         is_nested,
                     );
-                    rb.expanding_flags |= nested.answer(&rb.doubt);
+                    new_flags |= nested;
+                    rb.expanding_flags |= nested.answer(&rb.doubt, true);
                 }
             }
+            let open_end = rb.begin_open_end(new_flags);
             (
                 maybe_start,
                 save_expanding_flags,
                 rb.expanding_flags,
                 rb.questions,
                 save_failures,
+                open_end,
             )
         };
         let save_reliability_flags = self.reliability_flags;
@@ -833,8 +845,8 @@ impl Checker {
         // Go `defer tr.Push(...)()` in the else branch: the event ends when
         // the function returns.
         let mut _trace: Option<crate::tracing::Pop> = None;
-        let result = if expanding_flags.contains(ExpandingFlags::BOTH) {
-            if expanding_flags.intersects(ExpandingFlags::CUT) && !r.borrow_mut().fails_test() {
+        let mut result = if expanding_flags.contains(ExpandingFlags::BOTH) {
+            if r.borrow_mut().is_cut_a_sign(expanding_flags) {
                 self.first_decides();
             }
             if let Some(tr) = self.tracer {
@@ -866,6 +878,15 @@ impl Checker {
             });
             self.structured_type_related_to(r, source, target, report_errors, intersection_state)
         };
+        let is_open_end = open_end.is_some();
+        if let Some(end) = open_end {
+            let mut rb = r.borrow_mut();
+            result = rb.finish_open_end(end, result, maybe_start as usize);
+            self.depends_on(rb.maybe_keys[0].1);
+            if rb.relates_more() {
+                self.reliability_flags = RelationComparisonResult::NONE;
+            }
+        }
         let propagating_variance_flags = self.reliability_flags;
         self.reliability_flags |= save_reliability_flags;
         let (at_depth_zero, deepest_failure) = {
@@ -890,6 +911,7 @@ impl Checker {
             // program, so there only `False` is one (vscode: 2.8 to 1.0 s).
             if expanding_flags.0 > ExpandingFlags::BOTH.0
                 && (result == Ternary::FALSE
+                    || is_open_end
                     || self.has_frames()
                         && (expanding_flags.contains(ExpandingFlags::BOTH)
                             || propagating_variance_flags != RelationComparisonResult::NONE))

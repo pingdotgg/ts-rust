@@ -85,6 +85,8 @@ pub struct JobOrder {
     /// `Checker::guess` runs until the job has done so much work. 0: it has no
     /// answer.
     pub guess: Cell<Option<u32>>,
+    /// The same for its types (`Checker::type_count`), or 0.
+    pub guess_types: u32,
     /// A trial has found that a value needs itself which was in evaluation before
     /// it (`Checker::try_out`).
     pub closes_cycle: bool,
