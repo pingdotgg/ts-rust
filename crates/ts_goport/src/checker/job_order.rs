@@ -49,6 +49,8 @@ pub struct JobOrder {
     pub constraints: Notes<ConstraintOfJob>,
     /// One of `constraints` has `needs_order`.
     pub has_own_constraints: bool,
+    /// `Checker::try_constraint_of_start` runs.
+    pub tries_constraint: bool,
     /// Where the order of the types of other jobs decides, this check takes them
     /// as nested (`Checker::order_is_open`).
     pub in_other_order: bool,
