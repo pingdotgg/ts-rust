@@ -543,8 +543,6 @@ impl NewProgram {
                 dependencies: contents.get_runtime_dependency_names(),
             });
         }
-        // The order of the files in the map is not the same in two runs.
-        packages.sort_by(|a, b| a.directory.cmp(&b.directory));
         SymlinkCacheSeed {
             known_symlinks,
             resolutions: self.noted_resolutions.clone(),
