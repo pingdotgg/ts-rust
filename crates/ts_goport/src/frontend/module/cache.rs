@@ -158,14 +158,14 @@ impl TypeRefDirectiveResolutionCache {
 // map), and the entry holds the options `Rc` that owns it.
 #[derive(Default)]
 pub struct ParsedPatternsCache {
-    pub cache: RefCell<FxHashMap<usize, (Rc<CompilerOptions>, Rc<ParsedPatterns>)>>,
+    pub cache: RefCell<FxHashMap<usize, (Arc<CompilerOptions>, Rc<ParsedPatterns>)>>,
 }
 
 impl ParsedPatternsCache {
     // Go: module/cache.go:55 parsedPatternsCache.Get
     // PORT: Go takes `compilerOptions.Paths`; this takes the options that
     // own it (see the type).
-    pub fn get(&self, compiler_options: &Rc<CompilerOptions>) -> Rc<ParsedPatterns> {
+    pub fn get(&self, compiler_options: &Arc<CompilerOptions>) -> Rc<ParsedPatterns> {
         let path_mappings = compiler_options.paths.as_ref();
         let key = path_mappings.map_or(0, |path_mappings| {
             std::ptr::from_ref(path_mappings) as usize
@@ -199,7 +199,7 @@ impl ParsedPatternsCache {
 // has interior mutability, like the Go `SyncMap`. Go shares the
 // `*ResolutionData`; here it is `Rc<ResolutionData>`.
 pub struct ResolutionData {
-    pub compiler_options: Rc<CompilerOptions>,
+    pub compiler_options: Arc<CompilerOptions>,
     pub typings_location: String,
     pub project_name: String,
     // tsgo#4712: the content mapper extensions.
@@ -1555,7 +1555,7 @@ mod tests {
             fs: osvfs_fs(),
             current_directory: dir.to_string(),
         });
-        let options = Rc::new(CompilerOptions {
+        let options = Arc::new(CompilerOptions {
             module: ModuleKind::ES_NEXT,
             module_resolution: ModuleResolutionKind::BUNDLER,
             ..Default::default()

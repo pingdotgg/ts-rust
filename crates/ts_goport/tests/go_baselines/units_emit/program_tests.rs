@@ -1045,7 +1045,7 @@ fn new_content_mapper_program_with_options(
     let config = ParsedCommandLine {
         parsed_config: ParsedOptions {
             file_names: root_files.iter().map(|name| (*name).to_string()).collect(),
-            compiler_options: Rc::new(options),
+            compiler_options: Arc::new(options),
             content_mappers: vec![Rc::new(contentmapper::Mapper {
                 definition: contentmapper::Definition {
                     package: "vue".to_string(),

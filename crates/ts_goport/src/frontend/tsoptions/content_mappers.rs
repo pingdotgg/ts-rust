@@ -29,7 +29,7 @@ pub fn resolve_content_mapper_manifest(
     });
     let resolver = new_resolver(ResolverOptions {
         host: Some(resolver_host),
-        compiler_options: Some(Rc::new(CompilerOptions {
+        compiler_options: Some(Arc::new(CompilerOptions {
             module_resolution: ModuleResolutionKind::BUNDLER,
             ..Default::default()
         })),
