@@ -1954,7 +1954,7 @@ impl Checker {
                 return;
             }
             self.undo_job(mark);
-            self.forget_specifiers(lookups);
+            forget_lookups(lookups);
             // The statement counts from 0 again, also what it has paid.
             self.frames.costs.get_mut().forget();
         }
@@ -1964,11 +1964,7 @@ impl Checker {
     /// `lookup_count` was `count`.
     pub(super) fn forget_specifiers(&mut self, count: usize) {
         forget_lookups(count);
-        // It has the specifiers, and would find them without a lookup.
-        self.type_to_string_nodebuilder = None;
-        // When a printed type has asked, the end of its print frees also the
-        // nodes of the next builder, and tells only its own one.
-        pin_print_scope();
+        self.forget_printed_types();
     }
 
     /// `run_statement` in two parts, for the transforms of an emit: they borrow
