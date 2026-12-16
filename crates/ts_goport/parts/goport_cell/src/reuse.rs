@@ -36,7 +36,7 @@ pub(crate) const fn mode() -> Reuse {
 }
 
 #[cfg(any(debug_assertions, feature = "stress"))]
-pub(crate) use on::{Places, chunk, mode, start};
+pub(crate) use on::{Places, chunk, give_chunk, mode};
 
 #[cfg(any(debug_assertions, feature = "stress"))]
 mod on {
@@ -52,37 +52,45 @@ mod on {
         Reuse::Now,
         Reuse::Last,
     ];
-    static MODE: AtomicU8 = AtomicU8::new(0);
+    /// The number in `MODES`, or `UNREAD`.
+    static MODE: AtomicU8 = AtomicU8::new(UNREAD);
+    const UNREAD: u8 = u8::MAX;
 
     #[inline]
     pub(crate) fn mode() -> Reuse {
-        MODES[MODE.load(Relaxed) as usize]
+        match MODE.load(Relaxed) {
+            UNREAD => read(),
+            mode => MODES[mode as usize],
+        }
     }
 
-    /// Reads the switch before the first object is made.
-    pub(crate) fn start() {
-        // Not `std::env`: it allocates, and this runs before `main`.
-        #[cfg(unix)]
-        {
-            // SAFETY: the name ends with a zero byte. No other thread runs yet,
-            // so the text does not change.
-            #[allow(unsafe_code)]
-            let value = unsafe {
-                let value = libc::getenv(c"GOPORT_REUSE".as_ptr());
-                if value.is_null() {
-                    return;
-                }
-                std::ffi::CStr::from_ptr(value)
-            };
-            let mode = match value.to_bytes() {
-                b"never" => 1,
-                b"fill" => 2,
-                b"now" => 3,
-                b"last" => 4,
-                _ => 0,
-            };
-            MODE.store(mode, Relaxed);
-        }
+    #[cold]
+    fn read() -> Reuse {
+        // Not `std::env`: it allocates, and the allocator asks for the mode.
+        #[cfg(not(windows))]
+        #[allow(unsafe_code)]
+        let value = {
+            unsafe extern "C" {
+                fn getenv(name: *const std::ffi::c_char) -> *const std::ffi::c_char;
+            }
+            // SAFETY: the name ends with a zero byte, and so does the value.
+            // Nothing changes the environment of a test.
+            unsafe {
+                let value = getenv(c"GOPORT_REUSE".as_ptr());
+                (!value.is_null()).then(|| std::ffi::CStr::from_ptr(value).to_bytes())
+            }
+        };
+        #[cfg(windows)]
+        let value: Option<&[u8]> = None;
+        let mode = match value {
+            Some(b"never") => 1,
+            Some(b"fill") => 2,
+            Some(b"now") => 3,
+            Some(b"last") => 4,
+            _ => 0,
+        };
+        MODE.store(mode, Relaxed);
+        MODES[mode as usize]
     }
 
     /// The objects of a `Bump`: the place and the units of each one.
@@ -155,9 +163,12 @@ mod on {
         }
     }
 
-    /// The last chunk of a file that is gone with at least `pages` pages, and
-    /// how many it has.
-    pub(crate) fn chunk(pages: u32) -> Option<(u32, u32)> {
+    /// For a new chunk of a file: the last chunk of a file that is gone with at
+    /// least `pages` pages, and how many it has.
+    pub(crate) fn chunk(owner: u32, pages: u32) -> Option<(u32, u32)> {
+        if owner == 0 {
+            return None;
+        }
         let mut chunks = lock(&CHUNKS);
         let i = chunks.iter().rposition(|&(_, n)| n >= pages)?;
         Some(chunks.remove(i))
@@ -168,6 +179,3 @@ mod on {
         lock(&CHUNKS).push((page, pages));
     }
 }
-
-#[cfg(any(debug_assertions, feature = "stress"))]
-pub(crate) use on::give_chunk;

@@ -384,8 +384,6 @@ pub(crate) fn check_nil_write(address: usize) {
 /// nil handle can be read at any time. A 32-bit target needs no start.
 #[cfg(target_pointer_width = "64")]
 extern "C" fn init() {
-    #[cfg(any(debug_assertions, feature = "stress"))]
-    reuse::start();
     #[cfg(target_os = "linux")]
     crate::thp::before_main();
     if !region::start() || region_pages(OWNER_PAGES + KNOWN_PAGES) != FIRST {
@@ -1232,7 +1230,7 @@ impl Bump {
             // takes one page and a checker takes large chunks.
             let pages = need.max((self.pages.get() / 4).min(MAX_CHUNK_PAGES));
             #[cfg(any(debug_assertions, feature = "stress"))]
-            let (chunk, pages) = match reuse::chunk(pages).filter(|_| self.owner != 0) {
+            let (chunk, pages) = match reuse::chunk(self.owner, pages) {
                 Some((page, pages)) => {
                     write_all(page * PAGE_UNITS, (page + pages) * PAGE_UNITS, 0);
                     (page * PAGE_UNITS, pages)
