@@ -3333,6 +3333,13 @@ class Fuzz:
             st["go unstable"] += 1
             self.save(program, mode, seed, found, "go-unstable", go)
             return
+        if mode == "build" and our.state == "ok":
+            # Two projects of one build write the same file, or one reads what the other writes: the time decides, also in Go.
+            one = program.but(args=[*program.args, "--builders", "1"])
+            if not compare(lab.ask("go", one, mode), lab.ask("ours", one, mode)):
+                st["order of projects"] += 1
+                self.save(program, mode, seed, [("order of projects", *f[1:]) for f in found], "go-unstable", go)
+                return
         keys = {k for k, _, _ in found}
         results = [our, *(lab.ask("ours", program, mode, seed) for _ in range(3))]
         same = [bool({short(k) for k, _, _ in compare(go, r)} & {short(k) for k in keys}) for r in results]
