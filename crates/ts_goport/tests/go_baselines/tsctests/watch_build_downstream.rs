@@ -65,7 +65,7 @@ fn config_changes_leave_one_downstream_task() {
                     kind: EventKind::Update,
                     path: format!("{PROJECT}/app/tsconfig.json"),
                 }]);
-                w.do_cycle();
+                w.do_cycle(&context::background());
                 let out = sys.output_text();
                 assert!(
                     out.contains("Found 0 errors. Watching for file changes."),

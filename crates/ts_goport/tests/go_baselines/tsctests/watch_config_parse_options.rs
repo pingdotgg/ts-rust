@@ -73,7 +73,7 @@ fn run(args: &[&str]) {
             kind: EventKind::Update,
             path: format!("{PROJECT}/{path}"),
         }]);
-        w.do_cycle();
+        w.do_cycle(&context::background());
         let out = sys.output_text();
         let summary = match errors {
             0 => "Found 0 errors. Watching for file changes.".to_string(),

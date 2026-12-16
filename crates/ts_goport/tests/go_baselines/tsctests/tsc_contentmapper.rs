@@ -1,7 +1,8 @@
 //! Port of the typescript-go `internal/execute/tsctests/tsc_test.go` content
 //! mapper tests (tsgo#4712): `TestTscContentMapperEmit`,
 //! `TestTscContentMapperExplainFiles`, `TestTscContentMapperOptionDiagnostics`,
-//! `TestTscContentMapperFailures` and `TestTscContentMapperSynthesized`.
+//! `TestTscContentMapperFailures` and `TestTscContentMapperSynthesized`, and of
+//! `contentmapper_inclusion_test.go`: `TestTscContentMapperInclusion`.
 //!
 //! PORT: Go backtick literals in `stringtestutil.Dedent` keep their relative
 //! indentation here (a Go tab is 4 spaces after `Dedent`). The other
@@ -235,4 +236,67 @@ fn tsc_content_mapper_synthesized() {
         ..Default::default()
     }];
     run_tsc_inputs("contentMapperSynthesized", inputs, WatchFilter::NonWatch);
+}
+
+// Go: contentmapper_inclusion_test.go:8 TestTscContentMapperInclusion
+#[test]
+fn tsc_content_mapper_inclusion() {
+    let inputs = [false, true].map(|rewrite| {
+        let mut config = r#"{
+				"compilerOptions": { "outDir": "./dist", "declaration": true, "module": "preserve", "allowArbitraryExtensions": true },
+				"contentMappers": [{ "package": "mapper", "include": ["**/blob.toml"] }]
+			}"#
+        .to_string();
+        let mut manifest = r#"{
+				"name": "mapper", "version": "1.0.0",
+				"typescript": { "contentMapper": { "exec": ["verbatim-mapper"], "extensions": [".toml"] } }
+			}"#
+        .to_string();
+        if rewrite {
+            config = config.replace(
+                r#""declaration": true"#,
+                r#""declaration": true, "rewriteRelativeImportExtensions": true"#,
+            );
+            manifest = manifest.replace(
+                r#""extensions": [".toml"]"#,
+                r#""extensions": [".toml"], "outputExtensions": {".toml": ".js"}"#,
+            );
+        }
+        TscInput {
+            sub_scenario: if rewrite {
+                "filtered files rewrite but unclaimed imports keep their extension"
+            } else {
+                "manifest extensions with a narrowing include and declaration fallback"
+            }
+            .to_string(),
+            files: files! {
+                "/home/src/workspaces/project/tsconfig.json" => config,
+                "/home/src/workspaces/project/node_modules/mapper/package.json" => manifest,
+                "/home/src/workspaces/project/index.ts" => r#"
+				export { value } from "./blob.toml";
+				export { other } from "./other.toml";
+				export { packaged } from "./node_modules/pkg/blob.toml";
+				export { ambient } from "./ambient.toml";
+				export { declarationOnly } from "./declarationOnly.toml";
+				export const load = (path: string) => import(path);
+				"#,
+                "/home/src/workspaces/project/blob.toml" => "export const value = 1;",
+                "/home/src/workspaces/project/other.toml" => "not TypeScript",
+                "/home/src/workspaces/project/other.d.toml.ts" => r#"export declare const other: "declaration";"#,
+                "/home/src/workspaces/project/declarationOnly.d.toml.ts" => r#"export declare const declarationOnly: "declaration";"#,
+                "/home/src/workspaces/project/ambient.toml" => "not TypeScript",
+                "/home/src/workspaces/project/ambient.d.ts" => r#"interface Promise<T> {}
+declare var Promise: { new <T>(): Promise<T> };
+declare module "*.toml" { export const ambient: string; }"#,
+                "/home/src/workspaces/project/node_modules/pkg/blob.toml" => "export const packaged = true;",
+            },
+            command_line_args: argv(&["--runExternalCode", "--listFiles"]),
+            ..Default::default()
+        }
+    });
+    run_tsc_inputs(
+        "contentMapperInclusion",
+        inputs.into(),
+        WatchFilter::NonWatch,
+    );
 }
