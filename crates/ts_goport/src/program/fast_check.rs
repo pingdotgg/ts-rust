@@ -774,9 +774,7 @@ impl Pass {
                 })
         };
         if let Some(LaterError { job, file, .. }) = state.later_errors.iter().find(hidden) {
-            Stats::add_redo(|| {
-                format!("{}: hides an error that {} met", name(*file), name(*job))
-            });
+            Stats::add_redo(|| format!("{}: hides an error that {} met", name(*file), name(*job)));
             return false;
         }
         // The emit asks for the errors again, when all files are checked.
