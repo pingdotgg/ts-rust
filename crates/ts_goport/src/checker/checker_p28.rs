@@ -8,6 +8,7 @@ use crate::checker::relater_p3::{TemplateLiteralEnds, text_ends};
 use crate::checker::union_runs::INCLUDES_FRESH_LITERAL;
 use crate::jsnum::{Number, PseudoBigInt};
 use crate::prelude::*;
+use goport_cell::list::Str;
 use smallvec::SmallVec;
 use std::hash::Hasher;
 
@@ -23,6 +24,9 @@ fn union_object_flags(includes: TypeFlags) -> ObjectFlags {
         ObjectFlags::NONE
     })
 }
+/// The bytes of the longest text that is a name at once
+/// (`Checker::get_type_of_literal_text`).
+const LONG_TEXT: usize = 1 << 10;
 
 impl Checker {
     // Go: checker/checker.go:25626 newUniqueESSymbolType
@@ -590,7 +594,7 @@ impl Checker {
     pub fn get_regular_type_of_literal_type(&mut self, t: TypeId) -> TypeId {
         let flags = t.flags();
         if flags.intersects(TypeFlags::FRESHABLE) {
-            return t.as_literal_type().regular_type();
+            return t.regular_type();
         }
         if flags.intersects(TypeFlags::UNION) {
             let mut regular = t.as_union_type().regular_union_type().plain();
@@ -611,8 +615,12 @@ impl Checker {
         if flags.intersects(TypeFlags::FRESHABLE) {
             let mut fresh = t.as_literal_type().fresh_type().plain();
             if fresh.is_nil() {
-                let value = t.as_literal_type().literal_value();
-                fresh = self.new_literal_type(flags, value, t);
+                let text = t.unnamed_text();
+                fresh = if text.is_empty() {
+                    self.new_literal_type(flags, t.literal_value(), t)
+                } else {
+                    self.new_long_string_literal_type(text, t)
+                };
                 fresh.set_symbol(t.symbol());
                 fresh.fresh_type().init(fresh);
                 fresh = t.fresh_type().put(fresh, self.has_frames());
@@ -633,14 +641,49 @@ impl Checker {
         if let Some(t) = self.tables.string_literal_types.get(value) {
             return t;
         }
-        let t = self.new_literal_type(
-            TypeFlags::STRING_LITERAL,
-            Some(LiteralValue::String(value)),
-            TypeId::NIL,
-        );
+        let t = if value.len() > LONG_TEXT {
+            self.get_long_string_literal_type(value.as_str())
+        } else {
+            self.new_literal_type(
+                TypeFlags::STRING_LITERAL,
+                Some(LiteralValue::String(value)),
+                TypeId::NIL,
+            )
+        };
         self.tables
             .string_literal_types
             .insert(&self.heap, value, t)
+    }
+
+    /// `get_string_literal_type` for the text of a node.
+    ///
+    /// PORT: a long text becomes a name only when code reads the value of the
+    /// type (`TypeId::literal_text`). A name is never freed, and in an editor
+    /// each key gives another text.
+    #[inline]
+    pub fn get_type_of_literal_text(&mut self, text: &str) -> TypeId {
+        if text.len() > LONG_TEXT {
+            return self.get_long_string_literal_type(text);
+        }
+        self.get_string_literal_type(text)
+    }
+
+    fn get_long_string_literal_type(&mut self, text: &str) -> TypeId {
+        let key = text_key(text);
+        if let Some(t) = self.tables.long_string_literal_types.get(key) {
+            return t;
+        }
+        let t = self.new_long_string_literal_type(self.heap.str(text), TypeId::NIL);
+        self.tables
+            .long_string_literal_types
+            .insert(&self.heap, key, t)
+    }
+
+    fn new_long_string_literal_type(&mut self, text: Str, regular_type: TypeId) -> TypeId {
+        let value = Some(LiteralValue::String(Name::EMPTY));
+        let t = self.new_literal_type(TypeFlags::STRING_LITERAL, value, regular_type);
+        t.set_long_text(text);
+        t
     }
 
     // Go: checker/checker.go:25902 getNumberLiteralType
@@ -680,12 +723,7 @@ impl Checker {
 
     // Go: checker/checker.go:25934 getStringLiteralValue
     pub fn get_string_literal_value(&self, t: TypeId) -> &'static str {
-        let literal = t.as_literal_type();
-        assert!(
-            literal.literal_kind() == LiteralKind::String,
-            "interface conversion: interface {{}} is not string"
-        );
-        literal.literal_text().as_str()
+        crate::checker::literal_string_value(t).as_str()
     }
 
     // PORT: perf, no Go function. True when the string literal type `t` has
@@ -1011,7 +1049,7 @@ impl Checker {
         if !flags.intersects(TypeFlags::UNION) {
             return f(self, t);
         }
-        let origin = t.as_union_type().origin();
+        let origin = t.origin();
         let types = if origin.is_some() && origin.flags().intersects(TypeFlags::UNION) {
             origin.types()
         } else {

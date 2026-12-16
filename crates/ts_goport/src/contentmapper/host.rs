@@ -10,6 +10,8 @@ use crate::contentmapper::prelude::*;
 
 use crate::flags_macros::go_enum;
 use crate::locale::Locale;
+use crate::switch::THREADS;
+use std::cell::Cell;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -264,6 +266,7 @@ impl InitializeError {
                 gostd::strconv::quote(&self.command),
                 self.detail
             ),
+            _ if !THREADS => unreachable!("wasm starts no process"),
             InitializeErrorKind::PROCESS_EXIT => format!(
                 "content mapper process exited before initialization with code {}",
                 self.exit_code
@@ -495,24 +498,63 @@ pub trait Host {
     // configuration state; the caller must close the returned Project.
     // PORT: Go returns a nil Project after Close; that is `None`.
     fn project(&self, spec: ProjectSpec) -> Option<Rc<dyn Project>>;
-    // Acquire retains the processes for the given mapper identities until the returned lease is released.
-    // Acquiring a mapper does not start its process; processes remain lazy until Transform is called.
-    // PORT: Go returns a `sync.OnceFunc`; the release can be called again
-    // and only its first call releases.
-    fn acquire(&self, mappers: &[Rc<Mapper>]) -> Rc<dyn Fn()>;
     // SetLocale updates the locale used to initialize mapper processes. Existing processes are stopped
     // and respawned lazily so subsequent transforms use the new locale.
     fn set_locale(&self, locale: Locale);
+    // Close shuts down every mapper process the host spawned.
+    fn close(&self) -> std::result::Result<(), GoError>;
+}
+
+/// The methods of Go `Host` that only its tests call. They use the other
+/// methods, so a program without them has no code for them.
+impl dyn Host {
+    // Go: contentmapper/hostimpl.go:738 host.Acquire
+    // Acquire retains the processes for the given mapper identities until the returned lease is released.
+    // Acquiring a mapper does not start its process; processes remain lazy until Transform is called.
+    // PORT: Go counts the references of the identities; here a project that
+    // is never opened holds them. Go returns a `sync.OnceFunc`; the release
+    // can be called again and only its first call releases.
+    #[must_use]
+    pub fn acquire(&self, mappers: &[Rc<Mapper>]) -> Rc<dyn Fn()> {
+        let mut unique: IndexMap<String, Rc<Mapper>> = IndexMap::new();
+        for mapper in mappers {
+            unique
+                .entry(mapper.identity())
+                .or_insert_with(|| mapper.clone());
+        }
+        let project = Cell::new(self.project(ProjectSpec {
+            mappers: unique.into_values().collect(),
+            ..Default::default()
+        }));
+        Rc::new(move || {
+            if let Some(project) = project.take() {
+                let _ = project.close();
+            }
+        })
+    }
+
+    // Go: contentmapper/hostimpl.go:763 host.Transform
     // Transform maps a content-mapped source file to virtual TypeScript using the given content mapper
     // in a short-lived project with default compiler options.
     //
     // A non-nil error indicates the mapper itself failed to produce a result — for example the
     // host hit a broken pipe, a process crash, or could not deserialize the mapper's response.
-    fn transform(
+    pub fn transform(
         &self,
         mapper: &Rc<Mapper>,
         request: Request,
-    ) -> std::result::Result<Result, GoError>;
-    // Close shuts down every mapper process the host spawned.
-    fn close(&self) -> std::result::Result<(), GoError>;
+    ) -> std::result::Result<Result, GoError> {
+        // Go calls a method on the nil interface that a closed host returns.
+        let project = self
+            .project(ProjectSpec {
+                config_file_name: String::new(),
+                mappers: vec![mapper.clone()],
+                compiler_options: Some(Rc::new(CompilerOptions::default())),
+            })
+            .expect("runtime error: invalid memory address or nil pointer dereference");
+        let result = project.transform(mapper, request);
+        // Go: defer project.Close()
+        let _ = project.close();
+        result
+    }
 }

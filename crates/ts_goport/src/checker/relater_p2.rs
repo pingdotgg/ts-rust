@@ -104,6 +104,15 @@ impl LongList {
     }
 }
 
+/// The last parameter of a signature with a rest parameter. The list of
+/// `/** @overload @param {...any} this */` is empty, and there Go stops.
+pub(super) fn last_parameter(signature: SignatureId) -> SymbolId {
+    let Some(&last) = signature.parameters().last() else {
+        crate::core::go_panic("runtime error: index out of range [-1]".to_string());
+    };
+    last
+}
+
 /// Go `!(prop.Flags&Optional != 0 || prop.CheckFlags&CheckFlagsPartial != 0)`.
 fn is_required_property(property: SymbolId) -> bool {
     !property.flags().intersects(SymbolFlags::OPTIONAL)
@@ -979,7 +988,7 @@ impl Checker {
         // of the program computed. They are the same in each checker: Go
         // restarts a circular computation from its smallest symbol for that
         // (see below). The checkers of a store have one slot.
-        let shared = crate::fast_mode::enabled()
+        let shared = self.is_fast()
             && !self.has_frames()
             && self.tracer.is_none()
             && !symbol.declarations().is_empty();
@@ -1233,12 +1242,18 @@ impl Checker {
         if self.open_variances.test != VarianceTest::None {
             return;
         }
-        if first != symbol {
+        let same_as_first = self.find_variance_links(symbol).same_as_first();
+        let is_right = first == symbol || same_as_first.ready().is_some();
+        if !is_right {
             self.never_final();
-            if !self.has_checked(Once::Variances, first) {
-                self.first_decides();
-            }
-        } else if self.variance_stack.is_empty() && !self.has_checked(Once::Variances, first) {
+        }
+        // The first type of the group that this file asks for decides.
+        if self.has_checked(Once::Variances, first) {
+            return;
+        }
+        if !is_right {
+            self.first_decides();
+        } else if self.variance_stack.is_empty() {
             let _ = self.first_check(Once::Variances, first);
         }
     }
@@ -1309,8 +1324,9 @@ impl Checker {
                 .all(|i| self.try_variances(VarianceTest::None, |c| is_right(c, i, all_open)))
         });
         let mut right_after = vec![is_proved; group.len()];
-        // Few groups need this. A large one takes too long.
-        if !is_proved && group.len() <= 16 {
+        // Few groups need this. A large one takes too long: 20 ms for 17 types
+        // of a table library, 200 ms for 27 of a server.
+        if !is_proved && group.len() <= 20 {
             for (it, is_right) in group.iter().zip(&mut right_after) {
                 *is_right = self.try_variances(VarianceTest::First, |c| is_same(c, it));
             }
@@ -1333,8 +1349,12 @@ impl Checker {
         let is_right = right_after.iter().all(|&is_right| is_right);
         for ((it, &variances), right_after) in group.iter().zip(&found).zip(right_after) {
             let _ = self.set(slot(self, it), variances);
-            if !is_right && (!right_after || it.symbol == first) {
-                let _ = self.set(self.find_variance_links(it.symbol).first(), first);
+            if !is_right {
+                let links = self.find_variance_links(it.symbol);
+                let _ = self.set(links.first(), first);
+                if right_after {
+                    let _ = self.set(links.same_as_first(), 1);
+                }
             }
         }
         frame
@@ -1980,7 +2000,7 @@ impl Checker {
     pub fn get_parameter_count(&mut self, signature: SignatureId) -> i32 {
         let length = signature.parameters().len() as i32;
         if self.signature_has_rest_parameter(signature) {
-            let last = signature.parameters()[(length - 1) as usize];
+            let last = last_parameter(signature);
             let rest_type = self.get_type_of_symbol(last);
             if self.is_tuple_type(rest_type) {
                 let tuple = rest_type.target_tuple_type();
@@ -2035,7 +2055,7 @@ impl Checker {
         let mut min_argument_count: i32 = -1;
         if self.signature_has_rest_parameter(signature) {
             let parameters_len = signature.parameters().len();
-            let last = signature.parameters()[parameters_len - 1];
+            let last = last_parameter(signature);
             let rest_type = self.get_type_of_symbol(last);
             if self.is_tuple_type(rest_type) {
                 let tuple = rest_type.target_tuple_type();
@@ -2083,12 +2103,12 @@ impl Checker {
     // Go: checker/relater.go:1782 hasEffectiveRestParameter
     pub fn has_effective_rest_parameter(&mut self, signature: SignatureId) -> bool {
         if self.signature_has_rest_parameter(signature) {
-            let parameters_len = signature.parameters().len();
-            let last = signature.parameters()[parameters_len - 1];
+            let last = last_parameter(signature);
             let rest_type = self.get_type_of_symbol(last);
             return !self.is_tuple_type(rest_type)
                 || rest_type
-                    .target_tuple_type()
+                    .target()
+                    .as_tuple_type()
                     .combined_flags()
                     .intersects(ElementFlags::VARIABLE);
         }
@@ -2130,10 +2150,11 @@ impl Checker {
             let index = pos - param_count;
             if !self.is_tuple_type(rest_type)
                 || rest_type
-                    .target_tuple_type()
+                    .target()
+                    .as_tuple_type()
                     .combined_flags()
                     .intersects(ElementFlags::VARIABLE)
-                || index < rest_type.target_tuple_type().fixed_length()
+                || index < rest_type.target().fixed_length()
             {
                 let index_type = self.get_number_literal_type(crate::jsnum::Number(index as f64));
                 return self.get_indexed_access_type(rest_type, index_type);

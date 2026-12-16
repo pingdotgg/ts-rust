@@ -416,6 +416,7 @@ mod tests {
             id: next_program_id(),
             options: Box::leak(Box::default()),
             state: goport_cell::once::OnceLock::new(),
+            checks_as_go: Default::default(),
         }))
     }
 
