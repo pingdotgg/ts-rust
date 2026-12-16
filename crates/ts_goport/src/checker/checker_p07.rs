@@ -176,6 +176,7 @@ impl Checker {
                             property,
                             Node::NIL, /*nodeForCheckWriteOnly*/
                             false,     /*isSelfTypeAccess*/
+                            node,
                         );
                         // A destructuring is never a write-only reference.
                         let is_super = parent.initializer().is_some()

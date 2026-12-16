@@ -2,6 +2,19 @@
 use crate::checker::recheck::Call;
 use crate::prelude::*;
 
+/// Is `declaration` an index signature with a key type such as `string`?
+fn has_keyword_key(declaration: Node) -> bool {
+    if !is_index_signature_declaration(declaration) || declaration.parameters().len() != 1 {
+        return false;
+    }
+    let key = declaration.parameters().get(0).type_();
+    key.is_some()
+        && matches!(
+            key.kind(),
+            SyntaxKind::StringKeyword | SyntaxKind::NumberKeyword | SyntaxKind::SymbolKeyword
+        )
+}
+
 impl Checker {
     // Go: checker/checker.go:26625 intersectTypes
     pub fn intersect_types(&mut self, type1: TypeId, type2: TypeId) -> TypeId {
@@ -720,18 +733,32 @@ impl Checker {
         if !object_flags.intersects(ObjectFlags::ANONYMOUS) {
             return false;
         }
-        if self.shared_rules.empty {
-            return self.is_empty_so_far(t) || self.has_no_members(t);
+        if self.has_frames() && self.is_empty_so_far(t) {
+            return true;
         }
         let resolved = self.get(Members(t));
-        let empty = resolved.is_some() && self.is_empty_resolved_type(t, resolved)
-            || symbol.is_some()
+        let is_empty_literal = |c: &mut Checker| {
+            symbol.is_some()
                 && symbol.flags().intersects(SymbolFlags::TYPE_LITERAL)
-                && self.get_members_of_symbol(symbol).is_empty();
+                && c.get_members_of_symbol(symbol).is_empty()
+        };
+        if resolved.is_some() && self.is_empty_resolved_type(t, resolved) {
+            // Rule `known`: Go calls a module or a reverse mapped type with no
+            // members empty only after somebody resolved it. An object literal
+            // has its members from the start.
+            if self.shared_rules.known && !t.has_given_members() && !is_empty_literal(self) {
+                self.first_decides();
+            }
+            return true;
+        }
+        let empty = is_empty_literal(self);
         if resolved.is_nil() && !empty {
             // The answer can be another one after the members are resolved.
             lazy::touch();
             self.managed_memo.note_other();
+            if self.shared_rules.known && self.can_be_empty(t) {
+                self.never_final();
+            }
         }
         empty
     }
@@ -761,75 +788,37 @@ impl Checker {
         }
     }
 
-    /// Rule `empty`: is the anonymous type `t` empty, resolved or not?
-    ///
-    /// Go gives this answer only for a type that somebody resolved before.
-    /// For the others it knows only the type literal `{}`, and calls each
-    /// other type "not empty". This is the answer after the resolution, at any
-    /// time. It resolves only what can be empty and is no type literal.
-    #[inline(never)]
-    fn has_no_members(&mut self, t: TypeId) -> bool {
+    /// False when the anonymous type `t`, of which the members are not known,
+    /// has a member for sure.
+    fn can_be_empty(&mut self, t: TypeId) -> bool {
         let symbol = t.symbol();
-        let flags = if symbol.is_some() {
-            symbol.flags()
-        } else {
-            SymbolFlags::NONE
-        };
-        // `{}`. Also the module object of `esModuleInterop`: its symbol has no
-        // table of members, so it is always empty for Go.
-        let is_literal = flags.intersects(SymbolFlags::TYPE_LITERAL);
-        if is_literal && self.get_members_of_symbol(symbol).is_empty() {
+        if symbol.is_nil() {
             return true;
         }
-        let resolved = self.get(Members(t));
-        if resolved.is_some() {
-            return self.is_empty_resolved_type(t, resolved);
-        }
-        // An instantiation has the members of its target.
-        let target = t.as_object_type().target();
-        if target.is_some() {
-            return self.has_no_members(target);
-        }
-        if is_literal {
-            return !self.declares_members(symbol);
-        }
         // A function has a signature, a class and an enum have properties.
+        let flags = symbol.flags();
         if flags.intersects(
             SymbolFlags::FUNCTION | SymbolFlags::METHOD | SymbolFlags::CLASS | SymbolFlags::ENUM,
         ) {
             return false;
         }
-        // A module, or a reverse mapped type.
-        let resolved = self.resolve_structured_type_members(t);
-        self.is_empty_resolved_type(t, resolved)
-    }
-
-    /// Does a type literal with this symbol get members? An index signature
-    /// with a bad key type and a computed name that is no literal are errors
-    /// and give none. This does not ask for the type of an index signature:
-    /// that can be the type that is being made
-    /// (`type T = { x: string } & { [x: number]: T }`).
-    fn declares_members(&mut self, literal: SymbolId) -> bool {
-        let members = self.get_members_of_symbol(literal);
-        members.iter().any(|(name, member)| {
-            if name != INTERNAL_SYMBOL_NAME_INDEX {
-                return name == INTERNAL_SYMBOL_NAME_CALL
+        // An instantiation has the members of its target. An object literal has
+        // them from the start.
+        if t.kind() == TypeKind::Object && t.target().is_some() && t.target().has_given_members() {
+            let members = t.target().known_members();
+            return members.is_nil() || self.is_empty_resolved_type(t.target(), members);
+        }
+        // An index signature with a bad key type and a computed name that is no
+        // literal are errors and give none.
+        !flags.intersects(SymbolFlags::TYPE_LITERAL)
+            || !(self.get_members_of_symbol(symbol).iter()).any(|(name, member)| {
+                if name == INTERNAL_SYMBOL_NAME_INDEX {
+                    return member.declarations().iter().any(|&it| has_keyword_key(it));
+                }
+                name == INTERNAL_SYMBOL_NAME_CALL
                     || name == INTERNAL_SYMBOL_NAME_NEW
-                    || self.is_named_member(member, &name);
-            }
-            member.declarations().iter().any(|declaration| {
-                // A computed name of type string, number or symbol gives an
-                // index signature too.
-                if !is_index_signature_declaration(*declaration) {
-                    return true;
-                }
-                let parameters = declaration.parameters();
-                parameters.len() == 1 && parameters[0].type_().is_some() && {
-                    let key = self.get_type_from_type_node(parameters[0].type_());
-                    self.some_type(key, &mut |c, key| c.is_valid_index_key_type(key))
-                }
+                    || self.is_named_member(member, &name)
             })
-        })
     }
 
     // Go: checker/checker.go:27082 isEmptyResolvedType

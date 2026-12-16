@@ -1,33 +1,26 @@
-//! fastmode1: the opt-in fast mode. Not in Go.
+//! The opt-in fast mode. Not in Go.
 //!
 //! `tsgo --fast` (the tsc command line; the bin takes the flag before Go's
-//! option parsing, `take_flag`) or `GOPORT_FAST=1` (for every bin of the
-//! process: tsc, the LSP and the API server) turns on, together:
+//! option parsing, `take_flag`) or `GOPORT_FAST=1` turns it on, in a tsc
+//! process with one program and in `tsc -b`. Until the store is the default, it
+//! needs `GOPORT_STORE=1`, too: without it `--fast` changes nothing.
 //!
-//! - more checkers (`checker_count`). An explicit `--checkers N` or
-//!   `--singleThreaded` still wins, and `tsc -b` keeps Go's 4 when they do not
-//!   share a store (it can check several projects at once);
-//! - checkers that share out the files while they check
-//!   (`program/fast_check.rs`), in a tsc process with one program
-//!   (`shares_files`);
-//! - the checks of a node that report only errors (type arguments against
+//! - It has more checkers (`checker_count`). An explicit `--checkers N` or
+//!   `--singleThreaded` still wins.
+//! - The checkers are workers of one store of types (`checker/worker.rs`), and
+//!   they share out the files while they check (`program/fast_check.rs`).
+//! - The checks of a node that report only errors (type arguments against
 //!   their constraints, the signature of a function expression) run only in
-//!   the checker that checks the file of the node
-//!   (`Checker::is_foreign_file_node`);
-//! - the checkers of a program share the variances of its generic types
-//!   (`program::with_shared_variances`);
-//! - a template literal type that the text ends reject adds nothing to Go's
+//!   the job of the file of the node (`Checker::is_foreign_file_node`).
+//! - A template literal type that the text ends reject adds nothing to Go's
 //!   relation and instantiation counts (`Checker::template_literal_rejects`).
 //!
 //! The default (no flag, no variable) does none of this, so its output,
 //! counts included, stays Go's. Fast mode changes the counts, but not the
 //! diagnostics. What a checker says about a file can depend on the files that
-//! it checked before, also in Go. When the shared check sees a sign of that,
-//! the program is checked again as Go does (`check_as_go`). Such a run takes
-//! longer than one without fast mode.
-//!
-//! `GOPORT_FAST_SPLIT=random:<seed>` gives the files to the checkers in a
-//! random order (`random_split`). Tests use it, also with one checker.
+//! it checked before, also in Go. `checker/shared_rules.rs` says what fast mode
+//! does then. Near a limit the program is checked again as Go does
+//! (`check_as_go`). Such a run takes longer than one without fast mode.
 
 use goport_cell::once::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -51,6 +44,9 @@ pub struct Size {
 /// (`check_as_go`).
 static STATE: AtomicU8 = AtomicU8::new(0);
 
+/// `take_flag` has found `--fast`.
+static HAS_FLAG: AtomicBool = AtomicBool::new(false);
+
 /// Set by `take_flag` for `tsc -b` (a build flag comes first in Go:
 /// `execute_tsc::is_build_flag`).
 static BUILD: AtomicBool = AtomicBool::new(false);
@@ -62,8 +58,7 @@ static ONE_PROGRAM: AtomicBool = AtomicBool::new(false);
 /// name) and turns fast mode on when there was one. Call before the first
 /// `enabled`. tsgo `run_main` calls it after it sends `--lsp` and `--api`
 /// on, as Go does: the servers parse their flags with Go's `flag` package,
-/// so they take fast mode only from `GOPORT_FAST=1`. `goport_build` calls
-/// it too, so its builds keep Go's 4 checkers.
+/// and they have no fast mode. `goport_build` calls it too.
 pub fn take_flag(args: &mut [String]) {
     if args
         .first()
@@ -74,7 +69,7 @@ pub fn take_flag(args: &mut [String]) {
         ONE_PROGRAM.store(true, Ordering::Relaxed);
     }
     if blank_flags(args, BUILD.load(Ordering::Relaxed)) {
-        STATE.store(2, Ordering::Relaxed);
+        HAS_FLAG.store(true, Ordering::Relaxed);
     }
 }
 
@@ -138,16 +133,18 @@ fn blank_flags(args: &mut [String], build: bool) -> bool {
     taken
 }
 
-/// True when fast mode is on: `--fast` (`take_flag`) or `GOPORT_FAST=1`.
-/// Never on wasm: fast mode is for many threads, and the module has no
-/// `--fast`.
+/// True when fast mode is on. Never on wasm: fast mode is for many threads, and
+/// the module has no `--fast`.
 pub fn enabled() -> bool {
     if cfg!(target_family = "wasm") {
         return false;
     }
     match STATE.load(Ordering::Relaxed) {
         0 => {
-            let on = crate::switch::var("GOPORT_FAST").as_deref() == Some("1");
+            let is_on = |name| crate::switch::var(name).as_deref() == Some("1");
+            let on = (HAS_FLAG.load(Ordering::Relaxed) || is_on("GOPORT_FAST"))
+                && (ONE_PROGRAM.load(Ordering::Relaxed) || BUILD.load(Ordering::Relaxed))
+                && is_on("GOPORT_STORE");
             STATE.store(if on { 2 } else { 1 }, Ordering::Relaxed);
             on
         }
@@ -155,27 +152,6 @@ pub fn enabled() -> bool {
             .is_some_and(|program| program.checks_as_go.load(Ordering::Relaxed)),
         state => state == 2,
     }
-}
-
-/// True when the checkers share out the files while they check
-/// (`program/fast_check.rs`). Not in `tsc -b`, the LSP and the API server.
-pub fn shares_files() -> bool {
-    enabled() && ONE_PROGRAM.load(Ordering::Relaxed)
-}
-
-/// `shares_files` with this number of checkers. One checker shares with
-/// nobody, but with `store` or `random_split` it checks its files as many do.
-pub fn shares_files_among(checkers: usize) -> bool {
-    store() || shares_files() && (checkers > 1 || random_split().is_some())
-}
-
-/// True when the threads of a check share one store of types
-/// (`checker/worker.rs`): with `GOPORT_STORE=1`, until it is a part of fast
-/// mode. Also in `tsc -b`. `program::uses_store` says it for a program.
-pub fn store() -> bool {
-    enabled()
-        && (ONE_PROGRAM.load(Ordering::Relaxed) || BUILD.load(Ordering::Relaxed))
-        && crate::switch::var("GOPORT_STORE").as_deref() == Some("1")
 }
 
 /// Tests of the store: the number of its threads, also with `--checkers`.
@@ -238,51 +214,33 @@ pub fn turn_off() {
     STATE.store(1, Ordering::Relaxed);
 }
 
-/// The seed of `GOPORT_FAST_SPLIT=random:<seed>`.
-pub fn random_split() -> Option<u64> {
-    let split = crate::switch::var("GOPORT_FAST_SPLIT")?;
-    split.strip_prefix("random:")?.parse().ok()
-}
-
 /// The checker count of fast mode without an explicit `--checkers`: at most
 /// one per core (`available_parallelism`, which reads the CPU affinity and
-/// the cgroup quota), at least Go's 4. Go's 4 in `tsc -b` without a store.
-// PERF (sched): each checker makes its own types of the declarations it uses.
-// With few source nodes for each declaration node that is most of the work,
-// and then a second thread on a core makes the run slower. Measured in ms, 6
-// cores with 12 threads, 4 to 12 checkers: t3-mobile has its best time with 6
-// (392; 8: 426; 12: 481), t3-web too (528; 553; 585), but VS Code (20 source
-// nodes for each declaration node), TypeORM (5) and Sentry (4) with 12. On 16
-// vCPUs that do not show such pairs, the T3 apps want 12 to 16. More than 16
-// was not measured. A program with 50 000 source nodes (trpc) wants 8 too.
-// With a store the checkers share their types. There 16 of 16 vCPUs took 3.4%
-// less time than 12 (8 projects). With two threads on a core it was not
-// measured.
+/// the cgroup quota).
+// PERF: the checkers share their types. 16 of 16 vCPUs took 3.4% less time than
+// 12 (8 projects). More than 16 was not measured. With two threads on a core
+// and no shared types, a project with few source nodes for each declaration
+// node had its best time with one checker for each core (t3-mobile in ms, 12
+// threads: 392 with 6, 426 with 8, 481 with 12), and VS Code, TypeORM and
+// Sentry with one for each thread. It was not measured with shared types.
 #[must_use]
 pub fn checker_count(size: Size) -> usize {
-    if BUILD.load(Ordering::Relaxed) && !store() {
-        return 4;
-    }
     static CORES: OnceLock<(usize, bool)> = OnceLock::new();
     let (cores, shared) = *CORES.get_or_init(|| {
         let cores = std::thread::available_parallelism().map_or(4, Into::into);
         (cores, threads_share_cores())
     });
-    count_for(size, cores, shared, store())
+    count_for(size, cores, shared)
 }
 
 /// `checker_count` on a machine with `cores` hardware threads. `shared`: two
-/// of them share a core. `store`: the checkers do not repeat work.
-fn count_for(size: Size, cores: usize, shared: bool, store: bool) -> usize {
-    let for_repeated_work = match (shared, store) {
-        (true, _) => cores / 2,
-        (false, false) => cores * 3 / 4,
-        (false, true) => cores,
-    };
+/// of them share a core.
+fn count_for(size: Size, cores: usize, shared: bool) -> usize {
+    let for_repeated_work = if shared { cores / 2 } else { cores };
     let useful = for_repeated_work + 4 * (size.source_nodes / size.declaration_nodes.max(1));
     let filled = (size.source_files.div_ceil(32)).max(size.source_nodes / 5000);
-    // Go has 4 checkers. A worker of a store without a CPU only waits.
-    let least = if store { cores.min(4) } else { 4 };
+    // A worker without a CPU only waits.
+    let least = cores.min(4);
     cores.min(16).min(useful).min(filled).max(least)
 }
 
@@ -319,30 +277,27 @@ mod tests {
             source_nodes,
             declaration_nodes,
         };
-        // Many declarations for each source node: one checker for each core
-        // or for 3 of 4 vCPUs. 201 files fill 7 checkers.
+        // Many declarations for each source node: one checker for each core.
+        // 201 files fill 7 checkers.
         let small = size(201, 2_000, 60_000);
         for (cores, shared, count) in [
-            (2, true, 4),
+            (1, false, 1),
+            (2, true, 2),
+            (6, false, 6),
             (8, true, 4),
-            (8, false, 6),
+            (8, false, 7),
             (12, true, 6),
             (16, true, 7),
             (16, false, 7),
         ] {
-            let checkers = count_for(small, cores, shared, false);
+            let checkers = count_for(small, cores, shared);
             assert_eq!(checkers, count, "{cores} {shared}");
         }
-        assert_eq!(count_for(small, 6, false, false), 4);
-        assert_eq!(count_for(small, 6, false, true), 6);
-        assert_eq!(count_for(small, 8, true, true), 4);
-        assert_eq!(count_for(small, 2, true, true), 2);
-        assert_eq!(count_for(small, 1, false, true), 1);
         // Few declarations: one for each thread, at most 16.
         let large = size(5_000, 10_000_000, 500_000);
-        assert_eq!(count_for(large, 12, true, false), 12);
-        assert_eq!(count_for(large, 64, false, false), 16);
-        assert_eq!(count_for(size(7, 100, 60_000), 64, false, false), 4);
+        assert_eq!(count_for(large, 12, true), 12);
+        assert_eq!(count_for(large, 64, false), 16);
+        assert_eq!(count_for(size(7, 100, 60_000), 64, false), 4);
     }
 
     /// `--fast` is taken where Go's parser reads an option name, and kept

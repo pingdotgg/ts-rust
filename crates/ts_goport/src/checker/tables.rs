@@ -517,6 +517,11 @@ pub struct ObjectIds {
     last: u32,
     /// The ids that the checkers of a store took.
     taken: StoreOnly<Arc<AtomicU32>>,
+    /// In a store: the first id of each block that the running job has used
+    /// (`start_job`), in the order of time.
+    blocks: Vec<u32>,
+    /// The last id before the running job.
+    before_job: u32,
 }
 
 /// How many ids a checker of a store takes at a time.
@@ -529,6 +534,8 @@ impl ObjectIds {
             offset: 0,
             last: if shared { 0 } else { u32::MAX },
             taken: StoreOnly::new(shared, Arc::default),
+            blocks: Vec::new(),
+            before_job: 0,
         }
     }
 
@@ -559,6 +566,28 @@ impl ObjectIds {
         let first = taken.fetch_add(ID_BLOCK, Relaxed) + 1;
         self.offset = first.wrapping_sub(number);
         self.last = number + (ID_BLOCK - 1);
+        self.blocks.push(first);
+    }
+
+    /// The check of a file begins. This checker has made `count` objects.
+    pub fn start_job(&mut self, count: u32) {
+        self.before_job = count.min(self.last).wrapping_add(self.offset);
+        let done = self.blocks.len().saturating_sub(1);
+        self.blocks.drain(..done);
+    }
+
+    /// The job of `other` is also the one of this checker, and comes first.
+    pub fn join_job(&mut self, other: &ObjectIds) {
+        self.before_job = other.before_job;
+        self.blocks.splice(..0, other.blocks.iter().copied());
+    }
+
+    /// Has this checker given `id` since the last `start_job`?
+    #[must_use]
+    pub fn is_of_job(&self, id: u32) -> bool {
+        id > self.before_job
+            && (!self.taken.is_some()
+                || (self.blocks.iter().rev()).any(|&first| id.wrapping_sub(first) < ID_BLOCK))
     }
 }
 
@@ -837,5 +866,29 @@ pub(super) mod tests {
         all.dedup();
         assert_eq!(all.len() as u32, KEYS * THREADS);
         assert_eq!(all[0], 1);
+    }
+
+    #[test]
+    fn a_job_knows_its_ids() {
+        for shared in [false, true] {
+            let first = ObjectIds::new(shared);
+            let (mut a, mut b) = (first.share(), first.share());
+            let mut old = Vec::new();
+            let mut count = 0;
+            for job in [10, ID_BLOCK * 3, 1, 5] {
+                a.start_job(count);
+                let mut own = Vec::new();
+                for _ in 0..job {
+                    count += 1;
+                    own.push(a.id(count));
+                }
+                let of_other = b.id(count);
+                assert!(own.is_sorted());
+                assert!(own.iter().all(|&id| a.is_of_job(id)));
+                assert!(!old.iter().any(|&id| a.is_of_job(id)));
+                assert!(!shared || !a.is_of_job(of_other));
+                old.append(&mut own);
+            }
+        }
     }
 }

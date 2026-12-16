@@ -8,6 +8,7 @@
 //! `TypeFacts`, `IterationUse`, `IterationTypeKind`) are generated in
 //! `crate::flags` and are not repeated here.
 
+use crate::checker::job_order::JobOrder;
 use crate::checker::member_layout::MemberLayouts;
 use crate::checker::shared_rules::{RulesOfMode, SharedRules, Unsettled};
 use crate::checker::tables::ObjectIds;
@@ -597,7 +598,7 @@ pub struct Fixed {
     /// Not in Go. Set once at creation; on, `some_property_reduces_to_never`
     /// tests the names in the port's faster order.
     pub(crate) fast_never_order: bool,
-    /// The number of types that the start made, 0 before its end.
+    /// The number of the last type that the start made, 0 before its end.
     pub(crate) start_type_count: u32,
     /// The answers for the default of `import()`, by the type of the module
     /// (`Checker::ask_import_default`). For all workers.
@@ -803,7 +804,12 @@ pub struct Checker {
     pub limit_decides: Cell<bool>,
     /// As `limit_decides`: the first file that asked for a value decided a
     /// result (`Checker::first_decides`).
-    pub first_file_decides: bool,
+    pub first_file_decides: Cell<bool>,
+    /// The order of the types of other jobs has decided a result, and the other
+    /// answer is known, too (`Checker::order_is_open`).
+    pub has_open_order: Cell<bool>,
+    /// What the rules for the order know about the running job.
+    pub job_order: JobOrder,
     /// Fast mode, not in Go: the comparisons that end in two ways, in the
     /// check of the current file (`Checker::settle_doubt`).
     pub unsettled: Option<Box<Unsettled>>,
@@ -902,9 +908,6 @@ pub struct Checker {
     pub type_resolutions: Vec<TypeResolution>,
     /// Notes what `push_type_resolution` is asked for (`flow_order.rs`).
     pub(super) resolution_log: Option<Vec<TypeResolution>>,
-    /// Shared rule `depth`: the lowest entry of `type_resolutions` that a
-    /// cycle of base constraints came back to.
-    pub(crate) constraint_cycle: usize,
     pub resolution_start: i32,
     pub variance_stack: Vec<VarianceStackEntry>,
     /// Where the stack of Go starts: Go takes an empty one when it starts a
@@ -1119,7 +1122,9 @@ impl Checker {
             open_iifes: Vec::new(),
             total_instantiation_count: 0,
             limit_decides: Cell::new(false),
-            first_file_decides: false,
+            first_file_decides: Cell::new(false),
+            has_open_order: Cell::new(false),
+            job_order: JobOrder::default(),
             unsettled: None,
             cycle_decides: false,
             open_tables: Vec::new(),
@@ -1166,7 +1171,6 @@ impl Checker {
             contextual_binding_patterns: Vec::new(),
             type_resolutions: Vec::new(),
             resolution_log: None,
-            constraint_cycle: usize::MAX,
             resolution_start: 0,
             variance_stack: Vec::new(),
             variance_start: 0,
@@ -1252,6 +1256,15 @@ impl Checker {
     /// A checker that does what Go does, also in fast mode. It shares nothing.
     pub fn as_go(checker_index: usize) -> Checker {
         Self::first(checker_index, false, false)
+    }
+
+    /// `as_go` for the check of `file`. It notes the imports that Go can check
+    /// before `file` and that decide an answer then (`JobOrder::imports`).
+    pub(crate) fn of_one_file(checker_index: usize, file: Node) -> Checker {
+        let mut checker = Self::as_go(checker_index);
+        checker.fixed.shared_rules = SharedRules::alone();
+        checker.begin_order(file);
+        checker
     }
 
     /// The checker is one of fast mode (`crate::fast_mode`). Never on wasm.
@@ -1536,7 +1549,7 @@ impl Checker {
         .collect();
         c.fixed.typeof_type = c.get_union_type(&typeof_types);
         c.initialize_checker(&files);
-        c.fixed.start_type_count = c.type_count;
+        c.fixed.start_type_count = c.type_ids.id(c.type_count);
         c
     }
 }

@@ -78,7 +78,7 @@ impl<R> FileJobs<R> {
         };
         let result = (!skip).then(|| with_lookups(|| (self.work)(file)));
         let (failed, globals) = with_worker_checker(|checker| {
-            let failed = checker.limit_decides.get() || checker.first_file_decides;
+            let failed = checker.has_sign();
             (failed && !skip, checker.get_global_diagnostics())
         });
         let mut state = self.lock();
@@ -161,9 +161,7 @@ impl<R: Send + 'static> FileJobs<R> {
 fn in_job_of<T>(me: usize, file: Node, work: impl FnOnce() -> T) -> T {
     with_checker_at(me, |checker| {
         checker.begin_file(file);
-        checker.limit_decides.set(false);
-        checker.first_file_decides = false;
-        checker.cycle_decides = false;
+        checker.forget_signs();
     });
     // The emit asks the checker of its file (`new_emit_host`).
     with_tables(|tables| {
@@ -234,9 +232,8 @@ pub(crate) fn answer_in_job<R>(
         swap(other);
         let (again, _) = with_lookups(&work);
         swap(other);
-        let has_sign = other.limit_decides.get() || other.first_file_decides;
-        if !is_same(&answer, &again) || has_sign && other.has_frames() {
-            with_worker_checker(|checker| checker.first_file_decides = true);
+        if !is_same(&answer, &again) || other.has_frames() && other.has_sign() {
+            with_worker_checker(|checker| checker.first_file_decides.set(true));
         }
     }
     with_worker_checker(|checker| checker.job.outputs().others = others);
