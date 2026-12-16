@@ -929,6 +929,10 @@ impl Checker {
     // object or array literal, we need to perform intra-expression inferences early.
     // Go: checker/inference.go:1313 inferFromIntraExpressionSites
     pub fn infer_from_intra_expression_sites(&mut self, n: InferenceContextId) {
+        if n.intra_expression_inference_sites().is_empty() {
+            return;
+        }
+        self.changes_older(n.time());
         for site in n.intra_expression_inference_sites() {
             let node = site.node();
             let contextual_type = if is_method_declaration(node) {

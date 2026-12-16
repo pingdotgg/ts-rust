@@ -773,7 +773,10 @@ impl Checker {
                     // When narrowing a reference to a const variable, non-assigned parameter, or readonly property, we inline
                     // up to five levels of aliased conditional expressions that are themselves declared as const variables.
                     let reference = f.reference;
-                    if !self.is_matching_reference(f.reference, expr) && self.inline_level < 5 {
+                    if self.inline_level >= 5 {
+                        // Another job can come here with fewer levels.
+                        self.never_final();
+                    } else if !self.is_matching_reference(f.reference, expr) {
                         let symbol = self.get_resolved_symbol(expr);
                         if self.is_constant_variable(symbol) {
                             let declaration = symbol.value_declaration();
