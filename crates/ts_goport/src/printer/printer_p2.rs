@@ -358,7 +358,12 @@ impl Printer {
     }
 
     // Go: printer/printer.go:1600 emitFunctionBody
+    // PORT: Go takes a `*ast.Block`: its callers have the cast `node.AsBlock()`. A
+    // tree of an API client can have another node there.
     pub(crate) fn emit_function_body(&mut self, body: Node) {
+        if body.kind() != SyntaxKind::Block {
+            go_node_as_panic(body, "Block");
+        }
         self.emit_context
             .add_emit_flags(body, EmitFlags::NO_SOURCE_MAP);
 
