@@ -107,6 +107,9 @@ pub struct FileJob {
     /// The check of the file can lose an error that others find: in a print
     /// inside of a print, or of a callback that a callback has added.
     pub hides_errors: bool,
+    /// A computation that has lost an error in this way is lost itself. When it
+    /// runs again, it can report the error: Go keeps the value of the first run.
+    pub(crate) has_lost_hidden: bool,
     /// `Checker::report_first` has reported an error.
     has_first_place: bool,
     /// `Checker::end_check` was called.
@@ -232,6 +235,8 @@ enum Undo {
     Helpers(Node, ExternalEmitHelpers, ExternalEmitHelpers),
     /// A new relation error in the file.
     RelationError(Node),
+    /// An error that Go loses (`Checker::keeps_errors`).
+    Hidden,
     /// The signature of a function has got more from the context. It had these
     /// type parameters and this `this` before (`FileJob::late_signatures`).
     Signature(SignatureId, List<TypeId>, SymbolId),
@@ -493,6 +498,7 @@ impl FileJob {
                 Undo::RelationError(file) => {
                     self.relation_errors.entry(file).or_default().pop();
                 }
+                Undo::Hidden => self.has_lost_hidden = true,
                 // `Checker::undo_changes` has done it.
                 Undo::Signature(..) => {}
             }
@@ -661,6 +667,8 @@ impl Checker {
         self.begin_file_again(file, &old);
         self.job.backwards = old.backwards;
         self.job.special = old.special;
+        self.job.has_ended = old.has_ended;
+        self.job.has_lost_hidden = old.has_lost_hidden || old.hides_errors;
         // As for a lost statement (`FileJob::undo`, `FileJob::log`).
         let callbacks = old.deferred_diagnostic_callbacks.into_iter();
         let callbacks = callbacks.filter(|callback| callback.reach == Reach::All);
@@ -963,6 +971,13 @@ impl Checker {
         let errors = self.job.relation_errors.entry(file);
         errors.or_default().push(error);
         self.log_change(Undo::RelationError(file));
+    }
+
+    /// The caller drops an error, as Go does. Each job must have the chance to
+    /// report it.
+    pub(super) fn hide_error(&mut self) {
+        self.only_for_job();
+        self.log_change(Undo::Hidden);
     }
 
     fn log_more_text(&mut self, at: usize) {
