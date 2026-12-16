@@ -299,7 +299,7 @@ slot_kinds! {
     Discriminant
     // Of a node.
     NodeType NodeSignature NodeSymbol ContextChecked InitializerIsUndefined EnumValues
-    AssignmentsMarked
+    AssignmentsMarked PropertyReported
     // Of the job of a file.
     Report
 }
@@ -834,6 +834,8 @@ bit_slots! {
     /// The assignments in a function or a file are in the links of their
     /// symbols.
     AssignmentsMarked(Node) = NodeCheckFlags ASSIGNMENTS_MARKED;
+    /// The name of a missing property has its error (`Checker::report_once`).
+    PropertyReported(Node) = NodeCheckFlags TYPE_CHECKED;
 }
 
 /// Facts of nodes with a table of their own.
@@ -1878,9 +1880,10 @@ impl Checker {
     }
 
     /// Runs a statement: code of which only its errors are used. What it has
-    /// read says nothing about the code around it. When it is lost, its errors
-    /// can be wrong. It then runs again, and finds the values of the other
-    /// thread.
+    /// read says nothing about the code around it, but for a fact when there are
+    /// errors: who reads the fact does not run the statement. When it is lost,
+    /// its errors can be wrong. It then runs again, and finds the values of the
+    /// other thread.
     #[inline(always)]
     pub(crate) fn run_statement(&mut self, run: impl Fn(&mut Self)) {
         if self.has_frames() {
@@ -1899,6 +1902,7 @@ impl Checker {
         }
         let mark = self.job.changes();
         let lookups = lookup_count();
+        let found = self.job.found();
         for round in 0.. {
             // A fault: the values of the other threads must fit together. It
             // ends with values that can be a mix.
@@ -1912,12 +1916,16 @@ impl Checker {
             if round == 0 && goport_cell::stress::loses_statement() {
                 self.frames.values.lose();
             }
+            let low = self.low();
             if self.end_quiet_statement(&statement)
                 || !self.end_statement(statement)
                 // Nobody asks for its errors any more.
                 || is_last
                 || self.is_canceled()
             {
+                if self.job.found() != found && !self.frames.runs_only_statements() {
+                    self.depends_on(low);
+                }
                 Stats::add_rounds(round);
                 return;
             }
