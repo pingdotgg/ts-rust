@@ -732,12 +732,19 @@ impl Checker {
                 }
                 let import_attributes_type =
                     self.get_type_from_import_attributes(get_import_attributes(node));
-                let resolved_module = self.resolve_external_module_name(
-                    node,
-                    node.module_specifier(),
-                    false, /*ignoreErrors*/
-                    import_attributes_type,
-                );
+                let resolve = |c: &mut Self| {
+                    c.resolve_external_module_name(
+                        node,
+                        node.module_specifier(),
+                        false, /*ignoreErrors*/
+                        import_attributes_type,
+                    )
+                };
+                let resolved_module = if self.has_frames() && is_misplaced_alias(node) {
+                    self.report_to_reader(resolve)
+                } else {
+                    resolve(self)
+                };
                 let exported_symbols = self.get_exports_of_module_worker_visit(
                     state,
                     resolved_module,
@@ -769,7 +776,14 @@ impl Checker {
                         diag::Module_0_has_already_exported_a_member_named_1_Consider_explicitly_re_exporting_to_resolve_the_ambiguity,
                         args![&specifier_text, id],
                     );
-                    self.add_diagnostic(diagnostic);
+                    // The check of a file asks only for the exports of the file.
+                    if self.has_frames() && !is_source_file(node.parent()) {
+                        self.report_to_reader(|c| {
+                            c.add_diagnostic(diagnostic);
+                        });
+                    } else {
+                        self.add_diagnostic(diagnostic);
+                    }
                 }
             }
             self.extend_export_symbols(symbols, nested_symbols, None, Node::NIL);
@@ -1318,10 +1332,8 @@ impl Checker {
         let light = self.begin_light();
         let (target, mapper) = (links.target(), links.mapper());
         let t = self.get_type_of_symbol(target);
-        let resolved_type = if self.has_variables_in_alias_only(t)
-            && self.keeps_type_of_member(target.value_declaration())
-        {
-            t
+        let resolved_type = if self.has_variables_in_alias_only(t) {
+            self.type_with_alias(t, mapper, target.value_declaration())
         } else {
             self.instantiate_type(t, mapper)
         };
@@ -1345,35 +1357,6 @@ impl Checker {
     fn has_variables(&mut self, alias: TypeAliasId) -> bool {
         let mut arguments = alias.type_arguments().into_iter();
         arguments.any(|t| self.could_contain_type_variables(t))
-    }
-
-    /// Go's `instantiateSymbol` keeps a symbol when its type is known and has
-    /// no type variable. So for a type with a variable in its alias only, Go's
-    /// answer depends on what the checker has done before. In fast mode this
-    /// is the answer of a checker that has all files.
-    #[cold]
-    fn keeps_type_of_member(&mut self, declaration: Node) -> bool {
-        if declaration.is_nil()
-            || crate::program::skip_type_checking(get_source_file_of_node(declaration), false)
-        {
-            return false;
-        }
-        // The job of the file itself can find another answer.
-        self.never_final();
-        if self.is_foreign_file_node(declaration) {
-            return true;
-        }
-        // Without a store the caller knows that the type was not known.
-        if !self.has_frames() {
-            return false;
-        }
-        // In a store another thread can have made it known.
-        let is_checked = declaration.pos() < self.current_node.pos();
-        if !is_checked {
-            // Only this file asks here, so it is enough to check it alone.
-            self.first_decides();
-        }
-        is_checked
     }
 
     // Go: checker/checker.go:16944 getWriteTypeOfInstantiatedSymbol
