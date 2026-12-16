@@ -451,6 +451,11 @@ pub fn go_len(s: &str) -> usize {
 /// True when this process made a text that holds a unit (`GO_STRING_MARKER`).
 static ANY_UNIT: AtomicBool = AtomicBool::new(false);
 
+/// `contains_go_string_marker` for the text of a file.
+pub fn file_has_unit(text: &str) -> bool {
+    ANY_UNIT.load(Ordering::Relaxed) && contains_go_string_marker(text)
+}
+
 /// `go_len` for the text of a file.
 // PERF: no text is read as long as no text has a unit, which is the rule.
 pub fn go_text_len(text: &str) -> usize {
@@ -886,16 +891,15 @@ pub fn go_offset_before(text: &str, pos: i32) -> i32 {
 /// Go `pos+len` on the port offset `pos` of the port form `text`: the port
 /// offset that is `len` Go bytes after `pos`.
 // PERF: without a unit there, both forms have the same bytes.
+#[cold]
 pub fn go_offset_after(text: &str, pos: i32, len: i32) -> i32 {
     let end = pos + len;
-    let has_unit = || {
-        let bytes = text.as_bytes().get(pos as usize..end as usize);
-        bytes.is_some_and(|bytes| bytes.contains(&GO_STRING_MARKER_BYTES[0]))
-    };
-    if !ANY_UNIT.load(Ordering::Relaxed) || !has_unit() {
-        return end;
+    match text.as_bytes().get(pos as usize..end as usize) {
+        Some(bytes) if bytes.contains(&GO_STRING_MARKER_BYTES[0]) => {
+            port_byte_offset(text, go_byte_offset(text, pos) + len)
+        }
+        _ => end,
     }
-    port_byte_offset(text, go_byte_offset(text, pos) + len)
 }
 
 /// `go_byte_offset` and `port_byte_offset` for many offsets of one text,

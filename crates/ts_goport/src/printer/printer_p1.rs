@@ -8,9 +8,10 @@ use crate::flags_macros::go_enum;
 use crate::frontend::scanner::{get_leading_comment_ranges, get_trailing_comment_ranges};
 use crate::gostd::debug::unexpected_kind;
 use crate::prelude::*;
+use crate::scanner_util::{file_has_unit, go_offset_after};
 use crate::sourcemap::source::Source;
 use std::borrow::Cow;
-use std::cell::{Cell, RefMut};
+use std::cell::{Cell, OnceCell, RefMut};
 use std::ops::Deref;
 
 // Go: printer/printer.go:35 PrinterOptions
@@ -109,6 +110,8 @@ pub(crate) struct CurrentFile {
     pub(crate) original: Node,
     /// The pos and the result of the last `skip_trivia`.
     last_trivia: Cell<(i32, i32)>,
+    /// `file_has_unit` of the text.
+    has_unit: OnceCell<bool>,
 }
 
 impl CurrentFile {
@@ -118,6 +121,7 @@ impl CurrentFile {
             data: source_file(file),
             original: emit_context.most_original(file),
             last_trivia: Cell::new((-1, -1)),
+            has_unit: OnceCell::new(),
         })
     }
 
@@ -1426,12 +1430,16 @@ impl Printer {
         // !!! emit leading and trailing source maps
         let token_string = token_to_string(token);
         self.write_as(token_string, write_kind);
+        if position_is_synthesized(pos) {
+            return pos;
+        }
         let len = token_string.len() as i32;
         match &self.current_source_file {
-            _ if position_is_synthesized(pos) => pos,
             // PORT: Go bytes. For a missing token the text at `pos` is another one.
-            Some(file) => crate::scanner_util::go_offset_after(&file.text, pos, len),
-            None => pos + len,
+            Some(file) if *file.has_unit.get_or_init(|| file_has_unit(&file.text)) => {
+                go_offset_after(&file.text, pos, len)
+            }
+            _ => pos + len,
         }
     }
 
