@@ -55,6 +55,7 @@ use crate::checker::checker_p01::{
 use crate::checker::checker_p21::SHOWS_PART;
 use crate::checker::costs::Costs;
 use crate::checker::file_job::Visible;
+use crate::checker::nodebuilder_impl_p1::CompositeTypeCacheIdentity;
 use crate::checker::relater_p1::{CacheKeyMap, RelationKey, RelationKind, fold_mul};
 use crate::checker::store_stats::Stats;
 use crate::checker::tables::{Instantiations, Table};
@@ -1020,6 +1021,9 @@ pub struct Frames {
     /// The accesses that ask for the type of their property
     /// (`Checker::link_before_type`).
     open_links: Vec<(Node, SymbolId)>,
+    /// The texts of types that the builder of the job keeps, and that have read
+    /// something that was not final (`Checker::keep_text`).
+    texts: TimedCache<TextKey, ()>,
     /// `own_kinds` is not empty.
     has_own_kinds: bool,
     maps: Maps,
@@ -1076,53 +1080,84 @@ fn own_kinds() -> &'static Kinds {
     &KINDS
 }
 
+/// Values that a job keeps with their `low`, for a cache that is not a fact.
+pub struct TimedCache<K, V> {
+    values: FxHashMap<K, (V, Time)>,
+    /// The keys with a value that is not final (`insert_made`: of each value),
+    /// and when each was made. Empty when no computation runs.
+    unfinished: Vec<(K, Time)>,
+}
+
+/// The place of a text and its type (`NodeBuilderLinks::serialized_types`).
+pub(super) type TextKey = (Node, CompositeTypeCacheIdentity);
+
 /// Go `flowTypeCache`: the types of expressions that need a flow analysis.
 ///
 /// The type of an expression can be another one when it is computed again: the
 /// first one came from a cycle, or from a loop with a part of its types. Go
 /// takes the first one. So this cache drops nothing but what is lost.
-#[derive(Default)]
-pub struct FlowTypeCache {
-    /// With the `low` of each.
-    types: FxHashMap<Node, (TypeId, Time)>,
-    /// The nodes with a type that is not final, and when each was made.
-    unfinished: Vec<(Node, Time)>,
+pub type FlowTypeCache = TimedCache<Node, TypeId>;
+
+impl<K, V> Default for TimedCache<K, V> {
+    fn default() -> Self {
+        TimedCache {
+            values: FxHashMap::default(),
+            unfinished: Vec::new(),
+        }
+    }
 }
 
-impl FlowTypeCache {
-    pub(crate) fn get(&self, node: Node) -> Option<(TypeId, Time)> {
-        self.types.get(&node).copied()
+impl<K: Copy + Eq + std::hash::Hash, V: Copy> TimedCache<K, V> {
+    pub(crate) fn get(&self, key: K) -> Option<(V, Time)> {
+        self.values.get(&key).copied()
     }
 
-    fn insert(&mut self, node: Node, t: TypeId, low: Time, now: Time) {
-        self.types.insert(lasting(node), (t, low));
+    fn insert(&mut self, key: K, value: V, low: Time, now: Time) {
+        self.values.insert(key, (value, low));
         if low != FINAL {
-            self.unfinished.push((node, now));
+            self.unfinished.push((key, now));
         }
     }
 
+    /// `insert` for a value that goes away with the computation that has made
+    /// it, also when it is final (`take_since`).
+    fn insert_made(&mut self, key: K, value: V, low: Time, now: Time) {
+        self.values.insert(key, (value, low));
+        self.unfinished.push((key, now));
+    }
+
+    /// The keys of the values that were made since `start`. They go away.
+    fn take_since(&mut self, start: Time) -> Vec<K> {
+        let from = self.unfinished.partition_point(|&(_, made)| made < start);
+        let keys: Vec<K> = self.unfinished.drain(from..).map(|(key, _)| key).collect();
+        for key in &keys {
+            self.values.remove(key);
+        }
+        keys
+    }
+
     pub(crate) fn clear(&mut self) {
-        self.types.clear();
+        self.values.clear();
         self.unfinished.clear();
     }
 
     fn drop_unfinished(&mut self, start: Time) {
-        while let Some(&(node, made)) = self.unfinished.last()
+        while let Some(&(key, made)) = self.unfinished.last()
             && made >= start
         {
             self.unfinished.pop();
-            if self.types.get(&node).is_some_and(|&(_, low)| low != FINAL) {
-                self.types.remove(&node);
+            if self.values.get(&key).is_some_and(|&(_, low)| low != FINAL) {
+                self.values.remove(&key);
             }
         }
     }
 
     fn lower(&mut self, start: Time, low: Time) {
-        for (node, made) in self.unfinished.iter().rev() {
+        for (key, made) in self.unfinished.iter().rev() {
             if *made < start {
                 break;
             }
-            if let Some((_, old)) = self.types.get_mut(node)
+            if let Some((_, old)) = self.values.get_mut(key)
                 && *old != FINAL
             {
                 *old = low.min(*old);
@@ -1132,8 +1167,8 @@ impl FlowTypeCache {
 
     /// No computation runs any more. What is not `never_final` is final.
     fn settle(&mut self) {
-        for (node, _) in self.unfinished.drain(..) {
-            if let Some((_, low)) = self.types.get_mut(&node)
+        for (key, _) in self.unfinished.drain(..) {
+            if let Some((_, low)) = self.values.get_mut(&key)
                 && *low != 0
             {
                 *low = FINAL;
@@ -1181,6 +1216,7 @@ impl Frames {
             contexts: Vec::new(),
             read_loop: Cell::new(0),
             open_links: Vec::new(),
+            texts: TimedCache::default(),
             has_own_kinds: HAS_STORE && on && (own_kinds().kinds | own_kinds().fields) != 0,
             maps: Maps::new(on),
             instantiations: Instantiations::new(on),
@@ -1281,12 +1317,13 @@ impl Checker {
         self.watch_job();
     }
 
-    /// Each 4096th computation of a worker asks if its job goes on. Most jobs
-    /// end soon after a sign has stopped the workers. But an answer that only
-    /// says "it is over" can lead a job into a circle that has no end.
+    /// Each 64th computation of a worker asks if its job goes on. Most jobs end
+    /// soon after a sign has stopped the workers. But one of them can compare
+    /// types with thousands of members. And an answer that only says "it is
+    /// over" can lead a job into a circle that has no end.
     #[inline(always)]
     fn watch_job(&self) {
-        if self.frames.values.start().is_multiple_of(4096) {
+        if self.frames.values.start().is_multiple_of(64) {
             self.end_deep_job();
             let is_stopped = |stopped: &OfThreads<AtomicBool>| stopped.load(Ordering::Relaxed);
             if self.is_stopped.as_ref().is_some_and(is_stopped) {
@@ -1695,7 +1732,6 @@ impl Checker {
     fn undo_job(&mut self, mark: u32) {
         let errors = self.undo_changes(mark);
         Stats::add(|stats| &stats.undone_errors, errors);
-        self.forget_printed_types();
     }
 
     /// The part of `undo_job` that a trial needs, too. Returns how many errors
@@ -1838,7 +1874,35 @@ impl Checker {
     /// `flow_type_cache` gets the type of `node`.
     pub(crate) fn keep_flow_type(&mut self, node: Node, t: TypeId) {
         let (low, now) = (self.low_for_cache(), self.now());
-        self.flow_type_cache.insert(node, t, low, now);
+        self.flow_type_cache.insert(lasting(node), t, low, now);
+    }
+
+    /// The node builder keeps the text that the running print has made.
+    pub(super) fn keep_text(&mut self, key: TextKey) {
+        if self.has_frames() {
+            let (low, now) = (self.low_for_cache(), self.now());
+            self.frames.texts.insert_made(key, (), low, now);
+        }
+    }
+
+    /// The running print takes a text that the node builder has kept.
+    pub(super) fn take_text(&self, key: TextKey) {
+        if self.has_frames()
+            && let Some(((), low)) = self.frames.texts.get(key)
+        {
+            self.depends_on(low);
+        }
+    }
+
+    /// The texts that were made since `start`. The node builder drops them, too.
+    pub(super) fn take_texts(&mut self, start: Time) -> Vec<TextKey> {
+        self.frames.texts.take_since(start)
+    }
+
+    /// Forgets all texts and the module specifiers in them. No print runs.
+    pub(super) fn forget_node_builder(&mut self) {
+        self.type_to_string_nodebuilder = None;
+        self.frames.texts.clear();
     }
 
     /// The caches drop what is not final and was made since `start`: see
@@ -1849,6 +1913,7 @@ impl Checker {
         if self.job_order.lose(start) {
             self.infer_memo.end_job();
         }
+        self.forget_printed_types(start);
         if self.frames.values.has_cached(start) {
             self.clear_unfinished_caches(start);
         }
@@ -1869,6 +1934,7 @@ impl Checker {
     #[inline(never)]
     fn lower_unfinished_caches(&mut self, start: Time, low: Time) {
         self.flow_type_cache.lower(start, low);
+        self.frames.texts.lower(start, low);
         let active = self.active_mappers.len();
         for cache in &mut self.active_type_mappers_caches[..active] {
             if cache.low != FINAL {
@@ -1970,10 +2036,12 @@ impl Checker {
     }
 
     /// Runs a statement: code of which only its errors are used. What it has
-    /// read says nothing about the code around it, but for a fact when there are
-    /// errors: who reads the fact does not run the statement. When it is lost,
-    /// its errors can be wrong. It then runs again, and finds the values of the
-    /// other thread.
+    /// read says nothing about the code around it, but for a fact: who reads the
+    /// fact does not run the statement. So its errors belong to the fact, and
+    /// also a value that is for this job only: when another job asks for that
+    /// one, it can close a circle with what runs around the fact. When the
+    /// statement is lost, its errors can be wrong. It then runs again, and finds
+    /// the values of the other thread.
     #[inline(always)]
     pub(crate) fn run_statement(&mut self, run: impl Fn(&mut Self)) {
         if self.has_frames() {
@@ -1983,11 +2051,16 @@ impl Checker {
         }
     }
 
+    /// The running statement runs again, with the one around it or with the
+    /// whole check. Private values can be gone.
+    pub(super) fn is_lost(&self) -> bool {
+        self.frames.values.is_lost() || self.job.is_lost
+    }
+
     fn run_shared_statement(&mut self, run: &dyn Fn(&mut Self)) {
-        // It runs again, with the statement around it or with the whole check.
         // What a lost check finds is wrong (`note_instantiations`), and others
         // would get it.
-        if self.frames.values.is_lost() || self.job.is_lost {
+        if self.is_lost() {
             // A fact around it does not have all errors. So nobody gets it.
             if !self.frames.values.is_idle() {
                 self.never_final();
@@ -2027,25 +2100,26 @@ impl Checker {
                 || is_last
                 || self.is_canceled()
             {
-                if self.job.found() != found && !self.frames.runs_only_statements() {
+                if (low == 0 || self.job.found() != found) && !self.frames.runs_only_statements() {
                     self.depends_on(low);
                 }
                 Stats::add_rounds(round);
+                self.tell_private_values();
                 return;
             }
             self.undo_job(mark);
             self.drop_lost_resolutions(resolutions);
-            forget_lookups(lookups);
+            self.forget_lookups(lookups);
             // The statement counts from 0 again, also what it has paid.
             self.frames.costs.get_mut().forget();
         }
     }
 
-    /// Forgets the module specifiers of texts, and the lookups for them since
-    /// `lookup_count` was `count`.
-    pub(super) fn forget_specifiers(&mut self, count: usize) {
+    /// Forgets the lookups since `lookup_count` was `count`. The node builder
+    /// has the module specifiers, and would find them without a lookup.
+    pub(super) fn forget_lookups(&mut self, count: usize) {
         forget_lookups(count);
-        self.forget_printed_types();
+        self.forget_specifiers();
     }
 
     /// `run_statement` in two parts, for the transforms of an emit: they borrow
@@ -2079,7 +2153,7 @@ impl Checker {
             self.undo_changes(emit.changes);
             self.drop_lost_resolutions(emit.resolutions);
             self.job.outputs().visible = emit.visible;
-            self.forget_specifiers(emit.lookups);
+            self.forget_lookups(emit.lookups);
             self.frames.costs.get_mut().forget();
         }
         is_good
@@ -2146,6 +2220,7 @@ impl Checker {
     /// The outermost statement has ended: a time says nothing after it.
     fn settle_memos(&mut self) {
         self.flow_type_cache.settle();
+        self.frames.texts.settle();
         self.popped_contextual_info = Default::default();
         debug_assert!(self.active_mappers.is_empty() && self.contextual_infos.is_empty());
     }

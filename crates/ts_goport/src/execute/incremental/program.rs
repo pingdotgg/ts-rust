@@ -533,6 +533,14 @@ impl Program {
         self.started.borrow_mut().emit = Some(emit);
     }
 
+    /// PORT: not in Go (fast mode). Waits for the pass of the check that
+    /// `start_check` sent. True when it has no answer: then the check has started
+    /// again as Go does it, and the caller starts the emit again.
+    pub fn check_again(&self) -> bool {
+        let mut started = self.started.borrow_mut();
+        (started.check.as_mut()).is_some_and(PendingSemanticDiagnostics::check_again)
+    }
+
     /// PORT: not in Go. True when the caller used everything that
     /// `start_check` and `start_emit` read and started. `tsc -b`
     /// and `tsc -p` assert it after the emit: a result left over means the

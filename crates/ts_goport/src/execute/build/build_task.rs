@@ -24,6 +24,7 @@ use crate::execute::tsc::{ExitStatus, Statistics};
 use crate::frontend::prelude::*;
 use crate::gostd::GoError;
 use crate::switch::{OfThreads, THREADS, Threads};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Instant, SystemTime};
 
@@ -464,6 +465,8 @@ pub struct BuildTask {
     pub up_stream: Vec<UpstreamTask>,
     pub down_stream: Vec<Rc<RefCell<BuildTask>>>, // Only set and used in watch mode
     pub status: Option<UpToDateStatus>,
+    /// PORT: not in Go (fast mode). `Orchestrator::note_busy_depths`.
+    pub other_projects_run: bool,
 
     // task reporting
     pub result: Option<TaskResult>,
@@ -575,6 +578,18 @@ impl StartedTimes {
     }
 }
 
+/// Starts the emit behind the check that `program` has just started.
+fn start_early_emit(program: &IncrementalProgram, write_file: &WriteFile) -> StartedTimes {
+    let times = StartedTimes::check_sent();
+    buffer_early_emit_writes(|| {
+        program.start_emit(EmitOptions {
+            write_file: Some(write_file.clone()),
+            ..EmitOptions::default()
+        });
+    });
+    times
+}
+
 /// A value of a checker barrier (`program::send_checker_barrier`). Its drop
 /// keeps the latest time at which a value of its barrier dropped.
 struct EndMark(Arc<Mutex<Option<Instant>>>);
@@ -602,6 +617,7 @@ impl BuildTask {
             up_stream: Vec::new(),
             down_stream: Vec::new(),
             status: None,
+            other_projects_run: false,
             result: None,
             build_info_entry: None,
             package_jsons: Vec::new(),
@@ -816,14 +832,47 @@ impl BuildTask {
     // of `compileAndEmit` on (see `build_project_start`).
     // PORT: a `go_panic` here (a bad diagnostic of a `.tsbuildinfo` panics
     // when it is reported) is kept for `report` too.
-    pub fn build_project_finish(&mut self, orchestrator: &Orchestrator) {
-        if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    // PORT: false when the task has not finished, because its check has started
+    // again (`check_again`). The caller waits for it as for the first one.
+    pub fn build_project_finish(&mut self, orchestrator: &Orchestrator) -> bool {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            if self.check_again() {
+                return false;
+            }
             self.compile_and_emit_finish(orchestrator);
             self.update_downstream(orchestrator);
             self.unblock_downstream();
-        })) {
+            true
+        }))
+        .unwrap_or_else(|payload| {
             self.keep_go_panic(orchestrator, payload);
+            true
+        })
+    }
+
+    /// PORT: not in Go (fast mode). True when the order of the files decides in
+    /// the check that `compile_and_emit_start` started. Then the check and the
+    /// emit have started again, with the checkers of Go. Tests and wasm start no
+    /// emit there, so `compile_and_emit_finish` does this for them.
+    // PERF: the other projects go on meanwhile. When the thread of the
+    // orchestrator waited here, the checks of all such projects ran one after the
+    // other, and no project started. That took 3 of 9 s in the repo of Effect.
+    fn check_again(&mut self) -> bool {
+        let Some(compile) = &mut self.compile else {
+            return false;
+        };
+        let Some(times) = &mut compile.started_times else {
+            return false;
+        };
+        let _scope = crate::core::enter_program(Some(compile.program));
+        let starts_again = compile.incremental_program.check_again();
+        if starts_again {
+            // The check time has both checks.
+            let sent = times.sent;
+            *times = start_early_emit(&compile.incremental_program, &compile.write_file);
+            times.sent = sent;
         }
+        starts_again
     }
 
     // Go: build/buildtask.go:178 (*BuildTask).updateDownstream
@@ -989,6 +1038,12 @@ impl BuildTask {
         // `ast::set_watch_process`).
         let np = crate::execute::execute_tsc::new_frontend_program(compiler_host, resolved);
         let program = crate::program::new_program_version(&np, None);
+        if self.other_projects_run {
+            program.shares_cores.store(true, Ordering::Relaxed);
+            if !crate::program::pays_beside_others(&np) {
+                crate::fast_mode::check_as_go(program);
+            }
+        }
         drop(np);
         compile_times.borrow_mut().parse_time = elapsed(&*sys, parse_start);
         let written_build_info: WrittenBuildInfo = Arc::default();
@@ -1041,16 +1096,8 @@ impl BuildTask {
             incremental_program.start_check();
             // PORT: wasm. One thread checks and then emits, as Go does.
             let starts_emit = THREADS && testing.is_none();
-            let started_times = starts_emit.then(|| {
-                let times = StartedTimes::check_sent();
-                buffer_early_emit_writes(|| {
-                    incremental_program.start_emit(EmitOptions {
-                        write_file: Some(write_file.clone()),
-                        ..EmitOptions::default()
-                    });
-                });
-                times
-            });
+            let started_times =
+                starts_emit.then(|| start_early_emit(&incremental_program, &write_file));
             (incremental_program, started_times)
         };
         self.compile = Some(PendingCompile {

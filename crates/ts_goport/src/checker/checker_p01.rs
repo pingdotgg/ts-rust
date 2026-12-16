@@ -354,9 +354,9 @@ pub struct WideningContext {
     /// Name of property in parent
     pub property_name: String,
     /// Types of siblings
-    pub siblings: Vec<TypeId>,
+    pub siblings: Option<Rc<[TypeId]>>,
     /// Properties occurring in sibling object literals
-    pub resolved_properties: Vec<SymbolId>,
+    pub resolved_properties: Option<Rc<[SymbolId]>>,
     pub child_contexts: FxHashMap<String, Rc<RefCell<WideningContext>>>,
     pub widened_types: FxHashMap<TypeId, TypeId>,
 }
@@ -835,6 +835,8 @@ pub struct Checker {
     /// Not in Go. True when nobody needs the result of the running check of
     /// all files any more (`fast_check::Pass`).
     pub(crate) is_stopped: Option<OfThreads<AtomicBool>>,
+    /// For the job of a file (`Checker::tell_sign`).
+    pub(crate) early_signs: Option<OfThreads<super::job_order::EarlySigns>>,
     /// PERF (identmatch1, not in Go): the count of member resolves of
     /// anonymous object types (ObjectFlags `ANONYMOUS`, so also reverse
     /// mapped types) that ended with an empty resolved type. Go's
@@ -1128,6 +1130,7 @@ impl Checker {
             cycle_decides: false,
             open_tables: Vec::new(),
             is_stopped: None,
+            early_signs: None,
             empty_anonymous_resolves: 0,
             instantiation_count: 0,
             instantiation_stack: Vec::new(),
@@ -1259,6 +1262,15 @@ impl Checker {
         let mut checker = Self::first(checker_index, false, false);
         checker.fixed.shared_rules = SharedRules::alone();
         checker.begin_order(file);
+        checker
+    }
+
+    /// A checker for the second check of a program in fast mode
+    /// (`program::second_check`).
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn again(checker_index: usize) -> Checker {
+        let mut checker = Self::first(checker_index, false, false);
+        checker.fixed.shared_rules = SharedRules::again();
         checker
     }
 

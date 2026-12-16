@@ -30,6 +30,7 @@ use std::cell::{Cell, OnceCell};
 use std::hash::{BuildHasher, Hash};
 use std::panic::Location;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
 use rustc_hash::FxBuildHasher;
 
@@ -103,12 +104,17 @@ pub struct JobOrder {
     /// first.
     pub is_open_by_order: Cell<bool>,
     /// The check ends when it has made so many types, and this is not 0
-    /// (`Checker::is_too_long`).
+    /// (`Checker::end_long_check`).
     pub most_types: u32,
-    /// It has. All that is found from then on is wrong, and nobody reads it.
-    pub has_ended: bool,
     /// Pays for this check (`Checker::is_over_budget`).
     pub budget: Option<OfThreads<Budget>>,
+    /// `Checker::tell_sign` has told that the file has a sign.
+    pub has_told: Cell<bool>,
+    /// `Checker::tell_private_values`.
+    told_private: Cell<u64>,
+    /// The file has outputs. They need the types of the checker that has checked
+    /// it.
+    pub has_outputs: bool,
     /// The part of `Checker::all_work` that is paid.
     paid: Cell<u64>,
     /// The first and the last id of the types that each trial of this job has
@@ -126,8 +132,8 @@ pub struct JobOrder {
     open_levels: Cell<u32>,
     /// PERF: what `Checker::last_import_of` has found.
     last_files: RefCell<FxHashMap<TypeId, Node>>,
-    /// PERF: what `Checker::contains_part` has found.
-    contained: RefCell<FxHashMap<(TypeId, TypeId), bool>>,
+    /// PERF: `Checker::all_parts_of` of the types on the stacks.
+    parts: RefCell<FxHashMap<TypeId, Box<[u32]>>>,
     /// PERF: what `Checker::size_of_type` has counted.
     sizes: RefCell<FxHashMap<TypeId, u32>>,
 }
@@ -143,24 +149,167 @@ pub struct First {
     pub is_public: bool,
 }
 
-/// What the checks that follow a sign cost together (`Checker::all_work`).
+/// What the checks that follow a sign cost together (`Checker::all_work`). The
+/// largest one is free: in Go one checker has all these files, and more, so a
+/// check of the whole program takes as long.
 pub struct Budget {
     spent: AtomicU64,
+    largest: AtomicU64,
     most: u64,
+    signs: OfThreads<EarlySigns>,
 }
 
 impl Budget {
     #[must_use]
-    pub fn new(most: u64) -> Budget {
+    pub fn new(most: u64, signs: OfThreads<EarlySigns>) -> Budget {
         Budget {
             spent: AtomicU64::new(0),
+            largest: AtomicU64::new(0),
             most,
+            signs,
         }
+    }
+
+    fn paid(&self) -> u64 {
+        let spent = self.spent.load(Ordering::Acquire);
+        spent - self.largest.load(Ordering::Relaxed)
     }
 
     #[must_use]
     pub fn is_over(&self) -> bool {
-        self.spent.load(Ordering::Relaxed) >= self.most
+        self.paid() >= self.most
+    }
+
+    /// A check has done `new` more work, and `work` together.
+    fn pay(&self, new: u64, work: u64) {
+        let before = self.paid();
+        // The order matters: so nobody sees too much.
+        self.largest.fetch_max(work, Ordering::Relaxed);
+        self.spent.fetch_add(new, Ordering::Release);
+        let paid = self.paid();
+        let is_over = |part: u64| before <= part && paid > part;
+        // PERF: 80 of 458 configs pay a quarter, and for 61 it is not enough.
+        if is_over(self.most / 4) {
+            self.signs.doubt(Doubt::Probably);
+        } else if is_over(self.most / 8) {
+            self.signs.doubt(Doubt::Perhaps);
+        }
+    }
+}
+
+/// What the jobs of a pass tell while they run. A thread without a file begins
+/// the second check of a file with a sign (`fast_check::Pass::run_early`).
+pub struct EarlySigns {
+    state: Mutex<EarlyState>,
+    changed: Condvar,
+    /// How many values only one job knows, of all jobs. When all files use a
+    /// constant that needs itself (TS7022), each job computes all that depends
+    /// on it again: 1,000 values for each file and more. Sentry has 10, most
+    /// projects 0 to 2, and one with many open orders 50.
+    private: AtomicU64,
+    most_private: u64,
+}
+
+struct EarlyState {
+    /// The files for these threads. None after the last job.
+    files: Option<Vec<Node>>,
+    /// The threads that wait for one.
+    idle: usize,
+    doubt: Doubt,
+}
+
+/// Can the pass end without a result?
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Doubt {
+    No,
+    Perhaps,
+    Probably,
+}
+
+impl EarlySigns {
+    #[must_use]
+    pub fn new(files: usize) -> EarlySigns {
+        EarlySigns {
+            state: Mutex::new(EarlyState {
+                files: (files > 0).then(Vec::new),
+                idle: 0,
+                doubt: Doubt::No,
+            }),
+            changed: Condvar::new(),
+            private: AtomicU64::new(0),
+            most_private: 30_000 + 100 * files as u64,
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, EarlyState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn wait<'a>(&self, state: MutexGuard<'a, EarlyState>) -> MutexGuard<'a, EarlyState> {
+        (self.changed.wait(state)).unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The last job has ended.
+    pub fn end(&self) {
+        self.lock().files = None;
+        self.changed.notify_all();
+    }
+
+    pub fn doubt(&self, doubt: Doubt) {
+        let mut state = self.lock();
+        if state.doubt < doubt {
+            state.doubt = doubt;
+            self.changed.notify_all();
+        }
+    }
+
+    /// Only the job of a file with outputs can check it again.
+    fn add(&self, file: Node, has_outputs: bool) {
+        if let Some(files) = &mut self.lock().files
+            && !has_outputs
+        {
+            files.push(file);
+            self.changed.notify_all();
+        }
+    }
+
+    /// The job of `file` has ended, and it makes the second check itself. False
+    /// when another thread has begun it.
+    #[must_use]
+    pub fn take_back(&self, file: Node) -> bool {
+        let Some(files) = &mut self.lock().files else {
+            return false;
+        };
+        let at = files.iter().position(|&it| it == file);
+        at.map(|at| files.swap_remove(at)).is_some()
+    }
+
+    /// Waits for a file. None when there is none any more.
+    pub fn next(&self) -> Option<Node> {
+        let mut state = self.lock();
+        state.idle += 1;
+        self.changed.notify_all();
+        loop {
+            if let Some(file) = state.files.as_mut()?.pop() {
+                state.idle -= 1;
+                return Some(file);
+            }
+            state = self.wait(state);
+        }
+    }
+
+    /// Waits until the pass is in doubt and `count` threads have no file, or
+    /// until it probably fails. False when its last job has ended before.
+    pub fn wait_for_doubt(&self, count: usize) -> bool {
+        let mut state = self.lock();
+        while state.files.is_some() {
+            let has_threads = state.idle >= count;
+            if state.doubt == Doubt::Probably || state.doubt == Doubt::Perhaps && has_threads {
+                return true;
+            }
+            state = self.wait(state);
+        }
+        false
     }
 }
 
@@ -312,10 +461,16 @@ impl Checker {
         self.job_order = JobOrder {
             file,
             lost_forms: before.lost_forms,
+            has_told: before.has_told,
+            has_outputs: before.has_outputs,
+            told_private: before.told_private,
             ..JobOrder::default()
         };
         if is_new {
             self.job_order.lost_forms.clear();
+            self.job_order.has_told.set(false);
+            self.job_order.has_outputs = false;
+            self.job_order.told_private.set(0);
         }
         self.type_ids.start_job(self.type_count);
         for kind in RelationKind::ALL {
@@ -479,21 +634,21 @@ impl Checker {
         }
     }
 
-    /// Ends a check that has made `JobOrder::most_types`, or that nobody can pay.
-    /// The instantiations ask for it.
-    pub fn is_too_long(&mut self) -> bool {
+    /// Ends a check that has made `JobOrder::most_types`, that nobody can pay, or
+    /// that nobody waits for. The instantiations ask for it.
+    pub fn end_long_check(&self) {
+        if self.is_stopped.is_none() || self.has_frames() {
+            return;
+        }
         let most = self.job_order.most_types;
         let is_long = most > 0 && self.type_count >= most;
-        if !is_long && !self.is_over_budget() {
-            return false;
+        if !is_long && !self.is_canceled() {
+            return;
         }
         if let Some(is_stopped) = &self.is_stopped {
             is_stopped.store(true, Ordering::Relaxed);
         }
-        self.job_order.has_ended = true;
-        // Each instantiation from now on asks for the limit.
-        self.deepest_instantiation = 0;
-        true
+        self.leave_job();
     }
 
     /// The types, symbols and instantiations that this checker has made. It
@@ -511,8 +666,49 @@ impl Checker {
             return false;
         };
         let work = self.all_work();
-        let new = work - self.job_order.paid.replace(work);
-        budget.spent.fetch_add(new, Ordering::Relaxed) + new >= budget.most
+        budget.pay(work - self.job_order.paid.replace(work), work);
+        budget.is_over()
+    }
+
+    /// The file has a sign now. So a new checker checks it again
+    /// (`fast_check::Pass::check_alone`), and that can begin while this check
+    /// still runs.
+    pub(super) fn tell_sign(&self) {
+        if let Some(signs) = &self.early_signs
+            && !self.job_order.has_told.replace(true)
+        {
+            signs.add(self.job_order.file, self.job_order.has_outputs);
+        }
+    }
+
+    /// A statement has ended. Tells how many values only this job knows. When
+    /// all jobs have too many, the way of Go is faster, so the pass ends. Their
+    /// number at the end of the jobs is the same in each run, and until then it
+    /// only grows.
+    pub(crate) fn tell_private_values(&self) {
+        let count = self.private_values() as u64;
+        let before = self.job_order.told_private.get();
+        if count > before
+            && let Some(signs) = &self.early_signs
+        {
+            self.job_order.told_private.set(count);
+            let new = count - before;
+            let all = signs.private.fetch_add(new, Ordering::Relaxed) + new;
+            let most = signs.most_private;
+            // PERF: of the configs with such a job, 41 of 46 with half of the most
+            // have no result, and 53 of 90 with an eighth. Many jobs with some each
+            // say nothing: a large server that uses Effect has 7/8 of the most.
+            if count > most / 24 {
+                signs.doubt(match all {
+                    all if all > most / 2 => Doubt::Probably,
+                    all if all > most / 8 => Doubt::Perhaps,
+                    _ => Doubt::No,
+                });
+            }
+            if all > most {
+                self.stop_workers("too many values that only one job knows");
+            }
+        }
     }
 
     /// Moves when the running computation asks for something that the job notes
@@ -541,6 +737,7 @@ impl Checker {
     pub fn own_order_decides(&self) {
         if self.has_files_before() && !self.fails_guess() {
             self.job_order.own_order_decides.set(true);
+            self.tell_sign();
             Stats::add_sign_place(|| self.checked_file_index(), Location::caller());
         }
         self.never_final();
@@ -644,34 +841,31 @@ impl Checker {
         self.is_newer(t, last, Order::Any) != Some(false)
     }
 
-    /// `is_made_from` for a pair of types on a stack.
+    /// Is `part` in `t` (`for_each_part`)? Then it is older in each order. No type
+    /// of the start.
     fn contains_part(&self, t: TypeId, part: TypeId) -> bool {
-        if let Some(&found) = self.job_order.contained.borrow().get(&(t, part)) {
-            return found;
-        }
-        let found = self.is_made_from(t, part, &mut BUDGET.clone());
-        let mut contained = self.job_order.contained.borrow_mut();
-        contained.insert((t, part), found);
-        found
+        let mut parts = self.job_order.parts.borrow_mut();
+        let parts = parts.entry(t).or_insert_with(|| self.all_parts_of(t));
+        parts.binary_search(&part.number()).is_ok()
     }
 
-    /// Is `part` in `t` (`for_each_part`)? Then it is older in each order.
-    /// `budget` is how many types this looks at.
-    fn is_made_from(&self, t: TypeId, part: TypeId, budget: &mut u32) -> bool {
-        // A type of the start has only such parts, and an older type of this
-        // thread cannot have a newer part.
-        if self.is_of_start(t)
-            || *budget == 0
-            || t.number() <= part.number() && self.is_of_this_job(t) && self.is_of_this_job(part)
-        {
-            return false;
+    /// The numbers of the parts of `t` and of their parts, sorted. At most
+    /// `BUDGET`, and none of the start: these have only parts of the start.
+    fn all_parts_of(&self, t: TypeId) -> Box<[u32]> {
+        let mut parts: Vec<TypeId> = vec![t];
+        let mut seen: FxHashSet<TypeId> = FxHashSet::default();
+        let mut next = 0;
+        while let Some(&t) = parts.get(next) {
+            next += 1;
+            self.for_each_part(t, &mut |part| {
+                if parts.len() <= BUDGET as usize && !self.is_of_start(part) && seen.insert(part) {
+                    parts.push(part);
+                }
+            });
         }
-        *budget -= 1;
-        let mut found = false;
-        self.for_each_part(t, &mut |p| {
-            found = found || p == part || self.is_made_from(p, part, budget);
-        });
-        found
+        let mut numbers: Box<[u32]> = parts[1..].iter().map(|t| t.number()).collect();
+        numbers.sort_unstable();
+        numbers
     }
 
     /// Can an inference that goes into `t` find one of the type parameters of
@@ -921,12 +1115,13 @@ impl Checker {
             if (counted..i).any(|j| self.is_newer(same[i], same[j], order) == Some(true)) {
                 lowest += 1;
                 counted = i;
+                if lowest >= max_depth {
+                    return Nesting::Yes;
+                }
             }
         }
         if highest < max_depth {
             Nesting::No
-        } else if lowest >= max_depth {
-            Nesting::Yes
         } else if highest < max_depth + MORE_LEVELS {
             Nesting::Unsure
         } else if self.is_growing(same) {

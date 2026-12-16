@@ -1,5 +1,6 @@
 use crate::checker::infer_memo::{InferenceAction, InferenceCall};
 use crate::checker::inference_p2::NormalizedSlot;
+use crate::checker::relater_p2::OpenAnswer;
 use crate::prelude::*;
 use goport_cell::small::{SmallVec, smallvec};
 use rustc_hash::FxBuildHasher;
@@ -899,6 +900,7 @@ impl Checker {
             && target_arguments.len() >= params.len()
         {
             let variances = self.get_alias_variances(symbol);
+            self.note_open_inference(symbol, &variances);
             self.infer_from_type_arguments(n, &source_arguments, &target_arguments, &variances);
             return;
         }
@@ -916,6 +918,7 @@ impl Checker {
             node_is_in_js_file,
         );
         let variances = self.get_alias_variances(symbol);
+        self.note_open_inference(symbol, &variances);
         self.infer_from_type_arguments(n, &source_types, &target_types, &variances);
     }
 
@@ -929,12 +932,22 @@ impl Checker {
         let source_type_arguments = self.get_type_arguments(source);
         let target_type_arguments = self.get_type_arguments(target);
         let variances = self.get_variances(source.target());
+        self.note_open_inference(source.target().symbol(), &variances);
         self.infer_from_type_arguments(
             n,
             &source_type_arguments,
             &target_type_arguments,
             &variances,
         );
+    }
+
+    /// An inference takes open variances as covariant (`OpenAnswer`).
+    #[inline]
+    fn note_open_inference(&mut self, symbol: SymbolId, variances: &[VarianceFlags]) {
+        if variances.is_empty() && self.has_frames() && !self.variance_stack.is_empty() {
+            let answer = OpenAnswer::Covariant(symbol);
+            self.open_variances.answers.push((self.now(), answer));
+        }
     }
 
     // Go: checker/inference.go:295 inferFromTypeArguments

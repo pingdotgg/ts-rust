@@ -218,7 +218,8 @@ impl Checker {
                 return self.reach_limit();
             }
             self.begin_lost_file(source_file);
-            self.forget_specifiers(lookups);
+            self.forget_node_builder();
+            self.forget_lookups(lookups);
         }
     }
 
@@ -644,6 +645,7 @@ impl Checker {
     // PORT: Go iterates the OrderedSet by index so nodes added during iteration are
     // visited too; the index loop below re-reads the set each step to match.
     pub fn check_deferred_nodes(&mut self, context: Node) {
+        self.place_foreign_nodes(context);
         let mut i = 0;
         loop {
             let nodes = &self.source_file_links(context).deferred_nodes;

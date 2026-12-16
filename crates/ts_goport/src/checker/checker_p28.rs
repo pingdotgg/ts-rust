@@ -217,9 +217,7 @@ impl Checker {
     /// for a generic type with its own type parameters: its declaration makes it.
     #[inline]
     fn note_creator(&mut self, t: TypeId, object_flags: ObjectFlags) {
-        if self.shared_rules.creators
-            && !t.object_flags().contains(object_flags)
-            && t.target() != t
+        if self.shared_rules.creators && !t.object_flags().contains(object_flags) && t.target() != t
         {
             t.add_object_flags(object_flags, self.has_frames());
         }

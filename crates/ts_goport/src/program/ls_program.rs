@@ -1072,10 +1072,13 @@ impl GoSplit {
         });
     }
 
+    pub fn checker_count(&self) -> usize {
+        *self.checker_count.get().expect("a program in fast mode")
+    }
+
     /// In the order of the files.
     pub fn checkers(&self) -> &[usize] {
-        let count = self.checker_count.get().expect("a program in fast mode");
-        self.checkers.get_or_init(|| self.split(*count))
+        (self.checkers).get_or_init(|| self.split(self.checker_count()))
     }
 
     /// As `checkers`, for Go with `--checkers count`.

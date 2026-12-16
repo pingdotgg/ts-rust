@@ -4,7 +4,7 @@
 //! property checks, recursion identities, and best matching type selection.
 
 use crate::checker::failed_parts::FailedParts;
-use crate::checker::relater_p2::{OrderTest, SMALL};
+use crate::checker::relater_p2::{OpenAnswer, OrderTest, SMALL};
 use crate::checker::tables::{Shared, Table};
 use crate::diagnostics::Message;
 use crate::prelude::*;
@@ -842,7 +842,8 @@ impl Checker {
                 {
                     // Go computes the relation of two marker types here, so
                     // its variances get the flags. Another job that needs the
-                    // same variances can be faster.
+                    // same variances can be faster. When this job has made the
+                    // result, a circle has started again, and Go adds nothing.
                     self.reliability_flags |= flags;
                 }
                 return related.intersects(RelationComparisonResult::SUCCEEDED);
@@ -1302,7 +1303,6 @@ impl Checker {
         let mut error_node = error_node;
         let r = self.get_relater();
         let order = self.open_variances.order.take();
-        let compares_markers = std::mem::take(&mut self.open_variances.compares_markers);
         let instantiations = self.total_instantiation_count;
         let kind = self.relation_kind(relation);
         {
@@ -1335,9 +1335,6 @@ impl Checker {
             (rb.overflow, has_error_chain, has_doubt)
         };
         let (mut overflow, mut has_error_chain, has_doubt) = ends(&r);
-        if result == Ternary::UNKNOWN && !compares_markers && self.has_frames() {
-            self.note_open_answer(kind, source, target);
-        }
         if has_doubt {
             let is_small = self
                 .total_instantiation_count
@@ -1436,6 +1433,11 @@ impl Checker {
             }
         }
         self.put_relater(r);
+        // The comparisons of `compute_variances` have an `order`.
+        if result == Ternary::UNKNOWN && order.is_none() && self.has_frames() {
+            let answer = OpenAnswer::Related(source, target, self.relation_kind(relation));
+            self.open_variances.answers.push((self.now(), answer));
+        }
         result != Ternary::FALSE
     }
 }
@@ -2494,7 +2496,7 @@ impl Checker {
                     f(m.target());
                 }
             }
-            MapperData::Array => {
+            MapperData::Array | MapperData::Defaults => {
                 for t in m.targets() {
                     if t.is_some() {
                         f(t);
