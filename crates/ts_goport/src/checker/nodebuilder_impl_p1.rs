@@ -752,7 +752,8 @@ impl Checker {
         } else {
             SymbolFlags::TYPE
         };
-        let symbol = self.resolve_entity_name(node, meaning, true, false, node);
+        let symbol =
+            self.resolve_printed_name(|c| c.resolve_entity_name(node, meaning, true, false, node));
         if symbol.is_nil() {
             return Node::NIL;
         }
