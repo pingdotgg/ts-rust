@@ -1032,7 +1032,10 @@ impl Checker {
             return self.get_enum_member_value(node).value;
         }
 
-        if self.linked_symbol(node).is_nil() {
+        // PORT: in a store the symbol can be there and the type not: others do not
+        // get a type from a circle. This question starts the circle then, as in
+        // Go, and not a later one. After the check of the file it asks nothing.
+        if self.linked_symbol(node).is_nil() || self.job.emits() && !self.has_checked_file() {
             self.check_expression_cached(node); // ensure cached resolved symbol is set
         }
         let mut symbol = self.linked_symbol(node);

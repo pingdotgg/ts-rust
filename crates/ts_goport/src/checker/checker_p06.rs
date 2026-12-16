@@ -1102,7 +1102,8 @@ fn misplaced_module_error(node: Node, module_name: Node) -> Option<(Node, &'stat
 }
 
 /// True when the check of its file stops at an error before it looks for the
-/// target of `alias`. So only who uses the alias finds the errors of that.
+/// target of `alias`, or for the module of an `export *`. So only who uses it
+/// finds the errors of that.
 pub(crate) fn is_misplaced_alias(alias: Node) -> bool {
     let mut statement = alias;
     while !is_module_block(statement.parent()) {

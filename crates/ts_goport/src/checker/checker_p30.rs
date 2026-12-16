@@ -1094,7 +1094,8 @@ impl Checker {
             return;
         }
         let mut known = self.get(t.resolved_base_constraint());
-        if known.is_nil() && self.has_frames() {
+        // PERF: a trial in a trial would make each level cost twice.
+        if known.is_nil() && self.has_frames() && !self.job_order.tries_constraint {
             known = self.try_constraint_of_start(t);
         }
         if known != constraint {
@@ -1108,11 +1109,13 @@ impl Checker {
     fn try_constraint_of_start(&mut self, t: TypeId) -> TypeId {
         let constraints = std::mem::take(&mut self.job_order.constraints);
         let has_own = std::mem::take(&mut self.job_order.has_own_constraints);
+        self.job_order.tries_constraint = true;
         // What it finds on its way is right only for such a job.
         let ((constraint, is_final), _) = self.try_out(|c| {
             let constraint = c.base_constraint_in_chain(t, &mut ConstraintChain::default());
             (constraint, !c.has_read_unfinished())
         });
+        self.job_order.tries_constraint = false;
         self.job_order.constraints = constraints;
         self.job_order.has_own_constraints = has_own;
         if !is_final {
