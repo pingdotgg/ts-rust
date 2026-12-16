@@ -1484,9 +1484,7 @@ impl Checker {
             }
         }
         let cached = self.linked_call(node);
-        if candidates_out_array.is_none()
-            && cached.is_some()
-            && cached != self.resolving_signature
+        if candidates_out_array.is_none() && cached.is_some() && cached != self.resolving_signature
         {
             return cached;
         }
