@@ -22,7 +22,7 @@ use crate::execute::tsc::emit::{
 };
 use crate::execute::tsc::{ExitStatus, Statistics};
 use crate::frontend::prelude::*;
-use crate::gostd::GoError;
+use crate::gostd::{Context, GoError};
 use crate::switch::{OfThreads, THREADS, Threads};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Instant, SystemTime};
@@ -643,6 +643,13 @@ impl BuildTask {
         )
     }
 
+    /// Go `if t.contentMapperProject != nil { _ = t.contentMapperProject.Close() }`.
+    pub(crate) fn close_content_mapper_project(&self) {
+        if let Some(project) = &self.content_mapper_project {
+            let _ = project.close();
+        }
+    }
+
     // Go: build/buildtask.go:98 (*BuildTask).refreshContentMapperProject (tsgo#4712)
     pub(crate) fn refresh_content_mapper_project(&mut self) {
         if let Some(project) = &self.content_mapper_project {
@@ -718,7 +725,9 @@ impl BuildTask {
     // (downstream unblocked).
     // PORT: a `go_panic` in the task is kept for `report` (see
     // `TaskGoPanic`). Other panics are port gaps and continue.
-    pub fn build_project_start(&mut self, orchestrator: &Orchestrator) -> bool {
+    // Go calls `unblockDownstream` with `defer`; it is here for a task that
+    // does not compile, and in `build_project_finish` for the others.
+    pub fn build_project_start(&mut self, ctx: &Context, orchestrator: &Orchestrator) -> bool {
         if self
             .up_stream
             .iter()
@@ -728,9 +737,14 @@ impl BuildTask {
             return false;
         }
         let payload = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            self.build_project_start_task(orchestrator)
+            self.build_project_start_task(ctx, orchestrator)
         })) {
-            Ok(compiles) => return compiles,
+            Ok(compiles) => {
+                if !compiles {
+                    self.unblock_downstream();
+                }
+                return compiles;
+            }
             Err(payload) => payload,
         };
         self.keep_go_panic(orchestrator, payload);
@@ -755,22 +769,44 @@ impl BuildTask {
         self.go_panic = Some(TaskGoPanic::Panicked(payload));
     }
 
-    fn build_project_start_task(&mut self, orchestrator: &Orchestrator) -> bool {
+    /// True when the run is cancelled. The task then ends with that status.
+    fn ends_cancelled(&mut self, ctx: &Context) -> bool {
+        let cancelled = ctx.err().is_some();
+        if cancelled {
+            self.result_mut().exit_status = ExitStatus::Cancelled;
+        }
+        cancelled
+    }
+
+    fn build_project_start_task(&mut self, ctx: &Context, orchestrator: &Orchestrator) -> bool {
         // Wait on upstream tasks to complete
         self.wait_on_upstream();
+        if self.ends_cancelled(ctx) {
+            return false;
+        }
         if self.pending {
             // Go: the start of `getUpToDateStatus`: a status that the task has stays.
             if self.status.is_none() {
-                self.status = Some(self.get_up_to_date_status(orchestrator));
+                let status = self.get_up_to_date_status(ctx, orchestrator);
+                if self.ends_cancelled(ctx) {
+                    return false;
+                }
+                self.status = Some(status);
             }
             self.report_up_to_date_status(orchestrator);
-            if !self.handle_status_that_doesnt_require_build(orchestrator) {
-                if self.compile_and_emit_start(orchestrator) {
+            let handled = self.handle_status_that_doesnt_require_build(ctx, orchestrator);
+            if self.ends_cancelled(ctx) {
+                return false;
+            }
+            if !handled {
+                if self.compile_and_emit_start(ctx, orchestrator) {
                     return true;
                 }
                 // Go `compileAndEmit` returned before the program (the
                 // content mapper project failed); then `updateDownstream`.
-                self.update_downstream(orchestrator);
+                if ctx.err().is_none() {
+                    self.update_downstream(orchestrator);
+                }
             } else {
                 if let Some(resolved) = self.resolved.clone() {
                     for diagnostic in resolved.get_config_file_parsing_diagnostics() {
@@ -789,7 +825,6 @@ impl BuildTask {
                 report(err);
             }
         }
-        self.unblock_downstream();
         false
     }
 
@@ -816,10 +851,12 @@ impl BuildTask {
     // of `compileAndEmit` on (see `build_project_start`).
     // PORT: a `go_panic` here (a bad diagnostic of a `.tsbuildinfo` panics
     // when it is reported) is kept for `report` too.
-    pub fn build_project_finish(&mut self, orchestrator: &Orchestrator) {
+    pub fn build_project_finish(&mut self, ctx: &Context, orchestrator: &Orchestrator) {
         if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            self.compile_and_emit_finish(orchestrator);
-            self.update_downstream(orchestrator);
+            self.compile_and_emit_finish(ctx, orchestrator);
+            if ctx.err().is_none() {
+                self.update_downstream(orchestrator);
+            }
             self.unblock_downstream();
         })) {
             self.keep_go_panic(orchestrator, payload);
@@ -889,13 +926,14 @@ impl BuildTask {
     // Go: build/buildtask.go:223 (*BuildTask).compileAndEmit, up to
     // `incremental.NewProgram` (see `build_project_start`). It returns
     // false when Go returns before the program (the content mapper project
-    // failed): then there is nothing for `compile_and_emit_finish`.
+    // failed, or the run is cancelled): then there is nothing for
+    // `compile_and_emit_finish`.
     // PORT: the program is a program version of this multi-program process
     // (`program::new_program_version`), made on this thread, the loading
     // thread of every program of the build. It is current
     // (`core::enter_program`) while it is used, because the `program.rs`
     // functions read `prog()`.
-    pub fn compile_and_emit_start(&mut self, orchestrator: &Orchestrator) -> bool {
+    pub fn compile_and_emit_start(&mut self, ctx: &Context, orchestrator: &Orchestrator) -> bool {
         self.errors = Vec::new();
         self.held_file_versions = Vec::new();
         let command = &orchestrator.opts.command;
@@ -988,7 +1026,11 @@ impl BuildTask {
         // build parsed are freeable file versions (watchfree1,
         // `ast::set_watch_process`).
         let np = crate::execute::execute_tsc::new_frontend_program(compiler_host, resolved);
+        if self.ends_cancelled(ctx) {
+            return false;
+        }
         let program = crate::program::new_program_version(&np, None);
+        program.set_run_context(ctx);
         drop(np);
         compile_times.borrow_mut().parse_time = elapsed(&*sys, parse_start);
         let written_build_info: WrittenBuildInfo = Arc::default();
@@ -1067,9 +1109,9 @@ impl BuildTask {
         true
     }
 
-    // Go: build/buildtask.go:223 (*BuildTask).compileAndEmit, from
+    // Go: build/buildtask.go:243 (*BuildTask).compileAndEmit, from
     // `EmitAndReportStatistics` on (see `compile_and_emit_start`).
-    pub fn compile_and_emit_finish(&mut self, orchestrator: &Orchestrator) {
+    pub fn compile_and_emit_finish(&mut self, ctx: &Context, orchestrator: &Orchestrator) {
         let PendingCompile {
             program,
             incremental_program,
@@ -1114,18 +1156,21 @@ impl BuildTask {
                 }
             }
             let emit = || {
-                emit_and_report_statistics(&EmitInput {
-                    sys: &*sys,
-                    program_like: &incremental_program,
-                    config: Some(&resolved),
-                    report_diagnostic,
-                    report_error_summary: quiet_diagnostics_reporter(),
-                    writer,
-                    write_file: Some(write_file),
-                    compile_times,
-                    testing: orchestrator.opts.testing.clone(),
-                    testing_m_times_cache: Some(&*orchestrator.host.m_times),
-                })
+                emit_and_report_statistics(
+                    ctx,
+                    &EmitInput {
+                        sys: &*sys,
+                        program_like: &incremental_program,
+                        config: Some(&resolved),
+                        report_diagnostic,
+                        report_error_summary: quiet_diagnostics_reporter(),
+                        writer,
+                        write_file: Some(write_file),
+                        compile_times,
+                        testing: orchestrator.opts.testing.clone(),
+                        testing_m_times_cache: Some(&*orchestrator.host.m_times),
+                    },
+                )
             };
             // PORT: when only this thread reaches the file system
             // (`DeferredWrites`), the emit keeps its writes, early or not,
@@ -1140,6 +1185,9 @@ impl BuildTask {
                 write_deferred(deferred_writes, &*sys.fs());
             }
             WRITE_FILE_SYS.with(|write_file_sys| *write_file_sys.borrow_mut() = None);
+            if ctx.err().is_some() {
+                incremental_program.end_started_work();
+            }
             emitted
         };
         assert!(
@@ -1197,6 +1245,9 @@ impl BuildTask {
 
         self.result_mut().exit_status = result.status;
         self.result_mut().statistics = statistics;
+        if ctx.err().is_some() {
+            return;
+        }
         // Go: build/buildtask.go:236 `t.packageJsons = t.result.program.PackageJsonLookupPaths()`.
         // It reads `prog()`, so the task's program is current.
         if orchestrator.watches() {
@@ -1216,10 +1267,14 @@ impl BuildTask {
         {
             // Update time stamps for rest of the outputs
             self.update_time_stamps(
+                ctx,
                 orchestrator,
                 emitted_files,
                 diag::Updating_unchanged_output_timestamps_of_project_0,
             );
+        }
+        if self.ends_cancelled(ctx) {
+            return;
         }
         self.result_mut().build_kind = BuildKind::Program;
         if result.status == ExitStatus::DiagnosticsPresentOutputsSkipped
@@ -1238,8 +1293,15 @@ impl BuildTask {
         }
     }
 
-    // Go: build/buildtask.go:298 (*BuildTask).handleStatusThatDoesntRequireBuild
-    pub fn handle_status_that_doesnt_require_build(&mut self, orchestrator: &Orchestrator) -> bool {
+    // Go: build/buildtask.go:330 (*BuildTask).handleStatusThatDoesntRequireBuild
+    pub fn handle_status_that_doesnt_require_build(
+        &mut self,
+        ctx: &Context,
+        orchestrator: &Orchestrator,
+    ) -> bool {
+        if ctx.err().is_some() {
+            return true;
+        }
         let build_options = &orchestrator.opts.command.build_options;
         let dry = build_options.dry.is_true();
         let config = args![self.config.clone()];
@@ -1291,19 +1353,33 @@ impl BuildTask {
         // update timestamps
         if pseudo_build {
             self.update_time_stamps(
+                ctx,
                 orchestrator,
                 &[],
                 diag::Updating_output_timestamps_of_project_0,
             );
+            if ctx.err().is_some() {
+                return true;
+            }
             self.status.as_mut().expect("status is set").kind = UpToDateStatusType::UpToDate;
             self.result_mut().build_kind = BuildKind::Pseudo;
         }
         pseudo_build
     }
 
-    // Go: build/buildtask.go:348 (*BuildTask).getUpToDateStatus
-    // PORT: the caller keeps the status of a task that has one.
-    fn get_up_to_date_status(&mut self, orchestrator: &Orchestrator) -> UpToDateStatus {
+    // Go: build/buildtask.go:387 (*BuildTask).getUpToDateStatus
+    // PORT: the caller keeps the status of a task that has one. When ctx is
+    // cancelled Go returns nil, and here the status means nothing: the caller
+    // must check before it keeps it.
+    fn get_up_to_date_status(
+        &mut self,
+        ctx: &Context,
+        orchestrator: &Orchestrator,
+    ) -> UpToDateStatus {
+        let cancelled = || {
+            let err = ctx.err();
+            err.map(|_| UpToDateStatus::new(UpToDateStatusType::ForceBuild))
+        };
         // Config file not found
         let Some(resolved) = self.resolved.clone() else {
             return UpToDateStatus::new(UpToDateStatusType::ConfigFileNotFound);
@@ -1348,6 +1424,9 @@ impl BuildTask {
             |kind: UpToDateStatusType| UpToDateStatus::of_file(kind, &build_info_path);
         let (build_info, build_info_time) =
             self.load_or_store_build_info(orchestrator, &build_info_path);
+        if let Some(status) = cancelled() {
+            return status;
+        }
         let Some(build_info) = build_info else {
             return of_build_info(UpToDateStatusType::OutputMissing);
         };
@@ -1365,7 +1444,11 @@ impl BuildTask {
         // If a configured content mapper's identity has changed, files it produced may be stale.
         // (tsgo#4712)
         let (content_mapper_project, err) = self.get_content_mapper_project(orchestrator);
-        let identities_match = match content_mapper_identities(content_mapper_project.as_deref()) {
+        let identities = content_mapper_identities(content_mapper_project.as_deref());
+        if let Some(status) = cancelled() {
+            return status;
+        }
+        let identities_match = match identities {
             Ok(identities) => {
                 err.is_none() && build_info.content_mapper_identities_match(identities.as_deref())
             }
@@ -1464,8 +1547,14 @@ impl BuildTask {
         let mut newest_input: (&str, Option<SystemTime>) = ("", None);
         let reader = &parts.root_info_reader;
         for (index, input_file) in resolved.file_names().iter().enumerate() {
+            if let Some(status) = cancelled() {
+                return status;
+            }
             let input_path = &parts.input_paths[index];
             let input_time = m_time_of(input_file, input_path, &parts.input_m_times, index);
+            if let Some(status) = cancelled() {
+                return status;
+            }
             if input_time.is_none() {
                 return UpToDateStatus::of_file(UpToDateStatusType::InputFileMissing, input_file);
             }
@@ -1509,6 +1598,9 @@ impl BuildTask {
         if build_info.is_incremental() {
             let file_names = build_info.file_names.as_deref().unwrap_or_default();
             for (index, file_info) in build_info.file_infos.iter().flatten().enumerate() {
+                if let Some(status) = cancelled() {
+                    return status;
+                }
                 // Lib files bundled with the compiler can change only with the version of the compiler,
                 // which is already verified with buildInfo.Version
                 if is_build_info_file_name_default_library(&file_names[index]) {
@@ -1528,6 +1620,9 @@ impl BuildTask {
                     continue;
                 }
                 let input_time = m_time_of(input_file, input_path, &parts.file_m_times, index);
+                if let Some(status) = cancelled() {
+                    return status;
+                }
                 if input_time.is_none() {
                     // Input file that was part of the program is missing (eg: dependency was removed)
                     return UpToDateStatus::of_file(
@@ -1556,6 +1651,9 @@ impl BuildTask {
         if !incremental {
             // Check output file stamps
             for output_file in resolved.get_output_file_names() {
+                if let Some(status) = cancelled() {
+                    return status;
+                }
                 let output_time = orchestrator.host.get_m_time(&output_file);
                 if output_time.is_none() {
                     // Output file missing
@@ -1592,6 +1690,9 @@ impl BuildTask {
 
         let mut ref_dts_unchanged = false;
         for upstream in &self.up_stream {
+            if let Some(status) = cancelled() {
+                return status;
+            }
             {
                 let upstream_task = upstream.task.borrow();
                 let status = upstream_task.status();
@@ -1638,12 +1739,18 @@ impl BuildTask {
         }
 
         for extended_config in resolved.extended_source_files() {
+            if let Some(status) = cancelled() {
+                return status;
+            }
             if is_newer(extended_config) {
                 return newer_than_output(extended_config);
             }
         }
 
         for package_json in &parts.package_jsons {
+            if let Some(status) = cancelled() {
+                return status;
+            }
             if orchestrator.host.get_m_time(package_json).is_none() {
                 return UpToDateStatus::of_file(UpToDateStatusType::InputFileMissing, package_json);
             }
@@ -1652,9 +1759,15 @@ impl BuildTask {
             }
         }
         for package_json in &parts.missing_package_jsons {
+            if let Some(status) = cancelled() {
+                return status;
+            }
             if orchestrator.host.get_m_time(package_json).is_some() {
                 return newer_than_output(package_json);
             }
+        }
+        if let Some(status) = cancelled() {
+            return status;
         }
         if orchestrator.watches() {
             self.package_jsons = [&*parts.package_jsons, &*parts.missing_package_jsons].concat();
@@ -1776,13 +1889,17 @@ impl BuildTask {
         self.report_status(message, args);
     }
 
-    // Go: build/buildtask.go:756 (*BuildTask).updateTimeStamps
+    // Go: build/buildtask.go:862 (*BuildTask).updateTimeStamps
     pub fn update_time_stamps(
         &mut self,
+        ctx: &Context,
         orchestrator: &Orchestrator,
         emitted_files: &[String],
         verbose_message: &'static Message,
     ) {
+        if ctx.err().is_some() {
+            return;
+        }
         let emitted: FxHashSet<&str> = emitted_files.iter().map(String::as_str).collect();
         let mut verbose = orchestrator.opts.command.build_options.verbose.is_true();
         let resolved = self.resolved().clone();
@@ -1790,13 +1907,16 @@ impl BuildTask {
         let now = orchestrator.opts.sys.now();
         // Go: `updateTimeStamp`
         let mut update_time_stamp = |file: &str| {
-            if emitted.contains(file) {
+            if ctx.err().is_some() || emitted.contains(file) {
                 return;
             }
             if verbose {
                 verbose = false;
                 let config = orchestrator.relative_file_name(&self.config);
                 self.report_status(verbose_message, args![config]);
+            }
+            if ctx.err().is_some() {
+                return;
             }
             if orchestrator.host.set_m_time(file, Some(now)).is_ok() {
                 if file == build_info_name {
@@ -1812,14 +1932,20 @@ impl BuildTask {
         // Go: `canUpdateJsDtsOutputTimestamps`
         if can_update_js_dts_output_timestamps(resolved.compiler_options()) {
             for output_file in resolved.get_output_file_names() {
+                if ctx.err().is_some() {
+                    return;
+                }
                 update_time_stamp(&output_file);
             }
         }
         update_time_stamp(&build_info_name);
     }
 
-    // Go: build/buildtask.go:791 (*BuildTask).cleanProject
-    pub fn clean_project(&mut self, orchestrator: &Orchestrator) {
+    // Go: build/buildtask.go:906 (*BuildTask).cleanProject
+    pub fn clean_project(&mut self, ctx: &Context, orchestrator: &Orchestrator) {
+        if self.ends_cancelled(ctx) {
+            return;
+        }
         let Some(resolved) = self.resolved.clone() else {
             self.report_diagnostic(new_compiler_diagnostic(
                 diag::File_0_not_found,
@@ -1835,24 +1961,34 @@ impl BuildTask {
             .map(|file_name| orchestrator.to_path(file_name))
             .collect();
         for output_file in resolved.get_output_file_names() {
-            self.clean_project_output(orchestrator, output_file, &inputs);
+            if ctx.err().is_some() {
+                break;
+            }
+            self.clean_project_output(ctx, orchestrator, output_file, &inputs);
         }
-        self.clean_project_output(orchestrator, resolved.get_build_info_file_name(), &inputs);
+        self.clean_project_output(
+            ctx,
+            orchestrator,
+            resolved.get_build_info_file_name(),
+            &inputs,
+        );
+        self.ends_cancelled(ctx);
     }
 
-    // Go: build/buildtask.go:807 (*BuildTask).cleanProjectOutput
+    // Go: build/buildtask.go:932 (*BuildTask).cleanProjectOutput
     fn clean_project_output(
         &mut self,
+        ctx: &Context,
         orchestrator: &Orchestrator,
         output_file: String,
         inputs: &FxHashSet<Path>,
     ) {
         // If output name is same as input file name, do not delete and ignore the error
-        if inputs.contains(&orchestrator.to_path(&output_file)) {
+        if ctx.err().is_some() || inputs.contains(&orchestrator.to_path(&output_file)) {
             return;
         }
         let fs = CompilerHost::fs(&*orchestrator.host);
-        if fs.file_exists(&output_file) {
+        if fs.file_exists(&output_file) && ctx.err().is_none() {
             if orchestrator.opts.command.build_options.dry.is_true() {
                 self.result_mut().files_to_delete.push(output_file);
             } else if fs.remove(&output_file).is_err() {
@@ -2178,9 +2314,91 @@ fn elapsed(sys: &dyn System, start: SystemTime) -> std::time::Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::execute::build::BuildOptions;
+    use crate::execute::build::command_line::ParsedBuildCommandLine;
+    use crate::execute::build::orchestrator::{Options, new_orchestrator};
     use crate::execute::incremental::build_info::{
         BuildInfoFileId, BuildInfoResolvedRoot, BuildInfoRoot,
     };
+    use crate::execute::tsc::compile::tests::TimingTestSystem;
+    use crate::frontend::tsoptions::new_parsed_command_line;
+    use crate::frontend::vfs::{Replacements, osvfs_fs, wrapvfs_wrap};
+    use crate::gostd::context;
+    use std::cell::OnceCell;
+
+    // Go: build/buildtask_test.go:35 TestTimestampUpdatesStopOnCancellation (ts#64085)
+    #[test]
+    fn test_timestamp_updates_stop_on_cancellation() {
+        for before in [false, true] {
+            let (ctx, cancel) = context::with_cancel(&context::background());
+            if before {
+                cancel();
+            }
+            // Go: cancellingTimestampFS
+            let files: Rc<RefCell<Vec<String>>> = Rc::default();
+            let replacements = Replacements {
+                use_case_sensitive_file_names: Some(Box::new(|| true)),
+                chtimes: Some(Box::new({
+                    let files = files.clone();
+                    move |file, _, _| {
+                        files.borrow_mut().push(file.to_string());
+                        cancel();
+                        Ok(())
+                    }
+                })),
+                ..Replacements::default()
+            };
+            let options = Arc::new(CompilerOptions {
+                build: Tristate::True,
+                declaration: Tristate::True,
+                config_file_path: "/src/tsconfig.json".to_string(),
+                ..CompilerOptions::default()
+            });
+            let compare_paths_options = ComparePathsOptions {
+                use_case_sensitive_file_names: true,
+                current_directory: "/src".to_string(),
+            };
+            let orchestrator = new_orchestrator(Options {
+                sys: Rc::new(TimingTestSystem::new(wrapvfs_wrap(
+                    osvfs_fs(),
+                    replacements,
+                ))),
+                command: Rc::new(ParsedBuildCommandLine {
+                    build_options: BuildOptions::default(),
+                    compiler_options: options.clone(),
+                    projects: Vec::new(),
+                    errors: Vec::new(),
+                    raw: CompilerOptionsValue::Nil,
+                    compare_paths_options: compare_paths_options.clone(),
+                    resolved_project_paths: OnceCell::new(),
+                    locale: OnceCell::new(),
+                }),
+                testing: None,
+            });
+            let mut task = BuildTask::new("/src/tsconfig.json".to_string(), true);
+            task.resolved = Some(Rc::new(new_parsed_command_line(
+                options,
+                ["/src/a.ts", "/src/b.ts"].map(String::from).to_vec(),
+                None,
+                compare_paths_options,
+            )));
+
+            task.update_time_stamps(
+                &ctx,
+                &orchestrator,
+                &[],
+                diag::Updating_output_timestamps_of_project_0,
+            );
+
+            assert!(ctx.err().is_some());
+            assert_eq!(files.borrow().len(), usize::from(!before));
+            assert!(
+                !files
+                    .borrow()
+                    .contains(&"/src/tsconfig.tsbuildinfo".to_string())
+            );
+        }
+    }
 
     /// Go `buildInfo.GetBuildInfoRootInfoReader("/", tspath.CaseSensitive)`.
     fn root_reader(build_info: &BuildInfo) -> BuildInfoRootInfoReader {

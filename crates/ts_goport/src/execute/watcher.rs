@@ -19,6 +19,7 @@
 //! old program is freed after the next build has reported its status.
 
 use crate::contentmapper::{self, Mapper, SourceFiles};
+use crate::emitter::program_emit::WriteFile;
 use crate::execute::build::host::TscExtendedConfigCache;
 use crate::execute::execute_tsc::{get_trace_from_sys, new_frontend_program, os_write_file};
 use crate::execute::incremental;
@@ -33,11 +34,15 @@ use crate::execute::tsc::emit::{EmitInput, emit_files_and_report_errors};
 use crate::execute::watchmanager::{
     WatchBackend, WatchManager, can_watch_directory, new_dir_watch_set, new_watch_manager,
 };
+use crate::frontend::outputpaths::ForceEmitPaths;
 use crate::frontend::prelude::*;
 use crate::frontend::vfs::trackingvfs;
 use crate::fswatch;
 use crate::gostd::{Context, GoError};
-use std::sync::Arc;
+use crate::program::{
+    get_output_paths_for_source_file, get_source_file_by_path, source_file_may_be_emitted,
+};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
 // Go: execute/watcher.go:25 cachedSourceFile
@@ -210,7 +215,8 @@ impl CompilerHost for WatchCompilerHost {
 // Go `*incremental.Program` and `*tsc.ExtendedConfigCache` are `Option`s
 // (nil before `start`). Go `*collections.Set` of seen files is a plain
 // set (empty before the first build, which Go's nil set reads as). Go
-// `time.Time` is `Option<SystemTime>`.
+// `time.Time` is `Option<SystemTime>`. Go `*collections.SyncMap` of emitted
+// files is a map behind a lock, because the emit threads write it.
 pub struct Watcher {
     sys: Rc<dyn System>,
     config_file_name: String,
@@ -244,6 +250,8 @@ pub struct Watcher {
 
     wm: Rc<RefCell<WatchManager>>,
     seen_files: FxHashSet<Path>, // all build dependencies (for event filtering)
+    seen_directories: FxHashSet<Path>,
+    emitted_files: Arc<Mutex<FxHashMap<Path, Path>>>, // output → source; empty source for build info
     config_mtimes: FxHashMap<String, Option<SystemTime>>,
     watch_set_dirty: bool,
     // forceFullRebuild records a reason that requires a full NewProgram rebuild
@@ -341,6 +349,8 @@ pub fn create_watcher(
         source_file_cache: Rc::new(RefCell::new(FxHashMap::default())),
         wm: Rc::new(RefCell::new(wm)),
         seen_files: FxHashSet::default(),
+        seen_directories: FxHashSet::default(),
+        emitted_files: Arc::default(),
         config_mtimes: FxHashMap::default(),
         watch_set_dirty: false,
         force_full_rebuild: false,
@@ -413,7 +423,7 @@ impl Watcher {
             args![],
         ));
         self.watch_set_dirty = true;
-        if self.do_build().is_err() {
+        if self.do_build(ctx).is_err() {
             self.wm.borrow().force_overflow();
         }
         self.wm.borrow().unlock();
@@ -575,7 +585,7 @@ impl Watcher {
         }
     }
 
-    // Go: execute/watcher.go:294 (*Watcher).DoCycle
+    // Go: execute/watcher.go:293 (*Watcher).DoCycle
     // PORT: Go unlocks with `defer`; the port unlocks before each return.
     pub fn do_cycle(&mut self, ctx: &Context) {
         self.wm.borrow().lock();
@@ -584,7 +594,7 @@ impl Watcher {
             return;
         }
 
-        let (changed_paths, overflow) = self.wm.borrow().drain_events();
+        let (mut changed_paths, overflow) = self.wm.borrow().drain_events();
         let has_events = !changed_paths.is_empty() || overflow;
 
         if self.recheck_ts_config(self.content_mapper_manifest_changed(&changed_paths)) {
@@ -594,7 +604,9 @@ impl Watcher {
 
         if has_events && !overflow && !self.config_modified {
             // Filter fswatch events against known dependencies
-            if self.is_relevant_change(&changed_paths) {
+            let event_count = changed_paths.len();
+            self.filter_relevant_changes(&mut changed_paths);
+            if !changed_paths.is_empty() {
                 self.evict_changed_source_files(&changed_paths);
                 let case_sensitive = self.sys.fs().use_case_sensitive_file_names();
                 let cwd = self.sys.get_current_directory();
@@ -604,14 +616,18 @@ impl Watcher {
                     self.content_mapper_watched_paths(&cwd, case_sensitive);
                 let mut content_mapper_config_changed = false;
                 // PORT: Go ranges over a map (random order). Only flags are set.
-                for event_path in changed_paths.keys() {
-                    if self.sys.fs().directory_exists(event_path) {
+                for (event_path, kind) in &changed_paths {
+                    let p = to_path(event_path, &cwd, case_sensitive);
+                    if self.is_directory_change(event_path, &p) {
                         // A watched directory changed: the wildcard file set may have
                         // changed, so reload file names on the next build.
                         self.watch_set_dirty = true;
+                        if *kind == fswatch::EventKind::Delete || self.seen_directories.contains(&p)
+                        {
+                            self.force_full_rebuild = true;
+                        }
                         continue;
                     }
-                    let p = to_path(event_path, &cwd, case_sensitive);
                     if content_mapper_watched_files.contains(&p) {
                         content_mapper_config_changed = true;
                         self.force_full_rebuild = true;
@@ -662,8 +678,7 @@ impl Watcher {
                     write_str(
                         debug_log,
                         &format!(
-                            "[watch] DoCycle: {} event(s) not relevant to compilation, skipping rebuild\n",
-                            changed_paths.len()
+                            "[watch] DoCycle: {event_count} event(s) not relevant to compilation, skipping rebuild\n"
                         ),
                     );
                 }
@@ -694,51 +709,64 @@ impl Watcher {
             diag::File_change_detected_Starting_incremental_compilation,
             args![],
         ));
-        if self.do_build().is_err() {
+        if self.do_build(ctx).is_err() {
             // Mid-cycle watch failure; force a full rebuild on the next event
             self.wm.borrow().force_overflow();
         }
         self.wm.borrow().unlock();
     }
 
-    // Go: execute/watcher.go:390 (*Watcher).isRelevantChange
-    // PORT: Go map iteration order is random; `changed_paths` is an
-    // `FxHashMap`. The result does not depend on the order.
-    pub fn is_relevant_change(
-        &self,
-        changed_paths: &FxHashMap<String, fswatch::EventKind>,
-    ) -> bool {
+    // Go: execute/watcher.go:397 (*Watcher).filterRelevantChanges
+    /// Removes the events that cannot change the compilation.
+    fn filter_relevant_changes(&self, changed_paths: &mut FxHashMap<String, fswatch::EventKind>) {
         let case_sensitive = self.sys.fs().use_case_sensitive_file_names();
         let cwd = self.sys.get_current_directory();
-        let content_mapper_watched_files = self.content_mapper_watched_paths(&cwd, case_sensitive);
-        for event_path in changed_paths.keys() {
-            let p = to_path(event_path, &cwd, case_sensitive);
-            if content_mapper_watched_files.contains(&p) {
-                return true;
-            }
-            if self.seen_files.contains(&p) {
-                return true;
-            }
-            if self.config.config_file.is_some()
-                && self.config.possibly_matches_file_name(event_path)
-            {
-                return true;
-            }
-            if self.config.config_file.is_some() && self.config.possibly_matches_directory_name(&p)
-            {
-                return true;
-            }
-            if self.sys.fs().directory_exists(event_path)
-                && self.wm.borrow().is_path_under_watch(event_path)
-            {
-                return true;
+        let options = self.config.compiler_options();
+        let mut supported_extensions = get_supported_extensions_with_json_if_resolve_json_module(
+            Some(options),
+            get_supported_extensions(options, &self.config.content_mapper_extensions()),
+        )
+        .concat();
+        if !case_sensitive {
+            for extension in &mut supported_extensions {
+                *extension = to_file_name_lower_case(extension);
             }
         }
-        false
+        let content_mapper_watched_files = self.content_mapper_watched_paths(&cwd, case_sensitive);
+        let emitted_files = self.lock_emitted_files();
+        changed_paths.retain(|event_path, _| {
+            let p = to_path(event_path, &cwd, case_sensitive);
+            if content_mapper_watched_files.contains(&p) || self.seen_files.contains(&p) {
+                return true;
+            }
+            if self.is_directory_change(event_path, &p) {
+                self.wm.borrow().is_path_under_watch(event_path)
+                    && (self.seen_directories.contains(&p)
+                        || !self.config.is_excluded_directory(event_path))
+            } else {
+                !emitted_files.contains_key(&p)
+                    && (supported_extensions.iter())
+                        .any(|extension| file_extension_is(&p, extension))
+                    && self.config.config_file.is_some()
+                    && self.config.possibly_matches_file_name(event_path)
+            }
+        });
     }
 
-    // Go: execute/watcher.go:419 (*Watcher).doBuild
-    pub fn do_build(&mut self) -> Result<(), GoError> {
+    // Go: execute/watcher.go:436 (*Watcher).isDirectoryChange
+    // PORT: `key` is the path key of `path`, which each caller has.
+    fn is_directory_change(&self, path: &str, key: &Path) -> bool {
+        // Events do not distinguish files from directories. A former directory may
+        // now be absent or a file after a coalesced update, but its dependencies
+        // must still invalidate the file set and module resolutions.
+        self.sys.fs().directory_exists(path) || self.seen_directories.contains(key)
+    }
+
+    // Go: execute/watcher.go:446 (*Watcher).doBuild
+    pub fn do_build(&mut self, ctx: &Context) -> Result<(), GoError> {
+        if let Some(err) = ctx.err() {
+            return Err(err);
+        }
         // PORT: the full build below can still use the parses of the old
         // cache (`WatchCompilerHost::reuse_parse`); Go drops them here.
         let mut config_parses = FxHashMap::default();
@@ -820,14 +848,17 @@ impl Watcher {
                 config_parses: RefCell::default(),
             });
 
-            if self.try_update_program(&host) {
+            if self.try_update_program(ctx, &host) {
                 self.fast_path_builds += 1;
                 // PORT: the reused program's version is current for the build,
                 // as in the full build below.
                 let _program =
                     crate::core::enter_program(self.program.as_ref().and_then(|p| p.program));
-                let result = self.compile_and_emit();
+                let result = self.compile_and_emit(ctx);
                 cached.disable_and_clear_cache();
+                if let Some(err) = ctx.err() {
+                    return Err(err);
+                }
 
                 self.config_mtimes = FxHashMap::with_capacity_and_hasher(
                     self.config_file_paths.len(),
@@ -916,7 +947,13 @@ impl Watcher {
         // The old parses that the program did not take go now, as Go's GC
         // frees them after the new program is made.
         drop(watch_host.config_parses.take());
+        // Go: NewProgram returns the error of the context.
+        if let Some(err) = ctx.err() {
+            cached.disable_and_clear_cache();
+            return Err(err);
+        }
         let version = crate::program::new_program_version(&np, None);
+        version.set_run_context(ctx);
         drop(np);
         let _program = crate::core::enter_program(Some(version));
         let mut program = incremental::program::new_program(
@@ -939,12 +976,27 @@ impl Watcher {
             .as_ref()
             .and_then(|old| old.program)
             .map(|_| self.get_program());
+        if !self.program_ready {
+            program.for_each_emitted_declaration_file(|output, source_file| {
+                // Restored emit signatures confirm prior emission. Do not track these
+                // output probes as input dependencies.
+                if self.sys.fs().file_exists(output) {
+                    self.lock_emitted_files().insert(
+                        self.path_key(output),
+                        source_file_info(source_file).path().clone(),
+                    );
+                }
+            });
+        }
         self.retire_program(program);
         self.program_ready = true;
         self.full_builds += 1;
 
-        let result = self.compile_and_emit();
+        let result = self.compile_and_emit(ctx);
         cached.disable_and_clear_cache();
+        if let Some(err) = ctx.err() {
+            return Err(err);
+        }
 
         // PORT: Go's module specifier lookups read package.json files through
         // the program's resolver, whose file system is `tfs`
@@ -970,8 +1022,15 @@ impl Watcher {
         let cwd = self.sys.get_current_directory();
         let seen_slice: Vec<String> = tfs.seen_files.borrow().iter().cloned().collect();
         self.seen_files = FxHashSet::with_capacity_and_hasher(seen_slice.len(), Default::default());
+        self.seen_directories.clear();
         for p in &seen_slice {
-            self.seen_files.insert(to_path(p, &cwd, case_sensitive));
+            let path = to_path(p, &cwd, case_sensitive);
+            let mut dir = path.get_directory_path();
+            // Go: AddIfAbsent. The parent of a root is the root.
+            while self.seen_directories.insert(dir.clone()) {
+                dir = dir.get_directory_path();
+            }
+            self.seen_files.insert(path);
         }
 
         self.config_mtimes =
@@ -1054,7 +1113,7 @@ impl Watcher {
     // does. A reused program gets a new program version that shares the
     // unchanged frontend data of the old one; the old version is released as
     // in `do_build`.
-    fn try_update_program(&mut self, host: &Rc<dyn CompilerHost>) -> bool {
+    fn try_update_program(&mut self, ctx: &Context, host: &Rc<dyn CompilerHost>) -> bool {
         let old_version = self
             .program
             .as_ref()
@@ -1098,6 +1157,7 @@ impl Watcher {
         if reused {
             let np = Rc::new(new_program.expect("ReuseProgram returns the reused program"));
             let version = crate::program::new_program_version(&np, Some(old_version));
+            version.set_run_context(ctx);
             let _program = crate::core::enter_program(Some(version));
             let mut program = incremental::program::new_program(
                 self.program.as_ref(),
@@ -1155,15 +1215,19 @@ impl Watcher {
         testing.on_program(program);
     }
 
-    // Go: execute/watcher.go:615 (*Watcher).evictChangedSourceFiles
+    // Go: execute/watcher.go:669 (*Watcher).evictChangedSourceFiles
     pub fn evict_changed_source_files(
         &self,
         changed_paths: &FxHashMap<String, fswatch::EventKind>,
     ) {
         let case_sensitive = self.sys.fs().use_case_sensitive_file_names();
         let cwd = self.sys.get_current_directory();
+        let mut changed_directories: FxHashSet<Path> = FxHashSet::default();
         for event_path in changed_paths.keys() {
             let p = to_path(event_path, &cwd, case_sensitive);
+            if self.seen_directories.contains(&p) {
+                changed_directories.insert(p.clone());
+            }
             if self.source_file_cache.borrow().contains_key(&p) {
                 if let Some(debug_log) = &self.wm.borrow().debug_log {
                     write_str(
@@ -1174,26 +1238,109 @@ impl Watcher {
                 self.source_file_cache.borrow_mut().remove(&p);
             }
         }
+        if changed_directories.is_empty() {
+            return;
+        }
+        self.source_file_cache.borrow_mut().retain(|path, _| {
+            let mut dir = path.get_directory_path();
+            loop {
+                if changed_directories.contains(&dir) {
+                    return false;
+                }
+                let parent = dir.get_directory_path();
+                if dir == parent {
+                    return true;
+                }
+                dir = parent;
+            }
+        });
     }
 
-    // Go: execute/watcher.go:628 (*Watcher).compileAndEmit
+    /// The path key of `path`.
+    fn path_key(&self, path: &str) -> Path {
+        to_path(
+            path,
+            &self.sys.get_current_directory(),
+            self.sys.fs().use_case_sensitive_file_names(),
+        )
+    }
+
+    fn lock_emitted_files(&self) -> std::sync::MutexGuard<'_, FxHashMap<Path, Path>> {
+        (self.emitted_files.lock()).unwrap_or_else(PoisonError::into_inner)
+    }
+
+    // Go: execute/watcher.go:702 (*Watcher).pruneEmittedFiles
+    /// Forgets the emitted files that the new program does not write any more.
+    // PORT: `program` is the frontend program of the current program version.
+    fn prune_emitted_files(&self, program: &NewProgram) {
+        let build_info_path = self.path_key(&self.config.get_build_info_file_name());
+        self.lock_emitted_files()
+            .retain(|output_path, source_path| {
+                if source_path.is_empty() {
+                    return *output_path == build_info_path;
+                }
+                let source_file = get_source_file_by_path(source_path);
+                if source_file.is_nil()
+                    || options().no_emit.is_true()
+                    || !source_file_may_be_emitted(source_file, false)
+                {
+                    return false;
+                }
+                let paths = get_output_paths_for_source_file(
+                    source_file,
+                    program,
+                    ForceEmitPaths::default(),
+                );
+                [
+                    paths.js_file_path(),
+                    paths.source_map_file_path(),
+                    paths.declaration_file_path(),
+                    paths.declaration_map_path(),
+                    paths.external_output_file_path(),
+                ]
+                .iter()
+                .any(|path| !path.is_empty() && self.path_key(path) == *output_path)
+            });
+    }
+
+    // Go: execute/watcher.go:734 (*Watcher).compileAndEmit
     // PORT: `EmitInput.Program` is the current program (see tsc/emit.rs);
-    // `do_build` makes the build's version current. Go leaves `WriteFile`
-    // nil; see `os_write_file`.
-    pub fn compile_and_emit(&self) -> CompileAndEmitResult {
+    // `do_build` makes the build's version current. Go writes with the file
+    // system of the program's host; see `os_write_file`.
+    pub fn compile_and_emit(&self, ctx: &Context) -> CompileAndEmitResult {
         let program = self.program.as_ref().expect("the watch program is set");
-        emit_files_and_report_errors(&EmitInput {
-            sys: &*self.sys,
-            program_like: program,
-            config: Some(&self.config),
-            report_diagnostic: self.report_diagnostic.clone(),
-            report_error_summary: self.report_error_summary.clone(),
-            writer: self.sys.writer(),
-            write_file: Some(os_write_file()),
-            compile_times: Rc::new(RefCell::new(CompileTimes::default())),
-            testing: self.testing.clone(),
-            testing_m_times_cache: None,
-        })
+        self.prune_emitted_files(&self.get_program());
+        let cwd = self.sys.get_current_directory();
+        let case_sensitive = self.sys.fs().use_case_sensitive_file_names();
+        let emitted_files = self.emitted_files.clone();
+        let os_write_file = os_write_file();
+        let write_file: WriteFile = Arc::new(move |file_name, text, data| {
+            os_write_file(file_name, text, data)?;
+            let source_path = if data.source_file.is_some() {
+                source_file_info(data.source_file).path().clone()
+            } else {
+                Path::EMPTY
+            };
+            let output_path = to_path(file_name, &cwd, case_sensitive);
+            let mut emitted_files = emitted_files.lock().unwrap_or_else(PoisonError::into_inner);
+            emitted_files.insert(output_path, source_path);
+            Ok(())
+        });
+        emit_files_and_report_errors(
+            ctx,
+            &EmitInput {
+                sys: &*self.sys,
+                program_like: program,
+                config: Some(&self.config),
+                report_diagnostic: self.report_diagnostic.clone(),
+                report_error_summary: self.report_error_summary.clone(),
+                writer: self.sys.writer(),
+                write_file: Some(write_file),
+                compile_times: Rc::new(RefCell::new(CompileTimes::default())),
+                testing: self.testing.clone(),
+                testing_m_times_cache: None,
+            },
+        )
     }
 
     // Go: execute/watcher.go:642 (*Watcher).contentMapperManifestChanged

@@ -1347,20 +1347,30 @@ mod win_exec {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::cell::Cell;
 
-    // Go: execute/tsc/emit_test.go:22 contentMapperLoggingTestSystem (tsgo#4712)
-    // PORT: Go embeds `timingTestSystem`. The logger reads only
-    // `GetEnvironmentVariable` and `ErrorWriter`; the file system is Go's
-    // nil `fs` there, and here a call to it fails the test.
-    struct ContentMapperLoggingTestSystem {
+    // Go: execute/tsc/emit_test.go:296 timingTestSystem, with the fields of
+    // :184 contentMapperLoggingTestSystem (tsgo#4712). Its clock stands still.
+    // PORT: a test that sets no file system fails when something reads it.
+    #[derive(Default)]
+    pub(crate) struct TimingTestSystem {
+        fs: Option<Rc<dyn Fs>>,
         enabled: Cell<bool>,
         stderr: Arc<Mutex<Vec<u8>>>,
     }
 
-    impl System for ContentMapperLoggingTestSystem {
+    impl TimingTestSystem {
+        pub(crate) fn new(fs: Rc<dyn Fs>) -> Self {
+            TimingTestSystem {
+                fs: Some(fs),
+                ..Self::default()
+            }
+        }
+    }
+
+    impl System for TimingTestSystem {
         fn writer(&self) -> Writer {
             Rc::new(RefCell::new(std::io::sink()))
         }
@@ -1368,7 +1378,7 @@ mod tests {
             self.stderr.clone()
         }
         fn fs(&self) -> Rc<dyn Fs> {
-            unreachable!("the content mapper logger reads no file system")
+            self.fs.clone().expect("the test has a file system")
         }
         fn default_library_path(&self) -> String {
             "/lib".to_string()
@@ -1406,13 +1416,10 @@ mod tests {
         }
     }
 
-    // Go: execute/tsc/emit_test.go:39 TestContentMapperLoggerEnvironmentVariable (tsgo#4712)
+    // Go: execute/tsc/emit_test.go:201 TestContentMapperLoggerEnvironmentVariable (tsgo#4712)
     #[test]
     fn test_content_mapper_logger_environment_variable() {
-        let sys = ContentMapperLoggingTestSystem {
-            enabled: Cell::new(false),
-            stderr: Arc::default(),
-        };
+        let sys = TimingTestSystem::default();
         assert!(new_content_mapper_logger(&sys).is_none());
         sys.enabled.set(true);
         let logger = new_content_mapper_logger(&sys).expect("logger");

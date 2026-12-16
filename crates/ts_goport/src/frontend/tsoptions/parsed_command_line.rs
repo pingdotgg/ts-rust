@@ -1124,6 +1124,35 @@ impl ParsedCommandLine {
         false
     }
 
+    // Go: tsoptions/parsedcommandline.go:529 (*ParsedCommandLine).IsExcludedDirectory (ts#65475)
+    /// Whether an `exclude` spec of the config names this directory, which must be a full path.
+    pub fn is_excluded_directory(&self, directory_path: &str) -> bool {
+        let Some(specs) = self
+            .config_file
+            .as_ref()
+            .and_then(|c| c.config_file_specs.as_ref())
+        else {
+            return false;
+        };
+        // Match excluded directories themselves, not just the files beneath them.
+        let directory_specs: Vec<String> = specs
+            .validated_exclude_specs
+            .iter()
+            .map(|spec| match spec.strip_suffix("/*") {
+                Some(before) => format!("{before}/**"),
+                None if is_implicit_glob(&get_base_file_name(spec)) => combine_paths(spec, &["**"]),
+                None => spec.clone(),
+            })
+            .collect();
+        new_spec_matcher(
+            &directory_specs,
+            self.get_current_directory(),
+            Usage::Exclude,
+            self.use_case_sensitive_file_names(),
+        )
+        .is_some_and(|matcher| matcher.match_string(directory_path))
+    }
+
     // Go: tsoptions/parsedcommandline.go:537 (*ParsedCommandLine).GetMatchedFileSpec
     pub fn get_matched_file_spec(&self, file_name: &str) -> String {
         self.config_file_specs()

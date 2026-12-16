@@ -251,30 +251,33 @@ fn report(p: &'static GoProgram) -> (Vec<u8>, i32) {
     let writer: Writer = buffer.clone();
     let sys = sys.with_writer(writer.clone());
     let options = options();
-    let (result, _statistics) = emit_and_report_statistics(&EmitInput {
-        sys: &sys,
-        // #4407: under `noEmit`, Go's incremental `Program.Emit` gives the
-        // result of the plain one (goport writes no build info), so the
-        // report equals a fresh `goport` run.
-        program_like: &CompilerProgram,
-        config: None,
-        report_diagnostic: create_diagnostic_reporter(
-            &sys,
-            writer.clone(),
-            &ts_goport::locale::DEFAULT,
-            options,
-        ),
-        report_error_summary: create_report_error_summary(
-            &sys,
-            &ts_goport::locale::DEFAULT,
-            Some(options),
-        ),
-        writer,
-        write_file: None,
-        compile_times: Rc::new(RefCell::new(CompileTimes::default())),
-        testing: None,
-        testing_m_times_cache: None,
-    });
+    let (result, _statistics) = emit_and_report_statistics(
+        &ts_goport::gostd::context::background(),
+        &EmitInput {
+            sys: &sys,
+            // #4407: under `noEmit`, Go's incremental `Program.Emit` gives the
+            // result of the plain one (goport writes no build info), so the
+            // report equals a fresh `goport` run.
+            program_like: &CompilerProgram,
+            config: None,
+            report_diagnostic: create_diagnostic_reporter(
+                &sys,
+                writer.clone(),
+                &ts_goport::locale::DEFAULT,
+                options,
+            ),
+            report_error_summary: create_report_error_summary(
+                &sys,
+                &ts_goport::locale::DEFAULT,
+                Some(options),
+            ),
+            writer,
+            write_file: None,
+            compile_times: Rc::new(RefCell::new(CompileTimes::default())),
+            testing: None,
+            testing_m_times_cache: None,
+        },
+    );
     let hits = unported_report();
     assert!(
         hits.is_empty(),

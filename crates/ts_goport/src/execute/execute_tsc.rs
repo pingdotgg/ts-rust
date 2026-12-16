@@ -8,8 +8,8 @@
 //! `goport` and `goport_emit` pass their own `TscCompilationHooks`.
 //! `goport_build` runs `tsc_build_compilation`.
 //!
-//! PORT: Go `ctx` reaches watch mode (execute/watcher.rs) and the build
-//! orchestrator. Go `testing` is `TscCompilationHooks::testing` (`None`
+//! PORT: Go passes `ctx` to each call of the program. Here the program holds
+//! it (`GoProgram::run_context`). Go `testing` is `TscCompilationHooks::testing` (`None`
 //! outside tests, see compile.rs).
 //!
 //! PORT: a plain `tsc` run has one program for the process, so Go
@@ -186,7 +186,7 @@ pub fn is_build_flag(arg: &str) -> bool {
     matches!(lower.as_str(), "-b" | "--b" | "-build" | "--build")
 }
 
-// Go: execute/tsc.go:53 CommandLine
+// Go: execute/tsc.go:54 CommandLine
 // PORT: Go parses the build command line here and passes it on; the port
 // passes the arguments, because `goport_build` calls
 // `tsc_build_compilation` with them too. `hooks.build_mode` and
@@ -197,6 +197,9 @@ pub fn command_line(
     command_line_args: &[String],
     hooks: &dyn TscCompilationHooks,
 ) -> CommandLineResult {
+    if ctx.err().is_some() {
+        return result(ExitStatus::Cancelled);
+    }
     // Effect-TS/tsgo patch 009: Effect rules know they run under tsc.
     let _effect_cli_mode = crate::effect::etscore::enter_command_line_mode();
     if let Some(first) = command_line_args.first() {
@@ -486,6 +489,13 @@ pub fn tsc_compilation(
         Some(&**config_for_compilation.compiler_options()),
     );
     if compiler_options_from_command_line.show_config.is_true() {
+        // ts#65732
+        if !config_for_compilation.errors.is_empty() {
+            for e in &config_for_compilation.errors {
+                report_diagnostic(e);
+            }
+            return result(ExitStatus::DiagnosticsPresentOutputsSkipped);
+        }
         show_config(&*sys, &config_for_compilation, &config_file_name);
         return result(ExitStatus::Success);
     }
@@ -518,7 +528,11 @@ pub fn tsc_compilation(
             );
             watcher.start(ctx);
             return CommandLineResult {
-                status: ExitStatus::Success,
+                status: if ctx.err().is_some() {
+                    ExitStatus::Cancelled
+                } else {
+                    ExitStatus::Success
+                },
                 watcher: Some(Box::new(watcher)),
             };
         }
@@ -564,14 +578,21 @@ pub(crate) fn get_trace_from_sys(
     get_trace_with_writer_from_sys(sys.writer(), locale, testing)
 }
 
-/// Go `compiler.NewProgram(compiler.ProgramOptions{Config, Host, Tracing})`.
+/// Go `compiler.NewProgram(ctx, compiler.ProgramOptions{Config, Host, Tracing})`.
+/// False when the run is cancelled (Go returns the error of the context).
 // PORT: the new program is installed for the process (see the module
-// comment). Go `NewProgram` cannot fail; the Rust install fails only when
-// the current directory cannot be read, and that ends the run.
-pub(crate) fn install_program(host: Rc<dyn CompilerHost>, config: Rc<ParsedCommandLine>) {
+// comment). The Rust install fails only when the current directory cannot be
+// read, and that ends the run.
+fn install_program(
+    ctx: &Context,
+    host: Rc<dyn CompilerHost>,
+    config: Rc<ParsedCommandLine>,
+) -> bool {
     if let Err(message) = crate::program::install_new_program(program_options(host, config)) {
         std::panic!("cannot load program: {message}");
     }
+    prog().set_run_context(ctx);
+    ctx.err().is_none()
 }
 
 /// Go `compiler.NewProgram(compiler.ProgramOptions{Config, Host})` in a
@@ -669,7 +690,10 @@ fn perform_compilation(
     start_tracing_if_needed(sys, &config, testing.is_some());
 
     let parse_start = sys.now();
-    install_program(host, config.clone());
+    if !install_program(ctx, host, config.clone()) {
+        stop_tracing(sys);
+        return result(ExitStatus::Cancelled);
+    }
     compile_times.borrow_mut().parse_time = since(sys, parse_start);
     let mut incremental_program = None;
     if incremental {
@@ -707,18 +731,26 @@ fn perform_compilation(
         Some(incremental_program) => incremental_program,
         None => replacement.unwrap_or(&CompilerProgram),
     };
-    let (emit_result, _) = emit_and_report_statistics(&EmitInput {
-        sys,
-        program_like,
-        config: Some(&*config),
-        report_diagnostic,
-        report_error_summary,
-        writer: sys.writer(),
-        write_file,
-        compile_times,
-        testing: testing.clone(),
-        testing_m_times_cache: None,
-    });
+    let (emit_result, _) = emit_and_report_statistics(
+        ctx,
+        &EmitInput {
+            sys,
+            program_like,
+            config: Some(&*config),
+            report_diagnostic,
+            report_error_summary,
+            writer: sys.writer(),
+            write_file,
+            compile_times,
+            testing: testing.clone(),
+            testing_m_times_cache: None,
+        },
+    );
+    if ctx.err().is_some()
+        && let Some(incremental_program) = &incremental_program
+    {
+        incremental_program.end_started_work();
+    }
     debug_assert!(
         incremental_program
             .as_ref()

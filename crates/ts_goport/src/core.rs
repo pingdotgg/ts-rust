@@ -210,6 +210,14 @@ impl GoProgram {
         context.unwrap_or_else(crate::gostd::context::background)
     }
 
+    /// Go `ctx.Err() != nil` for `run_context`. It is one atomic load.
+    #[must_use]
+    pub fn is_cancelled(&self) -> bool {
+        self.run_context
+            .get()
+            .is_some_and(|ctx| ctx.err().is_some())
+    }
+
     /// Sets `run_context`. The owner calls it once, before the program is used.
     pub fn set_run_context(&self, ctx: &crate::gostd::context::Context) {
         let _ = self.run_context.set(ctx.clone());

@@ -3001,7 +3001,7 @@ impl Session {
     // Go: api/session.go handleCleanBuild (ts#64158)
     pub fn handle_clean_build(
         &self,
-        _ctx: &Context,
+        ctx: &Context,
         params: &CleanBuildParams,
     ) -> Result<CleanBuildResponse, GoError> {
         let Some(orchestrator) = self.build_orchestrator(params.build_orchestrator_id) else {
@@ -3012,7 +3012,9 @@ impl Session {
         };
         // PORT: Go `Clean` is `clean_exported` (the build lane names it so;
         // Go also has `clean`).
-        let result = orchestrator.borrow_mut().clean_exported(&params.project);
+        let result = orchestrator
+            .borrow_mut()
+            .clean_exported(ctx, &params.project);
         Ok(CleanBuildResponse {
             status: result.result.status,
             diagnostics: new_diagnostic_responses(&result.errors),
@@ -3024,7 +3026,7 @@ impl Session {
     // Go: api/session.go handleCleanReferences (ts#64158)
     pub fn handle_clean_references(
         &self,
-        _ctx: &Context,
+        ctx: &Context,
         params: &CleanBuildParams,
     ) -> Result<CleanBuildResponse, GoError> {
         let Some(orchestrator) = self.build_orchestrator(params.build_orchestrator_id) else {
@@ -3033,7 +3035,9 @@ impl Session {
                 params.project
             )));
         };
-        let result = orchestrator.borrow_mut().clean_references(&params.project);
+        let result = orchestrator
+            .borrow_mut()
+            .clean_references(ctx, &params.project);
         Ok(CleanBuildResponse {
             status: result.result.status,
             diagnostics: new_diagnostic_responses(&result.errors),

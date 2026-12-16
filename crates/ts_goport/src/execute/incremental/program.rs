@@ -5,7 +5,8 @@
 //! (`prog()`, nil for a program read from build info), and its methods are
 //! the `program.rs` free functions, which read `prog()`. A caller with
 //! several programs (the build task) makes the program current while it
-//! uses this one. Go passes a context; the port has none. The
+//! uses this one. Go passes the context of the run to the methods; here the
+//! program holds it (`GoProgram::run_context`). The
 //! `ProgramLike` methods take `&self`, so the snapshot is behind a
 //! `RefCell`; it is an `Rc` because Go `programToSnapshot` can reuse the
 //! old program's snapshot.
@@ -14,7 +15,8 @@ use super::build_info::*;
 use super::build_info_to_snapshot::build_info_to_snapshot;
 use super::checker_access::*;
 use super::emit_files::{
-    StartedEmit, emit_files, finish_emit_files, fs_error_text, plan_affected_emit, start_emit_files,
+    StartedEmit, cancelled_emit, emit_files, finish_emit_files, fs_error_text, plan_affected_emit,
+    start_emit_files,
 };
 use super::hash::FileInfo;
 use super::incremental::{BuildInfoReader, marshal_build_info};
@@ -26,8 +28,10 @@ use crate::emitter::program_emit::{
     EmitOptions, EmitResult, WriteFileData, check_cannot_see_outputs, early_emit_options_allow,
 };
 use crate::execute::tsc::emit::ProgramLike;
+use crate::frontend::outputpaths::ForceEmitPaths;
 use crate::frontend::prelude::*;
 use crate::gostd::slices::stable_sort_by;
+use crate::program::{get_output_paths_for_source_file, source_file_may_be_emitted};
 use std::cell::Cell;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -295,7 +299,34 @@ impl Program {
         Rc::try_unwrap(snapshot).ok().map(RefCell::into_inner)
     }
 
-    // Go: incremental/program.go:120 HasChangedDtsFile
+    // Go: incremental/program.go:120 ForEachEmittedDeclarationFile (ts#65475)
+    /// Calls `action` with the declaration output of each source file whose
+    /// emit signature the snapshot has, and with the source file.
+    // PORT: this program must be the current one, and it needs its program.
+    pub fn for_each_emitted_declaration_file(&self, mut action: impl FnMut(&str, Node)) {
+        self.panic_if_no_program("ForEachEmittedDeclarationFile");
+        if self.options().no_emit.is_true() {
+            return;
+        }
+        let program = crate::program::go_frontend_program()
+            .expect("the watch build made a Go frontend program");
+        for path in self.snapshot.borrow().emit_signatures.keys() {
+            let source_file = get_source_file_by_path(path);
+            if source_file.is_some() && source_file_may_be_emitted(source_file, false) {
+                let paths = get_output_paths_for_source_file(
+                    source_file,
+                    &*program,
+                    ForceEmitPaths::default(),
+                );
+                let output = paths.declaration_file_path();
+                if !output.is_empty() {
+                    action(output, source_file);
+                }
+            }
+        }
+    }
+
+    // Go: incremental/program.go:137 HasChangedDtsFile
     #[must_use]
     pub fn has_changed_dts_file(&self) -> bool {
         self.snapshot.borrow().has_changed_dts_file
@@ -533,6 +564,26 @@ impl Program {
         self.started.borrow_mut().emit = Some(emit);
     }
 
+    /// Go `ctx.Err() != nil` in the methods of the program. Go passes the
+    /// context of the run to them; here the program holds it
+    /// (`GoProgram::run_context`).
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.program().is_cancelled()
+    }
+
+    /// PORT: not in Go. Waits for what `start_check` and `start_emit` started
+    /// and a cancelled run does not use. An output is then not half written
+    /// when the process ends.
+    pub fn end_started_work(&self) {
+        let started = std::mem::take(&mut *self.started.borrow_mut());
+        if let Some(check) = started.check {
+            drop(check.wait());
+        }
+        if let Some(emit) = started.emit {
+            emit.end();
+        }
+    }
+
     /// PORT: not in Go. True when the caller used everything that
     /// `start_check` and `start_emit` read and started. `tsc -b`
     /// and `tsc -p` assert it after the emit: a result left over means the
@@ -554,6 +605,9 @@ impl Program {
 
         // Ensure all the diagnsotics are cached
         self.collect_semantic_diagnostics_of_affected_files(file);
+        if self.is_cancelled() {
+            return Vec::new();
+        }
 
         // Return result from cache
         if file.is_some() {
@@ -630,6 +684,9 @@ impl Program {
                 options.target_source_files.as_deref(),
                 self.options().no_emit.is_true().then_some(emit_build_info),
             );
+            if self.is_cancelled() {
+                return cancelled_emit();
+            }
         }
         if let Some(mut result) = result {
             if options.target_source_files.is_some() || self.options().no_emit.is_true() {
@@ -655,7 +712,12 @@ impl Program {
         let started = self.started.borrow_mut().check.take();
         if let Some(started) = started {
             let affected_files = started.files().to_vec();
-            self.commit_semantic_diagnostics(&affected_files, started.wait());
+            let diagnostics_per_file = started.wait();
+            // commit changes if no err
+            if self.is_cancelled() {
+                return;
+            }
+            self.commit_semantic_diagnostics(&affected_files, diagnostics_per_file);
             if file.is_nil() {
                 return;
             }
@@ -666,6 +728,10 @@ impl Program {
 
         // Get their diagnostics and cache them
         let diagnostics_per_file = get_semantic_diagnostics_for_incremental(&affected_files);
+        // commit changes if no err
+        if self.is_cancelled() {
+            return;
+        }
         self.commit_semantic_diagnostics(&affected_files, diagnostics_per_file);
     }
 
@@ -676,6 +742,9 @@ impl Program {
         if self.snapshot.borrow().can_use_incremental_state() {
             // Get all affected files
             super::affected_files::collect_all_affected_files(self);
+            if self.is_cancelled() {
+                return None;
+            }
 
             if self.snapshot.borrow().semantic_diagnostics_per_file.len() == source_files().len() {
                 // If we have all the files,
@@ -775,6 +844,9 @@ impl Program {
             }
         }
         if !self.snapshot.borrow().build_info_emit_pending {
+            return None;
+        }
+        if self.is_cancelled() {
             return None;
         }
         let not_written = |diagnostic| {
