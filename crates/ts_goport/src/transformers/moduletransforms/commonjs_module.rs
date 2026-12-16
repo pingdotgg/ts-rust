@@ -910,7 +910,7 @@ impl CommonJSModuleTransformer<'_> {
             let name = f.clone_node(namespace_declaration.name());
             let require_call = self.create_require_call(node);
             let initializer = self.get_helper_expression_for_import(node, require_call);
-            variables.push(f, f.new_plain_variable(name /*type*/, initializer));
+            variables.push(f, f.new_plain_variable(name, initializer));
         } else {
             // import d from "mod";
             // import { x, y } from "mod";
@@ -919,13 +919,13 @@ impl CommonJSModuleTransformer<'_> {
             let name = f.new_generated_name_for_node(node);
             let require_call = self.create_require_call(node);
             let initializer = self.get_helper_expression_for_import(node, require_call);
-            variables.push(f, f.new_plain_variable(name /*type*/, initializer));
+            variables.push(f, f.new_plain_variable(name, initializer));
 
             if namespace_declaration.is_some() && is_default_import(node) {
                 variables.push(
                     f,
                     f.new_plain_variable(
-                        f.clone_node(namespace_declaration.name()), /*type*/
+                        f.clone_node(namespace_declaration.name()),
                         f.new_generated_name_for_node(node),
                     ),
                 );
