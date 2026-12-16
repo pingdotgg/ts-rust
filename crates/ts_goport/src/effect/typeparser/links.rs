@@ -145,6 +145,3 @@ impl TypeParser<'_> {
         (kept != 0).then(|| T::from_bits(kept))
     }
 }
-
-// PORT: no Go counterpart. The tables keep Go's `Cached` meaning: a nil result
-// is cached, and an absent key is not.

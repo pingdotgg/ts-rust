@@ -1,6 +1,7 @@
-// The Go integer flag and enum consts of microsoft/TypeScript 673a5f17d713
-// (tsc/internal: ast, binder, checker and core), ported 1:1. The file is kept
-// in step with Go by hand at each pin bump. Change a value only to follow Go.
+// The Go integer flag and enum consts of microsoft/TypeScript (tsc/internal:
+// ast, binder, checker and core), ported 1:1. UPSTREAM.md names the pin. The
+// file is kept in step with Go by hand at each pin bump. Change a value only
+// to follow Go.
 // scripts/goport/genflags.py made the first copy; it cannot parse the Go
 // source at this pin (multi-line const expressions).
 

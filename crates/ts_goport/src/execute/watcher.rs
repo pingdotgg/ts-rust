@@ -215,7 +215,7 @@ pub struct Watcher {
     sys: Rc<dyn System>,
     config_file_name: String,
     config: Rc<ParsedCommandLine>,
-    compiler_options_from_command_line: Rc<CompilerOptions>,
+    compiler_options_from_command_line: Arc<CompilerOptions>,
     command_line_raw: Option<IndexMap<String, CompilerOptionsValue>>,
     report_diagnostic: DiagnosticReporter,
     report_error_summary: DiagnosticsReporter,
@@ -297,7 +297,7 @@ pub(crate) fn test_watch_backend() -> Option<Rc<dyn WatchBackend>> {
 pub fn create_watcher(
     sys: Rc<dyn System>,
     config_parse_result: Rc<ParsedCommandLine>,
-    compiler_options_from_command_line: Rc<CompilerOptions>,
+    compiler_options_from_command_line: Arc<CompilerOptions>,
     command_line_raw: Option<IndexMap<String, CompilerOptionsValue>>,
     report_diagnostic: DiagnosticReporter,
     report_error_summary: DiagnosticsReporter,
@@ -917,13 +917,9 @@ impl Watcher {
         let _program = crate::core::enter_program(Some(version));
         let mut program = incremental::program::new_program(
             self.program.as_ref(),
-            incremental::incremental::create_host(host),
             Some(self.sys_now()),
             self.testing.is_some(),
         );
-        // PORT: Go passes a nil incremental host. The Rust `new_program`
-        // takes a host, so the field is cleared after.
-        program.host = None;
         // PORT: Go drops the old program here, and its GC frees it later
         // (watcher.go:482). The old checker pool stops without a wait
         // (`release_program_in_background`): the old checkers are freed on
@@ -1101,12 +1097,9 @@ impl Watcher {
             let _program = crate::core::enter_program(Some(version));
             let mut program = incremental::program::new_program(
                 self.program.as_ref(),
-                incremental::incremental::create_host(host.clone()),
                 Some(self.sys_now()),
                 self.testing.is_some(),
             );
-            // PORT: Go passes a nil incremental host (see `do_build`).
-            program.host = None;
             // PORT: Go replaces the program and its GC frees the old one
             // later (watcher.go:567). The old checker pool stops without a
             // wait, as in `do_build`, and the old snapshot is freed after

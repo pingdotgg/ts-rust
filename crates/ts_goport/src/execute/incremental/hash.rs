@@ -149,11 +149,13 @@ pub fn get_pending_emit_kind(emit_kind: FileEmitKind, old_emit_kind: FileEmitKin
 // Signature (Hash of d.ts emitted), is string if it was emitted using same d.ts.map option as what compilerOptions indicate,
 // otherwise tuple of string
 // PORT: Go `*emitSignature` values are never mutated after creation, so the
-// Rust value is cloned. Go nil `signatureWithDifferentOptions` is `None`.
+// Rust value is cloned. Go has either `signature` or the one element of
+// `signatureWithDifferentOptions`; here `with_different_options` tells which
+// one `signature` is.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EmitSignature {
     pub signature: String,
-    pub signature_with_different_options: Option<Vec<String>>,
+    pub with_different_options: bool,
 }
 
 impl EmitSignature {
@@ -166,18 +168,10 @@ impl EmitSignature {
         old_options: &CompilerOptions,
         new_options: &CompilerOptions,
     ) -> EmitSignature {
-        if old_options.declaration_map.is_true() == new_options.declaration_map.is_true() {
-            return self.clone();
-        }
-        match &self.signature_with_different_options {
-            None => EmitSignature {
-                signature: String::new(),
-                signature_with_different_options: Some(vec![self.signature.clone()]),
-            },
-            Some(list) => EmitSignature {
-                signature: list[0].clone(),
-                signature_with_different_options: None,
-            },
+        let swap = old_options.declaration_map.is_true() != new_options.declaration_map.is_true();
+        EmitSignature {
+            signature: self.signature.clone(),
+            with_different_options: self.with_different_options != swap,
         }
     }
 }

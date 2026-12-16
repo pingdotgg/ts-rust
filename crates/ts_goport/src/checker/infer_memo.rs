@@ -193,7 +193,7 @@ impl Checker {
 
     /// Appends all that a walk reads and writes of the inferences of `n`.
     fn push_inferences(&self, n: InferenceContextId, out: &mut Vec<u32>) {
-        for info in &self.inference_context(n).inferences {
+        for info in self.inference_context(n).inferences.iter() {
             out.extend([
                 info.type_parameter.bits(),
                 info.priority.bits() as u32,

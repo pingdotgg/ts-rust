@@ -28,9 +28,7 @@ use ts_goport::contentmapper::{self, Mapper, ProjectSpec};
 use ts_goport::core::{ProgramScope, enter_program};
 use ts_goport::emitter::program_emit::{EmitOptions, EmitResult, WriteFile, WriteFileData};
 use ts_goport::execute::incremental::build_info::BuildInfo;
-use ts_goport::execute::incremental::incremental::{
-    BuildInfoReader, create_host, new_build_info_reader,
-};
+use ts_goport::execute::incremental::incremental::{BuildInfoReader, new_build_info_reader};
 use ts_goport::execute::incremental::program::{
     Program as IncrementalProgram, new_program as new_incremental_program, read_build_info_program,
 };
@@ -318,7 +316,7 @@ pub fn compile_files_ex(
         _ => current_directory.to_string(),
     };
     let mut config = new_parsed_command_line(
-        Rc::new(compiler_options.clone()),
+        Arc::new(compiler_options.clone()),
         program_file_names,
         None,
         ComparePathsOptions {
@@ -704,7 +702,7 @@ fn compile_files_with_host(
     // ts#64159 (harnessutil.go:627): the pre-emit command line keeps the
     // project references, base directory and case sensitivity of `config`.
     let mut pre_config = new_parsed_command_line(
-        Rc::new(pre_compiler_options),
+        Arc::new(pre_compiler_options),
         config.file_names().to_vec(),
         config.parsed_config.project_references.clone(),
         config.compare_paths_options.clone(),
@@ -1266,8 +1264,7 @@ fn create_program(host: Rc<dyn CompilerHost>, config: Rc<ParsedCommandLine>) -> 
             inner: new_build_info_reader(host.clone()),
         };
         let old_program = read_build_info_program(&config, &reader, &*host);
-        let incremental_program =
-            new_incremental_program(old_program.as_ref(), create_host(host), None, false);
+        let incremental_program = new_incremental_program(old_program.as_ref(), None, false);
         return ProgramLike::Incremental(Box::new(incremental_program));
     }
     ProgramLike::Program(program)

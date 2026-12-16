@@ -27,6 +27,17 @@ pub struct ReferenceMap {
     no_referencers: Arc<[Path]>,
 }
 
+/// The sets of a project take 2 MB, and in the wasm module an `Arc` does not
+/// drop what it holds (scripts/wasm/std.patch).
+#[cfg(target_family = "wasm")]
+impl Drop for ReferenceMap {
+    fn drop(&mut self) {
+        for set in self.references.values_mut().filter_map(Arc::get_mut) {
+            drop(std::mem::take(set));
+        }
+    }
+}
+
 impl ReferenceMap {
     // Go: incremental/referencemap.go:19 storeReferences
     pub fn store_references(&mut self, path: Path, refs: Arc<FxIndexSet<Path>>) {
@@ -48,8 +59,8 @@ impl ReferenceMap {
 
     // Go: incremental/referencemap.go:28 getPathsWithReferences
     #[must_use]
-    pub fn get_paths_with_references(&self) -> Vec<Path> {
-        self.references.keys().cloned().collect()
+    pub fn get_paths_with_references(&self) -> impl Iterator<Item = &Path> {
+        self.references.keys()
     }
 
     // Go: incremental/referencemap.go:32 getReferencedBy

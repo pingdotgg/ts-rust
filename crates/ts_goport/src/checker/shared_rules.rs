@@ -29,7 +29,7 @@
 //! `CompareTypes` must be one order for all types, so there the rule
 //! `type_order` gives an order that depends only on the types.
 
-use smallvec::SmallVec;
+use goport_cell::small::SmallVec;
 
 use crate::diagnostics::Message;
 use crate::prelude::*;

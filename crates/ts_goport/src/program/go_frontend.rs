@@ -116,7 +116,7 @@ impl ProjectReferences {
         let mut copy = |parsed: &Rc<ParsedCommandLine>| {
             let copy = copies.entry(Rc::as_ptr(parsed)).or_insert_with(|| {
                 Arc::new(ResolvedProjectReference::new(
-                    (**parsed.compiler_options()).clone(),
+                    parsed.compiler_options().clone(),
                     parsed.common_source_directory_unchecked(),
                     parsed.common_source_directory_read.clone(),
                 ))
@@ -606,7 +606,7 @@ impl SymlinkSeed {
                 )),
                 current_directory: self.current_directory,
             })),
-            compiler_options: Some(Rc::new(self.options)),
+            compiler_options: Some(Arc::new(self.options)),
             typings_location: self.typings_location,
             project_name: self.project_name,
             extra_extensions: Vec::new(),

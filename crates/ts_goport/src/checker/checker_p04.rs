@@ -97,7 +97,7 @@ impl Checker {
         type_parameters: &[TypeId],
     ) -> bool {
         // PORT: Go nil slice `typeArguments` is `None` until first computed.
-        let mut type_arguments: Option<Vec<TypeId>> = None;
+        let mut type_arguments: Option<Frees<Vec<TypeId>>> = None;
         let mut mapper = MapperId::NIL;
         let mut result = true;
         for (i, &type_parameter) in type_parameters.iter().enumerate() {

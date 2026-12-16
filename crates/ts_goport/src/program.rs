@@ -84,7 +84,7 @@ impl ResolvedModule {
 /// Go `*tsoptions.ParsedCommandLine` for a resolved project reference.
 #[derive(Clone)]
 pub struct ResolvedProjectReference {
-    compiler_options: CompilerOptions,
+    compiler_options: Arc<CompilerOptions>,
     common_source_directory: String,
     /// `ParsedCommandLine::common_source_directory_read` of the command
     /// line this copies.
@@ -96,7 +96,7 @@ impl ResolvedProjectReference {
     /// checker reads. `common_source_directory_read` is the command line's
     /// flag of the same name.
     pub(crate) fn new(
-        compiler_options: CompilerOptions,
+        compiler_options: Arc<CompilerOptions>,
         common_source_directory: String,
         common_source_directory_read: Arc<std::sync::atomic::AtomicBool>,
     ) -> Self {
@@ -266,7 +266,7 @@ impl CheckerPool {
     /// instance) ends.
     #[cfg(target_family = "wasm")]
     fn stop(self) -> Vec<std::thread::JoinHandle<()>> {
-        drop(self.checkers);
+        self.checkers.into_iter().for_each(InlineChecker::release);
         Vec::new()
     }
 }
@@ -695,6 +695,11 @@ thread_local! {
 // program's slot, because the cache is borrowed.
 fn with_tables<R>(f: impl FnOnce(&VersionTables) -> R) -> R {
     let program = prog();
+    // SIZE: the two arms below give each caller two copies of its `f`. A
+    // lock costs nothing with one thread, so the module needs no cache.
+    if cfg!(target_family = "wasm") {
+        return f(&held_tables(program));
+    }
     let slot = match &state_of(program).tables {
         TablesSlot::Leaked(tables) => return f(tables),
         TablesSlot::Version(slot) => slot,
@@ -770,6 +775,7 @@ impl Deref for HeldTables {
 /// The tables of `program`: this thread's copy when it holds one, else the
 /// ones in its slot. Panics when the program is released and this thread
 /// holds no copy, as `with_tables`.
+#[cfg_attr(target_family = "wasm", inline(never))]
 fn held_tables(program: &'static GoProgram) -> HeldTables {
     let slot = match &state_of(program).tables {
         TablesSlot::Leaked(tables) => return HeldTables::Leaked(tables),
@@ -1191,14 +1197,12 @@ fn give_private_name_class_ids(files: &[Node]) {
 
 /// Go program.go:450: the "bindSourceFile" event of one file, when tracing.
 fn trace_bind_source_file(file: Node) -> Option<crate::tracing::Pop> {
-    crate::tracing::get().map(|tr| {
-        tr.push(
-            crate::tracing::Phase::Bind,
-            "bindSourceFile",
-            vec![("path", source_file_info(file).path().into())],
-            true,
-        )
-    })
+    crate::tracing::push(
+        crate::tracing::Phase::Bind,
+        "bindSourceFile",
+        &[("path", source_file_info(file).path())],
+        true,
+    )
 }
 
 /// Number of bind threads for `files` files to bind:
@@ -2866,6 +2870,16 @@ impl InlineChecker {
             InlineChecker::Released => panic!("checker {index} used after its release"),
         }
     }
+
+    /// Drops the checker and frees its tables.
+    fn release(self) {
+        if let InlineChecker::Made(mut checker) = self {
+            checker.free_shared_tables();
+            // Not `drop(checker)`: a `Box` drops nothing in the module that
+            // npm/wasm ships (scripts/wasm/std.patch).
+            drop(*checker);
+        }
+    }
 }
 
 /// wasm: drops checker `index` of the current program's pool, as its
@@ -2881,8 +2895,10 @@ pub fn release_checker(index: usize) {
         Some(std::mem::replace(slot, InlineChecker::Released))
     });
     // The drop runs outside the pool borrow.
-    if let Some(InlineChecker::Busy) = slot {
-        panic!("checker {index} released while in use");
+    match slot {
+        Some(InlineChecker::Busy) => panic!("checker {index} released while in use"),
+        Some(slot) => slot.release(),
+        None => {}
     }
 }
 
@@ -2924,20 +2940,10 @@ pub fn send_checker_barrier<T: Send + 'static>(signal: impl Fn() -> T) -> usize 
 }
 
 /// wasm: every job already ran when it was sent (`send_thread_job`), so
-/// each value drops at once.
+/// there is nothing to wait for.
 #[cfg(target_family = "wasm")]
-pub fn send_checker_barrier<T: Send + 'static>(signal: impl Fn() -> T) -> usize {
-    let id = prog().id;
-    POOLS.with(|pools| {
-        let pools = pools.borrow();
-        let Some(pool) = pools.get(&id) else {
-            return 0;
-        };
-        for _ in &pool.checkers {
-            drop(signal());
-        }
-        pool.checkers.len()
-    })
+pub fn send_checker_barrier<T: Send + 'static>(_signal: impl Fn() -> T) -> usize {
+    0
 }
 
 /// Runs `f` with the checker pool of the current program, made first when
@@ -2996,6 +3002,16 @@ fn send_thread_job<R: Send + 'static>(
     index: usize,
     f: impl FnOnce() -> R + Send + 'static,
 ) -> JobReceiver<R> {
+    let program = enter_worker(index);
+    let result = f();
+    leave_worker(program, index);
+    JobReceiver(result)
+}
+
+/// Makes checker `index` the worker checker of this thread. Returns the id
+/// of its program.
+#[cfg(target_family = "wasm")]
+fn enter_worker(index: usize) -> u32 {
     assert!(
         worker_index().is_none(),
         "checker job sent from a checker job"
@@ -3007,17 +3023,21 @@ fn send_thread_job<R: Send + 'static>(
     let checker = slot.into_checker(index);
     WORKER_CHECKER.with(|slot| *slot.borrow_mut() = Some(checker));
     WORKER_INDEX.with(|slot| slot.set(Some(index)));
-    let result = f();
+    id
+}
+
+/// Gives the worker checker of this thread back to the pool of `program`.
+#[cfg(target_family = "wasm")]
+fn leave_worker(program: u32, index: usize) {
     WORKER_INDEX.with(|slot| slot.set(None));
     let checker = WORKER_CHECKER
         .with(|slot| slot.borrow_mut().take())
         .expect("worker checker");
     POOLS.with(|pools| {
-        if let Some(pool) = pools.borrow_mut().get_mut(&id) {
+        if let Some(pool) = pools.borrow_mut().get_mut(&program) {
             pool.checkers[index] = InlineChecker::Made(checker);
         }
     });
-    JobReceiver(result)
 }
 
 /// Waits for a job result. A panic in the job continues on this thread.
@@ -4870,7 +4890,7 @@ mod tests {
         // The watch mode config check (Go `reflect.DeepEqual`) sees it too.
         use crate::frontend::tsoptions::parsed_options::ParsedOptions;
         let parsed = |options: CompilerOptions| ParsedOptions {
-            compiler_options: std::rc::Rc::new(options),
+            compiler_options: std::sync::Arc::new(options),
             ..ParsedOptions::default()
         };
         assert!(parsed(a.clone()) != parsed(b));
@@ -4891,7 +4911,7 @@ mod tests {
             .replace('\\', "/");
         let fs = osvfs_fs();
         let config = new_parsed_command_line(
-            Rc::new(CompilerOptions {
+            Arc::new(CompilerOptions {
                 ts_build_info_file: "interned_options.tsbuildinfo".into(),
                 ..CompilerOptions::default()
             }),

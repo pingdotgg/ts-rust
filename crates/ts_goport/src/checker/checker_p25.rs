@@ -1,5 +1,5 @@
 use crate::prelude::*;
-use smallvec::SmallVec;
+use goport_cell::small::SmallVec;
 
 // PORT: cross-file decisions for this range.
 // - Go `map[CacheHashKey]*Type` of each target (`ObjectType.instantiations`,
@@ -855,7 +855,7 @@ impl Checker {
     }
 
     // Go: checker/checker.go:23293 instantiateTypes
-    pub fn instantiate_types(&mut self, types: &[TypeId], m: MapperId) -> Vec<TypeId> {
+    pub fn instantiate_types(&mut self, types: &[TypeId], m: MapperId) -> Frees<Vec<TypeId>> {
         self.instantiate_list(types, m, Checker::instantiate_type)
     }
 
@@ -881,7 +881,7 @@ impl Checker {
         &mut self,
         signatures: &[SignatureId],
         m: MapperId,
-    ) -> Vec<SignatureId> {
+    ) -> Frees<Vec<SignatureId>> {
         self.instantiate_list(signatures, m, Checker::instantiate_signature)
     }
 
@@ -890,7 +890,7 @@ impl Checker {
         &mut self,
         index_infos: &[IndexInfoId],
         m: MapperId,
-    ) -> Vec<IndexInfoId> {
+    ) -> Frees<Vec<IndexInfoId>> {
         self.instantiate_list(index_infos, m, Checker::instantiate_index_info)
     }
 
@@ -902,11 +902,11 @@ impl Checker {
         values: &[T],
         m: MapperId,
         instantiator: fn(&mut Checker, T, MapperId) -> T,
-    ) -> Vec<T> {
+    ) -> Frees<Vec<T>> {
         for (i, &value) in values.iter().enumerate() {
             let mapped = instantiator(self, value, m);
             if mapped != value {
-                let mut result: Vec<T> = Vec::with_capacity(values.len());
+                let mut result: Frees<Vec<T>> = frees(Vec::with_capacity(values.len()));
                 result.extend_from_slice(&values[..i]);
                 result.push(mapped);
                 for j in i + 1..values.len() {
@@ -915,7 +915,7 @@ impl Checker {
                 return result;
             }
         }
-        values.to_vec()
+        frees(values.to_vec())
     }
 
     /// Go `instantiateList` for callers that only test `core.Same` on the
@@ -925,11 +925,11 @@ impl Checker {
         values: &[T],
         m: MapperId,
         instantiator: fn(&mut Checker, T, MapperId) -> T,
-    ) -> Option<Vec<T>> {
+    ) -> Option<Frees<Vec<T>>> {
         for (i, &value) in values.iter().enumerate() {
             let mapped = instantiator(self, value, m);
             if mapped != value {
-                let mut result: Vec<T> = Vec::with_capacity(values.len());
+                let mut result: Frees<Vec<T>> = frees(Vec::with_capacity(values.len()));
                 result.extend_from_slice(&values[..i]);
                 result.push(mapped);
                 for &rest in &values[i + 1..] {
@@ -1173,7 +1173,7 @@ impl Checker {
                     b.push('@');
                     b.push_str(&symbol.name());
                     b.push('@');
-                    b.push_str(&symbol_number(symbol).to_string());
+                    b.push_str(&symbol_handle_number(symbol).to_string());
                     unique_type = self.new_unique_es_symbol_type(symbol, &b);
                     self.unique_es_symbol_types.insert(symbol, unique_type);
                 }
@@ -1533,7 +1533,7 @@ impl Checker {
             let mut type_arguments: SmallVec<[TypeId; 8]> =
                 SmallVec::with_capacity(outer_type_parameters.len() + local_type_arguments.len());
             type_arguments.extend(outer_type_parameters);
-            type_arguments.extend(local_type_arguments);
+            type_arguments.extend(local_type_arguments.iter().copied());
             return self.create_type_reference_ex(t, &type_arguments, ObjectFlags::FROM_TYPE_NODE);
         }
         if self.check_no_type_arguments(node, symbol) {

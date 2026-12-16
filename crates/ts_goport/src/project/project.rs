@@ -309,13 +309,13 @@ pub fn new_configured_project(
 }
 
 // Go: project/project.go:211 NewInferredProject
-// PORT: Go `*core.CompilerOptions` (nil-able) is `Option<Rc<CompilerOptions>>`.
+// PORT: Go `*core.CompilerOptions` (nil-able) is `Option<Arc<CompilerOptions>>`.
 // PORT: Go `[]*core.ProjectReference` is `Option<Vec<ProjectReference>>`
 // (the `ParsedOptions` field type; nil is `None`).
 #[allow(clippy::too_many_arguments)]
 pub fn new_inferred_project(
     current_directory: &str,
-    compiler_options: Option<Rc<CompilerOptions>>,
+    compiler_options: Option<Arc<CompilerOptions>>,
     root_file_names: &[String],
     project_references: Option<Vec<ProjectReference>>,
     content_mappers: &[Rc<contentmapper::Mapper>],
@@ -331,7 +331,7 @@ pub fn new_inferred_project(
     );
     let compiler_options = match compiler_options {
         Some(compiler_options) => compiler_options,
-        None => Rc::new(CompilerOptions {
+        None => Arc::new(CompilerOptions {
             allow_js: Tristate::True,
             module: ModuleKind::ES_NEXT,
             module_resolution: ModuleResolutionKind::BUNDLER,
@@ -367,7 +367,7 @@ pub fn new_inferred_project(
 pub fn new_synthetic_project(
     id: SyntheticProjectID,
     current_directory: &str,
-    compiler_options: Option<Rc<CompilerOptions>>,
+    compiler_options: Option<Arc<CompilerOptions>>,
     root_file_names: Vec<String>,
     project_references: Option<Vec<ProjectReference>>,
     content_mappers: &[Rc<contentmapper::Mapper>],
@@ -397,7 +397,7 @@ pub fn new_synthetic_project(
 
 // Go: project/project.go:269 newInferredProjectCommandLine (tsgo#4712)
 pub fn new_inferred_project_command_line(
-    compiler_options: Rc<CompilerOptions>,
+    compiler_options: Arc<CompilerOptions>,
     root_file_names: Vec<String>,
     project_references: Option<Vec<ProjectReference>>,
     content_mappers: &[Rc<contentmapper::Mapper>],

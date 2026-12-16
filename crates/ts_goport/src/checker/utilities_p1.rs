@@ -9,7 +9,7 @@
 //! choice `checker_p18.rs` made for `entityNameToString`).
 
 use crate::prelude::*;
-use smallvec::SmallVec;
+use goport_cell::small::SmallVec;
 use std::cmp::Ordering;
 
 // Go: checker/utilities.go:22 NewDiagnosticForNode
@@ -892,32 +892,31 @@ impl Checker {
             if t1.object_flags().intersects(ObjectFlags::REFERENCE)
                 && t2.object_flags().intersects(ObjectFlags::REFERENCE)
             {
-                let (r1, r2) = (t1, t2);
-                if r1.target().object_flags().intersects(ObjectFlags::TUPLE)
-                    && r2.target().object_flags().intersects(ObjectFlags::TUPLE)
+                if t1.target().object_flags().intersects(ObjectFlags::TUPLE)
+                    && t2.target().object_flags().intersects(ObjectFlags::TUPLE)
                 {
                     // Tuple types have no associated symbol, instead we order by tuple element information.
                     let c = compare_tuple_types(
-                        r1.target().as_tuple_type(),
-                        r2.target().as_tuple_type(),
+                        t1.target().as_tuple_type(),
+                        t2.target().as_tuple_type(),
                     );
                     if c != 0 {
                         return c;
                     }
                 }
                 // Here we know we have references to instantiations of the same type because we have matching targets.
-                if r1.node().is_nil() && r2.node().is_nil() {
+                if t1.node().is_nil() && t2.node().is_nil() {
                     // Non-deferred type references with the same target are sorted by their type argument lists.
                     let c = self.compare_type_lists(
-                        &r1.resolved_type_arguments(),
-                        &r2.resolved_type_arguments(),
+                        &t1.resolved_type_arguments(),
+                        &t2.resolved_type_arguments(),
                     );
                     if c != 0 {
                         return c;
                     }
                 } else {
                     // Deferred type references with the same target are ordered by the source location of the reference.
-                    let c = self.compare_nodes(r1.node(), r2.node());
+                    let c = self.compare_nodes(t1.node(), t2.node());
                     if c != 0 {
                         return c;
                     }

@@ -17,7 +17,7 @@ use super::emit_files::{
     StartedEmit, emit_files, finish_emit_files, fs_error_text, start_emit_files,
 };
 use super::hash::FileInfo;
-use super::incremental::{BuildInfoReader, Host, marshal_build_info};
+use super::incremental::{BuildInfoReader, marshal_build_info};
 use super::program_to_snapshot::program_to_snapshot;
 use super::snapshot::*;
 use super::snapshot_to_build_info::snapshot_to_build_info;
@@ -46,14 +46,15 @@ pub enum SignatureUpdateKind {
 }
 
 // Go: incremental/program.go:30 Program
-// PORT: Go `host` is nil for a program read from build info. Go
+// PORT: Go `host` gives the modified times of the outputs to the write
+// callback, which here uses the OS file system
+// (`EmitFilesHandler::get_emit_options`), so there is no such field. Go
 // `nestedEmitMu` guards the nested emit fields; the program is used on one
 // thread, so they are `Cell`s. Go `time.Time` is `Option<SystemTime>`
 // (`None` = zero).
 pub struct Program {
     pub(crate) snapshot: Rc<RefCell<Snapshot>>,
     pub(crate) program: Option<&'static GoProgram>,
-    pub(crate) host: Option<Rc<dyn Host>>,
 
     // Testing data
     pub(crate) testing_data: Option<RefCell<TestingData>>,
@@ -87,25 +88,17 @@ struct StartedCheck {
 
 // Go: incremental/program.go:47 NewProgram
 // PORT: Go `program` is the current program (`prog()`), so it is not a
-// parameter.
+// parameter. Go `host` is not one either (see `Program`).
 #[must_use]
 pub fn new_program(
     old_program: Option<&Program>,
-    host: Rc<dyn Host>,
     nested_emit_now: Option<NestedEmitNow>,
     testing: bool,
 ) -> Program {
     let mut incremental_program = Program {
-        snapshot: program_to_snapshot(old_program, testing),
         program: Some(prog()),
-        host: Some(host),
-        testing_data: None,
         nested_emit_now,
-        nested_emit_depth: Cell::new(0),
-        nested_emit_start: Cell::new(None),
-        nested_emit_time: Cell::new(Duration::ZERO),
-        started: RefCell::default(),
-        started_check_time: Cell::new(Duration::ZERO),
+        ..Program::of_snapshot(program_to_snapshot(old_program, testing))
     };
 
     if testing {
@@ -166,20 +159,8 @@ pub fn build_info_program(
     }
 
     // Convert to information that can be used to create incremental program
-    Some(Program {
-        snapshot: Rc::new(RefCell::new(build_info_to_snapshot(
-            build_info, config, host,
-        ))),
-        program: None,
-        host: None,
-        testing_data: None,
-        nested_emit_now: None,
-        nested_emit_depth: Cell::new(0),
-        nested_emit_start: Cell::new(None),
-        nested_emit_time: Cell::new(Duration::ZERO),
-        started: RefCell::default(),
-        started_check_time: Cell::new(Duration::ZERO),
-    })
+    let snapshot = build_info_to_snapshot(build_info, config, host);
+    Some(Program::of_snapshot(Rc::new(RefCell::new(snapshot))))
 }
 
 // Go: incremental/program.go:68 TestingData
@@ -202,6 +183,21 @@ pub struct TestingData {
 }
 
 impl Program {
+    /// The program of a snapshot from build info: without a Go program.
+    fn of_snapshot(snapshot: Rc<RefCell<Snapshot>>) -> Program {
+        Program {
+            snapshot,
+            program: None,
+            testing_data: None,
+            nested_emit_now: None,
+            nested_emit_depth: Cell::new(0),
+            nested_emit_start: Cell::new(None),
+            nested_emit_time: Cell::new(Duration::ZERO),
+            started: RefCell::default(),
+            started_check_time: Cell::new(Duration::ZERO),
+        }
+    }
+
     // Go: incremental/program.go:74 GetTestingData
     #[must_use]
     pub fn get_testing_data(&self) -> Option<std::cell::Ref<'_, TestingData>> {
@@ -296,6 +292,12 @@ impl Program {
     #[must_use]
     pub fn into_snapshot(self) -> Option<Snapshot> {
         let Program { snapshot, .. } = self;
+        // In the wasm module an `Rc` never says that it is the last one
+        // (scripts/wasm/std.patch). It is, in the build that calls this.
+        if cfg!(target_family = "wasm") {
+            let options = snapshot.borrow().options;
+            return Some(snapshot.replace(Snapshot::new(options)));
+        }
         Rc::try_unwrap(snapshot).ok().map(RefCell::into_inner)
     }
 
@@ -726,14 +728,7 @@ impl Program {
 
     // Go: incremental/program.go:321 emitBuildInfo
     pub(crate) fn emit_build_info(&self, options: &EmitOptions) -> Option<EmitResult> {
-        let _trace = crate::tracing::get().map(|tr| {
-            tr.push(
-                crate::tracing::Phase::Emit,
-                "emitBuildInfo",
-                Vec::new(),
-                true,
-            )
-        });
+        let _trace = crate::tracing::push(crate::tracing::Phase::Emit, "emitBuildInfo", &[], true);
         let build_info_file_name = get_build_info_file_name(
             self.snapshot.borrow().options,
             &ComparePathsOptions {
@@ -770,19 +765,20 @@ impl Program {
         if !self.snapshot.borrow().build_info_emit_pending {
             return None;
         }
+        let not_written = |diagnostic| {
+            Some(EmitResult {
+                emit_skipped: true,
+                diagnostics: vec![diagnostic],
+                ..EmitResult::default()
+            })
+        };
         let build_info =
             match snapshot_to_build_info(&self.snapshot.borrow(), &build_info_file_name) {
                 Ok(build_info) => build_info,
-                Err(err) => {
-                    return Some(EmitResult {
-                        emit_skipped: true,
-                        diagnostics: vec![content_mapper_project_diagnostic(&err)],
-                        ..EmitResult::default()
-                    });
-                }
+                Err(err) => return not_written(content_mapper_project_diagnostic(&err)),
             };
         let text = match marshal_build_info(&build_info) {
-            Ok(text) => text,
+            Ok(text) => frees(text),
             Err(err) => panic!("Failed to marshal build info: {err}"),
         };
         let err = if let Some(write_file) = &options.write_file {
@@ -801,14 +797,10 @@ impl Program {
                 .map_err(|err| fs_error_text(&err))
         };
         if let Err(err) = err {
-            return Some(EmitResult {
-                emit_skipped: true,
-                diagnostics: vec![new_compiler_diagnostic(
-                    diag::Could_not_write_file_0_Colon_1,
-                    args![build_info_file_name, err],
-                )],
-                ..EmitResult::default()
-            });
+            return not_written(new_compiler_diagnostic(
+                diag::Could_not_write_file_0_Colon_1,
+                args![build_info_file_name, err],
+            ));
         }
         self.snapshot.borrow_mut().build_info_emit_pending = false;
         Some(EmitResult {
@@ -822,51 +814,19 @@ impl Program {
     // PORT: Go `program` is the current program.
     fn ensure_has_errors_for_state(&self) {
         let files = source_files();
-        let has_include_processing_diagnostics: Box<dyn Fn() -> bool>;
-        let mut has_emit_diagnostics = false;
-        let (can_use_incremental_state, is_incremental) = {
-            let snapshot = self.snapshot.borrow();
-            (
-                snapshot.can_use_incremental_state(),
-                snapshot.options.is_incremental(),
-            )
-        };
-        if can_use_incremental_state {
-            let mut found_include_processing_diagnostics: Option<bool> = None;
-            {
-                let snapshot = self.snapshot.borrow();
-                if files.iter().any(|&file| {
-                    if snapshot
-                        .emit_diagnostics_per_file
-                        .contains_key(source_file_info(file).path())
-                    {
-                        // emit diagnostics will be encoded in buildInfo;
-                        return true;
-                    }
-                    if found_include_processing_diagnostics.is_none()
-                        && !get_include_processor_diagnostics(file).is_empty()
-                    {
-                        found_include_processing_diagnostics = Some(true);
-                    }
-                    false
-                }) {
-                    has_emit_diagnostics = true;
-                }
-            }
-            let value = found_include_processing_diagnostics.unwrap_or(false);
-            has_include_processing_diagnostics = Box::new(move || value);
+        let mut snapshot = self.snapshot.borrow_mut();
+        let is_incremental = snapshot.options.is_incremental();
+        let has_emit_diagnostics = if snapshot.can_use_incremental_state() {
+            // emit diagnostics will be encoded in buildInfo;
+            let emit_diagnostics = &snapshot.emit_diagnostics_per_file;
+            files
+                .iter()
+                .any(|&file| emit_diagnostics.contains_key(source_file_info(file).path()))
         } else {
-            has_emit_diagnostics = self.snapshot.borrow().has_emit_diagnostics;
-            let files = files.clone();
-            has_include_processing_diagnostics = Box::new(move || {
-                files
-                    .iter()
-                    .any(|&file| !get_include_processor_diagnostics(file).is_empty())
-            });
-        }
+            snapshot.has_emit_diagnostics
+        };
 
         if has_emit_diagnostics {
-            let mut snapshot = self.snapshot.borrow_mut();
             // Record this for only non incremental build info
             snapshot.has_errors = if is_incremental {
                 Tristate::False
@@ -878,20 +838,20 @@ impl Program {
             return;
         }
 
-        if has_include_processing_diagnostics()
+        if files
+            .iter()
+            .any(|&file| !get_include_processor_diagnostics(file).is_empty())
             || !get_config_file_parsing_diagnostics().is_empty()
             || !get_syntactic_diagnostics(Node::NIL).is_empty()
             || !get_program_diagnostics().is_empty()
             || !get_global_diagnostics().is_empty()
         {
-            let mut snapshot = self.snapshot.borrow_mut();
             snapshot.has_errors = Tristate::True;
             // Dont need to encode semantic errors state since the syntax and program diagnostics are encoded as present
             snapshot.has_semantic_errors = false;
             return;
         }
 
-        let mut snapshot = self.snapshot.borrow_mut();
         snapshot.has_errors = Tristate::False;
         // Check semantic and emit diagnostics first as we dont need to ask program about it
         let has_semantic_diagnostics = files.iter().any(|&file| {
@@ -919,31 +879,16 @@ impl Program {
     }
 
     // Go: incremental/program.go:453 ensurePackageJsonsForState
-    // PORT: Go appends to the snapshot slices inside the callback. The
-    // callback here fills local lists, so the snapshot is not borrowed while
-    // the file system runs.
+    // PORT: Go appends to the snapshot slices, which are nil here.
     fn ensure_package_jsons_for_state(&self) {
-        let (mut package_jsons, mut missing_package_jsons) = {
-            let mut snapshot = self.snapshot.borrow_mut();
-            (
-                snapshot.package_jsons.take().unwrap_or_default(),
-                snapshot.missing_package_jsons.take().unwrap_or_default(),
-            )
-        };
-        let config = get_directory_path(command_line().config_name());
-        if !config.is_empty() {
-            package_json_cache_entries(|_key, value| {
-                let mut package_json = combine_paths(value.package_directory, &["package.json"]);
-                if value.exists || value.directory_exists {
-                    package_json = host().fs().realpath(&package_json);
-                }
-                if value.exists {
-                    package_jsons.push(package_json);
-                } else if package_json.contains("/node_modules/") {
-                    missing_package_jsons.push(package_json);
-                }
-                true
-            });
+        let mut package_jsons = Vec::new();
+        let mut missing_package_jsons = Vec::new();
+        for (package_json, exists) in package_json_lookups() {
+            if exists {
+                package_jsons.push(package_json);
+            } else if package_json.contains("/node_modules/") {
+                missing_package_jsons.push(package_json);
+            }
         }
         let mut snapshot = self.snapshot.borrow_mut();
         snapshot.package_jsons = Some(normalize_package_jsons(package_jsons));
@@ -953,24 +898,28 @@ impl Program {
     // Go: incremental/program.go:484 PackageJsonLookupPaths
     #[must_use]
     pub fn package_json_lookup_paths(&self) -> Vec<String> {
-        let config = get_directory_path(command_line().config_name());
-        if config.is_empty() {
-            return Vec::new();
-        }
+        let lookups = package_json_lookups();
+        normalize_package_jsons(lookups.into_iter().map(|(path, _)| path).collect())
+    }
+}
 
-        let mut package_jsons = Vec::new();
+/// The package.json files that the program looked up, each with its real path
+/// when its directory exists, and true when the file exists: the loop over
+/// `PackageJsonCacheEntries` of the two Go functions above. Empty for a
+/// program without a config file.
+fn package_json_lookups() -> Vec<(String, bool)> {
+    let mut lookups = Vec::new();
+    if !get_directory_path(command_line().config_name()).is_empty() {
         package_json_cache_entries(|_key, value| {
             let mut package_json = combine_paths(value.package_directory, &["package.json"]);
             if value.exists || value.directory_exists {
                 package_json = host().fs().realpath(&package_json);
             }
-            package_jsons.push(package_json);
+            lookups.push((package_json, value.exists));
             true
         });
-        stable_sort_by(&mut package_jsons, Ord::cmp);
-        package_jsons.dedup();
-        package_jsons
     }
+    lookups
 }
 
 // Go: incremental/program.go:476 normalizePackageJsons

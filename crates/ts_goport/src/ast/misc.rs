@@ -472,7 +472,7 @@ impl Diagnostic {
 // PORT: `core::Diagnostic.message` is `&'static Message`, so the nil message
 // is this empty one. Its key is "" and its code 0; the diagnostic keeps its
 // own code and category.
-pub static NIL_MESSAGE: &crate::diagnostics::Message = &crate::diagnostics::Message::NIL;
+pub static NIL_MESSAGE: &crate::diagnostics::Message = &crate::diagnostics::NIL;
 
 /// True for the Go nil message: `NIL_MESSAGE`, or the message of an
 /// unknown key (`unknown_key_message`).
@@ -952,8 +952,11 @@ pub fn equal_diagnostics(d1: &Diagnostic, d2: &Diagnostic) -> bool {
     if std::ptr::eq(d1, d2) {
         return true;
     }
-    equal_diagnostics_no_related_info(d1, d2)
-        && d1.related_information().len() == d2.related_information().len()
+    // PERF: the lengths first. An error that comes again does not equal a
+    // stored one that got related information later, and a list can have
+    // thousands of those.
+    d1.related_information().len() == d2.related_information().len()
+        && equal_diagnostics_no_related_info(d1, d2)
         && d1
             .related_information()
             .iter()

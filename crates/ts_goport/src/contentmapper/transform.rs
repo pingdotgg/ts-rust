@@ -9,6 +9,7 @@ use crate::contentmapper::prelude::*;
 use crate::frontend::core_ext::get_script_kind_from_file_name;
 use crate::frontend::parser::{ParsedFile, SourceFileParseOptions, parse_file, parse_source_file};
 use crate::frontend::tspath::Path;
+use crate::switch::THREADS;
 use std::sync::Arc;
 
 // Go: contentmapper/transform.go:14 SourceFiles
@@ -77,6 +78,9 @@ pub fn transform_and_parse_prefetched(
             None,
         ),
     };
+    if !THREADS {
+        unreachable!("wasm starts no process, so no mapper has a result");
+    }
     parse_result_with(
         parse_options,
         content,

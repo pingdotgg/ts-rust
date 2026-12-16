@@ -1816,10 +1816,17 @@ impl Checker {
     }
 
     // Go: checker/checker.go:14270 error
-    // PORT: Go (#4825) returns `c.addDiagnostic(...)`, the stored diagnostic or the
-    // discarded one. Here the result is a clone of it. A caller that changes the
-    // stored diagnostic calls `add_diagnostic` and changes the one it returns.
-    pub fn error(
+    // PORT: Go (#4825) returns `c.addDiagnostic(...)`. The callers that use the
+    // result call `error_diagnostic`: a `Diagnostic` is a large value.
+    pub fn error(&mut self, location: Node, message: &'static Message, args: Vec<String>) {
+        self.add_diagnostic(new_diagnostic_for_node(location, message, args));
+    }
+
+    // Go: checker/checker.go:14270 error
+    /// `error` that gives the stored diagnostic, or the discarded one.
+    // PORT: the result is a clone. A caller that changes the stored diagnostic
+    // calls `add_diagnostic` and changes the one it returns.
+    pub fn error_diagnostic(
         &mut self,
         location: Node,
         message: &'static Message,
@@ -1846,7 +1853,7 @@ impl Checker {
 /// A direct-mapped table: a slot holds `(key << 1) | answer`, and 0 is empty.
 pub(crate) struct ConstTypeVariableMemo {
     /// A power of two of slots.
-    slots: Box<[u64]>,
+    slots: Frees<Box<[u64]>>,
     /// A hash shifted right by this amount is a slot index.
     shift: u32,
     /// Puts since the table last grew or was cleared (a put that evicts an
@@ -1871,7 +1878,7 @@ impl ConstTypeVariableMemo {
 
     fn with_slots(len: usize) -> Self {
         Self {
-            slots: vec![0; len].into_boxed_slice(),
+            slots: frees(vec![0; len].into_boxed_slice()),
             shift: 64 - len.trailing_zeros(),
             added: 0,
             changes: lazy::changes(),
