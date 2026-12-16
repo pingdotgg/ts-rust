@@ -1002,6 +1002,10 @@ impl FlowTypeCache {
 #[must_use]
 pub struct Frame(());
 
+/// What the computation around a light one has read (`begin_light`).
+#[must_use = "`end_light` gives it back"]
+pub(crate) struct Light(Time);
+
 /// Finds a forgotten `end`.
 #[cfg(debug_assertions)]
 impl Drop for Frame {
@@ -1109,6 +1113,26 @@ impl Checker {
             self.begin_fact_shared(slot.code());
         }
         Frame(())
+    }
+
+    /// As `begin_fact`, for a computation that makes no unfinished state and
+    /// reports nothing itself. Only what it reads is kept apart from what the
+    /// computation around it has read. `set` gives its value to the slot, and
+    /// `end_light` comes after it. It costs a third of a frame.
+    #[inline(always)]
+    pub(crate) fn begin_light(&self) -> Light {
+        Light(if self.shares() {
+            self.frames.values.begin_light()
+        } else {
+            FINAL
+        })
+    }
+
+    #[inline(always)]
+    pub(crate) fn end_light(&self, light: Light) {
+        if self.shares() {
+            self.frames.values.end_light(light.0);
+        }
     }
 
     /// The computation ends with the value of the fact. Gives back the value
@@ -1338,7 +1362,8 @@ impl Checker {
     /// of this one has made the value.
     #[inline]
     pub(crate) fn end_known<S: Slot>(&mut self, frame: Frame, slot: S) -> S::Value {
-        if self.has_frames() {
+        // With one thread a computation inside of this one has filled it.
+        if self.has_frames() && !crate::fast_mode::is_one_thread() {
             let known = self.settled(slot);
             if known.to_bits() != 0 {
                 return self.finish(frame, slot, known);
