@@ -87,16 +87,14 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      # main's Go pin is the saved state's batch.upstreamPin.to. UPSTREAM.json "current" can be an older
-      # pin until the default pin switch (AGENTS.md, "Pin").
+      # The Go version that this tree follows: `target` of UPSTREAM.json.
       - name: Resolve the Go pin
         id: pin
         run: |
-          key=$(jq -r '.batch.upstreamPin.to // empty' docs/typechecker-state/current.json)
           # Windows has python, not python3.
           py=python3
           [[ $RUNNER_OS != Windows ]] || py=python
-          "$py" scripts/upstream/pin.py show ${key:+"$key"} > "$RUNNER_TEMP/pin.json"
+          "$py" scripts/upstream/pin.py show target > "$RUNNER_TEMP/pin.json"
           jq -r '"repo=\(.repo)", "commit=\(.commit)", "subdir=\(.subdir // "")"' "$RUNNER_TEMP/pin.json" >> "$GITHUB_OUTPUT"
       - name: Check out the pinned Go source
         uses: actions/checkout@v5
