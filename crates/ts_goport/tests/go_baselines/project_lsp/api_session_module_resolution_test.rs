@@ -462,7 +462,7 @@ child_test! {
         });
         let registration = Rc::new(ModuleResolverRegistration {
             id: ModuleResolverID(1),
-            compiler_options: Rc::new(CompilerOptions::default()),
+            compiler_options: std::sync::Arc::new(CompilerOptions::default()),
             resolutions: None,
             resolve_module_name_callback: "resolveModuleName/1".to_string(),
         });
@@ -484,7 +484,7 @@ child_test! {
                 fs: session.fs(),
                 current_directory: session.get_current_directory(),
             })),
-            compiler_options: Some(Rc::new(CompilerOptions::default())),
+            compiler_options: Some(std::sync::Arc::new(CompilerOptions::default())),
             ..Default::default()
         });
         for _ in 0..2 {
@@ -516,7 +516,7 @@ child_test! {
         });
         let registration = Rc::new(ModuleResolverRegistration {
             id: ModuleResolverID(1),
-            compiler_options: Rc::new(CompilerOptions::default()),
+            compiler_options: std::sync::Arc::new(CompilerOptions::default()),
             resolutions: None,
             resolve_module_name_callback: "resolveModuleName/1".to_string(),
         });
@@ -540,7 +540,7 @@ child_test! {
                         fs: session.fs(),
                         current_directory: session.get_current_directory(),
                     })),
-                    compiler_options: Some(Rc::new(CompilerOptions::default())),
+                    compiler_options: Some(std::sync::Arc::new(CompilerOptions::default())),
                     ..Default::default()
                 },
             );

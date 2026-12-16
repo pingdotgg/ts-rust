@@ -1254,7 +1254,7 @@ impl Checker {
                 b.push('@');
                 b.push_str(&symbol.name());
                 b.push('@');
-                b.push_str(&symbol_number(symbol).to_string());
+                b.push_str(&symbol_handle_number(symbol).to_string());
                 let unique_type = self.new_unique_es_symbol_type(symbol, &b);
                 return self
                     .tables

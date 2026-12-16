@@ -205,7 +205,7 @@ fn transpile_worker(
     // case sensitivity (`tsoptions.NewParsedCommandLine`). N left both
     // unset.
     let config = Rc::new(new_parsed_command_line(
-        Rc::new(opts),
+        Arc::new(opts),
         vec![input_file_name.clone()],
         None,
         ComparePathsOptions {

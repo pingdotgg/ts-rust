@@ -57,7 +57,7 @@ fn with_type_parser(sources: &[(&str, &str)], body: impl FnOnce(&mut TypeParser<
     };
     let config = ParsedCommandLine {
         parsed_config: ParsedOptions {
-            compiler_options: Rc::new(options),
+            compiler_options: Arc::new(options),
             file_names: file_names.clone(),
             ..Default::default()
         },
