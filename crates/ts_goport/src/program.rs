@@ -3552,6 +3552,7 @@ pub fn get_declaration_diagnostics(source_file: Node) -> Vec<Diagnostic> {
     // order.
     let last_queued_first = single_threaded();
     let mut queued = files;
+    last_to_front(&mut queued);
     if last_queued_first {
         queued.reverse();
     }
@@ -3574,7 +3575,28 @@ pub fn get_declaration_diagnostics(source_file: Node) -> Vec<Diagnostic> {
     if last_queued_first {
         results.reverse();
     }
+    front_to_last(&mut results);
     sort_and_deduplicate_diagnostics(results.into_iter().flatten().collect())
+}
+
+/// Puts jobs, one for each file, in the order in which goroutines mostly run
+/// them. A work group of Go (`core.NewWorkGroup`) starts one for each job, and
+/// each takes the checker of its file for itself. The one that Go starts last
+/// runs first, because its thread goes on with it when the group waits, and
+/// then the others in order. The order decides which file first resolves a
+/// shared type or alias, and so the count of symbols. With `--singleThreaded`
+/// there are no goroutines: nothing changes here.
+pub(crate) fn last_to_front<T>(jobs: &mut [T]) {
+    if !single_threaded() {
+        jobs.rotate_right(jobs.len().min(1));
+    }
+}
+
+/// `last_to_front` back: the results in file order.
+pub(crate) fn front_to_last<T>(results: &mut [T]) {
+    if !single_threaded() {
+        results.rotate_left(results.len().min(1));
+    }
 }
 
 /// `get_declaration_diagnostics` for one file without the wait: the job runs

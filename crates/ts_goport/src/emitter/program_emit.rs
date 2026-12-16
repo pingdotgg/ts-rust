@@ -372,10 +372,9 @@ pub fn start_emit_batch_with(
     }
 
     // PORT: the batch runs in `targets` order on each checker thread, also with
-    // `--singleThreaded`. Go `emitFilesIncremental` queues the files in SyncMap
-    // Range order, which is random, and its single-threaded work group runs them
-    // last-queued-first. The port keeps the order of the one-file loop that the
-    // batch replaces, so each checker does the same work in the same order.
+    // `--singleThreaded`, or with the pool in that of `last_to_front`. Go
+    // `emitFilesIncremental` queues the files in SyncMap Range order, which is
+    // random, so each order is one of Go's.
     // With the pool, no trace is written (`emit_pool_enabled`), so there is
     // no trace event per target.
     let pooled = start_emit_files_with_pool(&files, |file| file_targets[&file].clone(), wrap);
@@ -541,7 +540,7 @@ fn trace_emit() -> Option<crate::tracing::Pop> {
 
 /// Runs `job(file)` for each file on the file's checker thread and returns
 /// the results in file order. Each checker thread runs its jobs in the
-/// order they are sent (FIFO).
+/// order they are sent (FIFO), here that of `last_to_front`.
 fn run_emit_jobs(
     files: Vec<Node>,
     job: impl Fn(Node) -> EmitResult + Send + Sync + 'static,
@@ -551,6 +550,7 @@ fn run_emit_jobs(
     // jobs run in the order they are sent, so send them reversed.
     let last_queued_first = single_threaded();
     let mut queued = files;
+    last_to_front(&mut queued);
     if last_queued_first {
         queued.reverse();
     }
@@ -558,6 +558,7 @@ fn run_emit_jobs(
     if last_queued_first {
         results.reverse();
     }
+    front_to_last(&mut results);
     results
 }
 
@@ -641,10 +642,10 @@ struct JsPart {
 /// None, before any work, when the pool is off (`emit_pool_enabled`) or
 /// brings nothing: the caller then runs every file on its checker thread.
 ///
-/// Each checker thread gets its files in file order and runs the transforms
-/// of a file, JS first, so each checker gets the same calls in the same order
-/// with and without the pool. Then a pool job prints and writes the outputs
-/// in Go's order (`FilePrint`).
+/// Each checker thread gets its files in the order of `last_to_front` and
+/// runs the transforms of a file, JS first, so each checker gets the same
+/// calls in the same order with and without the pool. Then a pool job prints
+/// and writes the outputs in Go's order (`FilePrint`).
 ///
 /// It always ends: a JS part waits for nothing, and it runs when another job
 /// waits for it. The d.ts transforms of a split file wait for its JS
@@ -674,7 +675,9 @@ fn start_emit_files_with_pool(
     let mut jobs = Vec::with_capacity(files.len());
     let mut checker_files = Vec::new();
     let mut checker_parts = FxHashMap::default();
-    for &file in files {
+    let mut files = files.to_vec();
+    last_to_front(&mut files);
+    for file in files {
         let mut target = target(file);
         let mut js_part = None;
         match file_emit(file, &target) {
@@ -737,7 +740,8 @@ fn start_emit_files_with_pool(
 
 /// The jobs that `start_emit_files_with_pool` sent.
 struct PendingPoolEmit {
-    /// The job of each file. `None`: its checker thread makes the job.
+    /// The job of each file, in the order of `last_to_front`. `None`: its
+    /// checker thread makes the job.
     jobs: Vec<Option<EmitPoolJob<EmitResult>>>,
     checker: PendingCheckerJobs<EmitPoolJob<EmitResult>>,
     threads: Threads,
@@ -749,7 +753,7 @@ impl PendingPoolEmit {
     fn wait(self) -> Vec<EmitResult> {
         wait_emit_jobs(|| {
             let mut checker_jobs = self.checker.wait().into_iter();
-            let results: Vec<_> = self
+            let mut results: Vec<_> = self
                 .jobs
                 .into_iter()
                 .map(|job| {
@@ -757,6 +761,7 @@ impl PendingPoolEmit {
                         .join()
                 })
                 .collect();
+            front_to_last(&mut results);
             results
                 .into_iter()
                 .map(|result| result.unwrap_or_else(|payload| resume_unwind(payload)))

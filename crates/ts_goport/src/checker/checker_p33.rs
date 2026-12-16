@@ -21,12 +21,12 @@ impl Checker {
         let object_literal = element.parent();
         let t = self.get_apparent_type_of_contextual_type(object_literal, context_flags);
         if t.is_some() {
-            // PERF: this element has a bindable name, and its symbol has no name type.
+            // PERF: the symbol of this element has no name type.
             if is_identifier(element.name()) {
-                let symbol = self.get_symbol_of_declaration(element);
                 // Go reads the links of the symbol here: it gets its id now.
+                let symbol = self.get_symbol_of_declaration(element);
                 self.value_symbol_links(symbol);
-                // Not the text of the identifier: `default` is the name after the modifier `default` (an error).
+                // Not the text of the node: with a `default` modifier the symbol is "default".
                 return self.get_type_of_property_of_contextual_type(t, symbol.name());
             }
             if self.has_bindable_name(element) {
