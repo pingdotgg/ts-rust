@@ -10,8 +10,6 @@ use crate::cmd::tsgo::lsp::run_lsp;
 use crate::gostd::context::{self, CancelFunc};
 use crate::gostd::errors;
 use goport_cell::once::LazyLock;
-#[cfg(windows)]
-use goport_cell::windows::Signals;
 #[cfg(not(target_family = "wasm"))]
 use signal_hook::consts::{SIGINT, SIGTERM};
 #[cfg(unix)]
@@ -75,7 +73,7 @@ fn run_on_big_stack(args: Vec<String>, f: fn(Vec<String>) -> i32) -> i32 {
 // PORT: after Go `Stop(c.ch)`, a later SIGINT or SIGTERM kills the process
 // (the Go runtime default). The signal-hook handler stays installed, so
 // the port ignores such a signal. Every caller returns right after `stop`.
-#[cfg(any(unix, windows))]
+#[cfg(unix)]
 pub fn notify_context(parent: &Context) -> (Context, CancelFunc) {
     let (ctx, cancel) = context::with_cancel_cause(parent);
     // Go: c.ch = make(chan os.Signal, 1); Notify(c.ch, c.signals...)
@@ -108,10 +106,20 @@ pub fn notify_context(parent: &Context) -> (Context, CancelFunc) {
     (ctx, stop)
 }
 
-// PORT: WebAssembly has no signals. `stop` cancels the context, as in Go.
-#[cfg(not(any(unix, windows)))]
+// PORT: Windows starts a thread for each signal (Ctrl+C and the end of the
+// window or of the session), so no thread waits for one. WebAssembly has no
+// signals.
+#[cfg(not(unix))]
 pub fn notify_context(parent: &Context) -> (Context, CancelFunc) {
     let (ctx, cancel) = context::with_cancel_cause(parent);
+    #[cfg(windows)]
+    goport_cell::windows::on_signal({
+        let cancel = cancel.clone();
+        move |s| {
+            let text = format!("{} signal received", signal_string(s));
+            cancel(Some(errors::from_value(SignalError(text))));
+        }
+    });
     let stop: CancelFunc = Arc::new(move || cancel(None));
     (ctx, stop)
 }

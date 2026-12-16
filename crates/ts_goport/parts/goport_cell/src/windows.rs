@@ -2,9 +2,8 @@
 
 #![allow(unsafe_code)]
 
-use std::io;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
-use std::sync::{Condvar, Mutex, PoisonError};
+use std::sync::{Mutex, PoisonError};
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
@@ -87,81 +86,44 @@ pub fn is_process_alive(id: u32) -> bool {
     }
 }
 
-/// The signal of the first event of the console. `WAITS` before it, `CLOSED`
-/// when no one waits for it any more.
-static SIGNAL: Mutex<i32> = Mutex::new(WAITS);
-static SIGNAL_CHANGED: Condvar = Condvar::new();
-const WAITS: i32 = 0;
-const CLOSED: i32 = -1;
+type OnSignal = Box<dyn FnOnce(i32) + Send>;
 
-fn set_signal(first: i32) {
-    let mut signal = SIGNAL.lock().unwrap_or_else(PoisonError::into_inner);
-    if *signal == WAITS {
-        *signal = first;
-        SIGNAL_CHANGED.notify_all();
-    }
+static ON_SIGNAL: Mutex<Option<OnSignal>> = Mutex::new(None);
+
+/// Calls `f` when the console or the system tells the process to end the first
+/// time: with SIGINT for Ctrl+C and Ctrl+Break, with SIGTERM when the window
+/// closes or the session ends. After this call no event ends the process.
+/// Windows makes a thread for each event, so `f` runs on a thread of its own.
+pub fn on_signal(f: impl FnOnce(i32) + Send + 'static) {
+    *ON_SIGNAL.lock().unwrap_or_else(PoisonError::into_inner) = Some(Box::new(f));
+    // SAFETY: the function lives as long as the process. As in Go, a failure
+    // is no error: then Windows handles the events itself.
+    unsafe { SetConsoleCtrlHandler(on_console_event, 1) };
 }
 
-/// Windows calls this on a new thread when the console or the system tells the
-/// process to end. The answer 1 stops Windows from ending the process.
+/// The answer 1 tells Windows that the event has an effect here, so it does
+/// not end the process.
 // Go: runtime/os_windows.go:1041 ctrlHandler (go1.27.1)
 extern "system" fn on_console_event(event: u32) -> i32 {
     const CTRL_C: u32 = 0;
     const CTRL_BREAK: u32 = 1;
     const SIGINT: i32 = 2;
     const SIGTERM: i32 = 15;
-    if matches!(event, CTRL_C | CTRL_BREAK) {
-        set_signal(SIGINT);
-        return 1;
+    let ends = !matches!(event, CTRL_C | CTRL_BREAK);
+    let f = ON_SIGNAL
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take();
+    if let Some(f) = f {
+        f(if ends { SIGTERM } else { SIGINT });
     }
-    set_signal(SIGTERM);
-    loop {
+    if ends {
         // Windows ends the process when this function returns.
-        std::thread::park();
+        loop {
+            std::thread::park();
+        }
     }
-}
-
-/// `signal_hook::iterator::Signals` for the events of a console: Ctrl+C and
-/// Ctrl+Break are SIGINT, a closed window, a logoff and a shutdown are SIGTERM.
-/// One value at a time.
-pub struct Signals;
-
-/// Ends the wait of a [`Signals`].
-#[derive(Clone)]
-pub struct SignalsHandle;
-
-impl Signals {
-    /// Listens to both signals. From now on no event ends the process.
-    ///
-    /// # Errors
-    ///
-    /// Never. The function of `signal_hook` can fail.
-    pub fn new(_signals: [i32; 2]) -> io::Result<Self> {
-        *SIGNAL.lock().unwrap_or_else(PoisonError::into_inner) = WAITS;
-        // SAFETY: the function lives as long as the process. As in Go, a
-        // failure is no error: then Windows handles the events itself.
-        unsafe { SetConsoleCtrlHandler(on_console_event, 1) };
-        Ok(Self)
-    }
-
-    #[must_use]
-    pub fn handle(&self) -> SignalsHandle {
-        SignalsHandle
-    }
-
-    /// Waits for the first signal. Empty when the handle closes before it.
-    pub fn forever(&mut self) -> impl Iterator<Item = i32> {
-        let signal = SIGNAL.lock().unwrap_or_else(PoisonError::into_inner);
-        let signal = SIGNAL_CHANGED.wait_while(signal, |signal| *signal == WAITS);
-        let signal = *signal.unwrap_or_else(PoisonError::into_inner);
-        (signal != CLOSED).then_some(signal).into_iter()
-    }
-}
-
-impl SignalsHandle {
-    pub fn close(&self) {
-        set_signal(CLOSED);
-    }
+    1
 }
 
 #[cfg(test)]
