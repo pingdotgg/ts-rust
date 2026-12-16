@@ -1456,6 +1456,8 @@ MORE_STATEMENTS = """
 2 «x»namespace «N» { export interface I { «m»; «m» } export type T = «t»; export const a: I = «e»; } «x»namespace «1» { export interface I { «m» } export const b = a.«k»; const c: T = b; }
 2 «x»namespace «N» { namespace M { export type T = «t»; export const q = «e»; } export import Q = M; export type T = Q.T; export const r = Q.q; type Z = M.T; } let «n»: «1».T = «1».r;
 3 «x»class «C» { «cm» «cm» } «x»interface «1» { «m»; «m» }
+2 «x»class «C» { #p = «e»; #q: «t» = «e»; static #s = «e»; «cm» m(x: «1» | «t») { x.#p; return #p in x ? x.#q : x; } } { let u: «1» | «t» = «e»; u.«k»; «v»(u); let w: «t» = u; }
+2 «x»class «C» { #p = «e»; «k»: «t» = «e»; } { type M<A> = { [K in keyof A]: «t:A,K» }; function g<A>(x: M<A>, y?: «t:A»): A { return «e»; } let y = g(new «1»), z: «t» = g(«e»); y.«k»; «v»(y); const w: «1» | «t» = g(y); }
 2 «x»class «C» { «cm» } «x»namespace «1» { export const «k» = «e»; export type T = «1»; export interface I extends «1» { «m» } }
 3 «x»function «f»(x: «t») { return «e»; } «x»namespace «1» { export let «k» = «e»; export type T = «t»; export function «k»(x: T) { return x; } }
 2 «x»function «f»(x: «t») { return «e»; } «1».«k» = «e»; «1».«k» = «fn»; «1».«k»;
