@@ -402,20 +402,16 @@ impl Checker {
                 return new_types[0];
             }
         }
-        let key = get_template_type_key_of_buffer(&buf, &ends, &new_types);
+        let mut start = 0;
+        let new_texts: SmallVec<[&str; 8]> = ends
+            .iter()
+            .map(|&end| &buf[std::mem::replace(&mut start, end)..end])
+            .collect();
+        let key = get_template_type_key(&new_texts, &new_types);
         if let Some(t) = self.tables.template_literal_types.get(key) {
             return t;
         }
-        let mut start = 0;
-        let new_texts: Vec<Name> = ends
-            .iter()
-            .map(|&end| {
-                let text = Name::from(&buf[start..end]);
-                start = end;
-                text
-            })
-            .collect();
-        debug_assert_eq!(key, get_template_type_key(&as_strs(&new_texts), &new_types));
+        let new_texts: Vec<Name> = new_texts.iter().map(|&text| Name::from(text)).collect();
         let t = self.new_template_literal_type(&new_texts, &new_types);
         self.tables
             .template_literal_types
@@ -1680,21 +1676,4 @@ fn end_template_text(buf: &mut String, ends: &mut SmallVec<[usize; 5]>) {
         buf.push_str(&text);
     }
     ends.push(buf.len());
-}
-
-/// `get_template_type_key` for texts kept back to back in `buf`, where text
-/// `k` ends at `ends[k]`. The key hasher reads one byte stream, so one write
-/// of `buf` equals one write per text, and the key is the same.
-fn get_template_type_key_of_buffer(buf: &str, ends: &[usize], types: &[TypeId]) -> CacheHashKey {
-    let mut b = KeyBuilder::default();
-    b.write_types(types);
-    b.write_byte(b'|');
-    let mut start = 0;
-    for &end in ends {
-        b.write_int((end - start) as i32);
-        start = end;
-    }
-    b.write_byte(b'|');
-    b.write_string(buf);
-    b.hash()
 }

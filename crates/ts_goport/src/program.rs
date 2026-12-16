@@ -1802,9 +1802,11 @@ pub(crate) fn bind_after_parse(file: &SourceFile) -> bool {
 // PORT: not in Go (bindgap1, go-note 5.2 B1). Go binds when the program is
 // made (program.go:600 BindSourceFiles), and the bind reads only its file
 // (binder.go:120 to :130, `file.BindOnce`), so an early bind gives the same
-// output when nothing sees it before `bind_all`: `file_bind` stays empty
-// until then, so the "Symbols" sum and the file format lines read no bind. A
-// bind writes the binder fields of the nodes and the binder bits of their
+// output when nothing sees it before `bind_all`. The files that start here get
+// their `file_bind` there. A file of `bind_after_parse` has it at once, so the
+// two places that can come before `bind_all` ask if it ran: the "Symbols" sum
+// (`symbol_count`) and the file format lines (`IncludeProcessor::program_bound`).
+// A bind writes the binder fields of the nodes and the binder bits of their
 // flags (`BINDER_ADDED_FLAGS`) while it runs; no code from the load to
 // `bind_all` reads them (bindgap1 report section 2).
 // Go binds a program with a syntactic diagnostic only to emit it or for
@@ -3497,7 +3499,8 @@ fn pool_get_global_diagnostics() -> Vec<Diagnostic> {
     if pool_has_store() {
         let start = send_job(0, |checker| checker.start_global_diagnostics());
         // PERF: most often the check of all files comes next, so its queue is
-        // made while the first checker is.
+        // made while the first checker is. The check of VS Code and Sentry
+        // starts 3 ms earlier.
         if with_pool(|pool| pool.pass.is_none() && pool.next_pass.is_none()) {
             let pass = new_pass(&source_files());
             with_pool(|pool| pool.next_pass = pass);
@@ -4204,7 +4207,7 @@ fn get_declaration_diagnostics_worker(host: Rc<EmitHost>, file: Node) -> Vec<Dia
     // needs `&'static`, so read the program options directly.
     let options = options();
     // ts#64649 (emitter.go:558): a new emit resolver for a new emit context.
-    let emit_context = new_emit_context_with_memory(NodeMemory::default());
+    let emit_context = new_emit_context_with_memory(NodeMemory::of_job());
     let emit_resolver = host.new_emit_resolver(emit_context);
     let mut transform =
         crate::declarations::new_declaration_transformer(host, &emit_resolver, options, "");

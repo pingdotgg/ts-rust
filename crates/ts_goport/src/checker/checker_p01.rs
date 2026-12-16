@@ -74,6 +74,14 @@ pub struct TypeResolution {
     pub result: bool,
 }
 
+/// `Checker::resolution_mark`: how many entries `type_resolutions` and
+/// `FileJob::asked_exports` have.
+#[derive(Clone, Copy)]
+pub(super) struct ResolutionMark {
+    pub entries: usize,
+    pub exports: usize,
+}
+
 // ContextualInfo
 
 // Go: checker/checker.go:78 ContextualInfo
@@ -206,17 +214,15 @@ impl FlatKey for CachedSignatureKey {
 }
 
 // Go: checker/checker.go:180 SignatureKeyErased
-// PORT: Go package vars become lazily computed statics. Read with
-// `*SIGNATURE_KEY_ERASED`.
-pub static SIGNATURE_KEY_ERASED: LazyLock<CacheHashKey> = LazyLock::new(|| text_key("-"));
+pub const SIGNATURE_KEY_ERASED: CacheHashKey = CacheHashKey::special(b'-');
 // Go: checker/checker.go:181 SignatureKeyCanonical
-pub static SIGNATURE_KEY_CANONICAL: LazyLock<CacheHashKey> = LazyLock::new(|| text_key("*"));
+pub const SIGNATURE_KEY_CANONICAL: CacheHashKey = CacheHashKey::special(b'*');
 // Go: checker/checker.go:182 SignatureKeyBase
-pub static SIGNATURE_KEY_BASE: LazyLock<CacheHashKey> = LazyLock::new(|| text_key("#"));
+pub const SIGNATURE_KEY_BASE: CacheHashKey = CacheHashKey::special(b'#');
 // Go: checker/checker.go:183 SignatureKeyInner
-pub static SIGNATURE_KEY_INNER: LazyLock<CacheHashKey> = LazyLock::new(|| text_key("<"));
+pub const SIGNATURE_KEY_INNER: CacheHashKey = CacheHashKey::special(b'<');
 // Go: checker/checker.go:184 SignatureKeyOuter
-pub static SIGNATURE_KEY_OUTER: LazyLock<CacheHashKey> = LazyLock::new(|| text_key(">"));
+pub const SIGNATURE_KEY_OUTER: CacheHashKey = CacheHashKey::special(b'>');
 
 // StringMappingKey
 
@@ -423,6 +429,9 @@ pub struct ActiveMapperCache {
     pub aliased: ClearMap<CacheHashKey, TypeId>,
     /// The oldest unfinished state that a value depends on.
     pub low: Time,
+    /// The type parameters that `plain` does not have, but Go's cache has:
+    /// bit `i` is the place `i` of `MapperId::map_plain`.
+    pub sources: u64,
 }
 
 impl ActiveMapperCache {
@@ -436,7 +445,7 @@ impl ActiveMapperCache {
 
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.plain.is_empty() && self.aliased.is_empty()
+        self.plain.is_empty() && self.aliased.is_empty() && self.sources == 0
     }
 
     #[inline]
@@ -444,6 +453,7 @@ impl ActiveMapperCache {
         self.plain.clear();
         self.aliased.clear();
         self.low = FINAL;
+        self.sources = 0;
     }
 }
 

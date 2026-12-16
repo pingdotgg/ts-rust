@@ -427,8 +427,10 @@ impl<P: Copy + PartialEq> Frames<P> {
     /// A cycle that began at `time` is closed. All computations since then are
     /// a part of it, also one that runs a statement inside of the cycle: who
     /// takes its value does not run the statement, and does not find the cycle.
+    /// It is a read of unfinished state, so no memo keeps it (`reads`).
     #[cold]
     pub fn close_cycle(&self, mut time: Time) {
+        self.reads.set(self.reads.get() + 1);
         let mut low = self.low.replace(0);
         for pair in self.running.windows(2).rev() {
             // A part of the cycle needs an older computation. All parts have
