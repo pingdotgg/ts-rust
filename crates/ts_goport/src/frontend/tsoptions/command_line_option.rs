@@ -144,17 +144,14 @@ pub struct CommandLineOption {
     // used for configDirTemplateSubstitutionOptions
     pub allow_config_dir_template_substitution: bool,
 
-    // used for filter in compilerrunner
+    // PORT: from the model of Go's option generator
+    // (tools/scripts/tsc/options.ts), which writes the functions
+    // `CompilerOptionsAffect*` from it.
     pub affects_declaration_path: bool,
-    pub affects_program_structure: bool,
     pub affects_semantic_diagnostics: bool,
     pub affects_build_info: bool,
-    pub affects_bind_diagnostics: bool,
-    pub affects_source_file: bool,
-    pub affects_module_resolution: bool,
     pub affects_emit: bool,
 
-    pub allow_js_flag: bool,
     pub strict_flag: bool,
 
     // used in transpileoptions worker
@@ -270,14 +267,9 @@ impl CommandLineOption {
         min_value: 0,
         allow_config_dir_template_substitution: false,
         affects_declaration_path: false,
-        affects_program_structure: false,
         affects_semantic_diagnostics: false,
         affects_build_info: false,
-        affects_bind_diagnostics: false,
-        affects_source_file: false,
-        affects_module_resolution: false,
         affects_emit: false,
-        allow_js_flag: false,
         strict_flag: false,
         transpile_option_value: Tristate::Unknown,
         list_preserve_falsy_values: false,

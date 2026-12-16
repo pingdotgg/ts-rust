@@ -362,9 +362,9 @@ impl ToBuildInfo<'_> {
     // Go: incremental/snapshottobuildinfo.go:323 setCompilerOptions
     // PORT: ts#64457 makes Go call the generated
     // `tsoptions.ForEachCompilerOptionAffectingBuildInfo`
-    // (options_generated.go:465), which skips unset values. The port tests
-    // the declaration of each field: the same 67 options in the same order
-    // (checked at fed0bf24149f).
+    // (options_generated.go:767), which skips unset values. The port tests
+    // the declaration of each field: the same 83 options in the same order
+    // (checked at 37bcb0e907ba).
     fn set_compiler_options(&mut self) {
         for field in option_fields(self.snapshot.options) {
             let Some(option) = COMMAND_LINE_COMPILER_OPTIONS_MAP

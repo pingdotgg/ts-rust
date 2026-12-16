@@ -631,6 +631,10 @@ pub const COMPILER_OPTIONS_JSON_FIELDS: &[(&str, &str)] = &[
     ("ResolvePackageJsonImports", "resolvePackageJsonImports"),
     ("RemoveComments", "removeComments"),
     (
+        "DisableDynamicImportExtensionRewriting",
+        "disableDynamicImportExtensionRewriting",
+    ),
+    (
         "RewriteRelativeImportExtensions",
         "rewriteRelativeImportExtensions",
     ),
@@ -811,6 +815,10 @@ impl Custom<Json> for CompilerOptionsJson<'_> {
         w.tristate("resolvePackageJsonExports", o.resolve_package_json_exports)?;
         w.tristate("resolvePackageJsonImports", o.resolve_package_json_imports)?;
         w.tristate("removeComments", o.remove_comments)?;
+        w.tristate(
+            "disableDynamicImportExtensionRewriting",
+            o.disable_dynamic_import_extension_rewriting,
+        )?;
         w.tristate(
             "rewriteRelativeImportExtensions",
             o.rewrite_relative_import_extensions,

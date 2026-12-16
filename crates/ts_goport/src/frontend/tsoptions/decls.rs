@@ -231,10 +231,12 @@ static COMMON_OPTIONS_WITH_BUILD: &[CommandLineOption] = &[
     CommandLineOption {
         name: "deduplicatePackages",
         kind: CommandLineOptionKind::BOOLEAN,
+        affects_semantic_diagnostics: true,
+        affects_emit: true,
+        affects_build_info: true,
         category: Some(&diag::Type_Checking),
         description: Some(&diag::Deduplicate_packages_with_the_same_name_and_version),
         default_value_description: OptionValue::Bool(true),
-        affects_program_structure: true,
         ..CommandLineOption::DEFAULT
     },
     CommandLineOption {
@@ -392,8 +394,7 @@ pub static OPTIONS_FOR_COMPILER: &[CommandLineOption] = &[
         name: "target",
         short_name: "t",
         kind: CommandLineOptionKind::ENUM, // targetOptionMap
-        affects_source_file: true,
-        affects_module_resolution: true,
+        affects_semantic_diagnostics: true,
         affects_emit: true,
         affects_build_info: true,
         show_in_simplified_help_view: true,
@@ -408,7 +409,7 @@ pub static OPTIONS_FOR_COMPILER: &[CommandLineOption] = &[
         name: "module",
         short_name: "m",
         kind: CommandLineOptionKind::ENUM, // moduleOptionMap
-        affects_module_resolution: true,
+        affects_semantic_diagnostics: true,
         affects_emit: true,
         affects_build_info: true,
         show_in_simplified_help_view: true,
@@ -425,7 +426,6 @@ pub static OPTIONS_FOR_COMPILER: &[CommandLineOption] = &[
             // 	kind:                   CommandLineOptionTypeEnum, // libMap,
             // 	defaultValueDescription: core.TSUnknown,
         // },
-        affects_program_structure: true,
         show_in_simplified_help_view: true,
         category: Some(&diag::Language_and_Environment),
         description: Some(&diag::Specify_a_set_of_bundled_library_declaration_files_that_describe_the_target_runtime_environment),
@@ -435,7 +435,6 @@ pub static OPTIONS_FOR_COMPILER: &[CommandLineOption] = &[
     CommandLineOption {
         name: "allowJs",
         kind: CommandLineOptionKind::BOOLEAN,
-        allow_js_flag: true,
         affects_build_info: true,
         show_in_simplified_help_view: true,
         category: Some(&diag::JavaScript_Support),
@@ -446,7 +445,6 @@ pub static OPTIONS_FOR_COMPILER: &[CommandLineOption] = &[
     CommandLineOption {
         name: "checkJs",
         kind: CommandLineOptionKind::BOOLEAN,
-        affects_module_resolution: true,
         affects_semantic_diagnostics: true,
         affects_build_info: true,
         show_in_simplified_help_view: true,
@@ -458,10 +456,8 @@ pub static OPTIONS_FOR_COMPILER: &[CommandLineOption] = &[
     CommandLineOption {
         name: "jsx",
         kind: CommandLineOptionKind::ENUM, // jsxOptionMap,
-        affects_source_file: true,
         affects_emit: true,
         affects_build_info: true,
-        affects_module_resolution: true,
         // The checker emits an error when it sees JSX but this option is not set in compilerOptions.
         // This is effectively a semantic error, so mark this option as affecting semantic diagnostics
         // so we know to refresh errors when this option is changed.
@@ -547,9 +543,9 @@ pub static OPTIONS_FOR_COMPILER: &[CommandLineOption] = &[
     CommandLineOption {
         name: "importHelpers",
         kind: CommandLineOptionKind::BOOLEAN,
+        affects_semantic_diagnostics: true,
         affects_emit: true,
         affects_build_info: true,
-        affects_source_file: true,
         category: Some(&diag::Emit),
         description: Some(&diag::Allow_importing_helper_functions_from_tslib_once_per_project_instead_of_including_them_per_file),
         default_value_description: OptionValue::Bool(false),
@@ -568,6 +564,9 @@ pub static OPTIONS_FOR_COMPILER: &[CommandLineOption] = &[
     CommandLineOption {
         name: "isolatedModules",
         kind: CommandLineOptionKind::BOOLEAN,
+        affects_semantic_diagnostics: true,
+        affects_emit: true,
+        affects_build_info: true,
         category: Some(&diag::Interop_Constraints),
         description: Some(&diag::Ensure_that_each_file_can_be_safely_transpiled_without_relying_on_other_imports),
         transpile_option_value: Tristate::True,
@@ -591,6 +590,7 @@ pub static OPTIONS_FOR_COMPILER: &[CommandLineOption] = &[
         category: Some(&diag::Interop_Constraints),
         description: Some(&diag::Require_sufficient_annotation_on_exports_so_other_tools_can_trivially_generate_declaration_files),
         default_value_description: OptionValue::Bool(false),
+        affects_emit: true,
         affects_build_info: true,
         affects_semantic_diagnostics: true,
         ..CommandLineOption::DEFAULT
@@ -608,7 +608,6 @@ pub static OPTIONS_FOR_COMPILER: &[CommandLineOption] = &[
     CommandLineOption {
         name: "libReplacement",
         kind: CommandLineOptionKind::BOOLEAN,
-        affects_program_structure: true,
         category: Some(&diag::Language_and_Environment),
         description: Some(&diag::Enable_lib_replacement),
         default_value_description: OptionValue::Bool(false),
@@ -634,6 +633,7 @@ pub static OPTIONS_FOR_COMPILER: &[CommandLineOption] = &[
         name: "noImplicitAny",
         kind: CommandLineOptionKind::BOOLEAN,
         affects_semantic_diagnostics: true,
+        affects_emit: true,
         affects_build_info: true,
         strict_flag: true,
         category: Some(&diag::Type_Checking),
@@ -645,6 +645,7 @@ pub static OPTIONS_FOR_COMPILER: &[CommandLineOption] = &[
         name: "strictNullChecks",
         kind: CommandLineOptionKind::BOOLEAN,
         affects_semantic_diagnostics: true,
+        affects_emit: true,
         affects_build_info: true,
         strict_flag: true,
         category: Some(&diag::Type_Checking),
@@ -656,6 +657,7 @@ pub static OPTIONS_FOR_COMPILER: &[CommandLineOption] = &[
         name: "strictFunctionTypes",
         kind: CommandLineOptionKind::BOOLEAN,
         affects_semantic_diagnostics: true,
+        affects_emit: true,
         affects_build_info: true,
         strict_flag: true,
         category: Some(&diag::Type_Checking),
@@ -667,6 +669,7 @@ pub static OPTIONS_FOR_COMPILER: &[CommandLineOption] = &[
         name: "strictBindCallApply",
         kind: CommandLineOptionKind::BOOLEAN,
         affects_semantic_diagnostics: true,
+        affects_emit: true,
         affects_build_info: true,
         strict_flag: true,
         category: Some(&diag::Type_Checking),
@@ -689,6 +692,7 @@ pub static OPTIONS_FOR_COMPILER: &[CommandLineOption] = &[
         name: "strictBuiltinIteratorReturn",
         kind: CommandLineOptionKind::BOOLEAN,
         affects_semantic_diagnostics: true,
+        affects_emit: true,
         affects_build_info: true,
         strict_flag: true,
         category: Some(&diag::Type_Checking),
@@ -700,6 +704,7 @@ pub static OPTIONS_FOR_COMPILER: &[CommandLineOption] = &[
         name: "noImplicitThis",
         kind: CommandLineOptionKind::BOOLEAN,
         affects_semantic_diagnostics: true,
+        affects_emit: true,
         affects_build_info: true,
         strict_flag: true,
         category: Some(&diag::Type_Checking),
@@ -711,6 +716,7 @@ pub static OPTIONS_FOR_COMPILER: &[CommandLineOption] = &[
         name: "useUnknownInCatchVariables",
         kind: CommandLineOptionKind::BOOLEAN,
         affects_semantic_diagnostics: true,
+        affects_emit: true,
         affects_build_info: true,
         strict_flag: true,
         category: Some(&diag::Type_Checking),
@@ -721,7 +727,6 @@ pub static OPTIONS_FOR_COMPILER: &[CommandLineOption] = &[
     CommandLineOption {
         name: "alwaysStrict",
         kind: CommandLineOptionKind::BOOLEAN,
-        affects_source_file: true,
         affects_emit: true,
         affects_build_info: true,
         category: Some(&diag::Type_Checking),
@@ -765,6 +770,7 @@ pub static OPTIONS_FOR_COMPILER: &[CommandLineOption] = &[
         name: "exactOptionalPropertyTypes",
         kind: CommandLineOptionKind::BOOLEAN,
         affects_semantic_diagnostics: true,
+        affects_emit: true,
         affects_build_info: true,
         category: Some(&diag::Type_Checking),
         description: Some(&diag::Interpret_optional_property_types_as_written_rather_than_adding_undefined),
@@ -784,7 +790,6 @@ pub static OPTIONS_FOR_COMPILER: &[CommandLineOption] = &[
     CommandLineOption {
         name: "noFallthroughCasesInSwitch",
         kind: CommandLineOptionKind::BOOLEAN,
-        affects_bind_diagnostics: true,
         affects_semantic_diagnostics: true,
         affects_build_info: true,
         category: Some(&diag::Type_Checking),
@@ -796,6 +801,7 @@ pub static OPTIONS_FOR_COMPILER: &[CommandLineOption] = &[
         name: "noUncheckedIndexedAccess",
         kind: CommandLineOptionKind::BOOLEAN,
         affects_semantic_diagnostics: true,
+        affects_emit: true,
         affects_build_info: true,
         category: Some(&diag::Type_Checking),
         description: Some(&diag::Add_undefined_to_a_type_when_accessed_using_an_index),
@@ -828,6 +834,9 @@ pub static OPTIONS_FOR_COMPILER: &[CommandLineOption] = &[
     CommandLineOption {
         name: "moduleResolution",
         kind: CommandLineOptionKind::ENUM,
+        affects_semantic_diagnostics: true,
+        affects_emit: true,
+        affects_build_info: true,
         //    new Map(Object.entries({
         //         // N.B. The first entry specifies the value shown in `tsc --init`
         //         node10: ModuleResolutionKind.Node10,
@@ -837,7 +846,6 @@ pub static OPTIONS_FOR_COMPILER: &[CommandLineOption] = &[
         //         nodenext: ModuleResolutionKind.NodeNext,
         //         bundler: ModuleResolutionKind.Bundler,
         //     })),
-        affects_module_resolution: true,
         category: Some(&diag::Modules),
         description: Some(&diag::Specify_how_TypeScript_looks_up_a_file_from_a_given_module_specifier),
         default_value_description: OptionValue::Message(&diag::X_nodenext_if_module_is_nodenext_node16_if_module_is_node16_or_node18_otherwise_bundler),
@@ -846,7 +854,6 @@ pub static OPTIONS_FOR_COMPILER: &[CommandLineOption] = &[
     CommandLineOption {
         name: "baseUrl",
         kind: CommandLineOptionKind::STRING,
-        affects_module_resolution: true,
         is_file_path: true,
         category: Some(&diag::Modules),
         description: Some(&diag::Specify_the_base_directory_to_resolve_non_relative_module_names),
@@ -857,7 +864,9 @@ pub static OPTIONS_FOR_COMPILER: &[CommandLineOption] = &[
         // use type = object to copy the value as-is
         name: "paths",
         kind: CommandLineOptionKind::OBJECT,
-        affects_module_resolution: true,
+        affects_semantic_diagnostics: true,
+        affects_emit: true,
+        affects_build_info: true,
         allow_config_dir_template_substitution: true,
         is_ts_config_only: true,
         category: Some(&diag::Modules),
@@ -870,8 +879,10 @@ pub static OPTIONS_FOR_COMPILER: &[CommandLineOption] = &[
         // use type = object to copy the value as-is
         name: "rootDirs",
         kind: CommandLineOptionKind::LIST,
+        affects_semantic_diagnostics: true,
+        affects_emit: true,
+        affects_build_info: true,
         is_ts_config_only: true,
-        affects_module_resolution: true,
         allow_config_dir_template_substitution: true,
         category: Some(&diag::Modules),
         description: Some(&diag::Allow_multiple_folders_to_be_treated_as_one_when_resolving_modules),
@@ -882,7 +893,9 @@ pub static OPTIONS_FOR_COMPILER: &[CommandLineOption] = &[
     CommandLineOption {
         name: "typeRoots",
         kind: CommandLineOptionKind::LIST,
-        affects_module_resolution: true,
+        affects_semantic_diagnostics: true,
+        affects_emit: true,
+        affects_build_info: true,
         allow_config_dir_template_substitution: true,
         category: Some(&diag::Modules),
         description: Some(&diag::Specify_multiple_folders_that_act_like_Slashnode_modules_Slash_types),
@@ -891,7 +904,9 @@ pub static OPTIONS_FOR_COMPILER: &[CommandLineOption] = &[
     CommandLineOption {
         name: "types",
         kind: CommandLineOptionKind::LIST,
-        affects_program_structure: true,
+        affects_semantic_diagnostics: true,
+        affects_emit: true,
+        affects_build_info: true,
         show_in_simplified_help_view: true,
         category: Some(&diag::Modules),
         description: Some(&diag::Specify_type_package_names_to_be_included_without_being_referenced_in_a_source_file),
@@ -941,8 +956,10 @@ pub static OPTIONS_FOR_COMPILER: &[CommandLineOption] = &[
     CommandLineOption {
         name: "moduleSuffixes",
         kind: CommandLineOptionKind::LIST,
+        affects_semantic_diagnostics: true,
+        affects_emit: true,
+        affects_build_info: true,
         list_preserve_falsy_values: true,
-        affects_module_resolution: true,
         category: Some(&diag::Modules),
         description: Some(&diag::List_of_file_name_suffixes_to_search_when_resolving_a_module),
         ..CommandLineOption::DEFAULT
@@ -951,6 +968,7 @@ pub static OPTIONS_FOR_COMPILER: &[CommandLineOption] = &[
         name: "allowImportingTsExtensions",
         kind: CommandLineOptionKind::BOOLEAN,
         affects_semantic_diagnostics: true,
+        affects_emit: true,
         affects_build_info: true,
         category: Some(&diag::Modules),
         description: Some(&diag::Allow_imports_to_include_TypeScript_file_extensions_Requires_moduleResolution_bundler_and_either_noEmit_or_emitDeclarationOnly_to_be_set),
@@ -962,6 +980,7 @@ pub static OPTIONS_FOR_COMPILER: &[CommandLineOption] = &[
         name: "rewriteRelativeImportExtensions",
         kind: CommandLineOptionKind::BOOLEAN,
         affects_semantic_diagnostics: true,
+        affects_emit: true,
         affects_build_info: true,
         category: Some(&diag::Modules),
         description: Some(&diag::Rewrite_ts_tsx_mts_and_cts_file_extensions_in_relative_import_paths_to_their_JavaScript_equivalent_in_output_files),
@@ -969,9 +988,22 @@ pub static OPTIONS_FOR_COMPILER: &[CommandLineOption] = &[
         ..CommandLineOption::DEFAULT
     },
     CommandLineOption {
+        name: "disableDynamicImportExtensionRewriting",
+        kind: CommandLineOptionKind::BOOLEAN,
+        affects_semantic_diagnostics: true,
+        affects_emit: true,
+        affects_build_info: true,
+        category: Some(&diag::Modules),
+        description: Some(&diag::Disable_runtime_rewriting_of_file_extensions_in_non_literal_import_and_require_calls_when_rewriteRelativeImportExtensions_is_enabled),
+        default_value_description: OptionValue::Bool(false),
+        ..CommandLineOption::DEFAULT
+    },
+    CommandLineOption {
         name: "resolvePackageJsonExports",
         kind: CommandLineOptionKind::BOOLEAN,
-        affects_module_resolution: true,
+        affects_semantic_diagnostics: true,
+        affects_emit: true,
+        affects_build_info: true,
         category: Some(&diag::Modules),
         description: Some(&diag::Use_the_package_json_exports_field_when_resolving_package_imports),
         default_value_description: OptionValue::Message(&diag::X_true_when_moduleResolution_is_node16_nodenext_or_bundler_otherwise_false),
@@ -980,7 +1012,9 @@ pub static OPTIONS_FOR_COMPILER: &[CommandLineOption] = &[
     CommandLineOption {
         name: "resolvePackageJsonImports",
         kind: CommandLineOptionKind::BOOLEAN,
-        affects_module_resolution: true,
+        affects_semantic_diagnostics: true,
+        affects_emit: true,
+        affects_build_info: true,
         category: Some(&diag::Modules),
         description: Some(&diag::Use_the_package_json_imports_field_when_resolving_imports),
         default_value_description: OptionValue::Message(&diag::X_true_when_moduleResolution_is_node16_nodenext_or_bundler_otherwise_false),
@@ -989,7 +1023,9 @@ pub static OPTIONS_FOR_COMPILER: &[CommandLineOption] = &[
     CommandLineOption {
         name: "customConditions",
         kind: CommandLineOptionKind::LIST,
-        affects_module_resolution: true,
+        affects_semantic_diagnostics: true,
+        affects_emit: true,
+        affects_build_info: true,
         category: Some(&diag::Modules),
         description: Some(&diag::Conditions_to_set_in_addition_to_the_resolver_specific_defaults_when_resolving_imports),
         ..CommandLineOption::DEFAULT
@@ -1063,6 +1099,9 @@ pub static OPTIONS_FOR_COMPILER: &[CommandLineOption] = &[
     CommandLineOption {
         name: "jsxFactory",
         kind: CommandLineOptionKind::STRING,
+        affects_semantic_diagnostics: true,
+        affects_emit: true,
+        affects_build_info: true,
         category: Some(&diag::Language_and_Environment),
         description: Some(&diag::Specify_the_JSX_factory_function_used_when_targeting_React_JSX_emit_e_g_React_createElement_or_h),
         default_value_description: OptionValue::String("`React.createElement`"),
@@ -1071,6 +1110,9 @@ pub static OPTIONS_FOR_COMPILER: &[CommandLineOption] = &[
     CommandLineOption {
         name: "jsxFragmentFactory",
         kind: CommandLineOptionKind::STRING,
+        affects_semantic_diagnostics: true,
+        affects_emit: true,
+        affects_build_info: true,
         category: Some(&diag::Language_and_Environment),
         description: Some(&diag::Specify_the_JSX_Fragment_reference_used_for_fragments_when_targeting_React_JSX_emit_e_g_React_Fragment_or_Fragment),
         default_value_description: OptionValue::String("React.Fragment"),
@@ -1082,8 +1124,6 @@ pub static OPTIONS_FOR_COMPILER: &[CommandLineOption] = &[
         affects_semantic_diagnostics: true,
         affects_emit: true,
         affects_build_info: true,
-        affects_module_resolution: true,
-        affects_source_file: true,
         category: Some(&diag::Language_and_Environment),
         description: Some(&diag::Specify_module_specifier_used_to_import_the_JSX_factory_functions_when_using_jsx_Colon_react_jsx_Asterisk),
         default_value_description: OptionValue::String("react"),
@@ -1092,7 +1132,6 @@ pub static OPTIONS_FOR_COMPILER: &[CommandLineOption] = &[
     CommandLineOption {
         name: "resolveJsonModule",
         kind: CommandLineOptionKind::BOOLEAN,
-        affects_module_resolution: true,
         category: Some(&diag::Modules),
         description: Some(&diag::Enable_importing_json_files),
         default_value_description: OptionValue::Bool(false),
@@ -1101,7 +1140,9 @@ pub static OPTIONS_FOR_COMPILER: &[CommandLineOption] = &[
     CommandLineOption {
         name: "allowArbitraryExtensions",
         kind: CommandLineOptionKind::BOOLEAN,
-        affects_program_structure: true,
+        affects_semantic_diagnostics: true,
+        affects_emit: true,
+        affects_build_info: true,
         category: Some(&diag::Modules),
         description: Some(&diag::Enable_importing_files_with_any_extension_provided_a_declaration_file_is_present),
         default_value_description: OptionValue::Bool(false),
@@ -1111,6 +1152,7 @@ pub static OPTIONS_FOR_COMPILER: &[CommandLineOption] = &[
     CommandLineOption {
         name: "reactNamespace",
         kind: CommandLineOptionKind::STRING,
+        affects_semantic_diagnostics: true,
         affects_emit: true,
         affects_build_info: true,
         category: Some(&diag::Language_and_Environment),
@@ -1162,7 +1204,6 @@ pub static OPTIONS_FOR_COMPILER: &[CommandLineOption] = &[
         name: "noLib",
         kind: CommandLineOptionKind::BOOLEAN,
         category: Some(&diag::Language_and_Environment),
-        affects_program_structure: true,
         description: Some(&diag::Disable_including_any_library_files_including_the_default_lib_d_ts),
         // We are not returning a sourceFile for lib file when asked by the program,
         // so pass --noLib to avoid reporting a file not found error.
@@ -1173,7 +1214,6 @@ pub static OPTIONS_FOR_COMPILER: &[CommandLineOption] = &[
     CommandLineOption {
         name: "noResolve",
         kind: CommandLineOptionKind::BOOLEAN,
-        affects_module_resolution: true,
         category: Some(&diag::Modules),
         description: Some(&diag::Disallow_import_s_require_s_or_reference_s_from_expanding_the_number_of_files_TypeScript_should_add_to_a_project),
         // We are not doing a full typecheck, we are not resolving the whole context,
@@ -1195,7 +1235,6 @@ pub static OPTIONS_FOR_COMPILER: &[CommandLineOption] = &[
     CommandLineOption {
         name: "disableSizeLimit",
         kind: CommandLineOptionKind::BOOLEAN,
-        affects_program_structure: true,
         category: Some(&diag::Editor_Support),
         description: Some(&diag::Remove_the_20mb_cap_on_total_source_code_size_for_JavaScript_files_in_the_TypeScript_language_server),
         default_value_description: OptionValue::Bool(false),
@@ -1252,6 +1291,7 @@ pub static OPTIONS_FOR_COMPILER: &[CommandLineOption] = &[
     CommandLineOption {
         name: "preserveConstEnums",
         kind: CommandLineOptionKind::BOOLEAN,
+        affects_semantic_diagnostics: true,
         affects_emit: true,
         affects_build_info: true,
         category: Some(&diag::Emit),
@@ -1284,7 +1324,6 @@ pub static OPTIONS_FOR_COMPILER: &[CommandLineOption] = &[
     CommandLineOption {
         name: "allowUnusedLabels",
         kind: CommandLineOptionKind::BOOLEAN,
-        affects_bind_diagnostics: true,
         affects_semantic_diagnostics: true,
         affects_build_info: true,
         category: Some(&diag::Type_Checking),
@@ -1295,7 +1334,6 @@ pub static OPTIONS_FOR_COMPILER: &[CommandLineOption] = &[
     CommandLineOption {
         name: "allowUnreachableCode",
         kind: CommandLineOptionKind::BOOLEAN,
-        affects_bind_diagnostics: true,
         affects_semantic_diagnostics: true,
         affects_build_info: true,
         category: Some(&diag::Type_Checking),
@@ -1306,7 +1344,6 @@ pub static OPTIONS_FOR_COMPILER: &[CommandLineOption] = &[
     CommandLineOption {
         name: "forceConsistentCasingInFileNames",
         kind: CommandLineOptionKind::BOOLEAN,
-        affects_module_resolution: true,
         category: Some(&diag::Interop_Constraints),
         description: Some(&diag::Ensure_that_casing_is_correct_in_imports),
         default_value_description: OptionValue::Bool(true),
@@ -1315,7 +1352,6 @@ pub static OPTIONS_FOR_COMPILER: &[CommandLineOption] = &[
     CommandLineOption {
         name: "maxNodeModuleJsDepth",
         kind: CommandLineOptionKind::NUMBER,
-        affects_module_resolution: true,
         category: Some(&diag::JavaScript_Support),
         description: Some(&diag::Specify_the_maximum_folder_depth_used_for_checking_JavaScript_files_from_node_modules_Only_applicable_with_allowJs),
         default_value_description: OptionValue::Int(0),
@@ -1344,8 +1380,9 @@ pub static OPTIONS_FOR_COMPILER: &[CommandLineOption] = &[
     CommandLineOption {
         name: "moduleDetection",
         kind: CommandLineOptionKind::ENUM,
-        affects_source_file: true,
-        affects_module_resolution: true,
+        affects_semantic_diagnostics: true,
+        affects_emit: true,
+        affects_build_info: true,
         description: Some(&diag::Control_what_method_is_used_to_detect_module_format_JS_files),
         category: Some(&diag::Language_and_Environment),
         default_value_description: OptionValue::Message(&diag::X_auto_Colon_Treat_files_with_imports_exports_import_meta_jsx_with_jsx_Colon_react_jsx_or_esm_format_with_module_Colon_node16_as_modules),
@@ -1408,14 +1445,18 @@ pub fn options_have_changes(
             return old_options.get_strict_option_value(*old_value)
                 != new_options.get_strict_option_value(*new_value);
         }
-        if option.allow_js_flag {
-            return old_options.get_allow_js() != new_options.get_allow_js();
+        if option.name == "paths" {
+            // Go compares the order of the keys too, and the directory of
+            // relative substitutions.
+            return old_options.paths.as_ref().map(IndexMap::as_slice)
+                != new_options.paths.as_ref().map(IndexMap::as_slice)
+                || old_options.get_paths_base_path("") != new_options.get_paths_base_path("");
         }
         new_value != old_value
     })
 }
 
-// Go: tsoptions/options_generated.go:368 CompilerOptionsAffectSemanticDiagnostics
+// Go: tsoptions/options_generated.go:372 CompilerOptionsAffectSemanticDiagnostics
 #[must_use]
 pub fn compiler_options_affect_semantic_diagnostics(
     old_options: Option<&CompilerOptions>,
@@ -1433,7 +1474,7 @@ pub fn compiler_options_affect_semantic_diagnostics(
     })
 }
 
-// Go: tsoptions/options_generated.go:413 CompilerOptionsAffectDeclarationPath
+// Go: tsoptions/options_generated.go:558 CompilerOptionsAffectDeclarationPath
 #[must_use]
 pub fn compiler_options_affect_declaration_path(
     old_options: Option<&CompilerOptions>,
@@ -1444,7 +1485,7 @@ pub fn compiler_options_affect_declaration_path(
     })
 }
 
-// Go: tsoptions/options_generated.go:426 CompilerOptionsAffectEmit
+// Go: tsoptions/options_generated.go:580 CompilerOptionsAffectEmit
 #[must_use]
 pub fn compiler_options_affect_emit(
     old_options: Option<&CompilerOptions>,
