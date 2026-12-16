@@ -1373,7 +1373,8 @@ impl Checker {
             && !source_alias.type_arguments().is_empty()
             && target_alias.is_some()
             && source_alias.symbol() == target_alias.symbol()
-            && !self.are_marker_types(source, target, true)
+            && !self.is_marker_type(source, true)
+            && !self.is_marker_type(target, true)
         {
             let variances = self.get_alias_variances(source_alias.symbol());
             if variances.is_empty() {
@@ -2208,7 +2209,8 @@ impl Checker {
                 && target_object_flags.intersects(ObjectFlags::REFERENCE)
                 && source.target() == target.target()
                 && !self.is_tuple_type(source)
-                && !self.are_marker_types(source, target, false)
+                && !self.is_marker_type(source, false)
+                && !self.is_marker_type(target, false)
             {
                 // Rule `known`: an identity has one result for both directions
                 // (`get_relation_key`), but only `source` is asked here.
