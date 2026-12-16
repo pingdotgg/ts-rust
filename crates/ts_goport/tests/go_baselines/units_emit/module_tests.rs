@@ -12,6 +12,7 @@ use crate::support::vfstest;
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
+use ts_goport::contentmapper::{FileMatcher, Mapper};
 use ts_goport::frontend::module::{
     DefaultResolver, ResolutionHost, Resolver, ResolverOptions, StaticResolutionEntry,
     new_resolver, new_static_resolutions, new_static_resolver,
@@ -704,6 +705,315 @@ fn test_resolve_module_name_export_target_with_trailing_slash_does_not_resolve_a
         "expected directory-only export target to remain unresolved, got {:?}",
         resolved.resolved_file_name
     );
+}
+
+// ---------------------------------------------------------------------------
+// The extra extensions (the extensions of content mappers)
+// ---------------------------------------------------------------------------
+
+/// A resolver over `files` in `/project` with these extra extensions. With `include`, one mapper has the extensions
+/// and this `include`: Go `ContentMapperFileMatcher: contentmapper.NewFileMatcher(...)`.
+/// Go also asks a resolver that `resolver.GetResolutionData().Clone().NewResolver(host)` makes, so it is here too.
+fn extra_extension_resolvers(
+    files: &[&str],
+    use_case_sensitive_file_names: bool,
+    extra_extensions: &[&str],
+    options: CompilerOptions,
+    include: Option<Option<&[&str]>>,
+) -> [DefaultResolver; 2] {
+    let strings = |values: &[&str]| -> Vec<String> {
+        values.iter().map(|value| (*value).to_string()).collect()
+    };
+    let host: Rc<dyn ResolutionHost> = Rc::new(ResolutionHostStub {
+        fs: vfstest::from_map(
+            files.iter().map(|name| (*name, "")),
+            use_case_sensitive_file_names,
+        ),
+        cwd: "/project".to_string(),
+    });
+    let content_mapper_file_matcher = include.map(|include| {
+        let mut mapper = Mapper::default();
+        mapper.definition.extensions = strings(extra_extensions);
+        mapper.definition.include = include.map(strings);
+        Arc::new(FileMatcher::new(
+            std::iter::once(&mapper),
+            "/project",
+            use_case_sensitive_file_names,
+        ))
+    });
+    let resolver = new_resolver(ResolverOptions {
+        host: Some(host.clone()),
+        compiler_options: Some(Arc::new(options)),
+        extra_extensions: strings(extra_extensions),
+        content_mapper_file_matcher,
+        ..Default::default()
+    });
+    let rebound = Rc::new((*resolver.resolution_data).clone()).new_resolver(host);
+    [resolver, rebound]
+}
+
+/// The file of an import in `/project/main.ts`, and if an extra extension gave it.
+fn resolve_extra(resolver: &DefaultResolver, name: &str) -> (String, bool) {
+    let (resolved, _, _) =
+        resolver.resolve_module_name(name, "/project/main.ts", ModuleKind::ES_NEXT, None);
+    (
+        resolved.resolved_file_name.clone(),
+        resolved.resolved_using_extra_extensions,
+    )
+}
+
+fn options_with_suffixes(suffixes: Option<&[&str]>) -> CompilerOptions {
+    CompilerOptions {
+        module_resolution: ModuleResolutionKind::BUNDLER,
+        module_suffixes: suffixes.map(|suffixes| {
+            suffixes
+                .iter()
+                .map(|suffix| (*suffix).to_string())
+                .collect()
+        }),
+        ..Default::default()
+    }
+}
+
+// Go: module/resolver_test.go:39 TestExtraExtensionResolution (ts#65047)
+#[test]
+fn test_extra_extension_resolution() {
+    for case_sensitive in [true, false] {
+        for resolver in extra_extension_resolvers(
+            &[
+                "/project/blob.toml",
+                "/project/other.toml",
+                "/project/other.d.toml.ts",
+                "/project/not-mapped.toml",
+                "/project/other.part.d.toml.ts",
+                "/project/other.d.part.toml.ts",
+            ],
+            case_sensitive,
+            &[".toml", ".part.toml"],
+            options_with_suffixes(None),
+            None,
+        ) {
+            for (name, file, extra) in [
+                ("./blob.toml", "/project/blob.toml", true),
+                ("./other.toml", "/project/other.toml", true),
+                ("./other.part.toml", "/project/other.d.part.toml.ts", false),
+                ("./not-mapped.toml", "/project/not-mapped.toml", true),
+            ] {
+                assert_eq!(
+                    resolve_extra(&resolver, name),
+                    (file.to_string(), extra),
+                    "{name}, case sensitive: {case_sensitive}"
+                );
+            }
+        }
+    }
+}
+
+// Go: module/resolver_test.go:80 TestExtraExtensionTypeReferenceDirectives (ts#65591)
+#[test]
+fn test_extra_extension_type_reference_directives() {
+    let fs = vfstest::from_map(
+        [
+            ("/project/file.box", ""),
+            ("/project/shimmed.box", ""),
+            ("/project/shimmed.d.box.ts", ""),
+            (
+                "/project/types/pkg/package.json",
+                r#"{"types":"./index.box"}"#,
+            ),
+            ("/project/types/pkg/index.box", ""),
+            (
+                "/project/types/shimmed-pkg/package.json",
+                r#"{"types":"./index.box"}"#,
+            ),
+            ("/project/types/shimmed-pkg/index.box", ""),
+            ("/project/types/shimmed-pkg/index.d.box.ts", ""),
+        ],
+        true,
+    );
+    let host: Rc<dyn ResolutionHost> = Rc::new(ResolutionHostStub {
+        fs,
+        cwd: "/project".to_string(),
+    });
+    for (type_roots, name, expected) in [
+        (&[][..], "./file.box", ""),
+        (&[], "./shimmed.box", "/project/shimmed.d.box.ts"),
+        (&["/project/types"], "pkg", ""),
+        (
+            &["/project/types"],
+            "shimmed-pkg",
+            "/project/types/shimmed-pkg/index.d.box.ts",
+        ),
+    ] {
+        let resolver = new_resolver(ResolverOptions {
+            host: Some(host.clone()),
+            compiler_options: Some(Arc::new(CompilerOptions {
+                type_roots: Some(type_roots.iter().map(|root| (*root).to_string()).collect()),
+                ..Default::default()
+            })),
+            extra_extensions: vec![".box".to_string()],
+            ..Default::default()
+        });
+        let (resolved, _) = resolver.resolve_type_reference_directive(
+            name,
+            "/project/main.ts",
+            ResolutionMode::NONE,
+            None,
+        );
+        assert_eq!(resolved.resolved_file_name, expected, "{name}");
+    }
+}
+
+// Go: module/resolver_test.go:112 TestExtraExtensionIncludeModuleSuffixes (ts#65737)
+#[test]
+fn test_extra_extension_include_module_suffixes() {
+    for (name, include, file, mapped) in [
+        ("unfiltered", None, "/project/blob.native.toml", true),
+        (
+            "excluded native suffix",
+            Some(&["blob.toml"][..]),
+            "/project/blob.toml",
+            true,
+        ),
+        (
+            "excluded all sources",
+            Some(&[]),
+            "/project/blob.d.toml.native.ts",
+            false,
+        ),
+    ] {
+        for resolver in extra_extension_resolvers(
+            &[
+                "/project/blob.native.toml",
+                "/project/blob.toml",
+                "/project/blob.d.toml.native.ts",
+            ],
+            true,
+            &[".toml"],
+            options_with_suffixes(Some(&[".native", ""])),
+            Some(include),
+        ) {
+            assert_eq!(
+                resolve_extra(&resolver, "./blob.toml"),
+                (file.to_string(), mapped),
+                "{name}"
+            );
+        }
+    }
+}
+
+// Go: module/resolver_test.go:153 TestExtraExtensionModuleFromTypeRoots (ts#65591)
+#[test]
+fn test_extra_extension_module_from_type_roots() {
+    let [resolver, _] = extra_extension_resolvers(
+        &["/project/types/data.box"],
+        true,
+        &[".box"],
+        CompilerOptions {
+            type_roots: Some(vec!["/project/types".to_string()]),
+            ..options_with_suffixes(None)
+        },
+        None,
+    );
+    assert_eq!(
+        resolve_extra(&resolver, "data.box"),
+        ("/project/types/data.box".to_string(), true)
+    );
+}
+
+// Go: module/resolver_test.go:172 TestExtraExtensionModuleSuffixes (ts#65417)
+#[test]
+fn test_extra_extension_module_suffixes() {
+    const DECLARATION: &str = "/project/blob.d.toml.native.ts";
+    for (files, file, has_source) in [
+        (
+            &[
+                DECLARATION,
+                "/project/blob.native.toml",
+                "/project/blob.toml",
+            ][..],
+            "/project/blob.native.toml",
+            true,
+        ),
+        (&[DECLARATION], DECLARATION, false),
+    ] {
+        let [resolver, _] = extra_extension_resolvers(
+            files,
+            true,
+            &[".toml"],
+            options_with_suffixes(Some(&[".native", ""])),
+            None,
+        );
+        assert_eq!(
+            resolve_extra(&resolver, "./blob.toml"),
+            (file.to_string(), has_source)
+        );
+    }
+}
+
+// Go: module/resolver_test.go:208 TestCompoundExtraExtensionModuleSuffixes (ts#65417)
+#[test]
+fn test_compound_extra_extension_module_suffixes() {
+    const SHORTER: [&str; 2] = [
+        "/project/blob.part.d.toml.ts",
+        "/project/blob.part.d.toml.native.ts",
+    ];
+    const LONGER: [&str; 2] = [
+        "/project/blob.d.part.toml.ts",
+        "/project/blob.d.part.toml.native.ts",
+    ];
+    const SOURCES: [&str; 2] = ["/project/blob.native.part.toml", "/project/blob.part.toml"];
+    let both = [SHORTER, LONGER].concat();
+    let all = [SHORTER, LONGER, SOURCES].concat();
+    for (name, files, suffixes, file) in [
+        ("no suffix fallback", &both[..], None, LONGER[0]),
+        ("empty suffix fallback", &both, Some(&[""][..]), LONGER[0]),
+        (
+            "native suffix fallback",
+            &both,
+            Some(&[".native", ""]),
+            LONGER[1],
+        ),
+        (
+            "native-only suffix fallback",
+            &both,
+            Some(&[".native"]),
+            LONGER[1],
+        ),
+        ("suffixed source", &all, Some(&[".native", ""]), SOURCES[0]),
+        ("shorter extension fallback", &SHORTER, None, SHORTER[0]),
+        (
+            "shorter empty suffix fallback",
+            &SHORTER,
+            Some(&[""]),
+            SHORTER[0],
+        ),
+        (
+            "shorter native suffix fallback",
+            &SHORTER,
+            Some(&[".native", ""]),
+            SHORTER[1],
+        ),
+        (
+            "shorter native-only suffix fallback",
+            &SHORTER,
+            Some(&[".native"]),
+            SHORTER[1],
+        ),
+    ] {
+        let [resolver, _] = extra_extension_resolvers(
+            files,
+            true,
+            &[".toml", ".part.toml"],
+            options_with_suffixes(suffixes),
+            None,
+        );
+        assert_eq!(
+            resolve_extra(&resolver, "./blob.part.toml"),
+            (file.to_string(), file == SOURCES[0]),
+            "{name}"
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------

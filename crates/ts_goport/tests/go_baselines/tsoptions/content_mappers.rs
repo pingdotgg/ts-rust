@@ -492,7 +492,7 @@ fn content_mapper_output_extension_consistency() {
     }
 }
 
-// Go: contentmappers_test.go:211 TestContentMapperOutputConflictLocations (ts#65047, ts#65737)
+// Go: contentmappers_test.go:211 TestContentMapperOutputConflictLocations (ts#65047)
 #[test]
 fn content_mapper_output_conflict_locations() {
     #[derive(Default)]
@@ -853,7 +853,7 @@ fn content_mapper_output_paths_use_winning_mapper() {
     );
 }
 
-// Go: contentmappers_test.go:472 TestContentMapperExtensionRewriteRuntimeFlags (ts#65737)
+// Go: contentmappers_test.go:472 TestContentMapperExtensionRewriteRuntimeFlags (ts#65047)
 #[test]
 fn content_mapper_extension_rewrite_runtime_flags() {
     let to_js = [(".toml", ".js")];

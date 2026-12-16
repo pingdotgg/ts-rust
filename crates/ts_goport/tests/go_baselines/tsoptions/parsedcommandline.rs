@@ -235,6 +235,28 @@ fn parsed_command_line() {
         },
     );
 
+    // Go: t.Run("CommonSourceDirectory does not mutate errors", ...) (ts#64193)
+    t.run("CommonSourceDirectory does not mutate errors", || {
+        // "other/outside.ts" is not under rootDir, but this gives no error here.
+        let command_line = get_parsed_command_line(
+            r#"{
+                "compilerOptions": { "rootDir": "./src" },
+                "files": ["src/index.ts", "other/outside.ts"]
+            }"#,
+            &file_map(&[("/dev/src/index.ts", ""), ("/dev/other/outside.ts", "")]),
+            "/dev",
+            true,
+        );
+        let errors_before = command_line.errors.len();
+        assert_eq!(command_line.common_source_directory(), "/dev/src/");
+        assert_eq!(command_line.errors.len(), errors_before);
+        assert_eq!(
+            command_line.get_config_file_parsing_diagnostics().len(),
+            errors_before
+        );
+        Ok(())
+    });
+
     t.finish();
 }
 
