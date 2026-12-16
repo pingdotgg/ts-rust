@@ -411,7 +411,7 @@ impl<'a> EmitFilesHandler<'a> {
         self.update_snapshot()
     }
 
-    // Go: incremental/emitfileshandler.go:196 getEmitOptions
+    // Go: incremental/emitfileshandler.go:196 getEmitOptions (ts#64712)
     // PORT: the callback runs on the checker thread of the emitted file. It
     // gets copies of the file infos and old emit signatures of the files that
     // the emit can write (Go reads them from the snapshot, which does not
@@ -476,10 +476,10 @@ impl<'a> EmitFilesHandler<'a> {
         let write_file: WriteFile = Arc::new(
             move |file_name: &str, text: &str, data: &mut WriteFileData| {
                 let mut differs_only_in_map = false;
-                // PORT: not in Go. True when the signature below read
-                // `data.diagnostics` (see `flush_writes`).
-                let mut signature_read_diagnostics = false;
-                if is_declaration_file_name(file_name) && can_use_incremental_state {
+                // The signature reads `data.diagnostics` (see `flush_writes`).
+                let computes_signature =
+                    is_declaration_file_name(file_name) && can_use_incremental_state;
+                if computes_signature {
                     let mut emit_signature = String::new();
                     // #4699: the file of `data.SourceFile`.
                     let path = path_of(data.source_file);
@@ -491,27 +491,23 @@ impl<'a> EmitFilesHandler<'a> {
                         .file_info
                         .as_ref()
                         .expect("file info of the emitted file");
-                    if info.signature == info.version {
-                        signature_read_diagnostics = true;
-                        let signature = compute_signature_with_diagnostics(
-                            data.source_file,
-                            text,
-                            data,
-                            context.hash_with_text,
-                        );
-                        // With d.ts diagnostics they are also part of the signature so emitSignature will be different from it since its just hash of d.ts
-                        if data.diagnostics.is_empty() {
-                            emit_signature = signature.clone();
-                        }
-                        if signature != info.version {
-                            // Update it
-                            context
-                                .shared
-                                .lock()
-                                .expect("emit files lock")
-                                .signatures
-                                .insert(path.clone(), signature);
-                        }
+                    let signature = compute_signature_with_diagnostics(
+                        data.source_file,
+                        text,
+                        data,
+                        context.hash_with_text,
+                    );
+                    // With d.ts diagnostics they are also part of the signature so emitSignature will be different from it since its just hash of d.ts
+                    if data.diagnostics.is_empty() {
+                        emit_signature = signature.clone();
+                    }
+                    if signature != info.signature {
+                        context
+                            .shared
+                            .lock()
+                            .expect("emit files lock")
+                            .signatures
+                            .insert(path.clone(), signature);
                     }
 
                     // Store d.ts emit hash so later can be compared to check if d.ts has changed.
@@ -536,7 +532,7 @@ impl<'a> EmitFilesHandler<'a> {
                     text,
                     data,
                     differs_only_in_map,
-                    signature_read_diagnostics,
+                    computes_signature,
                 )
             },
         );

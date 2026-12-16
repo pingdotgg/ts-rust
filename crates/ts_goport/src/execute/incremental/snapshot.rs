@@ -241,6 +241,8 @@ pub struct Snapshot {
     // These are the fields that get serialized
 
     // Information of the file eg. its version, signature etc
+    // PORT: in the order of the source files, which Go keeps in `fileOrder`
+    // (`global_file_order_changed`).
     pub file_infos: FxIndexMap<Path, FileInfo>,
     pub options: &'static CompilerOptions,
     //  Contains the map of ReferencedSet=Referenced files of the file if module emit is enabled

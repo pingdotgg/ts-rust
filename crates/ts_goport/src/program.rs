@@ -1103,6 +1103,7 @@ pub fn new_alias_resolver_program(
         options: intern_compiler_options(&options),
         state: OnceLock::new(),
         checks_as_go: Default::default(),
+        run_context: Default::default(),
     }));
     let program_state = ProgramState {
         cwd: intern_program_str(current_directory),
@@ -3749,14 +3750,14 @@ pub fn get_bind_diagnostics(source_file: Node) -> Vec<Diagnostic> {
 }
 
 // Go: compiler/program.go:827 GetSemanticDiagnostics
-// PORT: the compile path has no context; Go tsc passes context.Background()
-// (execute/tsc/emit.go:76). The same holds for the two functions below.
+// PORT: Go passes the context of the run; the program has it (`run_context`).
+// The same holds for the two functions below.
 pub fn get_semantic_diagnostics(source_file: Node) -> Vec<Diagnostic> {
     collect_checker_diagnostics_with(source_file, check_file_of_program)
 }
 
 fn check_file_of_program(c: &mut Checker, file: Node) -> Vec<Diagnostic> {
-    get_semantic_diagnostics_with_checker(&context::background(), c, file)
+    get_semantic_diagnostics_with_checker(&prog().run_context(), c, file)
 }
 
 /// PORT: not in Go. In a store, with `noEmitOnError`: checks `files` together,
@@ -3817,7 +3818,7 @@ pub fn start_semantic_diagnostics_for_incremental(
 
 fn check_file_for_incremental(c: &mut Checker, file: Node) -> Vec<Diagnostic> {
     get_bind_and_check_diagnostics_with_checker(
-        &context::background(),
+        &prog().run_context(),
         c,
         file,
         true, /*includeDeferredGlobals*/
@@ -3827,7 +3828,7 @@ fn check_file_for_incremental(c: &mut Checker, file: Node) -> Vec<Diagnostic> {
 // Go: compiler/program.go:844 GetSuggestionDiagnostics
 pub fn get_suggestion_diagnostics(source_file: Node) -> Vec<Diagnostic> {
     collect_checker_diagnostics_with(source_file, |c, f| {
-        get_suggestion_diagnostics_with_checker(&context::background(), c, f)
+        get_suggestion_diagnostics_with_checker(&prog().run_context(), c, f)
     })
 }
 

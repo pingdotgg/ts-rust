@@ -25,10 +25,13 @@ pub fn parse_tristate(value: &CompilerOptionsValue) -> Tristate {
     }
 }
 
-// Go: tsoptions/parsinghelpers.go:29 ParseStringArray
-// PORT: Go returns a nil slice (`None`) when the value is not `[]any` and
-// for a nil `[]any` (`NilList`). A `List` gives a non-nil slice.
+// Go: tsoptions/parsinghelpers.go:29 ParseStringArray (ts#65116)
+// PORT: Go returns a nil slice (`None`) when the value is no slice and for a
+// nil slice (`NilList`). A `List` or a `StringList` gives a non-nil slice.
 pub fn parse_string_array(value: &CompilerOptionsValue) -> Option<Vec<String>> {
+    if let CompilerOptionsValue::StringList(arr) = value {
+        return Some(arr.clone());
+    }
     if let CompilerOptionsValue::List(arr) = value {
         let mut result = Vec::with_capacity(arr.len());
         for v in arr {
@@ -41,12 +44,15 @@ pub fn parse_string_array(value: &CompilerOptionsValue) -> Option<Vec<String>> {
     None
 }
 
-// Go: tsoptions/parsinghelpers.go:45 parseStringMap
+// Go: tsoptions/parsinghelpers.go:48 parseStringMap (ts#65116)
 // PORT: the Go map values are `[]string`; a nil slice (a non-array value)
 // is `None`, so `verifyCompilerOptions` can tell nil from empty.
 pub(super) fn parse_string_map(
     value: &CompilerOptionsValue,
 ) -> Option<IndexMap<String, Option<Vec<String>>>> {
+    if let CompilerOptionsValue::Paths(m) = value {
+        return m.clone();
+    }
     if let CompilerOptionsValue::Map(m) = value {
         let mut result = IndexMap::with_capacity(m.len());
         for (k, v) in m {

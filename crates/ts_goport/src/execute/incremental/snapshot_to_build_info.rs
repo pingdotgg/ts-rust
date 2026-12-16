@@ -380,6 +380,16 @@ impl ToBuildInfo<'_> {
                 .get_or_insert_with(IndexMap::default)
                 .insert(option.name.to_string(), value);
         }
+        // The inherited paths base is derived, not a declared compiler option.
+        let paths_base_path = self.snapshot.options.get_paths_base_path("");
+        if !paths_base_path.is_empty() {
+            let value = CompilerOptionsValue::String(self.relative_to_build_info(&paths_base_path));
+            let options = self
+                .build_info
+                .options
+                .get_or_insert_with(IndexMap::default);
+            options.insert(PATHS_BASE_PATH.to_string(), value);
+        }
     }
 
     // Go: incremental/snapshottobuildinfo.go:336 setReferencedMap
