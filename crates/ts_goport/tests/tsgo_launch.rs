@@ -395,13 +395,17 @@ fn a_tsgo_whose_caller_ignores_sighup() {
 /// (`HOLD_LIMIT`, 2 s after the worker's start): it cancels the run, which
 /// waits in a write, so the SIGINT that follows is the second signal and ends
 /// the process at once. A SIGTERM that came before the handlers would have
-/// ended the worker by its default action. A worker that the test stopped
+/// ended the worker by its default action. A run that sees its cancel before
+/// the write ends at once by SIGTERM, as in Go (execute/tsc.go:54): the test
+/// tries again, and one run must reach the write. A worker that the test stopped
 /// too late (it catches SIGTERM) ends with its launcher and the run starts
 /// again, up to `ATTEMPTS` times; where no attempt is in time, the test
 /// says so and passes.
 #[test]
 fn a_launcher_holds_a_signal_until_its_worker_catches_it() {
     const ATTEMPTS: usize = 20;
+    let mut ended_early = 0;
+    let mut not_seen = 0;
     for _ in 0..ATTEMPTS {
         let (_read, write, _) = small_pipe();
         let mut child = Command::new(env!("CARGO_BIN_EXE_tsgo"))
@@ -451,16 +455,26 @@ fn a_launcher_holds_a_signal_until_its_worker_catches_it() {
         assert_eq!(pending, 0, "sent on before the worker caught it");
         rustix::process::kill_process(worker_pid, Signal::CONT).unwrap();
         let resumed = Instant::now();
-        loop {
-            let status = std::fs::read_to_string(format!("/proc/{worker}/status")).unwrap();
-            if mask(&status, "SigCgt:") & bit(Signal::TERM) != 0 {
+        // No pause between the reads: the run can end at once after this.
+        let mut caught = false;
+        while let Ok(status) = std::fs::read_to_string(format!("/proc/{worker}/status")) {
+            caught = mask(&status, "SigCgt:") & bit(Signal::TERM) != 0;
+            if caught {
                 break;
             }
             assert!(resumed.elapsed() < LIMIT, "the worker did not go on");
-            std::thread::sleep(Duration::from_millis(1));
         }
         // The launcher looks at the worker every 8 ms.
         std::thread::sleep(Duration::from_millis(300));
+        if let Some(status) = child.try_wait().unwrap() {
+            assert_eq!(status.signal(), Some(15), "{status}");
+            // SIGTERM without a handler looks the same, so the handler must
+            // be seen. A busy machine can hide it, but not two times.
+            not_seen += u32::from(!caught);
+            assert!(not_seen < 2, "SIGTERM came before the worker caught it");
+            ended_early += 1;
+            continue;
+        }
         rustix::process::kill_process(launcher, Signal::INT).unwrap();
         let (status, stderr) = end_of(child, "hold");
         assert_eq!(status.signal(), Some(2), "{status} {stderr}");
@@ -471,6 +485,7 @@ fn a_launcher_holds_a_signal_until_its_worker_catches_it() {
         );
         return;
     }
+    assert_eq!(ended_early, 0, "SIGTERM ended each run at once");
     eprintln!("skipped: no worker was stopped before it caught SIGTERM");
 }
 

@@ -741,7 +741,8 @@ type GoSignals = std::convert::Infallible;
 #[cfg(unix)]
 struct Interrupts {
     /// The last one that came, or 0. The signal handler sets it, also when the
-    /// main thread has not taken the signal yet.
+    /// main thread has not taken the signal yet, and so does the main thread
+    /// before it cancels the run.
     last: Arc<AtomicUsize>,
     /// Ends the wait of the main thread, as Go's `done` does.
     handle: signal_hook::iterator::Handle,
@@ -789,6 +790,12 @@ fn wait_signals(mut signals: GoSignals, cancel: &context::CancelFunc) {
             die_from_signal(signal);
         }
         interrupted = Some(signal);
+        // `end_of_run` sees each signal that cancels the run, also one that
+        // came before its handler set `last` (in `go_runtime_start`).
+        if let Some(interrupts) = INTERRUPTS.get() {
+            let number = usize::try_from(signal).unwrap_or_default();
+            interrupts.last.store(number, Ordering::SeqCst);
+        }
         cancel();
     }
     // The run has ended. A signal that came as it ended counts too.
