@@ -709,7 +709,7 @@ impl Checker {
         let t = target.flags();
         // Two enum members of one kind: only the enum literal rule can hold.
         if s == t && (s == NUMBER_ENUM || s == STRING_ENUM) {
-            return source.literal_value() == target.literal_value()
+            return source.has_value_of(target)
                 && self.is_enum_type_related_to(source.symbol(), target.symbol(), error_reporter);
         }
         // A target union: only the last rule can hold.
@@ -752,8 +752,7 @@ impl Checker {
                 && s.intersects(TypeFlags::ENUM_LITERAL)
                 && t.intersects(TypeFlags::STRING_LITERAL)
                 && !t.intersects(TypeFlags::ENUM_LITERAL)
-                && source.as_literal_type().literal_value()
-                    == target.as_literal_type().literal_value()
+                && source.has_value_of(target)
             {
                 return true;
             }
@@ -764,8 +763,7 @@ impl Checker {
                 && s.intersects(TypeFlags::ENUM_LITERAL)
                 && t.intersects(TypeFlags::NUMBER_LITERAL)
                 && !t.intersects(TypeFlags::ENUM_LITERAL)
-                && source.as_literal_type().literal_value()
-                    == target.as_literal_type().literal_value()
+                && source.has_value_of(target)
             {
                 return true;
             }
@@ -804,8 +802,7 @@ impl Checker {
                 }
                 if s.intersects(TypeFlags::LITERAL)
                     && t.intersects(TypeFlags::LITERAL)
-                    && source.as_literal_type().literal_value()
-                        == target.as_literal_type().literal_value()
+                    && source.has_value_of(target)
                     && self.is_enum_type_related_to(
                         source_symbol,
                         target_symbol,
@@ -857,8 +854,7 @@ impl Checker {
                 && (t.intersects(TypeFlags::ENUM)
                     || t.intersects(TypeFlags::NUMBER_LITERAL)
                         && t.intersects(TypeFlags::ENUM_LITERAL)
-                        && source.as_literal_type().literal_value()
-                            == target.as_literal_type().literal_value())
+                        && source.has_value_of(target))
             {
                 return true;
             }

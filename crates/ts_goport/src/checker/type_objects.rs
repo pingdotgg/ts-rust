@@ -576,6 +576,18 @@ impl TypeId {
         })
     }
 
+    /// `self.literal_value() == other.literal_value()`.
+    #[inline]
+    #[must_use]
+    pub fn has_value_of(self, other: Self) -> bool {
+        let kind = self.literal_kind();
+        kind == other.literal_kind()
+            && match kind {
+                LiteralKind::Number => self.literal_number() == other.literal_number(),
+                _ => self.literal_text() == other.literal_text(),
+            }
+    }
+
     /// Clears the answer of `is_weak_type`. Call it after each write of the
     /// properties, signatures or index infos of a structured type, with no
     /// code between the write and the clear.

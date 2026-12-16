@@ -1083,6 +1083,7 @@ impl Checker {
 }
 
 // PORT: Go `t.AsLiteralType().value.(string)`; panics like the Go type assertion.
+#[inline]
 fn literal_string_value(t: TypeId) -> Name {
     match t.as_literal_type().literal_kind() {
         LiteralKind::String => t.literal_text(),

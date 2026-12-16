@@ -366,7 +366,9 @@ impl Checker {
                 TypeFacts::STRING_FACTS
             }
         } else if flags.intersects(TypeFlags::STRING_LITERAL | TypeFlags::TEMPLATE_LITERAL) {
+            // Without a name, the text is empty or a long one.
             let is_empty = flags.intersects(TypeFlags::STRING_LITERAL)
+                && t.literal_name().is_empty()
                 && self.get_string_literal_value(t).is_empty();
             match (strict, is_empty) {
                 (true, true) => TypeFacts::EMPTY_STRING_STRICT_FACTS,
