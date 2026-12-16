@@ -637,6 +637,15 @@ impl Checker {
         if r != 0 {
             return r;
         }
+        // The symbol that an exported declaration has in its module, and the
+        // one in the scope, which an import can have, too. In Go the id of a
+        // symbol whose type somebody has asked for is larger than all others.
+        let is_local = |s: SymbolId| s.export_symbol().is_some();
+        if is_local(s1) != is_local(s2) {
+            let exported = if is_local(s1) { s2 } else { s1 };
+            let is_first = is_local(s1) == exported.flags().intersects(SymbolFlags::VALUE);
+            return if is_first { -1 } else { 1 };
+        }
         // A member and the late bound member that Go makes from it and from
         // others with its name (checker.go:16438).
         let count = |s: SymbolId| s.declarations().len();

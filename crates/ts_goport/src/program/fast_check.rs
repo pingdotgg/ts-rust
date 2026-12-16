@@ -225,6 +225,15 @@ pub(super) fn check_backwards(checker: &mut Checker, file: Node, check: Check) -
     with_lookups(|| check(other, file)).0
 }
 
+/// As `check_backwards`, for a file without a check: only the types that the
+/// outputs of `checker` need.
+pub(super) fn ask_backwards(checker: &mut Checker, file: Node) {
+    let mut other = Box::new(checker.worker());
+    other.is_stopped.clone_from(&checker.is_stopped);
+    with_lookups(|| other.ask_backwards(file, &mut checker.job));
+    checker.job.outputs().others.0.push(other);
+}
+
 /// Checks `file` in the job of `checker` with another order of the types of other
 /// jobs (`Checker::order_is_open`).
 fn check_in_other_order(checker: &mut Checker, file: Node, check: Check) -> Vec<Diagnostic> {
@@ -412,8 +421,10 @@ impl Pass {
             let run = std::panic::AssertUnwindSafe(|| self.run_jobs(me, check));
             if let Err(panic) = std::panic::catch_unwind(run) {
                 let mut state = self.lock();
-                state.panic = Some(panic);
+                // The first one is the reason. The others have waited for it.
+                state.panic.get_or_insert(panic);
                 self.stop(&mut state);
+                goport_cell::shared::give_up();
             }
             return;
         }
@@ -422,6 +433,7 @@ impl Pass {
         // `GOPORT_TRACE=1`.
         if let Err(panic) = crate::core::go_recover(|| self.run_jobs(me, check)) {
             drop(panic);
+            goport_cell::shared::give_up();
             Stats::add_redo(|| format!("checker {me} has a panic"));
             self.stop(&mut self.lock());
         }
@@ -431,7 +443,11 @@ impl Pass {
         let more = 1..crate::fast_mode::store_workers();
         let mut more = with_checker_at(me, |checker| {
             checker.is_stopped = Some(OfThreads::clone(&self.stopped));
-            self.lock().foreign = checker.foreign_nodes.get().cloned();
+            let foreign = checker.foreign_nodes.get().cloned();
+            if let Some(foreign) = &foreign {
+                foreign.begin_pass(|file| self.position.get(file).copied().flatten().is_some());
+            }
+            self.lock().foreign = foreign;
             let more = more.map(|_| {
                 let mut other = Box::new(checker.worker());
                 other.is_stopped.clone_from(&checker.is_stopped);
@@ -749,18 +765,22 @@ impl Pass {
     }
 
     /// The files whose errors depend on the order of the files, because of a
-    /// cycle: all that have one, and the ones that do not see an error of it.
+    /// cycle: all that have one, and the ones with an error that they do not see
+    /// or that another file with a cycle sees. A cycle through two files can
+    /// start in each of them, and all jobs can agree on a start that is not the
+    /// one of Go.
     fn files_with_cycles(state: &mut State) -> Vec<usize> {
         let errors = &state.cycle_errors;
-        let missing = errors.iter().filter_map(|&(_, file, code, pos)| {
-            (!errors.contains(&(file, file, code, pos))).then_some(file)
+        let own = errors.iter().filter(|(job, file, ..)| job == file);
+        let in_cycle: FxHashSet<usize> = own.map(|&(job, ..)| job).collect();
+        let shared = errors.iter().filter_map(|&(job, file, code, pos)| {
+            let is_shared = job != file && in_cycle.contains(&job);
+            (is_shared || !errors.contains(&(file, file, code, pos))).then_some(file)
         });
-        let missing: Vec<usize> = missing.collect();
-        if !state.order_shows && missing.is_empty() {
-            return missing;
+        let mut files: Vec<usize> = shared.collect();
+        if state.order_shows || !files.is_empty() {
+            files.append(&mut state.cycles);
         }
-        let mut files = std::mem::take(&mut state.cycles);
-        files.extend(missing);
         files
     }
 
@@ -878,12 +898,10 @@ impl Pass {
         }));
         let limits = std::mem::take(&mut state.limits);
         let mut again = Self::files_with_cycles(&mut state);
-        // In Go the check of the file can lose the error, too.
-        let hidden = |e: &&LaterError| {
-            let result = &results[e.file];
-            let mut own = result.own.iter();
-            e.is_public && result.hides_errors && !own.any(|own| is_same(own, &e.error))
-        };
+        // In Go the check of the file can lose the error, too. Also when the job
+        // has it: it can come from a check that the job does only because another
+        // one has the value (the parameters of a function expression).
+        let hidden = |e: &&LaterError| e.is_public && results[e.file].hides_errors;
         again.extend(errors.iter().filter(hidden).map(|error| error.file));
         again.extend((0..results.len()).filter(|&i| results[i].has_lost_hidden));
         again.append(&mut state.open_texts);

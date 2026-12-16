@@ -743,6 +743,10 @@ impl Checker {
         // The variances of a type inside of it can compare the same types with
         // a new stack.
         let frame = self.begin_fact(Related(kind, id));
+        if self.has_frames() {
+            self.read_single_base(source);
+            self.read_single_base(target);
+        }
         // PORT: one borrow for the stack pushes. The borrow is held across
         // isDeeplyNestedType, which cannot reach `r` (it is not in the
         // relater pool while in use).
@@ -915,11 +919,14 @@ impl Checker {
             if !(report_errors && self.has_frames()) {
                 let doubt = rb.doubt_since(questions);
                 self.keep_relation(doubt, kind, id, failed);
-            } else if entry == RelationComparisonResult::NONE && rb.doubt.is_none() {
+            } else if entry == RelationComparisonResult::NONE {
                 // A comparison that reports errors can look at more and get
                 // more flags. In a store they must not depend on who was the
                 // first, so only this job knows the failure.
-                self.set_for_job(Related(kind, id), failed);
+                match rb.doubt_since(questions) {
+                    Some(doubt) => doubt.keep_for_job(id, failed),
+                    None => self.set_for_job(Related(kind, id), failed),
+                }
             }
             rb.relation_count -= 1;
             drop(rb);
@@ -927,6 +934,29 @@ impl Checker {
         }
         self.end(frame);
         result
+    }
+
+    /// Go asks for the base types of both types before it compares them
+    /// (`get_single_base_for_non_augmenting_subtype`), and not when it knows the
+    /// result (`is_type_related_to`). So a circle in them is lost for who knows
+    /// the result, and then the result is only for this job. See also
+    /// `is_weak_target`.
+    #[inline]
+    fn read_single_base(&mut self, t: TypeId) {
+        if t.object_flags().intersects(ObjectFlags::REFERENCE)
+            && t.target()
+                .object_flags()
+                .intersects(ObjectFlags::CLASS_OR_INTERFACE)
+            && self
+                .get(t.target().as_interface_type().resolved_base_types())
+                .is_nil()
+        {
+            // They are in work. A value that all can see says nothing.
+            let _ = self.get(CachedType(CachedTypeKey {
+                kind: CachedTypeKind::EQUIVALENT_BASE_TYPE,
+                type_id: t,
+            }));
+        }
     }
 
     /// In a store: the types on top of the stacks of `rb` are not related, and
@@ -2176,14 +2206,13 @@ impl Checker {
                 && !self.is_marker_type(target, false)
             {
                 // Rule `known`: an identity has one result for both directions
-                // (`get_relation_key`), but only `source` is asked here. So the
-                // file that compares first decides it.
+                // (`get_relation_key`), but only `source` is asked here.
                 if self.shared_rules.known
                     && relation_is(r, RelationKind::Identity)
                     && (self.is_empty_array_literal_type(source)
                         || self.is_empty_array_literal_type(target))
                 {
-                    self.never_final();
+                    self.asks_one_direction(source, target);
                 }
                 // When strictNullChecks is disabled, the element type of the empty array literal is undefinedWideningType,
                 // and an empty array literal wouldn't be assignable to a `never[]` without this check.

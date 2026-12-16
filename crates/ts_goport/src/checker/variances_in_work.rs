@@ -23,6 +23,10 @@ use crate::prelude::*;
 /// sure that a mistake here is no hang.
 const LONGEST_WAIT: Duration = Duration::from_secs(5);
 
+/// A thread that waits looks so often if the pass has ended: another thread has
+/// a panic, and nobody computes these variances any more.
+const LOOK: Duration = Duration::from_millis(50);
+
 /// A circle with fewer types gets no help.
 const LARGE_CIRCLE: usize = 4;
 
@@ -75,6 +79,25 @@ pub(super) struct CircleTests {
     has_failed: AtomicBool,
     /// How many other threads make a part now. It changes only with the lock.
     helpers: AtomicUsize,
+    /// The parts that no helper can make: the test has read something that the
+    /// helper computes now, and that says nothing about the circle.
+    for_owner: Mutex<Vec<usize>>,
+}
+
+/// A thread that helps. At the end it goes away, also when it has a panic.
+struct Helper<'a>(&'a CircleTests);
+
+impl Drop for Helper<'_> {
+    fn drop(&mut self) {
+        let me = thread::current().id();
+        let mut all = in_work();
+        if thread::panicking() {
+            self.0.has_failed.store(true, Relaxed);
+        }
+        all.symbols.retain(|it| it.1 != me);
+        self.0.helpers.fetch_sub(1, Relaxed);
+        tell(&all);
+    }
 }
 
 impl CircleTests {
@@ -90,6 +113,7 @@ impl CircleTests {
             next: AtomicUsize::new(0),
             has_failed: AtomicBool::new(false),
             helpers: AtomicUsize::new(0),
+            for_owner: Mutex::default(),
         }
     }
 
@@ -129,13 +153,13 @@ impl Checker {
                 }
                 let is_in_work = all.symbols.iter().any(|it| it.0 == symbol);
                 let left = LONGEST_WAIT.saturating_sub(start.elapsed());
-                if !is_in_work || left.is_zero() {
+                if !is_in_work || left.is_zero() || self.is_canceled() {
                     break;
                 }
                 let tests = all.tests.iter().find(|tests| tests.has_next());
                 all = match tests.filter(|_| self.variance_stack.is_empty()).cloned() {
                     Some(tests) => self.help_with_variances(&tests, all),
-                    None => wait(all, left),
+                    None => wait(all, left.min(LOOK)),
                 };
             }
         }
@@ -173,11 +197,12 @@ impl Checker {
     fn help_with_variances(&mut self, tests: &CircleTests, all: Lock) -> Lock {
         tests.helpers.fetch_add(1, Relaxed);
         drop(all);
+        let helper = Helper(tests);
         // So nothing in here waits.
         self.open_variances.in_work += 1;
         let signs = self.take_signs();
         let markers = std::mem::replace(&mut self.open_variances.markers, tests.markers.clone());
-        self.make_tests(tests);
+        self.make_tests(tests, true);
         self.open_variances.markers = markers;
         if self.has_sign() || self.cycle_decides || self.job.hides_errors {
             // The other job has to find that out itself.
@@ -185,12 +210,8 @@ impl Checker {
         }
         self.put_signs(signs);
         self.open_variances.in_work -= 1;
-        let me = thread::current().id();
-        let mut all = in_work();
-        all.symbols.retain(|it| it.1 != me);
-        tests.helpers.fetch_sub(1, Relaxed);
-        tell(&all);
-        all
+        drop(helper);
+        in_work()
     }
 
     /// True when all parts of the proof are right.
@@ -202,35 +223,58 @@ impl Checker {
             all.tests.push(tests.clone());
             tell(&all);
         }
-        self.make_tests(&tests);
+        self.make_tests(&tests, false);
         if gets_help {
             let mut all = in_work();
             all.tests.retain(|it| !Arc::ptr_eq(it, &tests));
             while tests.helpers.load(Relaxed) > 0 {
                 all = wait(all, LONGEST_WAIT);
             }
+            drop(all);
+            self.make_tests(&tests, false);
         }
         !tests.has_failed.load(Relaxed)
     }
 
-    /// Makes parts of the proof until there is none left.
-    fn make_tests(&mut self, tests: &CircleTests) {
+    /// Makes parts of the proof until there is none left. `helps`: for another
+    /// thread.
+    fn make_tests(&mut self, tests: &CircleTests, helps: bool) {
         let CircleTests { group, found, .. } = tests;
+        let for_owner = || {
+            tests
+                .for_owner
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+        };
+        let next = || {
+            let at = if tests.has_next() {
+                tests.next.fetch_add(1, Relaxed)
+            } else if helps || tests.has_failed.load(Relaxed) {
+                return None;
+            } else {
+                for_owner().pop()?
+            };
+            Some(at)
+        };
         let mut last_round = None;
-        while tests.has_next() {
-            let at = tests.next.fetch_add(1, Relaxed);
+        while let Some(at) = next() {
             let (round, i) = (at / group.len(), at % group.len());
             let order = match round {
                 0 => OrderTest::Most,
                 1 => OrderTest::Fewest,
-                _ => break,
+                _ => continue,
             };
             // The results of a round are right only for its answers.
             if last_round.replace(round) != Some(round) {
                 self.open_variances.results.clear();
             }
             let is_right = self.is_right_variance(group, found, i, round == 0, Some(order));
-            if !is_right || std::mem::take(&mut self.open_variances.has_failed) {
+            let has_failed = std::mem::take(&mut self.open_variances.has_failed);
+            if helps && self.open_variances.reads_older {
+                // The results of this part can come from that, too.
+                last_round = None;
+                for_owner().push(at);
+            } else if !is_right || has_failed {
                 tests.has_failed.store(true, Relaxed);
             }
         }

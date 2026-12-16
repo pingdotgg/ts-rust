@@ -1547,9 +1547,14 @@ impl Checker {
                 );
             }
         }
+        let slot = signature.resolved_return_type();
+        // In a store another job can have found the type. Go has none here, and
+        // a circle can start in the body.
+        let is_nil =
+            |c: &Self| c.get(slot).is_nil() || c.has_frames() && c.get_final(slot).is_some();
         if contextual_signature.is_some()
             && self.get_return_type_from_annotation(node).is_nil()
-            && self.get(signature.resolved_return_type()).is_nil()
+            && is_nil(self)
         {
             // resolvedReturnType is cached indefinitely, so the return type here has to be computed without CheckModeSkipContextSensitive;
             // otherwise anyFunctionType could leak as part of the computed (and cached) return type.
@@ -1557,8 +1562,8 @@ impl Checker {
                 node,
                 check_mode.without(CheckMode::SKIP_CONTEXT_SENSITIVE),
             );
-            if self.get(signature.resolved_return_type()).is_nil() {
-                let _ = self.set(signature.resolved_return_type(), return_type);
+            if self.get(slot).is_nil() {
+                let _ = self.set(slot, return_type);
             }
         }
         if !self.has_frames() || self.first_check(Once::Signature, node) {
@@ -1570,12 +1575,20 @@ impl Checker {
     pub fn check_function_expression_or_object_literal_method_deferred(&mut self, node: Node) {
         // In a store the job of another file can have given the function its
         // contextual types. The errors in the signature are for this job. When
-        // the call around the function fails before that, Go does not check it.
+        // the call around the function fails before that, Go does not check it,
+        // and also not when its type has no call signature (`{ m?() {} }`).
         if self.has_frames()
             && self.get(ContextChecked(node)) != NodeCheckFlags::NONE
             && self.first_check(Once::Signature, node)
         {
-            self.check_signature_declaration(node);
+            let symbol = self.get_symbol_of_declaration(node);
+            let t = self.get_type_of_symbol(symbol);
+            if !self
+                .get_signatures_of_type(t, SignatureKind::CALL)
+                .is_empty()
+            {
+                self.check_signature_declaration(node);
+            }
         }
         let function_flags = get_function_flags(node);
         let return_type = self.get_return_type_from_annotation(node);

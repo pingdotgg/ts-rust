@@ -89,9 +89,9 @@ pub trait Slot: Copy {
 
     // For a slot that other threads see.
     /// True when `look` has found nothing because another thread commits a
-    /// group with this slot now. Who has seen another value of that group must
-    /// see this one, too. Or the value has a cost. Never when `look` does what
-    /// `wait` does.
+    /// group with this slot now, or did it a moment ago. Who has seen another
+    /// value of that group must see this one, too. Or the value has a cost.
+    /// Never when `look` does what `wait` does.
     #[inline(always)]
     fn is_held(self, _: &Checker) -> bool {
         false
@@ -494,7 +494,8 @@ impl Slot for Members {
     type Value = ResolvedMembers;
     #[inline(always)]
     fn look(self, _: &Checker, _: impl FnOnce(CostId)) -> Option<ResolvedMembers> {
-        Some(self.0.known_members())
+        // None, and not a nil value: then `Checker::look` asks `is_held`.
+        Some(self.0.known_members()).filter(|members| members.is_some())
     }
     #[inline(always)]
     fn store(self, _: &mut Checker, value: ResolvedMembers) {
@@ -1924,10 +1925,14 @@ impl Checker {
     }
 
     fn run_shared_statement(&mut self, run: &dyn Fn(&mut Self)) {
-        // The next check of the file runs all statements again. In this one, a
-        // count at the limit makes `any` of each instantiation
-        // (`note_instantiations`), and that must not be public.
+        // It runs again, with the statement around it or with the whole check.
+        // What a lost check finds is wrong (`note_instantiations`), and others
+        // would get it.
         if self.frames.values.is_lost() || self.job.is_lost {
+            // A fact around it does not have all errors. So nobody gets it.
+            if !self.frames.values.is_idle() {
+                self.never_final();
+            }
             return;
         }
         if self.frames.values.is_idle() {
@@ -2338,9 +2343,11 @@ impl Checker {
             // A mark of a computation that asks for the newest type resolution.
             // When the resolution is first, it asks for that computation, meets
             // itself, and that is an error. So each job has to find out itself.
-            if let Some(resolution) = self.type_resolutions.last()
-                && let Some(mark) = self.frames.values.mark_before(code, resolution.time)
-            {
+            // The same for the mark of a cycle. A check inside of a value can
+            // read it, and who takes the value does not find the cycle.
+            let resolution = self.type_resolutions.last();
+            let time = resolution.map_or(0, |resolution| resolution.time);
+            if let Some(mark) = self.frames.values.mark_before(code, time) {
                 self.close_cycle(mark);
             }
             return S::Value::from_bits(self.read_word(word));
