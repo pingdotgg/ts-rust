@@ -1362,7 +1362,7 @@ impl Checker {
         let slot = d.resolved_type_arguments();
         let target = d.target().as_interface_type();
         let type_parameter_count = target.type_parameters().len();
-        let frame = self.begin();
+        let frame = self.begin_fact(slot);
         if !self.push_type_resolution(
             TypeSystemEntity::Type(t),
             TypeSystemPropertyName::RESOLVED_TYPE_ARGUMENTS,

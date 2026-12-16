@@ -273,7 +273,7 @@ impl Checker {
                 early_symbols = self.get_exports_of_module_worker(symbol).0;
             }
             // The early symbols can be seen while this runs.
-            self.show_cycle(table, early_symbols);
+            self.show_part(table, early_symbols);
             self.open_tables.push((symbol, resolution_kind));
             // fill in any as-yet-unresolved late-bound members.
             let mut late_symbols = SymbolTable::NIL;
@@ -807,7 +807,7 @@ impl Checker {
         let links = self.alias_symbol_links(symbol);
         let mut alias_target = self.get(links.alias_target());
         if alias_target.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(links.alias_target());
             if !self.push_type_resolution(
                 TypeSystemEntity::Symbol(symbol),
                 TypeSystemPropertyName::ALIAS_TARGET,

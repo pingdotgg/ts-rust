@@ -868,6 +868,9 @@ pub struct Checker {
     /// `get_base_types` that run now. A member table can be incomplete, or the
     /// end of the call can replace it.
     pub members_in_progress: u32,
+    /// Not in Go: in a store, the types whose members are in work, and what
+    /// gets their members (`start_type_members`). The innermost is last.
+    pub open_members: Vec<(TypeId, ResolvedMembers)>,
     pub resolving_explicit_type_of_symbol: FxHashMap<SymbolId, Time>,
     pub symbol_table_alias_cache: FxHashMap<SymbolTableID, Vec<SymbolId>>,
     pub class_expression_name_tables: FxHashMap<Node, SymbolTable>,
@@ -891,7 +894,7 @@ pub struct Checker {
     pub links: crate::checker::links::Links,
     /// Go `NodeCheckFlagsInCheckIdentifier`: the nodes that have it now. It
     /// tells what this checker does, so it is not in the links of the node.
-    pub in_check_identifier: Vec<Node>,
+    pub in_check_identifier: Vec<(Node, Time)>,
     // ts#64469, Go N' checker.go:701. Go nil is `None`.
     pub external_module_containers:
         Option<Box<crate::checker::symbol_accessibility::ExternalModuleContainerIndex>>,
@@ -943,7 +946,7 @@ pub struct Checker {
     /// `contextual_infos` popped, or the zero value.
     pub popped_contextual_info: ContextualInfo,
     pub inference_context_infos: Vec<InferenceContextInfo>,
-    pub awaited_type_stack: Vec<(TypeId, Time)>,
+    pub awaited_type_stack: Vec<TypeId>,
     pub reverse_mapped_source_stack: Vec<TypeId>,
     pub reverse_mapped_target_stack: Vec<TypeId>,
     /// The start of the first computation on these stacks.
@@ -1126,6 +1129,7 @@ impl Checker {
             resolved_specifiers: FxHashMap::default(),
             applicable_index_infos: FlatMap::default(),
             members_in_progress: 0,
+            open_members: Vec::new(),
             resolving_explicit_type_of_symbol: FxHashMap::default(),
             symbol_table_alias_cache: FxHashMap::default(),
             class_expression_name_tables: FxHashMap::default(),

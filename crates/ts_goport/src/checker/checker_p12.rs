@@ -249,10 +249,12 @@ impl Checker {
         let mut resolved_type = self.add_optionality_ex(t, false, is_optional);
         if has_pattern && resolved_type == self.unknown_type {
             // if inference didn't come up with anything but unknown, fall back to the binding pattern if present.
-            let frame = self.begin();
+            // This has no frame of its own: the context has said `unknown`. A frame that starts here does not know
+            // on what that depends, and it gives out the type before the types of the elements.
             self.show_part(slot, resolved_type);
             resolved_type = self.get_type_from_binding_pattern(declaration.name(), false, false);
-            resolved_type = self.settle_part(frame, slot, resolved_type);
+            self.close_part();
+            resolved_type = lazy::settle(|| self.set(slot, resolved_type));
         } else {
             resolved_type = self.set(slot, resolved_type);
         }
@@ -604,7 +606,7 @@ impl Checker {
             type_id: expr_type,
         };
         let slot = InstantiationExpressionType(key);
-        let mut result = self.get(slot);
+        let result = self.get(slot);
         if result.is_some() {
             return result;
         }
@@ -615,8 +617,9 @@ impl Checker {
             has_some_applicable_signature: false,
             non_applicable_type: TypeId::NIL,
         };
-        result = self.instantiation_expression_get_instantiated_type(&mut state, expr_type);
-        result = self.finish(frame, slot, result);
+        let result = self.instantiation_expression_get_instantiated_type(&mut state, expr_type);
+        // PORT: Go stores the type before it reports the error. An error is a
+        // part of the computation: who finds the type reports nothing.
         let error_type = if state.has_some_applicable_signature {
             state.non_applicable_type
         } else {
@@ -636,7 +639,7 @@ impl Checker {
                 args![type_string],
             ));
         }
-        result
+        self.finish(frame, slot, result)
     }
 
     // PORT: Go closure `getInstantiatedSignatures` inside getInstantiationExpressionType.
@@ -1382,7 +1385,7 @@ impl Checker {
                 .find(|(pattern, _)| *pattern == declaration.parent())
             && find_ancestor(node, |parent| parent == declaration.parent()).is_some()
         {
-            self.depends_on(time);
+            self.sees_unfinished(time);
             return self.non_inferrable_any_type;
         }
         let mut t = self.get_narrowed_type_of_symbol(local_or_export_symbol, node);

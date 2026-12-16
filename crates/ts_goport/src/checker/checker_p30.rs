@@ -969,7 +969,7 @@ impl Checker {
         // A known value is made again only for its stack: it is in no cycle.
         let entered = known.is_nil();
         let entry = self.type_resolutions.len();
-        let frame = self.begin();
+        let frame = self.begin_fact(t.resolved_base_constraint());
         if entered
             && !self.push_type_resolution(
                 TypeSystemEntity::Type(t),
