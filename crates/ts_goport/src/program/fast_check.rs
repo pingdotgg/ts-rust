@@ -896,6 +896,24 @@ impl Pass {
         let hidden = |e: &&LaterError| e.is_public && results[e.file].hides_errors;
         again.extend(errors.iter().filter(hidden).map(|error| error.file));
         again.extend((0..results.len()).filter(|&i| results[i].has_lost_hidden));
+        // A check alone has found an error in a later file. In Go a file before
+        // both can have asked for the fact first, in another way. Then one checker
+        // checks all of them.
+        for error in errors.iter().filter(|error| !error.is_public) {
+            let (job, file) = (error.job, error.file);
+            let mut own = results[file].own.iter();
+            if results[job].is_as_go
+                && self.goes_before(job, file)
+                && !own.any(|own| is_same(own, &error.error))
+            {
+                let count = again.len();
+                let is_before = |&i: &usize| results[i].is_as_go && self.goes_before(i, job);
+                again.extend((0..results.len()).filter(is_before));
+                if again.len() > count {
+                    again.extend([job, file]);
+                }
+            }
+        }
         for (file, imports) in std::mem::take(&mut state.open_orders) {
             if !(imports.iter()).all(|import| state.known_order.contains(import)) {
                 again.push(file);
