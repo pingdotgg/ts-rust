@@ -1339,7 +1339,7 @@ impl Checker {
         let new = new.map(|it| OpenMarker { time, ..it });
         self.open_variances.markers.extend(new);
         let is_right = right_after.iter().all(|&is_right| is_right);
-        if !is_right {
+        if !is_proved {
             for (key, result) in pairs {
                 self.set_for_job(Related(RelationKind::Assignable, key), result);
             }
@@ -1360,8 +1360,8 @@ impl Checker {
     /// What the comparisons of `markers` with each other have given.
     ///
     /// Go keeps it, and finds it when it compares a type that refers to theirs.
-    /// When the variances of the circle depend on the first type, a comparison
-    /// of the same markers can say something else after it.
+    /// When the variances are known, the same comparison can say something else
+    /// (`is_proved` in `settle_variances`).
     fn compared_markers(
         &mut self,
         markers: &[OpenMarker],
