@@ -71,7 +71,7 @@ pub struct Emitter {
 #[derive(PartialEq)]
 pub(super) struct Output {
     file_name: String,
-    text: String,
+    text: Frees<String>,
     /// The place of its source map comment. None for a source map.
     source_map_url_pos: Option<i32>,
 }
@@ -484,7 +484,7 @@ impl Emitter {
                 let text = generator.borrow_mut().string();
                 self.add_output(Output {
                     file_name: source_map_file_path.to_string(),
-                    text,
+                    text: frees(text),
                     source_map_url_pos: None,
                 });
             }
@@ -499,7 +499,7 @@ impl Emitter {
         }
         self.add_output(Output {
             file_name: js_file_path.to_string(),
-            text,
+            text: frees(text),
             source_map_url_pos: Some(source_map_url_pos),
         });
     }

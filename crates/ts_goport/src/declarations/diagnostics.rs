@@ -73,7 +73,7 @@ fn wrap_fallback_error_diagnostic_selector(
 }
 
 // Go: transformers/declarations/diagnostics.go:64 selectDiagnosticBasedOnModuleName
-// PERF: this and the next function have about 40 calls with constant messages.
+// PERF: this and the next function have 32 calls with constant messages.
 // Inlined, each call has its own copy.
 #[inline(never)]
 fn select_diagnostic_based_on_module_name(

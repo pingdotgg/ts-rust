@@ -31,7 +31,7 @@ pub(crate) struct Stats {
     /// Errors that were taken back.
     pub undone_errors: AtomicU64,
     /// Values that were private at the end of the check of a file.
-    pub left: AtomicU64,
+    left: Mutex<BTreeMap<&'static str, u64>>,
     /// The values with a cost, and how often one was read (`costs.rs`).
     pub costs: AtomicU64,
     pub cost_reads: AtomicU64,
@@ -76,6 +76,13 @@ impl Stats {
     pub fn add_lost_group(kind: impl FnOnce() -> &'static str) {
         if is_on() {
             count(&STATS.lost_groups, kind());
+        }
+    }
+
+    /// The kinds of the values that are private at the end of a file.
+    pub fn add_left(kinds: impl Iterator<Item = &'static str>) {
+        if is_on() {
+            kinds.for_each(|kind| count(&STATS.left, kind));
         }
     }
 
@@ -129,7 +136,10 @@ impl Stats {
             n(&STATS.other_answers),
         );
         eprintln!("store: errors taken back: {}", n(&STATS.undone_errors));
-        eprintln!("store: private at the end of a file: {}", n(&STATS.left));
+        eprintln!(
+            "store: private at the end of a file: {}",
+            kinds(&STATS.left)
+        );
         eprintln!("store: waits: {}", n(&goport_cell::fact::WAITS));
         eprintln!(
             "store: values with a cost: {}, read {} times, most instantiations: {}",

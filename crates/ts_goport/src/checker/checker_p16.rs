@@ -16,22 +16,18 @@ use crate::prelude::*;
 impl Checker {
     // Go: checker/checker.go:14274 errorSkippedOnNoEmit
     // PORT: Go sets the flag on the diagnostic that `c.error` returns: the stored
-    // one (#4825: it can be an equal one added before). `c.error` is inlined so
-    // the flag goes on the stored diagnostic. The result is a clone of it.
+    // one (#4825: it can be an equal one added before). It returns that
+    // diagnostic, but no caller uses it.
     pub fn error_skipped_on_no_emit(
         &mut self,
         location: Node,
         message: &'static Message,
         args: Vec<String>,
-    ) -> Diagnostic {
-        let mut diagnostic = new_diagnostic_for_node(location, message, args);
-        if self.keeps_errors() {
-            let stored = self.add_error(diagnostic);
+    ) {
+        let diagnostic = new_diagnostic_for_node(location, message, args);
+        if let Some(stored) = self.add_diagnostic(diagnostic) {
             stored.set_skipped_on_no_emit();
-            return stored.clone();
         }
-        diagnostic.set_skipped_on_no_emit();
-        diagnostic
     }
 
     // Go: checker/checker.go:14280 errorOrSuggestion
@@ -363,7 +359,9 @@ impl Checker {
                 let table = get_exports(&self.heap, target);
                 self.merge_symbol_table(table, source.exports(), unidirectional, target);
             }
-            if in_place {
+            // In a store the instances can be of other threads, and the program
+            // is checked again (`get_resolved_members_or_exports_of_symbol`).
+            if in_place && !shared {
                 self.share_data_with_instances(target);
             }
             if !unidirectional {

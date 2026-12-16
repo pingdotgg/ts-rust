@@ -921,7 +921,7 @@ impl Checker {
                 args![],
             );
         }
-        let resolved = self.get_resolved_symbol_or_nil(expr);
+        let resolved = self.linked_property(expr);
         let symbol = self.get_export_symbol_of_value_symbol_if_exported(resolved);
         if symbol.is_some() {
             if self.is_readonly_symbol(symbol) {
