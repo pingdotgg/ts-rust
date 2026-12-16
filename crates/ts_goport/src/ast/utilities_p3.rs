@@ -62,6 +62,10 @@ pub fn get_immediately_invoked_function_expression(fn_: Node) -> Node {
             prev = parent;
             parent = parent.parent();
         }
+        if parent.is_nil() {
+            // Go stops: the binder does not reach an arrow function in the body of `x: { get k {`.
+            crate::core::go_nil_dereference_at(0x0);
+        }
         if is_call_expression(parent) && parent.expression() == prev {
             return parent;
         }
