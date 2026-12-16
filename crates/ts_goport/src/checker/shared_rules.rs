@@ -673,8 +673,7 @@ impl Checker {
         if !self.has_frames() {
             return Some(run(self));
         }
-        if self.first_file_decides.get() || self.limit_decides.get() {
-            // PERF: the file is checked again in any case.
+        if self.is_checked_again() {
             return None;
         }
         let most = self.job_order.work.saturating_add(most);
@@ -687,11 +686,19 @@ impl Checker {
         (self.job_order.guess.replace(outer) != Some(0)).then_some(result)
     }
 
+    /// PERF: this file has a sign, so it needs no more answers.
+    fn is_checked_again(&self) -> bool {
+        self.first_file_decides.get() || self.limit_decides.get()
+    }
+
     /// PERF: is it useful to compare `source` and `target` with other orders?
     /// When the order of this job answers all questions (`is_own`), only others
     /// need it. Mostly there are none, so the second job that has the doubt does
     /// it. Nobody does it when another job has had no answer.
     fn is_guess_useful(&self, source: TypeId, target: TypeId, is_own: bool) -> bool {
+        if self.is_checked_again() {
+            return false;
+        }
         let job = (self.checked_file_index() as u32 + 1) << 1;
         let first = self.doubts.insert(pair(source, target), job);
         first & IN_VAIN == 0 && (!is_own || first != job)
@@ -791,7 +798,7 @@ impl Checker {
                     c.is_related_to_ex(r, source, target, recursion, reports, head_message, state);
                 r.borrow_mut().end_run(answer, c.reliability_flags)
             });
-            if run.is_none() {
+            if run.is_none() && self.job_order.guess.get().is_none() {
                 self.doubts.or(pair(source, target), IN_VAIN);
             }
             run
