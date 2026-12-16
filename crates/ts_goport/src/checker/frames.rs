@@ -1190,10 +1190,8 @@ impl Frames {
     pub(super) fn drop_private_values(&mut self) {
         let left = self.values.take_all();
         self.costs.get_mut().forget();
-        Stats::add(
-            |stats| &stats.left,
-            left.map_or(0, |left| left.values.len()),
-        );
+        let left = left.iter().flat_map(|left| &left.values);
+        Stats::add_left(left.map(|it| it.place.kind_name()));
         if self.has_own_kinds {
             self.values.drop_own();
         }
@@ -2260,7 +2258,16 @@ impl Checker {
     fn get_shared<S: Slot>(&self, slot: S) -> S::Value {
         let value = self.look(slot, |id| self.read_cost(slot, id));
         if value.to_bits() == 0 {
-            let word = self.frames.values.get(slot.code());
+            let code = slot.code();
+            let word = self.frames.values.get(code);
+            // A mark of a computation that asks for the newest type resolution.
+            // When the resolution is first, it asks for that computation, meets
+            // itself, and that is an error. So each job has to find out itself.
+            if let Some(resolution) = self.type_resolutions.last()
+                && self.frames.values.has_mark_before(code, resolution.time)
+            {
+                self.never_final();
+            }
             return S::Value::from_bits(self.read_word(word));
         }
         value
