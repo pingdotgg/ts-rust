@@ -764,20 +764,20 @@ export const f = <T extends Values, C, V>(a: Control | null) => a as Control<T, 
 export const f = <T extends Values, C, V>(a: Form<T, C, V>) => a as Form;
 export const g = <T extends Values, C, V>(a: Control<T, C, V>) => a as Control;
 ";
-    let uses: Vec<String> = (1..=20).map(|i| format!("use{i:02}.ts")).collect();
+    let names: Vec<String> = (1..=20).map(|i| format!("use{i:02}.ts")).collect();
     let mut files = vec![
         ("lib.ts".into(), lib.into()),
-        (uses[0].clone(), first.into()),
+        (names[0].clone(), first.into()),
     ];
-    files.extend(uses[1..].iter().map(|name| (name.clone(), user.into())));
+    files.extend(names[1..].iter().map(|name| (name.clone(), user.into())));
     let dir = scratch("circle_in_jobs", &files);
     let mut args = vec!["--noEmit", "--strict", "--exactOptionalPropertyTypes"];
-    args.extend(uses.iter().map(String::as_str));
+    args.extend(names.iter().map(String::as_str));
     let text = stdout(&tsgo(&dir, &args, &[]));
     let later = text.lines().filter(|line| !line.starts_with("use01.ts"));
     let later = later.filter(|line| line.contains(": error TS")).count();
     // Some files are after `use01.ts` in its checker, and others are not.
-    assert!((1..2 * uses.len() - 2).contains(&later), "{text}");
+    assert!((1..2 * names.len() - 2).contains(&later), "{text}");
     args.push("--fast");
     for order in ["rev", "1", "2", "3"] {
         for threads in ["1", "4", "16"] {
