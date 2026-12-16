@@ -14,6 +14,7 @@
 //! names (see `PORTING.md`, Program section). `*module.ResolvedModule` is
 //! `Option<&ResolvedModule>`.
 
+use crate::contentmapper;
 use crate::diagnostics::Message;
 use crate::frontend::core_nodemodules::is_node_core_module;
 use crate::frontend::module::get_resolution_diagnostic;
@@ -629,20 +630,48 @@ impl Checker {
             // ts#64638 (checker.go:15545): no disk-layout import
             // diagnostics for a custom (API) resolution.
             if error_node.is_some() && !rm.is_custom_resolution {
-                // ts#64581 (checker.go:15546): the content mapper output
-                // extensions. A relative specifier that one rewrites is
-                // checked in an ambient or type-only import too, when the
+                // ts#65047 (checker.go:15591): the output extension that the
+                // content mapper of the written path has, and the one of the
+                // resolved file. A relative specifier that one of them rewrites
+                // is checked in an ambient or type-only import too, when the
                 // declaration emit keeps it.
-                let rewrites = crate::program::content_mapper_extension_rewrites();
+                let all_rewrites = crate::program::content_mapper_extension_rewrites();
                 let case_sensitive = use_case_sensitive_file_names();
-                let mapped_specifier = tspath::rewrite_module_specifier_extension(
+                let rewrites = contentmapper::rewrites_for_import(
+                    &all_rewrites,
+                    source_file_file_name(importing_source_file),
                     module_reference,
-                    &rewrites,
+                    Some(&crate::program::content_mapper_extension_for_file_name),
                     case_sensitive,
-                )
-                .is_some();
+                );
+                let rewritten_specifier = tspath::rewrite_module_specifier_extension(
+                    module_reference,
+                    rewrites,
+                    case_sensitive,
+                );
+                let mapped_specifier = rewritten_specifier.is_some();
+                // PERF: without rewrites the extension of the file is not asked.
+                let resolved_rewrites = if all_rewrites.is_empty() {
+                    &[]
+                } else {
+                    contentmapper::filter_extension_rewrites(
+                        &all_rewrites,
+                        &crate::program::content_mapper_extension_for_file_name(
+                            source_file_file_name(source_file),
+                        ),
+                        case_sensitive,
+                    )
+                };
+                let source_content_mapper = source_file_content_mapper(source_file);
+                let mapped_source = !source_content_mapper.is_empty()
+                    && tspath::rewrite_file_extension(
+                        source_file_file_name(source_file),
+                        resolved_rewrites,
+                        case_sensitive,
+                    )
+                    .is_some();
                 let check_declaration_rewrite = self.compiler_options.get_emit_declarations()
-                    && mapped_specifier
+                    && (mapped_specifier || mapped_source)
                     && tspath::path_is_relative(module_reference)
                     && !with_source_file_info(importing_source_file, |info| {
                         info.is_declaration_file
@@ -703,19 +732,20 @@ impl Checker {
                 {
                     let should_rewrite = tspath::should_rewrite_module_specifier_extension(
                         module_reference,
-                        &rewrites,
+                        rewrites,
                         case_sensitive,
                     );
-                    let source_content_mapper = source_file_content_mapper(source_file);
-                    let mut mapped_source = false;
-                    if !source_content_mapper.is_empty() {
-                        mapped_source = tspath::rewrite_file_extension(
-                            source_file_file_name(source_file),
-                            &rewrites,
+                    let resolved_specifier = tspath::rewrite_module_specifier_extension(
+                        module_reference,
+                        resolved_rewrites,
+                        case_sensitive,
+                    );
+                    let canonical = |specifier: &Option<String>| {
+                        tspath::get_canonical_file_name(
+                            specifier.as_deref().unwrap_or(module_reference),
                             case_sensitive,
                         )
-                        .is_some();
-                    }
+                    };
                     // ts#64581 (checker.go:15597): a content mapped file
                     // whose output extension is rewritten resolves like a
                     // TS extension.
@@ -723,7 +753,46 @@ impl Checker {
                         || rm.resolved_using_extra_extensions
                             && !source_content_mapper.is_empty()
                             && mapped_source;
-                    if !resolved_using_rewritable_extension && should_rewrite {
+                    if tspath::path_is_relative(module_reference)
+                        && !source_content_mapper.is_empty()
+                        && (canonical(&rewritten_specifier) != canonical(&resolved_specifier)
+                            || mapped_source
+                                && resolved_specifier.is_none()
+                                && rm.resolved_using_extra_extensions)
+                    {
+                        // The two options can lead to a file on the other
+                        // side of the `include` of the mapper.
+                        let other_side = mapped_specifier != mapped_source;
+                        let has = |option: &Option<Vec<String>>| {
+                            other_side && option.as_ref().is_some_and(|list| !list.is_empty())
+                        };
+                        let has_root_dirs = has(&self.compiler_options.root_dirs);
+                        let has_module_suffixes = has(&self.compiler_options.module_suffixes);
+                        let message = match (has_root_dirs, has_module_suffixes, mapped_specifier) {
+                            (false, false, _) => {
+                                diag::This_relative_import_path_is_unsafe_to_rewrite_because_the_content_mapper_s_outputExtensions_mapping_depends_on_module_resolution
+                            }
+                            (true, true, true) => {
+                                diag::This_relative_import_path_is_unsafe_to_rewrite_because_it_appears_to_match_the_content_mapper_s_include_but_does_not_after_resolution_with_rootDirs_and_moduleSuffixes
+                            }
+                            (true, true, false) => {
+                                diag::This_relative_import_path_is_unsafe_to_rewrite_because_it_appears_not_to_match_the_content_mapper_s_include_but_does_after_resolution_with_rootDirs_and_moduleSuffixes
+                            }
+                            (true, false, true) => {
+                                diag::This_relative_import_path_is_unsafe_to_rewrite_because_it_appears_to_match_the_content_mapper_s_include_but_does_not_after_resolution_with_rootDirs
+                            }
+                            (true, false, false) => {
+                                diag::This_relative_import_path_is_unsafe_to_rewrite_because_it_appears_not_to_match_the_content_mapper_s_include_but_does_after_resolution_with_rootDirs
+                            }
+                            (false, true, true) => {
+                                diag::This_relative_import_path_is_unsafe_to_rewrite_because_it_appears_to_match_the_content_mapper_s_include_but_does_not_after_resolution_with_moduleSuffixes
+                            }
+                            (false, true, false) => {
+                                diag::This_relative_import_path_is_unsafe_to_rewrite_because_it_appears_not_to_match_the_content_mapper_s_include_but_does_after_resolution_with_moduleSuffixes
+                            }
+                        };
+                        self.error(error_node, message, args![]);
+                    } else if !resolved_using_rewritable_extension && should_rewrite {
                         // ts#64159 (checker.go:15600): the path relative to the importing
                         // file, or the resolved name when the two have different roots.
                         let relative_to_source_file = tspath::relative_path_from_file(
@@ -749,7 +818,7 @@ impl Checker {
                         if mapped_source
                             && let Some(rewrite) = tspath::get_file_extension_rewrite(
                                 source_file_file_name(source_file),
-                                &rewrites,
+                                resolved_rewrites,
                                 case_sensitive,
                             )
                         {
@@ -978,6 +1047,14 @@ impl Checker {
                     error_node,
                     resolution_diagnostic,
                     args![module_reference, &rm.resolved_file_name],
+                );
+            } else if let Some(rm) =
+                resolved_module.filter(|rm| !rm.unclaimed_content_mapper_file.is_empty())
+            {
+                self.error(
+                    error_node,
+                    diag::File_0_has_a_registered_content_mapper_extension_but_does_not_match_any_content_mapper_s_include,
+                    args![&rm.unclaimed_content_mapper_file],
                 );
             } else {
                 let is_extensionless_relative_path_import =

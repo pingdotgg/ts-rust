@@ -1298,6 +1298,17 @@ impl Checker {
 
     // Go: checker/checker.go:8545 checkDynamicImportExtensionRewriting
     fn check_dynamic_import_extension_rewriting(&mut self, node: Node) {
+        if crate::program::content_mapper_extension_rewrites()
+            .iter()
+            .any(|rewrite| !rewrite.runtime && rewrite.source != rewrite.target)
+        {
+            self.error(
+                node,
+                diag::Non_literal_import_paths_cannot_be_rewritten_when_a_content_mapper_uses_both_include_and_an_outputExtensions_mapping_Set_disableDynamicImportExtensionRewriting_to_disable_rewriting_of_non_literal_import_paths,
+                args![],
+            );
+            return;
+        }
         self.check_external_emit_helpers(
             node,
             ExternalEmitHelpers::REWRITE_RELATIVE_IMPORT_EXTENSION,
