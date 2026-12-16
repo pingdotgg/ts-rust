@@ -1759,7 +1759,7 @@ impl RegistryBuilder {
             if !root_files.is_empty() {
                 let mut resolver_options = copy_resolver_options(&self.resolver_options);
                 resolver_options.host = Some(self.host.clone());
-                resolver_options.compiler_options = Some(Rc::new(CompilerOptions::default()));
+                resolver_options.compiler_options = Some(Arc::new(CompilerOptions::default()));
                 let module_resolver = Rc::new(module::new_resolver(resolver_options));
                 let alias_resolver = new_alias_resolver(
                     root_files.values().copied().collect(),
@@ -2028,7 +2028,7 @@ impl RegistryBuilder {
             );
         let mut resolver_options = copy_resolver_options(&self.resolver_options);
         resolver_options.host = Some(self.host.clone());
-        resolver_options.compiler_options = Some(Rc::new(CompilerOptions::default()));
+        resolver_options.compiler_options = Some(Arc::new(CompilerOptions::default()));
         let module_resolver = Rc::new(module::new_resolver(resolver_options));
         let program = self
             .host

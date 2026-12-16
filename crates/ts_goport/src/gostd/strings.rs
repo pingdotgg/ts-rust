@@ -51,6 +51,46 @@ pub fn equal_fold_runes(
     }
 }
 
+/// Go `strings.Index` and `bytes.Index` for a needle of more than one byte.
+#[cfg(not(target_family = "wasm"))]
+pub use memchr::memmem;
+#[cfg(target_family = "wasm")]
+pub use small_memmem as memmem;
+
+/// The part of `memchr::memmem` that the port uses, for wasm: `memchr` for the
+/// first byte and a compare. The crate picks one of its searches for each
+/// needle, which is 3 KB of code. Without SIMD it is not faster for the short
+/// texts here.
+#[cfg(any(test, target_family = "wasm"))]
+pub mod small_memmem {
+    /// A needle to find in more than one text.
+    pub struct Finder<'n>(&'n [u8]);
+
+    impl<'n> Finder<'n> {
+        pub fn new<B: ?Sized + AsRef<[u8]>>(needle: &'n B) -> Self {
+            Self(needle.as_ref())
+        }
+
+        pub fn find(&self, text: &[u8]) -> Option<usize> {
+            find(text, self.0)
+        }
+    }
+
+    pub fn find(text: &[u8], needle: &[u8]) -> Option<usize> {
+        let Some(&first) = needle.first() else {
+            return Some(0);
+        };
+        let mut from = 0;
+        loop {
+            let at = from + memchr::memchr(first, &text[from..])?;
+            if text[at..].starts_with(needle) {
+                return Some(at);
+            }
+            from = at + 1;
+        }
+    }
+}
+
 /// The runes of `bytes`: U+FFFD for each byte that is not valid UTF-8.
 fn runes(bytes: &[u8]) -> impl Iterator<Item = char> {
     bytes.utf8_chunks().flat_map(|chunk| {
@@ -58,4 +98,29 @@ fn runes(bytes: &[u8]) -> impl Iterator<Item = char> {
         let invalid = invalid.map(|_| char::REPLACEMENT_CHARACTER);
         chunk.valid().chars().chain(invalid)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{memmem, small_memmem};
+
+    /// All texts of `a` and `b` with at most `len` bytes.
+    fn texts(len: u32) -> impl Iterator<Item = Vec<u8>> {
+        (0..=len).flat_map(|n| {
+            (0..1u32 << n).map(move |bits| (0..n).map(|i| b'a' + (bits >> i & 1) as u8).collect())
+        })
+    }
+
+    #[test]
+    fn small_memmem_finds_what_memmem_finds() {
+        for needle in texts(4) {
+            let (small, finder) = (
+                small_memmem::Finder::new(&needle),
+                memmem::Finder::new(&needle),
+            );
+            for text in texts(8) {
+                assert_eq!(small.find(&text), finder.find(&text), "{needle:?} {text:?}");
+            }
+        }
+    }
 }

@@ -603,7 +603,7 @@ pub struct Server {
     pub init_complete: Cell<bool>,
 
     // !!! temporary; remove when we have `handleDidChangeConfiguration`/implicit project config support
-    pub compiler_options_for_inferred_projects: RefCell<Option<Rc<CompilerOptions>>>,
+    pub compiler_options_for_inferred_projects: RefCell<Option<Arc<CompilerOptions>>>,
     // parseCache can be passed in so separate tests can share ASTs
     pub parse_cache: Option<Rc<project::ParseCache>>,
 
@@ -4958,7 +4958,7 @@ impl Server {
     pub fn set_compiler_options_for_inferred_projects(
         &self,
         ctx: &Context,
-        options: Option<Rc<CompilerOptions>>,
+        options: Option<Arc<CompilerOptions>>,
     ) {
         *self.compiler_options_for_inferred_projects.borrow_mut() = options.clone();
         if let Some(session) = self.session() {

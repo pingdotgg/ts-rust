@@ -4,7 +4,7 @@
 //! applicability.
 
 use crate::prelude::*;
-use smallvec::{SmallVec, smallvec};
+use goport_cell::small::{SmallVec, smallvec};
 
 // PORT: Go `*Relation` is shared and mutated across calls, so it is
 // `Rc<RefCell<Relation>>`; a `*Relation` param is `&Rc<RefCell<Relation>>`.
@@ -1001,7 +1001,7 @@ impl Checker {
                         false, /*reportErrors*/
                         None,
                     ) {
-                        Some(types) => type_argument_types = SmallVec::from_vec(types),
+                        Some(types) => type_argument_types = SmallVec::from_slice(&types),
                         None => {
                             s.candidate_for_type_argument_error = candidate;
                             continue;
@@ -1301,10 +1301,10 @@ impl Checker {
         type_argument_nodes: &[Node],
         report_errors: bool,
         head_message: Option<&'static crate::diagnostics::Message>,
-    ) -> Option<Vec<TypeId>> {
+    ) -> Option<Frees<Vec<TypeId>>> {
         let is_java_script = is_in_js_file(signature.declaration());
         let type_parameters = signature.type_parameters();
-        let mut mapped: Vec<TypeId> = Vec::with_capacity(type_argument_nodes.len());
+        let mut mapped: Frees<Vec<TypeId>> = frees(Vec::with_capacity(type_argument_nodes.len()));
         for &n in type_argument_nodes {
             mapped.push(self.get_type_from_type_node(n));
         }

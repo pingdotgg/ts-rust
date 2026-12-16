@@ -460,7 +460,7 @@ pub struct FilesParser {
     data_by_path: FxHashMap<PathId, usize>,
     data: Vec<ParseTaskData>,
     /// The first one has the roots of the program as its sub tasks.
-    tasks: Vec<ParseTask>,
+    tasks: Frees<Vec<ParseTask>>,
     pub max_depth: i32,
     /// Go `singleThreaded`: no parse workers.
     pub single_threaded: bool,
@@ -489,7 +489,7 @@ impl FilesParser {
             loads: FxHashMap::default(),
             data_by_path: FxHashMap::default(),
             data: Vec::new(),
-            tasks: Vec::new(),
+            tasks: frees(Vec::new()),
             max_depth,
             single_threaded,
             workers: None,
@@ -774,11 +774,11 @@ impl FilesParser {
         let mut tasks = std::mem::take(&mut self.tasks);
         let sub_tasks = unstarted(std::mem::take(&mut tasks[ROOTS].sub_tasks));
         *self = FilesParser {
-            tasks: vec![ParseTask {
+            tasks: frees(vec![ParseTask {
                 sub_tasks,
                 ..ParseTask::default()
-            }],
-            loads: (tasks.into_iter())
+            }]),
+            loads: (tasks.drain(..))
                 .filter(|task| task.loaded)
                 .map(|task| (task.normalized_file_path.id(), task))
                 .collect(),
@@ -880,17 +880,18 @@ impl FilesParser {
         let index = self.tasks.len();
         sub_task.task = NonZeroUsize::new(index);
         sub_task.made_task = true;
+        let file = match sub_task.kind {
+            TaskKind::Supplemental(index) => self.tasks[parent]
+                .file
+                .as_ref()
+                .map(|file| file.supplemental_source_files()[index as usize].clone()),
+            _ => None,
+        };
         self.tasks.push(ParseTask {
             normalized_file_path: sub_task.file_name.clone(),
             path: sub_task.path.clone(),
             kind: sub_task.kind,
-            file: match sub_task.kind {
-                TaskKind::Supplemental(index) => self.tasks[parent]
-                    .file
-                    .as_ref()
-                    .map(|file| file.supplemental_source_files()[index as usize].clone()),
-                _ => None,
-            },
+            file,
             lib_file: sub_task.lib_file.clone(),
             include_reason: sub_task.include_reason.clone(),
             data,
@@ -1357,11 +1358,11 @@ impl FilesParser {
                     // A reference back to a redirected task reads its one sub
                     // task (`add_include_reason`).
                     let sub_tasks = &mut self.parser.tasks[id].sub_tasks;
-                    let sub_tasks = if redirected {
+                    let sub_tasks = frees(if redirected {
                         sub_tasks.clone()
                     } else {
                         std::mem::take(sub_tasks)
-                    };
+                    });
                     self.collect_files(&sub_tasks);
                     // PERF: nothing reads a task after its file is collected,
                     // so its maps move out of it.
@@ -2395,7 +2396,7 @@ impl PrefetchConfig {
 /// directives of the files it parses, as each Go parse task does with the
 /// program resolver.
 struct WorkerResolveConfig {
-    options: CompilerOptions,
+    options: Arc<CompilerOptions>,
     typings_location: String,
     project_name: String,
     /// Go `opts.Config.ContentMapperExtensions()`, the resolver's extra
@@ -2408,7 +2409,7 @@ struct WorkerResolveConfig {
     package_jsons: OfThreads<SharedInfoCache>,
     /// The project references of the files in `redirects`: config name
     /// and options.
-    references: Vec<(String, CompilerOptions)>,
+    references: Vec<(String, Arc<CompilerOptions>)>,
     /// The source and output `.d.ts` files of the project references, by
     /// path: the source file name and the index in `references`. Go
     /// resolves the references of such a file with the reference's
@@ -2464,7 +2465,7 @@ impl WorkerResolveConfig {
                 let index = *index_of.entry(Rc::as_ptr(&resolved)).or_insert_with(|| {
                     references.push((
                         resolved.config_name().to_string(),
-                        (**resolved.compiler_options()).clone(),
+                        resolved.compiler_options().clone(),
                     ));
                     references.len() - 1
                 });
@@ -2472,7 +2473,7 @@ impl WorkerResolveConfig {
             }
         }
         Some(WorkerResolveConfig {
-            options: (**options).clone(),
+            options: options.clone(),
             typings_location: loader.opts.typings_location.clone(),
             project_name: loader.opts.project_name.clone(),
             extra_extensions: loader.content_mapper_extensions.clone(),
@@ -2501,7 +2502,7 @@ impl WorkerResolveConfig {
         }
         let shared: OfThreads<SharedResolutionCache> = OfThreads::default();
         Some(WorkerResolveConfig {
-            options: (**options).clone(),
+            options: options.clone(),
             typings_location: String::new(),
             project_name: String::new(),
             extra_extensions: Vec::new(),
@@ -3607,7 +3608,7 @@ impl<'s> PrefetchWorker<'s> {
 /// on the worker's file system.
 struct WorkerResolver {
     resolver: DefaultResolver,
-    options: Rc<CompilerOptions>,
+    options: Arc<CompilerOptions>,
     /// The project reference redirects of `WorkerResolveConfig::references`,
     /// made on first use.
     redirects: RefCell<Vec<Option<Rc<WorkerRedirect>>>>,
@@ -3617,7 +3618,7 @@ struct WorkerResolver {
 /// parse worker: the reference's config name and options.
 struct WorkerRedirect {
     config_name: String,
-    options: Rc<CompilerOptions>,
+    options: Arc<CompilerOptions>,
     /// `traceResolution` of the reference: `options` does not have it.
     traces: bool,
 }
@@ -3627,7 +3628,7 @@ impl ModuleResolvedProjectReference for WorkerRedirect {
         &self.config_name
     }
 
-    fn compiler_options(&self) -> Option<Rc<CompilerOptions>> {
+    fn compiler_options(&self) -> Option<Arc<CompilerOptions>> {
         Some(self.options.clone())
     }
 }
@@ -3650,10 +3651,10 @@ impl ResolutionHost for WorkerResolutionHost {
 
 /// `options` for a worker resolver: the loader's resolver writes the
 /// traces; a worker makes none.
-fn worker_options(options: &CompilerOptions) -> Rc<CompilerOptions> {
+fn worker_options(options: &CompilerOptions) -> Arc<CompilerOptions> {
     let mut options = options.clone();
     options.trace_resolution = Tristate::Unknown;
-    Rc::new(options)
+    Arc::new(options)
 }
 
 impl WorkerResolver {

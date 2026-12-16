@@ -337,11 +337,15 @@ fn format_single_value(
     // PORT: Go `json.MarshalIndent(value, "", "")` with an empty prefix and
     // indent is plain `json.Marshal` (internal/json/json.go). The value
     // has the Go `any` marshaler, whose error is a text.
+    // SIZE: so `tsc` needs no code for the texts of the other errors.
     let mut b = String::new();
-    if let Err(JsonError::Text(err)) = value.marshal_json_to(&mut b) {
-        crate::core::go_panic(format!("should not happen: {err}"));
+    match value.marshal_json_to(&mut b) {
+        Ok(()) => b,
+        Err(JsonError::Text(err)) => {
+            crate::core::go_panic(format!("should not happen: {err}"));
+        }
+        Err(_) => crate::core::go_panic("should not happen".to_string()),
     }
-    b
 }
 
 // Go: execute/tsc/init.go:75 formatValueOrArray

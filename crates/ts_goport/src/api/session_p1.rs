@@ -2591,7 +2591,7 @@ impl Session {
                 .collect();
             let mut request = project::APICreateProgramRequest {
                 root_file_names,
-                compiler_options: Rc::new(compiler_options),
+                compiler_options: Arc::new(compiler_options),
                 ..Default::default()
             };
             if let Some(options) = &program_params.options {
@@ -2654,7 +2654,7 @@ impl Session {
                 program_id,
                 api_create_program_request: project::APICreateProgramRequest {
                     root_file_names,
-                    compiler_options: Rc::new(compiler_options),
+                    compiler_options: Arc::new(compiler_options),
                     ..Default::default()
                 },
             };
@@ -2909,7 +2909,7 @@ impl Session {
             crate::execute::build::parse_build_command_line(&params.root_names, &*build_sys);
         let mut created_orchestrator_response = CreateBuildOrchestratorResponse::default();
         if let Some(compiler_options) = &params.compiler_options {
-            command.compiler_options = Rc::new(compiler_options.clone());
+            command.compiler_options = Arc::new(compiler_options.clone());
         }
         if let Some(build_options) = &params.build_options {
             command.build_options = build_options.clone();

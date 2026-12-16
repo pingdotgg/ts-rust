@@ -118,7 +118,7 @@ pub struct Diagnostic {
 /// `ToString`. Example: `args![self.type_to_string(t), count]`.
 #[macro_export]
 macro_rules! args {
-    () => { ::std::vec::Vec::new() };
+    () => { $crate::core::no_args() };
     ($($arg:expr),* $(,)?) => {
         $crate::core::args_list([$($crate::core::Arg::text($arg)),*])
     };
@@ -163,6 +163,15 @@ arg_texts!(
     goport_cell::atom::Known,
     std::borrow::Cow<'_, str>
 );
+
+/// `args![]`.
+// SIZE: a call in the module. About 600 places write an empty list.
+#[cfg_attr(not(target_family = "wasm"), inline(always))]
+#[cfg_attr(target_family = "wasm", inline(never))]
+#[must_use]
+pub fn no_args() -> Vec<String> {
+    Vec::new()
+}
 
 /// The list of `args!`. A function, so that the 850 places with arguments are
 /// small.

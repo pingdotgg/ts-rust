@@ -1820,6 +1820,14 @@ mod tests {
             ));
 
             assert_eq!(clone_shaped::<Text, _>(&v), v);
+            // Copied fields free the old value; the others stay.
+            let mut copy = Node::default();
+            copy_fields::<Text, _>(&mut copy, &v, |field, _| field.name() == "nodes");
+            assert_eq!(copy.nodes, v.nodes);
+            copy.nodes.clear();
+            assert_eq!(copy, Node::default());
+            copy_fields::<Text, _>(&mut copy, &node(1), |_, _| true);
+            assert_eq!(copy, node(1));
             // The parts of a value that a typed change made, and `reset`.
             v.nodes.truncate(1);
             v.nodes.shrink_to_fit();

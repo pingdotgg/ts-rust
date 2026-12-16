@@ -683,6 +683,117 @@ unsafe impl GlobalAlloc for Alloc {
     }
 }
 
+/// `Alloc` in which a drop frees nothing: the allocator of the wasm module that
+/// npm/wasm ships.
+///
+/// Each run of `tsc` has its own instance of the module, and all its memory
+/// goes away with it. So all code that only frees goes out of the module (with
+/// scripts/wasm/std.patch, 8% of it). What a run must have back earlier goes
+/// through `give_back` or `Frees`, and a list that grows frees its old block.
+pub struct KeepAlloc;
+
+// SAFETY: as `Alloc`. `dealloc` does not have to free.
+unsafe impl GlobalAlloc for KeepAlloc {
+    #[inline(always)]
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        // SAFETY: as this function.
+        unsafe { Alloc.alloc(layout) }
+    }
+
+    #[inline(always)]
+    unsafe fn dealloc(&self, _: *mut u8, _: Layout) {}
+
+    #[inline(always)]
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        // SAFETY: as this function.
+        unsafe { Alloc.alloc_zeroed(layout) }
+    }
+
+    #[inline(always)]
+    unsafe fn realloc(&self, p: *mut u8, layout: Layout, new: usize) -> *mut u8 {
+        // SAFETY: as this function.
+        unsafe { Alloc.realloc(p, layout, new) }
+    }
+}
+
+/// Drops a value that owns one block of memory, and frees the block now.
+///
+/// A plain drop does the same, but not in the wasm module (`KeepAlloc`).
+#[inline]
+pub fn give_back<B: Block>(value: B) {
+    if cfg!(target_family = "wasm") {
+        value.free();
+    } else {
+        drop(value);
+    }
+}
+
+/// A type for `give_back` and `Frees`.
+pub trait Block {
+    /// Drops the value and frees its block.
+    fn free(self);
+}
+
+impl<T> Block for Vec<T> {
+    #[inline]
+    fn free(self) {
+        let mut list = std::mem::ManuallyDrop::new(self);
+        list.clear();
+        let block = list.spare_capacity_mut();
+        if size_of_val(block) != 0 {
+            // SAFETY: this is the block of the list, and nothing uses the
+            // list again.
+            unsafe { free_now(block.as_mut_ptr().cast(), Layout::for_value(block)) };
+        }
+    }
+}
+
+impl<T> Block for Box<[T]> {
+    #[inline]
+    fn free(self) {
+        self.into_vec().free();
+    }
+}
+
+impl<T> Block for Box<T> {
+    #[inline]
+    fn free(self) {
+        let value = Box::into_raw(self);
+        // SAFETY: the box owned the value and its block, and nothing uses
+        // them again.
+        unsafe {
+            value.drop_in_place();
+            if size_of::<T>() != 0 {
+                free_now(value.cast(), Layout::new::<T>());
+            }
+        }
+    }
+}
+
+impl Block for String {
+    #[inline]
+    fn free(self) {
+        self.into_bytes().free();
+    }
+}
+
+/// Frees a block of the global allocator now, also of `KeepAlloc`.
+///
+/// # Safety
+///
+/// As `GlobalAlloc::dealloc`.
+#[inline(always)]
+pub(crate) unsafe fn free_now(p: *mut u8, layout: Layout) {
+    if cfg!(target_family = "wasm") {
+        // SAFETY: as this function. The block is from `Alloc`, which is the
+        // allocator of each wasm program.
+        unsafe { free(p) }
+    } else {
+        // SAFETY: as this function.
+        unsafe { std::alloc::dealloc(p, layout) }
+    }
+}
+
 /// The same allocator for the C library of a static binary. Without these
 /// names, the linker adds the one of musl (8 KB) or of wasi-libc (11 KB).
 /// Not in the tests: they count what they use.

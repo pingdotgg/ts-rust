@@ -1284,7 +1284,7 @@ fn get_ambient_module_completions(
 ) -> Vec<String> {
     let ambient_modules = type_checker.get_ambient_modules();
     let mut non_relative_module_names = Vec::new();
-    for sym in ambient_modules {
+    for &sym in &ambient_modules {
         let module_name = get_ambient_module_name(sym);
         // PORT: Go `strings.HasPrefix` on Go bytes (`go_has_prefix`). The
         // fragment of a closed file can end in the raw bytes of a cut char,
@@ -1507,7 +1507,7 @@ fn get_supported_extensions_for_module_resolution(
     let mut extensions: Vec<String> = Vec::new();
     if let Some(checker) = checker {
         let ambient_modules = checker.get_ambient_modules();
-        for module in ambient_modules {
+        for &module in &ambient_modules {
             let name = get_ambient_module_name(module);
             if !name.starts_with("*.") || name.contains('/') {
                 continue;
