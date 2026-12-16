@@ -1015,7 +1015,11 @@ heap_struct! {
     // Go: checker/types.go:1468 ConditionalRoot
     /// Go `*ConditionalRoot`: a conditional type and all its instantiations
     /// share it.
-    pub struct ConditionalRootId: (28) {
+    pub struct ConditionalRootId: (40) [
+        /// PERF: no Go fields. The answers of `Checker::branch_type`.
+        true_type: TypeId = 28;
+        false_type: TypeId = 32;
+    ] {
         /// `*ast.ConditionalTypeNode`.
         node, set_node: Node = 0;
         check_type, set_check_type: TypeId = 4;
@@ -1024,6 +1028,9 @@ heap_struct! {
         outer_type_parameters, set_outer_type_parameters: List<TypeId> = 16;
         alias, set_alias: TypeAliasId = 20;
         // 24: the bits below.
+        /// The `lazy::changes` of `true_type` and `false_type`. Only for exact
+        /// mode: in a store nothing replaces them.
+        branch_changes, set_branch_changes: u32 = 36;
     }
 
     // Go: checker/types.go:1523 Signature
@@ -1090,6 +1097,9 @@ heap_bits! {
     distribution_dependent_known, set_distribution_dependent_known,
         put_distribution_dependent_known = 1;
     distribution_dependent, set_distribution_dependent, put_distribution_dependent = 2;
+    /// PERF: no Go field. The answer of a test of the nodes (`checkTuples` of
+    /// Go `getConditionalType`).
+    checks_tuples, set_checks_tuples = 3;
 }
 
 impl SignatureId {

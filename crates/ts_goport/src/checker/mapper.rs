@@ -7,6 +7,7 @@
 use crate::prelude::*;
 use goport_cell::frames::{FINAL, Time};
 use goport_cell::list::{List, Word};
+use goport_cell::small::SmallVec;
 
 // TypeMapperKind
 
@@ -185,6 +186,52 @@ impl MapperId {
         }
     }
 
+    /// True for a mapper that `map_plain` can read.
+    #[inline(always)]
+    #[must_use]
+    pub fn is_plain(self) -> bool {
+        self.is_list()
+            || self.data() == MapperData::Merged && self.m1().is_list() && self.m2().is_list()
+    }
+
+    #[inline(always)]
+    fn is_list(self) -> bool {
+        matches!(
+            self.data(),
+            MapperData::Simple | MapperData::Array | MapperData::ArrayToSingle
+        )
+    }
+
+    /// `Checker::mapper_map` of a plain mapper, which makes no type and runs
+    /// no function. Also the place of `t` in the sources, or `usize::MAX`. The
+    /// sources of a merged mapper are those of its first one.
+    #[inline]
+    #[must_use]
+    pub fn map_plain(self, t: TypeId) -> (usize, TypeId) {
+        if self.data() == MapperData::Merged {
+            let (place, t1) = self.m1().map_list(t);
+            return (place, self.m2().map_list(t1).1);
+        }
+        self.map_list(t)
+    }
+
+    /// `map_plain` of a mapper that is not merged.
+    #[inline]
+    fn map_list(self, t: TypeId) -> (usize, TypeId) {
+        if self.data() == MapperData::Simple {
+            return if self.source() == t {
+                (0, self.target())
+            } else {
+                (usize::MAX, t)
+            };
+        }
+        match self.sources().iter().position(|&s| s == t) {
+            Some(i) if self.data() == MapperData::Array => (i, self.targets()[i]),
+            Some(i) => (i, TypeId::of(self.b())),
+            None => (usize::MAX, t),
+        }
+    }
+
     // Go: checker/mapper.go:75 (*TypeMapper).MapsThisOnly
     #[must_use]
     pub fn maps_this_only(self) -> bool {
@@ -315,20 +362,54 @@ impl Checker {
     }
 
     // Go: checker/mapper.go:110 mapTypeWithCompositeMapper
-    pub fn map_type_with_composite_mapper(
+    /// Go `mapTypeWithCompositeMapper` of each type parameter of a
+    /// declaration. `out` is empty.
+    // PERF: not the return value. The move of a small vector reads in 16 byte
+    // parts what was just written in 4 byte parts, and the processor waits
+    // (half of the time of this function).
+    pub fn map_type_parameters(
         &mut self,
-        t: TypeId,
+        type_parameters: List<TypeId>,
         m1: MapperId,
         m2: MapperId,
-    ) -> TypeId {
-        if m1.is_nil() {
-            return self.get_mapped_type(t, m2);
+        out: &mut SmallVec<[TypeId; 8]>,
+    ) {
+        out.reserve(type_parameters.len());
+        let (mut next1, mut next2) = (0, 0);
+        for t in type_parameters {
+            debug_assert_eq!(t, self.get_non_distributed_type_parameter(t));
+            let t1 = if m1.is_some() {
+                self.map_in_order(m1, t, &mut next1)
+            } else {
+                t
+            };
+            out.push(if t1 != t {
+                self.instantiate_type(t1, m2)
+            } else {
+                self.map_in_order(m2, t, &mut next2)
+            });
         }
-        let t1 = self.get_mapped_type(t, m1);
-        if t1 != t {
-            return self.instantiate_type(t1, m2);
+    }
+
+    /// `mapper_map` for a caller that maps the type parameters of a
+    /// declaration, one after the other. `next` starts at 0: the place after
+    /// the last hit.
+    // PERF: most mappers have these type parameters in the same order.
+    #[inline]
+    fn map_in_order(&mut self, m: MapperId, t: TypeId, next: &mut usize) -> TypeId {
+        if m.data() != MapperData::Array {
+            return self.mapper_map(m, t);
         }
-        self.get_mapped_type(t, m2)
+        let sources = m.sources();
+        if sources.get(*next) != Some(&t) {
+            match sources.iter().position(|&s| s == t) {
+                Some(i) => *next = i,
+                None => return t,
+            }
+        }
+        debug_assert_eq!(sources.iter().position(|&s| s == t), Some(*next));
+        *next += 1;
+        m.targets()[*next - 1]
     }
 
     // Go: checker/mapper.go:121 mergeTypeMappers

@@ -184,14 +184,14 @@ pub struct ClearMap<K, V> {
     /// Keys of the current generation.
     used: usize,
     /// Never 0: new slots have generation 0, so they are empty.
-    pub(crate) generation: u32,
+    pub(crate) generation: u16,
 }
 
 #[derive(Clone, Copy, Default)]
 struct ClearSlot<K, V> {
     key: K,
     value: V,
-    generation: u32,
+    generation: u16,
 }
 
 impl<K, V> Default for ClearMap<K, V> {
@@ -263,7 +263,7 @@ impl<K: FlatKey + Default, V: Copy + Default> ClearMap<K, V> {
         self.used = 0;
         self.generation = self.generation.wrapping_add(1);
         if self.generation == 0 {
-            // After 2^32 - 1 clears, old slots would match a generation again.
+            // After 2^16 - 1 clears, old slots would match a generation again.
             self.slots.fill(ClearSlot::default());
             self.generation = 1;
         }

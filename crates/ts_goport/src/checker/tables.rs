@@ -13,7 +13,7 @@
 
 use crate::checker::flat_map::{FlatKey, FlatMap};
 use crate::checker::frames::UnionProperty;
-use crate::checker::relater_p1::{CacheKeyMap, PlainRelationKey, fold_mul};
+use crate::checker::relater_p1::{CacheKeyMap, fold_mul};
 use crate::prelude::*;
 use goport_cell::cost::CostId;
 use goport_cell::fact::Fact;
@@ -112,7 +112,6 @@ keys! {
     InstantiationExpressionKey: |k| [pair(k.node_id, k.type_id), 0];
     EnumRelationKey: |k| [pair(k.source_id, k.target_id), 0];
     UnionProperty: |k| [pair(k.t, k.name), k.without_augment.into()];
-    PlainRelationKey: |k| [pair(k.source, k.target), k.intersection_state.into()];
     UnionOfUnionKey: |k| {
         let mut key = KeyBuilder::default();
         key.write_type(k.id1);
@@ -780,14 +779,6 @@ pub(super) mod tests {
             EnumRelationKey {
                 source_id: SymbolId::of(source),
                 target_id: SymbolId::of(target),
-            }
-        });
-        check::<FlatMap<PlainRelationKey, RelationComparisonResult>>(|i| {
-            let (source, target) = two(i / 4);
-            PlainRelationKey {
-                source,
-                target,
-                intersection_state: i % 4,
             }
         });
         check::<FxHashMap<UnionProperty, SymbolId>>(|i| {

@@ -805,6 +805,24 @@ impl Checker {
         SymbolId::NIL
     }
 
+    /// True when `get_property_of_type_ex` of the apparent type of `t` gives
+    /// nil with a few reads. `name` is that of a `TableKey`. Else unknown.
+    // PERF, not in Go.
+    #[inline(always)]
+    pub(super) fn lacks_property(
+        &mut self,
+        t: TypeId,
+        name: Option<Name>,
+        skip_object_function_property_augment: bool,
+    ) -> bool {
+        let Some(name) = name else { return false };
+        let members = plain_object_members(t);
+        members.is_some()
+            && members.layout_members().get(name).is_nil()
+            && (skip_object_function_property_augment
+                || self.augment_lookups_miss(t, members, &name))
+    }
+
     /// True when Go's lookups of `name` in the function type of `t` and in
     /// Object give nil, by the filters of their member names. `resolved` are
     /// the members of `t`. False when a
@@ -1879,7 +1897,7 @@ impl Checker {
         }
         let slot = CachedSignature(CachedSignatureKey {
             sig: signature,
-            key: *SIGNATURE_KEY_ERASED,
+            key: SIGNATURE_KEY_ERASED,
         });
         let mut erased = self.get(slot);
         if erased.is_nil() {
@@ -1900,7 +1918,7 @@ impl Checker {
         }
         let slot = CachedSignature(CachedSignatureKey {
             sig: signature,
-            key: *SIGNATURE_KEY_CANONICAL,
+            key: SIGNATURE_KEY_CANONICAL,
         });
         let mut canonical = self.get(slot);
         if canonical.is_nil() {
@@ -1946,7 +1964,7 @@ impl Checker {
         }
         let slot = CachedSignature(CachedSignatureKey {
             sig: signature,
-            key: *SIGNATURE_KEY_BASE,
+            key: SIGNATURE_KEY_BASE,
         });
         let cached = self.get(slot);
         if cached.is_some() {
