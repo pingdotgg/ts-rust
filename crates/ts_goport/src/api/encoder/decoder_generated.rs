@@ -219,7 +219,6 @@ impl AstDecoder<'_> {
             | SyntaxKind::ConstructorKeyword
             | SyntaxKind::DeclareKeyword
             | SyntaxKind::GetKeyword
-            | SyntaxKind::ImmediateKeyword
             | SyntaxKind::InferKeyword
             | SyntaxKind::IsKeyword
             | SyntaxKind::KeyOfKeyword
@@ -322,14 +321,15 @@ impl AstDecoder<'_> {
             SyntaxKind::CaseBlock => Ok(self
                 .factory
                 .new_case_block(self.single_node_list_child(child_indices))),
-            SyntaxKind::CaseClause | SyntaxKind::DefaultClause => {
+            SyntaxKind::CaseClause => {
                 let mut it = new_child_iter(child_indices);
                 let expression = self.node_at(it.next_if(mask, 0));
                 let statements = self.node_list_at(it.next_if(mask, 1));
-                Ok(self
-                    .factory
-                    .new_case_or_default_clause(kind, expression, statements))
+                Ok(self.factory.new_case_clause(expression, statements))
             }
+            SyntaxKind::DefaultClause => Ok(self
+                .factory
+                .new_default_clause(self.single_node_list_child(child_indices))),
             SyntaxKind::ThrowStatement => Ok(self
                 .factory
                 .new_throw_statement(self.single_child(child_indices))),

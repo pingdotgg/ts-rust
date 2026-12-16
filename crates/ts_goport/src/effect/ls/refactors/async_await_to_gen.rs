@@ -250,9 +250,7 @@ mod tests {
             payload
                 .downcast_ref::<crate::core::GoPanic>()
                 .map(|p| p.message.as_str()),
-            Some(
-                "interface conversion: ast.nodeData is *ast.CatchClause, not *ast.VariableDeclarationList"
-            )
+            Some("Invalid node cast to VariableDeclarationList")
         );
     }
 }

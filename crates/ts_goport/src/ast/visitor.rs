@@ -330,7 +330,12 @@ fn visit_child_token(v: &mut dyn NodeVisitor<'_>, node: Node) -> Node {
     }
 }
 
-// Go: ast/visitor.go:232 visitNodes
+// Go: ast/visitor.go:195 requiredChild
+fn removed_required_child() -> ! {
+    panic!("Visitor returned nil for a required child")
+}
+
+// Go: ast/visitor.go:240 visitNodes
 fn visit_child_nodes(v: &mut dyn NodeVisitor<'_>, nodes: NodeList) -> NodeList {
     match v.hook_nodes(nodes) {
         Some(visited) => visited,
@@ -340,8 +345,8 @@ fn visit_child_nodes(v: &mut dyn NodeVisitor<'_>, nodes: NodeList) -> NodeList {
 
 /// The word of the visited field `word`. `hook` is its code in the child
 /// table: Go has one of the unexported `visit*` methods for it.
-// Go: ast/visitor.go:211 visitIterationBody, :218 visitFunctionBody, :239
-// visitModifiers, :246 visitParameters, :253 visitTopLevelStatements
+// Go: ast/visitor.go:219 visitIterationBody, :226 visitFunctionBody, :247
+// visitModifiers, :254 visitParameters, :261 visitTopLevelStatements
 fn visit_child(v: &mut dyn NodeVisitor<'_>, hook: u32, word: u32) -> u32 {
     let (node, list) = (Node::of(word), NodeList::of(word));
     match (hook, v.emit_context()) {
@@ -362,9 +367,13 @@ fn visit_child(v: &mut dyn NodeVisitor<'_>, hook: u32, word: u32) -> u32 {
             }
         }
         (hook::SLICE, _) => {
-            // Go `core.SameMap(nodes, v.visitNode)`: nil results stay.
+            // Go `core.SameMap(nodes, ..)`: no element can go away.
             let old = list.nodes();
-            let new: Vec<Node> = old.iter().map(|n| visit_child_node(v, n)).collect();
+            let visit = |n| match visit_child_node(v, n) {
+                Node::NIL => removed_required_child(),
+                visited => visited,
+            };
+            let new: Vec<Node> = old.iter().map(visit).collect();
             if old.iter().eq(new.iter().copied()) {
                 word
             } else {
@@ -394,7 +403,7 @@ pub fn visit_fields(
         slots.remove_types(node);
     }
     let name_offset = usize::from(NAME[node.class()]);
-    for (i, (hook, _)) in node.visit_slots() {
+    for (i, (hook, _)) in node.child_slots().enumerate() {
         let word = slots.words()[i];
         slots.words()[i] = match (hook, modifiers, name) {
             (hook::MODIFIERS, Some(modifiers), _) => modifiers.bits(),
@@ -407,22 +416,30 @@ pub fn visit_fields(
     v.factory().update(node, slots.words())
 }
 
-// Go: ast/visitor.go:186 VisitEachChild, ast/ast_generated.go:9114 (n *Node) VisitEachChild
+// Go: ast/visitor.go:187 VisitEachChild, ast/ast_generated.go:9114 (n *Node) VisitEachChild
 /// Visits each child field of a Node, nil fields too, possibly returning a new
-/// Node of the same kind in its place.
+/// Node of the same kind in its place. Panics when the visit of a required
+/// child that is there returns nil.
 pub fn visit_each_child(v: &mut dyn NodeVisitor<'_>, node: Node) -> Node {
     if is_source_file(node) {
-        // Go: ast/ast.go:2519 (*SourceFile) VisitEachChild
-        let statements = visit_child(v, hook::TOP_LEVEL_STATEMENTS, node.statement_list().bits());
-        let end = visit_child_token(v, node.end_of_file_token());
+        // Go: ast/ast.go:2720 (*SourceFile) VisitEachChild
+        let (old_statements, old_end) = (node.statement_list().bits(), node.end_of_file_token());
+        let statements = visit_child(v, hook::TOP_LEVEL_STATEMENTS, old_statements);
+        let end = visit_child_token(v, old_end);
+        if statements == 0 && old_statements != 0 || end.is_nil() && old_end.is_some() {
+            removed_required_child();
+        }
         return v
             .factory()
             .update_source_file(node, NodeList::of(statements), end);
     }
     let mut slots = NodeSlots::of(node);
     let mut changed = false;
-    for (i, (hook, word)) in node.visit_slots() {
+    for (i, (hook, word)) in node.child_slots().enumerate() {
         let visited = visit_child(v, hook, word);
+        if visited == 0 && word != 0 && node.is_required_child(i) {
+            removed_required_child();
+        }
         slots.words()[i] = visited;
         changed |= visited != word;
     }

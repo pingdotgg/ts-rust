@@ -1,0 +1,719 @@
+{
+  "ajv": {
+    "repo": "https://github.com/ajv-validator/ajv",
+    "commit": "f177fe323420ccb23e1a79445fd470cbf80aee7c",
+    "install": "npm install --ignore-scripts --no-audit --no-fund --before=2026-12-14",
+    "files": {
+      "tsconfig.ts7.json": {
+        "extends": "./tsconfig.json",
+        "compilerOptions": {
+          "moduleResolution": "bundler"
+        }
+      },
+      "spec/tsconfig.ts7.json": {
+        "extends": "./tsconfig.json",
+        "compilerOptions": {
+          "moduleResolution": "bundler"
+        }
+      }
+    },
+    "configs": {
+      "root": "tsconfig.json",
+      "root.ts7": "tsconfig.ts7.json",
+      "spec.ts7": "spec/tsconfig.ts7.json"
+    }
+  },
+  "angular": {
+    "repo": "https://github.com/angular/angular",
+    "commit": "c7c387d5450cab4956a48fae86438aa2d794c325",
+    "install": "pnpm install --frozen-lockfile --ignore-scripts",
+    "after": "ts7() { for f; do sed -E -e '/\"(baseUrl|downlevelIteration)\":/d' -e 's/\"moduleResolution\": \"([Nn]ode|node10)\"/\"moduleResolution\": \"bundler\"/' -e 's/\"target\": \"(es|ES)5\"/\"target\": \"es2015\"/' -e 's/\"esModuleInterop\": false/\"esModuleInterop\": true/' \"$f\" > \"${f%.json}.ts7.json\"; done; }; ts7 packages/tsconfig.json packages/zone.js/tsconfig.json packages/examples/upgrade/tsconfig.json devtools/tsconfig.json modules/tsconfig.json modules/benchmarks/tsconfig.json vscode-ng-language-service/tsconfig.json; sed -i 's#\"\\./#\"../#' packages/tsconfig.ts7.json",
+    "configs": {
+      "packages.ts7": "packages/tsconfig.ts7.json",
+      "packages.build": "packages/tsconfig-build.json",
+      "packages.saucelabs": "packages/tsconfig-legacy-saucelabs.json",
+      "core.build": {
+        "config": "packages/core/tsconfig-build.json",
+        "known": {
+          "inc": [
+            "first .real/info.json",
+            "main too: after an edit the build info of Go has a few more entries in missingPackageJsons (2 to 13). All other keys are equal, without the signatures"
+          ]
+        }
+      },
+      "core.schematics": {
+        "config": "packages/core/schematics/tsconfig.json",
+        "known": {
+          "inc": [
+            "first .real/info.json",
+            "main too: after an edit the build info of Go has a few more entries in missingPackageJsons (2 to 13). All other keys are equal, without the signatures"
+          ]
+        }
+      },
+      "core.strict-types": "packages/core/test/strict_types/tsconfig.json",
+      "core.render3": "packages/core/test/render3/es2015-tsconfig.json",
+      "core.image-e2e": "packages/core/test/bundling/image-directive/e2e/tsconfig-e2e.json",
+      "compiler-cli": {
+        "config": "packages/compiler-cli/tsconfig.json",
+        "known": {
+          "inc": [
+            "first .real/info.json",
+            "main too: after an edit the build info of Go has a few more entries in missingPackageJsons (2 to 13). All other keys are equal, without the signatures"
+          ]
+        }
+      },
+      "compiler-cli.prep": {
+        "config": "packages/compiler-cli/preprocessor/tsconfig.json",
+        "known": {
+          "inc": [
+            "first .real/info.json",
+            "main too: after an edit the build info of Go has a few more entries in missingPackageJsons (2 to 13). All other keys are equal, without the signatures"
+          ]
+        }
+      },
+      "router": {
+        "config": "packages/router/tsconfig.json",
+        "known": {
+          "inc": [
+            "first .real/info.json",
+            "main too: after an edit the build info of Go has a few more entries in missingPackageJsons (2 to 13). All other keys are equal, without the signatures"
+          ]
+        }
+      },
+      "router.test": "packages/router/test/tsconfig-test.json",
+      "service-worker": "packages/service-worker/tsconfig.json",
+      "language-service": "packages/language-service/tsconfig.json",
+      "language-service.legacy": "packages/language-service/test/legacy/project/tsconfig.json",
+      "benchpress": "packages/benchpress/tsconfig.json",
+      "examples": "packages/examples/tsconfig.json",
+      "examples.upgrade.ts7": "packages/examples/upgrade/tsconfig.ts7.json",
+      "zone.ts7": "packages/zone.js/tsconfig.ts7.json",
+      "zone.typings": "packages/zone.js/test/typings/tsconfig.json",
+      "localize-tools": "packages/localize/tools/tsconfig.json",
+      "tslint": "tsconfig-tslint.json",
+      "adev": "adev/tsconfig.json",
+      "adev.app": "adev/tsconfig.app.json",
+      "adev.spec": "adev/tsconfig.spec.json",
+      "adev.shared-docs": {
+        "config": "adev/shared-docs/tsconfig.json",
+        "known": {
+          "inc": [
+            "first .real/info.json",
+            "main too: after an edit the build info of Go has a few more entries in missingPackageJsons (2 to 13). All other keys are equal, without the signatures"
+          ]
+        }
+      },
+      "dev-app": "dev-app/tsconfig.app.json",
+      "devtools.ts7": "devtools/tsconfig.ts7.json",
+      "modules.ts7": "modules/tsconfig.ts7.json",
+      "benchmarks.ts7": "modules/benchmarks/tsconfig.ts7.json",
+      "ls-server": "ngp-vscode-ng-language-service/server/tsconfig.json",
+      "ls-extension": "ngp-vscode-ng-language-service/tsconfig.json",
+      "vscode-ext.ts7": "vscode-ng-language-service/tsconfig.ts7.json",
+      "scripts": "scripts/tsconfig.json",
+      "tools": "tools/tsconfig.json",
+      "tools.js": "tools/jsconfig.json",
+      "i-animations": "integration/animations/tsconfig.json",
+      "i-platform-server": "integration/platform-server-zoneless/tsconfig.json"
+    }
+  },
+  "apollo-client": {
+    "repo": "https://github.com/apollographql/apollo-client",
+    "commit": "21609f562bf6201b9170771263462c659d2bf077",
+    "install": "npm ci --ignore-scripts --no-audit --no-fund && cd integration-tests && pnpm install --frozen-lockfile --ignore-scripts",
+    "after": "ts7() { for f; do sed -E -e '/\"(baseUrl|downlevelIteration)\":/d' -e 's/\"moduleResolution\": \"([Nn]ode|node10)\"/\"moduleResolution\": \"bundler\"/' -e 's/\"target\": \"(es|ES)5\"/\"target\": \"es2015\"/' -e 's/\"esModuleInterop\": false/\"esModuleInterop\": true/' \"$f\" > \"${f%.json}.ts7.json\"; done; }; ts7 tsconfig.tests.json integration-tests/{next,cra5,wrapping-library}/tsconfig.json; sed -i 's/\"moduleResolution\": \"Node\"/\"moduleResolution\": \"bundler\"/' tsconfig.tests.ts7.json; $TSC -b integration-tests/type-tests || true",
+    "configs": {
+      "root": "tsconfig.json",
+      "tests": "tsconfig.tests.json",
+      "tests.ts7": "tsconfig.tests.ts7.json",
+      "config": "config/tsconfig.json",
+      "docs": "docs/tsconfig.json",
+      "js": "jsconfig.json",
+      "codegen": "codegen/tsconfig.json",
+      "eslint-rules": "eslint-local-rules/tsconfig.json",
+      "memory": "scripts/memory/tsconfig.json",
+      "codemod-ac4": "scripts/codemods/ac3-to-ac4/tsconfig.json",
+      "codemod-ac4.build": "scripts/codemods/ac3-to-ac4/tsconfig.build.json",
+      "types": {
+        "config": "integration-tests/type-tests/tsconfig.json",
+        "edit": "src/cache/index.ts",
+        "time": false
+      },
+      "types.src": "integration-tests/type-tests/tsconfig.src.json",
+      "types.modern": "integration-tests/type-tests/signatures/modern/tsconfig.json",
+      "types.classic": "integration-tests/type-tests/signatures/classic/tsconfig.json",
+      "types.cache-invalid": "integration-tests/type-tests/cacheOverride/invalid/tsconfig.json",
+      "types.scalars": "integration-tests/type-tests/customScalars/differentTypes/tsconfig.json",
+      "types.scalars-any": "integration-tests/type-tests/customScalars/all-any/matchingTypes/tsconfig.json",
+      "types.options": "integration-tests/type-tests/defaultOptions/unions/tsconfig.json",
+      "types.from-option": "integration-tests/type-tests/fromOptionValue/override/tsconfig.json",
+      "vite": "integration-tests/vite/tsconfig.json",
+      "vite-swc": "integration-tests/vite-swc/tsconfig.json",
+      "next.ts7": "integration-tests/next/tsconfig.ts7.json",
+      "cra5.ts7": "integration-tests/cra5/tsconfig.ts7.json",
+      "wrapping-library.ts7": "integration-tests/wrapping-library/tsconfig.ts7.json",
+      "peerdeps-tsc": "integration-tests/peerdeps-tsc/tsconfig.json"
+    }
+  },
+  "arktype": {
+    "repo": "https://github.com/arktypeio/arktype",
+    "commit": "3a8db61d7eb77914af8885972f7df9f0528d0b9d",
+    "install": "pnpm install --frozen-lockfile --ignore-scripts",
+    "configs": {
+      "root": {
+        "config": "tsconfig.json",
+        "skip": {
+          "strict": "--noErrorTruncation: Go needs more than 28 GB (killed), ours at most 1.6 GB. Without this flag the texts of Go, main and ours are equal"
+        }
+      },
+      "docs": {
+        "config": "ark/docs/tsconfig.json",
+        "known": {
+          "inc": [
+            "first .real/info.json",
+            "main too: after an edit the build info of Go has a few more entries in missingPackageJsons (2 to 13). All other keys are equal, without the signatures"
+          ]
+        }
+      },
+      "repo.esm": "ark/repo/tsconfig.esm.json",
+      "repo.js": "ark/repo/tsconfig.js.json",
+      "repo.dts": {
+        "config": "ark/repo/tsconfig.dts.json",
+        "skip": {
+          "strict": "--noErrorTruncation: Go needs more than 28 GB (killed), ours at most 1.6 GB. Without this flag the texts of Go, main and ours are equal"
+        }
+      },
+      "repo.tsup": {
+        "config": "ark/repo/tsconfig.tsup.json",
+        "skip": {
+          "strict": "--noErrorTruncation: Go needs more than 28 GB (killed), ours at most 1.6 GB. Without this flag the texts of Go, main and ours are equal"
+        }
+      },
+      "util.base": "ark/util/tsconfig.base.json",
+      "aot.declared": "ark/aot/__tests__/declared/tsconfig.json",
+      "aot.cycles": "ark/aot/__tests__/declaredCycles/tsconfig.json",
+      "aot.collision": "ark/aot/__tests__/declaredCollision/tsconfig.json",
+      "aot.exact": "ark/aot/__tests__/declaredExact/tsconfig.json",
+      "aot.layouts": "ark/aot/__tests__/declaredLayouts/tsconfig.json",
+      "aot.layouts.composite": "ark/aot/__tests__/declaredLayouts/tsconfig.composite.json",
+      "aot.layouts.broken": "ark/aot/__tests__/declaredLayouts/tsconfig.broken.json",
+      "aot.layouts.outDir": "ark/aot/__tests__/declaredLayouts/tsconfig.outDir.json",
+      "aot.layouts.outside": "ark/aot/__tests__/declaredLayouts/tsconfig.outside.json",
+      "aot.libraries": "ark/aot/__tests__/declaredLibraries/tsconfig.json",
+      "aot.libraries.declaration": "ark/aot/__tests__/declaredLibraries/tsconfig.declaration.json",
+      "aot.libraries.isolated": "ark/aot/__tests__/declaredLibraries/tsconfig.isolated.json",
+      "aot.emitted": "ark/aot/__tests__/emitted/tsconfig.json",
+      "aot.emitted.inline": "ark/aot/__tests__/emitted/tsconfig.inline.json",
+      "aot.emitted.rejected": "ark/aot/__tests__/emitted/tsconfig.rejected.json",
+      "aot.unloadable": "ark/aot/__tests__/unloadableTsconfig/tsconfig.json",
+      "compat": "ark/repo/tsCompat/tsconfig.json",
+      "compat.loose": "ark/repo/tsCompat/tsconfig.loose.json",
+      "compat.meta": "ark/repo/tsCompat/tsconfig.meta.json",
+      "compat.attest": "ark/repo/tsCompat/tsconfig.attest.json",
+      "compat.workers": "ark/repo/tsCompat/tsconfig.workers.json",
+      "bench.typia": "ark/repo/bench/tsconfig.typia.json"
+    }
+  },
+  "biome": {
+    "repo": "https://github.com/biomejs/biome",
+    "commit": "f634a7c65fa9f28ed701b72ba7e7b95dad245ea1",
+    "sparse": [
+      "/*.json",
+      "/*.yaml",
+      "/.npmrc",
+      "/packages"
+    ],
+    "install": "pnpm install --frozen-lockfile --ignore-scripts",
+    "after": "ts7() { for f; do sed -E -e '/\"(baseUrl|downlevelIteration)\":/d' -e 's/\"moduleResolution\": \"([Nn]ode|node10)\"/\"moduleResolution\": \"bundler\"/' -e 's/\"target\": \"(es|ES)5\"/\"target\": \"es2015\"/' -e 's/\"esModuleInterop\": false/\"esModuleInterop\": true/' \"$f\" > \"${f%.json}.ts7.json\"; done; }; ts7 packages/tailwindcss-config-analyzer/tsconfig.json",
+    "configs": {
+      "js-api": "packages/@biomejs/js-api/tsconfig.json",
+      "backend-jsonrpc": "packages/@biomejs/backend-jsonrpc/tsconfig.json",
+      "runtime": "packages/@biomejs/runtime/tsconfig.json",
+      "prettier-compare": "packages/prettier-compare/tsconfig.json",
+      "tailwind": "packages/tailwindcss-config-analyzer/tsconfig.json",
+      "tailwind.ts7": "packages/tailwindcss-config-analyzer/tsconfig.ts7.json"
+    }
+  },
+  "date-fns": {
+    "repo": "https://github.com/date-fns/date-fns",
+    "commit": "a9739fb3e5384a810e90d7376446f6d84ecc5029",
+    "install": "pnpm install --frozen-lockfile --ignore-scripts",
+    "after": "$TSC -b tsconfig.json || true",
+    "configs": {
+      "root": {
+        "config": "tsconfig.json",
+        "edit": "pkgs/utc/src/index.ts",
+        "time": false
+      },
+      "core": "pkgs/core/tsconfig.json",
+      "core.dist": "pkgs/core/tsconfig.dist.json",
+      "docs": "pkgs/docs/tsconfig.json",
+      "docs.lib": "pkgs/docs/tsconfig.lib.json",
+      "utc": "pkgs/utc/tsconfig.json",
+      "utc.dist": "pkgs/utc/tsconfig.dist.json",
+      "tz": "pkgs/tz/tsconfig.json",
+      "tz.dist": "pkgs/tz/tsconfig.dist.json",
+      "tz.engines": "pkgs/tz/test/engines/tsconfig.json",
+      "tz.playground": "pkgs/tz/playground/tsconfig.json",
+      "dev": "pkgs/dev/tsconfig.json",
+      "ex-cts": "pkgs/core/examples/cts/tsconfig.json",
+      "ex-ts": "pkgs/core/examples/ts/tsconfig.json",
+      "ex-vite": "pkgs/core/examples/vite/tsconfig.json"
+    }
+  },
+  "definitelytyped": {
+    "repo": "https://github.com/DefinitelyTyped/DefinitelyTyped",
+    "commit": "7c49b7319747254755203414379d75a3095785a1",
+    "sparse": [
+      "/package.json",
+      "/pnpm-workspace.yaml",
+      "/types/node",
+      "/types/express",
+      "/types/express-serve-static-core",
+      "/types/serve-static",
+      "/types/body-parser",
+      "/types/connect",
+      "/types/send",
+      "/types/qs",
+      "/types/http-errors",
+      "/types/cors",
+      "/types/express-session",
+      "/types/multer",
+      "/types/react",
+      "/types/react-dom",
+      "/types/jquery",
+      "/types/lodash",
+      "/types/lodash-es",
+      "/types/three",
+      "/types/openui5",
+      "/types/office-js",
+      "/types/google-apps-script",
+      "/types/chrome",
+      "/types/p5",
+      "/types/google.maps",
+      "/types/selenium-webdriver",
+      "/types/sharepoint",
+      "/types/vscode",
+      "/types/xrm",
+      "/types/jasmine",
+      "/types/es-abstract",
+      "/types/facebook-nodejs-business-sdk",
+      "/types/ramda",
+      "/types/underscore",
+      "/types/jest",
+      "/types/mocha",
+      "/types/sinon",
+      "/types/bluebird",
+      "/types/d3",
+      "/types/leaflet",
+      "/types/babel__traverse",
+      "/types/aws-lambda",
+      "/types/koa",
+      "/types/react-table",
+      "/types/react-redux",
+      "/types/draft-js",
+      "/types/enzyme",
+      "/types/angular",
+      "/types/backbone",
+      "/types/jsdom",
+      "/types/plotly.js",
+      "/types/ember",
+      "/types/ember__object",
+      "/types/redux-form",
+      "/types/react-virtualized",
+      "/types/relay-runtime",
+      "/types/react-relay",
+      "/types/fabric",
+      "/types/firefox-webext-browser",
+      "/types/winrt",
+      "/types/dojo",
+      "/types/kendo-ui",
+      "/types/meteor",
+      "/types/async",
+      "/types/styled-components"
+    ],
+    "install": "pnpm install --ignore-scripts --filter './types/**'",
+    "configs": {
+      "node": "types/node/tsconfig.json",
+      "node.dom": "types/node/tsconfig.dom.json",
+      "node.non-dom": "types/node/tsconfig.non-dom.json",
+      "node.webworker": "types/node/tsconfig.webworker.json",
+      "express": "types/express/tsconfig.json",
+      "express-serve-static-core": "types/express-serve-static-core/tsconfig.json",
+      "serve-static": "types/serve-static/tsconfig.json",
+      "body-parser": "types/body-parser/tsconfig.json",
+      "connect": "types/connect/tsconfig.json",
+      "send": "types/send/tsconfig.json",
+      "qs": "types/qs/tsconfig.json",
+      "http-errors": "types/http-errors/tsconfig.json",
+      "cors": "types/cors/tsconfig.json",
+      "express-session": "types/express-session/tsconfig.json",
+      "multer": "types/multer/tsconfig.json",
+      "react": "types/react/tsconfig.json",
+      "react-dom": "types/react-dom/tsconfig.json",
+      "jquery": "types/jquery/tsconfig.json",
+      "lodash": "types/lodash/tsconfig.json",
+      "lodash-es": "types/lodash-es/tsconfig.json",
+      "three": "types/three/tsconfig.json",
+      "openui5": "types/openui5/tsconfig.json",
+      "office-js": "types/office-js/tsconfig.json",
+      "google-apps-script": "types/google-apps-script/tsconfig.json",
+      "chrome": "types/chrome/tsconfig.json",
+      "p5": "types/p5/tsconfig.json",
+      "google.maps": "types/google.maps/tsconfig.json",
+      "selenium-webdriver": "types/selenium-webdriver/tsconfig.json",
+      "sharepoint": "types/sharepoint/tsconfig.json",
+      "vscode": "types/vscode/tsconfig.json",
+      "xrm": "types/xrm/tsconfig.json",
+      "jasmine": "types/jasmine/tsconfig.json",
+      "es-abstract": "types/es-abstract/tsconfig.json",
+      "facebook-nodejs-business-sdk": "types/facebook-nodejs-business-sdk/tsconfig.json",
+      "ramda": "types/ramda/tsconfig.json",
+      "underscore": "types/underscore/tsconfig.json",
+      "jest": "types/jest/tsconfig.json",
+      "mocha": "types/mocha/tsconfig.json",
+      "sinon": "types/sinon/tsconfig.json",
+      "bluebird": "types/bluebird/tsconfig.json",
+      "d3": "types/d3/tsconfig.json",
+      "leaflet": "types/leaflet/tsconfig.json",
+      "babel__traverse": "types/babel__traverse/tsconfig.json",
+      "aws-lambda": "types/aws-lambda/tsconfig.json",
+      "koa": "types/koa/tsconfig.json",
+      "react-table": "types/react-table/tsconfig.json",
+      "react-redux": "types/react-redux/tsconfig.json",
+      "draft-js": "types/draft-js/tsconfig.json",
+      "enzyme": "types/enzyme/tsconfig.json",
+      "angular": "types/angular/tsconfig.json",
+      "backbone": "types/backbone/tsconfig.json",
+      "jsdom": "types/jsdom/tsconfig.json",
+      "plotly.js": "types/plotly.js/tsconfig.json",
+      "ember": "types/ember/tsconfig.json",
+      "ember__object": "types/ember__object/tsconfig.json",
+      "redux-form": "types/redux-form/tsconfig.json",
+      "react-virtualized": "types/react-virtualized/tsconfig.json",
+      "relay-runtime": "types/relay-runtime/tsconfig.json",
+      "react-relay": "types/react-relay/tsconfig.json",
+      "fabric": "types/fabric/tsconfig.json",
+      "firefox-webext-browser": "types/firefox-webext-browser/tsconfig.json",
+      "winrt": "types/winrt/tsconfig.json",
+      "dojo": "types/dojo/tsconfig.json",
+      "kendo-ui": "types/kendo-ui/tsconfig.json",
+      "meteor": "types/meteor/tsconfig.json",
+      "async": "types/async/tsconfig.json",
+      "styled-components": "types/styled-components/tsconfig.json"
+    }
+  },
+  "drizzle-orm": {
+    "repo": "https://github.com/drizzle-team/drizzle-orm",
+    "commit": "3bcb6a27ec1f4f1602aeeb0af2f5aec61010d72d",
+    "install": "pnpm install --frozen-lockfile --ignore-scripts",
+    "files": {
+      "real-types.mjs": "// The dist folders of the packages, only with types (the build of the repo needs TypeScript 5 and a Prisma client).\nimport { execFileSync } from \"node:child_process\";\nimport fs from \"node:fs\";\nimport path from \"node:path\";\nfor (const name of [\"orm\", \"seed\", \"zod\", \"valibot\", \"typebox\", \"arktype\"].map((n) => `drizzle-${n}`)) {\n  const flags = \"-p tsconfig.build.json --noEmit false --noEmitOnError false --declaration --emitDeclarationOnly --rootDir src --outDir dist\";\n  try { execFileSync(process.env.TSC, flags.split(\" \"), { cwd: name, stdio: \"inherit\" }); } catch { /* errors: the types are there */ }\n  const dist = path.resolve(name, \"dist\"), entries = {};\n  for (const file of fs.readdirSync(dist, { recursive: true }).filter((f) => f.endsWith(\".d.ts\"))) {\n    const at = path.join(dist, file), up = path.relative(path.dirname(at), dist) || \".\";\n    fs.writeFileSync(at, fs.readFileSync(at, \"utf8\").replace(/([\"'])~\\//g, `$1${up.startsWith(\".\") ? up : \"./\" + up}/`));\n    const entry = file.slice(0, -5);\n    entries[entry === \"index\" ? \".\" : \"./\" + entry.replace(/\\/index$/, \"\")] = { types: `./${file}`, default: `./${entry}.js` };\n  }\n  const pkg = JSON.parse(fs.readFileSync(path.join(name, \"package.json\"), \"utf8\"));\n  fs.writeFileSync(path.join(dist, \"package.json\"), JSON.stringify({ ...pkg, exports: entries }, null, 2));\n}\n"
+    },
+    "after": "cp drizzle-orm/tsconfig.json drizzle-orm/tsconfig.orig.json; git grep -l '\"baseUrl\"' -- '*tsconfig*.json' | xargs sed -i -E '/\"baseUrl\":/d; s#\"src/\\*\"#\"./src/*\"#; s/\"moduleResolution\": \"node\"/\"moduleResolution\": \"bundler\"/'; node real-types.mjs",
+    "configs": {
+      "root": "tsconfig.json",
+      "orm": "drizzle-orm/tsconfig.json",
+      "orm.orig": "drizzle-orm/tsconfig.orig.json",
+      "orm.build": "drizzle-orm/tsconfig.build.json",
+      "orm.dts": "drizzle-orm/tsconfig.dts.json",
+      "orm.tests": "drizzle-orm/tests/tsconfig.json",
+      "orm.types": "drizzle-orm/type-tests/tsconfig.json",
+      "orm.types.pg-loose": "drizzle-orm/type-tests/pg/no-strict-null-checks/tsconfig.json",
+      "orm.types.mysql-loose": "drizzle-orm/type-tests/mysql/no-strict-null-checks/tsconfig.json",
+      "orm.types.sqlite-loose": "drizzle-orm/type-tests/sqlite/no-strict-null-checks/tsconfig.json",
+      "orm.types.gel-loose": "drizzle-orm/type-tests/geldb/no-strict-null-checks/tsconfig.json",
+      "kit": "drizzle-kit/tsconfig.json",
+      "kit.build": "drizzle-kit/tsconfig.build.json",
+      "kit.cli-types": "drizzle-kit/tsconfig.cli-types.json",
+      "seed": "drizzle-seed/tsconfig.json",
+      "seed.types": "drizzle-seed/type-tests/tsconfig.json",
+      "zod": "drizzle-zod/tsconfig.json",
+      "zod.tests": "drizzle-zod/tests/tsconfig.json",
+      "valibot": "drizzle-valibot/tsconfig.json",
+      "valibot.tests": "drizzle-valibot/tests/tsconfig.json",
+      "typebox": "drizzle-typebox/tsconfig.json",
+      "typebox.tests": "drizzle-typebox/tests/tsconfig.json",
+      "arktype": "drizzle-arktype/tsconfig.json",
+      "arktype.tests": "drizzle-arktype/tests/tsconfig.json",
+      "eslint-plugin": "eslint-plugin-drizzle/tsconfig.json",
+      "integration": "integration-tests/tsconfig.json",
+      "integration.nodenext": "integration-tests/type-tests/join-nodenext/tsconfig.json"
+    }
+  },
+  "elysia": {
+    "repo": "https://github.com/elysiajs/elysia",
+    "commit": "e212071ad4197cadcb9d95027ba8b9d1dea9dd20",
+    "install": "bun install --frozen-lockfile --ignore-scripts",
+    "after": "ts7() { for f; do sed -E -e '/\"(baseUrl|downlevelIteration)\":/d' -e 's/\"moduleResolution\": \"([Nn]ode|node10)\"/\"moduleResolution\": \"bundler\"/' -e 's/\"target\": \"(es|ES)5\"/\"target\": \"es2015\"/' -e 's/\"esModuleInterop\": false/\"esModuleInterop\": true/' \"$f\" > \"${f%.json}.ts7.json\"; done; }; ts7 tsconfig.test.json tsconfig.dts.json",
+    "configs": {
+      "root": "tsconfig.json",
+      "test": "tsconfig.test.json",
+      "test.ts7": "tsconfig.test.ts7.json",
+      "dts.ts7": "tsconfig.dts.ts7.json",
+      "cloudflare": "test/cloudflare/tsconfig.json"
+    }
+  },
+  "eslint": {
+    "repo": "https://github.com/eslint/eslint",
+    "commit": "c3ca150eb0599a4ed17e421c2573ecf47e2474c0",
+    "install": "npm install --ignore-scripts --no-audit --no-fund --before=2026-12-14",
+    "configs": {
+      "types": "tsconfig.types.json",
+      "types-legacy": "tsconfig.types-legacy.json",
+      "base": {
+        "config": "tsconfig.base.json",
+        "known": {
+          "dts": [
+            "files, first .real/out/lib/languages/js/source-code/token-store/",
+            "main too: Go has two differences between runs (files with backward and forward cursors) and gives each one alone in a part of its runs. Ours gives both"
+          ],
+          "dts+fast": [
+            "files, first .real/out/lib/languages/js/source-code/token-store/",
+            "main too: Go has two differences between runs (files with backward and forward cursors) and gives each one alone in a part of its runs. Ours gives both"
+          ]
+        }
+      },
+      "tests-types": "tests/lib/types/tsconfig.json",
+      "js-tests": "packages/js/tests/types/tsconfig.json",
+      "config-tests": "packages/eslint-config-eslint/tests/types/tsconfig.json",
+      "pnpm-test": "tests/pnpm/tsconfig.json"
+    }
+  },
+  "esbuild": {
+    "repo": "https://github.com/evanw/esbuild",
+    "commit": "f6058f8364fe7ab91ca57a83e02577ed74c9cae4",
+    "install": "cd lib && npm ci --ignore-scripts --no-audit --no-fund",
+    "configs": {
+      "lib": "lib/tsconfig.json",
+      "lib.nolib": "lib/tsconfig-nolib.json",
+      "lib.deno": "lib/tsconfig-deno.json",
+      "scripts": "scripts/tsconfig.json",
+      "compat-table": "compat-table/tsconfig.json"
+    }
+  },
+  "fastify": {
+    "repo": "https://github.com/fastify/fastify",
+    "commit": "b7b06cf4ff8d1c0d150078640053c7329edfb521",
+    "install": "npm install --ignore-scripts --no-audit --no-fund --before=2026-12-14",
+    "configs": {
+      "types": {
+        "config": "test/types/tsconfig.json",
+        "skip": {
+          "strict": "--noErrorTruncation: Go needs more than 28 GB (killed), ours at most 1.6 GB. Without this flag the texts of Go, main and ours are equal"
+        }
+      }
+    }
+  },
+  "floating-ui": {
+    "repo": "https://github.com/floating-ui/floating-ui",
+    "commit": "c3042f1f37d96dfadff1d8894daa31e120d89ed4",
+    "install": "pnpm install --frozen-lockfile --ignore-scripts",
+    "after": "sed 's/tsconfig.base.json/tsconfig.base.orig.json/' config/tsconfig.json > config/tsconfig.orig.json; cp config/tsconfig.base.json config/tsconfig.base.orig.json; git grep -l '\"baseUrl\"' -- '*tsconfig*.json' | xargs sed -i '/\"baseUrl\":/d'; sed -i -E 's/\"moduleResolution\": \"[Nn]ode\"/\"moduleResolution\": \"bundler\"/' extension/.storybook/tsconfig.stories.json; for c in packages/{utils,core,dom,react-dom,react,react-native,vue}/tsconfig.lib.json extension/tsconfig.lib.json packages/devtools/tsconfig.json; do $TSC -p $c --noEmitOnError false; done || true",
+    "configs": {
+      "core": {
+        "config": "packages/core/tsconfig.json",
+        "edit": "packages/utils/src/index.ts",
+        "time": false
+      },
+      "core.lib": "packages/core/tsconfig.lib.json",
+      "core.test": "packages/core/tsconfig.test.json",
+      "dom": {
+        "config": "packages/dom/tsconfig.json",
+        "edit": "packages/core/src/index.ts",
+        "time": false
+      },
+      "dom.lib": "packages/dom/tsconfig.lib.json",
+      "dom.test": "packages/dom/tsconfig.test.json",
+      "react": {
+        "config": "packages/react/tsconfig.json",
+        "edit": "packages/utils/src/index.ts",
+        "time": false
+      },
+      "react.lib": "packages/react/tsconfig.lib.json",
+      "react.test": "packages/react/tsconfig.test.json",
+      "react-dom.lib": "packages/react-dom/tsconfig.lib.json",
+      "react-dom.test": "packages/react-dom/tsconfig.test.json",
+      "react-native.lib": "packages/react-native/tsconfig.lib.json",
+      "react-native.test": "packages/react-native/tsconfig.test.json",
+      "utils.lib": "packages/utils/tsconfig.lib.json",
+      "utils.test": "packages/utils/tsconfig.test.json",
+      "vue.lib": "packages/vue/tsconfig.lib.json",
+      "vue.test": "packages/vue/tsconfig.test.json",
+      "devtools": "packages/devtools/tsconfig.json",
+      "extension": "extension/tsconfig.json",
+      "extension.lib": "extension/tsconfig.lib.json",
+      "stories.ts7": "extension/.storybook/tsconfig.stories.json",
+      "config": "config/tsconfig.json",
+      "config.orig": "config/tsconfig.orig.json"
+    }
+  },
+  "fp-ts": {
+    "repo": "https://github.com/gcanti/fp-ts",
+    "commit": "c0a6472121c67a2b083e62fcff13e7d022e39d8f",
+    "install": "npm ci --ignore-scripts --no-audit --no-fund",
+    "after": "sed 's#@effect/language-service#no-plugin#' tsconfig.json > tsconfig.orig.json; sed -i -E 's#@effect/language-service#no-plugin#; s/\"target\": \"es5\"/\"target\": \"es2015\"/; s/\"moduleResolution\": \"node\"/\"moduleResolution\": \"bundler\"/' tsconfig.json; sed -i '/\"baseUrl\":/d' tsconfig.eslint.json",
+    "configs": {
+      "root": "tsconfig.json",
+      "root.orig": "tsconfig.orig.json",
+      "build": "tsconfig.build.json",
+      "build-es6": "tsconfig.build-es6.json",
+      "dtslint": "dtslint/tsconfig.json",
+      "examples": "examples/tsconfig.json",
+      "eslint": "tsconfig.eslint.json"
+    }
+  },
+  "graphql-js": {
+    "repo": "https://github.com/graphql/graphql-js",
+    "commit": "a2c082ffab2ac134125420850e8acbaf1c19f828",
+    "install": "npm ci --ignore-scripts --no-audit --no-fund",
+    "after": "ts7() { for f; do sed -E -e '/\"(baseUrl|downlevelIteration)\":/d' -e 's/\"moduleResolution\": \"([Nn]ode|node10)\"/\"moduleResolution\": \"bundler\"/' -e 's/\"target\": \"(es|ES)5\"/\"target\": \"es2015\"/' -e 's/\"esModuleInterop\": false/\"esModuleInterop\": true/' \"$f\" > \"${f%.json}.ts7.json\"; done; }; ts7 website/tsconfig.json",
+    "configs": {
+      "root": "tsconfig.json",
+      "website": "website/tsconfig.json",
+      "website.ts7": "website/tsconfig.ts7.json",
+      "int-ts": "integrationTests/ts/tsconfig.json",
+      "int-dev-condition": "integrationTests/ts-development-condition/tsconfig.json"
+    }
+  },
+  "hotscript": {
+    "repo": "https://github.com/gvergnaud/hotscript",
+    "commit": "0bc205286bd5eea0b89fa903c411df9aca95923c",
+    "install": "npm ci --ignore-scripts --no-audit --no-fund",
+    "after": "ts7() { for f; do sed -E -e '/\"(baseUrl|downlevelIteration)\":/d' -e 's/\"moduleResolution\": \"([Nn]ode|node10)\"/\"moduleResolution\": \"bundler\"/' -e 's/\"target\": \"(es|ES)5\"/\"target\": \"es2015\"/' -e 's/\"esModuleInterop\": false/\"esModuleInterop\": true/' \"$f\" > \"${f%.json}.ts7.json\"; done; }; ts7 test/tsconfig.json",
+    "configs": {
+      "root": "tsconfig.json",
+      "test": "test/tsconfig.json",
+      "test.ts7": "test/tsconfig.ts7.json"
+    }
+  },
+  "h3": {
+    "repo": "https://github.com/h3js/h3",
+    "commit": "98e6de0d5599c26e20bc29bf4caf397ced0020f7",
+    "install": "d=$PWD; cd /tmp && npx -y pnpm@12.28.0 --dir $d install --frozen-lockfile --ignore-scripts",
+    "configs": {
+      "root": "tsconfig.json"
+    }
+  },
+  "hono-middleware": {
+    "repo": "https://github.com/honojs/middleware",
+    "commit": "c0fbca7c0d51c453bfb8eea9a5b1f77be3df46b9",
+    "install": "pnpm install --frozen-lockfile --ignore-scripts",
+    "after": "$TSC -b tsconfig.json || true",
+    "configs": {
+      "root": {
+        "config": "tsconfig.json",
+        "edit": "packages/zod-validator/src/index.ts",
+        "time": false
+      },
+      "base": "tsconfig.base.json",
+      "repo-config-files": "tsconfig.repo-config-files.json",
+      "what-changed": ".github/actions/what-changed/tsconfig.json",
+      "zod-openapi.build": "packages/zod-openapi/tsconfig.build.json",
+      "zod-openapi.spec": "packages/zod-openapi/tsconfig.spec.json",
+      "valibot-validator.build": "packages/valibot-validator/tsconfig.build.json",
+      "valibot-validator.spec": "packages/valibot-validator/tsconfig.spec.json",
+      "typebox-validator.build": {
+        "config": "packages/typebox-validator/tsconfig.build.json",
+        "skip": {
+          "strict": "--noErrorTruncation: Go needs more than 28 GB (killed), ours at most 1.6 GB. Without this flag the texts of Go, main and ours are equal"
+        }
+      },
+      "typebox-validator.spec": {
+        "config": "packages/typebox-validator/tsconfig.spec.json",
+        "skip": {
+          "strict": "--noErrorTruncation: Go needs more than 28 GB (killed), ours at most 1.6 GB. Without this flag the texts of Go, main and ours are equal"
+        }
+      },
+      "arktype-validator.build": "packages/arktype-validator/tsconfig.build.json",
+      "arktype-validator.spec": "packages/arktype-validator/tsconfig.spec.json",
+      "effect-validator.build": "packages/effect-validator/tsconfig.build.json",
+      "effect-validator.spec": "packages/effect-validator/tsconfig.spec.json",
+      "standard-validator.build": "packages/standard-validator/tsconfig.build.json",
+      "standard-validator.spec": "packages/standard-validator/tsconfig.spec.json",
+      "zod-validator.build": "packages/zod-validator/tsconfig.build.json",
+      "zod-validator.spec": "packages/zod-validator/tsconfig.spec.json",
+      "auth-js.spec": "packages/auth-js/tsconfig.spec.json",
+      "class-validator.spec": "packages/class-validator/tsconfig.spec.json",
+      "clerk-auth.spec": "packages/clerk-auth/tsconfig.spec.json",
+      "conform-validator.spec": "packages/conform-validator/tsconfig.spec.json",
+      "firebase-auth.spec": "packages/firebase-auth/tsconfig.spec.json",
+      "inertia.spec": "packages/inertia/tsconfig.spec.json",
+      "mcp.spec": "packages/mcp/tsconfig.spec.json",
+      "oauth-providers.spec": "packages/oauth-providers/tsconfig.spec.json",
+      "otel.spec": "packages/otel/tsconfig.spec.json",
+      "react-renderer.spec": "packages/react-renderer/tsconfig.spec.json",
+      "session.spec": "packages/session/tsconfig.spec.json",
+      "trpc-server.spec": "packages/trpc-server/tsconfig.spec.json",
+      "tsyringe.spec": "packages/tsyringe/tsconfig.spec.json",
+      "typedriver-validator.spec": {
+        "config": "packages/typedriver-validator/tsconfig.spec.json",
+        "skip": {
+          "strict": "--noErrorTruncation: Go needs more than 28 GB (killed), ours at most 1.6 GB. Without this flag the texts of Go, main and ours are equal"
+        }
+      },
+      "typia-validator.spec": "packages/typia-validator/tsconfig.spec.json",
+      "graphql-server.bun": "packages/graphql-server/tsconfig.bun.json"
+    }
+  },
+  "immer": {
+    "repo": "https://github.com/immerjs/immer",
+    "commit": "b80ac34777bbab332d0aa3ded8dc81dc246c1eb9",
+    "install": "npx -y yarn@1.22.22 install --frozen-lockfile --ignore-scripts",
+    "after": "ts7() { for f; do sed -E -e '/\"(baseUrl|downlevelIteration)\":/d' -e 's/\"moduleResolution\": \"([Nn]ode|node10)\"/\"moduleResolution\": \"bundler\"/' -e 's/\"target\": \"(es|ES)5\"/\"target\": \"es2015\"/' -e 's/\"esModuleInterop\": false/\"esModuleInterop\": true/' \"$f\" > \"${f%.json}.ts7.json\"; done; }; ts7 __tests__/tsconfig.json; $TSC -p tsconfig.json --noEmit false --declaration --emitDeclarationOnly --outDir dist || true",
+    "configs": {
+      "root": "tsconfig.json",
+      "tests": "__tests__/tsconfig.json",
+      "tests.ts7": "__tests__/tsconfig.ts7.json"
+    }
+  },
+  "jest": {
+    "repo": "https://github.com/jestjs/jest",
+    "commit": "a47fa649a8f20e79f7740d59941e2388cfe89a51",
+    "install": "YARN_ENABLE_SCRIPTS=false yarn install --immutable",
+    "after": "cp tsconfig.json tsconfig.orig.json; git grep -l '\"esModuleInterop\": false' -- '*tsconfig*.json' | xargs sed -i 's/\"esModuleInterop\": false/\"esModuleInterop\": true/'; $TSC -b packages/*/tsconfig.json || true",
+    "configs": {
+      "root": "tsconfig.json",
+      "test": "tsconfig.test.json",
+      "typetest": "tsconfig.typetest.json",
+      "orig": "tsconfig.orig.json",
+      "e2e": "e2e/tsconfig.json",
+      "ex-typescript": "examples/typescript/tsconfig.json",
+      "ex-expect-extend": "examples/expect-extend/tsconfig.json",
+      "ex-angular": "examples/angular/tsconfig.json",
+      "expect": "packages/expect/tsconfig.json",
+      "expect-utils": "packages/expect-utils/tsconfig.json",
+      "jest-circus": "packages/jest-circus/tsconfig.json",
+      "jest-cli": "packages/jest-cli/tsconfig.json",
+      "jest-config": "packages/jest-config/tsconfig.json",
+      "jest-core": "packages/jest-core/tsconfig.json",
+      "jest-haste-map": "packages/jest-haste-map/tsconfig.json",
+      "jest-jasmine2": "packages/jest-jasmine2/tsconfig.json",
+      "jest-mock": "packages/jest-mock/tsconfig.json",
+      "jest-reporters": "packages/jest-reporters/tsconfig.json",
+      "jest-resolve": "packages/jest-resolve/tsconfig.json",
+      "jest-runner": "packages/jest-runner/tsconfig.json",
+      "jest-runtime": "packages/jest-runtime/tsconfig.json",
+      "jest-schemas": "packages/jest-schemas/tsconfig.json",
+      "jest-snapshot": "packages/jest-snapshot/tsconfig.json",
+      "jest-worker": "packages/jest-worker/tsconfig.json",
+      "pretty-format": "packages/pretty-format/tsconfig.json",
+      "test-utils": "packages/test-utils/tsconfig.json",
+      "expect.tests": "packages/expect/src/__tests__/tsconfig.json",
+      "jest-circus.tests": "packages/jest-circus/src/__tests__/tsconfig.json",
+      "jest-config.tests": "packages/jest-config/src/__tests__/tsconfig.json",
+      "jest-core.tests": "packages/jest-core/src/__tests__/tsconfig.json",
+      "jest-mock.tests": "packages/jest-mock/src/__tests__/tsconfig.json",
+      "jest-runtime.tests": "packages/jest-runtime/src/__tests__/tsconfig.json",
+      "jest-snapshot.tests": "packages/jest-snapshot/src/__tests__/tsconfig.json",
+      "jest-util.tests": "packages/jest-util/src/__tests__/tsconfig.json",
+      "jest-worker.tests": "packages/jest-worker/src/__tests__/tsconfig.json",
+      "pretty-format.tests": "packages/pretty-format/src/__tests__/tsconfig.json",
+      "expect.types": "packages/expect/__typetests__/tsconfig.json",
+      "jest-mock.types": "packages/jest-mock/__typetests__/tsconfig.json",
+      "jest-snapshot.types": "packages/jest-snapshot/__typetests__/tsconfig.json",
+      "jest-types.types": "packages/jest-types/__typetests__/tsconfig.json",
+      "jest-worker.types": "packages/jest-worker/__typetests__/tsconfig.json"
+    }
+  }
+}

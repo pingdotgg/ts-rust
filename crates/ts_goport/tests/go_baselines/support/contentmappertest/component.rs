@@ -72,7 +72,7 @@ impl ComponentWriter {
 }
 
 // Go: component.go:36 transformComponent
-fn transform_component(content: &str) -> Result<(String, JsonValue), GoError> {
+fn transform_component(content: &str) -> Result<(String, Vec<SpanMapSegment>), GoError> {
     let mut w = ComponentWriter::default();
     let bytes = content.as_bytes();
 
@@ -145,8 +145,8 @@ fn transform_component(content: &str) -> Result<(String, JsonValue), GoError> {
         Feature::DEFINITION | Feature::REFERENCES,
     );
 
-    let mappings = spanmap::new(&w.segments).marshal()?;
-    Ok((w.virtual_, JsonValue(mappings)))
+    let mappings = spanmap::new(&w.segments).tuples();
+    Ok((w.virtual_, mappings))
 }
 
 // Go: component.go:127 componentNameRange

@@ -1,0 +1,114 @@
+{
+  "battery": "b2",
+  "positionEncoding": "utf-16",
+  "config": {
+    "js/ts": {
+      "tsserver": {
+        "automaticTypeAcquisition": {
+          "enabled": false
+        }
+      }
+    }
+  },
+  "initializationOptions": {
+    "disablePushDiagnostics": true,
+    "codeLensShowLocationsCommandName": "typescript.showCodeLensLocations"
+  },
+  "sweep": {
+    "extensions": [
+      ".ts",
+      ".tsx",
+      ".mts",
+      ".cts",
+      ".js",
+      ".jsx",
+      ".mjs",
+      ".cjs"
+    ],
+    "semanticTokensRangeLines": 200,
+    "allPrefs": {
+      "inlayHints": {
+        "parameterNames": {
+          "enabled": "all",
+          "suppressWhenArgumentMatchesName": false
+        },
+        "parameterTypes": {
+          "enabled": true
+        },
+        "variableTypes": {
+          "enabled": true,
+          "suppressWhenTypeMatchesName": false
+        },
+        "propertyDeclarationTypes": {
+          "enabled": true
+        },
+        "functionLikeReturnTypes": {
+          "enabled": true
+        },
+        "enumMemberValues": {
+          "enabled": true
+        }
+      },
+      "referencesCodeLens": {
+        "enabled": true,
+        "showOnAllFunctions": true
+      },
+      "implementationsCodeLens": {
+        "enabled": true,
+        "showOnInterfaceMethods": true,
+        "showOnAllClassMethods": true
+      }
+    },
+    "formattingOptions": {
+      "tabSize": 2,
+      "insertSpaces": true
+    },
+    "codeLensResolveCap": 40,
+    "quickFixCap": 5,
+    "renameTo": "__goport_rename",
+    "completionResolvePerList": 3,
+    "globalCompletionsPerFile": 8,
+    "callHierarchyCap": 20
+  },
+  "parts": [
+    {
+      "name": "b2-query-core",
+      "kind": "project",
+      "schedule": "full",
+      "root": "/home/theo/Code/sandbox/ts-rust/target/project-inputs/query/source/packages/query-core",
+      "include": [
+        "src/*"
+      ],
+      "exclude": [
+        "*/__tests__/*"
+      ],
+      "expectFiles": 23,
+      "k": 1,
+      "caps": {
+        "positions": 250,
+        "dots": 80,
+        "calls": 80
+      }
+    },
+    {
+      "name": "b2-hono",
+      "kind": "project",
+      "schedule": "full",
+      "root": "/home/theo/Code/sandbox/ts-rust/target/project-inputs/hono/source",
+      "include": [
+        "src/*"
+      ],
+      "exclude": [
+        "*.test.ts",
+        "*.test.tsx"
+      ],
+      "expectFiles": 188,
+      "k": 2,
+      "caps": {
+        "positions": 60,
+        "dots": 25,
+        "calls": 25
+      }
+    }
+  ]
+}

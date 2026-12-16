@@ -5,8 +5,7 @@
 //! - Go `appendUint32s` and the msgpack writers return the grown slice; here
 //!   they append to a `&mut Vec<u8>` in place.
 //! - Go walks the tree with a `NodeVisitor` that returns each node as it is.
-//!   Here the walk is a loop over `Node::child_fields`, which has the order
-//!   of Go `VisitEachChild`.
+//!   Here the walk is a loop over `Node::child_fields_in_encoding_order`.
 
 use crate::api::encoder::prelude::*;
 
@@ -453,7 +452,7 @@ fn sort_by_node(nodes: &[Node]) -> Vec<u32> {
 pub fn build_node_index_table(source_file: Node) -> Arc<NodeIndexTable> {
     fn visit(node: Node, source_file: Node, nodes: &mut Vec<Node>) {
         nodes.push(node);
-        for field in node.child_fields() {
+        for field in node.child_fields_in_encoding_order() {
             let list = match field {
                 ChildField::Node(child) | ChildField::FullSignature(child) => {
                     if child.is_some() {
@@ -766,7 +765,7 @@ impl TreeEncoder<'_> {
     fn visit_each_child(&mut self, node: Node) -> u8 {
         let mut mask = 0;
         let mut bit = 1u8;
-        for field in node.child_fields() {
+        for field in node.child_fields_in_encoding_order() {
             let present = match field {
                 ChildField::Node(child) => {
                     if child.is_some() {

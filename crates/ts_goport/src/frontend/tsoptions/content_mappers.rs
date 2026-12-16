@@ -181,7 +181,7 @@ pub(super) fn parse_content_mappers(
             } else if ext.contains(['/', '\\']) {
                 diag::Content_mapper_extension_0_must_not_contain_path_separators
             } else if has_reserved_source_extension(ext) {
-                diag::Content_mapper_file_extension_0_is_a_built_in_extension_and_cannot_be_registered_by_a_content_mapper
+                diag::Content_mapper_file_extension_0_cannot_be_registered_because_it_ends_in_a_built_in_extension
             } else if !seen_extensions.insert(canonical(ext)) {
                 diag::Content_mapper_file_extension_0_is_registered_by_more_than_one_content_mapper
             } else {

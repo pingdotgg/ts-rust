@@ -794,12 +794,20 @@ impl SpanMap {
         })
     }
 
-    // Go: spanmap/spanmap.go:803 SpanMap.Marshal
+    // Go: spanmap/spanmap.go:721 SpanMap.Marshal
     // Marshal encodes a SpanMap into the JSON tuple form. FeatureAll uses the backward-compatible five-element
     // tuple; every other feature mask is emitted as a sixth element.
     pub fn marshal(&self) -> Result<Vec<u8>, GoError> {
-        let mut tuples: Vec<Vec<i32>> = Vec::with_capacity(self.segments.len());
-        for s in &self.segments {
+        json_marshal(&self.tuples(), &[])
+            .map(String::into_bytes)
+            .map_err(errors::from_value)
+    }
+
+    // Go: spanmap/spanmap.go:726 SpanMap.Tuples
+    // Tuples encodes segments as wire tuples, omitting the feature mask only for FeatureAll.
+    #[must_use]
+    pub fn tuples(&self) -> Vec<SegmentTuple> {
+        let tuple = |s: &Segment| {
             let mut tuple = vec![
                 s.virtual_start,
                 s.virtual_end.wrapping_sub(s.virtual_start),
@@ -810,11 +818,9 @@ impl SpanMap {
             if s.features != Feature::ALL {
                 tuple.push(s.features.0);
             }
-            tuples.push(tuple);
-        }
-        json_marshal(&tuples, &[])
-            .map(String::into_bytes)
-            .map_err(errors::from_value)
+            tuple
+        };
+        self.segments.iter().map(tuple).collect()
     }
 }
 
@@ -1111,13 +1117,25 @@ fn clamp(v: i32, lo: i32, hi: i32) -> i32 {
     lo.max(v.min(hi))
 }
 
-// Go: spanmap/spanmap.go:776 Unmarshal
+// Go: spanmap/types_generated.go:62 SegmentTuple
+/// SegmentTuple is encoded as [virtualStart, virtualLength, originalStart, originalLength, kind, features?]. Segments
+/// must be ordered and disjoint in virtual space and within both texts. Verbatim segments must contain identical text.
+// PORT: an alias, so the JSON error for a tuple that is no array names `[]int32`.
+pub type SegmentTuple = Vec<i32>;
+
+// Go: spanmap/spanmap.go:687 Unmarshal
 // Unmarshal decodes a SpanMap from the JSON tuple form produced by an out-of-process content mapper.
 // Five-element tuples omit features and are normalized to FeatureAll; six-element tuples preserve the
 // explicit feature mask, including FeatureNone.
 pub fn unmarshal(data: &[u8]) -> Result<SpanMap, GoError> {
-    let mut tuples: Vec<Vec<i32>> = Vec::new();
+    let mut tuples: Vec<SegmentTuple> = Vec::new();
     json_unmarshal(data, &mut tuples, &[]).map_err(errors::from_value)?;
+    from_tuples(&tuples)
+}
+
+// Go: spanmap/spanmap.go:695 FromTuples
+/// FromTuples decodes span map tuples, defaulting omitted features to FeatureAll.
+pub fn from_tuples(tuples: &[SegmentTuple]) -> Result<SpanMap, GoError> {
     let mut segments: Vec<Segment> = vec![Segment::default(); tuples.len()];
     for (i, t) in tuples.iter().enumerate() {
         if t.len() != 5 && t.len() != 6 {
@@ -1827,6 +1845,44 @@ mod tests {
             assert_eq!(got_range, want_range);
             assert_eq!(got_fidelity, want_fidelity);
         }
+    }
+
+    // Go: spanmap_test.go:594 TestSegmentTuples
+    #[test]
+    fn test_segment_tuples() {
+        let features = Feature::HOVER | Feature::RENAME;
+        let tuples = vec![
+            vec![0, 3, 10, 3, Kind::VERBATIM.0],
+            vec![3, 2, 20, 4, Kind::ALIAS.0, Feature::NONE.0],
+            vec![5, 2, 30, 2, Kind::ATOM.0, features.0],
+        ];
+        let m = from_tuples(&tuples).expect("from_tuples");
+        assert_eq!(m.segments[0].features, Feature::ALL);
+        assert_eq!(m.segments[1].features, Feature::NONE);
+        assert_eq!(m.segments[1].virtual_end, 5);
+        assert_eq!(m.segments[1].original_end, 24);
+        assert_eq!(m.tuples(), tuples);
+        let decoded = unmarshal(&m.marshal().expect("marshal")).expect("unmarshal");
+        assert_eq!(decoded.tuples(), tuples);
+    }
+
+    // Go: spanmap_test.go:616 TestInvalidSegmentTupleLengths
+    #[test]
+    fn test_invalid_segment_tuple_lengths() {
+        for tuple in [&[][..], &[0, 1, 0, 1], &[0, 1, 0, 1, 0, 0, 0]] {
+            let tuples = [vec![0, 1, 0, 1, 0], tuple.to_vec()];
+            let err = from_tuples(&tuples).err().expect("an error");
+            assert_eq!(
+                err.to_string(),
+                format!(
+                    "span map segment 1: expected 5 or 6 values, got {}",
+                    tuple.len()
+                )
+            );
+        }
+        let m = from_tuples(&[]).expect("from_tuples");
+        assert!(m.segments.is_empty());
+        assert_eq!(m.marshal().expect("marshal"), b"[]");
     }
 
     // Go: spanmap_test.go:594 TestValidate

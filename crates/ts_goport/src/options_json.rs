@@ -161,6 +161,7 @@ json_struct!("core" CompilerOptions {
     resolve_package_json_exports: "resolvePackageJsonExports" omitzero,
     resolve_package_json_imports: "resolvePackageJsonImports" omitzero,
     remove_comments: "removeComments" omitzero,
+    disable_dynamic_import_extension_rewriting: "disableDynamicImportExtensionRewriting" omitzero,
     rewrite_relative_import_extensions: "rewriteRelativeImportExtensions" omitzero,
     react_namespace: "reactNamespace" omitzero,
     root_dir: "rootDir" omitzero,

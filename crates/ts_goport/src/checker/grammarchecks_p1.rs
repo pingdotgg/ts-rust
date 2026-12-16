@@ -1550,17 +1550,10 @@ impl Checker {
                 args![],
             );
         }
-        if node.type_().is_nil() {
-            return self.grammar_error_on_node(
-                node,
-                diag::An_index_signature_must_have_a_type_annotation,
-                args![],
-            );
-        }
         false
     }
 
-    // Go: checker/grammarchecks.go:840 checkGrammarIndexSignature
+    // Go: checker/grammarchecks.go:846 checkGrammarIndexSignature
     pub fn check_grammar_index_signature(&mut self, node: Node) -> bool {
         // Prevent cascading error by short-circuit
         self.check_grammar_modifiers(node) || self.check_grammar_index_signature_parameters(node)

@@ -158,7 +158,7 @@ impl TscInput {
         command_line_args: &[String],
         notes: &mut RunNotes,
     ) -> Result<ChildRun, String> {
-        baseline_builder.push_str("tsgo ");
+        baseline_builder.push_str("tsc ");
         baseline_builder.push_str(&command_line_args.join(" "));
         baseline_builder.push('\n');
         let result = run_command_in_child(sys, command_line_args)?;

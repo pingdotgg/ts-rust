@@ -1318,8 +1318,7 @@ pub fn get_operator_precedence(
         | SyntaxKind::OmittedExpression
         | SyntaxKind::JsxElement
         | SyntaxKind::JsxSelfClosingElement
-        | SyntaxKind::JsxFragment
-        | SyntaxKind::MissingDeclaration => OperatorPrecedence::PRIMARY,
+        | SyntaxKind::JsxFragment => OperatorPrecedence::PRIMARY,
 
         // !!! By necessity, this differs from the old compiler to support emit. consider backporting
         SyntaxKind::ParenthesizedExpression => OperatorPrecedence::PARENTHESES,
@@ -1408,7 +1407,7 @@ pub fn get_leftmost_expression(mut node: Node, stop_at_call_expressions: bool) -
     }
 }
 
-// Go: ast/precedence.go:655 GetTypeNodePrecedence
+// Go: ast/precedence.go:654 GetTypeNodePrecedence
 // Gets the precedence of a TypeNode
 #[must_use]
 pub fn get_type_node_precedence(n: Node) -> TypePrecedence {
@@ -1427,7 +1426,9 @@ pub fn get_type_node_precedence(n: Node) -> TypePrecedence {
             }
             TypePrecedence::TYPE_OPERATOR
         }
-        SyntaxKind::IndexedAccessType | SyntaxKind::ArrayType | SyntaxKind::OptionalType => TypePrecedence::POSTFIX,
+        SyntaxKind::IndexedAccessType | SyntaxKind::ArrayType | SyntaxKind::OptionalType => {
+            TypePrecedence::POSTFIX
+        }
         SyntaxKind::TypeQuery => {
             // TypeQueryNode is actually a NonArrayType, but we treat it as TypeOperatorNode
             // precedence so that it is parenthesized when used in a PostfixType
@@ -1460,10 +1461,7 @@ pub fn get_type_node_precedence(n: Node) -> TypePrecedence {
         | SyntaxKind::MappedType
         | SyntaxKind::NamedTupleMember
         | SyntaxKind::TemplateLiteralType
-        | SyntaxKind::ImportType
-        // These occur in pseudo-types like `f<T>.C`, where `f` is a generic function and `C` is a local type
-        | SyntaxKind::PropertyAccessExpression
-        | SyntaxKind::ExpressionWithTypeArguments => TypePrecedence::NON_ARRAY,
+        | SyntaxKind::ImportType => TypePrecedence::NON_ARRAY,
         kind => crate::gostd::debug::unexpected_kind("unhandled TypeNode", kind),
     }
 }
@@ -1681,48 +1679,11 @@ impl PositionMap {
 }
 
 // ---------------------------------------------------------------------------
-// ast_generated.go As* type assertions
+// ast_generated.go As* casts
 // ---------------------------------------------------------------------------
 
-/// The name of the Go struct that holds the data of a node of kind `kind`.
-#[must_use]
-pub fn go_data_name(kind: SyntaxKind) -> String {
-    let name = kind.as_str();
-    match kind {
-        SyntaxKind::ForInStatement | SyntaxKind::ForOfStatement => "ForInOrOfStatement",
-        SyntaxKind::JsDocParameterTag | SyntaxKind::JsDocPropertyTag => {
-            "JSDocParameterOrPropertyTag"
-        }
-        SyntaxKind::CaseClause | SyntaxKind::DefaultClause => "CaseOrDefaultClause",
-        SyntaxKind::ObjectBindingPattern | SyntaxKind::ArrayBindingPattern => "BindingPattern",
-        SyntaxKind::TypeAssertionExpression => "TypeAssertion",
-        SyntaxKind::NamedTupleMember | SyntaxKind::TemplateLiteralTypeSpan => name,
-        SyntaxKind::Parameter
-        | SyntaxKind::TypeParameter
-        | SyntaxKind::Constructor
-        | SyntaxKind::GetAccessor
-        | SyntaxKind::SetAccessor
-        | SyntaxKind::CallSignature
-        | SyntaxKind::ConstructSignature
-        | SyntaxKind::IndexSignature
-        | SyntaxKind::MethodSignature
-        | SyntaxKind::PropertySignature => return format!("{name}Declaration"),
-        _ if kind.is_keyword_type() => "KeywordTypeNode",
-        _ if kind.is_keyword_expression() => "KeywordExpression",
-        _ if (SyntaxKind::FIRST_TYPE_NODE..=SyntaxKind::LAST_TYPE_NODE).contains(&kind) => {
-            return format!("{name}Node");
-        }
-        _ if kind.is_token() => "Token",
-        _ => name,
-    }
-    .to_owned()
-}
-
-/// Go `node.AsX()` on a node whose data is not an `X`: the type assertion
-/// `n.data.(*X)` panics with the Go runtime text, for example
-/// `interface conversion: ast.nodeData is *ast.CatchClause, not
-/// *ast.VariableDeclarationList`. `go_type` is the Go struct name `X`. A
-/// nil node is a nil dereference in Go.
+/// Go `node.AsX()` on a node of a kind that is not an `X`. `go_type` is the
+/// Go struct name `X`. A nil node is a nil dereference in Go.
 #[cold]
 #[inline(never)]
 #[track_caller]
@@ -1730,10 +1691,7 @@ pub fn go_node_as_panic(node: Node, go_type: &str) -> ! {
     if node.is_nil() {
         crate::core::go_nil_dereference();
     }
-    let have = go_data_name(node.kind());
-    crate::core::go_panic(format!(
-        "interface conversion: ast.nodeData is *ast.{have}, not *ast.{go_type}"
-    ))
+    crate::core::go_panic(format!("Invalid node cast to {go_type}"))
 }
 
 #[cfg(test)]
@@ -1741,11 +1699,10 @@ mod tests {
     use super::*;
     use std::panic::AssertUnwindSafe;
 
-    // Go `n.data.(*X)` (ast_generated.go `AsX`) on other data panics with
-    // the runtime's type assertion text, which a Go LSP request recover
-    // sends back in its internal error.
+    // Go `AsX` (ast_generated.go) panics on another kind. A Go LSP request
+    // recover sends the text back in its internal error.
     #[test]
-    fn go_node_as_panic_names_both_go_types() {
+    fn go_node_as_panic_names_the_go_type() {
         let f = NodeFactory::new();
         let block = f.new_block(f.new_node_list(&[]), false);
         let payload = std::panic::catch_unwind(AssertUnwindSafe(|| {
@@ -1756,9 +1713,7 @@ mod tests {
             payload
                 .downcast_ref::<crate::core::GoPanic>()
                 .map(|p| p.message.as_str()),
-            Some(
-                "interface conversion: ast.nodeData is *ast.Block, not *ast.VariableDeclarationList"
-            )
+            Some("Invalid node cast to VariableDeclarationList")
         );
     }
 

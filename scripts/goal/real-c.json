@@ -1,0 +1,1859 @@
+{
+ "jotai": {
+  "repo": "https://github.com/pmndrs/jotai",
+  "commit": "cee57633e01e301cf5a60226f073f9de37544d39",
+  "install": "pnpm install --frozen-lockfile --ignore-scripts",
+  "files": {
+   "examples/starter/tsconfig.ts7.json": {
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+     "moduleResolution": "bundler"
+    }
+   },
+   "examples/mega-form/tsconfig.ts7.json": {
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+     "moduleResolution": "bundler"
+    }
+   },
+   "examples/hacker_news/tsconfig.ts7.json": {
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+     "moduleResolution": "bundler"
+    }
+   },
+   "examples/todos_with_atomFamily/tsconfig.ts7.json": {
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+     "moduleResolution": "bundler"
+    }
+   }
+  },
+  "configs": {
+   "root": "tsconfig.json",
+   "build": "tsconfig.build.json",
+   "website.js": "website/jsconfig.json",
+   "starter": "examples/starter/tsconfig.json",
+   "starter.ts7": "examples/starter/tsconfig.ts7.json",
+   "mega-form.ts7": "examples/mega-form/tsconfig.ts7.json",
+   "hacker_news.ts7": "examples/hacker_news/tsconfig.ts7.json",
+   "todos_with_atomFamily.ts7": "examples/todos_with_atomFamily/tsconfig.ts7.json"
+  }
+ },
+ "ky": {
+  "repo": "https://github.com/sindresorhus/ky",
+  "commit": "1feef4d0774c3704a5bf1e36f3c9f4e10367b72a",
+  "install": "npm install --ignore-scripts --no-audit --no-fund --no-package-lock --before=2026-12-10",
+  "after": "$TSC -p tsconfig.dist.json",
+  "configs": {
+   "root": "tsconfig.json",
+   "dist": "tsconfig.dist.json",
+   "test": "tsconfig.test.json"
+  }
+ },
+ "kysely": {
+  "repo": "https://github.com/kysely-org/kysely",
+  "commit": "2a9a6da08887ef1c111ade0a27c0b6b76d5fac97",
+  "install": "pnpm install --frozen-lockfile --ignore-scripts",
+  "files": {
+   "test/outdated-ts/tsconfig.ts7.json": {
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+     "moduleResolution": "bundler",
+     "module": "esnext",
+     "rootDir": "../.."
+    }
+   },
+   "scripts/tsconfig.ts7.json": {
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+     "rootDir": ".."
+    }
+   },
+   "test/bun/tsconfig.ts7.json": {
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+     "types": [
+      "node"
+     ]
+    }
+   },
+   "site/tsconfig.ts7.json": {
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+     "baseUrl": null,
+     "paths": {
+      "@site/*": [
+       "./*"
+      ]
+     }
+    }
+   }
+  },
+  "after": "$TSC -p .",
+  "configs": {
+   "root": "tsconfig.json",
+   "base": "tsconfig-base.json",
+   "scripts": "scripts/tsconfig.json",
+   "test-typings": "test/typings/tsconfig.json",
+   "test-typings.vitest": "test/typings/tsconfig.vitest.json",
+   "test-typings.vitest-ts5": "test/typings/tsconfig.vitest-ts5.json",
+   "test-node": "test/node/tsconfig.json",
+   "test-ts-benchmarks": "test/ts-benchmarks/tsconfig.json",
+   "test-completions": "test/completions/tsconfig.json",
+   "test-bun": "test/bun/tsconfig.json",
+   "test-browser": "test/browser/tsconfig.json",
+   "test-composite-ts": "test/composite-ts/tsconfig.json",
+   "test-outdated-ts": "test/outdated-ts/tsconfig.json",
+   "test-outdated-ts.ts7": "test/outdated-ts/tsconfig.ts7.json",
+   "scripts.ts7": "scripts/tsconfig.ts7.json",
+   "test-bun.ts7": "test/bun/tsconfig.ts7.json",
+   "site.ts7": "site/tsconfig.ts7.json"
+  }
+ },
+ "ts-toolbelt": {
+  "repo": "https://github.com/millsp/ts-toolbelt",
+  "commit": "b8a49285e3ed3a7d8bb8e0b433389eac46a5f140",
+  "install": "npm install --ignore-scripts --no-audit --no-fund --no-package-lock --before=2025-06-02",
+  "files": {
+   "tsconfig.ts7.json": {
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+     "downlevelIteration": null,
+     "suppressImplicitAnyIndexErrors": null,
+     "watch": null
+    }
+   }
+  },
+  "configs": {
+   "root": "tsconfig.json",
+   "ts7": "tsconfig.ts7.json"
+  }
+ },
+ "mobx": {
+  "repo": "https://github.com/mobxjs/mobx",
+  "commit": "22a52452ee90f950e5df5d52fb93a08d7b7685ba",
+  "install": "npm ci --ignore-scripts --no-audit --no-fund",
+  "files": {
+   "tsconfig.ts7.json": {
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+     "moduleResolution": "bundler",
+     "downlevelIteration": null
+    }
+   },
+   "tsconfig.test.ts7.json": {
+    "extends": "./tsconfig.test.json",
+    "compilerOptions": {
+     "moduleResolution": "bundler",
+     "downlevelIteration": null
+    }
+   },
+   "packages/mobx/tsconfig.ts7.json": {
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+     "moduleResolution": "bundler",
+     "downlevelIteration": null
+    }
+   },
+   "packages/mobx/__tests__/tsconfig.ts7.json": {
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+     "moduleResolution": "bundler",
+     "downlevelIteration": null
+    }
+   },
+   "packages/mobx-react/tsconfig.ts7.json": {
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+     "moduleResolution": "bundler",
+     "downlevelIteration": null
+    }
+   },
+   "packages/mobx-react/tsconfig.test.ts7.json": {
+    "extends": "./tsconfig.test.json",
+    "compilerOptions": {
+     "moduleResolution": "bundler",
+     "downlevelIteration": null
+    }
+   },
+   "packages/mobx-react-lite/tsconfig.ts7.json": {
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+     "moduleResolution": "bundler",
+     "downlevelIteration": null
+    }
+   },
+   "packages/mobx-react-lite/tsconfig.test.ts7.json": {
+    "extends": "./tsconfig.test.json",
+    "compilerOptions": {
+     "moduleResolution": "bundler",
+     "downlevelIteration": null
+    }
+   },
+   "packages/mobx-react-plugin/tsconfig.ts7.json": {
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+     "moduleResolution": "bundler",
+     "downlevelIteration": null
+    }
+   },
+   "packages/mobx-react-plugin/tsconfig.test.ts7.json": {
+    "extends": "./tsconfig.test.json",
+    "compilerOptions": {
+     "moduleResolution": "bundler",
+     "downlevelIteration": null
+    }
+   },
+   "packages/eslint-plugin-mobx/tsconfig.ts7.json": {
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+     "moduleResolution": "bundler",
+     "downlevelIteration": null
+    }
+   },
+   "packages/mobx/__tests__/perf/tsconfig.decorator.ts7.json": {
+    "extends": "./tsconfig.decorator.json",
+    "compilerOptions": {
+     "moduleResolution": "bundler",
+     "module": "esnext"
+    }
+   }
+  },
+  "after": "for p in mobx mobx-react-lite mobx-react; do $TSC -p packages/$p/tsconfig.ts7.json --noEmit false --declaration --emitDeclarationOnly --outDir packages/$p/dist || true; done",
+  "configs": {
+   "root": "tsconfig.json",
+   "mobx": "packages/mobx/tsconfig.json",
+   "ts7": "tsconfig.ts7.json",
+   "test.ts7": "tsconfig.test.ts7.json",
+   "mobx.ts7": "packages/mobx/tsconfig.ts7.json",
+   "mobx-__tests__.ts7": "packages/mobx/__tests__/tsconfig.ts7.json",
+   "mobx-react.ts7": "packages/mobx-react/tsconfig.ts7.json",
+   "mobx-react.test.ts7": "packages/mobx-react/tsconfig.test.ts7.json",
+   "mobx-react-lite.ts7": "packages/mobx-react-lite/tsconfig.ts7.json",
+   "mobx-react-lite.test.ts7": "packages/mobx-react-lite/tsconfig.test.ts7.json",
+   "mobx-react-plugin.ts7": "packages/mobx-react-plugin/tsconfig.ts7.json",
+   "mobx-react-plugin.test.ts7": "packages/mobx-react-plugin/tsconfig.test.ts7.json",
+   "eslint-plugin-mobx.ts7": "packages/eslint-plugin-mobx/tsconfig.ts7.json",
+   "mobx-__tests__-perf.decorator.ts7": "packages/mobx/__tests__/perf/tsconfig.decorator.ts7.json"
+  }
+ },
+ "nest": {
+  "repo": "https://github.com/nestjs/nest",
+  "commit": "06394bbcf1035cf5fe0f363149c1198f4be1c77e",
+  "install": "npm ci --legacy-peer-deps --ignore-scripts --no-audit --no-fund",
+  "files": {
+   "tools/gulp/tsconfig.ts7.json": {
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+     "baseUrl": null
+    }
+   },
+   "integration/testing-module-override/tsconfig.ts7.json": {
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+     "baseUrl": null,
+     "paths": {
+      "@nestjs/common": [
+       "../../packages/common"
+      ],
+      "@nestjs/common/*": [
+       "../../packages/common/*"
+      ],
+      "@nestjs/core": [
+       "../../packages/core"
+      ],
+      "@nestjs/core/*": [
+       "../../packages/core/*"
+      ],
+      "@nestjs/testing": [
+       "../../packages/testing"
+      ],
+      "@nestjs/testing/*": [
+       "../../packages/testing/*"
+      ]
+     }
+    }
+   }
+  },
+  "after": "$TSC -b packages || true",
+  "configs": {
+   "root": "tsconfig.json",
+   "spec": "tsconfig.spec.json",
+   "packages": {
+    "config": "packages/tsconfig.json",
+    "time": false,
+    "edit": "packages/common/index.ts"
+   },
+   "packages.build": "packages/tsconfig.build.json",
+   "core": {
+    "config": "packages/core/tsconfig.json",
+    "time": false,
+    "edit": "packages/core/index.ts"
+   },
+   "core-test": {
+    "config": "packages/core/test/tsconfig.json",
+    "time": false
+   },
+   "core-test.types": "packages/core/test/tsconfig.types.json",
+   "common.build": "packages/common/tsconfig.build.json",
+   "core.build": "packages/core/tsconfig.build.json",
+   "microservices.build": "packages/microservices/tsconfig.build.json",
+   "platform-express.build": "packages/platform-express/tsconfig.build.json",
+   "platform-fastify.build": "packages/platform-fastify/tsconfig.build.json",
+   "platform-node.build": "packages/platform-node/tsconfig.build.json",
+   "platform-socket.io.build": "packages/platform-socket.io/tsconfig.build.json",
+   "platform-ws.build": "packages/platform-ws/tsconfig.build.json",
+   "testing.build": "packages/testing/tsconfig.build.json",
+   "websockets.build": "packages/websockets/tsconfig.build.json",
+   "int-graphql-code-first": "integration/graphql-code-first/tsconfig.json",
+   "int-graceful-shutdown": {
+    "config": "integration/graceful-shutdown/tsconfig.json",
+    "time": false
+   },
+   "int-hello-world": "integration/hello-world/tsconfig.json",
+   "int-http-adapters": "integration/http-adapters/tsconfig.json",
+   "int-microservices": "integration/microservices/tsconfig.json",
+   "int-mongoose": {
+    "config": "integration/mongoose/tsconfig.json",
+    "time": false
+   },
+   "int-scopes": {
+    "config": "integration/scopes/tsconfig.json",
+    "time": false
+   },
+   "int-typeorm": "integration/typeorm/tsconfig.json",
+   "int-websockets": {
+    "config": "integration/websockets/tsconfig.json",
+    "time": false
+   },
+   "int-nest-application-use-body-parser": "integration/nest-application/use-body-parser/tsconfig.json",
+   "int-testing-module-override": "integration/testing-module-override/tsconfig.json",
+   "ex-01-cats-app": "sample/01-cats-app/tsconfig.json",
+   "ex-05-sql-typeorm": {
+    "config": "sample/05-sql-typeorm/tsconfig.json",
+    "time": false
+   },
+   "ex-07-sequelize": {
+    "config": "sample/07-sequelize/tsconfig.json",
+    "time": false
+   },
+   "ex-10-fastify": {
+    "config": "sample/10-fastify/tsconfig.json",
+    "time": false
+   },
+   "ex-11-swagger": {
+    "config": "sample/11-swagger/tsconfig.json",
+    "time": false
+   },
+   "ex-12-graphql-schema-first": {
+    "config": "sample/12-graphql-schema-first/tsconfig.json",
+    "time": false
+   },
+   "ex-23-graphql-code-first": "sample/23-graphql-code-first/tsconfig.json",
+   "ex-29-file-upload": {
+    "config": "sample/29-file-upload/tsconfig.json",
+    "time": false
+   },
+   "ex-31-graphql-federation-code-first-posts-application": {
+    "config": "sample/31-graphql-federation-code-first/posts-application/tsconfig.json",
+    "time": false
+   },
+   "ex-33-graphql-mercurius": {
+    "config": "sample/33-graphql-mercurius/tsconfig.json",
+    "time": false
+   },
+   "ex-37-outbox": {
+    "config": "sample/37-outbox/tsconfig.json",
+    "time": false
+   },
+   "ex-38-webhooks": {
+    "config": "sample/38-webhooks/tsconfig.json",
+    "time": false
+   },
+   "ex-39-file-storage": "sample/39-file-storage/tsconfig.json",
+   "ex-09-babel-example.js": "sample/09-babel-example/jsconfig.json",
+   "tools-benchmarks": "tools/benchmarks/tsconfig.json",
+   "tools-gulp": "tools/gulp/tsconfig.json",
+   "tools-gulp.ts7": "tools/gulp/tsconfig.ts7.json",
+   "int-testing-module-override.ts7": "integration/testing-module-override/tsconfig.ts7.json"
+  }
+ },
+ "neverthrow": {
+  "repo": "https://github.com/supermacro/neverthrow",
+  "commit": "5ef3a018bda74fb960e44b68fc3672635ee8037d",
+  "install": "npm ci --ignore-scripts --no-audit --no-fund",
+  "files": {
+   "tsconfig.ts7.json": {
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+     "moduleResolution": "bundler",
+     "baseUrl": null
+    }
+   },
+   "tests/tsconfig.tests.ts7.json": {
+    "extends": "./tsconfig.tests.json",
+    "compilerOptions": {
+     "moduleResolution": "bundler",
+     "downlevelIteration": null,
+     "baseUrl": null,
+     "types": [
+      "node"
+     ]
+    }
+   }
+  },
+  "configs": {
+   "root": "tsconfig.json",
+   "tests.tests": "tests/tsconfig.tests.json",
+   "ts7": "tsconfig.ts7.json",
+   "tests.tests.ts7": "tests/tsconfig.tests.ts7.json"
+  }
+ },
+ "valtio": {
+  "repo": "https://github.com/pmndrs/valtio",
+  "commit": "26d8ca8cb6e5bb3b9516d429e50bc5aab1f42e0d",
+  "install": "pnpm install --frozen-lockfile --ignore-scripts",
+  "files": {
+   "website/tsconfig.ts7.json": {
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+     "baseUrl": null,
+     "target": "es2015",
+     "paths": {
+      "~/*": [
+       "./*"
+      ]
+     }
+    }
+   },
+   "examples/starter/tsconfig.ts7.json": {
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+     "moduleResolution": "bundler"
+    }
+   }
+  },
+  "configs": {
+   "root": "tsconfig.json",
+   "website": "website/tsconfig.json",
+   "starter": "examples/starter/tsconfig.json",
+   "counter": {
+    "config": "examples/counter/tsconfig.json",
+    "edit": "examples/counter/src/App.tsx",
+    "time": false
+   },
+   "editor-proxyWithHistory": {
+    "config": "examples/editor-proxyWithHistory/tsconfig.json",
+    "edit": "examples/editor-proxyWithHistory/src/App.tsx",
+    "time": false
+   },
+   "todo-with-proxyMap.app": "examples/todo-with-proxyMap/tsconfig.app.json",
+   "todo.app": "examples/todo/tsconfig.app.json",
+   "todo.node": "examples/todo/tsconfig.node.json",
+   "website.ts7": "website/tsconfig.ts7.json",
+   "starter.ts7": "examples/starter/tsconfig.ts7.json"
+  }
+ },
+ "preact": {
+  "repo": "https://github.com/preactjs/preact",
+  "commit": "78cec516b1d37f9b67f816d5bff6cd5363156b65",
+  "install": "pnpm install --frozen-lockfile --ignore-scripts",
+  "configs": {
+   "js": "jsconfig.json",
+   "js-lint": "jsconfig-lint.json",
+   "test-ts": "test/ts/tsconfig.json",
+   "compat-test-ts": "compat/test/ts/tsconfig.json",
+   "demo": "demo/tsconfig.json"
+  }
+ },
+ "prettier": {
+  "repo": "https://github.com/prettier/prettier",
+  "commit": "3cab595e3c80cfa42552f65f930f8f4aaa2b7972",
+  "install": "yarn install --immutable --mode=skip-build",
+  "configs": {
+   "root": "tsconfig.json"
+  }
+ },
+ "prisma": {
+  "repo": "https://github.com/prisma/orm",
+  "commit": "be03840e4fb1b02caacd529dfbb6fffa97ada896",
+  "install": "pnpm install --frozen-lockfile --ignore-scripts",
+  "files": {
+   "examples/react-router-demo/tsconfig.ts7.json": {
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+     "baseUrl": null,
+     "paths": {
+      "~/*": [
+       "./app/*"
+      ]
+     }
+    }
+   }
+  },
+  "after": "TURBO_TELEMETRY_DISABLED=1 DO_NOT_TRACK=1 pnpm turbo run build --concurrency=8 --filter='./packages/**' || true",
+  "configs": {
+   "fw-0-foundation-contract": "packages/1-framework/0-foundation/contract/tsconfig.json",
+   "fw-0-foundation-utils": "packages/1-framework/0-foundation/utils/tsconfig.json",
+   "fw-1-core-framework-components": "packages/1-framework/1-core/framework-components/tsconfig.json",
+   "fw-2-authoring-psl-parser": "packages/1-framework/2-authoring/psl-parser/tsconfig.json",
+   "fw-2-authoring-contract": "packages/1-framework/2-authoring/contract/tsconfig.json",
+   "fw-3-tooling-cli": "packages/1-framework/3-tooling/cli/tsconfig.json",
+   "fw-3-tooling-language-server": "packages/1-framework/3-tooling/language-server/tsconfig.json",
+   "fw-3-tooling-migration": "packages/1-framework/3-tooling/migration/tsconfig.json",
+   "fw-3-tooling-emitter": "packages/1-framework/3-tooling/emitter/tsconfig.json",
+   "fw-3-tooling-cli.test": "packages/1-framework/3-tooling/cli/tsconfig.test.json",
+   "fw-3-tooling-cli.prod": "packages/1-framework/3-tooling/cli/tsconfig.prod.json",
+   "mongo-1-foundation-mongo-contract": "packages/2-mongo-family/1-foundation/mongo-contract/tsconfig.json",
+   "mongo-2-authoring-contract-psl": "packages/2-mongo-family/2-authoring/contract-psl/tsconfig.json",
+   "mongo-2-authoring-contract-ts": "packages/2-mongo-family/2-authoring/contract-ts/tsconfig.json",
+   "mongo-4-query-query-ast": "packages/2-mongo-family/4-query/query-ast/tsconfig.json",
+   "mongo-qb-orm": "packages/2-mongo-family/5-query-builders/orm/tsconfig.json",
+   "mongo-qb-query-builder": "packages/2-mongo-family/5-query-builders/query-builder/tsconfig.json",
+   "mongo-7-runtime": "packages/2-mongo-family/7-runtime/tsconfig.json",
+   "mongo-9-family": "packages/2-mongo-family/9-family/tsconfig.json",
+   "mongo-qb-query-builder.prod": "packages/2-mongo-family/5-query-builders/query-builder/tsconfig.prod.json",
+   "sql-1-core-contract": "packages/2-sql-family/1-core/contract/tsconfig.json",
+   "sql-2-authoring-contract-psl": "packages/2-sql-family/2-authoring/contract-psl/tsconfig.json",
+   "sql-2-authoring-contract-ts": "packages/2-sql-family/2-authoring/contract-ts/tsconfig.json",
+   "sql-4-lanes-relational-core": "packages/2-sql-family/4-lanes/relational-core/tsconfig.json",
+   "sql-4-lanes-sql-builder": "packages/2-sql-family/4-lanes/sql-builder/tsconfig.json",
+   "sql-5-runtime": "packages/2-sql-family/5-runtime/tsconfig.json",
+   "sql-9-family": "packages/2-sql-family/9-family/tsconfig.json",
+   "sql-4-lanes-sql-builder.prod": "packages/2-sql-family/4-lanes/sql-builder/tsconfig.prod.json",
+   "ext-arktype-json": "packages/3-extensions/arktype-json/tsconfig.json",
+   "ext-citext": "packages/3-extensions/citext/tsconfig.json",
+   "ext-middleware-cache": "packages/3-extensions/middleware-cache/tsconfig.json",
+   "ext-pgvector": "packages/3-extensions/pgvector/tsconfig.json",
+   "ext-postgis": "packages/3-extensions/postgis/tsconfig.json",
+   "ext-sql-orm-client": "packages/3-extensions/sql-orm-client/tsconfig.json",
+   "ext-supabase": "packages/3-extensions/supabase/tsconfig.json",
+   "ext-sql-orm-client.prod": "packages/3-extensions/sql-orm-client/tsconfig.prod.json",
+   "ext-pgvector.prod": "packages/3-extensions/pgvector/tsconfig.prod.json",
+   "tg-mongo-1-target": "packages/3-targets/mongo/1-target/tsconfig.json",
+   "tg-mongo-9-facade": {
+    "config": "packages/3-targets/mongo/9-facade/tsconfig.json",
+    "time": false
+   },
+   "tg-mysql-1-mysql-1-target": "packages/3-targets/mysql/1-mysql/1-target/tsconfig.json",
+   "tg-mysql-1-mysql-9-facade": {
+    "config": "packages/3-targets/mysql/1-mysql/9-facade/tsconfig.json",
+    "time": false
+   },
+   "tg-mysql-2-mariadb-1-target": {
+    "config": "packages/3-targets/mysql/2-mariadb/1-target/tsconfig.json",
+    "time": false
+   },
+   "tg-mysql-3-live-tests": {
+    "config": "packages/3-targets/mysql/3-live-tests/tsconfig.json",
+    "time": false
+   },
+   "tg-postgres-1-target": "packages/3-targets/postgres/1-target/tsconfig.json",
+   "tg-postgres-2-adapter": "packages/3-targets/postgres/2-adapter/tsconfig.json",
+   "tg-postgres-9-facade": {
+    "config": "packages/3-targets/postgres/9-facade/tsconfig.json",
+    "time": false
+   },
+   "tg-sqlite-1-target": "packages/3-targets/sqlite/1-target/tsconfig.json",
+   "tg-sqlite-2-adapter": "packages/3-targets/sqlite/2-adapter/tsconfig.json",
+   "tg-sqlite-3-driver": "packages/3-targets/sqlite/3-driver/tsconfig.json",
+   "tg-mongo-1-target.no-temporal-global": {
+    "config": "packages/3-targets/mongo/1-target/tsconfig.no-temporal-global.json",
+    "time": false
+   },
+   "tg-postgres-1-target.prod": "packages/3-targets/postgres/1-target/tsconfig.prod.json",
+   "tg-postgres-9-facade.no-exact-optional": {
+    "config": "packages/3-targets/postgres/9-facade/tsconfig.no-exact-optional.json",
+    "time": false
+   },
+   "tg-sqlite-2-adapter.prod": "packages/3-targets/sqlite/2-adapter/tsconfig.prod.json",
+   "pub-orm-framework.prod": {
+    "config": "packages/9-public/@prisma/orm-framework/tsconfig.prod.json",
+    "time": false
+   },
+   "pub-orm-mongo.prod": {
+    "config": "packages/9-public/@prisma/orm-mongo/tsconfig.prod.json",
+    "time": false
+   },
+   "pub-orm-postgres.prod": "packages/9-public/@prisma/orm-postgres/tsconfig.prod.json",
+   "pub-orm-target-postgres.prod": {
+    "config": "packages/9-public/@prisma/orm-target-postgres/tsconfig.prod.json",
+    "time": false
+   },
+   "pub-orm-target-sqlite.prod": {
+    "config": "packages/9-public/@prisma/orm-target-sqlite/tsconfig.prod.json",
+    "time": false
+   },
+   "pub-orm-better-auth": "packages/9-public/@prisma/orm-better-auth/tsconfig.json",
+   "pub-orm-framework-test": {
+    "config": "packages/9-public/@prisma/orm-framework/test/tsconfig.json",
+    "time": false
+   },
+   "apps-lsp-playground": "apps/lsp-playground/tsconfig.json",
+   "apps-telemetry-backend": "apps/telemetry-backend/tsconfig.json",
+   "0-config-tsdown": {
+    "config": "packages/0-config/tsdown/tsconfig.json",
+    "time": false
+   },
+   "0-shared-publish-surface": {
+    "config": "packages/0-shared/publish-surface/tsconfig.json",
+    "time": false
+   },
+   "test-utils": "test/utils/tsconfig.json",
+   "test-integration": "test/integration/tsconfig.json",
+   "ex-better-auth": "examples/better-auth/tsconfig.json",
+   "ex-mongo-demo": "examples/mongo-demo/tsconfig.json",
+   "ex-multi-extension-monorepo": "examples/multi-extension-monorepo/tsconfig.json",
+   "ex-prisma-8-cloudflare-worker": "examples/prisma-8-cloudflare-worker/tsconfig.json",
+   "ex-prisma-8-demo": "examples/prisma-8-demo/tsconfig.json",
+   "ex-prisma-8-demo-mysql": "examples/prisma-8-demo-mysql/tsconfig.json",
+   "ex-prisma-8-postgis-demo": "examples/prisma-8-postgis-demo/tsconfig.json",
+   "ex-prisma7-adoption": "examples/prisma7-adoption/tsconfig.json",
+   "ex-retail-store": "examples/retail-store/tsconfig.json",
+   "ex-supabase": "examples/supabase/tsconfig.json",
+   "ex-prisma7-adoption-test-handover.edit-1": {
+    "config": "examples/prisma7-adoption/test/handover/tsconfig.edit-1.json",
+    "time": false
+   },
+   "ex-react-router-demo.ts7": "examples/react-router-demo/tsconfig.ts7.json"
+  }
+ },
+ "radix": {
+  "repo": "https://github.com/radix-ui/primitives",
+  "commit": "fd4aefc097cf1b2194cbe5743cd7f73a0560cd45",
+  "install": "pnpm install --frozen-lockfile --ignore-scripts",
+  "configs": {
+   "apps-ssr-testing": "apps/ssr-testing/tsconfig.json",
+   "apps-storybook": "apps/storybook/tsconfig.json",
+   "radix-ui": "packages/react/radix-ui/tsconfig.json",
+   "dialog": {
+    "config": "packages/react/dialog/tsconfig.json",
+    "time": false,
+    "edit": "packages/react/dialog/src/dialog.tsx"
+   },
+   "select": {
+    "config": "packages/react/select/tsconfig.json",
+    "time": false,
+    "edit": "packages/react/select/src/select.tsx"
+   },
+   "e2e": "e2e/tsconfig.json",
+   "internal-builder": "internal/builder/tsconfig.json",
+   "accordion.lib": {
+    "config": "packages/react/accordion/tsconfig.lib.json",
+    "time": false
+   },
+   "alert-dialog.lib": {
+    "config": "packages/react/alert-dialog/tsconfig.lib.json",
+    "time": false
+   },
+   "checkbox.lib": {
+    "config": "packages/react/checkbox/tsconfig.lib.json",
+    "time": false
+   },
+   "context-menu.lib": {
+    "config": "packages/react/context-menu/tsconfig.lib.json",
+    "time": false
+   },
+   "dialog.lib": "packages/react/dialog/tsconfig.lib.json",
+   "dropdown-menu.lib": "packages/react/dropdown-menu/tsconfig.lib.json",
+   "navigation-menu.lib": {
+    "config": "packages/react/navigation-menu/tsconfig.lib.json",
+    "time": false
+   },
+   "one-time-password-field.lib": "packages/react/one-time-password-field/tsconfig.lib.json",
+   "scroll-area.lib": "packages/react/scroll-area/tsconfig.lib.json",
+   "select.lib": "packages/react/select/tsconfig.lib.json",
+   "slider.lib": "packages/react/slider/tsconfig.lib.json",
+   "toast.lib": {
+    "config": "packages/react/toast/tsconfig.lib.json",
+    "time": false
+   },
+   "accordion.test": {
+    "config": "packages/react/accordion/tsconfig.test.json",
+    "time": false
+   },
+   "checkbox.test": {
+    "config": "packages/react/checkbox/tsconfig.test.json",
+    "time": false
+   },
+   "dialog.test": "packages/react/dialog/tsconfig.test.json",
+   "dropdown-menu.test": "packages/react/dropdown-menu/tsconfig.test.json",
+   "one-time-password-field.test": "packages/react/one-time-password-field/tsconfig.test.json",
+   "select.test": "packages/react/select/tsconfig.test.json",
+   "slider.test": "packages/react/slider/tsconfig.test.json",
+   "slot.test": {
+    "config": "packages/react/slot/tsconfig.test.json",
+    "time": false
+   },
+   "toast.test": {
+    "config": "packages/react/toast/tsconfig.test.json",
+    "time": false
+   },
+   "tooltip.test": "packages/react/tooltip/tsconfig.test.json"
+  }
+ },
+ "redux-toolkit": {
+  "repo": "https://github.com/reduxjs/redux-toolkit",
+  "commit": "53d701b699b402b5baf1bae740f7c5c82a48f171",
+  "install": "pnpm install --frozen-lockfile --ignore-scripts",
+  "files": {
+   "examples/action-listener/counter/tsconfig.ts7.json": {
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+     "moduleResolution": "bundler",
+     "target": "es2015"
+    }
+   },
+   "examples/query/react/authentication/tsconfig.ts7.json": {
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+     "moduleResolution": "bundler",
+     "target": "es2015"
+    }
+   },
+   "examples/query/react/basic/tsconfig.ts7.json": {
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+     "moduleResolution": "bundler",
+     "target": "es2015"
+    }
+   },
+   "examples/query/react/graphql/tsconfig.ts7.json": {
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+     "moduleResolution": "bundler",
+     "target": "es2015"
+    }
+   },
+   "examples/query/react/kitchen-sink/tsconfig.ts7.json": {
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+     "moduleResolution": "bundler",
+     "target": "es2015"
+    }
+   },
+   "examples/query/react/mutations/tsconfig.ts7.json": {
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+     "moduleResolution": "bundler",
+     "target": "es2015"
+    }
+   },
+   "examples/query/react/optimistic-update/tsconfig.ts7.json": {
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+     "moduleResolution": "bundler",
+     "target": "es2015"
+    }
+   },
+   "examples/query/react/prefetching/tsconfig.ts7.json": {
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+     "moduleResolution": "bundler",
+     "target": "es2015"
+    }
+   },
+   "examples/query/react/graphql-codegen/tsconfig.ts7.json": {
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+     "moduleResolution": "bundler",
+     "target": "es2015",
+     "baseUrl": null,
+     "paths": {
+      "*": [
+       "./src/*"
+      ]
+     }
+    }
+   },
+   "examples/publish-ci/vite/tsconfig.ts7.json": {
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+     "moduleResolution": "bundler",
+     "esModuleInterop": true
+    }
+   },
+   "packages/rtk-codemods/tsconfig.ts7.json": {
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+     "moduleResolution": "bundler",
+     "baseUrl": null
+    }
+   }
+  },
+  "after": "pnpm --filter @reduxjs/toolkit run build-only || true",
+  "configs": {
+   "root": "packages/toolkit/tsconfig.json",
+   "build": "packages/toolkit/tsconfig.build.json",
+   "test": "packages/toolkit/tsconfig.test.json",
+   "base": {
+    "config": "packages/toolkit/tsconfig.base.json",
+    "time": false
+   },
+   "scripts-issue-triage": {
+    "config": "packages/toolkit/scripts/issue-triage/tsconfig.json",
+    "time": false
+   },
+   "rtk-query-codegen-openapi": {
+    "config": "packages/rtk-query-codegen-openapi/tsconfig.json",
+    "known": {
+     "files": [
+      "line 1946, lines -22 +22",
+      "main too: the package id of a file outside of the folder of its package.json (get_package_id in resolver_p2.rs cuts the path by length, Go uses RelativeTo)"
+     ],
+     "trace": [
+      "line 16934, lines -23 +23",
+      "main too: the package id of a file outside of the folder of its package.json (get_package_id in resolver_p2.rs cuts the path by length, Go uses RelativeTo)"
+     ]
+    }
+   },
+   "rtk-query-codegen-openapi.build": "packages/rtk-query-codegen-openapi/tsconfig.build.json",
+   "rtk-query-graphql-request-base-query": "packages/rtk-query-graphql-request-base-query/tsconfig.json",
+   "rtk-codemods": "packages/rtk-codemods/tsconfig.json",
+   "docs": "docs/tsconfig.json",
+   "ci-expo": "examples/publish-ci/expo/tsconfig.json",
+   "ci-next": "examples/publish-ci/next/tsconfig.json",
+   "ci-react-native": {
+    "config": "examples/publish-ci/react-native/tsconfig.json",
+    "time": false
+   },
+   "port-bundler": "examples/type-portability/bundler/tsconfig.json",
+   "port-nodenext-cjs": "examples/type-portability/nodenext-cjs/tsconfig.json",
+   "port-nodenext-esm": "examples/type-portability/nodenext-esm/tsconfig.json",
+   "q-infinite-queries": "examples/query/react/infinite-queries/tsconfig.json",
+   "q-kitchen-sink": "examples/query/react/kitchen-sink/tsconfig.json",
+   "action-listener-counter.ts7": "examples/action-listener/counter/tsconfig.ts7.json",
+   "q-authentication.ts7": {
+    "config": "examples/query/react/authentication/tsconfig.ts7.json",
+    "time": false
+   },
+   "q-basic.ts7": "examples/query/react/basic/tsconfig.ts7.json",
+   "q-graphql.ts7": {
+    "config": "examples/query/react/graphql/tsconfig.ts7.json",
+    "time": false
+   },
+   "q-kitchen-sink.ts7": "examples/query/react/kitchen-sink/tsconfig.ts7.json",
+   "q-mutations.ts7": {
+    "config": "examples/query/react/mutations/tsconfig.ts7.json",
+    "time": false
+   },
+   "q-optimistic-update.ts7": {
+    "config": "examples/query/react/optimistic-update/tsconfig.ts7.json",
+    "time": false
+   },
+   "q-prefetching.ts7": {
+    "config": "examples/query/react/prefetching/tsconfig.ts7.json",
+    "time": false
+   },
+   "q-graphql-codegen.ts7": "examples/query/react/graphql-codegen/tsconfig.ts7.json",
+   "ci-vite.ts7": "examples/publish-ci/vite/tsconfig.ts7.json",
+   "rtk-codemods.ts7": "packages/rtk-codemods/tsconfig.ts7.json"
+  }
+ },
+ "remeda": {
+  "repo": "https://github.com/remeda/remeda",
+  "commit": "800d4e823054b7ee999bc8b7c061f65b6be5805a",
+  "install": "npm ci --ignore-scripts --no-audit --no-fund",
+  "after": "npm run build -w packages/remeda || true",
+  "configs": {
+   "root": "packages/remeda/tsconfig.json",
+   "source": "packages/remeda/tsconfig.source.json",
+   "test-d": "packages/remeda/tsconfig.test-d.json",
+   "dist": "packages/remeda/tsconfig.dist.json",
+   "brand": "packages/brand/tsconfig.json",
+   "docs": "packages/docs/tsconfig.json",
+   "stackblitz": {
+    "config": "packages/stackblitz-template/tsconfig.json",
+    "edit": "packages/stackblitz-template/src/playground.ts",
+    "time": false
+   },
+   "stackblitz.project": "packages/stackblitz-template/tsconfig.project.json",
+   "hooks": ".claude/hooks/tsconfig.json"
+  }
+ },
+ "react-router": {
+  "repo": "https://github.com/remix-run/react-router",
+  "commit": "53d419a61de9aa68f0a300e4f2aaa4f314157dfa",
+  "install": "pnpm install --frozen-lockfile --ignore-scripts",
+  "after": "pnpm -r --filter './packages/*' --workspace-concurrency=2 --no-bail run build || true",
+  "configs": {
+   "rr": "packages/react-router/tsconfig.json",
+   "rr-__tests__": "packages/react-router/__tests__/tsconfig.json",
+   "base": "tsconfig.base.json",
+   "integration": "integration/tsconfig.json",
+   "scripts": "scripts/tsconfig.json",
+   "tutorials-address-book": {
+    "config": "tutorials/address-book/tsconfig.json",
+    "time": false
+   },
+   "architect": {
+    "config": "packages/react-router-architect/tsconfig.json",
+    "time": false
+   },
+   "cloudflare": {
+    "config": "packages/react-router-cloudflare/tsconfig.json",
+    "time": false
+   },
+   "dev": "packages/react-router-dev/tsconfig.json",
+   "express": "packages/react-router-express/tsconfig.json",
+   "fs-routes": {
+    "config": "packages/react-router-fs-routes/tsconfig.json",
+    "time": false
+   },
+   "node": "packages/react-router-node/tsconfig.json",
+   "routes-option": {
+    "config": "packages/react-router-remix-routes-option-adapter/tsconfig.json",
+    "time": false
+   },
+   "serve": "packages/react-router-serve/tsconfig.json",
+   "create-react-router": "packages/create-react-router/tsconfig.json",
+   "architect-__tests__": {
+    "config": "packages/react-router-architect/__tests__/tsconfig.json",
+    "time": false
+   },
+   "dev-__tests__": "packages/react-router-dev/__tests__/tsconfig.json",
+   "express-__tests__": {
+    "config": "packages/react-router-express/__tests__/tsconfig.json",
+    "time": false
+   },
+   "fs-routes-__tests__": {
+    "config": "packages/react-router-fs-routes/__tests__/tsconfig.json",
+    "time": false
+   },
+   "node-__tests__": "packages/react-router-node/__tests__/tsconfig.json",
+   "routes-option-__tests__": {
+    "config": "packages/react-router-remix-routes-option-adapter/__tests__/tsconfig.json",
+    "time": false
+   },
+   "create-react-router-__tests__": "packages/create-react-router/__tests__/tsconfig.json",
+   "it-rsc-vite-framework": "integration/helpers/rsc-vite-framework/tsconfig.json",
+   "it-rsc-vite": "integration/helpers/rsc-vite/tsconfig.json",
+   "it-vite-8-template": "integration/helpers/vite-8-template/tsconfig.json",
+   "it-cf-template": {
+    "config": "integration/helpers/vite-plugin-cloudflare-template/tsconfig.json",
+    "edit": "integration/helpers/vite-plugin-cloudflare-template/app/root.tsx",
+    "time": false
+   },
+   "it-cf-template.cloudflare": "integration/helpers/vite-plugin-cloudflare-template/tsconfig.cloudflare.json",
+   "pg-data": {
+    "config": "playground/data/tsconfig.json",
+    "time": false
+   },
+   "pg-framework": "playground/framework/tsconfig.json",
+   "pg-framework-express": {
+    "config": "playground/framework-express/tsconfig.json",
+    "time": false
+   },
+   "pg-middleware": {
+    "config": "playground/middleware/tsconfig.json",
+    "edit": "playground/middleware/app/root.tsx",
+    "time": false
+   },
+   "pg-rsc-vite": "playground/rsc-vite/tsconfig.json",
+   "pg-rsc-vite-framework": "playground/rsc-vite-framework/tsconfig.json",
+   "pg-rsc-vite-7-framework": "playground/rsc-vite-7-framework/tsconfig.json",
+   "pg-split-route-modules": {
+    "config": "playground/split-route-modules/tsconfig.json",
+    "time": false
+   },
+   "pg-cf": {
+    "config": "playground/vite-plugin-cloudflare/tsconfig.json",
+    "time": false,
+    "edit": "playground/vite-plugin-cloudflare/app/root.tsx"
+   },
+   "pg-middleware.node": "playground/middleware/tsconfig.node.json",
+   "pg-middleware.vite": "playground/middleware/tsconfig.vite.json"
+  }
+ },
+ "rollup": {
+  "repo": "https://github.com/rollup/rollup",
+  "commit": "d9deae0e4d744689a0f5c3c2be97ca98ce823871",
+  "install": "npm ci --ignore-scripts --no-audit --no-fund",
+  "files": {
+   "docs/tsconfig.ts7.json": {
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+     "baseUrl": null
+    }
+   }
+  },
+  "configs": {
+   "root": "tsconfig.json",
+   "docs": "docs/tsconfig.json",
+   "scripts": "scripts/tsconfig.json",
+   "test": "test/tsconfig.json",
+   "test.base": "test/tsconfig.base.json",
+   "test-typescript": "test/typescript/tsconfig.json",
+   "test-browser": {
+    "config": "test/browser/tsconfig.json",
+    "time": false
+   },
+   "test-chunking-form": "test/chunking-form/tsconfig.json",
+   "test-cli": {
+    "config": "test/cli/tsconfig.json",
+    "time": false
+   },
+   "test-file-hashes": {
+    "config": "test/file-hashes/tsconfig.json",
+    "time": false
+   },
+   "test-form": "test/form/tsconfig.json",
+   "test-function": "test/function/tsconfig.json",
+   "test-sourcemaps": {
+    "config": "test/sourcemaps/tsconfig.json",
+    "time": false
+   },
+   "docs.ts7": "docs/tsconfig.ts7.json"
+  }
+ },
+ "rxjs": {
+  "repo": "https://github.com/ReactiveX/rxjs",
+  "commit": "60d632c3878d7237f2d405d9517091899d553f6d",
+  "install": "pnpm install --frozen-lockfile --ignore-scripts",
+  "files": {
+   "apps/rxjs.dev/tsconfig.app.ts7.json": {
+    "extends": "./tsconfig.app.json",
+    "compilerOptions": {
+     "moduleResolution": "bundler",
+     "downlevelIteration": null,
+     "baseUrl": null,
+     "paths": {
+      "*": [
+       "./src/*"
+      ]
+     }
+    }
+   },
+   "apps/rxjs.dev/tsconfig.spec.ts7.json": {
+    "extends": "./tsconfig.spec.json",
+    "compilerOptions": {
+     "moduleResolution": "bundler",
+     "downlevelIteration": null,
+     "baseUrl": null,
+     "paths": {
+      "*": [
+       "./src/*"
+      ]
+     }
+    }
+   },
+   "apps/rxjs.dev/tsconfig.worker.ts7.json": {
+    "extends": "./tsconfig.worker.json",
+    "compilerOptions": {
+     "moduleResolution": "bundler",
+     "downlevelIteration": null,
+     "baseUrl": null,
+     "paths": {
+      "*": [
+       "./src/*"
+      ]
+     }
+    }
+   },
+   "apps/rxjs.dev/tsconfig.docs.ts7.json": {
+    "extends": "./tsconfig.docs.json",
+    "compilerOptions": {
+     "moduleResolution": "bundler",
+     "downlevelIteration": null,
+     "baseUrl": null,
+     "paths": {
+      "*": [
+       "./src/*"
+      ]
+     },
+     "module": "esnext"
+    }
+   },
+   "apps/rxjs.dev/tools/marbles/tsconfig.marbles.ts7.json": {
+    "extends": "./tsconfig.marbles.json",
+    "compilerOptions": {
+     "moduleResolution": "bundler",
+     "downlevelIteration": null,
+     "baseUrl": null,
+     "module": "esnext"
+    }
+   }
+  },
+  "after": "pnpm -r --filter './packages/*' --workspace-concurrency=1 run build || true",
+  "configs": {
+   "rxjs": "packages/rxjs/tsconfig.json",
+   "rxjs.tshy": "packages/rxjs/.tshy/esm.json",
+   "rxjs-test-types": {
+    "config": "packages/rxjs/test/types/tsconfig.json",
+    "time": false
+   },
+   "observable-polyfill": "packages/observable-polyfill/tsconfig.json",
+   "observable-polyfill.tshy": "packages/observable-polyfill/.tshy/esm.json",
+   "observable-polyfill-test-types": {
+    "config": "packages/observable-polyfill/test/types/tsconfig.json",
+    "time": false
+   },
+   "test": "packages/test/tsconfig.json",
+   "test.tshy": "packages/test/.tshy/esm.json",
+   "test-test-types": {
+    "config": "packages/test/test/types/tsconfig.json",
+    "time": false
+   },
+   "migrate": "packages/migrate/tsconfig.json",
+   "migrate.tshy": "packages/migrate/.tshy/esm.json",
+   "migrate-test-mechanical": "packages/migrate/test/mechanical/tsconfig.json",
+   "migrate-test-types": {
+    "config": "packages/migrate/test/types/tsconfig.json",
+    "time": false
+   },
+   "dev.app": "apps/rxjs.dev/tsconfig.app.json",
+   "migrate-fx-app-cold-strong": {
+    "config": "packages/migrate/test/agent/fixtures/app-cold-strong/seed/tsconfig.json",
+    "time": false
+   },
+   "migrate-fx-app-platform-strong": {
+    "config": "packages/migrate/test/agent/fixtures/app-platform-strong/seed/tsconfig.json",
+    "time": false
+   },
+   "migrate-fx-library-mixed-strong": {
+    "config": "packages/migrate/test/agent/fixtures/library-mixed-strong/seed/tsconfig.json",
+    "time": false
+   },
+   "dev.app.ts7": "apps/rxjs.dev/tsconfig.app.ts7.json",
+   "dev.spec.ts7": "apps/rxjs.dev/tsconfig.spec.ts7.json",
+   "dev.worker.ts7": "apps/rxjs.dev/tsconfig.worker.ts7.json",
+   "dev.docs.ts7": "apps/rxjs.dev/tsconfig.docs.ts7.json",
+   "dev-tools-marbles.marbles.ts7": "apps/rxjs.dev/tools/marbles/tsconfig.marbles.ts7.json"
+  }
+ },
+ "typebox": {
+  "repo": "https://github.com/sinclairzx81/typebox",
+  "commit": "2446448fd61376019d4e4fab83dc0c69d07b9b9e",
+  "install": "npm ci --ignore-scripts --no-audit --no-fund",
+  "configs": {
+   "root": {
+    "config": "tsconfig.json",
+    "skip": {
+     "strict": "Go needs more than 27 GB of memory (--noErrorTruncation)"
+    }
+   },
+   "design-website": "design/website/tsconfig.json"
+  }
+ },
+ "type-fest": {
+  "repo": "https://github.com/sindresorhus/type-fest",
+  "commit": "3e079170b4a928a045d02d10af7a1c5c8c044f2c",
+  "install": "npm install --ignore-scripts --no-audit --no-fund --no-package-lock --before=2026-12-11",
+  "configs": {
+   "root": "tsconfig.json",
+   "declarations": "tsconfig.declarations.json",
+   "minimum-lib": "tsconfig.minimum-lib.json"
+  }
+ },
+ "radash": {
+  "repo": "https://github.com/sodiray/radash",
+  "commit": "4cab1900d08e0997abc4f17aec3cbfe18958d766",
+  "install": "npx -y yarn@1.22.22 install --frozen-lockfile --ignore-scripts",
+  "files": {
+   "tsconfig.ts7.json": {
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+     "moduleResolution": "bundler",
+     "module": "esnext",
+     "types": [
+      "node"
+     ]
+    }
+   }
+  },
+  "configs": {
+   "root": "tsconfig.json",
+   "ts7": "tsconfig.ts7.json"
+  }
+ },
+ "solid": {
+  "repo": "https://github.com/solidjs/solid",
+  "commit": "59c0ad9c1aba1710dd5a9c5b652a743c94b4cc10",
+  "install": "pnpm install --frozen-lockfile --ignore-scripts",
+  "files": {
+   "packages/solid/tsconfig.ts7.json": {
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+     "baseUrl": null,
+     "ignoreDeprecations": null
+    }
+   },
+   "packages/solid/tsconfig.test.ts7.json": {
+    "extends": "./tsconfig.test.json",
+    "compilerOptions": {
+     "baseUrl": null,
+     "ignoreDeprecations": null
+    }
+   },
+   "packages/solid/tsconfig.no-dom.ts7.json": {
+    "extends": "./tsconfig.no-dom.json",
+    "compilerOptions": {
+     "baseUrl": null,
+     "ignoreDeprecations": null
+    }
+   },
+   "packages/web/storage/tsconfig.ts7.json": {
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+     "baseUrl": null,
+     "ignoreDeprecations": null
+    }
+   },
+   "packages/web/performance-tracks/tsconfig.ts7.json": {
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+     "baseUrl": null,
+     "ignoreDeprecations": null
+    }
+   },
+   "packages/web/tsconfig.test.augment.ts7.json": {
+    "extends": "./tsconfig.test.augment.json",
+    "compilerOptions": {
+     "baseUrl": null,
+     "ignoreDeprecations": null
+    }
+   },
+   "packages/web/tsconfig.test.ts7.json": {
+    "extends": "./tsconfig.test.json",
+    "compilerOptions": {
+     "baseUrl": null,
+     "ignoreDeprecations": null
+    }
+   },
+   "packages/h/tsconfig.ts7.json": {
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+     "baseUrl": null,
+     "ignoreDeprecations": null
+    }
+   },
+   "packages/html/tsconfig.ts7.json": {
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+     "baseUrl": null,
+     "ignoreDeprecations": null
+    }
+   },
+   "packages/universal/tsconfig.ts7.json": {
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+     "baseUrl": null,
+     "ignoreDeprecations": null
+    }
+   },
+   "packages/h/jsx-runtime/tsconfig.ts7.json": {
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+     "baseUrl": null,
+     "ignoreDeprecations": null,
+     "paths": {
+      "@solidjs/h": [
+       "../types/index.d.ts"
+      ]
+     }
+    }
+   }
+  },
+  "after": "pnpm -r --filter './packages/*' --workspace-concurrency=1 --no-bail run types || true",
+  "configs": {
+   "signals": "packages/signals/tsconfig.json",
+   "signals.build": "packages/signals/tsconfig.build.json",
+   "solid": "packages/solid/tsconfig.json",
+   "web": "packages/web/tsconfig.json",
+   "web.build": "packages/web/tsconfig.build.json",
+   "web.test.libcheck": "packages/web/tsconfig.test.libcheck.json",
+   "diagnostics": "packages/diagnostics/tsconfig.json",
+   "element": "packages/element/tsconfig.json",
+   "babel-plugin": "packages/babel-plugin/tsconfig.json",
+   "test-integration": "packages/test-integration/tsconfig.json",
+   "test-integration-cjs": "packages/test-integration/fixtures/packaged-types/nodenext-cjs/tsconfig.json",
+   "ex-board": "examples/board/tsconfig.json",
+   "ex-canvas": {
+    "config": "examples/canvas/tsconfig.json",
+    "time": false
+   },
+   "ex-chat": "examples/chat/tsconfig.json",
+   "ex-chat-client": "examples/chat-client/tsconfig.json",
+   "ex-effect": "examples/effect/tsconfig.json",
+   "ex-hackernews": {
+    "config": "examples/hackernews/tsconfig.json",
+    "time": false
+   },
+   "ex-migrating-element": {
+    "config": "examples/migrating-element/tsconfig.json",
+    "time": false
+   },
+   "ex-notes": "examples/notes/tsconfig.json",
+   "ex-rendering": "examples/rendering/tsconfig.json",
+   "ex-sierpinski": {
+    "config": "examples/sierpinski/tsconfig.json",
+    "time": false
+   },
+   "ex-todos": {
+    "config": "examples/todos/tsconfig.json",
+    "time": false
+   },
+   "ex-todos-server": {
+    "config": "examples/todos-server/tsconfig.json",
+    "time": false
+   },
+   "solid.ts7": "packages/solid/tsconfig.ts7.json",
+   "solid.test.ts7": "packages/solid/tsconfig.test.ts7.json",
+   "solid.no-dom.ts7": {
+    "config": "packages/solid/tsconfig.no-dom.ts7.json",
+    "time": false
+   },
+   "web-storage.ts7": "packages/web/storage/tsconfig.ts7.json",
+   "web-performance-tracks.ts7": "packages/web/performance-tracks/tsconfig.ts7.json",
+   "web.test.augment.ts7": {
+    "config": "packages/web/tsconfig.test.augment.ts7.json",
+    "time": false
+   },
+   "web.test.ts7": "packages/web/tsconfig.test.ts7.json",
+   "h.ts7": {
+    "config": "packages/h/tsconfig.ts7.json",
+    "time": false
+   },
+   "html.ts7": {
+    "config": "packages/html/tsconfig.ts7.json",
+    "time": false
+   },
+   "universal.ts7": {
+    "config": "packages/universal/tsconfig.ts7.json",
+    "time": false
+   },
+   "h-jsx-runtime.ts7": {
+    "config": "packages/h/jsx-runtime/tsconfig.ts7.json",
+    "time": false
+   }
+  }
+ },
+ "xstate": {
+  "repo": "https://github.com/statelyai/xstate",
+  "commit": "fda13f096f6e0f42f77d244d733cfb171cf7d809",
+  "install": "pnpm install --frozen-lockfile --ignore-scripts",
+  "files": {
+   "templates/react-ts/tsconfig.ts7.json": {
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+     "esModuleInterop": true,
+     "moduleResolution": "bundler"
+    }
+   }
+  },
+  "after": "pnpm exec preconstruct dev; git grep -l '@effect/language-service' -- '*tsconfig*.json' | xargs -r sed -i 's#\"@effect/language-service\"#\"no-plugin\"#'",
+  "configs": {
+   "root": "tsconfig.json",
+   "exact-optional": "tsconfig.exact-optional.json",
+   "fsm-only": "tsconfig.fsm-only.json",
+   "svelte-test": "packages/xstate-svelte/test/tsconfig.json",
+   "templates-react-ts": "templates/react-ts/tsconfig.json",
+   "store-angular": "packages/xstate-store-angular/tsconfig.json",
+   "store-vue": {
+    "config": "packages/xstate-store-vue/tsconfig.json",
+    "time": false
+   },
+   "store-solid": {
+    "config": "packages/xstate-store-solid/tsconfig.json",
+    "time": false
+   },
+   "store-react": "packages/xstate-store-react/tsconfig.json",
+   "store-preact": {
+    "config": "packages/xstate-store-preact/tsconfig.json",
+    "time": false
+   },
+   "store-svelte": {
+    "config": "packages/xstate-store-svelte/tsconfig.json",
+    "time": false
+   },
+   "ex-effect-workflows": "examples/effect-workflows/tsconfig.json",
+   "ex-todomvc-webmcp-react": "examples/todomvc-webmcp-react/tsconfig.json",
+   "ex-property-testing-cart": "examples/property-testing-cart/tsconfig.json",
+   "ex-model-based-testing": "examples/model-based-testing/tsconfig.json",
+   "ex-unit-testing-machines": {
+    "config": "examples/unit-testing-machines/tsconfig.json",
+    "time": false
+   },
+   "ex-redis-persisted-actor": {
+    "config": "examples/redis-persisted-actor/tsconfig.json",
+    "time": false
+   },
+   "ex-nextjs-app-router": "examples/nextjs-app-router/tsconfig.json",
+   "ex-trivia-game-example": "examples/trivia-game-example/tsconfig.json",
+   "ex-rxjs-observable-actor": {
+    "config": "examples/rxjs-observable-actor/tsconfig.json",
+    "time": false
+   },
+   "ex-aws-lambda-step-machine": {
+    "config": "examples/aws-lambda-step-machine/tsconfig.json",
+    "time": false
+   },
+   "ex-mongodb-credit-check-api": {
+    "config": "examples/mongodb-credit-check-api/tsconfig.json",
+    "time": false
+   },
+   "ex-zod-schemas": {
+    "config": "examples/zod-schemas/tsconfig.json",
+    "time": false
+   },
+   "ex-agent-structured-output": {
+    "config": "examples/agent-structured-output/tsconfig.json",
+    "time": false
+   },
+   "ex-express-workflow": {
+    "config": "examples/express-workflow/tsconfig.json",
+    "time": false
+   },
+   "ex-signup-wizard-react": {
+    "config": "examples/signup-wizard-react/tsconfig.json",
+    "time": false
+   },
+   "ex-auth-flow-react": {
+    "config": "examples/auth-flow-react/tsconfig.json",
+    "time": false
+   },
+   "ex-actor-ui-dashboard": "examples/actor-ui-dashboard/tsconfig.json",
+   "ex-toggle-solid": {
+    "config": "examples/toggle-solid/tsconfig.json",
+    "time": false
+   },
+   "ex-store-svelte": {
+    "config": "examples/store-svelte/tsconfig.json",
+    "time": false
+   },
+   "ex-store-vue": {
+    "config": "examples/store-vue/tsconfig.json",
+    "time": false
+   },
+   "ex-auth-flow-vue": {
+    "config": "examples/auth-flow-vue/tsconfig.json",
+    "time": false
+   },
+   "ex-store-counter-react": {
+    "config": "examples/store-counter-react/tsconfig.json",
+    "time": false
+   },
+   "ex-store-tic-tac-toe": {
+    "config": "examples/store-tic-tac-toe/tsconfig.json",
+    "time": false
+   },
+   "ex-form-wizard-svelte": {
+    "config": "examples/form-wizard-svelte/tsconfig.json",
+    "time": false
+   },
+   "templates-react-ts.ts7": "templates/react-ts/tsconfig.ts7.json"
+  }
+ },
+ "superjson": {
+  "repo": "https://github.com/ravionhq/superjson",
+  "commit": "84d65e855e723f230d496e993611415d383ae9ab",
+  "install": "npm ci --ignore-scripts --no-audit --no-fund",
+  "files": {
+   "tsconfig.ts7.json": {
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+     "downlevelIteration": null
+    }
+   }
+  },
+  "configs": {
+   "root": "tsconfig.json",
+   "ts7": "tsconfig.ts7.json"
+  }
+ },
+ "material-ui": {
+  "repo": "https://github.com/mui/material-ui",
+  "commit": "fc88275f4206dc30bae7555552dfec4376e4398f",
+  "install": "pnpm install --frozen-lockfile --ignore-scripts",
+  "files": {
+   "examples/material-ui-nextjs-pages-router-ts/tsconfig.ts7.json": {
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+     "moduleResolution": "bundler",
+     "target": "es2015"
+    }
+   },
+   "examples/material-ui-nextjs-ts-v4-v5-migration/tsconfig.ts7.json": {
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+     "moduleResolution": "bundler",
+     "target": "es2015"
+    }
+   }
+  },
+  "after": "$TSC -b packages/*/tsconfig.build.json packages-internal/*/tsconfig.build.json || true",
+  "configs": {
+   "root": "tsconfig.json",
+   "docs": "docs/tsconfig.json",
+   "docs-scripts": "docs/scripts/tsconfig.json",
+   "test": "test/tsconfig.json",
+   "test-benchmark": "test/benchmark/tsconfig.json",
+   "test-regressions.app": {
+    "config": "test/regressions/tsconfig.app.json",
+    "time": false
+   },
+   "test-regressions.node": {
+    "config": "test/regressions/tsconfig.node.json",
+    "time": false
+   },
+   "test-typescriptMinimum": {
+    "config": "test/typescriptMinimum/tsconfig.json",
+    "time": false
+   },
+   "test-moduleResolution": {
+    "config": "test/moduleResolution/tsconfig.json",
+    "time": false
+   },
+   "test-moduleResolution.node16": {
+    "config": "test/moduleResolution/tsconfig.node16.json",
+    "time": false
+   },
+   "lab": "packages/mui-lab/tsconfig.json",
+   "material": "packages/mui-material/tsconfig.json",
+   "material-nextjs": "packages/mui-material-nextjs/tsconfig.json",
+   "material-pigment-css": {
+    "config": "packages/mui-material-pigment-css/tsconfig.json",
+    "time": false
+   },
+   "private-theming": {
+    "config": "packages/mui-private-theming/tsconfig.json",
+    "time": false
+   },
+   "styled-engine": {
+    "config": "packages/mui-styled-engine/tsconfig.json",
+    "time": false
+   },
+   "styled-engine-sc": {
+    "config": "packages/mui-styled-engine-sc/tsconfig.json",
+    "time": false
+   },
+   "stylis-plugin-rtl": {
+    "config": "packages/mui-stylis-plugin-rtl/tsconfig.json",
+    "time": false
+   },
+   "system": "packages/mui-system/tsconfig.json",
+   "types": {
+    "config": "packages/mui-types/tsconfig.json",
+    "time": false
+   },
+   "utils": "packages/mui-utils/tsconfig.json",
+   "icons-material": "packages/mui-icons-material/tsconfig.json",
+   "lab.build": "packages/mui-lab/tsconfig.build.json",
+   "material.build": "packages/mui-material/tsconfig.build.json",
+   "material-nextjs.build": "packages/mui-material-nextjs/tsconfig.build.json",
+   "material-pigment-css.build": {
+    "config": "packages/mui-material-pigment-css/tsconfig.build.json",
+    "time": false
+   },
+   "private-theming.build": {
+    "config": "packages/mui-private-theming/tsconfig.build.json",
+    "time": false
+   },
+   "styled-engine.build": {
+    "config": "packages/mui-styled-engine/tsconfig.build.json",
+    "time": false
+   },
+   "styled-engine-sc.build": {
+    "config": "packages/mui-styled-engine-sc/tsconfig.build.json",
+    "time": false
+   },
+   "stylis-plugin-rtl.build": {
+    "config": "packages/mui-stylis-plugin-rtl/tsconfig.build.json",
+    "time": false
+   },
+   "system.build": "packages/mui-system/tsconfig.build.json",
+   "utils.build": "packages/mui-utils/tsconfig.build.json",
+   "icons-material.build": "packages/mui-icons-material/tsconfig.build.json",
+   "in-api-docs-builder-core": "packages-internal/api-docs-builder-core/tsconfig.json",
+   "in-api-docs-builder": "packages-internal/api-docs-builder/tsconfig.json",
+   "in-core-docs": "packages-internal/core-docs/tsconfig.json",
+   "in-docs-utils": {
+    "config": "packages-internal/docs-utils/tsconfig.json",
+    "time": false
+   },
+   "in-scripts-generate-llms-txt": {
+    "config": "packages-internal/scripts/generate-llms-txt/tsconfig.json",
+    "time": false
+   },
+   "in-scripts-typescript-to-proptypes": "packages-internal/scripts/typescript-to-proptypes/tsconfig.json",
+   "in-core-docs.build": "packages-internal/core-docs/tsconfig.build.json",
+   "in-scripts.base": "packages-internal/scripts/tsconfig.base.json",
+   "in-scripts-typescript-to-proptypes.test": "packages-internal/scripts/typescript-to-proptypes/tsconfig.test.json",
+   "scripts-buildApiDocs": "scripts/buildApiDocs/tsconfig.json",
+   "scripts-buildLlmsDocs": "scripts/buildLlmsDocs/tsconfig.json",
+   "aug-autocompleteCustomSlotProps": {
+    "config": "test/moduleAugmentation/material/autocompleteCustomSlotProps.tsconfig.json",
+    "time": false
+   },
+   "aug-createTheme": {
+    "config": "test/moduleAugmentation/material/createTheme.tsconfig.json",
+    "time": false
+   },
+   "aug-dataAttributesOverridesMaterialPath": {
+    "config": "test/moduleAugmentation/material/dataAttributesOverridesMaterialPath.tsconfig.json",
+    "time": false
+   },
+   "aug-densityTypesOptIn": {
+    "config": "test/moduleAugmentation/material/densityTypesOptIn.tsconfig.json",
+    "time": false
+   },
+   "aug-gridCustomBreakpoints": {
+    "config": "test/moduleAugmentation/material/gridCustomBreakpoints.tsconfig.json",
+    "time": false
+   },
+   "aug-autocompleteProps": {
+    "config": "test/moduleAugmentation/material/autocompleteProps.tsconfig.json",
+    "time": false
+   },
+   "aug-variantOverridesPerComponent": {
+    "config": "test/moduleAugmentation/material/variantOverridesPerComponent.tsconfig.json",
+    "time": false
+   },
+   "aug-paletteColors": {
+    "config": "test/moduleAugmentation/material/paletteColors.tsconfig.json",
+    "time": false
+   },
+   "aug-system-boxSx": {
+    "config": "test/moduleAugmentation/system/boxSx.tsconfig.json",
+    "time": false
+   },
+   "ex-nextjs-tailwind-ts": {
+    "config": "examples/material-ui-nextjs-tailwind-ts/tsconfig.json",
+    "time": false
+   },
+   "ex-pigment-css-nextjs-ts": {
+    "config": "examples/material-ui-pigment-css-nextjs-ts/tsconfig.json",
+    "time": false
+   },
+   "ex-react-router-ts": {
+    "config": "examples/material-ui-react-router-ts/tsconfig.json",
+    "time": false
+   },
+   "ex-vite-tailwind-ts": {
+    "config": "examples/material-ui-vite-tailwind-ts/tsconfig.json",
+    "time": false,
+    "edit": "examples/material-ui-vite-tailwind-ts/src/App.tsx"
+   },
+   "ex-nextjs-pages-router-ts.ts7": {
+    "config": "examples/material-ui-nextjs-pages-router-ts/tsconfig.ts7.json",
+    "time": false
+   },
+   "ex-nextjs-ts-v4-v5-migration.ts7": {
+    "config": "examples/material-ui-nextjs-ts-v4-v5-migration/tsconfig.ts7.json",
+    "time": false
+   }
+  }
+ },
+ "vscode": {
+  "repo": "https://github.com/microsoft/vscode",
+  "commit": "193a0a108b2ac02de1a09ddef49142cc44007bde",
+  "install": "pnpm install --frozen-lockfile --ignore-scripts",
+  "files": {
+   "build/vite/tsconfig.ts7.json": {
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+     "types": [
+      "node"
+     ]
+    }
+   }
+  },
+  "configs": {
+   "src": "src/tsconfig.json",
+   "src.defineClassFields": {
+    "config": "src/tsconfig.defineClassFields.json",
+    "time": false
+   },
+   "src.monaco": "src/tsconfig.monaco.json",
+   "src.vscode-dts": "src/tsconfig.vscode-dts.json",
+   "src.vscode-proposed-dts": "src/tsconfig.vscode-proposed-dts.json",
+   "src.tsec": {
+    "config": "src/tsconfig.tsec.json",
+    "time": false
+   },
+   "build": "build/tsconfig.json",
+   "build-vite": "build/vite/tsconfig.json",
+   "eslint": ".eslint-plugin-local/tsconfig.json",
+   "layer.browser": {
+    "config": "build/checker/tsconfig.browser.json",
+    "time": false
+   },
+   "layer.electron-browser": {
+    "config": "build/checker/tsconfig.electron-browser.json",
+    "time": false
+   },
+   "layer.electron-main": "build/checker/tsconfig.electron-main.json",
+   "layer.electron-utility": {
+    "config": "build/checker/tsconfig.electron-utility.json",
+    "time": false
+   },
+   "layer.node": "build/checker/tsconfig.node.json",
+   "layer.worker": "build/checker/tsconfig.worker.json",
+   "x-tsconfig.base": "extensions/tsconfig.base.json",
+   "x-copilot": {
+    "config": "extensions/copilot/tsconfig.json",
+    "known": {
+     "inc": [
+      "first .real/info.json: line 1, lines -1 +1",
+      "on purpose: missingPackageJsons in the build info lacks the package.json files that only Go's d.ts emits of the walk look up (affected_files.rs)"
+     ]
+    }
+   },
+   "x-copilot.worker": "extensions/copilot/tsconfig.worker.json",
+   "x-copilot-script": "extensions/copilot/script/tsconfig.json",
+   "x-copilot-test-simulation-workbench": "extensions/copilot/test/simulation/workbench/tsconfig.json",
+   "x-copilot-chat-lib.base": "extensions/copilot/chat-lib/tsconfig.base.json",
+   "x-configuration-editing": {
+    "config": "extensions/configuration-editing/tsconfig.json",
+    "time": false
+   },
+   "x-css-client": "extensions/css-language-features/client/tsconfig.json",
+   "x-css-server": "extensions/css-language-features/server/tsconfig.json",
+   "x-emmet": {
+    "config": "extensions/emmet/tsconfig.json",
+    "time": false
+   },
+   "x-extension-editing": {
+    "config": "extensions/extension-editing/tsconfig.json",
+    "time": false
+   },
+   "x-git": "extensions/git/tsconfig.json",
+   "x-git-base": {
+    "config": "extensions/git-base/tsconfig.json",
+    "time": false
+   },
+   "x-github": {
+    "config": "extensions/github/tsconfig.json",
+    "time": false
+   },
+   "x-github-authentication": {
+    "config": "extensions/github-authentication/tsconfig.json",
+    "time": false
+   },
+   "x-grunt": {
+    "config": "extensions/grunt/tsconfig.json",
+    "time": false
+   },
+   "x-html-client": "extensions/html-language-features/client/tsconfig.json",
+   "x-html-server": "extensions/html-language-features/server/tsconfig.json",
+   "x-ipynb": {
+    "config": "extensions/ipynb/tsconfig.json",
+    "time": false
+   },
+   "x-json-client": "extensions/json-language-features/client/tsconfig.json",
+   "x-json-server": "extensions/json-language-features/server/tsconfig.json",
+   "x-markdown": "extensions/markdown-language-features/tsconfig.json",
+   "x-markdown-math-notebook": {
+    "config": "extensions/markdown-math/notebook/tsconfig.json",
+    "time": false
+   },
+   "x-merge-conflict": {
+    "config": "extensions/merge-conflict/tsconfig.json",
+    "time": false
+   },
+   "x-mermaid-markdown-features-preview-src-chat": "extensions/mermaid-markdown-features/preview-src/chat/tsconfig.json",
+   "x-microsoft-authentication": "extensions/microsoft-authentication/tsconfig.json",
+   "x-notebook-renderers": {
+    "config": "extensions/notebook-renderers/tsconfig.json",
+    "time": false
+   },
+   "x-npm": {
+    "config": "extensions/npm/tsconfig.json",
+    "time": false
+   },
+   "x-php": {
+    "config": "extensions/php-language-features/tsconfig.json",
+    "time": false
+   },
+   "x-references-view": {
+    "config": "extensions/references-view/tsconfig.json",
+    "time": false
+   },
+   "x-search-result": {
+    "config": "extensions/search-result/tsconfig.json",
+    "time": false
+   },
+   "x-simple-browser": {
+    "config": "extensions/simple-browser/tsconfig.json",
+    "time": false
+   },
+   "x-terminal-suggest": {
+    "config": "extensions/terminal-suggest/tsconfig.json",
+    "time": false
+   },
+   "x-typescript": "extensions/typescript-language-features/tsconfig.json",
+   "x-typescript-web": "extensions/typescript-language-features/web/tsconfig.json",
+   "x-vscode-api-tests": {
+    "config": "extensions/vscode-api-tests/tsconfig.json",
+    "time": false
+   },
+   "x-vscode-test-resolver": {
+    "config": "extensions/vscode-test-resolver/tsconfig.json",
+    "time": false
+   },
+   "x-css-client.browser": {
+    "config": "extensions/css-language-features/client/tsconfig.browser.json",
+    "time": false
+   },
+   "x-html-server.browser": {
+    "config": "extensions/html-language-features/server/tsconfig.browser.json",
+    "time": false
+   },
+   "x-json-server.browser": {
+    "config": "extensions/json-language-features/server/tsconfig.browser.json",
+    "time": false
+   },
+   "x-typescript.browser": {
+    "config": "extensions/typescript-language-features/tsconfig.browser.json",
+    "time": false
+   },
+   "x-ipynb.browser": {
+    "config": "extensions/ipynb/tsconfig.browser.json",
+    "time": false
+   },
+   "x-markdown.browser": {
+    "config": "extensions/markdown-language-features/tsconfig.browser.json",
+    "time": false
+   },
+   "test-automation": {
+    "config": "test/automation/tsconfig.json",
+    "time": false
+   },
+   "test-componentFixtures-playwright": {
+    "config": "test/componentFixtures/playwright/tsconfig.json",
+    "time": false
+   },
+   "test-integration-browser": {
+    "config": "test/integration/browser/tsconfig.json",
+    "time": false
+   },
+   "test-monaco": {
+    "config": "test/monaco/tsconfig.json",
+    "time": false
+   },
+   "test-sanity": {
+    "config": "test/sanity/tsconfig.json",
+    "time": false
+   },
+   "test-scenario": {
+    "config": "test/scenario/tsconfig.json",
+    "time": false
+   },
+   "test-smoke": {
+    "config": "test/smoke/tsconfig.json",
+    "time": false
+   },
+   "test-unit": {
+    "config": "test/unit/tsconfig.json",
+    "time": false
+   },
+   "x-vscode-selfhost-test-provider": {
+    "config": ".vscode/extensions/vscode-selfhost-test-provider/tsconfig.json",
+    "time": false
+   },
+   "scripts-chat-simulation.js": "scripts/chat-simulation/jsconfig.json",
+   "build-vite.ts7": "build/vite/tsconfig.ts7.json"
+  }
+ }
+}

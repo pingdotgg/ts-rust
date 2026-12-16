@@ -2102,7 +2102,7 @@ impl<'a> Parser<'a> {
         result
     }
 
-    // Go: parser.go:1395 parseCaseClause
+    // Go: parser.go:1454 parseCaseClause
     pub fn parse_case_clause(&mut self) -> Node {
         let pos = self.node_pos();
         let jsdoc = self.jsdoc_scanner_info();
@@ -2113,9 +2113,7 @@ impl<'a> Parser<'a> {
             ParsingContext::SwitchClauseStatements,
             Parser::parse_statement,
         );
-        let node =
-            self.factory
-                .new_case_or_default_clause(SyntaxKind::CaseClause, expression, statements);
+        let node = self.factory.new_case_clause(expression, statements);
         let result = self.finish_node(node, pos);
         self.with_js_doc(result, jsdoc);
         result

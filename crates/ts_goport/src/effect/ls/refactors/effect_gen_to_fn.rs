@@ -290,9 +290,7 @@ mod tests {
                 "import { gen } from \"effect/Effect\"\nexport const handler = () => {\n  try {\n    return 1\n  } catch (e = () => gen(function*() { return 1 })) {\n    return 2\n  }\n}\n"
             )
             .as_deref(),
-            Some(
-                "interface conversion: ast.nodeData is *ast.CatchClause, not *ast.VariableDeclarationList"
-            )
+            Some("Invalid node cast to VariableDeclarationList")
         );
     }
 }

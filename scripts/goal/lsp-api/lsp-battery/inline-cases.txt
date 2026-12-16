@@ -1,0 +1,496 @@
+Inline cases of the b1 battery, as one text file ("-- <case>/<file> --" starts a file; data.py expands it to
+lsp-battery/inline/<case>/<file> beside a copy of lsp_battery.py). Each source file gets the full b1 request
+sweep. <case>/case.json: description, and `extra` requests that the sweep does not send.
+-- classes/case.json --
+{"description": "classes, accessors, overloads, decorators, generics and class errors",
+ "extra": [
+  {"file": "main.ts", "method": "textDocument/signatureHelp", "find": "shapes.add(", "after": true, "params": {"context": {"triggerKind": 1, "isRetrigger": false}}, "label": "sig"},
+  {"file": "main.ts", "method": "textDocument/signatureHelp", "find": "shapes.add(new Circle(2)", "after": true, "params": {"context": {"triggerKind": 3, "isRetrigger": true}}, "activeSignatureHelpFrom": "sig"},
+  {"file": "main.ts", "method": "textDocument/prepareCallHierarchy", "find": "area()", "calls": true},
+  {"file": "shapes.ts", "method": "custom/textDocument/sourceDefinition", "find": "Shape", "occurrence": 2},
+  {"file": "shapes.ts", "method": "textDocument/codeAction", "params": {"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}, "context": {"diagnostics": [], "only": ["source.removeUnusedImports"], "triggerKind": 1}}}
+ ]}
+-- classes/tsconfig.json --
+{"compilerOptions": {"strict": true, "target": "es2022", "module": "esnext", "moduleResolution": "bundler", "noImplicitOverride": true, "noUnusedLocals": true}}
+-- classes/shapes.ts --
+import { log, unused } from "./log";
+
+/** A shape with an area. */
+export abstract class Shape {
+  static count = 0;
+  readonly id: number;
+  protected constructor(public name: string, private secret?: string) {
+    this.id = Shape.count++;
+  }
+  /** The area in square units. */
+  abstract area(): number;
+  get label(): string { return `${this.name}#${this.id}`; }
+  set label(value: string) { this.name = value; }
+  toString() { return `${this.label}: ${this.area()}`; }
+}
+
+export class Circle extends Shape {
+  #radius: number;
+  constructor(radius: number) { super("circle"); this.#radius = radius; }
+  override area() { return Math.PI * this.#radius ** 2; }
+  static isCircle(value: unknown): value is Circle { return value instanceof Circle; }
+}
+
+export class Square extends Shape {
+  constructor(readonly side: number) { super("square"); }
+  area() { return this.side * this.side; }
+}
+
+export class Triangle extends Shape {
+  constructor() { super("triangle"); }
+}
+
+export interface Named { name: string; rename(to: string): void }
+export class Box<T extends Named = Named> implements Named {
+  name = "box";
+  constructor(private items: T[] = []) {}
+  @log
+  add(item: T, ...rest: T[]): this { this.items.push(item, ...rest); return this; }
+  map<U extends Named>(fn: (item: T, index: number) => U): Box<U> { return new Box(this.items.map(fn)); }
+}
+-- classes/log.ts --
+export function log<This, Args extends unknown[], R>(target: (this: This, ...args: Args) => R, context: ClassMethodDecoratorContext) {
+  return function (this: This, ...args: Args): R {
+    console.log(String(context.name), args.length);
+    return target.apply(this, args);
+  };
+}
+export const unused = 1;
+-- classes/main.ts --
+import { Circle, Shape, Square } from "./shapes";
+
+class Shapes<S extends Shape> {
+  private list = new Set<S>();
+  add(shape: S): number;
+  add(shape: S, times: number): number;
+  add(shape: S, times = 1): number {
+    for (let i = 0; i < times; i++) this.list.add(shape);
+    return this.list.size;
+  }
+  *[Symbol.iterator]() { yield* this.list; }
+  total(): number { return [...this].reduce((sum, s) => sum + s.area(), 0); }
+}
+
+const shapes = new Shapes<Circle | Square>();
+shapes.add(new Circle(2), 3);
+shapes.add(new Square("4"));
+for (const shape of shapes) {
+  if (Circle.isCircle(shape)) shape.area().toFixed(2);
+  else shape.side.toString();
+}
+const total: string = shapes.total();
+shapes.list;
+export { shapes, total };
+-- checkjs/case.json --
+{"description": "JavaScript with JSDoc types, CommonJS and prototypes",
+ "extra": [
+  {"file": "index.js", "method": "textDocument/completion", "find": "lib.", "after": true, "params": {"context": {"triggerKind": 1}}},
+  {"file": "lib.js", "method": "textDocument/_vs_onAutoInsert", "find": "// doc", "after": true, "params": {"_vs_ch": "\n", "_vs_options": {"tabSize": 2, "insertSpaces": true}}}
+ ]}
+-- checkjs/jsconfig.json --
+{"compilerOptions": {"checkJs": true, "strict": true, "target": "es2020", "module": "commonjs"}}
+-- checkjs/lib.js --
+// doc
+/**
+ * @template T
+ * @param {T[]} list the list
+ * @param {(item: T) => boolean} [test] keeps an item
+ * @returns {T | undefined}
+ */
+function first(list, test) {
+  return test ? list.find(test) : list[0];
+}
+
+/** @typedef {{ id: number, tags?: string[] }} Item */
+
+/** @type {Item} */
+const seed = { id: 1, tags: ["a"], extra: true };
+
+/** @constructor @param {string} name */
+function Person(name) { this.name = name; this.age = 0; }
+Person.prototype.greet = function (/** @type {string} */ to) { return `${this.name} to ${to}`; };
+
+/** @enum {number} */
+const Level = { low: 0, high: 1 };
+
+module.exports = { first, seed, Person, Level };
+module.exports.extra = first([1, 2, 3]);
+-- checkjs/index.js --
+const lib = require("./lib");
+const { first, Person } = lib;
+const found = first([{ id: 1 }], (x) => x.idd === 1);
+const p = new Person("Ann");
+p.greet(1);
+/** @type {import("./lib").Item} */
+const item = { id: "2" };
+lib.
+  extra;
+exports.found = found, exports.item = item;
+-- tsx/case.json --
+{"description": "TSX with an inline JSX namespace, tag completion, linked editing and closing tags",
+ "extra": [
+  {"file": "app.tsx", "method": "textDocument/linkedEditingRange", "find": "<section", "delta": 3},
+  {"file": "app.tsx", "method": "textDocument/_vs_onAutoInsert", "find": "<em>", "after": true, "params": {"_vs_ch": ">", "_vs_options": {"tabSize": 2, "insertSpaces": true}}},
+  {"file": "app.tsx", "method": "textDocument/completion", "find": "<Button ", "after": true, "params": {"context": {"triggerKind": 1}}},
+  {"file": "app.tsx", "method": "textDocument/completion", "find": "<", "occurrence": 9, "after": true, "params": {"context": {"triggerKind": 2, "triggerCharacter": "<"}}}
+ ]}
+-- tsx/tsconfig.json --
+{"compilerOptions": {"strict": true, "jsx": "react", "jsxFactory": "h", "jsxFragmentFactory": "Fragment", "target": "es2022", "module": "esnext", "moduleResolution": "bundler"}}
+-- tsx/h.ts --
+export type Child = string | number | boolean | null | undefined | VNode | Child[];
+export interface VNode { type: unknown; props: object; children: Child[] }
+export function h(type: unknown, props: object | null, ...children: Child[]): VNode {
+  return { type, props: props ?? {}, children };
+}
+export const Fragment = Symbol("fragment");
+interface Html { id?: string; className?: string; onClick?: (event: { x: number; y: number }) => void }
+export namespace h.JSX {
+  export type Element = VNode;
+  export interface ElementChildrenAttribute { children: {} }
+  export interface IntrinsicElements { section: Html; button: Html & { disabled?: boolean }; em: Html; ul: Html; li: Html & { key?: string } }
+}
+-- tsx/app.tsx --
+import { h, Fragment, type Child } from "./h";
+
+interface ButtonProps { kind?: "primary" | "ghost"; onPress(count: number): void; children?: Child }
+
+function Button({ kind = "primary", onPress, children }: ButtonProps) {
+  let count = 0;
+  return <button className={`btn ${kind}`} onClick={() => onPress(++count)}>{children}</button>;
+}
+
+const List = <T extends { id: string }>(props: { items: T[]; render: (item: T) => Child }) => (
+  <ul>{props.items.map((item) => <li key={item.id}>{props.render(item)}</li>)}</ul>
+);
+
+export const app = (
+  <>
+    <section id="top" className="page">
+      <Button kind="ghots" onPress={(n) => n.toFixed()}>Press</Button>
+      <Button >None</Button>
+      <List items={[{ id: "a", title: "A" }]} render={(item) => <em>{item.title}</em>} />
+      <unknown-tag />
+    </section>
+  </>
+);
+-- node-modules/case.json --
+{"description": "packages with exports maps, @types, path mapping and missing names for the import quick fix",
+ "sweep": ["src/main.ts", "src/lib/math.ts"],
+ "extra": [
+  {"file": "src/main.ts", "method": "textDocument/completion", "find": "clam", "occurrence": 2, "after": true, "params": {"context": {"triggerKind": 1}}},
+  {"file": "src/main.ts", "method": "textDocument/completion", "find": "from \"@lib/", "after": true, "params": {"context": {"triggerKind": 2, "triggerCharacter": "/"}}},
+  {"file": "src/main.ts", "method": "custom/textDocument/sourceDefinition", "find": "createStore", "occurrence": 2},
+  {"file": "src/main.ts", "method": "textDocument/codeAction", "params": {"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}, "context": {"diagnostics": [], "only": ["source.fixAll"], "triggerKind": 1}}}
+ ]}
+-- node-modules/package.json --
+{"name": "app", "type": "module", "dependencies": {"tiny-store": "1.0.0", "old-lib": "2.0.0"}, "devDependencies": {"@types/old-lib": "2.0.0"}}
+-- node-modules/tsconfig.json --
+{"compilerOptions": {"strict": true, "target": "es2022", "module": "esnext", "moduleResolution": "bundler", "paths": {"@lib/*": ["./src/lib/*"]}}, "include": ["src"]}
+-- node-modules/node_modules/tiny-store/package.json --
+{"name": "tiny-store", "version": "1.0.0", "type": "module", "exports": {".": {"types": "./dist/index.d.ts", "import": "./dist/index.js"}, "./react": {"types": "./dist/react.d.ts", "import": "./dist/react.js"}}}
+-- node-modules/node_modules/tiny-store/dist/index.d.ts --
+export interface Store<S> { get(): S; set(next: S | ((prev: S) => S)): void; subscribe(fn: (state: S) => void): () => void }
+/** Makes a store. */
+export declare function createStore<S>(initial: S): Store<S>;
+export declare function combine<A, B>(a: Store<A>, b: Store<B>): Store<[A, B]>;
+export default createStore;
+-- node-modules/node_modules/tiny-store/dist/index.js --
+export function createStore(initial) { let s = initial; return { get: () => s, set(n) { s = n; }, subscribe() { return () => {}; } }; }
+export function combine(a, b) { return createStore([a.get(), b.get()]); }
+export default createStore;
+-- node-modules/node_modules/tiny-store/dist/react.d.ts --
+import type { Store } from "./index.js";
+export declare function useStore<S, R = S>(store: Store<S>, pick?: (state: S) => R): R;
+-- node-modules/node_modules/tiny-store/dist/react.js --
+export function useStore(store, pick) { return pick ? pick(store.get()) : store.get(); }
+-- node-modules/node_modules/old-lib/package.json --
+{"name": "old-lib", "version": "2.0.0", "main": "index.js"}
+-- node-modules/node_modules/old-lib/index.js --
+module.exports = function old(x) { return x; };
+module.exports.version = "2";
+-- node-modules/node_modules/@types/old-lib/package.json --
+{"name": "@types/old-lib", "version": "2.0.0", "types": "index.d.ts"}
+-- node-modules/node_modules/@types/old-lib/index.d.ts --
+declare function old<T>(x: T): T;
+declare namespace old { const version: string; interface Options { deep?: boolean } }
+export = old;
+-- node-modules/src/lib/math.ts --
+export const clamp = (value: number, min: number, max: number): number => Math.min(Math.max(value, min), max);
+export function lerp(a: number, b: number, t: number) { return a + (b - a) * clamp(t, 0, 1); }
+export type Range = readonly [min: number, max: number];
+export enum Mode { Fast = "fast", Slow = "slow" }
+export default lerp;
+-- node-modules/src/lib/index.ts --
+export * from "./math";
+export * as math from "./math";
+-- node-modules/src/main.ts --
+import { createStore } from "tiny-store";
+import old from "old-lib";
+import {} from "@lib/";
+import { missing } from "not-installed";
+
+const store = createStore({ count: 0 });
+store.set((prev) => ({ count: prev.count + 1 }));
+store.set({ count: "1" });
+const picked = useStore(store, (s) => s.count);
+const both = combine(store, createStore("x")).get()[1];
+const near = clamp(picked, 0, 10);
+const range: Range = [0, near];
+const mode = Mode.Fast;
+old({ deep: true }).deep;
+clam;
+export { store, both, range, mode, missing };
+-- types/case.json --
+{"description": "conditional, mapped, template literal and variadic types, satisfies, const type parameters and narrowing"}
+-- types/tsconfig.json --
+{"compilerOptions": {"strict": true, "target": "esnext", "module": "esnext", "moduleResolution": "bundler", "exactOptionalPropertyTypes": true, "noUncheckedIndexedAccess": true}}
+-- types/types.ts --
+export type Split<S extends string, D extends string> = S extends `${infer A}${D}${infer B}` ? [A, ...Split<B, D>] : [S];
+export type Path = Split<"a/b/c/d", "/">;
+export type Getters<T> = { readonly [K in keyof T as `get${Capitalize<string & K>}`]-?: () => T[K] };
+export type DeepPartial<T> = T extends (infer E)[] ? DeepPartial<E>[] : T extends object ? { [K in keyof T]?: DeepPartial<T[K]> } : T;
+export type UnionToIntersection<U> = (U extends unknown ? (x: U) => void : never) extends (x: infer I) => void ? I : never;
+type Event =
+  | { type: "open"; at: Date }
+  | { type: "close"; code: 0 | 1; reason?: string }
+  | { type: "data"; bytes: Uint8Array };
+type Handlers = { [E in Event as E["type"]]: (event: E) => void };
+
+const handlers = {
+  open: (e) => e.at.getTime(),
+  close: (e) => e.reason?.trim(),
+  data: ({ bytes }) => bytes.byteLenght,
+} satisfies Handlers;
+
+export function on<const K extends readonly Event["type"][]>(...types: K): K { return types; }
+const both = on("open", "close");
+export function describe(event: Event): string {
+  switch (event.type) {
+    case "open": return event.at.toISOString();
+    case "close": return event.code === 2 ? "bad" : `${event.code}`;
+    default: return event.bytes.length.toString();
+  }
+}
+function isKey<T extends object>(target: T, key: PropertyKey): key is keyof T { return key in target; }
+declare const config: Getters<{ host: string; port?: number }>;
+export const port: number = config.getPort();
+export const first: "open" = both[1];
+const partial: DeepPartial<{ a: { b: number[] } }> = { a: { b: ["1"] } };
+if (isKey(partial, "a")) partial.a;
+export type Merged = UnionToIntersection<{ a: 1 } | { b: 2 }>;
+export const merged: Merged = { a: 1 };
+type Circular<T> = T extends [infer H, ...infer R] ? [...Circular<R>, H] : [];
+export const reversed: Circular<[1, 2, 3]> = [3, 2, 1];
+export { handlers };
+-- syntax-errors/case.json --
+{"description": "broken syntax: missing braces, unterminated strings and templates, stray tokens; formatting of bad text",
+ "extra": [
+  {"file": "broken.ts", "method": "textDocument/onTypeFormatting", "find": "let   y=  2;", "after": true, "params": {"ch": ";", "options": {"tabSize": 4, "insertSpaces": true}}},
+  {"file": "broken.ts", "method": "textDocument/rangeFormatting", "params": {"range": {"start": {"line": 0, "character": 0}, "end": {"line": 9, "character": 0}}, "options": {"tabSize": 2, "insertSpaces": false}}}
+ ]}
+-- syntax-errors/tsconfig.json --
+{"compilerOptions": {"strict": true, "target": "es2022"}}
+-- syntax-errors/broken.ts --
+function   open( a:number,b ,){
+let   y=  2;
+  if(a>y{ return a }
+  for (const x of [1,2,,3]) { x.
+  }
+  return a +;
+}
+class { method( { } }
+interface I { a: string b: number; c?: }
+const s = "unterminated;
+const t = `template ${ s ;
+enum E { A = , B }
+type T = { [k: string: number };
+var 1abc = 2;
+@@dec export default
+const { a: , ...rest } = {} as any
+async () => { await }
+import { from "x";
+/* unclosed comment
+-- syntax-errors/format.ts --
+export   function f  (a:number,b?:string ):{x:number,y:string}{
+if(a){return{x:a,y:b??""}}
+      else
+   {
+  switch(a){case 1:return{x:1,y:""};
+default:break}
+ }
+try{ f(1)}catch{ }finally{ }
+do{a++}while(a<3)
+  const o={a,b,  c:[1,2,
+3],d(){return 1},get e(){return 2}}
+	return   <any>o
+}
+export const g=async<T,>(x:T)=>{ await x ; for await(const y of [x]){} }
+-- references/case.json --
+{"description": "composite projects: go to definition, references and rename across project references",
+ "sweep": ["app/main.ts", "core/index.ts"]}
+-- references/tsconfig.json --
+{"files": [], "references": [{"path": "./core"}, {"path": "./app"}]}
+-- references/core/tsconfig.json --
+{"compilerOptions": {"composite": true, "strict": true, "target": "es2022", "module": "esnext", "moduleResolution": "bundler", "outDir": "../out/core", "rootDir": "."}}
+-- references/core/index.ts --
+/** A user of the system. */
+export interface User { id: number; name: string; email?: string }
+export function makeUser(name: string, id = nextId()): User { return { id, name }; }
+let last = 0;
+export const nextId = () => ++last;
+export type UserKey = keyof User;
+export class Users { #all: User[] = []; add(user: User) { this.#all.push(user); return this; } get size() { return this.#all.length; } }
+-- references/app/tsconfig.json --
+{"compilerOptions": {"composite": true, "strict": true, "target": "es2022", "module": "esnext", "moduleResolution": "bundler", "outDir": "../out/app", "rootDir": "."}, "references": [{"path": "../core"}]}
+-- references/app/main.ts --
+import { makeUser, Users, type User, type UserKey } from "../core/index";
+const users = new Users().add(makeUser("Ann")).add(makeUser("Bob", 7));
+export function show(user: User, keys: UserKey[] = ["id", "name"]): string { return keys.map((k) => user[k]).join(" "); }
+show({ id: 1, name: "C", phone: "1" });
+export const size = users.size.length;
+-- unicode/case.json --
+{"description": "non-ASCII names, astral characters, combining marks, CRLF line ends and tabs"}
+-- unicode/tsconfig.json --
+{"compilerOptions": {"strict": true, "target": "es2022"}}
+-- unicode/names.ts --
+export const größe = 12, 名前 = "太郎", 𝒳 = 1, café = `☕ ${"é"}`;
+/** 说明: returns the 😀 count. */
+export function zähle(text: string, 記号 = "😀"): number { return text.split(記号).length - 1; }
+const emoji = "👩‍👩‍👧‍👦 family"; const after = emoji.length + größe.toFixed(1);
+export const obj = { "ключ": 1, ñ: 2, [名前]: 3 }; obj.ключ + obj.ñ; obj.нет;
+zähle("😀a😀", 5); type Größe = typeof größe; export let ʻokina: Größe = 13; void after;
+/* 😀 */ export const tail = zähle(/* 😀😀 */ emoji); /* é */ 𝒳.toFixed();
+-- unicode/tabs.ts --
+export function tabs() {
+	const	a	=	1;
+		if (a) {
+	return	"a	b".split("	");
+		}
+	return	[ `x	${ a }	y` ] ;
+}
+-- nodenext/case.json --
+{"description": "nodenext modules: .mts and .cts files, import attributes, JSON, resolution errors, import types"}
+-- nodenext/package.json --
+{"name": "pkg", "type": "module", "exports": {".": "./index.mts", "./cjs": {"require": "./common.cts"}}, "imports": {"#util": "./util.mts"}}
+-- nodenext/tsconfig.json --
+{"compilerOptions": {"strict": true, "target": "es2022", "module": "nodenext", "resolveJsonModule": true, "allowImportingTsExtensions": true, "noEmit": true, "verbatimModuleSyntax": true}}
+-- nodenext/data.json --
+{"name": "data", "values": [1, 2, 3], "nested": {"flag": true}}
+-- nodenext/util.mts --
+export const version = "1.0.0" as const;
+export interface Options { verbose?: boolean }
+export default function util(options: Options = {}) { return options.verbose ?? false; }
+-- nodenext/common.cts --
+import fs = require("fs");
+const util = require("./util.mts");
+export = { read: (p: string) => p.length, kind: "cjs" as const, util, fs };
+-- nodenext/index.mts --
+import data from "./data.json" with { type: "json" };
+import util, { version, Options } from "#util";
+import common from "./common.cts";
+import { x } from "./util";
+import * as self from "pkg";
+export type Kind = typeof import("./common.cts")["kind"];
+export const values = data.values.map((v) => v.toFixed()), flag: string = data.nested.flag;
+export const lazy = async () => (await import("./util.mts")).default({ verbose: true });
+common.read(version); util(); self.values; export { x, type Options };
+-- isolated/case.json --
+{"description": "isolatedDeclarations errors with their quick fixes, declaration options and strict unused checks"}
+-- isolated/tsconfig.json --
+{"compilerOptions": {"strict": true, "target": "es2022", "module": "esnext", "moduleResolution": "bundler", "declaration": true, "isolatedDeclarations": true, "noUnusedLocals": true, "noUnusedParameters": true}}
+-- isolated/api.ts --
+import { helper } from "./helper";
+export const answer = helper(42);
+export function build(name: string, size = answer) { return { name, size, tags: [name] }; }
+export const list = [1, "two", { three: 3 }];
+export class Service { cache = new Map<string, number>(); load(key: string) { return this.cache.get(key); } static create() { return new Service(); } }
+export default { build, version: answer + 1 };
+export const [a, b] = [helper(1), helper(2)];
+export enum Flags { A = 1 << 0, B = 1 << 1, C = A | B }
+-- isolated/helper.ts --
+export const helper = (n: number, unused?: string) => ({ n, half: n / 2 });
+export const arrow = async (x: Promise<number>) => (await x) + 1;
+-- namespaces/case.json --
+{"description": "enums, namespaces, declaration merging, global and module augmentation, ambient modules"}
+-- namespaces/tsconfig.json --
+{"compilerOptions": {"strict": true, "target": "es2020", "module": "commonjs", "noEmit": true}}
+-- namespaces/ambient.d.ts --
+declare module "virtual:config" { const config: { mode: "dev" | "prod"; port: number }; export default config; }
+declare module "*.css" { const classes: Record<string, string>; export = classes; }
+declare var BUILD_ID: string | undefined;
+declare namespace App { interface Locals { user?: string } namespace Deep { type Id = `${string}-${number}` } }
+-- namespaces/main.ts --
+/// <reference path="./ambient.d.ts" />
+import config from "virtual:config";
+import styles = require("./app.css");
+export namespace Geometry {
+  export interface Point { x: number; y: number }
+  export const origin: Point = { x: 0, y: 0 };
+  export namespace Util { export function dist(a: Point, b: Point = origin) { return Math.hypot(a.x - b.x, a.y - b.y); } }
+}
+import Util = Geometry.Util;
+export const enum Color { Red, Green = 5, Blue, Alias = Green }
+export enum Status { Ok = "ok", Bad = "bad" }
+declare global { interface Array<T> { lastItem(): T | undefined } interface Window { app: App.Locals } }
+Array.prototype.lastItem = function () { return this[this.length - 1]; };
+function overloaded(x: string): string; function overloaded(x: number): number;
+function overloaded(x: any) { return x; }
+namespace overloaded { export const note = "merged"; }
+const id: App.Deep.Id = "a-b";
+export const all = [Util.dist({ x: 1, y: 1 }), Color.Blue, Status["Ok"], [1, 2].lastItem(), overloaded.note, overloaded(true), config.port, styles.main, BUILD_ID?.length, id];
+export let status: Status = "ok";
+-- jsdoc/case.json --
+{"description": "doc comments in hover, completion and signature help: links, params, examples, deprecated and inheritance",
+ "extra": [
+  {"file": "docs.ts", "method": "textDocument/signatureHelp", "find": "request(\"/users\", ", "after": true, "params": {"context": {"triggerKind": 1, "isRetrigger": false}}},
+  {"file": "docs.ts", "method": "textDocument/completion", "find": "client.", "occurrence": 2, "after": true, "params": {"context": {"triggerKind": 1}}},
+  {"file": "docs.ts", "method": "textDocument/_vs_onAutoInsert", "find": "/***/", "delta": 3, "params": {"_vs_ch": "*", "_vs_options": {"tabSize": 2, "insertSpaces": true}}}
+ ]}
+-- jsdoc/tsconfig.json --
+{"compilerOptions": {"strict": true, "target": "es2022", "module": "esnext", "moduleResolution": "bundler"}}
+-- jsdoc/docs.ts --
+/**
+ * Options of {@link Client.request}. See {@link https://example.com/docs the docs} and {@linkcode Client}.
+ * @see Client
+ */
+export interface RequestOptions<T = unknown> {
+  /** The HTTP method. @default "GET" */
+  method?: "GET" | "POST";
+  /** @deprecated Use `signal` instead. */
+  timeout?: number;
+  signal?: AbortSignal;
+  parse?: (raw: string) => T;
+}
+export class Base {
+  /** Closes the client. @returns when all requests are done */
+  close(): Promise<void> { return Promise.resolve(); }
+}
+/** @template R the result */
+export class Client extends Base {
+  /**
+   * Sends a request.
+   *
+   * @param path - The path, for example `"/users"`
+   * @param options - The options
+   * @param options.method - The method
+   * @throws {TypeError} when the network fails
+   * @example <caption>Get users</caption>
+   * ```ts
+   * await client.request("/users");
+   * ```
+   * @since 1.2.0
+   */
+  async request<R>(path: string, options?: RequestOptions<R>): Promise<R> { return options!.parse!(path); }
+  override close() { return super.close(); }
+  /** @deprecated */ old(): void {}
+}
+/***/
+const client = new Client();
+client.request("/users", { method: "GET", timeout: 5, parse: Number }).then((n) => n.toFixed());
+client.old();
+client.close();

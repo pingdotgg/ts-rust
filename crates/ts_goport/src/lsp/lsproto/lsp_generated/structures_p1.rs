@@ -1346,6 +1346,10 @@ pub struct InlineValueParams {
     // An optional token that a server can use to report work done progress.
     pub work_done_token: Option<IntegerOrString>,
 
+    // An optional token that a server can use to report partial results (e.g. streaming) to
+    // the client.
+    pub partial_result_token: Option<IntegerOrString>,
+
     // The text document.
     pub text_document: TextDocumentIdentifier,
 
@@ -1366,6 +1370,7 @@ impl HasTextDocumentURI for InlineValueParams {
 
 json_type!(InlineValueParams: Message {
     work_done_token: "workDoneToken" OMIT_ZERO | NO_NULL,
+    partial_result_token: "partialResultToken" OMIT_ZERO | NO_NULL,
     text_document: "textDocument" REQUIRED,
     range: "range" REQUIRED,
     context: "context" REQUIRED | NO_NULL,
@@ -1401,6 +1406,10 @@ pub struct InlayHintParams {
     // An optional token that a server can use to report work done progress.
     pub work_done_token: Option<IntegerOrString>,
 
+    // An optional token that a server can use to report partial results (e.g. streaming) to
+    // the client.
+    pub partial_result_token: Option<IntegerOrString>,
+
     // The text document.
     pub text_document: TextDocumentIdentifier,
 
@@ -1417,6 +1426,7 @@ impl HasTextDocumentURI for InlayHintParams {
 
 json_type!(InlayHintParams: Message {
     work_done_token: "workDoneToken" OMIT_ZERO | NO_NULL,
+    partial_result_token: "partialResultToken" OMIT_ZERO | NO_NULL,
     text_document: "textDocument" REQUIRED,
     range: "range" REQUIRED,
 });
@@ -1661,6 +1671,10 @@ pub struct InlineCompletionParams {
     // An optional token that a server can use to report work done progress.
     pub work_done_token: Option<IntegerOrString>,
 
+    // An optional token that a server can use to report partial results (e.g. streaming) to
+    // the client.
+    pub partial_result_token: Option<IntegerOrString>,
+
     // Additional information about the context in which inline completions were
     // requested.
     pub context: Option<InlineCompletionContext>,
@@ -1684,6 +1698,7 @@ json_type!(InlineCompletionParams: Message {
     text_document: "textDocument" REQUIRED,
     position: "position" REQUIRED,
     work_done_token: "workDoneToken" OMIT_ZERO | NO_NULL,
+    partial_result_token: "partialResultToken" OMIT_ZERO | NO_NULL,
     context: "context" REQUIRED | NO_NULL,
 });
 
