@@ -1131,7 +1131,7 @@ impl Checker {
                             table.set(&self.heap, key, member_symbol);
                         }
                     }
-                    if table.is_some()
+                    let is_done = table.is_some()
                         && callback(
                             self,
                             table,
@@ -1139,8 +1139,9 @@ impl Checker {
                             false,
                             false,
                             location,
-                        )
-                    {
+                        );
+                    table.clear(&self.heap);
+                    if is_done {
                         return true;
                     }
                     // Class expression names (e.g., `B` in `class B {}`) are not stored in any
