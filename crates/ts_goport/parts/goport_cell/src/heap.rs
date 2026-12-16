@@ -41,8 +41,8 @@
 //!   `NameMap::entry_at` debug builds check it.
 //! - A map gets the `Bump` that made it: `NameMap::set`, `add` and `fill`,
 //!   `IndexTable::set`. Its blocks end with the `Bump` that gives them.
-//! - `NameMap::column` is read before the map gets a new name: another map can
-//!   have the memory after that.
+//! - `NameMap::column` is read before the map gets a new name or a `clear`:
+//!   another map can have the memory after that.
 //! - A `NameMap` or a `Grow` that other threads read does not grow.
 //! - The objects of `Ids::free` are gone: else two objects have one id.
 //!
