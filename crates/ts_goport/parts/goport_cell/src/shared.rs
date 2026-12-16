@@ -52,7 +52,7 @@ use crate::stress::{Place, pause_at};
 use crate::writers;
 use std::marker::PhantomData;
 use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
-use std::sync::atomic::{AtomicI32, AtomicU64};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64};
 use std::sync::{Mutex, PoisonError};
 
 /// log2 of the shards. A thread that inserts into a shard waits while another
@@ -432,6 +432,16 @@ fn freeze_cell(at: u32, shared: bool) -> u64 {
     cell
 }
 
+/// A thread has ended with a panic.
+static GIVES_UP: AtomicBool = AtomicBool::new(false);
+
+/// This thread has ended its work with a panic. It can have a fact, a table or
+/// the members of a type in the middle of a step. So who waits for another
+/// thread panics, too, from now on. Else it waits without an end.
+pub fn give_up() {
+    GIVES_UP.store(true, Relaxed);
+}
+
 /// Waits a moment for another thread that is in a short step without a lock.
 #[inline(never)]
 pub(crate) fn pause(turn: &mut u32) {
@@ -439,6 +449,7 @@ pub(crate) fn pause(turn: &mut u32) {
     if *turn < 100 && !cfg!(miri) {
         std::hint::spin_loop();
     } else {
+        assert!(!GIVES_UP.load(Relaxed), "another thread had a panic");
         std::thread::yield_now();
     }
 }

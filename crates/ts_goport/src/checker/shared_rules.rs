@@ -985,8 +985,7 @@ impl Checker {
     /// answer that the first asker gets (checker.go:16057). Two modules have
     /// one type when one is `export = other`.
     pub fn ask_import_default(&mut self, t: TypeId, has_default: bool) {
-        let answer = if has_default { 1 } else { 2 };
-        if self.import_defaults.or(pair(t, 0), answer) == 3 {
+        if self.asks_first((t, TypeId::NIL), has_default.into()) {
             self.first_decides();
         }
     }

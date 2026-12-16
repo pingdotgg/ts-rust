@@ -1292,7 +1292,15 @@ impl Checker {
             return candidate_name;
         }
         if candidate.flags().intersects(SymbolFlags::ALIAS) {
+            let has_cycle = std::mem::take(&mut self.cycle_decides);
             let alias = self.try_resolve_alias(candidate);
+            if self.cycle_decides {
+                // A lib file asks for all global aliases (`typeof globalThis`).
+                // When Go checks it before this file, the circle starts at the
+                // alias, and there it is no circle.
+                self.reach_limit();
+            }
+            self.cycle_decides |= has_cycle;
             if alias.is_some() && alias.flags().intersects(meaning) {
                 return candidate_name;
             }
