@@ -18,7 +18,7 @@ pub struct NoCheckerEmitResolver {
 
 /// The panic of every `NoCheckerEmitResolver` method.
 fn no_checker(method: &str) -> ! {
-    panic!("JS emit off the checker thread called EmitResolver::{method}");
+    std::panic!("JS emit off the checker thread called EmitResolver::{method}");
 }
 
 impl crate::printer::EmitResolver for NoCheckerEmitResolver {

@@ -879,6 +879,10 @@ impl Checker {
             }
             SyntaxKind::BindingElement | SyntaxKind::VariableDeclaration => {
                 let name = node.name();
+                if name.is_nil() {
+                    // An empty place in an array pattern. Go reads `name.Kind`.
+                    crate::core::go_nil_dereference_at(0x0);
+                }
                 if is_binding_pattern(name) {
                     for el in name.elements() {
                         // mark individual names in binding pattern
