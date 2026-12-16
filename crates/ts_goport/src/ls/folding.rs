@@ -435,7 +435,6 @@ fn add_outlining_for_leading_comments_for_pos(
     source_file: Node,
     l: &LanguageService,
 ) -> Vec<lsproto::FoldingRange> {
-    let p = Rc::new(EmitContext::default());
     let mut folding_range = Vec::with_capacity(40);
     let mut first_single_line_comment_start = -1;
     let mut last_single_line_comment_end = -1;
@@ -463,8 +462,8 @@ fn add_outlining_for_leading_comments_for_pos(
     };
 
     let source_text = source_file_text(source_file);
-    let factory = crate::printer::factory::NodeFactory::new(&p);
-    for comment in get_leading_comment_ranges(factory.as_node_factory(), &source_text, pos) {
+    let factory = NodeFactory::new();
+    for comment in get_leading_comment_ranges(&factory, &source_text, pos) {
         let comment_pos = comment.pos();
         let comment_end = comment.end();
 

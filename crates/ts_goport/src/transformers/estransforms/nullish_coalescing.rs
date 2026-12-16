@@ -1,19 +1,19 @@
 //! Port of Go `transformers/estransforms/nullishcoalescing.go`.
 
-use super::contract::{TransformOptions, TransformerBox};
-use super::utilities::{TxVisitors, create_not_null_condition, impl_es_transformer};
+use super::contract::{TransformOptions, TransformerBox, impl_transformer};
+use super::utilities::create_not_null_condition;
 use crate::prelude::*;
 use crate::printer::EmitContext;
 use crate::transformers::utilities::is_simple_copiable_expression;
 
 // Go: transformers/estransforms/nullishcoalescing.go:8 nullishCoalescingTransformer
-pub struct NullishCoalescingTransformer {
-    emit_context: Rc<EmitContext>,
+pub struct NullishCoalescingTransformer<'a> {
+    emit_context: &'a EmitContext,
 }
 
-impl_es_transformer!(NullishCoalescingTransformer);
+impl_transformer!(NullishCoalescingTransformer);
 
-impl NullishCoalescingTransformer {
+impl NullishCoalescingTransformer<'_> {
     // Go: transformers/estransforms/nullishcoalescing.go:12 nullishCoalescingTransformer.visit
     fn visit(&mut self, node: Node) -> Node {
         if !node
@@ -32,7 +32,7 @@ impl NullishCoalescingTransformer {
     fn visit_binary_expression(&mut self, node: Node) -> Node {
         match node.operator_token().kind() {
             SyntaxKind::QuestionQuestionToken => {
-                let ec = self.ec();
+                let ec = self.emit_context;
                 let f = ec.factory();
                 let mut left = self.visit_node(node.left());
                 let mut right = left;
@@ -43,7 +43,7 @@ impl NullishCoalescingTransformer {
                 }
                 let when_false = self.visit_node(node.right());
                 f.new_conditional_expression(
-                    create_not_null_condition(&ec, left, right, false),
+                    create_not_null_condition(ec, left, right, false),
                     f.new_token(SyntaxKind::QuestionToken),
                     right,
                     f.new_token(SyntaxKind::ColonToken),
@@ -56,8 +56,10 @@ impl NullishCoalescingTransformer {
 }
 
 // Go: transformers/estransforms/nullishcoalescing.go:46 newNullishCoalescingTransformer
-pub fn new_nullish_coalescing_transformer(opts: &TransformOptions) -> Option<TransformerBox> {
+pub fn new_nullish_coalescing_transformer<'a>(
+    opts: &TransformOptions<'a>,
+) -> Option<TransformerBox<'a>> {
     Some(Box::new(NullishCoalescingTransformer {
-        emit_context: opts.context.clone(),
+        emit_context: opts.context,
     }))
 }
