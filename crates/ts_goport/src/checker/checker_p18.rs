@@ -402,6 +402,11 @@ impl Checker {
             "The member is expected to have a symbol."
         );
         let mut linked = self.linked_symbol(decl);
+        if linked.check_flags().intersects(CheckFlags::LATE) && linked.parent() != parent {
+            // A merge gave the declaration to two symbols. In Go only the one
+            // that is asked first has the member.
+            self.reach_limit();
+        }
         if linked.is_nil() {
             // In the event we attempt to resolve the late-bound name of this member recursively,
             // fall back to the early-bound name of this member.
