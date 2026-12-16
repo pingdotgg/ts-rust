@@ -241,8 +241,8 @@ type Program = (
     &'static str,
 );
 
-/// Programs for which a shortcut of a property or module lookup gave another
-/// answer than Go.
+/// Programs for which a shortcut of a property or module lookup, or another
+/// order of two types, gave another answer than Go.
 const LOOKUPS: &[Program] = &[
     // The property list of an intersection did not keep a property with the
     // name of a member of `Object`. With 10 other object types in the union,
@@ -321,6 +321,51 @@ export const x = a.q;
 a.ts(4,14): error TS7022: 'x' implicitly has type 'any' because it does not have a type annotation and is referenced directly or indirectly in its own initializer.
 ",
     ),
+    // The enum in `c.ts` needs `n`, and another file asks for its value first.
+    (
+        "used-import",
+        &[
+            (
+                "d.ts",
+                "import { z } from \"./c\";\nexport declare function n(): number;\nexport const q = z;\n",
+            ),
+            (
+                "a.ts",
+                "import { k } from \"./b\";\nexport interface I { a: A }\nexport enum A { x = k }\n",
+            ),
+            (
+                "b.ts",
+                "import { E } from \"./c\";\nimport { A } from \"./a\";\nexport const k = E.v;\nexport const y = A.x;\n",
+            ),
+            (
+                "c.ts",
+                "import { n } from \"./d\";\nimport { y } from \"./b\";
+export enum E { v = 1, w = n.length }\nexport const z = y;\n",
+            ),
+        ],
+        "",
+    ),
+    // `from[key]` can be undefined, `T[K]` not. Each is a subtype of the
+    // other, and Go keeps the one that it makes first. (With only one file,
+    // `--fast` is the default mode.)
+    (
+        "two-forms",
+        &[
+            (
+                "a.ts",
+                "declare const names: { [key: string]: string };
+function get<T, K extends keyof T>(from: T, key: K, plain: boolean) {
+  return plain ? (from[key] as T[K]) : from[key];
+}
+export const name: number = get(names, \"a\", true);
+",
+            ),
+            ("b.ts", "export {};\n"),
+        ],
+        "a.ts(5,14): error TS2322: Type 'string | undefined' is not assignable to type 'number'.
+  Type 'undefined' is not assignable to type 'number'.
+",
+    ),
 ];
 
 /// Each mode gives the output of Go on `LOOKUPS`.
@@ -333,6 +378,7 @@ fn lookups_give_the_output_of_go_in_each_mode() {
             let mut args = "--strict --noEmit --target esnext --module preserve --lib esnext"
                 .split(' ')
                 .collect::<Vec<_>>();
+            args.extend(["--noUncheckedIndexedAccess", "--noUnusedLocals"]);
             args.extend(mode);
             args.extend(files.iter().map(|(file, _)| file));
             assert_eq!(stdout(&tsgo(&dir, &args, &[])), *go, "{name} {mode:?}");

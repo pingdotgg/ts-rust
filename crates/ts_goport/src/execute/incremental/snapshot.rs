@@ -29,8 +29,10 @@ use std::cell::OnceCell;
 // offsets differ after a unit, so a `Diagnostic` range is converted when it
 // becomes one (`go_text_range`) and back (`port_text_range`). A nil file
 // keeps the range.
+// PERF: so does a file without units. A search for one in the text of each
+// error was 90% of the time of a file with 24,000 saved errors.
 pub fn go_text_range(file: Node, loc: TextRange) -> (i32, i32) {
-    if file.is_nil() {
+    if !has_units(file) {
         return (loc.pos(), loc.end());
     }
     let text = source_file_text(file);
@@ -43,11 +45,15 @@ pub fn go_text_range(file: Node, loc: TextRange) -> (i32, i32) {
 /// The port text range of the Go byte offsets `pos` and `end` in `file` (see
 /// `go_text_range`).
 pub fn port_text_range(file: Node, pos: i32, end: i32) -> TextRange {
-    if file.is_nil() {
+    if !has_units(file) {
         return TextRange::new(pos, end);
     }
     let text = source_file_text(file);
     TextRange::new(port_byte_offset(&text, pos), port_byte_offset(&text, end))
+}
+
+fn has_units(file: Node) -> bool {
+    file.is_some() && with_source_file(file, SourceFile::has_go_string_marker)
 }
 
 // Go: incremental/snapshot.go:153 DiagnosticsOrBuildInfoDiagnosticsWithFileName

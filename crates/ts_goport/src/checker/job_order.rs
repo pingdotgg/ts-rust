@@ -51,11 +51,14 @@ pub struct JobOrder {
     /// their distributive constraint before: Go keeps that one.
     restrictive: Notes<bool>,
     /// The restrictive forms that only a lost computation has asked for. The next
-    /// one can find what it has made, and then it does not ask.
+    /// one can find what it has made, and then it does not ask. Not the ones that
+    /// keep their constraint (`distributive`).
     lost_forms: Vec<TypeId>,
     /// Rule `known`: the conditional types whose distributive constraint this
-    /// job has asked for. The ones without a constraint are not here.
-    distributive: Notes<()>,
+    /// job has asked for. The ones without a constraint are not here. True when
+    /// nobody had asked for the type as a restrictive form then: so this job is
+    /// the first, and no value of another one hides that Go asks for the form.
+    distributive: Notes<bool>,
     /// Rule `known`: the types whose alias can be another one, if this job has
     /// asked for the type of a member before (`Checker::type_with_alias`).
     aliases: Notes<()>,
@@ -72,6 +75,12 @@ pub struct JobOrder {
     pub vain_trials: u32,
     /// How much work the job has done (`Checker::count_work`).
     pub work: u32,
+    /// When the job began the variances that it computes now, and how much work
+    /// it had done then.
+    pub variances_from: (Time, u32),
+    /// The most comparisons in a part of the proof for them
+    /// (`Checker::size_of_order_test`).
+    pub test_size: i32,
     /// `Checker::guess` runs until the job has done so much work. 0: it has no
     /// answer.
     pub guess: Cell<Option<u32>>,
@@ -93,6 +102,9 @@ pub struct JobOrder {
     pub budget: Option<OfThreads<Budget>>,
     /// The part of `Checker::all_work` that is paid.
     paid: Cell<u64>,
+    /// The first and the last id of the types that each trial of this job has
+    /// made (`Checker::try_out`), in their order.
+    tried: Vec<(u32, u32)>,
     /// `Checker::own_order_decides`.
     pub own_order_decides: Cell<bool>,
     /// `Checker::has_files_before`.
@@ -157,9 +169,17 @@ impl JobOrder {
         self.open_levels.get() > MOST_OPEN_LEVELS
     }
 
+    /// The job of `other` is also this one, and comes first
+    /// (`ObjectIds::join_job`).
+    pub fn join_trials(&mut self, other: &Self) {
+        self.tried.clone_from(&other.tried);
+    }
+
     /// All computations since `start` are lost, and what they have noted, too.
     pub fn lose(&mut self, start: Time) {
-        self.lost_forms.extend(self.restrictive.since(start));
+        let lost = self.restrictive.since(start);
+        let changes = lost.filter(|&form| self.distributive.get(form) != Some(true));
+        self.lost_forms.extend(changes);
         self.restrictive.lose(start);
         self.distributive.lose(start);
         self.aliases.lose(start);
@@ -287,10 +307,32 @@ impl Checker {
         }
     }
 
-    /// Did this job make `t`? See the head of this file.
+    /// Did this job make `t`? See the head of this file. Not when a trial has
+    /// made it: Go makes it later or not at all, so it is as one of another job.
     #[inline]
     pub fn is_of_this_job(&self, t: TypeId) -> bool {
-        self.type_ids.is_of_job(t.number())
+        let id = t.number();
+        self.type_ids.is_of_job(id) && {
+            let tried = &self.job_order.tried;
+            let after = tried.partition_point(|&(first, _)| first <= id);
+            after == 0 || id > tried[after - 1].1
+        }
+    }
+
+    /// The last id of a type that this checker has made.
+    pub fn last_type_id(&mut self) -> u32 {
+        self.type_ids.id(self.type_count)
+    }
+
+    /// A trial ends. It has begun when `last_type_id` was `before`.
+    pub fn note_tried(&mut self, before: u32) {
+        let last = self.last_type_id();
+        if last != before {
+            let tried = &mut self.job_order.tried;
+            // The trials inside of this one.
+            while tried.pop_if(|&mut (first, _)| first > before).is_some() {}
+            tried.push((before + 1, last));
+        }
     }
 
     #[inline]
@@ -538,6 +580,27 @@ impl Checker {
         } else {
             None
         }
+    }
+
+    /// Rule `type_order`: is `source` the older one of two forms of `T[K]`? The
+    /// form of an expression has `AccessFlags::INCLUDE_UNDEFINED` with
+    /// `noUncheckedIndexedAccess`, the one of a type node does not. Each is a
+    /// subtype of the other, so a union keeps the one that Go made first.
+    pub fn is_older_form(&self, source: TypeId, target: TypeId) -> bool {
+        if !self.shared_rules.type_order
+            || source.kind() != TypeKind::IndexedAccess
+            || target.kind() != TypeKind::IndexedAccess
+            || source.object_type() != target.object_type()
+            || source.index_type() != target.index_type()
+        {
+            return false;
+        }
+        let is_newer = self.is_newer(source, target, Order::OfJob);
+        if is_newer.is_none() {
+            self.first_decides();
+        }
+        self.never_final();
+        is_newer == Some(false)
     }
 
     /// False when `t` is older than `last` in each order.
@@ -856,14 +919,22 @@ impl Checker {
             && self.job_order.restrictive.get(t).is_none()
             && self.job_order.distributive.get(t).is_none()
         {
+            let form = self.get(CachedType(CachedTypeKey {
+                kind: CachedTypeKind::RESTRICTIVE_INSTANTIATION,
+                type_id: t,
+            }));
             let now = self.now();
-            self.job_order.distributive.insert(t, (), now);
+            self.job_order.distributive.insert(t, form != t, now);
         }
     }
 
     /// What others compared with the constraint of `form` is known here. That is
-    /// a sign when it is another answer without the constraint.
+    /// a sign when it is another answer without the constraint, and this job can
+    /// have none.
     fn test_restrictive_form(&mut self, form: TypeId) {
+        if self.job_order.distributive.get(form) == Some(true) {
+            return;
+        }
         let conditional = form.as_conditional_type();
         let constraint = self.get(conditional.resolved_constraint_of_distributive());
         if constraint.is_nil() || constraint == self.no_constraint_type {
@@ -939,24 +1010,20 @@ impl Checker {
     /// variable, such as `A<T>` of `type A<T> = 1 | 2`.
     ///
     /// Go instantiates the type when it is not known yet, and else it keeps the
-    /// member with its type (checker.go:21205). It is known when the type node of
-    /// the declaration is checked: Go asks for the type after that
-    /// (`check_variable_like_declaration`). In all other cases this file can have
-    /// asked for it before or not. That shows only in a text (`read_alias`).
+    /// member with its type (checker.go:21205). It is known when this checker has
+    /// checked the file of the declaration before. In all other cases this file
+    /// can have asked for it before or not. That shows only in a text
+    /// (`read_alias`).
     #[cold]
     #[inline(never)]
     pub fn type_with_alias(&mut self, t: TypeId, mapper: MapperId, declaration: Node) -> TypeId {
         if self.shared_rules.known {
             self.never_final();
+            // In this file nobody knows it here: Go makes the member when somebody
+            // asks for it, before the check of its declaration or after it.
             let is_known = declaration.is_some() && {
                 let file = get_source_file_of_node(declaration);
-                if file == self.job_order.file {
-                    let type_node = declaration.type_();
-                    let now = self.current_node.pos();
-                    declaration.pos() < now && (type_node.is_nil() || type_node.end() <= now)
-                } else {
-                    self.is_checked_before(file)
-                }
+                file != self.job_order.file && self.is_checked_before(file)
             };
             if is_known {
                 return t;
