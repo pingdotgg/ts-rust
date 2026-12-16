@@ -2775,9 +2775,7 @@ fn checker_count() -> usize {
 fn program_size(np: &crate::frontend::compiler::NewProgram) -> crate::fast_mode::Size {
     let mut size = crate::fast_mode::Size::default();
     for file in np.files.iter() {
-        if file.is_declaration_file {
-            size.declaration_nodes += file.node_count;
-        } else {
+        if !file.is_declaration_file {
             size.source_files += 1;
             size.source_nodes += file.node_count;
         }
