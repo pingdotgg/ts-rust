@@ -225,7 +225,7 @@ heap_struct! {
         /// Not in Go. The variances depend on which type of a group is asked
         /// first. These are right after this one (`Checker::settle_variances`).
         first: SymbolId = 12;
-        /// Not in Go. 1 or 2: `Checker::marker_matters` says no or yes.
+        /// Not in Go. What `Checker::marker_matters` has found.
         marker: u32 = 16;
         /// Not in Go. 1: the group has the same variances when this type is
         /// asked first, and not `first`.
