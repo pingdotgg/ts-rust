@@ -814,6 +814,9 @@ pub struct Checker {
     // PORT: Go sets `resolvedSignature`, but other threads can see that.
     pub(super) open_iifes: Vec<(Node, Time)>,
     pub total_instantiation_count: u32,
+    /// The type aliases whose declared type was found again, and how many times
+    /// (`Checker::alias_instantiation_key`).
+    pub(super) aliases_found_again: FxHashMap<SymbolId, u32>,
     /// Fast mode (`program/fast_check.rs`), not in Go. True when a limit
     /// decided a result since the check of the current file started, or would
     /// in a checker that knew less (`Checker::reach_limit`).
@@ -1121,6 +1124,7 @@ impl Checker {
             found_base_types: Vec::new(),
             open_iifes: Vec::new(),
             total_instantiation_count: 0,
+            aliases_found_again: FxHashMap::default(),
             limit_decides: Cell::new(false),
             first_file_decides: Cell::new(false),
             has_open_order: Cell::new(false),
