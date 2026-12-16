@@ -28,6 +28,7 @@
 
 use std::cell::{Cell, OnceCell};
 use std::hash::{BuildHasher, Hash};
+use std::panic::Location;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use rustc_hash::FxBuildHasher;
@@ -35,6 +36,7 @@ use rustc_hash::FxBuildHasher;
 use goport_cell::small::SmallVec;
 
 use crate::checker::shared_rules::OtherCreator;
+use crate::checker::store_stats::Stats;
 use crate::prelude::*;
 use crate::program::{goes_before, line_before};
 use crate::switch::OfThreads;
@@ -439,9 +441,11 @@ impl Checker {
     /// (`fast_check::Pass::check_alone`).
     #[cold]
     #[inline(never)]
+    #[track_caller]
     pub fn own_order_decides(&self) {
         if self.has_files_before() && !self.fails_guess() {
             self.job_order.own_order_decides.set(true);
+            Stats::add_sign_place(|| self.checked_file_index(), Location::caller());
         }
         self.never_final();
     }
@@ -809,7 +813,6 @@ impl Checker {
             let keeps_constraint = self.job_order.distributive.get(form).is_some();
             let now = self.now();
             (self.job_order.restrictive).insert(form, keeps_constraint, now);
-            self.test_restrictive_form(form);
         }
     }
 
@@ -826,36 +829,28 @@ impl Checker {
         }
     }
 
-    /// What others compared with the constraint of `form` is known here. That is
-    /// a sign when it is another answer without the constraint.
-    fn test_restrictive_form(&mut self, form: TypeId) {
-        let conditional = form.as_conditional_type();
-        let constraint = self.get(conditional.resolved_constraint_of_distributive());
-        if constraint.is_nil() || constraint == self.no_constraint_type {
-            return;
-        }
-        let known = self.get(form.resolved_base_constraint());
-        if form.needs_constraint()
-            || known.is_some() && {
-                let default = self.get_default_constraint_of_conditional_type(form);
-                self.try_base_constraint(default) != self.base_constraint_or_nil(known)
-            }
-        {
-            self.first_decides();
+    /// The constraint of the distributive conditional type `t` decides a
+    /// result. A job that asks for `t` as a restrictive form first has another
+    /// one.
+    #[inline(never)]
+    pub fn need_distributive_constraint(&mut self, t: TypeId) {
+        if self.shared_rules.known && self.can_be_restrictive_form(t) {
+            self.never_final();
         }
     }
 
-    /// The constraint of the distributive conditional type `t` decides a
-    /// result. A job that asks for `t` as a restrictive form has another one
-    /// (`test_restrictive_form`).
-    #[inline(never)]
-    pub fn need_distributive_constraint(&mut self, t: TypeId) {
-        if self.job_order.restrictive.get(t).is_some() {
-            // Another job can have asked for the form first.
-            self.never_final();
-        } else if self.shared_rules.known && !t.needs_constraint() {
-            t.put_needs_constraint(true, self.has_frames());
+    /// Is `t` its own restrictive form (checker.go:25079)? Then no type parameter
+    /// in it has a constraint.
+    fn can_be_restrictive_form(&mut self, t: TypeId) -> bool {
+        let mut form = self.get(CachedType(CachedTypeKey {
+            kind: CachedTypeKind::RESTRICTIVE_INSTANTIATION,
+            type_id: t,
+        }));
+        if form.is_nil() {
+            let mapper = self.restrictive_mapper;
+            (form, _) = self.try_out(|c| c.instantiate_type(t, mapper));
         }
+        form == t
     }
 
     /// Has this job asked for the restrictive form of a type, and it was `t`,
@@ -866,22 +861,20 @@ impl Checker {
     }
 
     /// The constraint that the conditional type `t` has in a job that asked in
-    /// the other order for it and for `t` as a restrictive form. Nil when this
-    /// job has not asked for both.
-    pub fn constraint_in_other_order(&mut self, t: TypeId) -> TypeId {
-        match self.job_order.restrictive.get(t) {
-            None => TypeId::NIL,
+    /// the other order for it and for `t` as a restrictive form, when this job
+    /// has `constraint`. Nil when each job has that one.
+    pub fn constraint_in_other_order(&mut self, t: TypeId, constraint: TypeId) -> TypeId {
+        let other = match self.job_order.restrictive.get(t) {
             Some(false) => self.get_distributive_constraint(t),
-            Some(true) => self.get_default_constraint_of_conditional_type(t),
-        }
-    }
-
-    /// The check of the file has ended. Another job can have made a constraint
-    /// since `ask_restrictive_form`.
-    pub fn end_restrictive_forms(&mut self) {
-        for (form, _) in std::mem::take(&mut self.job_order.restrictive.0) {
-            self.test_restrictive_form(form);
-        }
+            _ if !self.shared_rules.known
+                || self.get_distributive_constraint(t).is_nil()
+                || !self.can_be_restrictive_form(t) =>
+            {
+                TypeId::NIL
+            }
+            _ => self.get_default_constraint_of_conditional_type(t),
+        };
+        if other == constraint { TypeId::NIL } else { other }
     }
 
     /// The type of a member that Go gets from the member `declaration` of a

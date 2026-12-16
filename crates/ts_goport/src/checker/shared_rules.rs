@@ -547,7 +547,7 @@ impl Checker {
         }
     }
 
-    fn checked_file_index(&self) -> usize {
+    pub(super) fn checked_file_index(&self) -> usize {
         let file = self.checking_file;
         file.is_some()
             .then(|| file.file_index())
