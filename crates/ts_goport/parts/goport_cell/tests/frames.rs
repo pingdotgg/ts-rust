@@ -583,7 +583,8 @@ impl Thread<'_> {
                 let mixed = (self.frames).first_mixed(|place| self.world.settled(place).bits());
                 self.count.mixed += u32::from(mixed != usize::MAX);
                 match self.frames.end_statement(statement, mixed) {
-                    Ended::Final => true,
+                    // The statement around a lost one runs again, with this one.
+                    Ended::Final | Ended::LostAround => true,
                     Ended::Group(group) => {
                         let won = self.publish(&group.values);
                         if !won {
@@ -592,7 +593,7 @@ impl Thread<'_> {
                         won
                     }
                     // Nothing here depends on the order of the statements.
-                    Ended::Lost | Ended::LostAround | Ended::AllLost => false,
+                    Ended::Lost | Ended::AllLost => false,
                 }
             };
             // A time means nothing after the statement.
