@@ -644,6 +644,7 @@ impl Checker {
     /// wrong. The first file that asks for a type gets its errors.
     pub fn error_at_current_node(&mut self, message: &'static Message, args: Vec<String>) {
         self.reach_limit();
+        self.only_for_job();
         self.error(self.current_node, message, args);
     }
 }
