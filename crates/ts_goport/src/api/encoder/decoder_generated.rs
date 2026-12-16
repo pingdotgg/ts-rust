@@ -1320,12 +1320,10 @@ impl AstDecoder<'_> {
                     .new_jsx_expression(dot_dot_dot_token, expression))
             }
             SyntaxKind::SyntaxList => {
-                // Go `allocNodeSlice` returns an empty slice, so Go panics here (index out
-                // of range) when there is a child.
-                let mut nodes = Vec::new();
-                for (i, &ci) in child_indices.iter().enumerate() {
-                    nodes[i] = self.nodes[ci as usize];
-                }
+                let nodes: Vec<Node> = child_indices
+                    .iter()
+                    .map(|&ci| self.nodes[ci as usize])
+                    .collect();
                 Ok(self.factory.new_syntax_list(&nodes))
             }
             SyntaxKind::JsDoc => {
@@ -1640,12 +1638,10 @@ impl AstDecoder<'_> {
             }
             SyntaxKind::JsDocTypeLiteral => {
                 let is_array_type = common_data & 1 != 0;
-                // Go `allocNodeSlice` returns an empty slice, so Go panics here (index out
-                // of range) when there is a child.
-                let mut nodes = Vec::new();
-                for (i, &ci) in child_indices.iter().enumerate() {
-                    nodes[i] = self.nodes[ci as usize];
-                }
+                let nodes: Vec<Node> = child_indices
+                    .iter()
+                    .map(|&ci| self.nodes[ci as usize])
+                    .collect();
                 Ok(self.factory.new_js_doc_type_literal(&nodes, is_array_type))
             }
             SyntaxKind::JsDocParameterTag | SyntaxKind::JsDocPropertyTag => {

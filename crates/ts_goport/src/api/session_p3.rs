@@ -496,7 +496,7 @@ impl Session {
         } else {
             Node::NIL
         };
-        Ok(new_printer(params, emit_context).emit(node, source_file))
+        Ok(new_node_printer(params, emit_context).emit(node, source_file))
     }
 
     // Go: api/session.go:4481 resolvePrintOriginals
@@ -729,9 +729,12 @@ pub fn decode_print_node(
 }
 
 // Go: api/session.go:4572 newPrinter (ts#64320)
-// PORT: private, so it does not collide with `printer::new_printer` in the
-// api prelude; it calls that one by path.
-fn new_printer(params: &PrintNodeParams, emit_context: Rc<EmitContext>) -> crate::printer::Printer {
+// PORT: another name than `printer::new_printer`, that is in the prelude of the
+// API too.
+pub fn new_node_printer(
+    params: &PrintNodeParams,
+    emit_context: Rc<EmitContext>,
+) -> crate::printer::Printer {
     crate::printer::new_printer(
         PrinterOptions {
             preserve_source_newlines: params.preserve_source_newlines,
