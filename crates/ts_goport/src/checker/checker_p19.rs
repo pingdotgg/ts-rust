@@ -2013,6 +2013,17 @@ impl Checker {
         TypeId::NIL
     }
 
+    /// Does `t`, the type of a binding pattern, get an error when it is widened?
+    /// Its flags do not tell that for the types of its properties.
+    fn has_widening_part(&self, t: TypeId) -> bool {
+        let flags = t.object_flags();
+        let mut found = flags.intersects(ObjectFlags::CONTAINS_WIDENING_TYPE);
+        if !found && flags.intersects(ObjectFlags::OBJECT_LITERAL) {
+            self.for_each_part(t, &mut |part| found = found || self.has_widening_part(part));
+        }
+        found
+    }
+
     // Return the type of a binding element parent. We check SymbolLinks first to see if a type has been
     // assigned by contextual typing.
     // Go: checker/checker.go:18127 getTypeForBindingElementParent
@@ -2031,12 +2042,19 @@ impl Checker {
             && !self.is_unfinished(ContextChecked(node.parent()));
         // Rule `known`: the type of the symbol is widened, so an element with a
         // default can get an error from it that the type of the initializer
-        // does not give. Go reads it when somebody has asked for it before.
+        // does not give. Without an initializer it is the other way: the
+        // default gives the error. Go reads the type of the symbol when
+        // somebody has asked for it before.
+        let has_initializer = node.initializer().is_some();
         let is_open = self.shared_rules.known
             && check_mode == CheckMode::NORMAL
             && node.type_().is_nil()
             && !is_parameter_typed_by_context(node)
-            && has_default_in_part(node.name());
+            && if has_initializer {
+                has_default_in_part(node.name())
+            } else {
+                self.no_implicit_any && !self.strict_null_checks && has_default(node.name())
+            };
         if is_open {
             self.never_final();
         }
@@ -2048,11 +2066,14 @@ impl Checker {
                 if resolved_type.is_some()
                     && !(self.strict_null_checks && is_optional_declaration(node))
                 {
-                    if is_open
-                        && resolved_type
-                            != self.get_type_for_variable_like_declaration(node, false, check_mode)
-                    {
-                        self.first_decides();
+                    if is_open {
+                        let own =
+                            self.get_type_for_variable_like_declaration(node, false, check_mode);
+                        if own != resolved_type
+                            && (has_initializer || self.has_widening_part(own))
+                        {
+                            self.first_decides();
+                        }
                     }
                     return resolved_type;
                 }
@@ -2070,13 +2091,6 @@ impl Checker {
 /// only those with a name and not those of an inner pattern (`padObjectLiteralType`,
 /// checker.go:17231).
 fn has_default_in_part(pattern: Node) -> bool {
-    fn has_default(pattern: Node) -> bool {
-        is_binding_pattern(pattern)
-            && pattern.elements().iter().any(|element| {
-                is_binding_element(element)
-                    && (element.initializer().is_some() || has_default(element.name()))
-            })
-    }
     is_binding_pattern(pattern)
         && pattern.elements().iter().any(|element| {
             is_binding_element(element)
@@ -2084,6 +2098,15 @@ fn has_default_in_part(pattern: Node) -> bool {
                     || element.initializer().is_some()
                         && element.property_name().is_some()
                         && is_computed_property_name(element.property_name()))
+        })
+}
+
+/// Does an element of `pattern`, or of a pattern in it, have a default?
+fn has_default(pattern: Node) -> bool {
+    is_binding_pattern(pattern)
+        && pattern.elements().iter().any(|element| {
+            is_binding_element(element)
+                && (element.initializer().is_some() || has_default(element.name()))
         })
 }
 
