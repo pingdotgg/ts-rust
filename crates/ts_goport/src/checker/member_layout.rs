@@ -96,6 +96,13 @@ impl Properties {
         self.declared.get(i)
     }
 
+    /// Its members are made one by one.
+    #[inline]
+    #[must_use]
+    pub fn is_lazy(self) -> bool {
+        self.lazy.is_some()
+    }
+
     /// Equal for two that have the same symbols.
     #[inline]
     #[must_use]

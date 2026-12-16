@@ -626,6 +626,7 @@ impl Checker {
         let mut pairs = goport_cell::small::SmallVec::new();
         let mut unmatched_property = self.pair_properties(
             source,
+            target,
             target_props,
             require_optional_properties,
             &mut pairs,
@@ -674,12 +675,19 @@ impl Checker {
         // We only call this for union target types when we're attempting to do excess property checking - in those cases, we want to get _all possible props_
         // from the target union, across all members
         let numeric_names_only = self.is_tuple_type(source) && self.is_tuple_type(target);
-        self.get_properties_of_type(target);
+        let properties = Properties::from(self.get_properties_of_type(target));
+        // The walk asks for the apparent type of the apparent type, as Go does. For
+        // `string & T` that is another type: its `String` has a `this` type.
+        let is_other = !target_props.is_lazy() && target_props.id() != properties.id();
         // Go looks up each property of `source` again below. It is another one
         // only when a table was replaced since the walk: the compare of a
         // property can resolve base types.
-        if self.changes() != seen {
-            target_props = self.lazy_properties_of_type(target);
+        if is_other || self.changes() != seen {
+            target_props = if is_other {
+                properties
+            } else {
+                self.lazy_properties_of_type(target)
+            };
             let properties = target_props.declared().enumerate();
             pairs = properties
                 .map(|(i, property)| (i as u32, property, SymbolId::NIL))

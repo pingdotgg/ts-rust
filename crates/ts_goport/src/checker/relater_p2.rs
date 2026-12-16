@@ -407,7 +407,7 @@ impl Checker {
                 if source_prop.is_some() && !match_discriminant_properties {
                     continue;
                 }
-                let target_prop = self.property_at(target_props, i, declared);
+                let target_prop = self.walked_property_at(target, target_props, i, declared);
                 if source_prop.is_nil() {
                     match props_out.as_deref_mut() {
                         None => return target_prop,
@@ -434,6 +434,24 @@ impl Checker {
         SymbolId::NIL
     }
 
+    /// Go `getPropertyOfType(target, targetProp.Name())` for property `i` of the
+    /// walk over `lazy_properties_of_type(target)`.
+    // Only an object type has the same property in both: for `string & T` the walk
+    // reads another type.
+    fn walked_property_at(
+        &mut self,
+        target: TypeId,
+        target_props: Properties,
+        i: usize,
+        declared: SymbolId,
+    ) -> SymbolId {
+        if target.flags().intersects(TypeFlags::OBJECT) {
+            self.property_at(target_props, i, declared)
+        } else {
+            self.get_property_of_type(target, declared.name())
+        }
+    }
+
     /// The walk of Go `getUnmatchedProperty` for `properties_related_to`.
     /// Returns the unmatched property, or puts into `pairs` the properties of
     /// `target` that the last loop there reads (the arguments of
@@ -443,6 +461,7 @@ impl Checker {
     pub fn pair_properties(
         &mut self,
         source: TypeId,
+        target: TypeId,
         target_props: Properties,
         require_optional_properties: bool,
         pairs: &mut SmallVec<[(u32, SymbolId, SymbolId); 16]>,
@@ -457,7 +476,7 @@ impl Checker {
                 source_prop =
                     c.get_property_of_type_in_order(source, target_prop.name(), &mut next);
                 if source_prop.is_nil() {
-                    return c.property_at(target_props, i, target_prop);
+                    return c.walked_property_at(target, target_props, i, target_prop);
                 }
             }
             pairs.push((i as u32, target_prop, source_prop));
