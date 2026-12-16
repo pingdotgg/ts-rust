@@ -155,11 +155,19 @@ impl Checker {
                     is_open = true;
                 }
             }
-            if is_open {
+            let winner = if is_open {
                 self.set(slot, result)
             } else {
                 self.set_final(slot, result)
+            };
+            // Another thread was faster, so the type has the `m` of its job (as
+            // for a hit).
+            if winner != result
+                && target_object_flags.intersects(ObjectFlags::SINGLE_SIGNATURE_TYPE)
+            {
+                self.first_decides();
             }
+            winner
         }
     }
 
@@ -608,14 +616,15 @@ impl Checker {
     /// The test of Go `instantiateConstituent` that avoids a circular
     /// constraint. A `true` is right only for who asks.
     fn is_resolving_base_constraint(&mut self, type_variable: TypeId) -> bool {
-        let resolves = self.find_resolution_cycle_start_index(
+        let start = self.find_resolution_cycle_start_index(
             TypeSystemEntity::Type(type_variable),
             TypeSystemPropertyName::RESOLVED_BASE_CONSTRAINT,
-        ) >= 0;
-        if resolves {
-            self.never_final();
+        );
+        if start < 0 {
+            return false;
         }
-        resolves
+        self.close_cycle(self.type_resolutions[start as usize].time);
+        true
     }
 
     // Go: checker/checker.go:23106 hasArrayOrTypeTypeConstraint

@@ -1892,6 +1892,7 @@ impl Checker {
     /// Also true when it has changed older state, as a cycle does.
     #[cold]
     pub(super) fn try_out<R>(&mut self, run: impl FnOnce(&mut Self) -> R) -> (R, bool) {
+        let last_type = self.last_type_id();
         let older = self.older_state();
         let changes = self.frames.values.begin_trial(self.job.changes());
         let result = self.find_alone(run);
@@ -1901,6 +1902,7 @@ impl Checker {
         self.undo_changes(mark);
         self.lose_memos(start);
         self.set_back(older);
+        self.note_tried(last_type);
         (result, has_changed)
     }
 
@@ -2042,7 +2044,7 @@ impl Checker {
             self.job.keep_changes();
         }
         let outputs = self.job.outputs();
-        outputs.marked_aliases = Some(FxHashSet::default());
+        outputs.is_emitting = true;
         let visible = outputs.visible.clone();
         EmitStatement {
             changes: self.job.changes(),
@@ -2054,7 +2056,7 @@ impl Checker {
 
     /// False when the statement is lost: the transforms must run again.
     pub(crate) fn end_emit(&mut self, emit: EmitStatement) -> bool {
-        self.job.outputs().marked_aliases = None;
+        self.job.outputs().is_emitting = false;
         let is_good =
             self.end_quiet_statement(&emit.statement) || !self.end_statement(emit.statement);
         if !is_good {

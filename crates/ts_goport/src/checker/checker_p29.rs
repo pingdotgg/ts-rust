@@ -785,10 +785,12 @@ impl Checker {
     /// In a store: are the members of `t` in work, and has it none so far? Go
     /// calls such a type empty, but who asks after the end gets its members.
     fn is_empty_so_far(&self, t: TypeId) -> bool {
-        let so_far = self.members_so_far(t);
-        let is_empty = so_far.is_some_and(|so_far| self.is_empty_resolved_type(t, so_far));
+        let Some((so_far, time)) = self.members_so_far(t) else {
+            return false;
+        };
+        let is_empty = self.is_empty_resolved_type(t, so_far);
         if is_empty {
-            self.never_final();
+            self.close_cycle(time);
         }
         is_empty
     }

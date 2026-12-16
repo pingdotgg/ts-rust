@@ -455,7 +455,7 @@ impl Checker {
                 return self.error_type;
             }
             // Check if variable has initializer that circularly references the variable itself
-            if self.no_implicit_any
+            if self.reports_circles()
                 && (!is_parameter_declaration(declaration) || declaration.initializer().is_some())
             {
                 let name = self.symbol_to_string(symbol);
@@ -1201,12 +1201,13 @@ impl Checker {
         self.resolve_structured_type_members_slow(t)
     }
 
-    /// In a store: the members that `t` has now, when they are in work.
-    pub(crate) fn members_so_far(&self, t: TypeId) -> Option<ResolvedMembers> {
+    /// In a store: the members that `t` has now, when they are in work, and
+    /// since when they are.
+    pub(crate) fn members_so_far(&self, t: TypeId) -> Option<(ResolvedMembers, Time)> {
         // PERF: ten thousands of types can be in work, each inside of another.
-        self.frames.values.running_since(Members(t).code())?;
+        let time = self.frames.values.running_since(Members(t).code())?;
         let members = self.open_members.iter().rfind(|members| members.0 == t);
-        members.map(|members| members.1)
+        members.map(|members| (members.1, time))
     }
 
     /// The member resolution dispatch of `resolve_structured_type_members`.
@@ -1225,9 +1226,15 @@ impl Checker {
             return ResolvedMembers::of(t.bits());
         }
         let open = self.open_members.len();
-        if let Some(so_far) = self.members_so_far(t) {
+        if let Some((so_far, time)) = self.members_so_far(t) {
             // Who asks after the end gets more members.
-            self.never_final();
+            self.close_cycle(time);
+            let last = self.type_resolutions.last();
+            if last.is_some_and(|last| last.property_name == TypeSystemPropertyName::ALIAS_TARGET) {
+                // The members ask for an alias, and its target asks for them.
+                // It is a circle only for who asks first for the alias.
+                self.reach_limit();
+            }
             return so_far;
         }
         let frame = self.begin_fact(Members(t));
