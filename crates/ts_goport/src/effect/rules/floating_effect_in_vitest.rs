@@ -86,7 +86,7 @@ fn returns_effect(tp: &mut TypeParser<'_>, callback: Node) -> bool {
     if t.is_nil() {
         return false;
     }
-    if tp.returns(t, &mut |tp, returned| has_effect(tp, returned, true)) {
+    if tp.member_returns(t, &mut |tp, returned| has_effect(tp, returned, true)) {
         return true;
     }
     let body = lazy_expression(callback, LazyExpressionFlags::ALLOW_ASYNC);
