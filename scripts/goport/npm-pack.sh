@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Builds a local linux-x64 npm package set in Go's layout at the pin, and never publishes:
-#   typescript                        Go's JS launcher (bin/tsc, lib/tsc.js) and JS API (dist).
+#   typescript                        Go's JS launcher (bin/tsc.js, lib/tsc.js) and JS API (dist).
 #                                     Rust: plus the postinstall npm/install.js, which rewrites
-#                                     bin/tsc on POSIX to run the native tsc without Node.
+#                                     bin/tsc.js on POSIX to run the native tsc without Node.
 #   @typescript/typescript-linux-x64  lib/tsc (the native tsc) and the lib files next to it.
 #                                     Rust: plus lib/loc, the locale catalogs (copy-libs.sh).
 # The layout follows the Go checkout's Herebyfile.mjs (npm/pack.mjs has the details).
@@ -24,16 +24,14 @@
 #          only <tsc> is checked. <tsc> reports the TypeScript version (not stamped with <v>).
 #        npm-pack.sh --name @tsc-rs/typescript --package-version <v> [--also <os>-<arch>=<tsc>]... <out-dir> <tsc>
 #          Rust, the drop-in for `typescript` (npm/pack.mjs): @tsc-rs/typescript (Go's main
-#          package, bin tsc; its optionalDependencies alias @typescript/typescript-<os>-<arch> to
-#          npm:@tsc-rs/<os>-<arch>@<v>) and the same platform packages as --name tsc-rs, byte for
-#          byte. Pin layout "typescript" only.
-# The pin is GOPORT_PIN, else the current pin (scripts/upstream/pin.py path goCheckout).
-# NPM_PACK_GO_DIR=<dir> names the pin's Go checkout dir when it is not at the pin.py path (CI, the
-# release workflow). It needs the npm install of the repo root (node_modules/.bin/tsc). Both pin
-# layouts work. "typescript" (microsoft/TypeScript, pin N on): the Go module is <repo>/tsc
-# (./cmd/tsc, module github.com/microsoft/TypeScript/tsc) and the package input is
-# <repo>/packages/typescript. "typescript-go": the Go module is the checkout (./cmd/tsgo, module
-# github.com/microsoft/typescript-go) and the input is _packages/native-preview.
+#          package, bin tsc; its optionalDependencies alias @tsc-rs/typescript-<os>-<arch>, the
+#          name that Go's launcher looks for, to npm:@tsc-rs/<os>-<arch>@<v>) and the same platform
+#          packages as --name tsc-rs, byte for byte.
+# The pin is the `target` of UPSTREAM.json: the lib files of this tree must be the pin's.
+# NPM_PACK_GO_DIR=<dir> names the pin's Go checkout dir (tsc/ of microsoft/TypeScript) when it is not
+# at the pin.py path (CI, the release workflow). It needs the npm install of the repo root
+# (node_modules/.bin/tsc). The package input is packages/typescript there. An older pin
+# (typescript 7.1.0-beta and before) has another package layout: use the npm-pack.sh of its time.
 # Output: <out-dir>/typescript, <out-dir>/typescript-linux-x64 and their tarballs
 # (<out-dir>/typescript-<v>.tgz, <out-dir>/typescript-typescript-linux-x64-<v>.tgz). With --name
 # tsc-rs: <out-dir>/tsc-rs, <out-dir>/tsc-rs-<os>-<arch> and their tarballs. With --name
@@ -42,7 +40,7 @@
 # <out-dir>.
 set -euo pipefail
 repo="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
-usage() { sed -n '10,36p' "$0" >&2; exit 2; }
+usage() { sed -n '10,29p' "$0" >&2; exit 2; }
 
 go_version="" name=typescript also=() package_version=()
 while [[ ${1:-} == --name || ${1:-} == --also || ${1:-} == --package-version ]]; do
@@ -66,18 +64,10 @@ else
 fi
 mkdir -p "$out"
 out=$(realpath "$out")
-go_dir=${NPM_PACK_GO_DIR:-$("$repo/scripts/upstream/pin.py" path goCheckout)}
-read -r pin layout go_toolchain < <("$repo/scripts/upstream/pin.py" show |
-  node -e 'const p = JSON.parse(require("fs").readFileSync(0, "utf8")); console.log(p.key, p.layout, p.oracle.go)')
-case $layout in
-  typescript)
-    root=$(dirname "$go_dir") && input=$root/packages/typescript input_modules=$root/node_modules
-    go_cmd=./cmd/tsc go_module=github.com/microsoft/TypeScript/tsc ;;
-  typescript-go)
-    root=$go_dir input=$go_dir/_packages/native-preview input_modules=$go_dir/_packages/native-preview/node_modules
-    go_cmd=./cmd/tsgo go_module=github.com/microsoft/typescript-go ;;
-  *) echo "unknown pin layout '$layout'" >&2; exit 1 ;;
-esac
+read -r pin commit go_checkout go_toolchain < <("$repo/scripts/upstream/pin.py" show target |
+  node -e 'const p = JSON.parse(require("fs").readFileSync(0, "utf8")); console.log(p.key, p.commit, p.goCheckout, p.oracle.go)')
+go_dir=${NPM_PACK_GO_DIR:-$go_checkout}
+root=$(dirname "$go_dir") && input=$root/packages/typescript
 build="$out/.build"
 rm -rf "$build"
 mkdir -p "$build"
@@ -85,10 +75,10 @@ mkdir -p "$build"
 if [[ -n $go_version ]]; then
   exe="$build/tsc"
   (cd "$go_dir" && CGO_ENABLED=0 GOTOOLCHAIN=$go_toolchain go build -trimpath \
-    "-ldflags=-s -w -X $go_module/internal/core.version=$go_version" \
-    -tags=noembed -o "$exe" "$go_cmd")
+    "-ldflags=-s -w -X github.com/microsoft/TypeScript/tsc/internal/core.version=$go_version" \
+    -tags=noembed -o "$exe" ./cmd/tsc)
   libs="$go_dir/internal/bundled/libs"
-  git_head=$(git -C "$go_dir" rev-parse HEAD 2>/dev/null || "$repo/scripts/upstream/pin.py" path commit)
+  git_head=$commit
 else
   [[ -x $exe ]] || { echo "not executable: $exe" >&2; exit 2; }
   libs="$build/libs"
@@ -119,18 +109,18 @@ grep -q "^$bin/lib.es5.d.ts$" <<< "$listed" ||
 # The JS API (dist), as Go's `npm run -w <input package> build` makes it (tsc -b), in a copy of the
 # input, so the checkout stays read-only. npm finds `tsc` in the root node_modules/.bin:
 # @typescript/bundled-typescript, not the typescript package (another version, whose source maps
-# differ). At N the input has no node_modules of its own (npm workspaces): it uses the root's.
+# differ). The input has no node_modules of its own (npm workspaces): it uses the root's.
 src="$build/dist-src"
 mkdir -p "$src"
 for f in "$input"/*; do
   [[ $f == */node_modules || $f == */dist ]] || cp -r "$f" "$src/"
 done
-ln -s "$input_modules" "$src/node_modules"
+ln -s "$root/node_modules" "$src/node_modules"
 "$root/node_modules/.bin/tsc" -b "$src"
 
 native_bin=()
 [[ -n $go_version ]] || native_bin=(--native-bin)
-node "$repo/npm/pack.mjs" --layout "$layout" --go-dir "$go_dir" --exe "$bin/tsc" "${also[@]}" --libs "$libs" \
+node "$repo/npm/pack.mjs" --go-dir "$go_dir" --exe "$bin/tsc" "${also[@]}" --libs "$libs" \
   --dist "$src/dist" --version "$version" --git-head "$git_head" --out "$out/pkg" --name "$name" \
   "${package_version[@]}" "${native_bin[@]}"
 # Replace each package's dir and tarballs (npm pack names @scope/name scope-name-<v>.tgz).

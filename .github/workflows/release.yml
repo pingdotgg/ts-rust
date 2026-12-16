@@ -250,15 +250,14 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      # main's Go pin, as ci.yml resolves it.
+      # The Go version that this tree follows: `target` of UPSTREAM.json.
       - name: Resolve the Go pin
         id: pin
         run: |
-          key=$(jq -r '.batch.upstreamPin.to // empty' docs/typechecker-state/current.json)
-          python3 scripts/upstream/pin.py show ${key:+"$key"} > "$RUNNER_TEMP/pin.json"
-          jq -r '"key=\(.key)", "repo=\(.repo)", "commit=\(.commit)", "subdir=\(.subdir // "")"' "$RUNNER_TEMP/pin.json" >> "$GITHUB_OUTPUT"
+          python3 scripts/upstream/pin.py show target > "$RUNNER_TEMP/pin.json"
+          jq -r '"repo=\(.repo)", "commit=\(.commit)", "subdir=\(.subdir)"' "$RUNNER_TEMP/pin.json" >> "$GITHUB_OUTPUT"
       # npm-pack.sh reads the pin's package input (packages/), its lib files and locale catalogs, its
-      # LICENSE.txt and NOTICE.txt, and builds the JS API with the repo's own tsc (npm workspaces at the root).
+      # LICENSE.txt, NOTICE.txt and README.md, and builds the JS API with the repo's own tsc (npm workspaces at the root).
       - name: Check out the pinned Go source
         uses: actions/checkout@v5
         with:
@@ -281,7 +280,6 @@ jobs:
           path: ${{ runner.temp }}/bins
       - name: Pack
         env:
-          GOPORT_PIN: ${{ steps.pin.outputs.key }}
           NPM_PACK_GO_DIR: ${{ github.workspace }}/go-pin/${{ steps.pin.outputs.subdir }}
         run: |
           bins="$RUNNER_TEMP/bins"
@@ -412,8 +410,8 @@ jobs:
           npx tsc-rs --outDir out --declaration ok.ts
           cat out/ok.js out/ok.d.ts
           grep -q "export const x = 1;" out/ok.js
-      # The drop-in under the name `typescript`, and its platform package under Go's name, as
-      # "typescript": "npm:@tsc-rs/typescript@<v>" installs them from npm. The tarballs are copied in:
+      # The drop-in under the name `typescript`, and its platform package under the name that Go's
+      # launcher looks for, as "typescript": "npm:@tsc-rs/typescript@<v>" installs them from npm. The tarballs are copied in:
       # a relative file: spec has no drive letter on Windows.
       - name: npm install and check (@tsc-rs/typescript as typescript)
         run: |
@@ -421,7 +419,7 @@ jobs:
           mkdir proj-ts && cd proj-ts
           cp "$RUNNER_TEMP/dist/tsc-rs-$platform-$VERSION.tgz" "$RUNNER_TEMP/dist/tsc-rs-typescript-$VERSION.tgz" .
           echo '{"name":"smoke-ts","private":true}' > package.json
-          npm install --offline --no-audit --no-fund "@typescript/typescript-$platform@file:./tsc-rs-$platform-$VERSION.tgz" \
+          npm install --offline --no-audit --no-fund "@tsc-rs/typescript-$platform@file:./tsc-rs-$platform-$VERSION.tgz" \
             "typescript@file:./tsc-rs-typescript-$VERSION.tgz"
           # The tsc and require("typescript").version report the TypeScript version (tscVersion).
           tsc_version=$(node -p 'require("./node_modules/typescript/package.json").tscVersion')

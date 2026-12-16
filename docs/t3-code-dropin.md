@@ -10,20 +10,22 @@ by every project on the machine. `@tsc-rs/typescript` replaces both packages. Ch
 ## The package
 
 `@tsc-rs/typescript` ([npm/typescript-readme.md](../npm/typescript-readme.md)) is Go's `typescript`
-package (bin `tsc`, `lib/tsc.js`, Go's `lib/getExePath.js`, `lib/version.cjs`, `dist`, `schemas`,
+package (bin `tsc`, `lib/tsc.js`, Go's `lib/getExePath.js`, `lib/version.cjs`, `dist`, `enums`, `schemas`,
 `vendor`, the same `exports`) with the tsc-rs binary. Its optional dependencies install the
-`@tsc-rs/<os>-<arch>` platform packages under the names `@typescript/typescript-<os>-<arch>`. Go's
-`getExePath.js` and the VS Code TypeScript 7 extension (`resolveTsdkPathToExe`) both resolve that
-name from the package dir, so an install as `"typescript": "npm:@tsc-rs/typescript@<v>"` finds the
+`@tsc-rs/<os>-<arch>` platform packages under the names `@tsc-rs/typescript-<os>-<arch>` and
+`@typescript/typescript-<os>-<arch>`. Go's `getExePath.js` and the VS Code TypeScript 7 extension
+(`resolveTsdkPathToExe`) resolve one of these names from the package dir (the stable extension 1.0.2
+the second one, builds after November 9, 2026 the first one; tsc-rs 0.8.0 and older have only the
+second). So an install as `"typescript": "npm:@tsc-rs/typescript@<v>"` finds the
 binary in the CLI and in VS Code (`js/ts.tsdk.path: node_modules/typescript/lib`, started with
 `--lsp --stdio`, version from `package.json`). `require("typescript").version` is the TypeScript
-version that `tsc` reports (7.1.0-beta on `main`; 7.1.0-dev up to tsc-rs 0.8.0).
+version that `tsc` reports (7.2.0-dev.20261208.1; 7.1.0-dev up to tsc-rs 0.8.0).
 
 ## The T3 Code change
 
 - `pnpm-workspace.yaml`: catalog `typescript: npm:@tsc-rs/typescript@<v>`; remove the
   `@effect/tsgo` catalog entry; `allowBuilds` `"@tsc-rs/typescript": true` in place of `tsc-rs`
-  (its postinstall makes `tsc` start without Node and writes only its own `bin/tsc`);
+  (its postinstall makes `tsc` start without Node and writes only its own `bin/tsc.js`);
   `peerDependencyRules.allowAny` adds `typescript`; `minimumReleaseAgeExclude` drops `tsc-rs`
   (`"@tsc-rs/*"` stays).
 - Root `package.json`: `prepare` is `vp config --no-agent` (no `effect-tsgo patch`); remove the
