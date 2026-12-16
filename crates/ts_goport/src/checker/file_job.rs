@@ -387,15 +387,16 @@ impl Checker {
     }
 
     /// The job of the file of `node` has ended, and it did not check `node`.
-    // `take_foreign_nodes` says why this cannot be. The program is checked
-    // again then, because an error can be lost.
+    // It has the same facts, so the running computation has another answer than
+    // that job: in a cycle, a call can be right for one and wrong for the other
+    // (`m0.f0(m3.c2)` in area8/programs/late-call). No fact that brings such a
+    // node may be public: then its file must have checked it.
     #[cold]
     fn come_late(&self, node: Node) {
         // The job checks each type node where it is. Others leave the ones of
         // another file to its job (`check_source_element`).
         if !is_type_node(node) {
-            debug_assert!(self.is_canceled(), "a node came after the end of its file");
-            self.stop_workers("a node came after the end of its file");
+            self.never_final();
         }
     }
 
@@ -435,7 +436,7 @@ impl Checker {
     /// all of its nodes, and it gives them away.
     // A thread adds a node before it publishes the fact that needs the check.
     // So the job, which has all facts of its statements now, finds each node
-    // that it did not add itself.
+    // that it did not add itself. Another node comes late (`come_late`).
     pub(crate) fn take_foreign_nodes(&mut self, file: Node) -> bool {
         let Some(foreign) = self.foreign_nodes.get().cloned() else {
             return false;

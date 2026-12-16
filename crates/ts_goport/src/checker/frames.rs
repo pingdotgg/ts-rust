@@ -1416,19 +1416,19 @@ impl Checker {
 
     /// As `end`, for a computation that has no value for `slot`, because the
     /// slot has one now. When that is the one of another thread, the
-    /// computation is lost.
+    /// computation is lost, and this returns it. Else nil: a computation inside
+    /// of this one has made the value.
     #[inline]
-    pub(crate) fn end_known<S: Slot>(&mut self, frame: Frame, slot: S) {
+    pub(crate) fn end_known<S: Slot>(&mut self, frame: Frame, slot: S) -> S::Value {
         // With one thread a computation inside of this one has filled it.
-        if self.has_frames()
-            && !crate::fast_mode::is_one_thread()
-            && let known = self.settled(slot)
-            && known.to_bits() != 0
-        {
-            let _ = self.finish(frame, slot, known);
-        } else {
-            self.end(frame);
+        if self.has_frames() && !crate::fast_mode::is_one_thread() {
+            let known = self.settled(slot);
+            if known.to_bits() != 0 {
+                return self.finish(frame, slot, known);
+            }
         }
+        self.end(frame);
+        S::Value::from_bits(0)
     }
 
     /// As `finish`, where Go keeps the value that a computation inside of this

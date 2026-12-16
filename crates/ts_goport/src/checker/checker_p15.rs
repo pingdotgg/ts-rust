@@ -1600,7 +1600,8 @@ impl Checker {
             return known;
         }
         // A name does not depend on what its reader has read before.
-        let frame = self.begin();
+        let slot = NodeSymbol(node);
+        let frame = self.begin_fact(slot);
         let mut symbol = SymbolId::NIL;
         if !node_is_missing(node) {
             // PERF: the resolver builds the Go
@@ -1620,8 +1621,7 @@ impl Checker {
         } else {
             self.unknown_symbol
         };
-        // The search does not ask for the symbol of `node`.
-        self.finish(frame, NodeSymbol(node), resolved)
+        self.finish(frame, slot, resolved)
     }
 
     // Go: checker/checker.go:14171 getResolvedSymbolOrNil
