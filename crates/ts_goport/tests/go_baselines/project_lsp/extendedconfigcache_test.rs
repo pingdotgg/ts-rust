@@ -211,10 +211,11 @@ child_test! {
     }
 }
 
-// Go: extendedconfigcache_test.go:307 testParseConfigHost
-struct TestParseConfigHost {
-    fs: Rc<dyn Fs>,
-    cwd: String,
+/// Go `tsoptions.NewDefaultParseConfigHost(fs)`, with the current directory
+/// `cwd` (Go paths are rooted, so its host has none).
+pub(super) struct TestParseConfigHost {
+    pub fs: Rc<dyn Fs>,
+    pub cwd: String,
 }
 
 impl tsoptions::ParseConfigHost for TestParseConfigHost {

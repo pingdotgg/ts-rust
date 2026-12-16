@@ -82,6 +82,7 @@ mod background_queue_test;
 mod bulkcache_test;
 mod checkerpool_test;
 mod configfilechanges_test;
+mod configfileregistry_test;
 mod contentmapper_test;
 mod customconfigfilename_test;
 mod dirty_syncmap_test;

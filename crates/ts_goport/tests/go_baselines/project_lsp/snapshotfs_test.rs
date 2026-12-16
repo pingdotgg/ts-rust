@@ -1,7 +1,8 @@
 //! Port of Go `internal/project/snapshotfs_test.go` (`TestSnapshotFSBuilder`,
 //! `TestSnapshotFS`, `TestSourceFS`, `TestAutoImportBuilderFS`,
 //! `TestRealpathAliasLifecycle`, `TestExpandAndFilterWatchEvents`). No
-//! program is built, so the tests run in the test process.
+//! program is built, so the tests run in the test process, except the two
+//! that make a session (`process_file_changes`).
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -11,15 +12,18 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use ts_goport::flags::ScriptKind;
 use ts_goport::frontend::tspath::Path;
 use ts_goport::frontend::vfs::Fs;
+use ts_goport::ls::lsutil::UserPreferences;
 use ts_goport::lsp::lsproto;
 use ts_goport::project::{
-    AutoImportBuilderFS, CachedDirectory, CachedFile, FileBase, FileChangeSummary, FileContent,
+    AutoImportBuilderFS, CachedDirectory, CachedFile, ConfigFileRegistry, FileBase,
+    FileChangeSummary, FileContent,
     FileHandle, FileHandleSource, FileSource, LayeredFileSystem, Overlay, RealpathAliasSet,
     SnapshotFS, SnapshotFSBuilder, layer_overlay_file_system, new_cached_file,
     new_cached_file_handle, new_overlay_fs, new_snapshot_fs_builder_from_source, new_source_fs,
 };
 
-use super::util::uri;
+use super::projecttestutil::files;
+use super::util::{bare_session, uri};
 use crate::support::vfstest::{self, MapFile};
 
 type CacheFiles = FxHashMap<Path, Rc<RefCell<CachedFile>>>;
@@ -1241,6 +1245,9 @@ fn expand_realpath_aliases_expands_change_events() {
     change
         .changed
         .insert(uri("file:///packages/mylib/package.json"));
+    change
+        .disk_changed
+        .insert(uri("file:///packages/mylib/package.json"));
 
     let expanded = snapshot.expand_realpath_aliases(change);
 
@@ -1256,6 +1263,18 @@ fn expand_realpath_aliases_expands_change_events() {
             .changed
             .contains(&uri("file:///project/node_modules/mylib/package.json")),
         "symlink event should be added"
+    );
+    assert!(
+        expanded
+            .disk_changed
+            .contains(&uri("file:///packages/mylib/package.json")),
+        "original disk event should remain"
+    );
+    assert!(
+        expanded
+            .disk_changed
+            .contains(&uri("file:///project/node_modules/mylib/package.json")),
+        "symlink disk event should be added"
     );
 }
 
@@ -1282,6 +1301,60 @@ fn expand_realpath_aliases_expands_delete_events() {
     );
 }
 
+/// Go `(&Snapshot{fs, ProjectCollection: &ProjectCollection{}, ConfigFileRegistry:
+/// &ConfigFileRegistry{}}).processFileChanges(builder, change, nil, nil, nil, nil)`.
+/// PORT: a snapshot has a host, so it comes from an empty session.
+fn process_file_changes(
+    fs: Rc<SnapshotFS>,
+    builder: &Rc<SnapshotFSBuilder>,
+    change: FileChangeSummary,
+) -> FileChangeSummary {
+    let session = bare_session(files(&[]));
+    let snapshot = session.snapshot_host.new_snapshot(
+        1,
+        fs,
+        Rc::new(ConfigFileRegistry::default()),
+        None,
+        UserPreferences::default(),
+        None,
+        None,
+    );
+    snapshot.process_file_changes(
+        builder,
+        change,
+        &None,
+        None,
+        &Overlays::default(),
+        &Overlays::default(),
+    )
+}
+
+child_test! {
+    // Go: snapshotfs_test.go:1225 TestRealpathAliasLifecycle/directory delete invalidates cached realpath and alias
+    // PORT: Go writes the caches and the aliases as literals; here a first
+    // builder reads both names of the file.
+    fn directory_delete_invalidates_cached_realpath_and_alias() {
+        const REALPATH: &str = "/packages/mylib/package.json";
+        const ALIAS_PATH: &str = "/project/node_modules/mylib/package.json";
+        let first = empty_builder(mylib_fs(Vec::new()));
+        first.get_file(REALPATH).expect("the real file");
+        first.get_file(ALIAS_PATH).expect("the alias");
+        let (snapshot_fs, _) = first.finalize();
+        assert!(alias_has(&snapshot_fs.node_modules_realpath_aliases, REALPATH, ALIAS_PATH));
+
+        let builder = next_builder(text_fs(&[], false), &snapshot_fs);
+        let mut change = FileChangeSummary::default();
+        change.deleted.insert(uri("file:///packages/mylib"));
+
+        let change = process_file_changes(snapshot_fs, &builder, change);
+
+        for name in [REALPATH, ALIAS_PATH] {
+            assert!(change.deleted.contains(&uri(&format!("file://{name}"))), "{name}");
+            assert!(!builder.cache_files.load(&p(name)).1, "{name}");
+        }
+    }
+}
+
 // Go: snapshotfs_test.go:1205 TestRealpathAliasLifecycle/expandRealpathAliases is a no-op with no aliases
 // PORT: Go leaves the other SnapshotFS fields nil; they are empty here.
 #[test]
@@ -1294,6 +1367,48 @@ fn expand_realpath_aliases_is_a_no_op_with_no_aliases() {
     let expanded = snapshot.expand_realpath_aliases(change);
     assert_eq!(expanded.changed.len(), 1);
     assert!(expanded.changed.contains(&uri("file:///some/file.ts")));
+}
+
+child_test! {
+    // Go: snapshotfs_test.go:1289 TestRealpathAliasLifecycle/created cache expansion does not change excessive event classification
+    fn created_cache_expansion_does_not_change_excessive_event_classification() {
+        let mut entries: Vec<(String, MapFile)> = (0..1001)
+            .map(|i| (format!("/packages/pkg/file{i}.ts"), text("export {}")))
+            .collect();
+        entries.push((
+            "/project/node_modules/pkg".to_string(),
+            vfstest::symlink("/packages/pkg"),
+        ));
+        entries.push(("/project/src/index.ts".to_string(), text("export {}")));
+        let test_fs = vfstest::from_map(entries, true);
+        let builder1 = empty_builder(test_fs.clone());
+        for i in 0..1001 {
+            assert!(
+                builder1
+                    .get_file(&format!("/project/node_modules/pkg/file{i}.ts"))
+                    .is_some()
+            );
+        }
+        assert!(builder1.get_file("/project/src/index.ts").is_some());
+        let (snapshot1, _) = builder1.finalize();
+
+        test_fs.remove("/packages/pkg").unwrap();
+        test_fs.write_file("/packages/pkg", "replacement file").unwrap();
+        let builder2 = next_builder(test_fs, &snapshot1);
+        let mut change = FileChangeSummary {
+            includes_watch_change_outside_node_modules: true,
+            ..Default::default()
+        };
+        change.created.insert(uri("file:///packages/pkg"));
+
+        let change = process_file_changes(snapshot1, &builder2, change);
+
+        assert!(change.has_excessive_watch_events());
+        assert!(
+            builder2.cache_files.load(&p("/project/src/index.ts")).1,
+            "the original event batch should use the normal path"
+        );
+    }
 }
 
 // Go: snapshotfs_test.go:1267 TestRealpathAliasLifecycle/markDirtyFiles invalidates symlinked file via realpath event
@@ -1358,6 +1473,118 @@ fn mark_dirty_files_invalidates_symlinked_file_via_realpath_event() {
         r#"{"name": "mylib"}"#,
         "content should be updated"
     );
+}
+
+// Go: snapshotfs_test.go:1398 TestRealpathAliasLifecycle/created realpath events reload cached symlink alias
+#[test]
+fn created_realpath_events_reload_cached_symlink_alias() {
+    const ALIAS: &str = "/project/node_modules/mylib/package.json";
+    const REAL: &str = "/packages/mylib/package.json";
+    let alias_uri = uri(&format!("file://{ALIAS}"));
+    let test_fs = any_fs(
+        vec![
+            (
+                "/project/node_modules/mylib",
+                vfstest::symlink("/packages/mylib"),
+            ),
+            (REAL, text(r#"{"name": "mylib", "main": "index.js"}"#)),
+        ],
+        false,
+    );
+
+    let builder1 = empty_builder(test_fs.clone());
+    assert!(builder1.get_file(ALIAS).is_some());
+    let (snapshot1, _) = builder1.finalize();
+
+    test_fs.write_file(REAL, r#"{"name": "mylib"}"#).unwrap();
+
+    let builder2 = next_builder(test_fs.clone(), &snapshot1);
+    let mut change = FileChangeSummary::default();
+    change.created.insert(uri("file:///packages/mylib"));
+
+    let change = snapshot1.expand_realpath_aliases(change);
+    assert!(change.created.contains(&alias_uri));
+    let change = builder2.mark_dirty_files(change);
+    assert!(change.created.contains(&alias_uri));
+
+    assert_eq!(
+        file_content(builder2.get_file(ALIAS)),
+        r#"{"name": "mylib"}"#
+    );
+
+    let (snapshot2, _) = builder2.finalize();
+    test_fs.write_file(REAL, r#"{"name": "updated"}"#).unwrap();
+
+    let builder3 = next_builder(test_fs, &snapshot2);
+    let mut excessive_change = FileChangeSummary {
+        includes_watch_change_outside_node_modules: true,
+        ..Default::default()
+    };
+    for i in 0..1001 {
+        excessive_change
+            .created
+            .insert(uri(&format!("file:///generated/file{i}.ts")));
+    }
+    excessive_change
+        .created
+        .insert(uri("file:///packages/mylib"));
+    assert!(excessive_change.has_excessive_watch_events());
+    let excessive_change = snapshot2.expand_realpath_aliases(excessive_change);
+    assert!(excessive_change.created.contains(&alias_uri));
+    assert!(builder3.watch_changes_overlap_cache(
+        &excessive_change,
+        &IndexMap::default(),
+        &IndexMap::default()
+    ));
+
+    builder3.invalidate_cache();
+    assert_eq!(
+        file_content(builder3.get_file(ALIAS)),
+        r#"{"name": "updated"}"#
+    );
+}
+
+// Go: snapshotfs_test.go:1471 TestRealpathAliasLifecycle/markDirtyFiles invalidates existing cached file on created event
+#[test]
+fn mark_dirty_files_invalidates_existing_cached_file_on_created_event() {
+    const HELPER: &str = "/project/src/helper.ts";
+    const HELPER_URI: &str = "file:///project/src/helper.ts";
+    let test_fs = text_fs(&[(HELPER, "export const other = 1;")], true);
+
+    // Build first snapshot — read the file.
+    let builder1 = empty_builder(test_fs.clone());
+    assert_eq!(
+        file_content(builder1.get_file(HELPER)),
+        "export const other = 1;"
+    );
+    let (snapshot1, _) = builder1.finalize();
+
+    // Modify the file on disk (e.g. via atomic save rename).
+    test_fs
+        .write_file(HELPER, "export const thing = 1;")
+        .unwrap();
+
+    // Build second snapshot — simulate Created event.
+    let builder2 = next_builder(test_fs, &snapshot1);
+
+    let mut change = FileChangeSummary::default();
+    change.created.insert(uri(HELPER_URI));
+
+    let change = builder2.mark_dirty_files(change);
+    assert!(change.created.contains(&uri(HELPER_URI)));
+
+    // Reading the file should return the updated content.
+    assert_eq!(
+        file_content(builder2.get_file(HELPER)),
+        "export const thing = 1;"
+    );
+
+    let (snapshot2, _) = builder2.finalize();
+    let file = snapshot2
+        .cache_files
+        .get(&p(HELPER))
+        .expect("file should still be in cacheFiles");
+    assert_eq!(file.content(), "export const thing = 1;");
 }
 
 // Go: snapshotfs_test.go:1280 TestRealpathAliasLifecycle/alias clone isolation between snapshots
