@@ -94,6 +94,7 @@ pub fn os_current_dir() -> io::Result<String> {
     if let Some(o) = OS_OVERRIDE.get() {
         return Ok(o.current_directory.clone());
     }
+    assert!(!HOST_ONLY, "no OS current directory");
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
@@ -151,6 +152,10 @@ pub struct OsOverride {
 
 static OS_OVERRIDE: OnceLock<OsOverride> = OnceLock::new();
 
+/// The wasm module (feature `host-fs`) has only the override that its host
+/// gives: this leaves the code for the OS out of it.
+const HOST_ONLY: bool = cfg!(all(target_family = "wasm", feature = "host-fs"));
+
 /// Replaces the OS file system and current directory for the rest of the
 /// process. Install it before the first `osvfs_fs` or `os_current_dir`
 /// call. Panics when an override is already installed.
@@ -190,12 +195,7 @@ pub fn osvfs_fs() -> Rc<dyn Fs> {
     if let Some(o) = OS_OVERRIDE.get() {
         return OVERRIDE_FS.with(|cell| Rc::clone(cell.get_or_init(|| (o.fs)())));
     }
-    // The wasm module has only the file system of its host (feature
-    // `host-fs`). This leaves the OS one out of it.
-    assert!(
-        !cfg!(all(target_family = "wasm", feature = "host-fs")),
-        "no OS file system"
-    );
+    assert!(!HOST_ONLY, "no OS file system");
     OS_VFS.with(Rc::clone)
 }
 

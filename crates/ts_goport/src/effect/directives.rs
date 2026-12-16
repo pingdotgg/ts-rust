@@ -3,6 +3,7 @@
 
 use crate::diagnostics::Category;
 use crate::effect::etscore::Severity;
+use crate::gostd::strings::memmem;
 use goport_cell::atom::Atom;
 
 // Go: directives/parser.go ToCategory
@@ -162,7 +163,7 @@ pub fn collect_effect_directives(source_text: &str) -> Vec<Directive> {
     let mut line_num: usize = 0;
     let mut counted: usize = 0;
     let mut from: usize = 0;
-    let finder = memchr::memmem::Finder::new(DIRECTIVE);
+    let finder = memmem::Finder::new(DIRECTIVE);
     while let Some(offset) = finder.find(&text[from..]) {
         let hit = from + offset;
         let line_start_pos = memchr::memrchr(b'\n', &text[..hit]).map_or(0, |i| i + 1);

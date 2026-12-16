@@ -14,7 +14,6 @@ goport_util = { path = "parts/goport_util" }
 goport_cell = { path = "parts/goport_cell" }
 rustc-hash = "=2.1.2"
 memchr = "=2.8.2"
-smallvec = "=1.15.1"
 xxhash-rust = { version = "=0.8.15", features = ["xxh3"] }
 
 # Native only: wasm has no processes, signals, terminals or pipes (see
