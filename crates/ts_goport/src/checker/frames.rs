@@ -2008,10 +2008,12 @@ impl Checker {
     }
 
     /// Runs a statement: code of which only its errors are used. What it has
-    /// read says nothing about the code around it, but for a fact when there are
-    /// errors: who reads the fact does not run the statement. When it is lost,
-    /// its errors can be wrong. It then runs again, and finds the values of the
-    /// other thread.
+    /// read says nothing about the code around it, but for a fact: who reads the
+    /// fact does not run the statement. So its errors belong to the fact, and
+    /// also a value that is for this job only: when another job asks for that
+    /// one, it can close a circle with what runs around the fact. When the
+    /// statement is lost, its errors can be wrong. It then runs again, and finds
+    /// the values of the other thread.
     #[inline(always)]
     pub(crate) fn run_statement(&mut self, run: impl Fn(&mut Self)) {
         if self.has_frames() {
@@ -2070,7 +2072,7 @@ impl Checker {
                 || is_last
                 || self.is_canceled()
             {
-                if self.job.found() != found && !self.frames.runs_only_statements() {
+                if (low == 0 || self.job.found() != found) && !self.frames.runs_only_statements() {
                     self.depends_on(low);
                 }
                 Stats::add_rounds(round);
