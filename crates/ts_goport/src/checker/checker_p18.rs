@@ -1324,7 +1324,17 @@ impl Checker {
     /// the text of such a type.
     #[inline]
     pub(crate) fn has_variables_in_alias_only(&mut self, t: TypeId) -> bool {
-        t.alias().is_some() && !self.could_contain_type_variables(t)
+        let alias = t.alias();
+        alias.is_some()
+            && !alias.type_arguments().is_empty()
+            && !self.could_contain_type_variables(t)
+            && self.has_variables(alias)
+    }
+
+    #[inline(never)]
+    fn has_variables(&mut self, alias: TypeAliasId) -> bool {
+        let mut arguments = alias.type_arguments().into_iter();
+        arguments.any(|t| self.could_contain_type_variables(t))
     }
 
     /// Go's `instantiateSymbol` keeps a symbol when its type is known and has

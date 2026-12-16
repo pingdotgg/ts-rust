@@ -456,7 +456,9 @@ impl Pass {
     // has checked, while others still check. `get_declaration_diagnostics`
     // finds them in the cache.
     fn check_declarations(&self, file: Node) {
-        if self.declarations && !self.lock().has_errors {
+        // The check of the file can have ended early. Then this checker does
+        // not have its types.
+        if self.declarations && !self.is_stopped() && !self.lock().has_errors {
             get_declaration_diagnostics_for_file(file);
         }
     }
