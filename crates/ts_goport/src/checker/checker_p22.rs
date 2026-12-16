@@ -563,6 +563,10 @@ impl Checker {
         }
         let mut class_type = TypeId::NIL;
         if is_constructor_declaration(declaration) {
+            if declaration.parent().is_nil() {
+                // Go stops: the binder does not reach a class in the body of `x: { get k {`.
+                crate::core::go_nil_dereference_at(0x0);
+            }
             let merged = self.get_merged_symbol(declaration.parent().symbol());
             class_type = self.get_declared_type_of_class_or_interface(merged);
         }
