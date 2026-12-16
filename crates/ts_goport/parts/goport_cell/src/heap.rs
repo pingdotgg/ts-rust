@@ -69,10 +69,16 @@ const UNIT_SHIFT: u32 = 3;
 #[cfg(not(target_pointer_width = "64"))]
 const UNIT_SHIFT: u32 = 0;
 /// The smallest chunk that a `Bump` takes from the region.
-const PAGE: usize = 4096;
+// A small file takes two chunks: one for its nodes and one for its symbols.
+// With 4 KiB on wasm, 24,000 files of one line took 286 MB, not 142.
+const PAGE: usize = if cfg!(target_pointer_width = "64") {
+    4096
+} else {
+    1024
+};
 const PAGE_UNITS: u32 = units(PAGE);
-/// The largest chunk that a `Bump` takes when it does not need more.
-const MAX_CHUNK_PAGES: u32 = 32;
+/// The largest chunk that a `Bump` takes when it does not need more: 128 KiB.
+const MAX_CHUNK_PAGES: u32 = (128 << 10) / PAGE as u32;
 /// The pages that a thread takes from the region in one step: 2 MiB, the
 /// part of the memory that one page table (or one huge page) maps.
 // PERF: threads that touch new pages of one page table wait for its lock.
@@ -418,7 +424,7 @@ fn owner_slot(page: u32) -> (u32, usize) {
 }
 /// 32-bit targets: tables of 1024 pages, made on first use.
 #[cfg(not(target_pointer_width = "64"))]
-static OWNERS: [AtomicU32; 1024] = [const { AtomicU32::new(NIL) }; 1024];
+static OWNERS: [AtomicU32; (4 << 20) / PAGE] = [const { AtomicU32::new(NIL) }; (4 << 20) / PAGE];
 
 #[cfg(not(target_pointer_width = "64"))]
 #[inline(always)]
@@ -441,7 +447,7 @@ fn set_owner(first_page: u32, pages: u32, owner: u32) {
     for page in first_page..first_page + pages {
         #[cfg(not(target_pointer_width = "64"))]
         if OWNERS[(page >> 10) as usize].load(Ordering::Relaxed) == NIL {
-            OWNERS[(page >> 10) as usize].store(take_pages(1), Ordering::Relaxed);
+            OWNERS[(page >> 10) as usize].store(take_pages(4096 / PAGE as u32), Ordering::Relaxed);
         }
         let (at, offset) = owner_slot(page);
         raw::store32(at, offset, owner);
