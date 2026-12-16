@@ -26,7 +26,8 @@
 //!   compiler does not find it: an owner must live longer than its handles. A
 //!   debug build fills freed memory with `FREED`, and `Node::kind` stops there;
 //! - `Slots::set` and `List::push` check the place that they write. Only
-//!   debug builds check a place that is read;
+//!   debug builds check a place that is read. `List::push` after `List::clear`
+//!   writes over an element, so no slice of the list may be in use;
 //! - each field access is one atomic operation of the field's size, so two
 //!   threads never race. `Relaxed` is a plain `mov` or `ldr`. Only a field
 //!   that never changes after its handle is known is read plain
@@ -906,7 +907,8 @@ pub mod raw {
         // bytes of a `T` (`PLAIN`), and `offset` is a multiple of the
         // alignment. `List::build` wrote them before it returned the handle.
         // They do not change while the owner lives: `List::push` writes only
-        // after the end. The handles tie the slice to themselves (`Deref`),
+        // after the end, or in a list that nothing reads any more
+        // (`List::clear`). The handles tie the slice to themselves (`Deref`),
         // and the memory stays mapped after the owner is gone, so a handle
         // that is kept too long reads other data (as in Go, a wrong program,
         // which the owners prevent: a file, a checker or a program frees its

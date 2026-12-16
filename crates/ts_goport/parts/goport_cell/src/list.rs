@@ -637,52 +637,45 @@ impl<T: Scalar> List<T> {
         Self::build(heap, n + 1, |i| if i < n { self[i] } else { item })
     }
 
-    /// Go `s = append(s, item)` for a list that grows while it is made: it
-    /// writes in place when there is room.
-    ///
-    /// Only for a list that every `push` made and that nothing else holds:
-    /// its room is 1, 3, 7, 15, ..., and a copy of the handle would see the
-    /// new element.
-    ///
-    /// # Panics
-    ///
-    /// When another object is where the room must be.
+    /// Go `s = append(s, item)`: it writes in place when there is room, so a
+    /// copy of the handle sees the new element. Only a list that `push` made
+    /// has room, for 1, 3, 7, 15, ... elements.
     #[inline]
     #[must_use]
     pub fn push(self, heap: &Bump, item: T) -> Self
     where
         T: Word,
     {
+        /// Each place of the room that has no element. No object starts with
+        /// it, so the place after another list is not free.
+        const FREE: u32 = 0xf4ee_f4ee;
         let n = self.len();
-        let at = Self::FIRST + n * T::SIZE;
-        let mut list = self;
-        // An empty list of `push` (`clear`) has room.
-        if (n + 1).is_power_of_two() && (n > 0 || self.0 <= heap::EMPTY) {
-            list = Self(
-                heap.alloc_bytes(Self::FIRST + (n * 2 + 1) * T::SIZE),
-                PhantomData,
-            );
-            for (i, &old) in self.iter().enumerate() {
-                T::store(list.0, Self::FIRST + i * T::SIZE, old);
-            }
+        let at = |i| Self::FIRST + i * T::SIZE;
+        let has_room = if n == 0 {
+            // A list of `clear`.
+            self.0 > heap::EMPTY
         } else {
-            // New memory is zero.
-            assert!(raw::load32(self.0, at) == 0, "the list has no room");
+            !(n + 1).is_power_of_two() && raw::load32(self.0, at(n)) == FREE
+        };
+        let mut list = self;
+        if !has_room {
+            let room = n * 2 + 1;
+            list = Self(heap.alloc_bytes(at(room)), PhantomData);
+            for (i, &old) in self.iter().enumerate() {
+                T::store(list.0, at(i), old);
+            }
+            for i in n + 1..room {
+                raw::store32(list.0, at(i), FREE);
+            }
         }
-        T::store(list.0, at, item);
+        T::store(list.0, at(n), item);
         raw::store32(list.0, 0, n as u32 + 1);
         list
     }
 
-    /// Go `s = s[:0]` for a list that `push` made and that nothing else
-    /// holds: the next `push` uses its room.
-    pub fn clear(self)
-    where
-        T: Word,
-    {
-        for i in 0..self.len() {
-            raw::store32(self.0, Self::FIRST + i * T::SIZE, 0);
-        }
+    /// Go `s = s[:0]`, for a list that nothing else reads any more: the next
+    /// `push` writes over the first element.
+    pub fn clear(self) {
         if !self.is_empty() {
             raw::store32(self.0, 0, 0);
         }
@@ -1009,6 +1002,14 @@ mod tests {
             big.iter().map(|p| u64::from(p.bits())).sum::<u64>(),
             99_999 * 50_000
         );
+        // `push` copies a list that it did not make.
+        let full = List::new(&heap, &[1, 2, 3, 4, 5]);
+        let more = full.push(&heap, 6);
+        let next = List::new(&heap, &[0, 8]);
+        let grown = (1..=20).fold(full, |list, i| list.push(&heap, i));
+        assert_eq!((&full[..], &next[..]), (&[1, 2, 3, 4, 5][..], &[0, 8][..]));
+        assert_eq!((&more[..], grown.len()), (&[1, 2, 3, 4, 5, 6][..], 25));
+        assert_eq!(more.push(&heap, 7).bits(), more.bits());
         let slots = Slots::new(&heap, 2);
         slots.set(1, a);
         assert_eq!((slots.get(0), slots.get(1)), (Pair::NIL, a));
