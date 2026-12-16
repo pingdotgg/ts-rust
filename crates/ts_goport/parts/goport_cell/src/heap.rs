@@ -116,13 +116,8 @@ pub(crate) mod region {
     /// The bytes that a `u32` handle can reach.
     pub const SIZE: usize = 1 << (32 + super::UNIT_SHIFT);
     /// Nothing is mapped here after the region: a list of 2^32 words that
-    /// starts at the last handle ends in it. macOS on arm64 keeps the last
-    /// GiB before 64 GiB for its commpage, which nothing can write.
-    const GUARD: usize = if cfg!(target_vendor = "apple") {
-        15 << 30
-    } else {
-        16 << 30
-    };
+    /// starts at the last handle ends in it.
+    const GUARD: usize = 16 << 30;
 
     /// Linux: 1.5 GiB. The static, non-PIE tsc is below it, and its `brk`
     /// heap starts at most 1 GiB after it (32 MiB before Linux 6.9). A signed
@@ -131,16 +126,14 @@ pub(crate) mod region {
     /// its code at 1.375 GiB.
     #[cfg(any(target_os = "linux", target_os = "android"))]
     pub const BASE: usize = 3 << 29;
-    /// Windows: 16 TiB and 16 GiB. High-entropy ASLR puts stacks, heaps and
-    /// mapped files at a random place in the first TiB, and images near 128
-    /// TiB. Without a bit that a handle also has, the compiler takes more
+    /// Windows and macOS: 16 TiB and 16 GiB. High-entropy ASLR of Windows puts
+    /// stacks, heaps and mapped files at a random place in the first TiB, and
+    /// images near 128 TiB. macOS on arm64 fills the first 64 GiB, then goes on
+    /// at 448 GiB. (The malloc of macOS 26 keeps 24 GiB at a random place below
+    /// 64 GiB.) Without a bit that a handle also has, the compiler takes more
     /// instructions for a field on arm64.
-    #[cfg(windows)]
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
     pub const BASE: usize = (16 << 40) + (16 << 30);
-    /// macOS: 16 GiB. The low 4 GiB are `__PAGEZERO`, and on arm64 the dyld
-    /// shared cache has 6 to 12 GiB.
-    #[cfg(not(any(target_os = "linux", target_os = "android", windows)))]
-    pub const BASE: usize = 16 << 30;
 
     #[inline(always)]
     pub fn base() -> usize {

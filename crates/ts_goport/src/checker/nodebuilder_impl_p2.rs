@@ -699,9 +699,7 @@ impl Checker {
         nb_clear_flags(b, NodeBuilderFlags::WRITE_TYPE_PARAMETERS_IN_QUALIFIED_NAME); // Avoids potential infinite loop when building for a claimspace with a generic
         let e = nb_e(b);
         let modifier_flags = self.get_type_parameter_modifiers(type_parameter);
-        let modifiers = create_modifiers_from_modifier_flags(modifier_flags, &mut |k| {
-            e.factory.new_modifier(k)
-        });
+        let modifiers = e.factory.new_modifiers(modifier_flags);
         let mut modifiers_list = ModifierList::NIL;
         if !modifiers.is_empty() {
             modifiers_list = e.factory.new_modifier_list(&modifiers);
@@ -1281,8 +1279,7 @@ impl Checker {
     // Go: checker/nodebuilderimpl.go:1799 cloneBindingName
     // PORT: Go keeps one `b.cloneBindingNameVisitor` whose visit function is
     // `b.cloneBindingName`. Here the visitor is built per call, because its
-    // callback needs `&mut self`. The checker and `b` travel in the visitor
-    // `ctx`.
+    // callback needs `&mut self`.
     fn clone_binding_name(&mut self, b: &Nb, node: Node) -> Node {
         if is_computed_property_name(node) && self.is_late_bindable_name(node) {
             let enclosing = nb_enclosing_declaration(b);
@@ -1290,18 +1287,12 @@ impl Checker {
         }
 
         let e = nb_e(b);
-        let mut visited = {
-            let mut visitor = new_node_visitor(
-                |n: Node, v: &mut NodeVisitor<'_, (&mut Checker, &Nb)>| {
-                    let b = v.ctx.1;
-                    v.ctx.0.clone_binding_name(b, n)
-                },
-                Some(e.factory().as_node_factory()),
-                NodeVisitorHooks::default(),
-                (&mut *self, b),
-            );
-            visitor.visit_each_child(node)
-        };
+        let checker = RefCell::new(&mut *self);
+        let mut visited = VisitWith {
+            factory: e.factory().as_node_factory(),
+            visit: &|_, n| checker.borrow_mut().clone_binding_name(b, n),
+        }
+        .visit_each_child(node);
 
         if is_binding_element(visited) {
             visited = e.factory.update_binding_element(
@@ -1473,10 +1464,10 @@ impl Checker {
             && signature.flags().intersects(SignatureFlags::ABSTRACT)
         {
             let flags = modifiers_to_flags(&modifiers);
-            modifiers =
-                create_modifiers_from_modifier_flags(flags | ModifierFlags::ABSTRACT, &mut |k| {
-                    e.factory.new_modifier(k)
-                });
+            modifiers = e
+                .factory
+                .new_modifiers(flags | ModifierFlags::ABSTRACT)
+                .to_vec();
         }
 
         let param_list = e.factory.new_node_list(&parameters);

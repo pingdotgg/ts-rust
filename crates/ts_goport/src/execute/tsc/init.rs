@@ -7,7 +7,7 @@ use super::diagnostics::DiagnosticReporter;
 use super::help::{format_value_v, get_header};
 use crate::diagnostics::Message;
 use crate::diagnostics_loc::message_localize;
-use crate::frontend::json::MarshalerTo;
+use crate::frontend::json::{JsonError, MarshalerTo};
 use crate::frontend::tsoptions::{
     CommandLineOption, CommandLineOptionEnumMap, CompilerOptionsValue, OPTIONS_DECLARATIONS,
 };
@@ -324,28 +324,21 @@ fn generate_ts_config(options: &IndexMap<String, CompilerOptionsValue>, locale: 
 // (`convert_json_option_of_enum_type`), so the same keys match.
 fn format_single_value(
     value: &CompilerOptionsValue,
-    enum_map: Option<&CommandLineOptionEnumMap>,
+    enum_map: Option<CommandLineOptionEnumMap>,
 ) -> String {
     let mut value = value.clone();
     if let Some(enum_map) = enum_map {
-        let mut found = false;
-        for (k, v) in enum_map {
-            if value == *v {
-                value = CompilerOptionsValue::String(k.clone());
-                found = true;
-                break;
-            }
-        }
-        if !found {
+        let Some(name) = enum_map.names_of(&value).next() else {
             crate::core::go_panic(format!("No matching value of {}", format_value_v(&value)));
-        }
+        };
+        value = CompilerOptionsValue::String(name.to_string());
     }
 
     // PORT: Go `json.MarshalIndent(value, "", "")` with an empty prefix and
     // indent is plain `json.Marshal` (internal/json/json.go). The value
-    // has the Go `any` marshaler.
+    // has the Go `any` marshaler, whose error is a text.
     let mut b = String::new();
-    if let Err(err) = value.marshal_json_to(&mut b) {
+    if let Err(JsonError::Text(err)) = value.marshal_json_to(&mut b) {
         crate::core::go_panic(format!("should not happen: {err}"));
     }
     b

@@ -270,13 +270,14 @@ goport_cell::shape_newtype!(Json, DocumentUri, "lsproto.DocumentUri");
 goport_cell::shape_newtype!(Json, URI, "lsproto.URI");
 goport_cell::shape_newtype!(Json, Method, "lsproto.Method");
 
-/// The JSON form of a generated type: `json_type!(Name: Rules { .. })` with
+/// The JSON form of a generated type: `json_type!(Name: Rules { .. })` with its
+/// `Rules` (`json_union`: `Message`, `Literal` or `Union`),
 /// the JSON name and the flags of each field (`json_shape`). A type that is
 /// not `Copy` also gets a `Clone` that reads the shape, so that it has no
 /// code of its own.
 macro_rules! json_type {
     (copy $ty:ident : $rules:ident $(($($rule:tt)*))? { $($field:ident : $name:literal $flags:expr),* $(,)? }) => {
-        goport_cell::shape_struct!(Json, $ty, stringify!($ty), &Rules::$rules $(($($rule)*))?, {
+        goport_cell::shape_struct!(Json, $ty, stringify!($ty), json_type!(@rules $rules $(($($rule)*))?), {
             $($field: ($name $flags)),*
         });
     };
@@ -289,6 +290,10 @@ macro_rules! json_type {
             }
         }
     };
+    (@rules Plain($package:literal)) => { &$crate::frontend::json_shape::Plain($package) };
+    (@rules Message) => { &$crate::frontend::json_union::Message };
+    (@rules Literal($text:literal)) => { &$crate::frontend::json_union::Literal($text) };
+    (@rules Union($union:expr)) => { &$union };
 }
 pub(super) use json_type;
 
@@ -372,15 +377,15 @@ impl Custom<Json> for Registration {
             return Err(err_missing(&missing));
         }
         if raw_options.is_empty() {
-            return Err(JsonError {
-                message: format!("missing registerOptions for method: {method}"),
-            });
+            return Err(JsonError::new(format!(
+                "missing registerOptions for method: {method}"
+            )));
         }
         let register_options = self.register_options.insert(RegisterOptions::default());
         let Some(i) = REGISTRATION_METHODS.iter().position(|m| *m == method) else {
-            return Err(JsonError {
-                message: format!("unknown registration method: {method}"),
-            });
+            return Err(JsonError::new(format!(
+                "unknown registration method: {method}"
+            )));
         };
         let ViewMut::Struct(mut options) = Mut::new(register_options).view() else {
             unreachable!("RegisterOptions is a struct");
