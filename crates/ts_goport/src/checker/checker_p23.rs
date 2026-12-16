@@ -181,7 +181,7 @@ impl Checker {
             single_return = return_statement.expression();
             false
         });
-        if bailed_early || self.function_has_implicit_return(fn_) {
+        if bailed_early || single_return.is_nil() || self.function_has_implicit_return(fn_) {
             return Node::NIL;
         }
         single_return
