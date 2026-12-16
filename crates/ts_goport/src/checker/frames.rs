@@ -1912,6 +1912,8 @@ impl Checker {
                 self.reach_limit();
             }
             let statement = self.frames.values.begin_statement(is_last);
+            // `run` begins to count at 0 (`Checker::expression`).
+            self.infer_memo.checked_expressions += 1;
             run(self);
             let low = self.low();
             #[cfg(feature = "stress")]
@@ -1949,6 +1951,9 @@ impl Checker {
     /// the checker for each question. `round`: how many times they were lost.
     pub(crate) fn begin_emit(&mut self, round: usize) -> EmitStatement {
         if self.frames.values.is_idle() {
+            if std::mem::take(&mut self.job.outputs().is_check_lost) {
+                self.check_lost_file();
+            }
             self.job.keep_changes();
         }
         let outputs = self.job.outputs();
@@ -2014,6 +2019,7 @@ impl Checker {
             Ended::AllLost => {
                 self.lose_memos(0);
                 self.job.is_lost = self.checking_file.is_some();
+                self.job.outputs().is_check_lost = !self.job.is_lost;
                 !self.job.is_lost
             }
         };
@@ -2081,6 +2087,11 @@ impl Checker {
     #[inline(always)]
     pub(crate) fn low_for_cache(&self) -> Time {
         self.frames.values.low_for_cache()
+    }
+
+    /// How many values only this job knows.
+    pub(crate) fn private_values(&self) -> usize {
+        self.frames.values.len()
     }
 
     /// Moves when unfinished state is read. A cache that is not a fact and

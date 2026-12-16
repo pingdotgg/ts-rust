@@ -190,8 +190,17 @@ fn test_order(mut queue: Vec<usize>, files: &[Node], weights: &[u64]) -> Option<
     Some(queue)
 }
 
+/// True when the output of both is the same. A second check of a file can have
+/// an error twice: the one of the first check, and its own, which got its
+/// related information later. The output has it once.
 pub(super) fn is_equal(a: &[Diagnostic], b: &[Diagnostic]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| equal_diagnostics(a, b))
+    let (mut a, mut b) = (a.chunk_by(equal_diagnostics), b.chunk_by(equal_diagnostics));
+    loop {
+        match (a.next(), b.next()) {
+            (Some(a), Some(b)) if equal_diagnostics(&a[0], &b[0]) => {}
+            (a, b) => return a.is_none() && b.is_none(),
+        }
+    }
 }
 
 /// The result for a file.
@@ -231,6 +240,8 @@ pub(super) struct Pass {
     workers: bool,
     /// How many files `check_alone` can check.
     most_signs: usize,
+    /// How many values the jobs can keep for themselves (`State::private`).
+    most_private: usize,
     /// The pass ends without a result.
     stopped: OfThreads<AtomicBool>,
     /// The emit of each file follows its check, in its job.
@@ -280,6 +291,11 @@ struct State {
     cycles: FxHashSet<(usize, usize, i32, i32)>,
     /// In a store: the errors that jobs found in other files.
     later_errors: Vec<LaterError>,
+    /// In a store: how many values only one job knows, for all files that are
+    /// done. When all files use a constant that needs itself (TS7022), each job
+    /// computes all that depends on it again: 1,000 values for each file and
+    /// more. Sentry has 8, all other projects 0 to 2.
+    private: usize,
     /// How many files have asked `check_alone`, and what it has found.
     signs: usize,
     alone: Vec<(usize, Vec<Diagnostic>)>,
@@ -358,6 +374,7 @@ impl Pass {
                 && options().get_emit_declarations(),
             workers,
             most_signs: 16 + open / 32,
+            most_private: 30_000 + 40 * open,
             stopped: OfThreads::new(AtomicBool::new(false)),
             emit: None,
             state: Mutex::new(State {
@@ -375,6 +392,7 @@ impl Pass {
                 asked: vec![FxHashSet::default(); split.queues.len()],
                 cycles: FxHashSet::default(),
                 later_errors: Vec::new(),
+                private: 0,
                 signs: 0,
                 alone: Vec::new(),
                 foreign: None,
@@ -639,10 +657,25 @@ impl Pass {
             redo("a cycle without an error");
         } else if has_cycle
             && self.workers
-            && !is_equal(&check_backwards(checker, file, check), &checked.diagnostics)
+            && let backwards = check_backwards(checker, file, check)
+            && !is_equal(&backwards, &checked.diagnostics)
         {
             depends_on_order = true;
             redo("the errors of a cycle depend on the order");
+            let only = |a: &[Diagnostic], b: &[Diagnostic]| {
+                let mut only = a
+                    .iter()
+                    .filter(|a| !b.iter().any(|b| equal_diagnostics(a, b)));
+                only.next().map(|d| (d.code, d.pos))
+            };
+            Stats::add_redo(|| {
+                let (a, b) = (&checked.diagnostics, &backwards);
+                format!(
+                    "only forwards {:?}, only backwards {:?}",
+                    only(a, b),
+                    only(b, a)
+                )
+            });
         } else if has_sign && let Err(why) = self.check_alone(me, checker, i, check) {
             depends_on_order = true;
             redo(why);
@@ -679,6 +712,12 @@ impl Pass {
         state.results[i] = Some(checked);
         state.queue.done(i);
         state.open -= 1;
+        state.private += checker.private_values();
+        if state.private > self.most_private && !self.is_stopped() {
+            // The way of Go is faster then.
+            depends_on_order = true;
+            redo("too many values that only one job knows");
+        }
         if depends_on_order {
             self.stop(&mut state);
         } else if state.open == 0 {
