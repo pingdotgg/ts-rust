@@ -138,6 +138,21 @@ fn test_ordered_map_with_size_hint() {
     }
 }
 
+// Go: ordered_map_test.go:228 TestOrderedMapDeleteSuffix
+#[test]
+fn test_ordered_map_delete_suffix() {
+    let mut m = IndexMap::from([(1, "one"), (2, "two"), (3, "three"), (4, "four")]);
+    for key in [4, 3, 2] {
+        let want = m.get(&key).copied();
+        assert!(want.is_some());
+        assert_eq!(m.shift_remove(&key), want);
+        assert!(!m.contains_key(&key));
+    }
+    assert_eq!(m.keys().copied().collect::<Vec<_>>(), [1]);
+    m.insert(2, "new");
+    assert_eq!(m.values().copied().collect::<Vec<_>>(), ["one", "new"]);
+}
+
 // Go: ordered_map_test.go:161 TestOrderedMapUnmarshalJSON
 // Go: ordered_map_test.go:170 testOrderedMapUnmarshalJSON (subtest UnmarshalJSONV2)
 // PORT: Go `OrderedMap[string, any]` is `IndexMap<String, LspAny>`. The

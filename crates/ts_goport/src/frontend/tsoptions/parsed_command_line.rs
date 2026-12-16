@@ -243,8 +243,7 @@ impl std::fmt::Display for Glob {
     }
 }
 
-// Go: glob/glob.go:197-212 String methods of the element types
-// PORT: like Go, a negated range prints without the `!`.
+// Go: glob/glob.go:197-216 String methods of the element types
 impl std::fmt::Display for GlobElement {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -257,17 +256,17 @@ impl std::fmt::Display for GlobElement {
                 let parts: Vec<String> = g.iter().map(ToString::to_string).collect();
                 write!(f, "{{{}}}", parts.join(","))
             }
-            GlobElement::CharRange { low, high, .. } => write!(f, "[{low}-{high}]"),
+            GlobElement::CharRange { negate, low, high } => {
+                write!(f, "[{}{low}-{high}]", if *negate { "!" } else { "" })
+            }
         }
     }
 }
 
-// Go: glob/glob.go:219 match
+// Go: glob/glob.go:223 match
 // PORT: Go slices `[]element`; a group branch appends the rest of the
 // pattern to a member's elements. Elements are borrowed here so a branch is a
-// list of references. Go ignores `charRange.negate` when matching, and so
-// does this port. Like Go, a `/` element that consumes the rest of the input
-// indexes past the end and panics.
+// list of references.
 fn glob_match(mut elems: &[&GlobElement], mut input: &[u8]) -> bool {
     while !elems.is_empty() {
         let elem = elems[0];
@@ -277,8 +276,8 @@ fn glob_match(mut elems: &[&GlobElement], mut input: &[u8]) -> bool {
                 if input.is_empty() || input[0] != b'/' {
                     return false;
                 }
-                while input[0] == b'/' {
-                    input = &input[1..];
+                while let Some(rest) = input.strip_prefix(b"/") {
+                    input = rest;
                 }
             }
 
@@ -317,7 +316,8 @@ fn glob_match(mut elems: &[&GlobElement], mut input: &[u8]) -> bool {
             }
 
             GlobElement::Star => {
-                let (seg_input, rest) = glob_split(input);
+                let end = input.iter().position(|&c| c == b'/');
+                let (seg_input, rest) = input.split_at(end.unwrap_or(input.len()));
                 input = rest;
 
                 let elem_end = elems
@@ -368,12 +368,12 @@ fn glob_match(mut elems: &[&GlobElement], mut input: &[u8]) -> bool {
                 return false;
             }
 
-            GlobElement::CharRange { low, high, .. } => {
+            GlobElement::CharRange { negate, low, high } => {
                 if input.is_empty() || input[0] == b'/' {
                     return false;
                 }
                 let (c, sz) = glob_decode_rune(input);
-                if c < *low || c > *high {
+                if (*low..=*high).contains(&c) == *negate {
                     return false;
                 }
                 input = &input[sz..];
@@ -1303,9 +1303,46 @@ mod glob_tests {
         assert!(m("**/x", "q/r/x"));
         assert!(m("a/**", "a/b/c"));
         assert!(!m("*.ts", "a/b"));
-        // Go ignores the negation when matching.
-        assert!(m("[!a-c]", "b"));
-        assert!(!m("[!a-c]", "é"));
+    }
+
+    // Go: glob/glob_test.go:5 TestString
+    #[test]
+    fn string() {
+        for pattern in ["[0-9]", "[!0-9]", "example.[!α-ω]"] {
+            assert_eq!(glob_parse(pattern).unwrap().to_string(), pattern);
+        }
+    }
+
+    // Go: glob/glob_test.go:21 TestMatch
+    #[test]
+    fn match_() {
+        for (pattern, input, want) in [
+            ("[!0-9]", "a", true),
+            ("[!0-9]", "0", false),
+            ("[!0-9]", "5", false),
+            ("[!0-9]", "9", false),
+            ("[!0-9]", "/", false),
+            ("[!0-9]", "", false),
+            ("[!α-ω]", "a", true),
+            ("[!α-ω]", "β", false),
+            ("a/*/c", "a/b/c", true),
+            ("*/c", "b/c", true),
+            ("a/*/c", "a/b//c", true),
+            ("a/*/c", "a/b/d/c", false),
+            ("*/c", "bc", false),
+            ("*b/c", "abbb/c", true),
+            ("*b/c", "abbb/d", false),
+            ("a/", "a", false),
+            ("a/", "a/", true),
+            ("a/", "a///", true),
+            ("*/", "b/", true),
+        ] {
+            assert_eq!(
+                glob_parse(pattern).unwrap().match_(input),
+                want,
+                "{pattern} {input}"
+            );
+        }
     }
 }
 
