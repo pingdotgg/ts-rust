@@ -1489,27 +1489,36 @@ const ORDERED_SET_MAP_THRESHOLD: usize = 128;
 // Go: checker/utilities.go:893 orderedSet
 /// The types of an intersection under construction, in the order of their first use. The table is
 /// for a chain of intersections (`T1 & x`, `T2 & y`, ..): without it each type needs a scan of all.
-// PORT: Go nil map is `None`.
+// PORT: Go nil map is `None`. Go fills the map in `add`, here the next `contains` does it.
 pub struct OrderedSet {
-    values_by_key: Option<Box<FxHashSet<TypeId>>>,
     pub values: TypeSet,
+    values_by_key: Option<Box<FxHashSet<TypeId>>>,
 }
 
 impl OrderedSet {
     pub fn with_capacity(len: usize) -> Self {
         Self {
-            values_by_key: None,
             values: TypeSet::with_capacity(len),
+            values_by_key: None,
         }
     }
 
     // Go: checker/utilities.go:963 orderedSet.contains
     #[inline]
-    pub fn contains(&self, value: TypeId) -> bool {
-        match &self.values_by_key {
-            None => self.values.contains(&value),
-            Some(values_by_key) => values_by_key.contains(&value),
+    pub fn contains(&mut self, value: TypeId) -> bool {
+        if self.values.len() > ORDERED_SET_MAP_THRESHOLD {
+            return self.map_contains(value);
         }
+        self.values.contains(&value)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn map_contains(&mut self, value: TypeId) -> bool {
+        let values_by_key = self.values_by_key.get_or_insert_default();
+        // The types have no duplicates, so the length of the map is the place of the first new one.
+        values_by_key.extend(self.values[values_by_key.len()..].iter().copied());
+        values_by_key.contains(&value)
     }
 
     // Go: checker/utilities.go:971 orderedSet.add
@@ -1517,20 +1526,6 @@ impl OrderedSet {
     #[inline]
     pub fn add(&mut self, value: TypeId) {
         self.values.push(value);
-        if self.values.len() > ORDERED_SET_MAP_THRESHOLD {
-            self.add_key(value);
-        }
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn add_key(&mut self, value: TypeId) {
-        match &mut self.values_by_key {
-            None => self.values_by_key = Some(Box::new(self.values.iter().copied().collect())),
-            Some(values_by_key) => {
-                values_by_key.insert(value);
-            }
-        }
     }
 }
 

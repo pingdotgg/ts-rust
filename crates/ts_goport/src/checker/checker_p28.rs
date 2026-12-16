@@ -135,7 +135,6 @@ impl Checker {
         type_arguments: &[TypeId],
         object_flags: ObjectFlags,
     ) -> TypeId {
-        let target = target.go_read(0xc);
         let id = instantiation_key(target.bits(), get_type_list_key(type_arguments));
         if let Some(&t) = self.instantiations.get(&id) {
             return t;

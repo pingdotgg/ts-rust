@@ -751,6 +751,19 @@ impl Checker {
         self.get_apparent_type_worker(t)
     }
 
+    /// `get_apparent_type` where Go reads the answer at `offset` next (`TypeId::go_read`): only the
+    /// slow path gives a global type, which can be nil.
+    #[inline]
+    #[track_caller]
+    pub fn get_apparent_type_read(&mut self, t: TypeId, offset: u64) -> TypeId {
+        if t.flags().intersects(TypeFlags::OBJECT)
+            && !t.object_flags().intersects(ObjectFlags::MAPPED)
+        {
+            return t;
+        }
+        self.get_apparent_type_worker(t).go_read(offset)
+    }
+
     #[inline(never)]
     fn get_apparent_type_worker(&mut self, mut t: TypeId) -> TypeId {
         let original_type = t;
