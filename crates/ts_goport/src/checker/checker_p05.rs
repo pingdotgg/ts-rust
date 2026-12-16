@@ -495,6 +495,8 @@ impl Checker {
             }
         }
         self.check_expression(node.expression());
+        // Go does not check the body. Another file can ask for a type in it.
+        self.job.hides_errors = true;
         let source_file = get_source_file_of_node(node);
         if !self.has_parse_diagnostics(source_file) {
             let start = skip_trivia(&source_file_text(source_file), node.pos());

@@ -1791,6 +1791,11 @@ impl FileLoader {
         }
 
         if !module_names.is_empty() {
+            if t.lib_file.is_some()
+                && let Some(resolver) = self.resolver().as_default_resolver()
+            {
+                resolver.resolve_from_own_directory(&get_directory_path(&file_name));
+            }
             let mut resolutions_trace: Vec<DiagAndArgs> = Vec::new();
             let mut file_emit_mode = None;
             let mut resolutions_in_file = ModeAwareCache::default();
@@ -2074,6 +2079,9 @@ impl FileLoader {
             &[("resolveFrom", resolve_from)],
             false,
         );
+        if let Some(resolver) = self.resolver().as_default_resolver() {
+            resolver.resolve_from_own_directory(&get_directory_path(resolve_from));
+        }
         let (resolved, trace, err) = self.resolver().resolve_module_name(
             library_name,
             resolve_from,

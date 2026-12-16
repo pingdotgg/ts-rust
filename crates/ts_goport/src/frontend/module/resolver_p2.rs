@@ -818,6 +818,12 @@ impl ResolutionState<'_> {
             .clone()
             .unwrap_or_default();
         for suffix in &module_suffixes {
+            // Go: tspath/rooted_path.go:264 validateFileNameSuffix
+            if suffix.contains(['/', '\\']) {
+                crate::core::go_panic(
+                    "file name suffix must not contain a directory separator".to_string(),
+                );
+            }
             let path = format!("{file_name_no_extension}{suffix}{ext}");
             if self.try_file_lookup(&path) {
                 return (path, true);
@@ -981,7 +987,7 @@ impl ResolutionState<'_> {
             if let Some(result) = result {
                 if !result.package_id.name.is_empty() {
                     // !!! are these asserts really necessary?
-                    panic!("expected packageId to be empty");
+                    crate::core::go_panic("expected packageId to be empty".to_string());
                 }
                 return Some(result);
             }
@@ -992,7 +998,7 @@ impl ResolutionState<'_> {
             if let Some(package_file_result) = package_file_result {
                 if !package_file_result.package_id.name.is_empty() {
                     // !!! are these asserts really necessary?
-                    panic!("expected packageId to be empty");
+                    crate::core::go_panic("expected packageId to be empty".to_string());
                 }
                 return Some(package_file_result);
             }
@@ -1470,7 +1476,7 @@ impl Pattern {
     // PORT: Go slices the candidate bytes (see `matches`).
     pub fn matched_text<'c>(&self, candidate: &'c str) -> Cow<'c, str> {
         if !self.matches(candidate) {
-            panic!("candidate does not match pattern");
+            crate::core::go_panic("candidate does not match pattern".to_string());
         }
         if self.star_index == -1 {
             return Cow::Borrowed("");

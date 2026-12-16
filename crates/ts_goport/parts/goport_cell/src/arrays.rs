@@ -60,7 +60,7 @@ fn place() -> u32 {
     }
     // A thread that ends has no number.
     let thread = THREAD.try_with(|thread| *thread).unwrap_or(0);
-    (thread % PLACES) as u32
+    u32::try_from(thread % PLACES).unwrap_or(0)
 }
 
 fn spare(place: u32) -> MutexGuard<'static, Spare> {
@@ -151,9 +151,9 @@ impl Drop for Arrays {
                 last = place;
             }
             self.small = raw::load32(array - HEAD, 0);
-            let list = spare.list(raw::load32(array - HEAD, 4));
-            raw::store32(array - HEAD, 0, *list);
-            *list = array;
+            let first = spare.list(raw::load32(array - HEAD, 4));
+            raw::store32(array - HEAD, 0, *first);
+            *first = array;
         }
     }
 }

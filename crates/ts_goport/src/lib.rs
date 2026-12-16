@@ -19,6 +19,9 @@
     non_snake_case
 )]
 
+#[macro_use(panic)]
+extern crate goport_util;
+
 // The port below the language service (crate split step 2): each module keeps its path.
 pub use goport_core::{
     alloc, ast, astdata, astnav, baseline, binder, checker, contentmapper, core, declarations,
@@ -31,7 +34,7 @@ pub use goport_core::{
 mod flags_macros {
     pub(crate) use goport_util::{go_enum, go_flags};
 }
-// Macros that goport_util exports. `crate::go_assert` and `crate::unported`
+// Macros that goport_util exports. `crate::go_assert` and the others
 // keep working.
 pub use goport_util::{go_assert, unported};
 // Macros that goport_core exports (`#[macro_export]`), at their
