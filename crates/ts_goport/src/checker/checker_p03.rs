@@ -1,6 +1,7 @@
 //! Port of Go `checker/checker.go` lines 2056-2967.
 
 use crate::gostd::Context;
+use crate::modulespecifiers::host::lookup_count;
 use crate::prelude::*;
 
 // Go: checker/checker.go:2139 isImmediatelyUsedInInitializerOfBlockScopedVariable
@@ -205,6 +206,7 @@ impl Checker {
     // Go: checker/checker.go:2263 checkSourceFile
     // PORT: in a store the check can be lost (`FileJob::is_lost`).
     pub fn check_source_file(&mut self, ctx: &Context, source_file: Node, check_unused: bool) {
+        let lookups = lookup_count();
         for round in 0.. {
             self.check_source_file_once(ctx, source_file, check_unused);
             if !self.job.is_lost {
@@ -215,6 +217,7 @@ impl Checker {
                 return self.reach_limit();
             }
             self.begin_lost_file(source_file);
+            self.forget_specifiers(lookups);
         }
     }
 
@@ -297,7 +300,7 @@ impl Checker {
     /// Fast mode: true when `node` is not in the file that this checker
     /// checks now.
     pub fn is_foreign_file_node(&self, node: Node) -> bool {
-        crate::fast_mode::enabled() && get_source_file_of_node(node) != self.checking_file
+        self.is_fast() && get_source_file_of_node(node) != self.checking_file
     }
 
     // Go: checker/checker.go:2299 checkSourceElements

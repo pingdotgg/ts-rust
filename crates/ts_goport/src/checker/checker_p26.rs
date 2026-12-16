@@ -1137,7 +1137,7 @@ impl Checker {
         if self.get_optional(value).is_nil() {
             // The running computation of the parent did not come to `node`.
             // Who asks for the type of the enum first gets a value.
-            self.reach_limit();
+            self.first_decides();
         }
         self.enum_member_value(node)
     }
@@ -1475,7 +1475,7 @@ impl Checker {
         if is_other_enum && self.is_unfinished(EnumValues(declaration.parent())) {
             // A circle of enums. A member that has a value here has none for
             // who enters the circle at the other enum.
-            self.reach_limit();
+            self.first_decides();
         }
         let value = self.get_enum_member_value(declaration);
         if is_other_enum {

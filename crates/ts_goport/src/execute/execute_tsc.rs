@@ -28,7 +28,7 @@ use crate::contentmapper::{
     Host as ContentMapperHost, Project as ContentMapperProject,
     ProjectSpec as ContentMapperProjectSpec,
 };
-use crate::emitter::program_emit::{EmitOptions, WriteFile, WriteFileData};
+use crate::emitter::program_emit::{EmitOptions, WriteFile, WriteFileData, plan_program_emit};
 use crate::execute::build::command_line::parse_build_command_line;
 use crate::execute::build::host::TscExtendedConfigCache;
 use crate::execute::build::orchestrator::{Options as OrchestratorOptions, new_orchestrator};
@@ -782,6 +782,7 @@ fn perform_compilation(
         stop_tracing(sys);
         return result(status);
     }
+    plan_program_emit();
     let (emit_result, _) = emit_and_report_statistics(&EmitInput {
         sys,
         program_like: hooks.program_like().unwrap_or(&CompilerProgram),
