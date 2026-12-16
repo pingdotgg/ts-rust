@@ -350,10 +350,18 @@ impl Checker {
             if source.members().is_some() {
                 let table = get_members(&self.heap, target);
                 self.merge_symbol_table(table, source.members(), unidirectional, SymbolId::NIL);
+                if unidirectional {
+                    // `source` stays in use too.
+                    self.mark_shared_members(source);
+                    self.mark_shared_members(target);
+                }
             }
             if source.exports().is_some() {
                 let table = get_exports(&self.heap, target);
                 self.merge_symbol_table(table, source.exports(), unidirectional, target);
+            }
+            if in_place {
+                self.share_data_with_instances(target);
             }
             if !unidirectional {
                 self.record_merged_symbol(target, source);
@@ -648,6 +656,7 @@ impl Checker {
     pub fn record_merged_symbol(&mut self, target: SymbolId, source: SymbolId) {
         self.merge_version += 1;
         lazy::change();
+        let before = self.get(Merged(source));
         if self.foreign_nodes.is_some() {
             let _ = self.set(Merged(source), target);
         } else {
@@ -656,6 +665,46 @@ impl Checker {
             Merged(source).store(self, target);
         }
         source.mark(CheckFlags::MAYBE_MERGED);
+        if source
+            .flags()
+            .intersects(SymbolFlags::CLASS | SymbolFlags::INTERFACE)
+        {
+            // `source` gave its members to `before` too. Or `target` gave its
+            // members to another symbol before this merge.
+            let is_second = before.is_some() && before != target;
+            if is_second {
+                self.mark_shared_members(before);
+            }
+            if is_second || self.shares_members(target) {
+                self.mark_shared_members(target);
+            }
+        }
+    }
+
+    /// No Go counterpart. Marks the last symbol that got the members of
+    /// `symbol`: another symbol has the same members, and declarations that
+    /// this one does not have. The late binding of the other one can then
+    /// change members of types of this one (`merge_can_follow`).
+    fn mark_shared_members(&mut self, mut symbol: SymbolId) {
+        // A merge goes to a symbol that this checker made later, so this ends.
+        loop {
+            let merged = self.get_merged_symbol(symbol);
+            if merged == symbol {
+                break;
+            }
+            symbol = merged;
+        }
+        self.member_layouts.shared_members.insert(symbol);
+        symbol.mark(CheckFlags::MAYBE_MERGED);
+    }
+
+    /// Can another symbol change the members of `symbol`? It was merged into
+    /// the other one, or it has the mark of `mark_shared_members`.
+    #[inline]
+    pub(super) fn shares_members(&self, symbol: SymbolId) -> bool {
+        symbol.check_flags().intersects(CheckFlags::MAYBE_MERGED)
+            && (self.member_layouts.shared_members.contains(&symbol)
+                || self.get(Merged(symbol)).is_some())
     }
 
     // Go: checker/checker.go:14646 getResolvedTarget (ts#64469)

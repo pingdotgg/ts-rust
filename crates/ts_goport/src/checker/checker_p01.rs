@@ -814,8 +814,8 @@ pub struct Checker {
     /// As `limit_decides`: a value needed itself, so its type depends on
     /// where the cycle started (`Checker::cycle_decides`).
     pub cycle_decides: bool,
-    /// As `cycle_decides`: the tables that
-    /// `get_resolved_members_or_exports_of_symbol` makes now.
+    /// The tables that `get_resolved_members_or_exports_of_symbol` makes now,
+    /// for `cycle_decides` and `merge_can_follow`.
     pub open_tables: Vec<(SymbolId, MembersOrExportsResolutionKind)>,
     /// Not in Go. True when nobody needs the result of the running check of
     /// all files any more (`fast_check::Pass`).
