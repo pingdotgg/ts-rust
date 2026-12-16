@@ -669,6 +669,15 @@ impl Checker {
                 return prop;
             }
             if !skip_object_function_property_augment {
+                // PERF: the second search can only find a member of Object or
+                // of a function type.
+                if let Some(key) = name.name()
+                    && let Some(all) = &self.augment_filters.all
+                    && !augment_filter_has(all, augment_filter_bits(&key))
+                    && t.types().into_iter().all(is_resolved_plain_object)
+                {
+                    return SymbolId::NIL;
+                }
                 return self.get_property_of_union_or_intersection_type_key(
                     t,
                     name,
@@ -684,6 +693,22 @@ impl Checker {
             );
         }
         SymbolId::NIL
+    }
+
+    /// True when `get_property_of_type_ex` of the apparent type of `t` gives
+    /// nil with a few reads. `name` is that of a `TableKey`. Else unknown.
+    // PERF, not in Go.
+    #[inline(always)]
+    pub(super) fn lacks_property(
+        &mut self,
+        t: TypeId,
+        name: Option<Name>,
+        skip_object_function_property_augment: bool,
+    ) -> bool {
+        let Some(name) = name else { return false };
+        is_resolved_plain_object(t)
+            && t.layout_members().get(name).is_nil()
+            && (skip_object_function_property_augment || self.augment_lookups_miss(t, &name))
     }
 
     /// True when Go's lookups of `name` in the function type of `t` and in

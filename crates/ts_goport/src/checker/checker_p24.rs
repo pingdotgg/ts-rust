@@ -317,7 +317,14 @@ impl Checker {
         // of `name` for each constituent that lacks the property. Here the
         // first such constituent does it, and later constituents use the type.
         let mut name_literal_type = TypeId::NIL;
+        let key = name.name();
         for current in containing_type.types() {
+            // PERF: most constituents of a large intersection do not have the
+            // name (`packages/core/src/setup.ts` of xstate: 78% of 5.6 M).
+            if !is_union && self.lacks_property(current, key, skip_object_function_property_augment)
+            {
+                continue;
+            }
             let t = self.get_apparent_type(current);
             if !self.is_error_type(t) && !t.flags().intersects(TypeFlags::NEVER) {
                 let prop = self.get_property_of_type_ex(
