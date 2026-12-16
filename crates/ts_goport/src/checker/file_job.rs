@@ -106,7 +106,8 @@ pub struct FileJob {
     /// The check of the file must begin again (`Ended::AllLost`).
     pub(super) is_lost: bool,
     /// The check of the file can lose an error that others find: in a print
-    /// inside of a print, or of a callback that a callback has added.
+    /// inside of a print, of a callback that a callback has added, or in the
+    /// body of a `with` statement.
     pub hides_errors: bool,
     /// A computation that has lost an error in this way is lost itself. When it
     /// runs again, it can report the error: Go keeps the value of the first run.
