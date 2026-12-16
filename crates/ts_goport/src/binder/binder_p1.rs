@@ -722,19 +722,37 @@ pub fn go_private_name(symbol: SymbolId) -> Option<String> {
     if !symbol.name().is_internal() {
         return None;
     }
-    let rest = symbol
-        .name()
-        .as_str()
+    let declarations = symbol.declarations();
+    let classes = declarations
+        .iter()
+        .filter(|&&declaration| is_private_identifier(get_name_of_declaration(declaration)))
+        .map(|&declaration| get_containing_class(declaration))
+        .filter(|class| class.is_some());
+    with_go_class_id(symbol.name().as_str(), classes)
+}
+
+/// `go_private_name` for a text without its symbol: the value of a literal
+/// type (Go `getApplicableIndexInfoForName`).
+#[must_use]
+pub fn go_private_name_of_text(name: &str) -> Option<String> {
+    if !name.starts_with(INTERNAL_SYMBOL_NAME_PREFIX) {
+        return None;
+    }
+    crate::program::source_files().into_iter().find_map(|file| {
+        let file = source_file(file);
+        let classes = &file.file_bind.get()?.private_name_classes;
+        with_go_class_id(name, classes.iter().copied())
+    })
+}
+
+/// Private name `name` with the id of Go for its class, one of `classes`.
+fn with_go_class_id(name: &str, mut classes: impl Iterator<Item = Node>) -> Option<String> {
+    let rest = name
         .strip_prefix(INTERNAL_SYMBOL_NAME_PREFIX)?
         .strip_prefix('#')?;
     let (key, description) = rest.split_once('@')?;
     let key = key.parse::<u128>().ok()?;
-    let class = symbol
-        .declarations()
-        .iter()
-        .filter(|&&declaration| is_private_identifier(get_name_of_declaration(declaration)))
-        .map(|&declaration| get_containing_class(declaration))
-        .find(|&class| class.is_some() && key_of_class(class) == Some(key))?;
+    let class = classes.find(|&class| key_of_class(class) == Some(key))?;
     let id = symbol_handle_number(class.symbol());
     Some(format!("{INTERNAL_SYMBOL_NAME_PREFIX}#{id}@{description}"))
 }
