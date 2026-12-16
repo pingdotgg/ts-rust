@@ -3390,33 +3390,52 @@ fn wait_job<R: 'static>(receiver: JobReceiver<R>) -> R {
 #[cfg(not(target_family = "wasm"))]
 fn wait_jobs<R: 'static>(receivers: Vec<JobReceiver<R>>) -> Vec<R> {
     use goport_cell::channel::RecvTimeoutError;
-    let receive = |receiver: &JobReceiver<R>, time| match receiver.recv_timeout(time) {
-        Ok(Err(payload)) if crate::core::ends_other_goroutines(&*payload) => {
+    let mut results: Vec<Option<R>> = receivers.iter().map(|_| None).collect();
+    wait_in_turns(
+        receivers.len(),
+        &mut |job, time| match receivers[job].recv_timeout(time) {
+            Ok(result) => Some(result.map(|result| results[job] = Some(result))),
+            Err(RecvTimeoutError::Timeout) => None,
+            Err(RecvTimeoutError::Disconnected) => std::panic!("checker thread stopped"),
+        },
+    );
+    results
+        .into_iter()
+        .map(|result| result.expect("each job ended"))
+        .collect()
+}
+
+/// How a job ended, or None when it still runs.
+#[cfg(not(target_family = "wasm"))]
+type JobEnd = Option<std::thread::Result<()>>;
+
+/// The part of `wait_jobs` for all types of results. `receive` waits for the end
+/// of one job, but not longer than a time.
+#[cfg(not(target_family = "wasm"))]
+fn wait_in_turns(jobs: usize, receive: &mut dyn FnMut(usize, Duration) -> JobEnd) {
+    let mut receive = |job, time| match receive(job, time) {
+        Some(Err(payload)) if crate::core::ends_other_goroutines(&*payload) => {
             resume_work_group_panic(payload)
         }
-        Ok(result) => Some(result),
-        Err(RecvTimeoutError::Timeout) => None,
-        Err(RecvTimeoutError::Disconnected) => std::panic!("checker thread stopped"),
+        end => end,
     };
-    let mut results: Vec<Option<JobResult<R>>> = receivers.iter().map(|_| None).collect();
-    for index in 0..receivers.len() {
-        while results[index].is_none() {
-            results[index] = receive(&receivers[index], Duration::from_millis(50));
-            if results[index].is_some() {
-                break;
-            }
-            // This job takes long. Has a later one a panic?
-            for (later, result) in receivers.iter().zip(&mut results).skip(index + 1) {
-                if result.is_none() {
-                    *result = receive(later, Duration::ZERO);
+    let mut ends: Vec<JobEnd> = (0..jobs).map(|_| None).collect();
+    for job in 0..jobs {
+        while ends[job].is_none() {
+            ends[job] = receive(job, Duration::from_millis(50));
+            if ends[job].is_none() {
+                // This job takes long. Has a later one a panic?
+                for later in job + 1..jobs {
+                    if ends[later].is_none() {
+                        ends[later] = receive(later, Duration::ZERO);
+                    }
                 }
             }
         }
     }
-    let results = results.into_iter().flatten();
-    results
-        .map(|result| result.unwrap_or_else(|payload| resume_work_group_panic(payload)))
-        .collect()
+    if let Some(payload) = ends.into_iter().flatten().find_map(Result::err) {
+        resume_work_group_panic(payload)
+    }
 }
 
 /// wasm: every job ended when it was sent.

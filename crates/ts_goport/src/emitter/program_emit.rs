@@ -229,7 +229,7 @@ fn emit_results_with(
 fn emit_order<'a>(files: &[Node], target: impl Fn(Node) -> &'a EmitterOptions) -> Vec<usize> {
     /// Go writes the JS of this much text in about the time in which all
     /// goroutines start. Measured on 16 cores, as the next one.
-    const LONG_FILE: usize = 8 * 1024;
+    const LONG_FILE: u64 = 8 * 1024;
     /// Of more files the next ones start mostly when others end.
     const FILES_AT_ONCE: usize = 64;
 
@@ -240,7 +240,7 @@ fn emit_order<'a>(files: &[Node], target: impl Fn(Node) -> &'a EmitterOptions) -
             files_at_once.sort_by_cached_key(|&index| {
                 let file = files[index];
                 if emits_js(file, target(file)) {
-                    source_file_text(file).len() / LONG_FILE
+                    source_file_text(file).len() as u64 / LONG_FILE
                 } else {
                     0
                 }
@@ -257,9 +257,12 @@ fn in_emit_order(files: &[Node], order: &[usize]) -> Vec<Node> {
 
 /// `in_emit_order` back: the results in file order.
 fn in_file_order(results: Vec<EmitResult>, order: &[usize]) -> Vec<EmitResult> {
-    let mut results: Vec<_> = order.iter().zip(results).collect();
-    results.sort_unstable_by_key(|&(index, _)| index);
-    results.into_iter().map(|(_, result)| result).collect()
+    let mut in_order = Vec::new();
+    in_order.resize_with(results.len(), EmitResult::default);
+    for (&index, result) in order.iter().zip(results) {
+        in_order[index] = result;
+    }
+    in_order
 }
 
 /// PORT: not in Go. The API emit (`handle_emit`) writes the outputs after
