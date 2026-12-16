@@ -402,7 +402,7 @@ impl Checker {
                 }
                 let mut t = self.linked_literal_type(node);
                 if t.is_nil() {
-                    t = self.get_type_of_literal_text(node.text());
+                    t = self.get_type_of_literal_text(node.literal_text());
                     t = self.get_fresh_type_of_literal_type(t);
                     self.link_literal_type(node, t);
                 }
