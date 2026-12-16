@@ -885,6 +885,9 @@ impl Checker {
         }
         seen.insert(t);
         let mut parts: SmallVec<[TypeId; 8]> = SmallVec::new();
+        // An inference between two types of one alias looks only at these
+        // (`type Tag<T> = { kind: 1 }`).
+        parts.extend(t.alias().type_arguments());
         let mut add = |part| parts.push(part);
         let is_instance = t.object_flags().intersects(ObjectFlags::INSTANTIATED);
         match t.kind() {
