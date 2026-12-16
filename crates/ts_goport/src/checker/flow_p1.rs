@@ -64,6 +64,8 @@ pub struct FlowState {
     /// something about the reference that `flow_skip.rs` does not skip.
     pub steps: i32,
     pub shared_flow_start: i32,
+    /// PORT: not in Go. A shared node gave the type of an open loop.
+    reads_partial: bool,
     pub reduce_labels: Vec<FlowReduceLabelData>,
 }
 
@@ -86,6 +88,7 @@ impl Default for FlowState {
             depth: 0,
             steps: 0,
             shared_flow_start: 0,
+            reads_partial: false,
             reduce_labels: Vec::new(),
         }
     }
@@ -201,6 +204,9 @@ impl Checker {
         };
         let evolved_type = self.get_type_at_flow_node(&mut f, flow_node).t;
         self.shared_flows.truncate(f.shared_flow_start as usize);
+        if f.reads_partial && self.has_frames() {
+            self.check_partial_type(&f, flow_node, evolved_type);
+        }
         if f.steps >= crate::checker::flow_skip::MIN_STEPS as i32 && evolved_type == declared_type {
             self.flow_skip_count(flow_node, f.steps as u32);
         }
@@ -229,7 +235,9 @@ impl Checker {
                     if self.shared_flows[i].flow == flow {
                         self.depends_on(self.shared_flows[i].low);
                         f.depth = depth;
-                        return self.shared_flows[i].flow_type;
+                        let found = self.shared_flows[i].flow_type;
+                        f.reads_partial |= found.incomplete;
+                        return found;
                     }
                 }
                 shared_flow = flow;
@@ -333,6 +341,35 @@ impl Checker {
             }
             f.depth = depth;
             return t;
+        }
+    }
+
+    /// The walk of `f` has met a shared node while a loop was open, and again
+    /// after it. Go takes the first type both times, and that one can lack
+    /// types of the loop. So the result depends on the reference that asks
+    /// first. In Go that is one of the check of the file itself, which goes
+    /// from top to bottom. A job of another file asks for one inside. When the
+    /// complete loop gives another type, only Go's order knows which one is
+    /// right.
+    #[cold]
+    #[inline(never)]
+    fn check_partial_type(&mut self, f: &FlowState, flow: FlowNodeId, found: TypeId) {
+        let is_open = |open: &FlowLoopInfo| open.key.ref_key == f.ref_key;
+        if get_source_file_of_node(f.reference) == self.checking_file
+            || self.flow_loop_stack.iter().any(is_open)
+        {
+            return;
+        }
+        let start = self.shared_flows.len();
+        let mut again = FlowState {
+            shared_flow_start: start as i32,
+            depth: 0,
+            ..f.clone()
+        };
+        let complete = self.get_type_at_flow_node(&mut again, flow).t;
+        self.shared_flows.truncate(start);
+        if complete != found {
+            self.first_decides();
         }
     }
 
