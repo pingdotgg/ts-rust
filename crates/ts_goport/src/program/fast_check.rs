@@ -186,8 +186,6 @@ type InLine = (Node, Vec<Node>);
 /// A checker of Go checks the files of `line`. A thread of a checker calls it.
 fn check_line(me: usize, line: Vec<InLine>, check: Check) -> Vec<AsGo> {
     let mut checker = Checker::as_go(me);
-    // The start of `checker` has ended this for the thread.
-    goport_cell::writers::begin();
     let mut checked = FxHashSet::default();
     let (results, _) = with_lookups(|| {
         let results = line.into_iter().map(|(file, imports)| {
@@ -201,6 +199,8 @@ fn check_line(me: usize, line: Vec<InLine>, check: Check) -> Vec<AsGo> {
         });
         results.collect()
     });
+    // The start of `checker`, which shares nothing, has ended this for the thread.
+    goport_cell::writers::begin();
     results
 }
 
@@ -690,14 +690,15 @@ impl Pass {
             };
             alone.is_stopped = Some(OfThreads::clone(&is_stopped));
             alone.job_order.most_types = most_types;
-            // The start of `alone` has ended this for the thread.
-            goport_cell::writers::begin();
             let (found, _) = with_lookups(|| {
                 for &import in &imports {
                     check(&mut alone, self.files[import]);
                 }
                 AsGo::new(&mut alone, file, check)
             });
+            // The start of `alone`, which shares nothing, has ended this for the
+            // thread.
+            goport_cell::writers::begin();
             if self.is_stopped() || is_stopped.load(Ordering::Relaxed) {
                 // The check can have ended early.
                 return Err(ENDS_EARLY);

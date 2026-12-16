@@ -65,6 +65,8 @@ pub struct JobOrder {
     /// The check ends when it has made so many types, and this is not 0
     /// (`Checker::is_too_long`).
     pub most_types: u32,
+    /// It has. All that is found from then on is wrong, and nobody reads it.
+    pub has_ended: bool,
     /// How many times `Checker::nesting` did not know it.
     open_levels: Cell<u32>,
     /// PERF: what `Checker::last_import_of` has found.
@@ -190,7 +192,6 @@ enum Order {
 fn is_declared_conditional(t: TypeId) -> bool {
     t.flags().intersects(TypeFlags::CONDITIONAL) && t.mapper().is_nil()
 }
-
 
 impl Checker {
     /// The job of `file` begins.
@@ -342,6 +343,7 @@ impl Checker {
         if let Some(is_stopped) = &self.is_stopped {
             is_stopped.store(true, Ordering::Relaxed);
         }
+        self.job_order.has_ended = true;
         // Each instantiation from now on asks for the limit.
         self.deepest_instantiation = 0;
         true
