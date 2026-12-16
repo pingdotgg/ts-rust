@@ -67,7 +67,6 @@ pub struct FileChangeSummary {
     pub deleted: FxHashSet<lsproto::DocumentUri>,
 
     // DiskChanged records disk changes, including those hidden by overlays, for consumers that read directly from disk.
-    // ts#65446
     pub disk_changed: FxHashSet<lsproto::DocumentUri>,
 
     // IncludesWatchChangeOutsideNodeModules is true if the summary includes a create, change, or delete watch
