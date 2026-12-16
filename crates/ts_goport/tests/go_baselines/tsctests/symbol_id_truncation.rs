@@ -291,11 +291,12 @@ fn private_name_ids_count_on_across_the_projects_of_tsc_b_single_threaded() {
         .filter(|line| !line.starts_with("!!! List files"))
         .map(|line| format!("{line}\n"))
         .collect();
-    // The output writes the internal prefix as U+FFFD, as Go's does.
+    // The name is no identifier, so Go writes it as a string in brackets, with
+    // the internal prefix as the escape `\uFFFD` (ts#65665).
     let error = |file: &str, line: usize, class: &str, id: usize, member: &str| {
         format!(
-            "{file}({line},65): error TS2322: Type 'typeof {class}.\u{FFFD}#{id}@#{member}' is not assignable to type 'number'.\n"
-        )
+            r#"{file}({line},65): error TS2322: Type '(typeof {class})["\uFFFD#{id}@#{member}"]' is not assignable to type 'number'."#
+        ) + "\n"
     };
     assert_eq!(
         diagnostics,
@@ -368,12 +369,13 @@ fn symbol_class(name: &str, member: &str) -> String {
 }
 
 /// The TS2322 error of `symbol_class(class, member)` on `line` of `file`,
-/// with the class's symbol id `id`. The output writes the internal prefix as
-/// U+FFFD, as Go's does.
+/// with the class's symbol id `id`. The name is no identifier, so Go writes it
+/// as a string in brackets, with the internal prefix as the escape `\uFFFD`
+/// (ts#65665).
 fn symbol_class_error(file: &str, line: usize, class: &str, id: usize, member: &str) -> String {
     format!(
-        "{file}({line},61): error TS2322: Type 'typeof {class}.\u{FFFD}#{id}@#{member}' is not assignable to type 'number'.\n"
-    )
+        r#"{file}({line},61): error TS2322: Type '(typeof {class})["\uFFFD#{id}@#{member}"]' is not assignable to type 'number'."#
+    ) + "\n"
 }
 
 /// `files` (name in the project and text), with the bundled libs at the
