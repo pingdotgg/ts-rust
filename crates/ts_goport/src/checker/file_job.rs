@@ -731,6 +731,10 @@ impl Checker {
         // job that is lost must not have it, when nobody else needs the type.
         let special = if file.is_nil() || CYCLE_CODES.contains(&code) {
             Some(Reach::Job)
+        } else if self.serialization_level > 0 {
+            // The text of an error can need the fact, and the check of its own
+            // file does not. In a text inside of a text the error is lost.
+            job.special.or(Some(Reach::Later))
         } else {
             job.special
         };
@@ -746,10 +750,6 @@ impl Checker {
             job.reach[at] = job.reach[at].max(job.callback.unwrap_or_default());
             self.only_for_job();
         } else {
-            if self.serialization_level > 0 {
-                // In a text inside of a text it is lost (`keeps_errors`).
-                self.only_for_job();
-            }
             self.wait_to_share(Found::Error(at));
         }
         if is_foreign && self.job.reach[at] != Reach::All {
@@ -835,6 +835,8 @@ impl Checker {
         self.job.finds += 1;
         let at = self.job.deferred_diagnostic_callbacks.len();
         let in_statement = self.frames.runs_only_statements();
+        // As an error in the text of another error (`share_error`).
+        let in_statement = in_statement || self.serialization_level > 0;
         self.job.deferred_diagnostic_callbacks.push(Callback {
             run: callback,
             reach: if in_statement {
