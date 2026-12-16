@@ -3,27 +3,28 @@
 Local npm packages for the port, in the layout of the Go packages at the pin, and the port's own
 published sets `tsc-rs` and `@tsc-rs/typescript` (see "tsc-rs releases" below).
 
-- `typescript`: Go's JS launcher (`bin/tsc`, `lib/tsc.js`, `lib/getExePath.js`) and JS API (`dist`).
+- `typescript`: Go's JS launcher (`bin/tsc.js`, `lib/tsc.js`, `lib/getExePath.js`), JS API (`dist`,
+  `enums`) and `schemas`.
 - `@typescript/typescript-linux-x64`: `lib/tsc` (a noembed build) and the lib files next to it.
 - `wasm` (`ts-rust-wasm`): the WebAssembly build for Node, Deno, Bun and browsers. See
   [wasm/README.md](wasm/README.md).
 
 The port adds one file to Go's layout: `install.js`, the postinstall (`lib/install.js`). On POSIX it
-rewrites `bin/tsc` as a sh and JS polyglot. sh runs it as an exec of the platform package's
+rewrites `bin/tsc.js` as a sh and JS polyglot. sh runs it as an exec of the platform package's
 `lib/tsc` by a relative path, so `tsc` runs without Node, which saves about 20 ms on every run.
-Node (`node node_modules/typescript/bin/tsc`) runs it as Go's JS launcher. The exec keeps the real
+Node (`node node_modules/typescript/bin/tsc.js`) runs it as Go's JS launcher. The exec keeps the real
 path of the binary in the platform package, where it reads the lib files. When the rewrite cannot
-happen, `bin/tsc` stays Go's JS launcher, which still works.
+happen, `bin/tsc.js` stays Go's JS launcher, which still works.
 
 The relative path is fixed at install. pnpm keeps a postinstall's result in its store (the
 side-effects cache) and gives it to a later install of the same package in another layout
-(hoisted, isolated or the global virtual store), where the path can name no file. Then `bin/tsc`
+(hoisted, isolated or the global virtual store), where the path can name no file. Then `bin/tsc.js`
 runs Go's JS launcher with Node, as Go's package does, about 20 ms slower per run.
 
 Files:
 
 - `pack.mjs` writes the package dirs. It follows the Go checkout's `Herebyfile.mjs`
-  (`buildNativePreviewPackages`, release profile `typescript`).
+  (`buildMainTypeScriptPackage`, `buildTypeScriptPlatform`).
 - `install.js` is the postinstall.
 - `getExePath.js` and `tsc-rs-readme.md` replace Go's launcher lookup and README in `tsc-rs`.
 - `typescript-readme.md` is the README of `@tsc-rs/typescript`.
@@ -31,9 +32,9 @@ Files:
 Build, test and time (see the header of each script):
 
 ```sh
-GOPORT_BUILD_VERSION=7.1.0-beta.goport.1 scripts/run-cargo-capped.sh build --release -p ts_goport --bin tsgo --features noembed
-GOPORT_PIN=<pin> scripts/goport/npm-pack.sh <out>/rs target/release/tsgo
-GOPORT_PIN=<pin> scripts/goport/npm-pack.sh --go 7.1.0-beta.goport.1 <out>/go
+scripts/run-cargo-capped.sh build --release -p ts_goport --bin tsgo --features noembed
+scripts/goport/npm-pack.sh <out>/rs target/release/tsgo
+scripts/goport/npm-pack.sh --go 7.2.0-dev.20261208.1 <out>/go
 scripts/goport/npm-test.sh <out>/rs <out>/test-rs
 scripts/goport/perf-npm.sh <label> <out>/test-rs/proj <out>/test-go/proj   # on a quiet host
 ```
@@ -57,7 +58,7 @@ does not clash with the `tsc` of a `typescript` install) and one platform packag
 `lib/getExePath.js` finds `@tsc-rs/<platform>-<arch>`.
 
 The npm version (`--package-version`) is the port's own. The tsc is not stamped with it: it reports
-the TypeScript version of the source (`7.1.0-beta`), because the compiler matches `typesVersions`
+the TypeScript version of the source (`7.2.0-dev.20261208.1`), because the compiler matches `typesVersions`
 against that version. A tsc that reported 0.1.0 picked the `<=5.6` typings of zod's dependencies
 and lost 2 of Go's 21 zod errors. The main package records the tsc version as `tscVersion` for the
 postinstall check.
@@ -68,12 +69,15 @@ overrides). It is Go's main package (bin `tsc`, Go's `lib/getExePath.js` unchang
 Go's `exports`), with the port's metadata, its postinstall, `npm/typescript-readme.md` and two
 changes:
 
-- Its `optionalDependencies` alias the tsc-rs platform packages under Go's names:
-  `"@typescript/typescript-linux-x64": "npm:@tsc-rs/linux-x64@<v>"`. Go's `getExePath.js` and the
+- Its `optionalDependencies` alias the tsc-rs platform packages:
+  `"@tsc-rs/typescript-linux-x64": "npm:@tsc-rs/linux-x64@<v>"`. Go's `getExePath.js` and the
   VS Code extension's resolver (`resolveTsdkPathToExe` in microsoft/TypeScript
-  `packages/vscode-typescript/src/util.ts`) find `@typescript/typescript-<platform>-<arch>` from
-  the package dir, so they find the tsc-rs tsc under any install name. npm, pnpm and bun install
-  only the alias of the current platform.
+  `packages/vscode-typescript/src/util.ts`) take the scope and the name of the platform package
+  from package.json `name`, here `@tsc-rs/typescript-<platform>-<arch>`, and look for it from the
+  package dir. So they find the tsc-rs tsc under any install name. npm, pnpm and bun install only
+  the alias of the current platform. Up to typescript 7.1.0-beta the scope was always
+  `@typescript`, so tsc-rs 0.8.0 and older have the aliases `@typescript/typescript-<os>-<arch>`.
+  The VS Code extension of November 9, 2026 and later does not find the tsc of these versions.
 - `lib/version.cjs` exports `tscVersion` as `version` (Go's exports package.json `version`), so
   `require("typescript").version` is the TypeScript version that tools compare. package.json
   `version` stays the npm version, which the VS Code extension shows.
@@ -118,7 +122,7 @@ Linux x64 tsc links `crates/ts_goport/scripts/memfast.c` in place of musl's memc
 `crates/ts_goport/scripts/build-release.sh <out>/linux-x64` and pack and test it:
 
 ```sh
-GOPORT_PIN=<pin> scripts/goport/npm-pack.sh --name tsc-rs --package-version <v> \
+scripts/goport/npm-pack.sh --name tsc-rs --package-version <v> \
   --also linux-arm64=<linux-arm64 tsc from the release workflow> \
   --also darwin-arm64=<darwin-arm64 tsc from the release workflow> \
   --also darwin-x64=<darwin-x64 tsc from the release workflow> \

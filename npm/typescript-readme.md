@@ -29,7 +29,7 @@ To also replace the `typescript` that other packages depend on, use `overrides` 
 
 Then run `npx tsc -p tsconfig.json`. `tsc` takes the same options as TypeScript 7's `tsc`.
 
-`tsc --version` prints the TypeScript version that tsc-rs ports (7.1.0-beta), and so does
+`tsc --version` prints the TypeScript version that tsc-rs ports (7.2.0-dev.20261208.1), and so does
 `require("typescript").version`. The compiler matches `typesVersions` against that version. The
 npm version of this package is the tsc-rs version.
 
@@ -52,7 +52,7 @@ Without it, `tsc` still works through Node.
 ## Peer dependencies
 
 A package with a peer dependency on `typescript` sees the npm version of this package (for example
-0.8.0), not 7.1. npm then stops the install with ERESOLVE, also for an optional peer. pnpm warns.
+0.8.0), not 7.2. npm then stops the install with ERESOLVE, also for an optional peer. pnpm warns.
 To accept it, add to `package.json` for npm:
 
 ```json
@@ -121,7 +121,7 @@ The rules, options and `@effect-diagnostics` comments are a port of
 - Windows x64 and arm64
 
 npm and pnpm install only the platform package of your platform: `@tsc-rs/<os>-<arch>`, under
-the name `@typescript/typescript-<os>-<arch>`. tsc-rs and @tsc-rs/typescript use the same platform
+the name `@tsc-rs/typescript-<os>-<arch>`. tsc-rs and @tsc-rs/typescript use the same platform
 packages.
 
 ## License

@@ -2,11 +2,10 @@
 // launcher and the JS API) and `@typescript/typescript-linux-x64` (the native tsc and the
 // lib files). scripts/goport/npm-pack.sh runs it; see there for the usage.
 //
-// It follows Herebyfile.mjs `buildNativePreviewPackages` of the Go checkout with the
-// release profile "typescript" (publishAsTypescript) for the current platform only, as
-// Go's local build does. With --native-bin it adds one thing to the main package: the
-// postinstall npm/install.js (as lib/install.js), which rewrites bin/tsc on POSIX as a sh and JS
-// polyglot: sh runs the native tsc without Node, and Node runs Go's launcher (see there).
+// It follows Herebyfile.mjs `buildMainTypeScriptPackage` and `buildTypeScriptPlatform` of the Go
+// checkout. With --native-bin it adds one thing to the main package: the postinstall npm/install.js
+// (as lib/install.js), which rewrites bin/tsc.js on POSIX as a sh and JS polyglot: sh runs the
+// native tsc without Node, and Node runs Go's launcher (see there).
 //
 // PORT: not in Go. Two more names write the port's own package sets from the same input. Both
 // have the same platform packages `@tsc-rs/<os>-<arch>`, one per --exe (byte for byte: the release
@@ -16,18 +15,19 @@
 //     lib/getExePath.js, npm/tsc-rs-readme.md). It does not clash with a `typescript` install.
 //   `--name @tsc-rs/typescript`: the drop-in for `typescript` ("typescript":
 //     "npm:@tsc-rs/typescript@<v>"), npm/typescript-readme.md. It is Go's main package (bin `tsc`,
-//     Go's lib/getExePath.js unchanged) with two changes. Its optionalDependencies alias the
-//     platform packages under Go's names, "@typescript/typescript-<os>-<arch>":
-//     "npm:@tsc-rs/<os>-<arch>@<v>", so Go's getExePath.js and the VS Code extension's
-//     resolveTsdkPathToExe find the tsc-rs tsc under any install name. Its lib/version.cjs exports
-//     the TypeScript version (see versionCjs below). Only at layout "typescript".
+//     Go's lib/getExePath.js unchanged) with two changes. Go's getExePath.js and the VS Code
+//     extension's resolveTsdkPathToExe take the name of the platform package from package.json
+//     `name`: `@tsc-rs/typescript-<os>-<arch>`. (Up to typescript 7.1.0-beta its scope was always
+//     `@typescript`.) So its optionalDependencies alias the platform packages under these names:
+//     "npm:@tsc-rs/<os>-<arch>@<v>". Its lib/version.cjs exports the TypeScript version (see
+//     versionCjs below).
 // Both have their own --package-version. The tsc keeps reporting the TypeScript version
 // (--version): the compiler matches `typesVersions` against it, so a tsc that reported 0.1.0 would
 // pick the typings that packages keep for TypeScript 5.6 and older. The main package records it as
 // `tscVersion`, for the postinstall check.
 //
-// usage: node npm/pack.mjs --layout <typescript|typescript-go> --go-dir <dir> --exe <tsc>...
-//          --libs <dir> --dist <dir> --version <v> --git-head <sha> --out <dir> [--native-bin]
+// usage: node npm/pack.mjs --go-dir <dir> --exe <tsc>... --libs <dir> --dist <dir> --version <v>
+//          --git-head <sha> --out <dir> [--native-bin]
 //          [--name <typescript|tsc-rs|@tsc-rs/typescript>] [--package-version <v>]
 //
 // --version is the version the tsc reports. --package-version is the npm version (default
@@ -37,10 +37,8 @@
 // darwin-arm64=<path>), or a plain <tsc> for linux-x64. Repeat it for more platforms. It is not
 // run here, so a cross-built tsc works.
 //
-// --layout is the pin layout (scripts/upstream/pin.py). "typescript" (microsoft/TypeScript, pin N
-// on): --go-dir is <repo>/tsc, the input is <repo>/packages/typescript (it already has bin/tsc and
-// lib/tsc.js), and LICENSE.txt and NOTICE.txt are at <repo>. "typescript-go": the input is
-// <go-dir>/_packages/native-preview (bin/tsgo, lib/tsgo.js), with LICENSE and NOTICE.txt at <go-dir>.
+// --go-dir is <repo>/tsc of the microsoft/TypeScript checkout at the pin. The input is
+// <repo>/packages/typescript, with LICENSE.txt, NOTICE.txt and README.md of <repo>.
 //
 // Output: one dir per package in --out: `typescript` and `typescript-<os>-<arch>` (Go's set), or
 // `tsc-rs` or `tsc-rs-typescript`, and `tsc-rs-<os>-<arch>`.
@@ -51,7 +49,6 @@ import { parseArgs } from "node:util";
 
 const { values: args } = parseArgs({
     options: {
-        layout: { type: "string" },
         "go-dir": { type: "string" },
         exe: { type: "string", multiple: true },
         name: { type: "string", default: "typescript" },
@@ -65,11 +62,10 @@ const { values: args } = parseArgs({
     },
     strict: true,
 });
-for (const name of ["layout", "go-dir", "exe", "libs", "dist", "version", "git-head", "out"]) {
+for (const name of ["go-dir", "exe", "libs", "dist", "version", "git-head", "out"]) {
     if (!args[name]) throw new Error(`missing --${name}`);
 }
-const { layout, "go-dir": goDir, libs, dist, version, "git-head": gitHead, out, name } = args;
-if (layout !== "typescript" && layout !== "typescript-go") throw new Error(`unknown --layout ${layout}`);
+const { "go-dir": goDir, libs, dist, version, "git-head": gitHead, out, name } = args;
 // The port's sets, by main package name: the bin and the README.
 const portSets = {
     "tsc-rs": { binName: "tsc-rs", readme: "tsc-rs-readme.md" },
@@ -78,16 +74,13 @@ const portSets = {
 const asTypescript = name === "typescript";
 const portSet = portSets[name];
 if (!asTypescript && !portSet) throw new Error(`unknown --name ${name}`);
-// The drop-in keeps Go's main package: Go's name for the platform packages (aliased) and Go's
-// getExePath.js.
+// The drop-in keeps Go's main package and Go's getExePath.js.
 const dropIn = name === "@tsc-rs/typescript";
 const binName = asTypescript ? "tsc" : portSet.binName;
 const packageVersion = args["package-version"] ?? version;
-const atN = layout === "typescript";
-if (dropIn && !atN) throw new Error(`--name ${name} needs --layout typescript`);
-const root = atN ? path.dirname(goDir) : goDir;
-const inputDir = atN ? path.join(root, "packages", "typescript") : path.join(goDir, "_packages", "native-preview");
-const tsLicenseFile = path.join(root, atN ? "LICENSE.txt" : "LICENSE");
+const root = path.dirname(goDir);
+const inputDir = path.join(root, "packages", "typescript");
+const tsLicenseFile = path.join(root, "LICENSE.txt");
 const tsNoticeFile = path.join(root, "NOTICE.txt");
 // The port's output dirs are named as npm pack names the tarball: @scope/name is scope-name.
 const dirName = packageName => packageName.replace(/^@/, "").replace("/", "-");
@@ -103,13 +96,13 @@ const platforms = args.exe.map(value => {
         nodeArch,
         exe,
         packageName: asTypescript ? goName : `@tsc-rs/${nodeOs}-${nodeArch}`,
-        // The name the main package depends on: Go's name in Go's set and the drop-in.
-        dependencyName: asTypescript || dropIn ? goName : `@tsc-rs/${nodeOs}-${nodeArch}`,
+        // The name the main package depends on, which its getExePath.js looks for.
+        dependencyName: asTypescript ? goName : dropIn ? `${name}-${nodeOs}-${nodeArch}` : `@tsc-rs/${nodeOs}-${nodeArch}`,
     };
 });
 
-// Go: Herebyfile.mjs getPublishTag (publishAsTypescript). Go's nativePreviewReleaseVersion is
-// undefined at both layouts, so a version with no dev, beta or rc part is refused.
+// Go: Herebyfile.mjs getPublishTag. Go's typeScriptReleaseVersion is undefined on its main branch,
+// so a version with no dev, beta or rc part is refused.
 // PORT: the port's sets have no such rule; `npm publish --tag` picks their tag.
 function publishTag() {
     const match = version.match(/-(dev|beta|rc)(?:[.-]|$)/);
@@ -128,23 +121,17 @@ function stripConditions(value) {
 
 const writeJson = (file, value) => fs.writeFileSync(file, JSON.stringify(value, undefined, 4));
 
-// Go: Herebyfile.mjs buildNativePreviewPackages, inputPackageJson with publishAsTypescript.
+// Go: Herebyfile.mjs createTypeScriptInputPackageJson.
 const input = JSON.parse(fs.readFileSync(path.join(inputDir, "package.json"), "utf8"));
 input.version = packageVersion;
 delete input.private;
 input.files = [...new Set([...(input.files ?? []), "NOTICE.txt"])];
-input.bin = { [binName]: `./bin/${binName}` };
-if (asTypescript) {
-    input.description = "TypeScript is a language for application scale JavaScript development";
-    input.homepage = "https://www.typescriptlang.org/";
-    input.keywords = ["TypeScript", "Microsoft", "compiler", "language", "javascript"];
-    input.bugs = { url: "https://github.com/microsoft/TypeScript/issues" };
-    input.repository = { type: "git", url: "https://github.com/microsoft/TypeScript.git" };
-}
-else {
+if (input.bin?.tsc !== "./bin/tsc.js") throw new Error(`unexpected bin in the package.json at the pin: ${JSON.stringify(input.bin)}`);
+if (!asTypescript) {
     // PORT: the port's own packages. The port is MIT. The JS launcher, the JS API and the lib files
     // are TypeScript's, unchanged (Apache-2.0). See portNotice below. The platform packages copy
     // these fields, so both port sets give the same platform packages.
+    input.bin = { [binName]: `./bin/${binName}.js` };
     input.license = "MIT AND Apache-2.0";
     input.author = "Theo Browne";
     input.description = "A Rust port of the TypeScript 7 compiler";
@@ -203,34 +190,19 @@ const mainPackage = {
         platforms.map(p => [p.dependencyName, dropIn ? `npm:${p.packageName}@${packageVersion}` : packageVersion]),
     ),
 };
-if (atN) {
-    // Go copies the whole input but node_modules and dist; its filter sees the path from the repo.
-    fs.cpSync(inputDir, mainDir, {
-        recursive: true,
-        filter: src => {
-            const p = path.posix.join("packages/typescript", path.relative(inputDir, src).split(path.sep).join("/"));
-            return !p.endsWith("/node_modules") && !p.includes("/dist");
-        },
-    });
-}
-else {
-    for (const entry of ["bin", "lib", "vendor"]) {
-        fs.cpSync(path.join(inputDir, entry), path.join(mainDir, entry), { recursive: true });
-    }
-    fs.rmSync(path.join(mainDir, "bin", "tsgo"));
-    fs.renameSync(path.join(mainDir, "lib", "tsgo.js"), path.join(mainDir, "lib", "tsc.js"));
-}
+// Go copies the whole input but node_modules and dist; its filter sees the path from the repo. The
+// package.json `files` pick what npm packs.
+fs.cpSync(inputDir, mainDir, {
+    recursive: true,
+    filter: src => {
+        const p = path.posix.join("packages/typescript", path.relative(inputDir, src).split(path.sep).join("/"));
+        return !p.endsWith("/node_modules") && !p.includes("/dist");
+    },
+});
 fs.cpSync(dist, path.join(mainDir, "dist"), { recursive: true });
-fs.rmSync(path.join(mainDir, "bin"), { recursive: true, force: true });
-fs.mkdirSync(path.join(mainDir, "bin"));
-fs.writeFileSync(path.join(mainDir, "bin", binName), '#!/usr/bin/env node\nimport "../lib/tsc.js";\n');
-fs.chmodSync(path.join(mainDir, "bin", binName), 0o755);
-if (asTypescript) {
-    fs.copyFileSync(path.join(inputDir, "typescript-package-readme.md"), path.join(mainDir, "README.md"));
-}
-else {
-    fs.copyFileSync(path.join(here, portSet.readme), path.join(mainDir, "README.md"));
-}
+if (binName !== "tsc") fs.renameSync(path.join(mainDir, "bin", "tsc.js"), path.join(mainDir, "bin", `${binName}.js`));
+fs.chmodSync(path.join(mainDir, "bin", `${binName}.js`), 0o755);
+fs.copyFileSync(asTypescript ? path.join(root, "README.md") : path.join(here, portSet.readme), path.join(mainDir, "README.md"));
 if (name === "tsc-rs") {
     fs.copyFileSync(path.join(here, "getExePath.js"), path.join(mainDir, "lib", "getExePath.js"));
 }

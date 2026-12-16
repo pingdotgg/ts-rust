@@ -20,7 +20,7 @@
 # and tsc-rs from its storage only, and proxies every other package to registry.npmjs.org.
 # Checks, per install:
 #   - node_modules/.bin/tsc --version, and require("typescript").version: the tsc version.
-#   - bin/tsc is the sh and JS polyglot when the postinstall ran (npm/install.js).
+#   - bin/tsc.js is the sh and JS polyglot when the postinstall ran (npm/install.js).
 #   - import("typescript/sync") gives the API class.
 #   - tsc -p on a tiny project: exit 2 with TS2322 for bad.ts, and the emit of ok.ts.
 #   - VS Code's resolver (resolveTsdkPathToExe, the JS copy below) on node_modules/typescript/lib
@@ -79,7 +79,7 @@ meta=$(tar -xOzf "${main_tgz[0]}" package/package.json)
 field() { node -p 'const p = JSON.parse(process.argv[1]); process.argv[2].split(".").reduce((v, k) => v?.[k], p) ?? ""' "$meta" "$1"; }
 version=$(field version) tsc_version=$(field tscVersion)
 want="Version $tsc_version"
-# The platform tarballs, from the aliases: "@typescript/typescript-linux-x64": "npm:@tsc-rs/linux-x64@<v>".
+# The platform tarballs, from the aliases: "@tsc-rs/typescript-linux-x64": "npm:@tsc-rs/linux-x64@<v>".
 mapfile -t platforms < <(node -e '
   for (const spec of Object.values(JSON.parse(process.argv[1]).optionalDependencies ?? {})) {
     const m = spec.match(/^npm:@tsc-rs\/([a-z0-9]+-[a-z0-9]+)@/);
@@ -144,9 +144,8 @@ check() { # check <name> <ok 0|1> [detail]
 info() { sed 's/^/info /'; }
 
 # VS Code's resolver: a copy of resolveTsdkPathToExe and its helpers in microsoft/TypeScript
-# packages/vscode-typescript (the same lines at the pin fed0bf24149f and at main 538671d3c of
-# 2026-10-21): src/util.ts lines 305-341 (resolveTsdkPathToExe), 343-353 (realpathUri) and 48
-# (packagedExeBaseNames), src/tsdkPackage.ts lines 50-54 (resolvePackageExecutable). node:fs replaces
+# packages/vscode-typescript at the pin 37bcb0e907ba: src/util.ts (resolveTsdkPathToExe, realpathUri
+# and packagedExeBaseNames), src/tsdkPackage.ts (resolvePackageExecutable). node:fs replaces
 # vscode.workspace.fs; the tsdk path is absolute, so workspaceResolve is path.resolve. Prints the
 # ExeInfo as JSON.
 cat > "$work/tools/resolve-tsdk.mjs" << 'EOF'
@@ -158,7 +157,7 @@ const packagedExeBaseNames = ["tsc", "tsgo"];
 
 function resolvePackageExecutable(packageJsonPath, platformPackage, exeName) {
     const require = module.createRequire(packageJsonPath);
-    const platformPackageJson = require.resolve(`@typescript/${platformPackage}/package.json`);
+    const platformPackageJson = require.resolve(`${platformPackage}/package.json`);
     return path.join(path.dirname(platformPackageJson), "lib", exeName);
 }
 
@@ -180,12 +179,12 @@ function resolveTsdkPathToExe(tsdkPath) {
             const name = packageJson.name;
             const bin = packageJson.bin;
             if (typeof name !== "string" || !bin || typeof bin !== "object") continue;
-            const baseName = name.startsWith("@") ? name.split("/")[1] : name;
+            const [scope, baseName] = name.startsWith("@") ? name.split("/") : ["@typescript", name];
             if (!baseName) continue;
-            const expectedBinName = baseName === "typescript" ? "tsc" : "tsgo";
+            const expectedBinName = baseName === "typescript" || baseName === "pr-build" ? "tsc" : "tsgo";
             if (!Object.prototype.hasOwnProperty.call(bin, expectedBinName)) continue;
             const exeName = `${expectedBinName}${process.platform === "win32" ? ".exe" : ""}`;
-            const platformPackage = `${baseName}-${process.platform}-${process.arch}`;
+            const platformPackage = `${scope}/${baseName}-${process.platform}-${process.arch}`;
             const exePath = resolvePackageExecutable(packageJsonPath, platformPackage, exeName);
             fs.statSync(exePath);
             return { path: exePath, version: typeof packageJson.version === "string" ? packageJson.version : "unknown" };
@@ -196,7 +195,7 @@ function resolveTsdkPathToExe(tsdkPath) {
         try {
             const exePath = path.join(resolved, `${baseName}${process.platform === "win32" ? ".exe" : ""}`);
             fs.statSync(exePath);
-            return { path: exePath, version: "(local)", isLocal: true };
+            return { path: exePath, version: "local", isLocal: true };
         }
         catch {}
     }
@@ -286,15 +285,15 @@ checks() {
   [[ $v == "$want" ]]
   r=$?
   check "$tag .bin/tsc --version: $want" $r "$v"
-  b=$nm/typescript/bin/tsc
+  b=$nm/typescript/bin/tsc.js
   if ((native)); then
     [[ $(sed -n 1p "$b") == "#!/bin/sh" ]]
     r=$?
-    check "$tag bin/tsc is the sh and JS polyglot (the postinstall ran)" $r "$(head -1 "$b")"
+    check "$tag bin/tsc.js is the sh and JS polyglot (the postinstall ran)" $r "$(head -1 "$b")"
   else
     head -1 "$b" | grep -q node
     r=$?
-    check "$tag bin/tsc is Go's JS launcher (no postinstall)" $r "$(head -1 "$b")"
+    check "$tag bin/tsc.js is Go's JS launcher (no postinstall)" $r "$(head -1 "$b")"
   fi
   v=$(cd "$d" && node -e 'console.log(require("typescript").version)' 2>&1)
   [[ $v == "$tsc_version" ]]
@@ -399,13 +398,13 @@ darwin=0
 d=$work/npm-darwin-arm64
 project "$d"
 if (cd "$d" && npm install --os=darwin --cpu=arm64 --no-audit --no-fund --registry "$url" --cache "$work/npm-cache" > "$work/npm-darwin-arm64.log" 2>&1); then
-  plat=$(node -p 'require(process.argv[1]).name' "$d/node_modules/@typescript/typescript-darwin-arm64/package.json" 2> /dev/null)
-  [[ ! -e $d/node_modules/@typescript/typescript-linux-x64 ]] && { ((!darwin)) || [[ $plat == @tsc-rs/darwin-arm64 ]]; }
+  plat=$(node -p 'require(process.argv[1]).name' "$d/node_modules/@tsc-rs/typescript-darwin-arm64/package.json" 2> /dev/null)
+  [[ ! -e $d/node_modules/@tsc-rs/typescript-linux-x64 ]] && { ((!darwin)) || [[ $plat == @tsc-rs/darwin-arm64 ]]; }
   r=$?
-  check "npm --os=darwin --cpu=arm64: no linux-x64$( ((darwin)) && echo ", @typescript/typescript-darwin-arm64 is @tsc-rs/darwin-arm64")" $r \
-    "$(ls "$d/node_modules/@typescript" 2>&1)"
+  check "npm --os=darwin --cpu=arm64: no linux-x64$( ((darwin)) && echo ", @tsc-rs/typescript-darwin-arm64 is @tsc-rs/darwin-arm64")" $r \
+    "$(ls "$d/node_modules/@tsc-rs" 2>&1)"
   node -e 'const l = require(process.argv[1]).packages;
-    for (const [k, v] of Object.entries(l)) if (k.includes("@typescript/")) console.log(k, v.resolved?.replace(/^.*\//, ""), v.optional ? "optional" : "")' \
+    for (const [k, v] of Object.entries(l)) if (k.includes("@tsc-rs/")) console.log(k, v.resolved?.replace(/^.*\//, ""), v.optional ? "optional" : "")' \
     "$d/package-lock.json" | info
 else
   check "npm --os=darwin --cpu=arm64 install" 1 "$(tail -5 "$work/npm-darwin-arm64.log")"
