@@ -1,5 +1,6 @@
 //! Ports of internal/compiler/program_test.go (TestProgram,
-//! TestIncludeProcessorDiagnosticsWithMissingFileCasing),
+//! TestIncludeProcessorDiagnosticsWithMissingFileCasing,
+//! TestUpdateProgramCommonJSFile),
 //! internal/compiler/contentmapper_test.go (tsgo#4712),
 //! internal/checker/checker_test.go (TestGetSymbolAtLocation) and
 //! internal/checker/tracer_test.go (TestTracerPushPreservesEndArgMutations).
@@ -951,22 +952,78 @@ fn test_tracer_push_preserves_end_arg_mutations() {
     );
 }
 
+// Go: compiler/program_test.go:689 TestUpdateProgramCommonJSFile (ts#65104)
+// PORT: Go makes a new map file system for each version of the file; here the
+// one map file system gets the new text.
+#[test]
+fn test_update_program_common_js_file() {
+    let name = "test_update_program_common_js_file";
+    in_child(module_path!(), name, || {
+        let map_fs = MapFs::from_map(
+            [
+                (
+                    "/src/tsconfig.json",
+                    r#"{"compilerOptions":{"allowJs":true,"noLib":true},"files":["index.js"]}"#,
+                ),
+                ("/src/index.js", "exports.a = 1;"),
+            ],
+            true, /*useCaseSensitiveFileNames*/
+        );
+        install_map_fs(&map_fs, "/");
+        let new_host = || new_compiler_host("/", map_fs.fs(), "/", None, None, None);
+        let (config, diagnostics) = get_parsed_command_line_of_config_file(
+            "/src/tsconfig.json",
+            None,
+            None,
+            &HostAsParseConfigHost(new_host()),
+            None,
+        );
+        assert_eq!(diagnostics.len(), 0);
+        let config = Rc::new(config.expect("a parsed config"));
+        let mut program = new_program_with_config(map_fs.fs(), "/", config);
+        ls_program::bind_source_files(&program);
+
+        let mut update = |content: &str| {
+            map_fs.fs().write_file("/src/index.js", content).unwrap();
+            let path = source_file(&program, "/src/index.js").path().clone();
+            let (updated, _, reused) =
+                ls_program::update_program(&program, &path, new_host(), None, None);
+            program = updated;
+            ls_program::bind_source_files(&program);
+            reused
+        };
+        let reused = update("exports.a = 2;");
+        assert!(reused, "editing a CommonJS file should reuse the program");
+        let reused = update("var a = 2;");
+        assert!(
+            !reused,
+            "a CommonJS file becoming a script should not reuse the program"
+        );
+        let reused = update("exports.a = 2;");
+        assert!(
+            !reused,
+            "a script becoming a CommonJS file should not reuse the program"
+        );
+    });
+}
+
 // ---------------------------------------------------------------------------
 // compiler/contentmapper_test.go (tsgo#4712)
 // ---------------------------------------------------------------------------
 
-type FakeTransform = Rc<dyn Fn(&str, &str) -> std::result::Result<contentmapper::Result, GoError>>;
+pub(super) type FakeTransform =
+    Rc<dyn Fn(&str, &str) -> std::result::Result<contentmapper::Result, GoError>>;
 
 /// Go `func(fileName string, content string) (contentmapper.Result, error)`.
-fn fake_transform(
+pub(super) fn fake_transform(
     transform: impl Fn(&str, &str) -> std::result::Result<contentmapper::Result, GoError> + 'static,
 ) -> FakeTransform {
     Rc::new(transform)
 }
 
-// Go: compiler/contentmapper_test.go:23 fakeContentMapperHost
-struct FakeContentMapperHost {
-    transform: FakeTransform,
+// Go: compiler/contentmapper_test.go:25 fakeContentMapperHost
+pub(super) struct FakeContentMapperHost {
+    pub(super) transform: FakeTransform,
 }
 
 impl contentmapper::Project for FakeContentMapperHost {
@@ -1019,17 +1076,28 @@ fn new_content_mapper_program(
     )
 }
 
-// Go: compiler/contentmapper_test.go:48 newContentMapperProgramWithOptions
+// Go: compiler/contentmapper_test.go:50 newContentMapperProgramWithOptions
+pub(super) fn new_content_mapper_program_with_options(
+    transform: FakeTransform,
+    files: &[(&str, &str)],
+    root_files: &[&str],
+    options: CompilerOptions,
+) -> Rc<NewProgram> {
+    new_content_mapper_program_with_output_extensions(transform, files, root_files, options, &[])
+}
+
+// Go: compiler/contentmapper_test.go:55 newContentMapperProgramWithOutputExtensions (ts#65432)
 // PORT: Go writes the files into an empty case-insensitive map file system;
 // `MapFs::from_map` makes the same files and parent directories. The first
 // map file system of the test process is also its OS file system (see
 // `childprog`); a process installs one override only. The load is single
 // threaded, so it reads the files through the host, not the OS file system.
-fn new_content_mapper_program_with_options(
+pub(super) fn new_content_mapper_program_with_output_extensions(
     transform: FakeTransform,
     files: &[(&str, &str)],
     root_files: &[&str],
     options: CompilerOptions,
+    output_extensions: &[(&str, &str)],
 ) -> Rc<NewProgram> {
     let map_fs = MapFs::from_map(
         files
@@ -1050,6 +1118,12 @@ fn new_content_mapper_program_with_options(
                 definition: contentmapper::Definition {
                     package: "vue".to_string(),
                     extensions: vec![".vue".to_string()],
+                    output_extensions: Some(
+                        output_extensions
+                            .iter()
+                            .map(|(from, to)| ((*from).to_string(), (*to).to_string()))
+                            .collect(),
+                    ),
                     ..Default::default()
                 },
                 manifest: contentmapper::Manifest {
@@ -1081,7 +1155,7 @@ fn new_content_mapper_program_with_options(
 }
 
 /// A transform result with `text`, `virtual_extension` and `mappings`.
-fn transform_result(
+pub(super) fn transform_result(
     text: &str,
     virtual_extension: &str,
     mappings: Arc<spanmap::SpanMap>,
@@ -1094,14 +1168,14 @@ fn transform_result(
     }
 }
 
-// Go: compiler/contentmapper_test.go:69 TestContentMapperVirtualExtensionSetsImpliedNodeFormat
+// Go: compiler/contentmapper_test.go:549 TestContentMapperVirtualExtensionSetsImpliedNodeFormat (ts#65432)
 #[test]
 fn test_content_mapper_virtual_extension_sets_implied_node_format() {
     in_child(
         module_path!(),
         "test_content_mapper_virtual_extension_sets_implied_node_format",
         || {
-            let program = new_content_mapper_program_with_options(
+            let program = new_content_mapper_program_with_output_extensions(
                 fake_transform(|_file_name, _content| {
                     Ok(transform_result(
                         "export {};",
@@ -1117,6 +1191,7 @@ fn test_content_mapper_virtual_extension_sets_implied_node_format() {
                     module_resolution: ModuleResolutionKind::NODE_NEXT,
                     ..Default::default()
                 },
+                &[(".vue", ".mjs")],
             );
 
             let file = source_file(&program, "/src/Component.vue");

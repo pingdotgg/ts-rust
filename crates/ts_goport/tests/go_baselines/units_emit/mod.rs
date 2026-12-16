@@ -28,6 +28,7 @@ mod checker_tests;
 mod checkerpool_tests;
 mod childprog;
 mod clean_tests;
+mod contentmapper_program_tests;
 mod effect_api_stability_tests;
 mod emittestutil;
 mod execute_tests;
