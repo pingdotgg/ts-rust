@@ -384,7 +384,7 @@ impl Checker {
         !self.contains_undefined_type(flow_type)
     }
 
-    // Go: checker/checker.go:5094 checkInterfaceDeclaration
+    // Go: checker/checker.go:5114 checkInterfaceDeclaration
     pub fn check_interface_declaration(&mut self, node: Node) {
         if !self.check_grammar_modifiers(node) {
             self.check_grammar_interface_declaration(node);

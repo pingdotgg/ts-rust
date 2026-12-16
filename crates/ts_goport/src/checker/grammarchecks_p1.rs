@@ -339,7 +339,7 @@ impl Checker {
         !is_in_appropriate_context
     }
 
-    // Go: checker/grammarchecks.go:214 checkGrammarModifiers
+    // Go: checker/grammarchecks.go:221 checkGrammarModifiers
     pub fn check_grammar_modifiers(
         &mut self,
         node: Node, /*Union[HasModifiers, HasDecorators, HasIllegalModifiers, HasIllegalDecorators]*/

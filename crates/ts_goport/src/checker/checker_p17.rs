@@ -504,7 +504,7 @@ impl Checker {
         decl
     }
 
-    // Go: checker/checker.go:15458 resolveExternalModule
+    // Go: checker/checker.go:15503 resolveExternalModule
     pub fn resolve_external_module(
         &mut self,
         location: Node,
@@ -1374,7 +1374,7 @@ impl Checker {
         module_symbol
     }
 
-    // Go: checker/checker.go:15976 resolveESModuleSymbol
+    // Go: checker/checker.go:16059 resolveESModuleSymbol
     //
     // Resolves the given external module symbol, possibly removing call and construct signatures or creating a
     // wrapper module with a synthetic default.

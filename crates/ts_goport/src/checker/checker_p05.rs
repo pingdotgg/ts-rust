@@ -674,7 +674,7 @@ impl Checker {
         self.check_variable_like_declaration(node);
     }
 
-    // Go: checker/checker.go:4342 checkClassDeclaration
+    // Go: checker/checker.go:4348 checkClassDeclaration
     pub fn check_class_declaration(&mut self, node: Node) {
         let first_decorator = node
             .modifier_nodes()
@@ -1166,7 +1166,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:4583 getTypeWithoutSignatures
+    // Go: checker/checker.go:4603 getTypeWithoutSignatures
     pub fn get_type_without_signatures(&mut self, t: TypeId) -> TypeId {
         if t.flags().intersects(TypeFlags::OBJECT) {
             let resolved = self.resolve_structured_type_members(t);

@@ -373,7 +373,7 @@ impl Checker {
         }
     }
 
-    // Go: checker/symbolaccessibility.go:253 buildExternalModuleContainerIndex (ts#64469)
+    // Go: checker/symbolaccessibility.go:254 buildExternalModuleContainerIndex (ts#64469)
     pub fn build_external_module_container_index(&mut self) {
         let files = source_files();
         self.external_module_containers = Some(Box::new(ExternalModuleContainerIndex {
@@ -805,7 +805,7 @@ impl Checker {
         aliases
     }
 
-    // Go: checker/symbolaccessibility.go:597 trySymbolTable
+    // Go: checker/symbolaccessibility.go:607 trySymbolTable
     pub(crate) fn try_symbol_table(
         &mut self,
         ctx: &AccessibleSymbolChainContext,

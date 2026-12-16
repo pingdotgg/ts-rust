@@ -26,7 +26,7 @@ impl Checker {
         skip_outer_expressions(argument, flags)
     }
 
-    // Go: checker/checker.go:9612 inferTypeArguments
+    // Go: checker/checker.go:9653 inferTypeArguments
     pub fn infer_type_arguments(
         &mut self,
         node: Node,

@@ -1290,7 +1290,7 @@ impl Checker {
         resolved
     }
 
-    // Go: checker/checker.go:14961 getExternalModuleMember
+    // Go: checker/checker.go:15002 getExternalModuleMember
     pub fn get_external_module_member(
         &mut self,
         node: Node,

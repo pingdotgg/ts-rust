@@ -1286,7 +1286,7 @@ impl Checker {
         len >= min_type_argument_count && len <= num_type_parameters
     }
 
-    // Go: checker/checker.go:9444 checkTypeArguments
+    // Go: checker/checker.go:9484 checkTypeArguments
     // PORT: Go returns a nil slice on failure; the port returns `None`.
     pub fn check_type_arguments(
         &mut self,

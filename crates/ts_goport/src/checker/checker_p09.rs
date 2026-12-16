@@ -1184,7 +1184,7 @@ impl Checker {
         SymbolId::NIL
     }
 
-    // Go: checker/checker.go:8458 checkImportCallExpression
+    // Go: checker/checker.go:8485 checkImportCallExpression
     pub fn check_import_call_expression(&mut self, node: Node) -> TypeId {
         // Check grammar of dynamic import
         self.check_grammar_import_call_expression(node);
@@ -1304,7 +1304,7 @@ impl Checker {
      * @param node The call/new expression to be checked.
      * @returns On success, the expression's signature's return type. On failure, anyType.
      */
-    // Go: checker/checker.go:8521 checkCallExpression
+    // Go: checker/checker.go:8560 checkCallExpression
     pub fn check_call_expression(&mut self, node: Node, check_mode: CheckMode) -> TypeId {
         // ts#64581 (checker.go:8522): a computed `require` specifier in JS is
         // rewritten at run time by the imported helper.

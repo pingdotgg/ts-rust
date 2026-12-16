@@ -226,7 +226,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:25717 cloneTypeReference
+    // Go: checker/checker.go:26100 cloneTypeReference
     pub fn clone_type_reference(&mut self, source: TypeId) -> TypeId {
         let t = self.new_object_type(ObjectFlags::REFERENCE, source.symbol());
         t.set_object_flags(source.object_flags().without(ObjectFlags::MEMBERS_RESOLVED));

@@ -1663,7 +1663,7 @@ impl Checker {
         )
     }
 
-    // Go: checker/checker.go:14183 getCannotFindNameDiagnosticForName
+    // Go: checker/checker.go:14224 getCannotFindNameDiagnosticForName
     pub fn get_cannot_find_name_diagnostic_for_name(&self, node: Node) -> &'static Message {
         let text = node.text();
         let uses_wildcard_types = self.compiler_options.uses_wildcard_types();
@@ -1783,7 +1783,7 @@ impl Checker {
         keeps
     }
 
-    // Go: checker/checker.go:14254 addDiagnostic
+    // Go: checker/checker.go:14295 addDiagnostic
     // PORT: Go (#4825) returns the stored `*ast.Diagnostic`: an equal one that is
     // already in the collection, or this one. A caller that changes the result
     // changes the stored diagnostic. Here `Some` is the stored diagnostic. `None`

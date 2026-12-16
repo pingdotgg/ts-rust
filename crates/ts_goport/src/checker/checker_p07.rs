@@ -102,7 +102,7 @@ impl Checker {
     }
 
     // Check variable, parameter, or property declaration
-    // Go: checker/checker.go:5973 checkVariableLikeDeclaration
+    // Go: checker/checker.go:5997 checkVariableLikeDeclaration
     pub fn check_variable_like_declaration(&mut self, node: Node) {
         self.check_decorators(node);
         let name = node.name();
@@ -955,7 +955,7 @@ impl Checker {
     //
     // For a **for-await-of** statement or a `yield*` in an async generator we will look for
     // the `[Symbol.asyncIterator]()` method first, and then the `[Symbol.iterator]()` method.
-    // Go: checker/checker.go:6462 getIterationTypesOfIterable
+    // Go: checker/checker.go:6489 getIterationTypesOfIterable
     pub fn get_iteration_types_of_iterable(
         &mut self,
         t: TypeId,
@@ -1002,7 +1002,7 @@ impl Checker {
         of(self.finish(frame, slot, types)).expect("a list of three types")
     }
 
-    // Go: checker/checker.go:6484 getIterationTypesOfIterableWorker
+    // Go: checker/checker.go:6511 getIterationTypesOfIterableWorker
     pub fn get_iteration_types_of_iterable_worker(
         &mut self,
         t: TypeId,

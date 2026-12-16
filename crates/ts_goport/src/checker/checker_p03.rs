@@ -115,7 +115,7 @@ impl Checker {
         Node::NIL
     }
 
-    // Go: checker/checker.go:2228 getImmediateAliasedSymbol
+    // Go: checker/checker.go:2236 getImmediateAliasedSymbol
     pub fn get_immediate_aliased_symbol(&mut self, symbol: SymbolId) -> SymbolId {
         debug_assert!(
             symbol.flags().intersects(SymbolFlags::ALIAS),
@@ -897,7 +897,7 @@ impl Checker {
         self.check_node_deferred(node);
     }
 
-    // Go: checker/checker.go:2696 checkTypeParameterDeferred
+    // Go: checker/checker.go:2710 checkTypeParameterDeferred
     pub fn check_type_parameter_deferred(&mut self, node: Node) {
         let parent = node.parent();
         if is_interface_declaration(parent)
@@ -1097,7 +1097,7 @@ impl Checker {
         self.check_property_declaration(node);
     }
 
-    // Go: checker/checker.go:2792 checkSignatureDeclaration
+    // Go: checker/checker.go:2806 checkSignatureDeclaration
     pub fn check_signature_declaration(&mut self, node: Node) {
         // Grammar checking
         match node.kind() {

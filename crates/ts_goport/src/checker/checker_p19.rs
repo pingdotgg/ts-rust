@@ -54,7 +54,7 @@ impl Checker {
         t
     }
 
-    // Go: checker/checker.go:17231 padObjectLiteralType
+    // Go: checker/checker.go:17326 padObjectLiteralType
     pub fn pad_object_literal_type(&mut self, t: TypeId, pattern: Node) -> TypeId {
         let mut missing_elements: Vec<Node> = Vec::new();
         for e in pattern.elements().iter() {
@@ -644,7 +644,7 @@ impl Checker {
         self.get_effective_type_arguments(node, type_parameters)[index as usize]
     }
 
-    // Go: checker/checker.go:17629 getConstraintOfIndexedAccess
+    // Go: checker/checker.go:17723 getConstraintOfIndexedAccess
     pub fn get_constraint_of_indexed_access(&mut self, t: TypeId) -> TypeId {
         if self.has_non_circular_base_constraint(t) {
             return self.get_constraint_from_indexed_access(t);
@@ -1421,7 +1421,7 @@ impl KeyBuilder {
         self.inline_length = len + size;
     }
 
-    // Go: checker/checker.go:17873 keyBuilder.writeAlias
+    // Go: checker/checker.go:17980 keyBuilder.writeAlias
     pub fn write_alias(&mut self, alias: TypeAliasId) {
         if alias.is_some() {
             self.write_byte(1);
