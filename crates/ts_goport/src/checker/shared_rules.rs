@@ -385,8 +385,10 @@ impl Relater {
     }
 }
 
-/// How many comparisons a test of variances makes at most.
+/// How many comparisons a test of variances makes at most, and how many more than
+/// the variances themselves have taken.
 const TEST_SIZE: i32 = 20_000;
+const MORE_THAN_VARIANCES: u32 = 1_000;
 
 impl Doubt {
     #[cold]
@@ -894,10 +896,32 @@ impl Checker {
         self.unsettled = Some(unsettled);
     }
 
+    /// How many comparisons a test of the variances that this job has just
+    /// computed makes at most.
+    ///
+    /// PERF: a test goes deeper into nested types than the job does. A proof that
+    /// is right takes less than the variances themselves in all real projects.
+    /// Without this one type of vitest took 6 ms, and 400 ms to see that there is
+    /// no proof.
+    pub(super) fn size_of_order_test(&self) -> i32 {
+        let work = self.job_order.work - self.job_order.variances_from.1;
+        let most = work.saturating_add(MORE_THAN_VARIANCES);
+        most.min(TEST_SIZE as u32) as i32
+    }
+
     /// A comparison for variances begins (`OrderTest`).
     pub(super) fn begin_order_test(&mut self, r: &mut Relater, order: OrderTest) {
-        if order != OrderTest::OfJob {
-            r.relation_count = TEST_SIZE;
+        if order == OrderTest::OfJob {
+            let from = self.variance_stack.first().map_or(0, |it| it.time);
+            if self.job_order.variances_from.0 != from {
+                self.job_order.variances_from = (from, self.job_order.work);
+            }
+        } else {
+            // One part that fails ends the proof.
+            r.relation_count = match self.open_variances.has_failed {
+                true => 0,
+                false => self.job_order.test_size,
+            };
             r.doubt = Some(Box::new(Doubt {
                 is_guess: true,
                 relates_more: order == OrderTest::Most,

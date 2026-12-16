@@ -940,23 +940,41 @@ impl Checker {
     // Go: checker/checker.go:28052 getResolvedBaseConstraint
     // The call with a nil stack: `t` is the start of a chain.
     pub fn get_resolved_base_constraint(&mut self, t: TypeId) -> TypeId {
+        let (constraint, needs_order) = self.base_constraint_of_start(t);
+        if needs_order {
+            self.read_constraint_of_job(t, constraint);
+        }
+        constraint
+    }
+
+    // Go: checker/checker.go:17475 hasNonCircularBaseConstraint
+    pub fn has_non_circular_base_constraint(&mut self, t: TypeId) -> bool {
+        let (constraint, needs_order) = self.base_constraint_of_start(t);
+        let is_circular = constraint == self.circular_constraint_type;
+        // Where a chain begins says how far it goes, but not that it comes back.
+        if needs_order && is_circular {
+            self.read_constraint_of_job(t, constraint);
+        }
+        !is_circular
+    }
+
+    /// The base constraint of `t`, the start of a chain, and if the order of this
+    /// job decided it.
+    fn base_constraint_of_start(&mut self, t: TypeId) -> (TypeId, bool) {
         // PERF: most calls end here, before a chain is made.
         if !has_base_constraint(t) {
-            return t;
+            return (t, false);
         }
         let known = self.get(t.resolved_base_constraint());
         if known.is_some() && !self.is_constraint_noted(t) {
-            return known;
+            return (known, false);
         }
         let mut chain = ConstraintChain {
             first_note: self.job_order.constraints.len(),
             ..ConstraintChain::default()
         };
         let constraint = self.base_constraint_in_chain(t, &mut chain);
-        if chain.needs_order {
-            self.read_constraint_of_job(t, constraint);
-        }
-        constraint
+        (constraint, chain.needs_order)
     }
 
     /// Does this job note that it reads the base constraint of `t`, which is

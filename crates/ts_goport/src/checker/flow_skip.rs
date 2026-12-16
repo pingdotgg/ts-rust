@@ -894,9 +894,7 @@ struct ClassState {
     extras: FxHashMap<u32, Extras>,
 }
 
-/// A list of a `FileIndex`. They are large, and there is one index for each
-/// long file.
-
+/// The candidates and flow nodes of one long file.
 struct FileIndex {
     flows: Vec<FlowNodeId>,
     /// The place of each flow node in `flows`.
