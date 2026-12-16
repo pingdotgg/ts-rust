@@ -696,9 +696,17 @@ impl FilesParser {
         if pool.workers > 0 {
             self.workers = Some(pool.shared.clone());
             // Only when the workers make whole loads. A content mapper sees
-            // the order of the loads.
-            self.in_order =
-                loader.shared_resolution.is_none() || !loader.content_mapper_extensions.is_empty();
+            // the order of the loads. With `libReplacement` a file can be a
+            // lib and a normal file, and only a normal file has package.json
+            // lookups (for the build info): `start_in_order` cannot undo them.
+            self.in_order = loader.shared_resolution.is_none()
+                || !loader.content_mapper_extensions.is_empty()
+                || loader
+                    .opts
+                    .config
+                    .compiler_options()
+                    .lib_replacement
+                    .is_true();
         }
         self.start(loader, ROOTS, 0);
         if !roots_queued {
