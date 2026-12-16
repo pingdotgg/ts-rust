@@ -146,17 +146,6 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:1463 emitTypeParameterDeclarationNode
-    pub(crate) fn emit_type_parameter_declaration_node(&mut self, node: Node) {
-        // NOTE: QuickInfo uses TypeFormatFlagsWriteTypeArgumentsOfSignature to instruct the NodeBuilder to store type arguments
-        // (i.e. type nodes) instead of type parameter declarations in the type parameter list.
-        if is_type_parameter_declaration(node) {
-            self.emit_type_parameter(node);
-        } else {
-            self.emit_type_argument(node);
-        }
-    }
-
     // Go: printer/printer.go:1473 emitParameterName
     pub(crate) fn emit_parameter_name(&mut self, node: Node) {
         let saved_write_kind = self.write_kind;
@@ -228,12 +217,18 @@ impl Printer {
             } else {
                 ListFormat::NONE
             };
-        self.emit_list(
-            Printer::emit_type_parameter_declaration_node,
-            parent_node,
-            nodes,
-            format,
-        );
+        // Go `emitTypeParameterDeclarationNode` (printer.go:1457) is `emitTypeParameter` here.
+        self.emit_list(Printer::emit_type_parameter, parent_node, nodes, format);
+    }
+
+    // Go: printer/printer.go:1512 emitSignatureTypeArgumentsOrParameters
+    pub(crate) fn emit_signature_type_arguments_or_parameters(&mut self, node: Node) {
+        let arguments = self.emit_context.display_type_arguments(node);
+        if arguments.is_some() {
+            self.emit_display_type_arguments(node, arguments);
+        } else {
+            self.emit_type_parameters(node, node.type_parameter_list());
+        }
     }
 
     // Go: printer/printer.go:1524 emitTypeAnnotation
@@ -340,19 +335,12 @@ impl Printer {
         );
     }
 
-    // Go: printer/printer.go:1586 emitSignature
+    // Go: printer/printer.go:1582 emitSignature
     pub(crate) fn emit_signature(&mut self, node: Node) {
         // PORT: Go reads `node.FunctionLikeData()`. Its TypeParameters,
         // Parameters and Type fields are the `type_parameter_list`,
         // `parameter_list` and `type_` accessors.
-
-        // !!! In old emitter, quickinfo used type arguments in place of type parameters on instantiated signatures
-        ////if n.TypeArguments != nil {
-        ////	p.emitTypeArguments(node, n.TypeArguments)
-        ////} else {
-        self.emit_type_parameters(node, node.type_parameter_list());
-        ////}
-
+        self.emit_signature_type_arguments_or_parameters(node);
         self.emit_parameters(node, node.parameter_list());
         self.emit_type_annotation(node.type_());
     }
@@ -691,11 +679,36 @@ impl Printer {
         }
         // TODO: preserve trailing comma after Strada migration
         self.emit_list(
-            Printer::emit_type_parameter_declaration_node,
+            Printer::emit_type_argument,
             parent_node,
             nodes,
             ListFormat::TYPE_ARGUMENTS, /*|core.IfElse(p.shouldAllowTrailingComma(parentNode, nodes), LFAllowTrailingComma, LFNone)*/
         );
+    }
+
+    // Go: printer/printer.go:1904 emitDisplayTypeArguments
+    /// Prints type arguments recorded for display. They can include type
+    /// parameter declarations.
+    #[inline]
+    pub(crate) fn emit_display_type_arguments(&mut self, parent_node: Node, nodes: NodeList) {
+        if nodes.is_nil() {
+            return;
+        }
+        self.emit_list(
+            Printer::emit_display_type_argument,
+            parent_node,
+            nodes,
+            ListFormat::TYPE_ARGUMENTS,
+        );
+    }
+
+    // Go: printer/printer.go:1911 emitDisplayTypeArgument
+    pub(crate) fn emit_display_type_argument(&mut self, node: Node) {
+        if is_type_parameter_declaration(node) {
+            self.emit_type_parameter(node);
+        } else {
+            self.emit_type_argument(node);
+        }
     }
 
     // Go: printer/printer.go:1911 emitTypeReference
@@ -729,14 +742,13 @@ impl Printer {
         }
     }
 
-    // Go: printer/printer.go:1937 emitFunctionType
+    // Go: printer/printer.go:1945 emitFunctionType
     pub(crate) fn emit_function_type(&mut self, node: Node) {
         let state = self.enter_node(node);
         let indented = self.should_emit_indented(node);
         self.increase_indent_if(indented);
         self.push_name_generation_scope(node);
-        // !!! in the old emitter, quickinfo uses type arguments in place of type parameters for instantiated signatures
-        self.emit_type_parameters(node, node.type_parameter_list());
+        self.emit_signature_type_arguments_or_parameters(node);
         self.emit_parameters(node, node.parameter_list());
         self.write_space();
         self.emit_return_type(node.type_());
@@ -745,7 +757,7 @@ impl Printer {
         self.exit_node(node, state);
     }
 
-    // Go: printer/printer.go:1952 emitConstructorType
+    // Go: printer/printer.go:1959 emitConstructorType
     pub(crate) fn emit_constructor_type(&mut self, node: Node) {
         let state = self.enter_node(node);
         self.emit_modifier_list(node, node.modifiers(), false /*allowDecorators*/);
@@ -754,8 +766,7 @@ impl Printer {
         let indented = self.should_emit_indented(node);
         self.increase_indent_if(indented);
         self.push_name_generation_scope(node);
-        // !!! in the old emitter, quickinfo uses type arguments in place of type parameters for instantiated signatures
-        self.emit_type_parameters(node, node.type_parameter_list());
+        self.emit_signature_type_arguments_or_parameters(node);
         self.emit_parameters(node, node.parameter_list());
         self.write_space();
         self.emit_return_type(node.type_());
@@ -1197,7 +1208,7 @@ impl Printer {
         self.emit_type_node(node, precedence);
     }
 
-    // Go: printer/printer.go:2291 emitTypeNode
+    // Go: printer/printer.go:2297 emitTypeNode
     pub(crate) fn emit_type_node(&mut self, node: Node, mut precedence: TypePrecedence) {
         if self.in_extends && precedence <= TypePrecedence::CONDITIONAL {
             // in the `extends` clause of a ConditionalType or InferType, a ConditionalType must be parenthesized
@@ -1251,15 +1262,6 @@ impl Printer {
             SyntaxKind::TemplateLiteralType => self.emit_template_type(node),
             SyntaxKind::TemplateLiteralTypeSpan => self.emit_template_type_span(node),
             SyntaxKind::ImportType => self.emit_import_type_node(node),
-
-            SyntaxKind::PropertyAccessExpression => {
-                // Occurs in pseudo-types such as `f<T>.C`, where `f` is a generic function and `C` is a local type
-                self.emit_property_access_expression(node);
-            }
-            SyntaxKind::ExpressionWithTypeArguments => {
-                // !!! Should this actually be considered a type?
-                self.emit_expression_with_type_arguments(node);
-            }
 
             SyntaxKind::JsDocAllType => self.emit_js_doc_all_type(node),
             SyntaxKind::JsDocNonNullableType => self.emit_js_doc_non_nullable_type(node),

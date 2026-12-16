@@ -33,11 +33,19 @@ fn nb_add_length(b: &Rc<RefCell<NodeBuilderImpl>>, n: i32) {
     b.borrow().ctx.borrow_mut().approximate_length += n;
 }
 
+// Go: checker/nodebuilderimpl.go:3745 displayFlags
+/// These flags make the node builder record display type arguments.
+const DISPLAY_FLAGS: NodeBuilderFlags = NodeBuilderFlags(
+    NodeBuilderFlags::USE_INSTANTIATION_EXPRESSIONS.0
+        | NodeBuilderFlags::WRITE_TYPE_ARGUMENTS_OF_SIGNATURE.0
+        | NodeBuilderFlags::WRITE_TYPE_PARAMETERS_IN_QUALIFIED_NAME.0,
+);
+
 /// Go `transform func(b *NodeBuilderImpl, t *Type) *ast.TypeNode`.
 pub type NodeBuilderTypeTransform = fn(&mut Checker, &Rc<RefCell<NodeBuilderImpl>>, TypeId) -> Node;
 
 impl Checker {
-    // Go: checker/nodebuilderimpl.go:3247 visitAndTransformType
+    // Go: checker/nodebuilderimpl.go:3266 visitAndTransformType
     pub fn visit_and_transform_type(
         &mut self,
         b: &Rc<RefCell<NodeBuilderImpl>>,
@@ -60,38 +68,41 @@ impl Checker {
             type_id = self.create_type_reference(t.target(), &type_arguments);
         }
         if ctx.borrow().visited_types.contains(&type_id) {
-            return self.create_cyclic_structure_placeholder(b);
+            return self.create_elided_information_placeholder(b);
         }
 
         let is_constructor_object = t.object_flags().intersects(ObjectFlags::ANONYMOUS)
             && t.symbol().is_some()
             && t.symbol().flags().intersects(SymbolFlags::CLASS);
-        let id: Option<CompositeSymbolIdentity> = if is_array_or_tuple {
-            // Do not bound finite container nesting by the shared Array symbol or tuple origin.
-            None
-        } else if t.object_flags().intersects(ObjectFlags::REFERENCE)
-            && t.as_type_reference().node().is_some()
-        {
-            Some(CompositeSymbolIdentity {
-                is_constructor_node: false,
-                symbol_id: 0,
-                node_id: get_node_id(t.as_type_reference().node()),
-            })
-        } else if t.flags().intersects(TypeFlags::CONDITIONAL) {
-            Some(CompositeSymbolIdentity {
-                is_constructor_node: false,
-                symbol_id: 0,
-                node_id: get_node_id(t.as_conditional_type().root().node()),
-            })
-        } else if t.symbol().is_some() {
-            Some(CompositeSymbolIdentity {
-                is_constructor_node: is_constructor_object,
-                symbol_id: get_symbol_id(t.symbol()),
-                node_id: 0,
-            })
-        } else {
-            None
-        };
+        let id: Option<CompositeSymbolIdentity> =
+            if t.object_flags().intersects(ObjectFlags::REFERENCE)
+                && t.as_type_reference().node().is_some()
+            {
+                // A deferred reference, array and tuple ones included, nests through its
+                // node, which is how a recursive type nests without end.
+                Some(CompositeSymbolIdentity {
+                    is_constructor_node: false,
+                    symbol_id: 0,
+                    node_id: get_node_id(t.as_type_reference().node()),
+                })
+            } else if t.flags().intersects(TypeFlags::CONDITIONAL) {
+                Some(CompositeSymbolIdentity {
+                    is_constructor_node: false,
+                    symbol_id: 0,
+                    node_id: get_node_id(t.as_conditional_type().root().node()),
+                })
+            } else if is_array_or_tuple {
+                // Do not bound finite container nesting by the shared Array symbol or tuple origin.
+                None
+            } else if t.symbol().is_some() {
+                Some(CompositeSymbolIdentity {
+                    is_constructor_node: is_constructor_object,
+                    symbol_id: get_symbol_id(t.symbol()),
+                    node_id: 0,
+                })
+            } else {
+                None
+            };
         // Since instantiations of the same anonymous type have the same symbol, tracking symbols instead
         // of types allows us to catch circular references to instantiations of the same anonymous type
 
@@ -110,7 +121,10 @@ impl Checker {
                     },
                 },
                 // Don't rely on type cache if we're expanding a type, because we need to compute `canIncreaseExpansionDepth`.
-                c.max_expansion_depth < 0,
+                // Display type arguments are cleared after each operation, and outer type
+                // parameters are written only at their first occurrence in an operation,
+                // so skip the cache when display flags are set.
+                c.max_expansion_depth < 0 && !c.flags.intersects(DISPLAY_FLAGS),
                 c.enclosing_declaration,
             )
         };
@@ -170,8 +184,6 @@ impl Checker {
         if let Some(id) = id {
             depth = ctx.borrow().symbol_depth.get(&id).copied().unwrap_or(0);
             if depth > 10 {
-                // ts#64461 (Go N' nodebuilderimpl.go:3310): the depth limit truncates.
-                ctx.borrow_mut().truncating = true;
                 let result = self.create_elided_information_placeholder(b);
                 restore_origin(&ctx);
                 return result;
@@ -801,47 +813,6 @@ impl Checker {
             b.borrow_mut().id_to_symbol.insert(id, symbol);
         }
         id
-    }
-
-    // Go: checker/nodebuilderimpl.go:3721 createAccessExpression
-    pub fn create_access_expression(
-        &mut self,
-        b: &Rc<RefCell<NodeBuilderImpl>>,
-        node: Node,
-    ) -> Node {
-        let e = nb_e(b);
-        let f: &NodeFactory = e.factory();
-        if is_qualified_name(node) {
-            let left = self.create_access_expression(b, node.left());
-            f.new_property_access_expression(
-                left,
-                Node::NIL, /*questionDotToken*/
-                f.deep_clone_node(node.right()),
-                NodeFlags::NONE,
-            )
-        } else if is_identifier(node)
-            || is_property_access_expression(node)
-            || is_expression_with_type_arguments(node)
-        {
-            f.deep_clone_node(node)
-        } else {
-            panic!("unexpected access node kind: Kind{:?}", node.kind())
-        }
-    }
-
-    // Go: checker/nodebuilderimpl.go:3732 createExpressionWithTypeArguments
-    pub fn create_expression_with_type_arguments(
-        &mut self,
-        b: &Rc<RefCell<NodeBuilderImpl>>,
-        expr: Node,
-        type_arguments: NodeList,
-    ) -> Node {
-        if type_arguments.is_nil() || type_arguments.nodes().is_empty() {
-            return expr;
-        }
-        let e = nb_e(b);
-        e.factory()
-            .new_expression_with_type_arguments(expr, type_arguments)
     }
 
     // Go: checker/nodebuilderimpl.go:3739 lookupInstantiatedTypeArgumentNodes

@@ -24,6 +24,14 @@ pub struct VerbosityContext {
     pub truncated: Rc<Cell<bool>>,
 }
 
+// Go: checker/printer.go:294 hoverOnlyNodeBuilderFlags
+/// These flags affect only printed hover text. The entry points that return
+/// syntax trees clear them.
+const HOVER_ONLY_NODE_BUILDER_FLAGS: NodeBuilderFlags = NodeBuilderFlags(
+    NodeBuilderFlags::WRITE_TYPE_ARGUMENTS_OF_SIGNATURE.0
+        | NodeBuilderFlags::USE_INSTANTIATION_EXPRESSIONS.0,
+);
+
 /// Rust-only: Go `oldVerbosity := nodeBuilder.verbosity; nodeBuilder.verbosity = vc;
 /// defer func() { nodeBuilder.verbosity = oldVerbosity }()`. It installs `vc` on the
 /// node builder and puts the old value back on drop. A Go defer also runs when
@@ -490,7 +498,7 @@ impl Checker {
         result
     }
 
-    // Go: checker/printer.go:288 TypeToTypeNode
+    // Go: checker/printer.go:296 TypeToTypeNode
     // PORT: `_exported` suffix, because the node builder method
     // `typeToTypeNode` has the same snake name.
     pub fn type_to_type_node_exported(
@@ -500,6 +508,7 @@ impl Checker {
         flags: NodeBuilderFlags,
         id_to_symbol: Option<FxHashMap<Node, SymbolId>>,
     ) -> Node {
+        let flags = flags & !HOVER_ONLY_NODE_BUILDER_FLAGS;
         let node_builder = self.get_node_builder_ex(id_to_symbol);
         self.node_builder_type_to_type_node(
             &node_builder,
@@ -511,7 +520,23 @@ impl Checker {
         )
     }
 
-    // Go: checker/printer.go:293 SignatureToSignatureDeclaration
+    /// Runs `build` with the to-string node builder of the checker, for a
+    /// caller that keeps the nodes.
+    // PORT: Go releases here too (see type_to_string_ex), but the caller
+    // keeps the nodes. Inside a to-string call the to-string factory puts
+    // them in the print owner, so the call keeps its nodes.
+    fn with_node_builder<R>(
+        &mut self,
+        build: impl FnOnce(&mut Self, &Rc<RefCell<NodeBuilder>>) -> R,
+    ) -> R {
+        let node_builder = self.get_node_builder();
+        crate::ast::pin_print_scope();
+        let result = build(self, &node_builder);
+        clear_display_type_arguments(&node_builder);
+        result
+    }
+
+    // Go: checker/printer.go:302 SignatureToSignatureDeclaration
     // PORT: `_exported` suffix, as for type_to_type_node_exported.
     pub fn signature_to_signature_declaration_exported(
         &mut self,
@@ -520,20 +545,142 @@ impl Checker {
         enclosing_declaration: Node,
         flags: NodeBuilderFlags,
     ) -> Node {
-        // PORT: Go releases here too (see type_to_string_ex), but the caller
-        // keeps the node. Inside a to-string call the to-string factory puts
-        // it in the print owner, so the call keeps its nodes.
-        let node_builder = self.get_node_builder();
-        crate::ast::pin_print_scope();
-        self.node_builder_signature_to_signature_declaration(
-            &node_builder,
-            signature,
-            kind,
-            enclosing_declaration,
-            flags,
-            InternalNodeBuilderFlags::NONE,
-            None,
-        )
+        let flags = flags & !HOVER_ONLY_NODE_BUILDER_FLAGS;
+        self.with_node_builder(|c, node_builder| {
+            c.node_builder_signature_to_signature_declaration(
+                node_builder,
+                signature,
+                kind,
+                enclosing_declaration,
+                flags,
+                InternalNodeBuilderFlags::NONE,
+                None,
+            )
+        })
+    }
+
+    // Go: checker/printer.go:309 SymbolToEntityName
+    // PORT: `_exported` suffix, as for type_to_type_node_exported.
+    pub fn symbol_to_entity_name_exported(
+        &mut self,
+        symbol: SymbolId,
+        meaning: SymbolFlags,
+        enclosing_declaration: Node,
+        flags: NodeBuilderFlags,
+    ) -> Node {
+        self.with_node_builder(|c, node_builder| {
+            c.node_builder_symbol_to_entity_name(
+                node_builder,
+                symbol,
+                meaning,
+                enclosing_declaration,
+                flags,
+                InternalNodeBuilderFlags::NONE,
+                None,
+            )
+        })
+    }
+
+    // Go: checker/printer.go:315 SymbolToExpression
+    // PORT: `_exported` suffix, as for type_to_type_node_exported.
+    pub fn symbol_to_expression_exported(
+        &mut self,
+        symbol: SymbolId,
+        meaning: SymbolFlags,
+        enclosing_declaration: Node,
+        flags: NodeBuilderFlags,
+    ) -> Node {
+        self.with_node_builder(|c, node_builder| {
+            c.node_builder_symbol_to_expression(
+                node_builder,
+                symbol,
+                meaning,
+                enclosing_declaration,
+                flags,
+                InternalNodeBuilderFlags::NONE,
+                None,
+            )
+        })
+    }
+
+    // Go: checker/printer.go:321 SymbolToParameterDeclaration
+    // PORT: `_exported` suffix, as for type_to_type_node_exported.
+    pub fn symbol_to_parameter_declaration_exported(
+        &mut self,
+        symbol: SymbolId,
+        enclosing_declaration: Node,
+        flags: NodeBuilderFlags,
+    ) -> Node {
+        self.with_node_builder(|c, node_builder| {
+            c.node_builder_symbol_to_parameter_declaration(
+                node_builder,
+                symbol,
+                enclosing_declaration,
+                flags,
+                InternalNodeBuilderFlags::NONE,
+                None,
+            )
+        })
+    }
+
+    // Go: checker/printer.go:327 SymbolToTypeParameterDeclarations
+    // PORT: `_exported` suffix, as for type_to_type_node_exported.
+    pub fn symbol_to_type_parameter_declarations_exported(
+        &mut self,
+        symbol: SymbolId,
+        enclosing_declaration: Node,
+        flags: NodeBuilderFlags,
+    ) -> Vec<Node> {
+        self.with_node_builder(|c, node_builder| {
+            c.node_builder_symbol_to_type_parameter_declarations(
+                node_builder,
+                symbol,
+                enclosing_declaration,
+                flags,
+                InternalNodeBuilderFlags::NONE,
+                None,
+            )
+        })
+    }
+
+    // Go: checker/printer.go:333 TypeParameterToDeclaration
+    // PORT: `_exported` suffix, as for type_to_type_node_exported.
+    pub fn type_parameter_to_declaration_exported(
+        &mut self,
+        parameter: TypeId,
+        enclosing_declaration: Node,
+        flags: NodeBuilderFlags,
+    ) -> Node {
+        self.with_node_builder(|c, node_builder| {
+            c.node_builder_type_parameter_to_declaration(
+                node_builder,
+                parameter,
+                enclosing_declaration,
+                flags,
+                InternalNodeBuilderFlags::NONE,
+                None,
+            )
+        })
+    }
+
+    // Go: checker/printer.go:339 IndexInfoToIndexSignatureDeclaration
+    // PORT: `_exported` suffix, as for type_to_type_node_exported.
+    pub fn index_info_to_index_signature_declaration_exported(
+        &mut self,
+        info: IndexInfoId,
+        enclosing_declaration: Node,
+        flags: NodeBuilderFlags,
+    ) -> Node {
+        self.with_node_builder(|c, node_builder| {
+            c.node_builder_index_info_to_index_signature_declaration(
+                node_builder,
+                info,
+                enclosing_declaration,
+                flags,
+                InternalNodeBuilderFlags::NONE,
+                None,
+            )
+        })
     }
 
     /// Produces declaration strings for a symbol with verbosity support for expandable hover.
@@ -630,6 +777,18 @@ impl Checker {
     }
 }
 
+/// Go `getNodeBuilder` `releaseNodes`, its second part: nested operations
+/// return during the outermost operation, so only the outermost one clears.
+fn clear_display_type_arguments(nb: &Rc<RefCell<NodeBuilder>>) {
+    // `try_borrow`, so a drop during unwinding cannot panic again.
+    if let Ok(b) = nb.try_borrow()
+        // Go `impl.ctx == nil`.
+        && b.ctx_stack.is_empty()
+    {
+        b.emit_context().clear_display_type_arguments();
+    }
+}
+
 /// The print scope of a to-string call. Go `getNodeBuilder` returns
 /// `release` (`Factory.ReleaseArenas`), which each caller defers. While the
 /// outermost scope is open, the nodes of the to-string factory go to the
@@ -677,6 +836,7 @@ impl PrintScope {
 
 impl Drop for PrintScope {
     fn drop(&mut self) {
+        clear_display_type_arguments(&self.0);
         exit_print_scope(|nodes| self.forget(nodes));
     }
 }

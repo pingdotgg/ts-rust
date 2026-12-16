@@ -9,6 +9,7 @@
 use crate::prelude::*;
 use crate::printer::{EmitContext, EmitFlags, SymbolAccessibility};
 use crate::pseudochecker::{PseudoChecker, new_pseudo_checker};
+use goport_cell::small::SmallVec;
 use std::cell::Cell;
 use std::rc::Weak;
 
@@ -251,7 +252,38 @@ fn p1_add_length(b: &Rc<RefCell<NodeBuilderImpl>>, n: usize) {
     b.borrow().ctx.borrow_mut().approximate_length += i32::try_from(n).unwrap_or(i32::MAX);
 }
 
-// Go: checker/nodebuilderimpl.go:326 getAccessStack
+// Go: checker/nodebuilderimpl.go:322 getLastIdentifier
+fn get_last_identifier(name: Node) -> Node {
+    if is_qualified_name(name) {
+        return name.right();
+    }
+    name
+}
+
+// Go: checker/nodebuilderimpl.go:3747 setDisplayTypeArgumentsIfAny
+fn set_display_type_arguments_if_any(e: &EmitContext, node: Node, type_arguments: NodeList) {
+    if !type_arguments.nodes().is_empty() {
+        e.set_display_type_arguments(node, type_arguments);
+    }
+}
+
+// Go: checker/nodebuilderimpl.go:3756 referenceTypeArguments
+/// `type_arguments` for a reference to `name`. A list with type parameter
+/// declarations is recorded as display type arguments of the last identifier
+/// of `name`, and the reference gets no type arguments.
+fn reference_type_arguments(e: &EmitContext, name: Node, type_arguments: NodeList) -> NodeList {
+    if !type_arguments
+        .nodes()
+        .iter()
+        .any(is_type_parameter_declaration)
+    {
+        return type_arguments;
+    }
+    e.set_display_type_arguments(get_last_identifier(name), type_arguments);
+    NodeList::NIL
+}
+
+// Go: checker/nodebuilderimpl.go:329 getAccessStack
 fn get_access_stack(ref_: Node) -> Vec<Node> {
     if !is_type_reference_node(ref_) {
         // Go's cast stops: the name of a type in a generic method of an
@@ -293,14 +325,6 @@ fn types_are_same_reference(a: TypeId, b: TypeId) -> bool {
     a == b
         || a.symbol().is_some() && a.symbol() == b.symbol()
         || a.alias().is_some() && a.alias() == b.alias()
-}
-
-// Go: checker/nodebuilderimpl.go:746 getTopmostIndexedAccessType
-fn get_topmost_indexed_access_type(node: Node) -> Node {
-    if is_indexed_access_type_node(node.object_type()) {
-        return get_topmost_indexed_access_type(node.object_type());
-    }
-    node
 }
 
 // Go: checker/nodebuilderimpl.go:913 canUsePropertyAccess
@@ -519,7 +543,7 @@ impl Checker {
         ctx.borrow_mut().type_stack.pop();
     }
 
-    // Go: checker/nodebuilderimpl.go:273 appendReferenceToType
+    // Go: checker/nodebuilderimpl.go:274 appendReferenceToType
     pub fn append_reference_to_type(
         &mut self,
         b: &Rc<RefCell<NodeBuilderImpl>>,
@@ -553,30 +577,22 @@ impl Checker {
                 ref_.type_argument_list(),
             );
         } else if is_type_reference_node(root) {
-            let type_arguments = root.type_argument_list();
-            if p1_flags(b).intersects(NodeBuilderFlags::USE_INSTANTIATION_EXPRESSIONS)
-                && type_arguments.is_some()
-                && !type_arguments.nodes().is_empty()
-            {
-                let access = self.create_access_expression(b, root.type_name());
-                let mut expr =
-                    self.create_expression_with_type_arguments(b, access, type_arguments);
-                for id in get_access_stack(ref_) {
-                    expr = f.new_property_access_expression(expr, Node::NIL, id, NodeFlags::NONE);
-                }
-                return expr;
-            }
             let mut type_name = root.type_name();
+            if p1_flags(b).intersects(NodeBuilderFlags::USE_INSTANTIATION_EXPRESSIONS) {
+                // The root's type arguments belong to its last name, ahead of the
+                // appended names.
+                set_display_type_arguments_if_any(
+                    &e,
+                    get_last_identifier(type_name),
+                    root.type_argument_list(),
+                );
+            }
             for id in get_access_stack(ref_) {
                 type_name = f.new_qualified_name(type_name, id);
             }
             return f.update_type_reference_node(root, type_name, ref_.type_argument_list());
         }
-        let mut expr = self.create_access_expression(b, root);
-        for id in get_access_stack(ref_) {
-            expr = f.new_property_access_expression(expr, Node::NIL, id, NodeFlags::NONE);
-        }
-        expr
+        crate::gostd::debug::fail_bad_syntax_kind(root.kind(), None)
     }
 
     // Go: checker/nodebuilderimpl.go:338 isClassInstanceSide
@@ -1059,7 +1075,7 @@ impl Checker {
         identifier
     }
 
-    // Go: checker/nodebuilderimpl.go:651 symbolToTypeNode
+    // Go: checker/nodebuilderimpl.go:654 symbolToTypeNode
     pub fn symbol_to_type_node(
         &mut self,
         b: &Rc<RefCell<NodeBuilderImpl>>,
@@ -1179,18 +1195,30 @@ impl Checker {
                 );
             }
 
-            let split_node = get_topmost_indexed_access_type(non_root_parts);
-            let qualifier = split_node.object_type().type_name();
-            return f.new_indexed_access_type_node(
-                f.new_import_type_node(
-                    is_type_of,
-                    lit,
-                    attributes,
-                    qualifier,
-                    type_parameter_nodes,
-                ),
-                split_node.index_type(),
+            // Go `rebuild`: the same indexed accesses, on an import type.
+            let mut object_type = non_root_parts;
+            let mut index_types: SmallVec<[Node; 4]> = SmallVec::new();
+            while is_indexed_access_type_node(object_type) {
+                index_types.push(object_type.index_type());
+                object_type = object_type.object_type();
+            }
+            let (is_type_of, qualifier) = if is_parenthesized_type_node(object_type) {
+                // (typeof A.B)[...] becomes typeof import("...").A.B[...]
+                (true, object_type.type_().expr_name())
+            } else {
+                (is_type_of, object_type.type_name())
+            };
+            let mut node = f.new_import_type_node(
+                is_type_of,
+                lit,
+                attributes,
+                qualifier,
+                type_parameter_nodes,
             );
+            for index_type in index_types.into_iter().rev() {
+                node = f.new_indexed_access_type_node(node, index_type);
+            }
+            return node;
         }
 
         let entity_name =
@@ -1198,22 +1226,14 @@ impl Checker {
         if is_indexed_access_type_node(entity_name) {
             return entity_name; // Indexed accesses can never be `typeof`
         }
-        if is_entity_name(entity_name) {
-            if is_type_of {
-                return f.new_type_query_node(entity_name, NodeList::NIL);
-            }
-            return f.new_type_reference_node(entity_name, type_arguments);
+        go_assert!(is_entity_name(entity_name));
+        if is_type_of {
+            return f.new_type_query_node(entity_name, type_arguments);
         }
-        if is_type_of && is_expression_with_type_arguments(entity_name) {
-            return f.new_type_query_node(
-                f.deep_clone_node(entity_name.expression()),
-                entity_name.type_argument_list(),
-            );
-        }
-        entity_name
+        f.new_type_reference_node(entity_name, type_arguments)
     }
 
-    // Go: checker/nodebuilderimpl.go:753 createAccessFromSymbolChain
+    // Go: checker/nodebuilderimpl.go:755 createAccessFromSymbolChain
     pub fn create_access_from_symbol_chain(
         &mut self,
         b: &Rc<RefCell<NodeBuilderImpl>>,
@@ -1297,6 +1317,9 @@ impl Checker {
             }
         }
 
+        // PORT: Go `exportName`. It is another text than `symbol_name` only
+        // when no export matched.
+        let mut export_name = None;
         if symbol_name.is_empty() {
             let mut name = Node::NIL;
             for d in symbol.declarations() {
@@ -1327,7 +1350,9 @@ impl Checker {
                 return lhs;
             }
             symbol_name = self.get_name_of_symbol_as_written(b, symbol);
+            export_name = Some(go_symbol_name(symbol));
         }
+        let export_name = export_name.as_deref().unwrap_or(&symbol_name);
         p1_add_length(b, go_len(&symbol_name) + 1);
 
         if !p1_flags(b).intersects(NodeBuilderFlags::FORBID_INDEXED_ACCESS_SYMBOL_REFERENCES)
@@ -1347,12 +1372,30 @@ impl Checker {
                     let lit = self.nb_new_string_literal(b, &symbol_name);
                     return f.new_indexed_access_type_node(lhs, f.new_literal_type_node(lit));
                 }
+                let type_arguments = reference_type_arguments(&e, lhs, type_parameter_nodes);
                 let lit = self.nb_new_string_literal(b, &symbol_name);
                 return f.new_indexed_access_type_node(
-                    f.new_type_reference_node(lhs, type_parameter_nodes),
+                    f.new_type_reference_node(lhs, type_arguments),
                     f.new_literal_type_node(lit),
                 );
             }
+        }
+
+        if index > stopper && !is_identifier_text(export_name, LanguageVariant::STANDARD) {
+            // Type names can't reference exports with string literal names, so these
+            // chains reach a value, as in (typeof ns)["a b"]
+            let mut lhs = self.create_access_from_symbol_chain(
+                b,
+                chain,
+                index - 1,
+                stopper,
+                override_type_arguments,
+            );
+            if !is_indexed_access_type_node(lhs) {
+                lhs = f.new_parenthesized_type_node(f.new_type_query_node(lhs, NodeList::NIL));
+            }
+            let lit = self.nb_new_string_literal(b, export_name);
+            return f.new_indexed_access_type_node(lhs, f.new_literal_type_node(lit));
         }
 
         let identifier = self.nb_new_identifier(b, &symbol_name, symbol);
@@ -1366,16 +1409,16 @@ impl Checker {
                 stopper,
                 override_type_arguments,
             );
-            if !p1_flags(b).intersects(NodeBuilderFlags::USE_INSTANTIATION_EXPRESSIONS)
-                || is_entity_name(lhs)
-                    && (type_parameter_nodes.is_nil() || type_parameter_nodes.nodes().is_empty())
-            {
-                return f.new_qualified_name(lhs, identifier);
+            if is_indexed_access_type_node(lhs) {
+                let lit = self.nb_new_string_literal(b, export_name);
+                return f.new_indexed_access_type_node(lhs, f.new_literal_type_node(lit));
             }
-            let access = self.create_access_expression(b, lhs);
-            let expr =
-                f.new_property_access_expression(access, Node::NIL, identifier, NodeFlags::NONE);
-            return self.create_expression_with_type_arguments(b, expr, type_parameter_nodes);
+            if p1_flags(b).intersects(NodeBuilderFlags::USE_INSTANTIATION_EXPRESSIONS)
+                && index < chain.len() - 1
+            {
+                set_display_type_arguments_if_any(&e, identifier, type_parameter_nodes);
+            }
+            return f.new_qualified_name(lhs, identifier);
         }
         identifier
     }
@@ -1408,7 +1451,7 @@ impl Checker {
         self.create_expression_from_symbol_chain(b, &chain, chain.len() - 1)
     }
 
-    // Go: checker/nodebuilderimpl.go:859 createExpressionFromSymbolChain
+    // Go: checker/nodebuilderimpl.go:876 createExpressionFromSymbolChain
     pub fn create_expression_from_symbol_chain(
         &mut self,
         b: &Rc<RefCell<NodeBuilderImpl>>,
@@ -1449,14 +1492,15 @@ impl Checker {
             let identifier = self.nb_new_identifier(b, &symbol_name, symbol);
             e.add_emit_flags(identifier, EmitFlags::NO_ASCII_ESCAPING);
             p1_add_length(b, 1 + go_len(&symbol_name));
+            set_display_type_arguments_if_any(&e, identifier, type_parameter_nodes);
             if index > 0 {
                 let left = self.create_expression_from_symbol_chain(b, chain, index - 1);
                 let result =
                     f.new_property_access_expression(left, Node::NIL, identifier, NodeFlags::NONE);
                 e.add_emit_flags(result, EmitFlags::NO_INDENTATION);
-                return self.create_expression_with_type_arguments(b, result, type_parameter_nodes);
+                return result;
             }
-            return self.create_expression_with_type_arguments(b, identifier, type_parameter_nodes);
+            return identifier;
         }
 
         if starts_with_square_bracket(&symbol_name) {
@@ -1471,7 +1515,7 @@ impl Checker {
             p1_add_length(b, go_len(&literal_text) + 2);
             expression =
                 self.nb_new_string_literal_ex(b, &literal_text, symbol_name.starts_with('\''));
-        } else if crate::jsnum::from_string(&symbol_name).to_string() == symbol_name {
+        } else if is_numeric_literal_name(&symbol_name) {
             // TODO: the follwing in strada would assert if the number is negative, but no such assertion exists here
             // Moreover, what's even guaranteeing the name *isn't* -1 here anyway? Needs double-checking.
             p1_add_length(b, go_len(&symbol_name));
@@ -1481,11 +1525,11 @@ impl Checker {
             p1_add_length(b, go_len(&symbol_name));
             expression = self.nb_new_identifier(b, &symbol_name, symbol);
             e.add_emit_flags(expression, EmitFlags::NO_ASCII_ESCAPING);
+            set_display_type_arguments_if_any(&e, expression, type_parameter_nodes);
         }
         p1_add_length(b, 2); // []
         let left = self.create_expression_from_symbol_chain(b, chain, index - 1);
-        let access = f.new_element_access_expression(left, Node::NIL, expression, NodeFlags::NONE);
-        self.create_expression_with_type_arguments(b, access, type_parameter_nodes)
+        f.new_element_access_expression(left, Node::NIL, expression, NodeFlags::NONE)
     }
 
     // Go: checker/nodebuilderimpl.go:937 getNameOfSymbolFromNameType

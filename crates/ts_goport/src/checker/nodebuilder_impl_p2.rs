@@ -1153,7 +1153,7 @@ impl Checker {
         self.type_parameters_to_type_parameter_declarations(b, symbol)
     }
 
-    // Go: checker/nodebuilderimpl.go:1710 typeParametersToTypeParameterDeclarations
+    // Go: checker/nodebuilderimpl.go:1732 typeParametersToTypeParameterDeclarations
     pub fn type_parameters_to_type_parameter_declarations(
         &mut self,
         b: &Nb,
@@ -1161,7 +1161,8 @@ impl Checker {
     ) -> Vec<Node> {
         let target_symbol = self.get_target_symbol(symbol);
         let target_flags = target_symbol.flags();
-        if target_flags.intersects(SymbolFlags::CLASS | SymbolFlags::INTERFACE | SymbolFlags::ALIAS)
+        if target_flags
+            .intersects(SymbolFlags::CLASS | SymbolFlags::INTERFACE | SymbolFlags::TYPE_ALIAS)
         {
             let mut results = Vec::new();
             let params = self.get_local_type_parameters_of_class_or_interface_or_type_alias(symbol);
@@ -1394,7 +1395,7 @@ impl Checker {
             .new_type_predicate_node(asserts_modifier, parameter_name, type_node)
     }
 
-    // Go: checker/nodebuilderimpl.go:1878 signatureToSignatureDeclarationHelper
+    // Go: checker/nodebuilderimpl.go:1900 signatureToSignatureDeclarationHelper
     pub fn signature_to_signature_declaration_helper(
         &mut self,
         b: &Nb,
@@ -1403,6 +1404,7 @@ impl Checker {
         options: Option<&SignatureToSignatureDeclarationOptions>,
     ) -> Node {
         let mut type_parameters: Vec<Node> = Vec::new();
+        let mut type_arguments: Vec<Node> = Vec::new();
 
         let (expanded_params, cleanup) = self.enter_signature_scope(b, signature);
         nb_add_approximate_length(b, 3);
@@ -1415,7 +1417,7 @@ impl Checker {
         {
             for parameter in signature.target().type_parameters() {
                 let instantiated = self.instantiate_type(parameter, signature.mapper());
-                type_parameters.push(self.type_to_type_node(b, instantiated));
+                type_arguments.push(self.type_to_type_node(b, instantiated));
             }
         } else {
             for parameter in signature.type_parameters() {
@@ -1603,10 +1605,10 @@ impl Checker {
             _ => panic!("Unhandled kind in signatureToSignatureDeclarationHelper"),
         };
 
-        // !!! TODO: Smuggle type arguments of signatures out for quickinfo
-        // if typeArguments != nil {
-        // 	node.TypeArguments = b.f.NewNodeList(typeArguments)
-        // }
+        if !type_arguments.is_empty() {
+            // The printer shows these in place of the type parameters.
+            e.set_display_type_arguments(node, f.new_node_list(&type_arguments));
+        }
 
         cleanup(self);
         node
