@@ -140,6 +140,14 @@ impl Checker {
             && self.flow_skip_test(reference, declared_type, flow_container, flow_node)
         {
             declared_type
+        } else if !explicit_flow_node && self.job.flow_types.get().is_some() {
+            self.flow_walk_once(
+                reference,
+                declared_type,
+                initial_type,
+                flow_container,
+                flow_node,
+            )
         } else {
             self.flow_walk(
                 reference,
