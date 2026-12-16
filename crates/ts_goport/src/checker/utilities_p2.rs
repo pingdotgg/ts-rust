@@ -134,7 +134,7 @@ pub fn get_containing_class_excluding_class_decorators(node: Node) -> Node {
 impl Checker {
     // Go: checker/utilities.go:1135 isThisTypeParameter
     pub fn is_this_type_parameter(&self, t: TypeId) -> bool {
-        t.flags().intersects(TypeFlags::TYPE_PARAMETER) && t.as_type_parameter().is_this_type()
+        t.flags().intersects(TypeFlags::TYPE_PARAMETER) && t.is_this_type()
     }
 }
 
