@@ -721,7 +721,7 @@ impl<'a> Scanner<'a> {
     // Go: scanner/scanner.go:300 ResetPos
     pub fn reset_pos(&mut self, pos: i32) {
         if pos < 0 {
-            panic!("Cannot reset token state to negative position");
+            crate::go_panic!("Cannot reset token state to negative position");
         }
         self.scanner_state.pos = pos;
         self.scanner_state.full_start_pos = pos;
@@ -1973,7 +1973,7 @@ impl<'a> Scanner<'a> {
     // Go: scanner/scanner.go:1054 ReScanAsteriskEqualsToken
     pub fn re_scan_asterisk_equals_token(&mut self) -> SyntaxKind {
         if self.scanner_state.token != SyntaxKind::AsteriskEqualsToken {
-            panic!("'ReScanAsteriskEqualsToken' should only be called on a '*='");
+            crate::go_panic!("'ReScanAsteriskEqualsToken' should only be called on a '*='");
         }
         self.scanner_state.pos = self.scanner_state.token_start + 1;
         self.scanner_state.token = SyntaxKind::EqualsToken;

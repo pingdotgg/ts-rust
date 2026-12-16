@@ -119,7 +119,7 @@ impl Checker {
                     .is_nil()
         {
             let t_symbol = t.symbol();
-            debug_assert!(t_symbol.flags().intersects(SymbolFlags::CONST_ENUM));
+            crate::go_assert!(t_symbol.flags().intersects(SymbolFlags::CONST_ENUM));
             let const_enum_declaration = t_symbol.value_declaration();
             // PORT: Go `c.program.GetProjectReferenceFromOutputDts(file.Path())` is a
             // Program method, ported as a free function; `Path()` reads the
@@ -496,7 +496,7 @@ impl Checker {
             SyntaxKind::JsxFragment => return self.check_jsx_fragment(node),
             SyntaxKind::JsxAttributes => return self.check_jsx_attributes(node, check_mode),
             SyntaxKind::JsxOpeningElement => {
-                panic!("Should never directly check a JsxOpeningElement")
+                crate::go_panic!("Should never directly check a JsxOpeningElement")
             }
             _ => {}
         }
@@ -1604,6 +1604,6 @@ impl Checker {
             }
             _ => {}
         }
-        panic!("Unhandled case in resolveSignature")
+        crate::go_panic!("Unhandled case in resolveSignature")
     }
 }

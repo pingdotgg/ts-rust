@@ -1430,7 +1430,7 @@ impl<'a> Parser<'a> {
         let jsdoc = self.jsdoc_scanner_info();
         let modifiers = self.parse_modifiers_for_constructor_type();
         let is_constructor_type = self.parse_optional(SyntaxKind::NewKeyword);
-        debug_assert!(
+        crate::go_assert!(
             modifiers.is_nil() || is_constructor_type,
             "Per isStartOfFunctionOrConstructorType, a function type cannot have modifiers."
         );

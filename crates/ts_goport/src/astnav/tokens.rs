@@ -293,8 +293,8 @@ fn get_token_at_position_unexported(
                         }
                         // PORT: Go `Kind.String()` prints "KindX"; this prints the
                         // Rust `Debug` name. Panic text only.
-                        panic!(
-                            "did not expect {:?} to have {:?} in its trivia",
+                        crate::go_panic!(
+                            "did not expect Kind{:?} to have Kind{:?} in its trivia",
                             current.kind(),
                             token
                         );
@@ -555,7 +555,7 @@ pub fn find_preceding_token_ex(
     };
     let result = find(node, source_file, position, exclude_js_doc);
     if result.is_some() && is_whitespace_only_jsx_text(result) {
-        panic!("Expected result to be a non-whitespace token.");
+        crate::go_panic!("Expected result to be a non-whitespace token.");
     }
     result
 }
@@ -844,8 +844,8 @@ pub fn find_next_token(previous_token: Node, parent: Node, file: Node) -> Node {
             }
             // PORT: Go `%s` of `Kind` prints "KindX"; this prints the Rust
             // `Debug` name. Panic text only.
-            panic!(
-                "Expected to find next token at {}, got token {:?} at {}",
+            crate::go_panic!(
+                "Expected to find next token at {}, got token Kind{:?} at {}",
                 previous_token.end(),
                 token,
                 token_full_start

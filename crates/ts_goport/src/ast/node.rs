@@ -978,7 +978,7 @@ impl Node {
             }
             let parent = descendant.parent();
             if parent.is_nil() && !is_source_file(descendant) {
-                panic!("descendant is not parented");
+                crate::go_panic!("descendant is not parented");
             }
             descendant = parent;
         }

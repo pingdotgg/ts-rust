@@ -115,7 +115,7 @@ impl Checker {
 
     // Go: checker/checker.go:2222 getImmediateAliasedSymbol
     pub fn get_immediate_aliased_symbol(&mut self, symbol: SymbolId) -> SymbolId {
-        debug_assert!(
+        crate::go_assert!(
             symbol.flags().intersects(SymbolFlags::ALIAS),
             "Should only get Alias here."
         );
@@ -125,7 +125,7 @@ impl Checker {
             if target.is_nil() {
                 let node = self.get_declaration_of_alias_symbol(symbol);
                 if node.is_nil() {
-                    panic!("Unexpected nil in getImmediateAliasedSymbol");
+                    crate::go_panic!("Unexpected nil in getImmediateAliasedSymbol");
                 }
                 target = self.get_target_of_alias_declaration(node);
             }

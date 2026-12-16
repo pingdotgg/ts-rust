@@ -221,8 +221,8 @@ impl Checker {
             _ => {}
         }
         // PORT: Go prints `node.Kind.String()`; the Rust kind name is the Debug text.
-        panic!(
-            "Unexpected node kind in isValidPropertyAccess: {:?}",
+        crate::go_panic!(
+            "Unexpected node kind in isValidPropertyAccess: Kind{:?}",
             node.kind()
         );
     }
@@ -663,7 +663,7 @@ impl Checker {
             }
             _ => {}
         }
-        panic!(
+        crate::go_panic!(
             "Unhandled case in getExportSpecifierLocalTargetSymbol, node should be ExportSpecifier | Identifier"
         );
     }
@@ -709,7 +709,7 @@ impl Checker {
             return (parameter_symbol, property_symbol);
         }
 
-        panic!(
+        crate::go_panic!(
             "There should exist two symbols, one as property declaration and one as parameter declaration"
         );
     }

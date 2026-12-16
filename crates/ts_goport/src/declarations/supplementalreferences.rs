@@ -59,7 +59,7 @@ impl SupplementalReferencesTransformer {
                 &declaration_path,
                 self.host.use_case_sensitive_file_names(),
             ) else {
-                panic!(
+                crate::go_panic!(
                     "supplemental declaration output must share a root with the primary declaration"
                 );
             };

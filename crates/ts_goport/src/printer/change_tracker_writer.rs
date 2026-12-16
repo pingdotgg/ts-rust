@@ -249,7 +249,7 @@ impl AssignPositions<'_> {
         }
         if nodes.is_nil() {
             // Debug.assert(nodes);
-            panic!("if nodes is nil, visited should not be nil");
+            crate::go_panic!("if nodes is nil, visited should not be nil");
         }
         // clone nodearray if necessary
         // PORT: Go clones the list when `visited == nodes` and then sets

@@ -515,7 +515,7 @@ impl<'a> Parser<'a> {
         script_kind: ScriptKind,
     ) {
         if script_kind == ScriptKind::UNKNOWN {
-            panic!(
+            crate::go_panic!(
                 "ScriptKind must be specified when parsing source file: {}",
                 opts.file_name
             );
@@ -730,7 +730,7 @@ impl<'a> Parser<'a> {
         let eof = self.parse_token_node();
         self.with_js_doc(eof, end_js_doc);
         if eof.kind() != SyntaxKind::EndOfFile {
-            panic!("Expected end of file token from scanner.");
+            crate::go_panic!("Expected end of file token from scanner.");
         }
         if !self.reparse_list.is_empty() {
             statements.extend(self.reparse_list.drain(..));
@@ -842,7 +842,9 @@ impl<'a> Parser<'a> {
     // Go: parser.go:517 reparseTopLevelAwait
     pub fn reparse_top_level_await(&mut self, source_file: Node) -> Node {
         if self.possible_await_spans.len() % 2 == 1 {
-            panic!("possibleAwaitSpans malformed: odd number of indices, not paired into spans.");
+            crate::go_panic!(
+                "possibleAwaitSpans malformed: odd number of indices, not paired into spans."
+            );
         }
         let source_statements = source_file.statement_list().nodes();
         let mut statements: Vec<Node> = Vec::new();
@@ -1253,7 +1255,7 @@ impl<'a> Parser<'a> {
                     args![],
                 );
             }
-            PC::Count => panic!("Unhandled case in parsingContextErrors"),
+            PC::Count => crate::go_panic!("Unhandled case in parsingContextErrors"),
         }
     }
 
@@ -1374,7 +1376,7 @@ impl<'a> Parser<'a> {
             }
             PC::JsxChildren => true,
             PC::JsDocComment => true,
-            PC::Count => panic!("Unhandled case in isListElement"),
+            PC::Count => crate::go_panic!("Unhandled case in isListElement"),
         }
     }
 
@@ -1465,7 +1467,7 @@ impl<'a> Parser<'a> {
             return true;
         }
         if !is_keyword_or_punctuation(kind) {
-            panic!("Invalid JSDoc kind: expected keyword or punctuation");
+            crate::go_panic!("Invalid JSDoc kind: expected keyword or punctuation");
         }
         self.parse_error_at_current_token(diag::X_0_expected, args![token_to_string(kind)]);
         false
@@ -1589,7 +1591,7 @@ impl<'a> Parser<'a> {
         let mut optional = self.parse_optional_token_js_doc(kind);
         if optional.is_nil() {
             if !is_keyword_or_punctuation(kind) {
-                panic!("expected keyword or punctuation");
+                crate::go_panic!("expected keyword or punctuation");
             }
             self.parse_error_at_current_token(diag::X_0_expected, args![token_to_string(kind)]);
             let pos = self.node_pos();
@@ -1803,7 +1805,7 @@ impl<'a> Parser<'a> {
             let missing = self.factory.new_missing_declaration(modifiers);
             return self.finish_node(missing, pos);
         }
-        panic!("Unhandled case in parseDeclarationWorker");
+        crate::go_panic!("Unhandled case in parseDeclarationWorker");
     }
 
     // Go: parser.go:1197 isLetDeclaration

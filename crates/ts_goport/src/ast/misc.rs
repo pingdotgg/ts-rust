@@ -1725,11 +1725,11 @@ mod tests {
     fn unhandled_type_node_panic_names_the_go_kind() {
         let f = NodeFactory::new();
         let name = f.new_identifier("x");
-        let payload = std::panic::catch_unwind(AssertUnwindSafe(|| get_type_node_precedence(name)))
-            .expect_err("no panic");
         assert_eq!(
-            payload.downcast_ref::<String>().map(String::as_str),
-            Some("unhandled TypeNode: KindIdentifier")
+            crate::core::go_panic_text(|| {
+                let _ = get_type_node_precedence(name);
+            }),
+            "unhandled TypeNode: KindIdentifier"
         );
     }
 }

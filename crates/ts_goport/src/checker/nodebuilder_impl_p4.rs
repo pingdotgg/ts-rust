@@ -399,7 +399,7 @@ impl Checker {
                         f.new_literal_type_node(lit),
                     );
                 } else {
-                    panic!("Unhandled type node kind returned from `symbolToTypeNode`.");
+                    crate::go_panic!("Unhandled type node kind returned from `symbolToTypeNode`.");
                 }
             }
             if !t_flags.intersects(TypeFlags::UNION)
@@ -550,7 +550,7 @@ impl Checker {
         let object_flags = t.object_flags();
 
         if object_flags.intersects(ObjectFlags::REFERENCE) {
-            debug_assert!(t.flags().intersects(TypeFlags::OBJECT));
+            crate::go_assert!(t.flags().intersects(TypeFlags::OBJECT));
             // When expanding, expand type references to their structural form
             if self.should_expand_type(b, t, false /*isAlias*/) {
                 ctx.borrow_mut().depth += 1;
@@ -676,7 +676,7 @@ impl Checker {
             }
         }
         if object_flags.intersects(ObjectFlags::ANONYMOUS | ObjectFlags::MAPPED) {
-            debug_assert!(t.flags().intersects(TypeFlags::OBJECT));
+            crate::go_assert!(t.flags().intersects(TypeFlags::OBJECT));
             // The type is an object literal type.
             return self.create_anonymous_type_node(b, t);
         }
@@ -743,7 +743,7 @@ impl Checker {
             }
         }
 
-        panic!("Should be unreachable.");
+        crate::go_panic!("Should be unreachable.");
     }
 
     // Go: checker/nodebuilderimpl.go:3694 newStringLiteral
@@ -823,7 +823,7 @@ impl Checker {
         {
             f.deep_clone_node(node)
         } else {
-            panic!("unexpected access node kind: {:?}", node.kind())
+            crate::go_panic!("unexpected access node kind: Kind{:?}", node.kind())
         }
     }
 

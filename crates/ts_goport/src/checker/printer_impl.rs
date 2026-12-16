@@ -207,7 +207,7 @@ impl Checker {
         };
         self.serialization_level -= 1;
         if type_node.is_nil() {
-            panic!("should always get typenode");
+            crate::go_panic!("should always get typenode");
         }
         // The unresolved type gets a synthesized comment on `any` to hint to users that it's not a plain `any`.
         // Otherwise, we always strip comments out.

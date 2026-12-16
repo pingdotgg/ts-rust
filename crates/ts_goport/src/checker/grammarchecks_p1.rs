@@ -127,7 +127,7 @@ impl Checker {
                 reg_exp_scanner.re_scan_slash_token(true) == SyntaxKind::RegularExpressionLiteral;
             reg_exp_scanner.set_text("");
             reg_exp_scanner.set_on_error(None);
-            debug_assert!(token_is_regular_expression_literal);
+            crate::go_assert!(token_is_regular_expression_literal);
 
             // Replay of the Go `SetOnError` callback. `last_error` is Go
             // `lastError`: its position, its length, and the stored diagnostic
@@ -414,7 +414,7 @@ impl Checker {
                 // if we've already seen leading decorators and leading modifiers, then trailing decorators are an invalid position
                 if has_leading_decorators && flags.intersects(ModifierFlags::MODIFIER) {
                     if first_decorator.is_nil() {
-                        panic!("Expected firstDecorator to be set");
+                        crate::go_panic!("Expected firstDecorator to be set");
                     }
                     let source_file = get_source_file_of_node(modifier);
                     if !self.has_parse_diagnostics(source_file) {
@@ -1191,7 +1191,7 @@ impl Checker {
                     SyntaxKind::EnumDeclaration => {
                         self.find_first_modifier_except(node, SyntaxKind::ConstKeyword)
                     }
-                    _ => panic!("Unhandled case in findFirstIllegalModifier."),
+                    _ => crate::go_panic!("Unhandled case in findFirstIllegalModifier."),
                 }
             }
         }
@@ -1693,7 +1693,7 @@ impl Checker {
                     seen_extends_clause = true;
                 } else {
                     if heritage_clause.token() != SyntaxKind::ImplementsKeyword {
-                        panic!("Unexpected token {:?}", heritage_clause.token());
+                        crate::go_panic!("Unexpected token \"Kind{:?}\"", heritage_clause.token());
                     }
                     if seen_implements_clause {
                         return self.grammar_error_on_first_token(

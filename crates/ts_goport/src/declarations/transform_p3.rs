@@ -385,7 +385,10 @@ impl DeclarationTransformer<'_> {
             SyntaxKind::VariableStatement => self.transform_variable_statement(input),
             SyntaxKind::EnumDeclaration => self.transform_enum_declaration(input),
             // Anything left unhandled is an error, so this should be unreachable
-            kind => panic!("Unhandled top-level node in declaration emit: {:?}", kind),
+            kind => crate::go_panic!(
+                "Unhandled top-level node in declaration emit: \"Kind{:?}\"",
+                kind
+            ),
         };
 
         self.enclosing_declaration = previous_enclosing_declaration;

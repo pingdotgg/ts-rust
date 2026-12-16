@@ -1938,7 +1938,7 @@ impl Checker {
                         // reasoning about what went wrong.
                         let error_node = r.borrow().error_node;
                         if error_node.is_nil() {
-                            panic!("No errorNode in hasExcessProperties");
+                            crate::go_panic!("No errorNode in hasExcessProperties");
                         }
                         if is_jsx_attributes(error_node)
                             || is_jsx_opening_like_element(error_node)

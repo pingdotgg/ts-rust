@@ -418,7 +418,7 @@ impl EmitContext {
         let left = self.prologue_ends(statements);
         let right = self.prologue_ends(declarations);
         if right[3] != declarations.len() {
-            panic!("Expected declarations to be valid standard or custom prologues");
+            crate::go_panic!("Expected declarations to be valid standard or custom prologues");
         }
 
         let f = self.factory();
@@ -578,7 +578,7 @@ impl EmitContext {
     // Go: printer/emitcontext.go:433 SetOriginalEx
     pub fn set_original_ex(&self, node: Node, original: Node, allow_overwrite: bool) {
         if original.is_nil() {
-            panic!("Original cannot be nil.");
+            crate::go_panic!("Original cannot be nil.");
         }
 
         // PERF: one lookup of `node`, not a get and an insert.
@@ -938,7 +938,7 @@ impl EmitContext {
     // Go: printer/emitcontext.go:676 RequestEmitHelper
     pub fn request_emit_helper(&self, helper: EmitHelperRef) {
         if helper.scoped {
-            panic!("Cannot request a scoped emit helper");
+            crate::go_panic!("Cannot request a scoped emit helper");
         }
         for h in helper.dependencies.iter() {
             self.request_emit_helper(h);
@@ -985,7 +985,7 @@ impl EmitContext {
     pub fn set_external_helpers_module_name(&self, node: Node, name: Node) {
         let parse_node = self.parse_node(node);
         if parse_node.is_nil() {
-            panic!(
+            crate::go_panic!(
                 "Node must be a parse tree node or have an Original pointer to a parse tree node."
             );
         }
@@ -1250,7 +1250,7 @@ impl EmitContext {
         self.start_lexical_environment();
         let updated = self.visit_embedded_statement(body, visitor);
         if updated.is_nil() {
-            panic!("Expected visitor to return a statement.");
+            crate::go_panic!("Expected visitor to return a statement.");
         }
 
         let mut statements = self.end_lexical_environment();
@@ -1419,7 +1419,7 @@ impl Originals {
                 entry.insert(original);
             }
             Entry::Occupied(entry) if *entry.get() != original => {
-                panic!("Original node already set.")
+                crate::go_panic!("Original node already set.")
             }
             Entry::Occupied(_) => {}
         }

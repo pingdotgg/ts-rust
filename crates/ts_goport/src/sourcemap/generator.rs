@@ -362,7 +362,7 @@ impl Generator {
         } else {
             if self.last_generated_line != self.pending_generated_line {
                 // panic rather than error as an invariant has been violated
-                panic!("generatedLine cannot backtrack");
+                crate::go_panic!("generatedLine cannot backtrack");
             }
             // Emit comma to separate the entry
             if self.has_last {

@@ -74,10 +74,14 @@ impl JsxTransformer<'_> {
             SyntaxKind::JsxSelfClosingElement => return self.visit_jsx_self_closing_element(node),
             SyntaxKind::JsxFragment => return self.visit_jsx_fragment(node),
             SyntaxKind::JsxOpeningElement => {
-                panic!("JsxOpeningElement should not be visited, handled in visitJsxElement")
+                crate::go_panic!(
+                    "JsxOpeningElement should not be visited, handled in visitJsxElement"
+                )
             }
             SyntaxKind::JsxOpeningFragment => {
-                panic!("JsxOpeningFragment should not be visited, handled in visitJsxFragment")
+                crate::go_panic!(
+                    "JsxOpeningFragment should not be visited, handled in visitJsxFragment"
+                )
             }
             SyntaxKind::JsxText => {
                 self.set_in_child(false);
@@ -451,8 +455,8 @@ impl JsxTransformer<'_> {
                 f.create_expression_from_entity_name(tag_name)
             }
         } else {
-            panic!(
-                "unhandled node kind passed to getTagName: {:?}",
+            crate::go_panic!(
+                "unhandled node kind passed to getTagName: Kind{:?}",
                 node.kind()
             )
         }
@@ -686,8 +690,8 @@ impl JsxTransformer<'_> {
             self.set_in_child(false);
             return self.visit(node);
         }
-        panic!(
-            "Unhandled node kind found in jsx initializer: {:?}",
+        crate::go_panic!(
+            "Unhandled node kind found in jsx initializer: Kind{:?}",
             node.kind()
         )
     }

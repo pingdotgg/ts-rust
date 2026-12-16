@@ -147,7 +147,7 @@ impl Checker {
         chain: &[SymbolId],
         index: i32,
     ) -> NodeList {
-        debug_assert!(!chain.is_empty() && 0 <= index && (index as usize) < chain.len());
+        crate::go_assert!(!chain.is_empty() && 0 <= index && (index as usize) < chain.len());
         let symbol = chain[index as usize];
         // Go keys the list by `ast.GetSymbolId(symbol)`, which gives the
         // symbol its global id (`get_symbol_id`).
@@ -225,7 +225,7 @@ impl Checker {
                 yield_module_symbol,
             );
             chain = res;
-            debug_assert!(!chain.is_empty());
+            crate::go_assert!(!chain.is_empty());
         } else {
             chain.push(symbol);
         }
@@ -516,7 +516,7 @@ impl Checker {
                 false, /*forAutoImports*/
             )
         };
-        debug_assert!(!module_specifiers_result.specifiers.is_empty());
+        crate::go_assert!(!module_specifiers_result.specifiers.is_empty());
         let mut result = ModuleSpecifierResult {
             specifier: module_specifiers_result.specifiers[0].clone(),
             import_attributes_type: TypeId::NIL,
@@ -887,7 +887,7 @@ impl Checker {
 
     // Go: checker/nodebuilderimpl.go:1544 createMappedTypeNodeFromType
     pub fn create_mapped_type_node_from_type(&mut self, b: &Nb, t: TypeId) -> Node {
-        debug_assert!(t.flags().intersects(TypeFlags::OBJECT));
+        crate::go_assert!(t.flags().intersects(TypeFlags::OBJECT));
         let e = nb_e(b);
         let declaration = t.as_mapped_type().declaration();
         let mut readonly_token = Node::NIL;
@@ -1599,7 +1599,7 @@ impl Checker {
                 Node::NIL, // equalsGreaterThanToken
                 f.new_block(f.new_node_list(&[]), false),
             ),
-            _ => panic!("Unhandled kind in signatureToSignatureDeclarationHelper"),
+            _ => crate::go_panic!("Unhandled kind in signatureToSignatureDeclarationHelper"),
         };
 
         // !!! TODO: Smuggle type arguments of signatures out for quickinfo

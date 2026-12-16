@@ -221,7 +221,7 @@ pub(crate) fn get_js_extension_for_file(
 ) -> &'static str {
     let result = deps::try_get_js_extension_for_file(file_name, options);
     if result.is_empty() {
-        panic!(
+        crate::go_panic!(
             "Extension {} is unsupported:: FileName:: {}",
             extension_from_path(file_name),
             file_name
@@ -235,7 +235,7 @@ pub(crate) fn get_js_extension_for_file(
 fn extension_from_path(path: &str) -> &'static str {
     let ext = tspath::try_get_extension_from_path(path);
     if ext.is_empty() {
-        panic!("File {path} has unknown extension.");
+        crate::go_panic!("File {path} has unknown extension.");
     }
     ext
 }

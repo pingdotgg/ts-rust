@@ -605,7 +605,7 @@ pub fn get_property_name_for_property_name_node(name: Node) -> &'static str {
             }
             INTERNAL_SYMBOL_NAME_MISSING.as_str()
         }
-        _ => panic!("Unhandled case in getPropertyNameForPropertyNameNode"),
+        _ => crate::go_panic!("Unhandled case in getPropertyNameForPropertyNameNode"),
     }
 }
 
@@ -662,7 +662,7 @@ pub fn is_template_literal_token(node: Node) -> bool {
 
 // Go: ast/utilities.go:3366 GetExternalModuleImportEqualsDeclarationExpression
 pub fn get_external_module_import_equals_declaration_expression(node: Node) -> Node {
-    debug_assert!(is_external_module_import_equals_declaration(node));
+    crate::go_assert!(is_external_module_import_equals_declaration(node));
     node.module_reference().expression()
 }
 
@@ -740,7 +740,7 @@ pub fn replace_modifiers(factory: &NodeFactory, node: Node, modifier_array: Modi
         | SyntaxKind::ImportDeclaration
         | SyntaxKind::ExportAssignment
         | SyntaxKind::ExportDeclaration => factory.update_modifiers(node, modifier_array),
-        kind => panic!(
+        kind => crate::go_panic!(
             "Node that does not have modifiers tried to have modifier replaced: {}",
             i32::from(kind.0)
         ),

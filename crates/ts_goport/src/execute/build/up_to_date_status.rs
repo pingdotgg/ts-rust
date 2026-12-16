@@ -156,7 +156,7 @@ impl UpToDateStatus {
     // Go: build/uptodatestatus.go:120 (*upToDateStatus).oldestOutputFileName
     pub fn oldest_output_file_name(&self) -> String {
         if !self.is_pseudo_build() && self.kind != UpToDateStatusType::UpToDate {
-            panic!("only valid for up to date status of pseudo-build or up to date");
+            crate::go_panic!("only valid for up to date status of pseudo-build or up to date");
         }
 
         if let Some(input_output_file_and_time) = self.input_output_file_and_time() {

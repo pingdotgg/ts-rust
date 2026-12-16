@@ -1217,7 +1217,7 @@ impl Checker {
                     || !self.share_signatures(types[i], types[index_with_length_over_one])
                 {
                     let signature = signatures[0];
-                    debug_assert!(
+                    crate::go_assert!(
                         signature.is_some(),
                         "getUnionSignatures bails early on empty signature lists and should not have empty lists on second pass"
                     );

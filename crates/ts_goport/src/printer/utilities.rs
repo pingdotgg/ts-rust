@@ -422,7 +422,7 @@ pub(crate) fn get_literal_text(
             Cow::Borrowed(node.text())
         }
 
-        _ => panic!("Unsupported LiteralLikeNode"),
+        _ => crate::go_panic!("Unsupported LiteralLikeNode"),
     }
 }
 
@@ -650,7 +650,7 @@ pub(crate) fn get_containing_node_array(node: Node) -> NodeList {
             } else {
                 // Go `%#v` of a Kind (an int16 with no `GoString` method) is
                 // the number.
-                panic!("Unexpected TypeParameter parent: {}", parent.kind().0);
+                crate::go_panic!("Unexpected TypeParameter parent: {}", parent.kind().0);
             }
         }
 
@@ -1273,7 +1273,6 @@ mod tests {
     #[test]
     fn unexpected_type_parameter_parent_panic_prints_the_kind_number() {
         use crate::frontend::parser::{SourceFileParseOptions, parse_source_file};
-        use std::panic::AssertUnwindSafe;
         let opts = SourceFileParseOptions {
             file_name: "/mapped.ts".to_string(),
             ..Default::default()
@@ -1281,13 +1280,11 @@ mod tests {
         let root = parse_source_file(&opts, "type M = { [K in string]: K };", ScriptKind::TS).root;
         let alias = root.statements().iter().next().expect("the alias");
         let type_parameter = alias.type_().type_parameter();
-        let payload = std::panic::catch_unwind(AssertUnwindSafe(|| {
-            get_containing_node_array(type_parameter)
-        }))
-        .expect_err("no panic");
         assert_eq!(
-            payload.downcast_ref::<String>().map(String::as_str),
-            Some("Unexpected TypeParameter parent: 202")
+            crate::core::go_panic_text(|| {
+                get_containing_node_array(type_parameter);
+            }),
+            "Unexpected TypeParameter parent: 202"
         );
     }
 

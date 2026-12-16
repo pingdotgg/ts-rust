@@ -580,7 +580,7 @@ impl Checker {
             SyntaxKind::Parameter | SyntaxKind::JsDocParameterTag => {
                 self.requires_adding_implicit_undefined_worker(declaration, enclosing_declaration)
             }
-            _ => panic!("Node cannot possibly require adding undefined"),
+            _ => crate::go_panic!("Node cannot possibly require adding undefined"),
         }
     }
 }

@@ -31,7 +31,7 @@ impl Checker {
 
     // Go: checker/checker.go:19076 getOptionalType
     pub fn get_optional_type(&mut self, t: TypeId, is_property: bool) -> TypeId {
-        debug_assert!(self.strict_null_checks);
+        crate::go_assert!(self.strict_null_checks);
         let missing_or_undefined = if is_property {
             self.undefined_or_missing_type
         } else {
@@ -323,7 +323,7 @@ impl Checker {
                 .find_alias_symbol_links(as_symbol(r.target))
                 .alias_target()
                 .is_some(),
-            _ => panic!("Unhandled case in typeResolutionHasProperty"),
+            _ => crate::go_panic!("Unhandled case in typeResolutionHasProperty"),
         }
     }
 
@@ -1083,14 +1083,14 @@ impl Checker {
             } else if object_flags.intersects(ObjectFlags::MAPPED) {
                 self.resolve_mapped_type_members(t);
             } else {
-                panic!("Unhandled case in resolveStructuredTypeMembers");
+                crate::go_panic!("Unhandled case in resolveStructuredTypeMembers");
             }
         } else if flags.intersects(TypeFlags::UNION) {
             self.resolve_union_type_members(t);
         } else if flags.intersects(TypeFlags::INTERSECTION) {
             self.resolve_intersection_type_members(t);
         } else {
-            panic!("Unhandled case in resolveStructuredTypeMembers");
+            crate::go_panic!("Unhandled case in resolveStructuredTypeMembers");
         }
         self.members_in_progress -= 1;
         if shows_part {
@@ -1293,7 +1293,7 @@ impl Checker {
                     self.resolve_base_types_of_interface(t);
                 }
             } else {
-                panic!("Unhandled case in getBaseTypes");
+                crate::go_panic!("Unhandled case in getBaseTypes");
             }
             if !self.pop_type_resolution() {
                 for declaration in t_symbol.declarations() {

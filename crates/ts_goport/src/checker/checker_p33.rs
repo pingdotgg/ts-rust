@@ -347,7 +347,7 @@ impl Checker {
             }
             return self.factory.new_node_slice(&args);
         }
-        panic!("Decorator signature not found")
+        crate::go_panic!("Decorator signature not found")
     }
 
     // Go: checker/checker.go:30799 getDecoratorCallSignature
@@ -828,7 +828,7 @@ impl Checker {
         } else if is_property_declaration(node) {
             self.new_class_field_decorator_context_type(this_type, value_type)
         } else {
-            panic!("Unhandled case in createClassMemberDecoratorContextTypeForNode")
+            crate::go_panic!("Unhandled case in createClassMemberDecoratorContextTypeForNode")
         };
         let override_type =
             self.get_class_member_decorator_context_override_type(name_type, is_private, is_static);

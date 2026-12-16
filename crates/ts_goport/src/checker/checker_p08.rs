@@ -232,7 +232,7 @@ impl Checker {
             } else {
                 node
             };
-            debug_assert!(node.kind() != SyntaxKind::NamespaceExport);
+            crate::go_assert!(node.kind() != SyntaxKind::NamespaceExport);
             if is_export_specifier(node) {
                 // PORT: Go mutates the diagnostic returned by `c.error` after it
                 // was added. `Diagnostic` is owned here, so this builds it,
@@ -345,7 +345,7 @@ impl Checker {
                     | SyntaxKind::ImportSpecifier
                     | SyntaxKind::ImportEqualsDeclaration => {
                         if self.compiler_options.verbatim_module_syntax.is_true() {
-                            debug_assert!(
+                            crate::go_assert!(
                                 node.name().is_some(),
                                 "An ImportClause with a symbol should have a name"
                             );
@@ -726,7 +726,10 @@ impl Checker {
             }
             return result;
         }
-        panic!("Unhandled case in getDeclarationSpaces: {:?}", node.kind());
+        crate::go_panic!(
+            "Unhandled case in getDeclarationSpaces: Kind{:?}",
+            node.kind()
+        );
     }
 
     // Go: checker/checker.go:7200 checkTypeParameters
@@ -843,7 +846,7 @@ impl Checker {
                 SyntaxKind::InferType => {
                     self.check_unused_infer_type_parameter(node);
                 }
-                _ => panic!("Unhandled case in checkUnusedIdentifiers"),
+                _ => crate::go_panic!("Unhandled case in checkUnusedIdentifiers"),
             }
         }
     }
@@ -892,7 +895,7 @@ impl Checker {
         } else if kind == UnusedKind::PARAMETER {
             self.compiler_options.no_unused_parameters.is_true()
         } else {
-            panic!("Unhandled case in unusedIsError")
+            crate::go_panic!("Unhandled case in unusedIsError")
         }
     }
 
@@ -954,7 +957,7 @@ impl Checker {
                 | SyntaxKind::JsTypeAliasDeclaration => {
                     // Can't be private
                 }
-                _ => panic!("Unhandled case in checkUnusedClassMembers"),
+                _ => crate::go_panic!("Unhandled case in checkUnusedClassMembers"),
             }
         }
     }
@@ -1266,7 +1269,7 @@ impl Checker {
             let symbol = self.get_symbol_of_declaration(node);
             if self.reference_kinds(symbol).is_empty() {
                 let wrapping_declaration = walk_up_binding_elements_and_patterns(node);
-                debug_assert!(
+                crate::go_assert!(
                     is_part_of_parameter_declaration(wrapping_declaration),
                     "Only parameter declaration should be checked here"
                 );

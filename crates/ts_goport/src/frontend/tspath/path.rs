@@ -1384,7 +1384,7 @@ pub fn get_relative_path_from_directory(
     options: &ComparePathsOptions,
 ) -> String {
     if (get_root_length(from_directory) > 0) != (get_root_length(to) > 0) {
-        panic!("paths must either both be absolute or both be relative");
+        crate::go_panic!("paths must either both be absolute or both be relative");
     }
     let path_components = get_path_components_relative_to(from_directory, to, options);
     get_path_from_path_components(&path_components)
@@ -2165,7 +2165,7 @@ pub fn get_common_parents(
     options: &ComparePathsOptions,
 ) -> (Vec<String>, FxHashSet<String>) {
     if min_components < 1 {
-        panic!("minComponents must be at least 1");
+        crate::go_panic!("minComponents must be at least 1");
     }
     if paths.is_empty() {
         return (Vec::new(), FxHashSet::default());

@@ -515,7 +515,7 @@ impl Checker {
             .intersects(SymbolFlags::FUNCTION_SCOPED_VARIABLE)
         {
             if !is_identifier(name) {
-                panic!("Identifier expected");
+                crate::go_panic!("Identifier expected");
             }
             let local_declaration_symbol = self.resolve_name(
                 node,
@@ -670,7 +670,7 @@ impl Checker {
             SyntaxKind::MethodDeclaration | SyntaxKind::GetAccessor | SyntaxKind::SetAccessor => {
                 diag::Decorator_function_return_type_0_is_not_assignable_to_type_1
             }
-            _ => panic!("Unhandled case in checkDecorator"),
+            _ => crate::go_panic!("Unhandled case in checkDecorator"),
         };
         self.check_type_assignable_to(
             return_type,
@@ -1227,7 +1227,7 @@ impl IterationTypes {
             IterationTypeKind::YIELD => self.yield_type,
             IterationTypeKind::RETURN => self.return_type,
             IterationTypeKind::NEXT => self.next_type,
-            _ => panic!("Unhandled case in getType(IterationTypeKind)"),
+            _ => crate::go_panic!("Unhandled case in getType(IterationTypeKind)"),
         }
     }
 }

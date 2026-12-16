@@ -1189,7 +1189,7 @@ impl Printer {
     // Go: printer.go:4603 emitJSDocNode
     pub(crate) fn emit_js_doc_node(&mut self, _node: Node) {
         // !!!
-        panic!("not implemented");
+        crate::go_panic!("not implemented");
     }
 }
 
@@ -1353,7 +1353,6 @@ impl Printer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::panic::AssertUnwindSafe;
 
     // Go prints `Kind.String()` in an unhandled-kind panic
     // (printer/printer.go:4233 `panic(fmt.Sprintf("unhandled statement: %v", node.Kind))`).
@@ -1364,11 +1363,11 @@ mod tests {
         let specifier = f.new_string_literal("y", TokenFlags::NONE);
         let decl = f.new_js_import_declaration(ModifierList::NIL, Node::NIL, specifier, Node::NIL);
         let mut printer = new_printer(PrinterOptions::default(), PrintHandlers::default(), None);
-        let payload = std::panic::catch_unwind(AssertUnwindSafe(|| printer.emit(decl, Node::NIL)))
-            .expect_err("no panic");
         assert_eq!(
-            payload.downcast_ref::<String>().map(String::as_str),
-            Some("unhandled statement: KindJSImportDeclaration")
+            crate::core::go_panic_text(|| {
+                printer.emit(decl, Node::NIL);
+            }),
+            "unhandled statement: KindJSImportDeclaration"
         );
     }
 
@@ -1384,13 +1383,11 @@ mod tests {
         let operator = f.new_token(SyntaxKind::OpenBraceToken);
         let binary = f.new_binary_expression(ModifierList::NIL, left, Node::NIL, operator, right);
         let mut printer = new_printer(PrinterOptions::default(), PrintHandlers::default(), None);
-        let payload = std::panic::catch_unwind(AssertUnwindSafe(|| {
-            printer.get_binary_expression_precedence(binary)
-        }))
-        .expect_err("no panic");
         assert_eq!(
-            payload.downcast_ref::<String>().map(String::as_str),
-            Some("unhandled precedence: -1")
+            crate::core::go_panic_text(|| {
+                printer.get_binary_expression_precedence(binary);
+            }),
+            "unhandled precedence: -1"
         );
     }
 }

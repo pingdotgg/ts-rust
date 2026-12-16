@@ -1455,7 +1455,7 @@ pub fn compute_position_of_line_and_byte_offset(
     byte_offset: i32,
 ) -> i32 {
     if line < 0 || line as usize >= line_starts.len() {
-        panic!(
+        crate::go_panic!(
             "Bad line number. Line: {}, lineStarts.length: {}.",
             line,
             line_starts.len()

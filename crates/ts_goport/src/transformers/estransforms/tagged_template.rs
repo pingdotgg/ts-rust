@@ -159,7 +159,14 @@ fn get_raw_literal(f: &NodeFactory, node: Node) -> Node {
         let is_last = node.kind() == SyntaxKind::NoSubstitutionTemplateLiteral
             || node.kind() == SyntaxKind::TemplateTail;
         let end_len = if is_last { 1 } else { 2 };
-        text = text[1..text.len() - end_len].to_string();
+        // A missing template part has no source text: the Go slice panics.
+        let end = text.len().cast_signed() - end_len;
+        if end < 0 {
+            crate::go_panic!("runtime error: slice bounds out of range [:{end}]");
+        } else if end < 1 {
+            crate::go_panic!("runtime error: slice bounds out of range [1:{end}]");
+        }
+        text = text[1..end.cast_unsigned()].to_string();
     }
 
     // Newline normalization:

@@ -279,7 +279,7 @@ impl Checker {
             }
             _ => {}
         }
-        panic!("Unhandled case in getModuleSpecifierForImportOrExport");
+        crate::go_panic!("Unhandled case in getModuleSpecifierForImportOrExport");
     }
 }
 
@@ -292,8 +292,8 @@ pub fn get_module_specifier_from_node(node: Node) -> Node {
         SyntaxKind::ExportDeclaration => return node.module_specifier(),
         _ => {}
     }
-    panic!(
-        "Unhandled case in getModuleSpecifierFromNode: {:?}",
+    crate::go_panic!(
+        "Unhandled case in getModuleSpecifierFromNode: Kind{:?}",
         node.kind()
     );
 }
@@ -623,7 +623,7 @@ impl Checker {
                     if find_ancestor(location, is_emittable_import).is_some() {
                         let ts_extension = tspath::try_extract_ts_extension(module_reference);
                         if ts_extension.is_empty() {
-                            panic!(
+                            crate::go_panic!(
                                 "should be able to extract TS extension from string that passes IsDeclarationFileName"
                             );
                         }
@@ -654,7 +654,7 @@ impl Checker {
                             }
                         }
                         if ts_extension.is_empty() {
-                            panic!(
+                            crate::go_panic!(
                                 "should be able to extract TS extension from string when resolvedUsingTsExtension is true"
                             );
                         }
@@ -1593,7 +1593,7 @@ impl Checker {
             return false;
         }
         if !is_identifier(node.expression()) {
-            panic!("Expected identifier for require call");
+            crate::go_panic!("Expected identifier for require call");
         }
         // Make sure require is not a local function
         let resolved_require = self.resolve_name(
@@ -1722,8 +1722,8 @@ impl Checker {
             }
             _ => {}
         }
-        panic!(
-            "Unhandled case in getTargetOfAliasDeclaration: {:?}",
+        crate::go_panic!(
+            "Unhandled case in getTargetOfAliasDeclaration: Kind{:?}",
             node.kind()
         );
     }
@@ -1826,7 +1826,7 @@ impl Checker {
                     location,
                 );
             }
-            _ => panic!("Unknown entity name kind"),
+            _ => crate::go_panic!("Unknown entity name kind"),
         }
         if symbol.is_some() && symbol != self.unknown_symbol {
             if !node_is_synthesized(name)

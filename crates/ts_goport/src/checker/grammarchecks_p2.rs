@@ -70,7 +70,7 @@ impl Checker {
                             args![],
                         );
                     }
-                    token => panic!("Unexpected token {:?}", token),
+                    token => crate::go_panic!("Unexpected token \"Kind{:?}\"", token),
                 }
 
                 // Grammar checking heritageClause inside class declaration
@@ -123,7 +123,7 @@ impl Checker {
                 && node.kind() != SyntaxKind::FunctionExpression
                 && node.kind() != SyntaxKind::MethodDeclaration
             {
-                panic!("Unexpected node kind {:?}", node.kind());
+                crate::go_panic!("Unexpected node kind \"Kind{:?}\"", node.kind());
             }
             if node.flags().intersects(NodeFlags::AMBIENT) {
                 return self.grammar_error_on_node(
@@ -313,7 +313,7 @@ impl Checker {
                 SyntaxKind::SetAccessor => {
                     current_kind = DeclarationMeaning::SET_ACCESSOR;
                 }
-                kind => panic!("Unexpected node kind {:?}", kind),
+                kind => crate::go_panic!("Unexpected node kind \"Kind{:?}\"", kind),
             }
 
             if !in_destructuring {
@@ -692,7 +692,7 @@ impl Checker {
 
             let parameter = get_set_accessor_value_parameter(accessor);
             if parameter.is_nil() {
-                panic!("Return value does not match parameter count assertion.");
+                crate::go_panic!("Return value does not match parameter count assertion.");
             }
             if parameter.dot_dot_dot_token().is_some() {
                 return self.grammar_error_on_node(
@@ -1417,7 +1417,7 @@ impl Checker {
                 } else if block_scope_kind == NodeFlags::AWAIT_USING {
                     "await using"
                 } else {
-                    panic!("Unknown BlockScope flag")
+                    crate::go_panic!("Unknown BlockScope flag")
                 };
                 self.error(
                     node,

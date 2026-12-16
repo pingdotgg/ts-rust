@@ -336,7 +336,7 @@ impl ToBuildInfo<'_> {
                     if lib_file
                         .is_none_or(|lib_file| lib_file.replaced || stored_name != lib_file.name)
                     {
-                        panic!(
+                        crate::go_panic!(
                             "File name at index {} does not match expected relative path or libName: {} != {}",
                             file_id.0 - 1,
                             stored_name,

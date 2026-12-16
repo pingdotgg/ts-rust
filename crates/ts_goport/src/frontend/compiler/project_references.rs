@@ -955,17 +955,17 @@ impl Fs for ProjectReferenceDtsFakingVfs {
 
     // Go: projectreferencedtsfakinghost.go:75 (*projectReferenceDtsFakingVfs).WriteFile
     fn write_file(&self, _path: &str, _data: &str) -> Result<(), FsError> {
-        panic!("should not be called by resolver")
+        crate::go_panic!("should not be called by resolver")
     }
 
     // Go: projectreferencedtsfakinghost.go:80 (*projectReferenceDtsFakingVfs).AppendFile
     fn append_file(&self, _path: &str, _data: &str) -> Result<(), FsError> {
-        panic!("should not be called by resolver")
+        crate::go_panic!("should not be called by resolver")
     }
 
     // Go: projectreferencedtsfakinghost.go:85 (*projectReferenceDtsFakingVfs).Remove
     fn remove(&self, _path: &str) -> Result<(), FsError> {
-        panic!("should not be called by resolver")
+        crate::go_panic!("should not be called by resolver")
     }
 
     // Go: projectreferencedtsfakinghost.go:90 (*projectReferenceDtsFakingVfs).Chtimes
@@ -975,7 +975,7 @@ impl Fs for ProjectReferenceDtsFakingVfs {
         _a_time: Option<SystemTime>,
         _m_time: Option<SystemTime>,
     ) -> Result<(), FsError> {
-        panic!("should not be called by resolver")
+        crate::go_panic!("should not be called by resolver")
     }
 
     // Go: projectreferencedtsfakinghost.go:95 (*projectReferenceDtsFakingVfs).DirectoryExists
@@ -989,12 +989,12 @@ impl Fs for ProjectReferenceDtsFakingVfs {
 
     // Go: projectreferencedtsfakinghost.go:104 (*projectReferenceDtsFakingVfs).GetAccessibleEntries
     fn get_accessible_entries(&self, _path: &str) -> Entries {
-        panic!("should not be called by resolver")
+        crate::go_panic!("should not be called by resolver")
     }
 
     // Go: projectreferencedtsfakinghost.go:109 (*projectReferenceDtsFakingVfs).Stat
     fn stat(&self, _path: &str) -> Option<FileInfo> {
-        panic!("should not be called by resolver")
+        crate::go_panic!("should not be called by resolver")
     }
 
     // Go: projectreferencedtsfakinghost.go:114 (*projectReferenceDtsFakingVfs).Realpath

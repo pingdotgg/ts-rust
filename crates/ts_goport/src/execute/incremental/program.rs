@@ -560,7 +560,9 @@ impl Program {
         let options = snapshot.options;
         let path = source_file_info(file).path().clone();
         let Some(cached_diagnostics) = snapshot.semantic_diagnostics_per_file.get_mut(&path) else {
-            panic!("After handling all the affected files, there shouldnt be more changes");
+            crate::go_panic!(
+                "After handling all the affected files, there shouldnt be more changes"
+            );
         };
         let diagnostics = cached_diagnostics.get_diagnostics(file);
         drop(snapshot);
@@ -783,7 +785,7 @@ impl Program {
             };
         let text = match marshal_build_info(&build_info) {
             Ok(text) => text,
-            Err(err) => panic!("Failed to marshal build info: {err}"),
+            Err(err) => crate::go_panic!("Failed to marshal build info: {err}"),
         };
         let err = if let Some(write_file) = &options.write_file {
             write_file(

@@ -346,7 +346,7 @@ impl Checker {
         late_symbols: SymbolTable,
         decl: Node,
     ) -> SymbolId {
-        debug_assert!(
+        crate::go_assert!(
             decl.symbol().is_some(),
             "The member is expected to have a symbol."
         );
@@ -468,7 +468,7 @@ impl Checker {
         member: Node,
         symbol_flags: SymbolFlags,
     ) {
-        debug_assert!(
+        crate::go_assert!(
             symbol.check_flags().intersects(CheckFlags::LATE),
             "Expected a late-bound symbol."
         );
@@ -769,7 +769,7 @@ impl Checker {
     // symbol. The function panics if the argument is not a symbol with an alias meaning.
     pub fn resolve_alias(&mut self, symbol: SymbolId) -> SymbolId {
         if !symbol.flags().intersects(SymbolFlags::ALIAS) {
-            panic!("Should only get alias here");
+            crate::go_panic!("Should only get alias here");
         }
         let links = self.alias_symbol_links(symbol);
         if links.alias_target().is_nil() {
@@ -781,7 +781,7 @@ impl Checker {
             }
             let node = self.get_declaration_of_alias_symbol(symbol);
             if node.is_nil() {
-                panic!(
+                crate::go_panic!(
                     "Unexpected nil in resolveAlias for symbol: {}",
                     self.symbol_to_string(symbol)
                 );
@@ -1241,7 +1241,7 @@ impl Checker {
         }
         let t = self.get_type_of_variable_or_parameter_or_property_worker(symbol);
         if t.is_nil() {
-            panic!("Unexpected nil type");
+            crate::go_panic!("Unexpected nil type");
         }
         // For a contextually typed parameter it is possible that a type has already
         // been assigned (in assignTypeToParameterAndFixTypeParameters), and we want
@@ -1354,8 +1354,8 @@ impl Checker {
             }
             SyntaxKind::JsxAttribute => self.check_jsx_attribute(declaration, CheckMode::NORMAL),
             SyntaxKind::EnumMember => self.get_type_of_enum_member(symbol),
-            kind => panic!(
-                "Unhandled case in getTypeOfVariableOrParameterOrPropertyWorker: {:?}",
+            kind => crate::go_panic!(
+                "Unhandled case in getTypeOfVariableOrParameterOrPropertyWorker: Kind{:?}",
                 kind
             ),
         };
@@ -1493,7 +1493,7 @@ impl Checker {
                     let this_parameter = self.get_accessor_this_parameter(fn_);
                     if this_parameter.is_some() && declaration == this_parameter {
                         // Use the type from the *getter*
-                        debug_assert!(this_parameter.type_().is_nil());
+                        crate::go_assert!(this_parameter.type_().is_nil());
                         return self.get_type_of_symbol(getter_signature.this_parameter());
                     }
                     return self.get_return_type_of_signature(getter_signature);

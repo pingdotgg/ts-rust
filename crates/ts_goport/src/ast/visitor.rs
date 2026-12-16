@@ -205,11 +205,11 @@ pub fn visit_node(v: &mut dyn NodeVisitor<'_>, node: Node) -> Node {
     if visited.kind() == SyntaxKind::SyntaxList {
         let nodes = visited.syntax_children();
         if nodes.len() != 1 {
-            panic!("Expected only a single node to be written to output");
+            crate::go_panic!("Expected only a single node to be written to output");
         }
         visited = nodes.get(0);
         if visited.kind() == SyntaxKind::SyntaxList {
-            panic!("The result of visiting and lifting a Node may not be SyntaxList");
+            crate::go_panic!("The result of visiting and lifting a Node may not be SyntaxList");
         }
     }
     visited
@@ -295,7 +295,7 @@ fn lift_to_block(v: &dyn NodeVisitor<'_>, mut node: Node) -> Node {
         };
     }
     if node.kind() == SyntaxKind::SyntaxList {
-        panic!("The result of visiting and lifting a Node may not be SyntaxList");
+        crate::go_panic!("The result of visiting and lifting a Node may not be SyntaxList");
     }
     node
 }

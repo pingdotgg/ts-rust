@@ -121,7 +121,7 @@ fn assignment_kind_of_target(target: Node) -> AssignmentKind {
         }
         _ => {}
     }
-    panic!("Unhandled case in getAssignmentTargetKind")
+    crate::go_panic!("Unhandled case in getAssignmentTargetKind")
 }
 
 // Go: checker/utilities.go:110 isDeleteTarget
@@ -384,7 +384,7 @@ impl Checker {
         if node.initializer().is_some() {
             let signature = self.get_signature_from_declaration(node.parent());
             let parameter_index = find_parameter_index(node);
-            debug_assert!(parameter_index >= 0);
+            crate::go_assert!(parameter_index >= 0);
             // Only consider syntactic or instantiated parameters as optional, not `void` parameters as this function is used
             // in grammar checks and checking for `void` too early results in parameter types widening too early
             // and causes some noImplicitAny errors to be lost.
@@ -1566,7 +1566,7 @@ impl Checker {
         if t.flags().intersects(TypeFlags::UNIQUE_ES_SYMBOL) {
             return t.as_unique_es_symbol_type().name().to_string();
         }
-        panic!("Unhandled case in getPropertyNameFromType")
+        crate::go_panic!("Unhandled case in getPropertyNameFromType")
     }
 }
 

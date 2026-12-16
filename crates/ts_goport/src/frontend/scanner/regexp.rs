@@ -601,7 +601,9 @@ impl<'a, 't> RegExpParser<'a, 't> {
     //	| CharacterEscape
     //	| 'k<' RegExpIdentifierName '>'
     fn scan_atom_escape(&mut self) {
-        debug_assert!(self.pos() > 0 && self.text().as_bytes()[self.pos() as usize - 1] == b'\\');
+        crate::go_assert!(
+            self.pos() > 0 && self.text().as_bytes()[self.pos() as usize - 1] == b'\\'
+        );
         let ch = self.char();
         if ch == 'k' as i32 {
             self.inc_pos(1);
@@ -638,14 +640,16 @@ impl<'a, 't> RegExpParser<'a, 't> {
             // PORT: Go calls this inside `debug.Assert`, which always runs
             // the call. The call stays outside `debug_assert!`.
             let escape = self.scan_character_escape(true /*atomEscape*/);
-            debug_assert!(!escape.is_empty());
+            crate::go_assert!(!escape.is_empty());
         }
     }
 
     // Go: scanner/regexp.go:434 scanDecimalEscape
     // DecimalEscape ::= [1-9] [0-9]*
     fn scan_decimal_escape(&mut self) -> bool {
-        debug_assert!(self.pos() > 0 && self.text().as_bytes()[self.pos() as usize - 1] == b'\\');
+        crate::go_assert!(
+            self.pos() > 0 && self.text().as_bytes()[self.pos() as usize - 1] == b'\\'
+        );
         let ch = self.char();
         if ch >= '1' as i32 && ch <= '9' as i32 {
             let start = self.pos();
@@ -682,7 +686,9 @@ impl<'a, 't> RegExpParser<'a, 't> {
     //	| '^' | '$' | '/' | '\' | '.' | '*' | '+' | '?' | '(' | ')' | '[' | ']' | '{' | '}' | '|'
     //	| [~AnyUnicodeMode] (any other non-identifier characters)
     fn scan_character_escape(&mut self, atom_escape: bool) -> Vec<u8> {
-        debug_assert!(self.pos() > 0 && self.text().as_bytes()[self.pos() as usize - 1] == b'\\');
+        crate::go_assert!(
+            self.pos() > 0 && self.text().as_bytes()[self.pos() as usize - 1] == b'\\'
+        );
         let mut ch = self.char();
         if ch == -1 {
             let pos = self.pos() - 1;
@@ -738,7 +744,9 @@ impl<'a, 't> RegExpParser<'a, 't> {
 
     // Go: scanner/regexp.go:500 scanGroupName
     fn scan_group_name(&mut self, is_reference: bool) {
-        debug_assert!(self.pos() > 0 && self.text().as_bytes()[self.pos() as usize - 1] == b'<');
+        crate::go_assert!(
+            self.pos() > 0 && self.text().as_bytes()[self.pos() as usize - 1] == b'<'
+        );
         self.scanner.scanner_state.token_start = self.pos();
         let scanned = self
             .scanner
@@ -808,7 +816,9 @@ impl<'a, 't> RegExpParser<'a, 't> {
     // Go: scanner/regexp.go:538 scanClassRanges
     // ClassRanges ::= '^'? (ClassAtom ('-' ClassAtom)?)*
     fn scan_class_ranges(&mut self) {
-        debug_assert!(self.pos() > 0 && self.text().as_bytes()[self.pos() as usize - 1] == b'[');
+        crate::go_assert!(
+            self.pos() > 0 && self.text().as_bytes()[self.pos() as usize - 1] == b'['
+        );
         self.pending_low_surrogate = 0;
         if self.char() == '^' as i32 {
             self.inc_pos(1);
@@ -885,7 +895,9 @@ impl<'a, 't> RegExpParser<'a, 't> {
     // ClassSubtraction ::= ClassSetOperand ('--' ClassSetOperand)+
     // ClassSetRange ::= ClassSetCharacter '-' ClassSetCharacter
     fn scan_class_set_expression(&mut self) {
-        debug_assert!(self.pos() > 0 && self.text().as_bytes()[self.pos() as usize - 1] == b'[');
+        crate::go_assert!(
+            self.pos() > 0 && self.text().as_bytes()[self.pos() as usize - 1] == b'['
+        );
         let mut is_character_complement = false;
         if self.char() == '^' as i32 {
             self.inc_pos(1);
@@ -1243,7 +1255,9 @@ impl<'a, 't> RegExpParser<'a, 't> {
     // Go: scanner/regexp.go:809 scanClassStringDisjunctionContents
     // ClassStringDisjunctionContents ::= ClassSetCharacter* ('|' ClassSetCharacter*)*
     fn scan_class_string_disjunction_contents(&mut self) {
-        debug_assert!(self.pos() > 0 && self.text().as_bytes()[self.pos() as usize - 1] == b'{');
+        crate::go_assert!(
+            self.pos() > 0 && self.text().as_bytes()[self.pos() as usize - 1] == b'{'
+        );
         let mut character_count = 0;
         while self.pos() < self.end {
             let ch = self.char();
@@ -1374,7 +1388,9 @@ impl<'a, 't> RegExpParser<'a, 't> {
     //	| 'd' | 'D' | 's' | 'S' | 'w' | 'W'
     //	| [+AnyUnicodeMode] ('P' | 'p') '{' UnicodePropertyValueExpression '}'
     fn scan_character_class_escape(&mut self) -> bool {
-        debug_assert!(self.pos() > 0 && self.text().as_bytes()[self.pos() as usize - 1] == b'\\');
+        crate::go_assert!(
+            self.pos() > 0 && self.text().as_bytes()[self.pos() as usize - 1] == b'\\'
+        );
         let mut is_character_complement = false;
         let start = self.pos() - 1;
         let ch = self.char();

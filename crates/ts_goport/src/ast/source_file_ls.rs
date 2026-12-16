@@ -126,7 +126,7 @@ impl SourceFile {
     // checked. Go `sourceFileDataCell[T]` (`once` and `value`) is `OnceLock<T>`.
     fn data_cell<T: Send + Sync + 'static>(&self, key: &SourceFileDataKey<T>) -> Arc<OnceLock<T>> {
         if key.key == 0 {
-            panic!("invalid SourceFileDataKey; use NewSourceFileDataKey");
+            crate::go_panic!("invalid SourceFileDataKey; use NewSourceFileDataKey");
         }
         let cell = Arc::clone(
             self.caches()
@@ -167,13 +167,17 @@ pub fn source_file_get_or_create_token(
         let key = TokenCacheKey { parent, loc };
         if let Some(&token) = caches.tokens.get(&key) {
             if token.kind() != kind {
-                panic!("Token cache mismatch: {:?} != {:?}", token.kind(), kind);
+                crate::go_panic!(
+                    "Token cache mismatch: Kind{:?} != Kind{:?}",
+                    token.kind(),
+                    kind
+                );
             }
             return token;
         }
         if parent.flags().intersects(NodeFlags::REPARSED) {
-            panic!(
-                "Cannot create token from reparsed node of kind {:?}",
+            crate::go_panic!(
+                "Cannot create token from reparsed node of kind Kind{:?}",
                 parent.kind()
             );
         }

@@ -436,7 +436,7 @@ impl Checker {
         &mut self,
         node: Node,
     ) -> TypeId {
-        debug_assert!(is_jsx_intrinsic_tag_name(node.tag_name()));
+        crate::go_assert!(is_jsx_intrinsic_tag_name(node.tag_name()));
         let links = self.jsx_element_links(node);
         let resolved = links.resolved_jsx_element_attributes_type();
         if resolved.is_some() {
@@ -484,7 +484,7 @@ impl Checker {
             // Property case
             let tag_name = node.tag_name();
             if !is_identifier(tag_name) && !is_jsx_namespaced_name(tag_name) {
-                panic!("Invalid tag name");
+                crate::go_panic!("Invalid tag name");
             }
             let prop_name = tag_name.text();
             let intrinsic_prop = self.get_property_of_type(intrinsic_elements_type, prop_name);

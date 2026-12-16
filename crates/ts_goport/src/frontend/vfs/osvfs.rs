@@ -253,7 +253,7 @@ fn is_file_system_case_sensitive() -> bool {
         // but this is largely good enough for our purposes (and what sys.ts used to do with __filename).
         let exe = match crate::frontend::osutil::executable() {
             Ok(exe) => exe,
-            Err(err) => panic!("vfs: failed to get executable path: {err}"),
+            Err(err) => crate::go_panic!("vfs: failed to get executable path: {err}"),
         };
 
         // If the current executable exists under a different case, we must be case-insensitive.
@@ -262,7 +262,7 @@ fn is_file_system_case_sensitive() -> bool {
             if err.kind() == io::ErrorKind::NotFound {
                 return true;
             }
-            panic!("vfs: failed to stat {swapped:?}: {err}");
+            crate::go_panic!("vfs: failed to stat {swapped:?}: {err}");
         }
         false
     })

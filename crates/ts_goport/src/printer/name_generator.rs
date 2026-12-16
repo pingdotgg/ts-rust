@@ -253,7 +253,7 @@ impl NameGenerator {
             }
             SyntaxKind::ModuleDeclaration | SyntaxKind::EnumDeclaration => {
                 if private_name || !prefix.is_empty() || !suffix.is_empty() {
-                    panic!(
+                    crate::go_panic!(
                         "Generated name for a module or enum cannot be private and may have neither a prefix nor suffix"
                     );
                 }
@@ -263,7 +263,7 @@ impl NameGenerator {
             | SyntaxKind::JsImportDeclaration
             | SyntaxKind::ExportDeclaration => {
                 if private_name || !prefix.is_empty() || !suffix.is_empty() {
-                    panic!(
+                    crate::go_panic!(
                         "Generated name for an import or export cannot be private and may have neither a prefix nor suffix"
                     );
                 }
@@ -271,7 +271,7 @@ impl NameGenerator {
             }
             SyntaxKind::FunctionDeclaration | SyntaxKind::ClassDeclaration => {
                 if private_name || !prefix.is_empty() || !suffix.is_empty() {
-                    panic!(
+                    crate::go_panic!(
                         "Generated name for a class or function declaration cannot be private and may have neither a prefix nor suffix"
                     );
                 }
@@ -294,7 +294,7 @@ impl NameGenerator {
             }
             SyntaxKind::ExportAssignment => {
                 if private_name || !prefix.is_empty() || !suffix.is_empty() {
-                    panic!(
+                    crate::go_panic!(
                         "Generated name for an export assignment cannot be private and may have neither a prefix nor suffix"
                     );
                 }
@@ -302,7 +302,7 @@ impl NameGenerator {
             }
             SyntaxKind::ClassExpression => {
                 if private_name || !prefix.is_empty() || !suffix.is_empty() {
-                    panic!(
+                    crate::go_panic!(
                         "Generated name for a class expression cannot be private and may have neither a prefix nor suffix"
                     );
                 }

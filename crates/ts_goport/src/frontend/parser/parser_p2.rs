@@ -223,7 +223,7 @@ impl<'a> Parser<'a> {
                     self.next_token();
                 }
             }
-            _ => panic!("Unhandled case in parseVariableDeclarationList"),
+            _ => crate::go_panic!("Unhandled case in parseVariableDeclarationList"),
         }
         self.next_token();
         // The user may have written the following:
@@ -795,7 +795,7 @@ impl<'a> Parser<'a> {
             );
         }
         // 'isClassMemberStart' should have hinted not to attempt parsing.
-        panic!("Should not have attempted to parse class member declaration.");
+        crate::go_panic!("Should not have attempted to parse class member declaration.");
     }
 
     // Go: parser/parser.go:1949 parseClassStaticBlockDeclaration
@@ -2088,7 +2088,7 @@ impl<'a> Parser<'a> {
         match operator {
             SyntaxKind::BarToken => self.factory.new_union_type_node(types),
             SyntaxKind::AmpersandToken => self.factory.new_intersection_type_node(types),
-            _ => panic!("Unhandled case in createUnionOrIntersectionType"),
+            _ => crate::go_panic!("Unhandled case in createUnionOrIntersectionType"),
         }
     }
 

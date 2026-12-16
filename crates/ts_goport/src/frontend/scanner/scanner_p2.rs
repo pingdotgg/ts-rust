@@ -120,7 +120,7 @@ impl<'a> Scanner<'a> {
     // Go: scanner/scanner.go:1236 ReScanQuestionToken
     pub fn re_scan_question_token(&mut self) -> SyntaxKind {
         if self.scanner_state.token != SyntaxKind::QuestionQuestionToken {
-            panic!("'reScanQuestionToken' should only be called on a '??'");
+            crate::go_panic!("'reScanQuestionToken' should only be called on a '??'");
         }
         self.scanner_state.pos = self.scanner_state.token_start + 1;
         self.scanner_state.token = SyntaxKind::QuestionToken;

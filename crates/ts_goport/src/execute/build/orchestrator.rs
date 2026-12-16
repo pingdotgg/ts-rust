@@ -318,7 +318,7 @@ impl Orchestrator {
     pub fn get_task(&self, path: &Path) -> Rc<RefCell<BuildTask>> {
         match self.tasks.get(path) {
             Some(task) => task.clone(),
-            None => panic!("No build task found for {}", path.as_str()),
+            None => crate::go_panic!("No build task found for {}", path.as_str()),
         }
     }
 

@@ -71,7 +71,7 @@ impl Checker {
                 }
                 _ => {}
             }
-            panic!("Unhandled case in isDeferredTypeReferenceNode");
+            crate::go_panic!("Unhandled case in isDeferredTypeReferenceNode");
         }
         false
     }
@@ -792,7 +792,7 @@ impl Checker {
         symbol: SymbolId,
     ) -> Vec<TypeId> {
         let declaration = self.get_class_or_interface_like_declaration(symbol);
-        debug_assert!(
+        crate::go_assert!(
             declaration.is_some(),
             "Class was missing valueDeclaration -OR- non-class had no interface declarations"
         );
@@ -1377,7 +1377,7 @@ impl Checker {
                 }
                 new_result(None, false, false, false)
             }
-            _ => panic!("Unhandled case in evaluateEntity"),
+            _ => crate::go_panic!("Unhandled case in evaluateEntity"),
         }
     }
 

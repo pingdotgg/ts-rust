@@ -221,7 +221,7 @@ impl Checker {
             match e.kind() {
                 SyntaxKind::OmittedExpression => {}
                 SyntaxKind::BindingElement => self.enter_new_scope_bind_element(e, adds),
-                _ => panic!("Unhandled binding element kind"),
+                _ => crate::go_panic!("Unhandled binding element kind"),
             }
         }
     }

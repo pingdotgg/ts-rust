@@ -120,8 +120,8 @@ impl<'a> Parser<'a> {
                     SyntaxKind::JsDocTypeLiteral => {
                         self.reparse_js_doc_type_literal(type_expression)
                     }
-                    kind => panic!(
-                        "typedef tag type expression should be a name reference or a type expression{kind:?}"
+                    kind => crate::go_panic!(
+                        "typedef tag type expression should be a name reference or a type expressionKind{kind:?}"
                     ),
                 };
                 type_alias.set_type(t);
@@ -268,7 +268,7 @@ impl<'a> Parser<'a> {
                 self.factory
                     .new_function_type_node(NodeList::NIL, NodeList::NIL, any)
             }
-            kind => panic!("Unexpected kind {kind:?}"),
+            kind => crate::go_panic!("Unexpected kind Kind{kind:?}"),
         };
 
         if tag.kind() != SyntaxKind::JsDocCallbackTag {

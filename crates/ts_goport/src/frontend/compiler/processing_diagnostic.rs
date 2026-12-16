@@ -78,13 +78,13 @@ impl ProcessingDiagnostic {
                         };
                         loc.diagnostic_at(message, args![lib_name, suggestion])
                     }
-                    _ => panic!("unknown include kind"),
+                    _ => crate::go_panic!("unknown include kind"),
                 }
             }
             ProcessingDiagnosticKind::EXPLAINING_FILE_INCLUDE => {
                 self.create_diagnostic_explaining_file(program)
             }
-            _ => panic!("unknown processingDiagnosticKind"),
+            _ => crate::go_panic!("unknown processingDiagnosticKind"),
         }
     }
 

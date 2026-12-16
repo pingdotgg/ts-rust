@@ -123,6 +123,10 @@ impl Checker {
             if symbol.is_some() && self.symbol_is_value(symbol) {
                 return symbol;
             }
+        } else if t.is_nil() {
+            // Go reads `t.flags` of `globalObjectType` while it makes the
+            // checker: addr=0x0 (checker.go:21845).
+            crate::core::go_nil_dereference_at(0x0);
         }
         SymbolId::NIL
     }
@@ -1355,7 +1359,7 @@ impl Checker {
                         type_arguments.push(et);
                     }
                 }
-                _ => panic!("Unhandled case in getTypeArguments"),
+                _ => crate::go_panic!("Unhandled case in getTypeArguments"),
             }
         }
         if self.pop_type_resolution() {

@@ -634,7 +634,7 @@ fn get_value_candidate(
 
     if option.kind == CommandLineOptionKind::LIST_OR_ELEMENT {
         // assert(option.type !== "listOrElement")
-        panic!("no value candidate for list or element");
+        crate::go_panic!("no value candidate for list or element");
     }
 
     let value_type = if option.kind == CommandLineOptionKind::STRING

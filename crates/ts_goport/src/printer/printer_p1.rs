@@ -830,7 +830,7 @@ impl Printer {
         // If 'preserveSourceNewlines' is disabled, we should never call this function
         // because it could be more expensive than alternative approximations.
         if !self.options.preserve_source_newlines {
-            panic!("Should not be called when preserveSourceNewlines is false");
+            crate::go_panic!("Should not be called when preserveSourceNewlines is false");
         }
         // We start by measuring the line difference from a position to its adjacent comments,
         // so that this is counted as a one-line difference, not two:
@@ -1632,13 +1632,13 @@ impl Printer {
     pub(crate) fn emit_snippet_node(&mut self, node: Node, snippet_element: &SnippetElement) {
         match snippet_element.kind {
             SnippetKind::TAB_STOP => self.emit_tab_stop(node, snippet_element),
-            kind => panic!("Unhandled snippet element kind: {}", kind.0),
+            kind => crate::go_panic!("Unhandled snippet element kind: {}", kind.0),
         }
     }
 
     // Go: printer/printer.go:1109 emitTabStop
     pub(crate) fn emit_tab_stop(&mut self, node: Node, snippet_element: &SnippetElement) {
-        debug_assert!(
+        crate::go_assert!(
             node.kind() == SyntaxKind::EmptyStatement,
             "Snippet tab stops can only be emitted on empty statements"
         );
@@ -1652,7 +1652,7 @@ impl Printer {
 
     // Go: printer/printer.go:1118 emitIdentifierText
     pub(crate) fn emit_identifier_text(&mut self, node: Node) {
-        debug_assert!({
+        crate::go_assert!({
             let f = get_source_file_of_node(node);
             f.is_nil()
                 || self

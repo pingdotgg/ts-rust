@@ -901,7 +901,7 @@ impl DefaultResolver {
             );
             state.resolve_node_like()
         } else {
-            panic!("Unexpected moduleResolution: {}", module_resolution.0);
+            crate::go_panic!("Unexpected moduleResolution: {}", module_resolution.0);
         };
 
         if let Some(trace_builder) = trace_builder {

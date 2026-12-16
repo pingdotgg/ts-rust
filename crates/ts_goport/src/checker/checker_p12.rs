@@ -736,7 +736,7 @@ impl Checker {
                     INTERNAL_SYMBOL_NAME_INSTANTIATION_EXPRESSION,
                 );
                 let t_symbol = t.symbol();
-                debug_assert!(
+                crate::go_assert!(
                     t_symbol.is_some(),
                     "Instantiation expression source type must have a symbol"
                 );
@@ -832,7 +832,7 @@ impl Checker {
             }
             _ => {}
         }
-        panic!("Unhandled case in checkMetaProperty");
+        crate::go_panic!("Unhandled case in checkMetaProperty");
     }
 
     // Go: checker/checker.go:11001 checkNewTargetMetaProperty
@@ -876,7 +876,7 @@ impl Checker {
             );
         }
         let file = get_source_file_of_node(node);
-        debug_assert!(
+        crate::go_assert!(
             file.flags()
                 .intersects(NodeFlags::POSSIBLY_CONTAINS_IMPORT_META),
             "Containing file is missing import meta node flag."

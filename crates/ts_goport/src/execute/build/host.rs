@@ -778,7 +778,7 @@ impl CompilerHost for BuildHost {
 
     // Go: build/host.go:46 (*host).Trace
     fn trace(&self, _msg: &'static Message, _args: Vec<String>) {
-        panic!(
+        crate::go_panic!(
             "build.Orchestrator.host does not support tracing; use a different host for tracing"
         );
     }
@@ -833,7 +833,7 @@ impl CompilerHost for BuildHost {
 
     // Go: build/host.go:62 (*host).ContentMapperProject (tsgo#4712)
     fn content_mapper_project(&self) -> Option<Rc<dyn Project>> {
-        panic!(
+        crate::go_panic!(
             "build.Orchestrator.host does not support content mapper project; use an individual project's compiler host instead"
         );
     }

@@ -919,7 +919,7 @@ fn parse_comparator(op: &str, text: &str) -> Option<Vec<VersionComparator>> {
                     }];
                 }
             }
-            _ => panic!("Unexpected operator: {op}"),
+            _ => crate::go_panic!("Unexpected operator: {op}"),
         }
     } else if op == "<" || op == ">" {
         comparators_result = vec![

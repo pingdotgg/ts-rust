@@ -459,7 +459,7 @@ impl CompilerOptions {
             if base_dir.is_empty() {
                 // This was accounted for in the TS codebase, but only for third-party API usage
                 // where the module resolution host does not provide a getCurrentDirectory().
-                panic!(
+                crate::go_panic!(
                     "cannot get effective type roots without a config file path or current directory"
                 );
             }
@@ -633,14 +633,14 @@ impl ModuleResolutionKind {
     pub fn string(self) -> String {
         match self {
             ModuleResolutionKind::UNKNOWN => {
-                panic!("should not use zero value of ModuleResolutionKind")
+                crate::go_panic!("should not use zero value of ModuleResolutionKind")
             }
             ModuleResolutionKind::CLASSIC => "Classic".to_string(),
             ModuleResolutionKind::NODE10 => "Node10".to_string(),
             ModuleResolutionKind::NODE16 => "Node16".to_string(),
             ModuleResolutionKind::NODE_NEXT => "NodeNext".to_string(),
             ModuleResolutionKind::BUNDLER => "Bundler".to_string(),
-            _ => panic!("unhandled case in ModuleResolutionKind.String"),
+            _ => crate::go_panic!("unhandled case in ModuleResolutionKind.String"),
         }
     }
 }
@@ -710,13 +710,13 @@ impl JsxEmit {
     #[must_use]
     pub fn string(self) -> String {
         match self {
-            JsxEmit::NONE => panic!("should not use zero value of JsxEmit"),
+            JsxEmit::NONE => crate::go_panic!("should not use zero value of JsxEmit"),
             JsxEmit::PRESERVE => "preserve".to_string(),
             JsxEmit::REACT_NATIVE => "react-native".to_string(),
             JsxEmit::REACT => "react".to_string(),
             JsxEmit::REACT_JSX => "react-jsx".to_string(),
             JsxEmit::REACT_JSX_DEV => "react-jsxdev".to_string(),
-            _ => panic!("unhandled case in JsxEmit.String"),
+            _ => crate::go_panic!("unhandled case in JsxEmit.String"),
         }
     }
 }

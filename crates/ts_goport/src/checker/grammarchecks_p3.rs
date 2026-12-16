@@ -88,7 +88,7 @@ impl Checker {
             }
             if !is_property_signature_declaration(node) {
                 // Interfaces cannot contain property declarations
-                panic!("Unexpected node kind {:?}", node.kind());
+                crate::go_panic!("Unexpected node kind \"Kind{:?}\"", node.kind());
             }
             let initializer = node.initializer();
             if initializer.is_some() {
@@ -107,7 +107,7 @@ impl Checker {
             }
             if !is_property_signature_declaration(node) {
                 // Type literals cannot contain property declarations
-                panic!("Unexpected node kind {:?}", node.kind());
+                crate::go_panic!("Unexpected node kind \"Kind{:?}\"", node.kind());
             }
             let initializer = node.initializer();
             if initializer.is_some() {
@@ -172,7 +172,7 @@ impl Checker {
                 initializer = node.initializer();
                 type_node = node.type_();
             }
-            _ => panic!("Unexpected node kind {:?}", node.kind()),
+            _ => crate::go_panic!("Unexpected node kind \"Kind{:?}\"", node.kind()),
         }
 
         if initializer.is_some() {

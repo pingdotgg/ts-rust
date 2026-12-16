@@ -2242,7 +2242,7 @@ pub fn get_resolved_module_from_module_specifier(
     // Go: ls/autoimport/aliasresolver.go:224 GetResolvedModuleFromModuleSpecifier (unimplemented)
     alias_resolver_unimplemented();
     if !is_string_literal_like(module_specifier) {
-        panic!("moduleSpecifier must be a StringLiteralLike");
+        crate::go_panic!("moduleSpecifier must be a StringLiteralLike");
     }
     let mode = get_mode_for_usage_location(file, module_specifier);
     get_resolved_module(file, module_specifier.text(), mode).map(|module| (*module).clone())

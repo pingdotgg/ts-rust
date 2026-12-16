@@ -720,7 +720,7 @@ pub fn parse_json_config_file_content_worker(
     resolution_stack: &[Path],
     extended_config_cache: Option<&dyn ExtendedConfigCache>,
 ) -> ParsedCommandLine {
-    debug_assert!(
+    crate::go_assert!(
         (json.is_none() && source_file.is_some()) || (json.is_some() && source_file.is_none())
     );
     let mut source_file = source_file;

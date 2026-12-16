@@ -209,7 +209,7 @@ impl Checker {
     // Go: checker/checker.go:1238 GetTypeAliasTypeParameters
     pub fn get_type_alias_type_parameters(&mut self, symbol: SymbolId) -> List<TypeId> {
         if !symbol.flags().intersects(SymbolFlags::TYPE_ALIAS) {
-            panic!("Attempted to fetch type alias parameters for non-type-alias symbol");
+            crate::go_panic!("Attempted to fetch type alias parameters for non-type-alias symbol");
         }
         self.get_declared_type_of_symbol(symbol);
         self.find_type_alias_links(symbol).type_parameters()
@@ -973,7 +973,7 @@ impl Checker {
             if symbol.is_some() {
                 let parent = error_location.parent();
                 if is_qualified_name(parent) {
-                    debug_assert!(
+                    crate::go_assert!(
                         parent.left() == error_location,
                         "Should only be resolving left side of qualified name as a namespace"
                     );
@@ -1660,7 +1660,7 @@ impl Checker {
     // Go: checker/checker.go:1955 checkResolvedBlockScopedVariable
     pub fn check_resolved_block_scoped_variable(&mut self, result: SymbolId, error_location: Node) {
         let result_flags = result.flags();
-        debug_assert!(
+        crate::go_assert!(
             result_flags.intersects(SymbolFlags::BLOCK_SCOPED_VARIABLE)
                 || result_flags.intersects(SymbolFlags::CLASS)
                 || result_flags.intersects(SymbolFlags::ENUM)
@@ -1679,7 +1679,9 @@ impl Checker {
             .find(|&d| is_block_or_catch_scoped(d) || is_class_like(d) || is_enum_declaration(d))
             .unwrap_or(Node::NIL);
         if declaration.is_nil() {
-            panic!("checkResolvedBlockScopedVariable could not find block-scoped declaration");
+            crate::go_panic!(
+                "checkResolvedBlockScopedVariable could not find block-scoped declaration"
+            );
         }
         if !declaration.flags().intersects(NodeFlags::AMBIENT)
             && !self.is_block_scoped_name_declared_before_use(declaration, error_location)
@@ -1708,7 +1710,7 @@ impl Checker {
                     args![&declaration_name],
                 ));
             } else {
-                debug_assert!(result_flags.intersects(SymbolFlags::CONST_ENUM));
+                crate::go_assert!(result_flags.intersects(SymbolFlags::CONST_ENUM));
                 if self.compiler_options.get_isolated_modules() {
                     diagnostic = Some(new_diagnostic_for_node(
                         error_location,

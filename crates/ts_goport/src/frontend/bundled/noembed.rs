@@ -21,7 +21,7 @@ pub fn wrap_fs(fs: Rc<dyn Fs>) -> Rc<dyn Fs> {
 fn executable_dir() -> String {
     let exe = match crate::frontend::osutil::executable() {
         Ok(exe) => exe,
-        Err(err) => panic!("bundled: failed to get executable path: {err}"),
+        Err(err) => crate::go_panic!("bundled: failed to get executable path: {err}"),
     };
     let exe = normalize_slashes(&exe);
     let exe = osvfs_fs().realpath(&exe);
@@ -40,7 +40,7 @@ fn lib_dir() -> &'static str {
         let dir = executable_dir();
         let libdts = combine_paths(&dir, &["lib.d.ts"]);
         if osvfs_fs().stat(&libdts).is_none() {
-            panic!("bundled: {libdts} does not exist; this executable may be misplaced");
+            crate::go_panic!("bundled: {libdts} does not exist; this executable may be misplaced");
         }
         dir
     })

@@ -460,7 +460,7 @@ impl<'a> Parser<'a> {
             SyntaxKind::NoSubstitutionTemplateLiteral => self
                 .factory
                 .new_no_substitution_template_literal(text, token_flags),
-            _ => panic!("Unhandled case in parseLiteralExpression"),
+            _ => crate::go_panic!("Unhandled case in parseLiteralExpression"),
         };
         self.next_token();
         self.finish_node_with_id(result, pos)
@@ -1764,7 +1764,7 @@ impl<'a> Parser<'a> {
                 "jsx" | "jsxfrag" | "jsximportsource" | "jsxruntime" => {
                     // Nothing to do here
                 }
-                _ => panic!("Unhandled pragma kind: {}", pragma.name),
+                _ => crate::go_panic!("Unhandled pragma kind: {}", pragma.name),
             }
         }
     }

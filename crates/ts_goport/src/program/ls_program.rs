@@ -538,7 +538,7 @@ fn init_checker_pool(
     load_host: Rc<dyn CompilerHost>,
 ) {
     if !p.finished_processing {
-        panic!("Program must finish processing files before initializing checker pool");
+        crate::go_panic!("Program must finish processing files before initializing checker pool");
     }
     // PORT: the synthetic nodes that this thread makes while `version` is
     // current belong to it; `release_now` frees them.

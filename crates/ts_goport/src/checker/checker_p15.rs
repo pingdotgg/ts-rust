@@ -379,7 +379,7 @@ impl Checker {
                 // an ordinary function declaration(section 6.1) with no parameters.
                 // A set accessor declaration is processed in the same manner
                 // as an ordinary function declaration with a single parameter and a Void return type.
-                debug_assert!(
+                crate::go_assert!(
                     member_decl.kind() == SyntaxKind::GetAccessor
                         || member_decl.kind() == SyntaxKind::SetAccessor
                 );

@@ -111,7 +111,7 @@ impl Checker {
             node = node.parent();
             if node.is_nil() {
                 // If we never pass in a SourceFile, this should be unreachable, since we'll stop when we reach that.
-                panic!("No parent in getThisContainer");
+                crate::go_panic!("No parent in getThisContainer");
             }
             match node.kind() {
                 SyntaxKind::ComputedPropertyName => {
@@ -811,7 +811,7 @@ impl Checker {
                 }
                 right_type
             }
-            _ => panic!("Unhandled case in checkBinaryLikeExpression"),
+            _ => crate::go_panic!("Unhandled case in checkBinaryLikeExpression"),
         }
     }
 

@@ -104,6 +104,23 @@ pub fn go_panic(message: String) -> ! {
     })
 }
 
+/// `go_panic` with the arguments of `panic!`, for a Go `panic("...")`. The
+/// text is made only when the site panics.
+#[macro_export]
+macro_rules! go_panic {
+    ($($arg:tt)+) => {
+        $crate::core::go_panic_fmt(format_args!($($arg)+))
+    };
+}
+
+/// The out-of-line half of `go_panic!`.
+#[cold]
+#[inline(never)]
+#[track_caller]
+pub fn go_panic_fmt(message: std::fmt::Arguments<'_>) -> ! {
+    go_panic(message.to_string())
+}
+
 /// Go `if r := recover(); r != nil { ...; panic(r) }`: raises a caught
 /// panic again. A `go_panic` value is marked, so the runtime line gets
 /// ` [recovered, repanicked]`. Any other payload continues as it is.

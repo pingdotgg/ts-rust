@@ -1588,7 +1588,7 @@ pub fn get_union_key(types: &[TypeId], origin: TypeId, alias: TypeAliasId) -> Ca
         b.write_byte(b'|');
         b.write_types(types);
     } else {
-        panic!("Unhandled case in getUnionKey");
+        crate::go_panic!("Unhandled case in getUnionKey");
     }
     b.write_alias(alias);
     b.hash()

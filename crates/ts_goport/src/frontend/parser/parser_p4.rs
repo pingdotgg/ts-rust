@@ -148,7 +148,7 @@ impl<'a> Parser<'a> {
             // It is definitely not an arrow function
             Tristate::False
         } else {
-            debug_assert!(first == SyntaxKind::LessThanToken);
+            crate::go_assert!(first == SyntaxKind::LessThanToken);
             // If we have "<" not followed by an identifier,
             // then this definitely is not an arrow function.
             if !self.is_identifier() && self.token != SyntaxKind::ConstKeyword {
@@ -521,7 +521,7 @@ impl<'a> Parser<'a> {
         jsdoc: JsdocScannerInfo,
         async_modifier: ModifierList,
     ) -> Node {
-        debug_assert!(
+        crate::go_assert!(
             self.token == SyntaxKind::EqualsGreaterThanToken,
             "parseSimpleArrowFunctionExpression should only have been called if we had a =>"
         );
@@ -798,7 +798,7 @@ impl<'a> Parser<'a> {
                     args![],
                 );
             } else {
-                debug_assert!(is_keyword_or_punctuation(unary_operator));
+                crate::go_assert!(is_keyword_or_punctuation(unary_operator));
                 self.parse_error_at(
                     pos,
                     end,
@@ -986,7 +986,9 @@ impl<'a> Parser<'a> {
                 // Nothing else to do for self-closing elements
                 result = opening;
             }
-            _ => panic!("Unhandled case in parseJsxElementOrSelfClosingElementOrFragment"),
+            _ => {
+                crate::go_panic!("Unhandled case in parseJsxElementOrSelfClosingElementOrFragment")
+            }
         }
         // If the user writes the invalid code '<div></div><div></div>' in an expression context (i.e. not wrapped in
         // an enclosing tag), we'll naively try to parse   ^ this as a 'less than' operator and the remainder of the tag
@@ -1109,7 +1111,7 @@ impl<'a> Parser<'a> {
                     opening_tag,
                     false,
                 ),
-            _ => panic!("Unhandled case in parseJsxChild"),
+            _ => crate::go_panic!("Unhandled case in parseJsxChild"),
         }
     }
 
@@ -1467,7 +1469,7 @@ impl<'a> Parser<'a> {
 
     // Go: parser.go:5191 parseTypeAssertion
     pub fn parse_type_assertion(&mut self) -> Node {
-        debug_assert!(
+        crate::go_assert!(
             self.language_variant != LanguageVariant::JSX,
             "Type assertions should never be parsed in JSX; they should be parsed as comparisons or JSX elements/fragments."
         );

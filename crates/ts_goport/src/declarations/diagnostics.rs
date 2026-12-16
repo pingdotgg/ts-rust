@@ -289,8 +289,8 @@ pub fn create_get_symbol_accessibility_diagnostic_for_node(
                 })
             })
         }
-        kind => panic!(
-            "Attempted to set a declaration diagnostic context for unhandled node kind: {kind:?}"
+        kind => crate::go_panic!(
+            "Attempted to set a declaration diagnostic context for unhandled node kind: Kind{kind:?}"
         ),
     }
 }
@@ -435,7 +435,7 @@ fn get_return_type_visibility_diagnostic_message(
             diag::Return_type_of_exported_function_has_or_is_using_name_0_from_private_module_1,
             diag::Return_type_of_exported_function_has_or_is_using_private_name_0,
         ),
-        kind => panic!("This is unknown kind for signature: {kind:?}"),
+        kind => crate::go_panic!("This is unknown kind for signature: Kind{kind:?}"),
     }
 }
 
@@ -505,7 +505,7 @@ fn get_parameter_declaration_type_visibility_diagnostic_message(
             diag::Parameter_0_of_accessor_has_or_is_using_name_1_from_private_module_2,
             diag::Parameter_0_of_accessor_has_or_is_using_private_name_1,
         ),
-        kind => panic!("Unknown parent for parameter: {kind:?}"),
+        kind => crate::go_panic!("Unknown parent for parameter: Kind{kind:?}"),
     }
 }
 
@@ -541,7 +541,7 @@ fn get_type_parameter_constraint_visibility_diagnostic_message(
         SyntaxKind::TypeAliasDeclaration | SyntaxKind::JsTypeAliasDeclaration => {
             diag::Type_parameter_0_of_exported_type_alias_has_or_is_using_private_name_1
         }
-        kind => panic!("This is unknown parent for type parameter: {kind:?}"),
+        kind => crate::go_panic!("This is unknown parent for type parameter: Kind{kind:?}"),
     })
 }
 
