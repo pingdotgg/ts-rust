@@ -299,15 +299,6 @@ impl Checker {
         self.ctx = None;
     }
 
-    /// Fast mode: true when this checker checks a file now, and `node` is not
-    /// in it. The emitter asks for types without a check, and then the checks
-    /// of a node can decide a circle, as in Go.
-    pub fn is_foreign_file_node(&self, node: Node) -> bool {
-        self.is_fast()
-            && self.checking_file.is_some()
-            && get_source_file_of_node(node) != self.checking_file
-    }
-
     // Go: checker/checker.go:2299 checkSourceElements
     pub fn check_source_elements(
         &mut self,
@@ -653,6 +644,7 @@ impl Checker {
     // PORT: Go iterates the OrderedSet by index so nodes added during iteration are
     // visited too; the index loop below re-reads the set each step to match.
     pub fn check_deferred_nodes(&mut self, context: Node) {
+        self.place_foreign_nodes(context);
         let mut i = 0;
         loop {
             let nodes = &self.source_file_links(context).deferred_nodes;
@@ -740,11 +732,6 @@ impl Checker {
             SyntaxKind::ObjectLiteralExpression | SyntaxKind::JsxAttributes => {
                 self.check_contextual_deprecations(node);
             }
-            // Fast mode: the constraints of its type arguments
-            // (`check_type_reference_or_import`).
-            SyntaxKind::TypeReference
-            | SyntaxKind::ExpressionWithTypeArguments
-            | SyntaxKind::ImportType => self.check_type_reference_or_import(node),
             _ => {}
         }
     }

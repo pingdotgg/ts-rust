@@ -115,10 +115,14 @@ pub struct FileJob {
     has_lost_hidden: bool,
     /// The job has dropped an error in a print inside of a print.
     drops_errors: bool,
-    /// Other jobs have left nodes that this one has not found itself. They come
-    /// last here, and Go checks them between the others.
-    has_late_nodes: bool,
+    /// Nodes that other jobs have left came last here (`take_foreign_nodes`). Go
+    /// checks them between the others.
+    pub(crate) has_late_nodes: bool,
     pub(crate) doubts: Vec<Doubt>,
+    /// A callback of a public fact has read what only this job knows. In Go who
+    /// needs the fact makes that text itself. So it also finds there what only a
+    /// reader finds (`report_to_reader`).
+    pub(crate) has_private_text: bool,
     /// For `Checker::ask_module_exports`.
     pub(super) asked_exports: Vec<SymbolId>,
     /// `Checker::report_first` has reported an error.
@@ -653,6 +657,39 @@ impl FileJob {
     }
 }
 
+/// The place of a deferred node in the list of Go: the start of the statement,
+/// the variable, the parameter or the class member that it is in. None in code
+/// that is deferred itself: such a node comes when Go checks that code.
+fn deferred_place(node: Node) -> Option<i32> {
+    let mut place = None;
+    let mut at = node;
+    loop {
+        let parent = at.parent();
+        if parent.is_nil() {
+            return place;
+        }
+        let is_member = is_class_like(parent);
+        let is_piece = is_member
+            || is_statement(at)
+            || is_variable_declaration(at)
+            || at.kind() == SyntaxKind::Parameter;
+        if is_piece && place.is_none() {
+            place = Some(at.pos());
+        }
+        at = parent;
+        let is_deferred = is_function_expression_or_arrow_function(at)
+            || is_class_expression(at)
+            || is_object_literal_expression(at.parent()) && is_method_or_accessor(at)
+            || matches!(
+                at.kind(),
+                SyntaxKind::JsxElement | SyntaxKind::JsxSelfClosingElement
+            );
+        if is_deferred {
+            return None;
+        }
+    }
+}
+
 /// Adds `node` to `mine`, and before it the functions around it that are in
 /// `nodes`. Go meets a function before the ones in it. Other jobs can leave the
 /// inner one first (`Checker::finds_alone`), and a check that starts there
@@ -1122,6 +1159,11 @@ impl Checker {
                 if *entry.into_mut() != job.errors {
                     self.only_for_job();
                 }
+                // The values of the check can be gone, and with them the circle
+                // that it has closed.
+                if self.is_lost() {
+                    self.never_final();
+                }
                 false
             }
         }
@@ -1491,9 +1533,11 @@ impl Checker {
         let mut callbacks = public.into_iter().chain(others);
         while let Some(callback) = callbacks.next() {
             self.job.callback = Some(callback.reach);
+            let is_private = Cell::new(false);
             self.run_statement(|c| {
                 c.job.reported.clear();
                 (callback.run)(c);
+                is_private.set(c.has_read_unfinished());
             });
             if self.job.is_lost {
                 // The next round needs them (`begin_lost_job`).
@@ -1504,6 +1548,7 @@ impl Checker {
             for at in std::mem::take(&mut self.job.reported) {
                 self.job.reach[at] = Reach::All;
             }
+            self.job.has_private_text |= is_private.get() && callback.reach == Reach::All;
         }
         self.job.callback = None;
         if self.job.is_lost {
@@ -1653,6 +1698,41 @@ impl Checker {
         {
             found.unused.insert(member);
         }
+    }
+
+    /// Puts the nodes that other jobs have left so far where Go has them. The
+    /// order can decide which error of a circle the file has.
+    pub(crate) fn place_foreign_nodes(&mut self, file: Node) {
+        let Some(foreign) = self.foreign_nodes.get().cloned() else {
+            return;
+        };
+        let Some(found) = foreign.of(file) else {
+            return;
+        };
+        let mine = &mut self.source_file_links(file).deferred_nodes;
+        let others = found.nodes.iter().filter(|&node| !mine.contains(node));
+        let others = others.filter_map(|&node| Some((deferred_place(node)?, node)));
+        let mut others: Vec<_> = others.collect();
+        drop(found);
+        if others.is_empty() {
+            return;
+        }
+        // The nodes of one place keep their order: the other job has done the
+        // same work.
+        others.sort_by_key(|&(place, _)| place);
+        // From the end. Each one comes after the last own node that is before it
+        // in the file: a check can need a later variable early.
+        let own = std::mem::take(mine);
+        let mut nodes = Vec::with_capacity(own.len() + others.len());
+        for &node in own.iter().rev() {
+            let place = deferred_place(node).unwrap_or_else(|| node.pos());
+            while let Some((_, other)) = others.pop_if(|&mut (at, _)| at >= place) {
+                nodes.push(other);
+            }
+            nodes.push(node);
+        }
+        nodes.extend(others.into_iter().rev().map(|(_, other)| other));
+        *mine = nodes.into_iter().rev().collect();
     }
 
     /// Adds the nodes that other threads have left to the job of `file` since

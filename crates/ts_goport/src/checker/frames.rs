@@ -2023,11 +2023,16 @@ impl Checker {
         }
     }
 
+    /// The running statement runs again, with the one around it or with the
+    /// whole check. Private values can be gone.
+    pub(super) fn is_lost(&self) -> bool {
+        self.frames.values.is_lost() || self.job.is_lost
+    }
+
     fn run_shared_statement(&mut self, run: &dyn Fn(&mut Self)) {
-        // It runs again, with the statement around it or with the whole check.
         // What a lost check finds is wrong (`note_instantiations`), and others
         // would get it.
-        if self.frames.values.is_lost() || self.job.is_lost {
+        if self.is_lost() {
             // A fact around it does not have all errors. So nobody gets it.
             if !self.frames.values.is_idle() {
                 self.never_final();

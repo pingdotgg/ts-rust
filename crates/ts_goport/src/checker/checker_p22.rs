@@ -1144,6 +1144,20 @@ impl Checker {
         return_type
     }
 
+    /// Does `fn_` return a call of itself with `expr`? The return type of `fn_` does
+    /// not count such a call, so nobody has checked it when the type is known.
+    // PORT: the Go `&&` chain is split so each call runs only when Go would run it.
+    pub(super) fn is_bare_self_call(&mut self, fn_: Node, expr: Node) -> bool {
+        if !is_call_expression(expr) || !is_identifier(expr.expression()) {
+            return false;
+        }
+        let callee_type = self.check_expression_cached(expr.expression());
+        let merged = self.get_merged_symbol(fn_.symbol());
+        callee_type.symbol() == merged
+            && (!is_function_expression_or_arrow_function(fn_.symbol().value_declaration())
+                || self.is_constant_reference(expr.expression()))
+    }
+
     // Returns the aggregated list of return types, plus a bool indicating a never-returning function.
     // Go: checker/checker.go:20695 checkAndAggregateReturnExpressionTypes
     pub fn check_and_aggregate_return_expression_types(
@@ -1167,19 +1181,7 @@ impl Checker {
             if function_flags.intersects(FunctionFlags::ASYNC) && is_await_expression(expr) {
                 expr = skip_parentheses(expr.expression());
             }
-            // PORT: the Go `&&` chain is split so each call runs only when Go would run it.
-            let mut is_bare_self_call = false;
-            if is_call_expression(expr) && is_identifier(expr.expression()) {
-                let callee_type = self.check_expression_cached(expr.expression());
-                let merged = self.get_merged_symbol(fn_.symbol());
-                if callee_type.symbol() == merged
-                    && (!is_function_expression_or_arrow_function(fn_.symbol().value_declaration())
-                        || self.is_constant_reference(expr.expression()))
-                {
-                    is_bare_self_call = true;
-                }
-            }
-            if is_bare_self_call {
+            if self.is_bare_self_call(fn_, expr) {
                 has_return_of_type_never = true;
                 return false;
             }

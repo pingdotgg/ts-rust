@@ -1125,7 +1125,7 @@ impl Checker {
                 let union_context = match &context {
                     Some(ctx) => ctx.clone(),
                     None => Rc::new(RefCell::new(WideningContext {
-                        siblings: types.to_vec(),
+                        siblings: Some(types.to_vec().into()),
                         ..Default::default()
                     })),
                 };
@@ -1203,7 +1203,7 @@ impl Checker {
         }
         let mut in_order = true;
         if let Some(ctx) = &context {
-            for prop in self.get_properties_of_context(ctx) {
+            for &prop in self.get_properties_of_context(ctx).iter() {
                 if members.get(prop.name()).is_nil() {
                     let undefined_property = self.get_undefined_property(prop);
                     members.set(&self.heap, prop.name(), undefined_property);
@@ -1289,61 +1289,57 @@ impl WideningContext {
 
 impl Checker {
     // Go: checker/checker.go:18898 getPropertiesOfContext
-    // PORT: Go tests `resolvedProperties == nil`. The Rust field is a `Vec`,
-    // so an empty result is computed again on the next call. The inputs are
-    // cached, so the result is the same.
+    // PORT: Go keeps an empty result as nil and computes it again on the next
+    // call. The inputs are cached, so the result is the same.
     pub fn get_properties_of_context(
         &mut self,
         context: &Rc<RefCell<WideningContext>>,
-    ) -> Vec<SymbolId> {
-        if context.borrow().resolved_properties.is_empty() {
-            let mut names: IndexMap<Name, SymbolId> = IndexMap::new();
-            for t in self.get_siblings_of_context(context) {
-                if self.is_object_literal_type(t)
-                    && !t.object_flags().intersects(ObjectFlags::CONTAINS_SPREAD)
-                {
-                    for prop in self.get_properties_of_type(t) {
-                        names.insert(prop.name(), prop);
-                    }
+    ) -> Rc<[SymbolId]> {
+        if let Some(properties) = &context.borrow().resolved_properties {
+            return properties.clone();
+        }
+        let mut names: IndexMap<Name, SymbolId> = IndexMap::new();
+        for &t in self.get_siblings_of_context(context).iter() {
+            if self.is_object_literal_type(t)
+                && !t.object_flags().intersects(ObjectFlags::CONTAINS_SPREAD)
+            {
+                for prop in self.get_properties_of_type(t) {
+                    names.insert(prop.name(), prop);
                 }
             }
-            context.borrow_mut().resolved_properties = names.values().copied().collect();
         }
-        context.borrow().resolved_properties.clone()
+        let properties: Rc<[SymbolId]> = names.values().copied().collect();
+        context.borrow_mut().resolved_properties = Some(properties.clone());
+        properties
     }
 
     // Go: checker/checker.go:18913 getSiblingsOfContext
-    // PORT: Go tests `siblings == nil`. The Rust field is a `Vec`, so an
-    // empty result is computed again on the next call. The inputs are
-    // cached, so the result is the same.
     pub fn get_siblings_of_context(
         &mut self,
         context: &Rc<RefCell<WideningContext>>,
-    ) -> Vec<TypeId> {
-        if context.borrow().siblings.is_empty() {
-            let mut siblings: Vec<TypeId> = Vec::new();
-            let (parent, property_name) = {
-                let ctx = context.borrow();
-                (
-                    ctx.parent
-                        .as_ref()
-                        .and_then(std::rc::Weak::upgrade)
-                        .expect("child widening context has a live parent"),
-                    ctx.property_name.clone(),
-                )
-            };
-            for t in self.get_siblings_of_context(&parent) {
-                if self.is_object_literal_type(t) {
-                    let prop = self.get_property_of_object_type(t, &property_name);
-                    if prop.is_some() {
-                        let prop_type = self.get_type_of_symbol(prop);
-                        siblings.extend(prop_type.distributed());
-                    }
+    ) -> Rc<[TypeId]> {
+        let (parent, property_name) = {
+            let ctx = context.borrow();
+            if let Some(siblings) = &ctx.siblings {
+                return siblings.clone();
+            }
+            let parent = ctx.parent.as_ref().and_then(std::rc::Weak::upgrade);
+            let parent = parent.expect("child widening context has a live parent");
+            (parent, ctx.property_name.clone())
+        };
+        let mut siblings: Vec<TypeId> = Vec::new();
+        for &t in self.get_siblings_of_context(&parent).iter() {
+            if self.is_object_literal_type(t) {
+                let prop = self.get_property_of_object_type(t, &property_name);
+                if prop.is_some() {
+                    let prop_type = self.get_type_of_symbol(prop);
+                    siblings.extend(prop_type.distributed());
                 }
             }
-            context.borrow_mut().siblings = siblings;
         }
-        context.borrow().siblings.clone()
+        let siblings: Rc<[TypeId]> = siblings.into();
+        context.borrow_mut().siblings = Some(siblings.clone());
+        siblings
     }
 
     // Go: checker/checker.go:18929 getUndefinedProperty
