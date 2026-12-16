@@ -3245,7 +3245,7 @@ impl PendingCheckerGroup {
     /// position (see `for_each_checker_group_do`).
     fn wait(self) -> Vec<Vec<Diagnostic>> {
         if let Some((pass, cb)) = self.pass {
-            return pass.wait().unwrap_or_else(|| {
+            return pass.wait(cb).unwrap_or_else(|| {
                 restart_checkers();
                 for_each_checker_group_do(&self.files, cb)
             });

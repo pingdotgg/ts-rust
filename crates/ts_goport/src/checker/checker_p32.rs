@@ -1468,7 +1468,7 @@ impl Checker {
         // If we're already in the process of resolving the given signature, don't resolve again as
         // that could cause infinite recursion. Instead, return anySignature.
         let signature;
-        if self.linked_signature(call_target) == self.resolving_signature {
+        if self.linked_call(call_target) == self.resolving_signature {
             signature = self.resolving_signature;
         } else {
             signature = self.get_resolved_signature(call_target, None, CheckMode::NORMAL);

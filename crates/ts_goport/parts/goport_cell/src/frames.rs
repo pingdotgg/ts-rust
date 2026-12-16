@@ -108,6 +108,10 @@ const NOTED: Time = FINAL - 1;
 /// `first_mixed` has found no value.
 const NONE: usize = usize::MAX;
 
+/// The mark of a statement. Its user keeps the real one, because the statement
+/// can run again.
+const STATEMENT: u32 = u32::MAX;
+
 /// The first number of chains of private values: a power of two.
 const CHAINS: usize = if cfg!(miri) { 4 } else { 1 << 11 };
 
@@ -492,6 +496,19 @@ impl<P: Copy + PartialEq> Frames<P> {
         }
     }
 
+    /// The start of the newest running computation of the place with this code
+    /// (`begin_place`). So a computation is its own mark "this is being
+    /// computed": who asks calls `depends_on`.
+    #[inline]
+    #[must_use]
+    pub fn running_since(&self, code: u64) -> Option<Time> {
+        if self.marks[place_mark(code)] == 0 {
+            return None;
+        }
+        let newest = self.running.iter().rfind(|running| running.code == code);
+        newest.map(|running| running.start)
+    }
+
     /// Takes the running computation from the stack.
     #[inline(always)]
     fn pop(&mut self) -> Running {
@@ -500,6 +517,13 @@ impl<P: Copy + PartialEq> Frames<P> {
             self.marks[place_mark(running.code)] -= 1;
         }
         running
+    }
+
+    /// True when nothing but statements runs. So what is found now belongs to
+    /// no fact.
+    #[must_use]
+    pub fn runs_only_statements(&self) -> bool {
+        (self.running.iter()).all(|running| running.mark == STATEMENT)
     }
 
     /// The start of the running computation.
@@ -756,7 +780,7 @@ impl<P: Copy + PartialEq> Frames<P> {
             mixed: std::mem::replace(&mut self.mixed, NONE),
             first_low: std::mem::replace(&mut self.first_low, first_low),
         };
-        self.begin(0);
+        self.begin(STATEMENT);
         statement
     }
 
