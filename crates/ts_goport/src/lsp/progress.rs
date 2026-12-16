@@ -256,7 +256,7 @@ impl ProjectLoadingProgress {
                         loading.insert(text.clone(), count + 1);
                         if token.is_empty() {
                             token_id += 1;
-                            token = format!("tsgo-loading-{token_id}");
+                            token = format!("typescript-loading-{token_id}");
                             begun = false;
                             if self.delay.is_zero() {
                                 delay_fired = true;
