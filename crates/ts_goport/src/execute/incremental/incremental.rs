@@ -1,5 +1,6 @@
 //! Port of execute/incremental/incremental.go (the buildinfo reader) and
-//! execute/incremental/host.go (the mtime host).
+//! `GetMTime` of execute/incremental/host.go. The Go `Host` of that file is
+//! not here: see `Program` in `program.rs`.
 //!
 //! PORT: `ReadBuildInfoProgram` (incremental.go:43) is not here. It builds
 //! a `Program` from `buildInfoToSnapshot`, so it lives with `Program` in
@@ -67,47 +68,9 @@ pub fn new_build_info_reader(host: Rc<dyn CompilerHost>) -> Rc<dyn BuildInfoRead
 // incremental/host.go
 // ---------------------------------------------------------------------------
 
-// Go: incremental/host.go:10 Host
+// Go: incremental/host.go:33 GetMTime
 // PORT: Go `time.Time` is `Option<SystemTime>`; `None` is the Go zero time
 // (as in `vfs::FileInfo::mod_time`).
-pub trait Host {
-    fn fs(&self) -> Rc<dyn Fs>;
-    fn get_m_time(&self, file_name: &str) -> Option<SystemTime>;
-    fn set_m_time(&self, file_name: &str, m_time: Option<SystemTime>) -> Result<(), FsError>;
-}
-
-// Go: incremental/host.go:15 host
-// PORT: Go unexported type behind the `Host` interface.
-pub struct HostImpl {
-    host: Rc<dyn CompilerHost>,
-}
-
-impl Host for HostImpl {
-    // Go: incremental/host.go:22 FS (at 673a5f17d713; removed by ts#64159)
-    fn fs(&self) -> Rc<dyn Fs> {
-        self.host.fs()
-    }
-
-    // Go: incremental/host.go:33 GetMTime
-    fn get_m_time(&self, file_name: &str) -> Option<SystemTime> {
-        get_m_time(&*self.host, file_name)
-    }
-
-    // Go: incremental/host.go:25 SetMTime
-    fn set_m_time(&self, file_name: &str, m_time: Option<SystemTime>) -> Result<(), FsError> {
-        self.host.fs().chtimes(file_name, None, m_time)
-    }
-}
-
-// Go: incremental/host.go:29 CreateHost
-#[must_use]
-pub fn create_host(compiler_host: Rc<dyn CompilerHost>) -> Rc<dyn Host> {
-    Rc::new(HostImpl {
-        host: compiler_host,
-    })
-}
-
-// Go: incremental/host.go:33 GetMTime
 #[must_use]
 pub fn get_m_time(host: &dyn CompilerHost, file_name: &str) -> Option<SystemTime> {
     let stat = host.fs().stat(file_name);

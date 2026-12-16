@@ -54,12 +54,6 @@ pub trait Conn {
 
     // Notify sends a notification to the client (no response expected).
     fn notify(&self, ctx: &Context, method: &str, params: Option<AnyValue>) -> Result<(), GoError>;
-
-    // PORT: not in Go. Lets an owner find its own connection type behind
-    // `Rc<dyn Conn>` (the content mapper host's `ProcessConn`).
-    fn as_any(&self) -> Option<&dyn std::any::Any> {
-        None
-    }
 }
 
 // Go: ipc/conn.go:37 UnmarshalParams

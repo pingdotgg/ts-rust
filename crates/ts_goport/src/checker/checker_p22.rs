@@ -821,7 +821,7 @@ impl Checker {
 
     // Go: checker/checker.go:20487 getNonCircularReturnTypeOfSignature
     pub fn get_non_circular_return_type_of_signature(&mut self, sig: SignatureId) -> TypeId {
-        if self.is_resolving_return_type_of_signature(sig) {
+        if self.is_resolving_return_type_of_signature(sig, Node::NIL) {
             return self.any_type;
         }
         self.get_return_type_of_signature(sig)
