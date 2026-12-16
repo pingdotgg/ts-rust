@@ -229,6 +229,11 @@ impl Checker {
         {
             self.cycle_decides();
         }
+        // In a store the caller has begun the computation. Where the circle
+        // starts decides its values and its errors.
+        if self.has_frames() && self.is_in_itself() {
+            self.never_final();
+        }
         self.type_resolutions.push(TypeResolution {
             time: self.now(),
             target,

@@ -487,6 +487,18 @@ impl<P: Copy + PartialEq> Frames<P> {
         }
     }
 
+    /// True when the running computation is inside of another one of the same
+    /// place (`begin_place`).
+    #[inline]
+    #[must_use]
+    pub fn is_in_itself(&self) -> bool {
+        self.running.split_last().is_some_and(|(running, around)| {
+            running.code != 0
+                && self.marks[place_mark(running.code)] > 1
+                && around.iter().any(|outer| outer.code == running.code)
+        })
+    }
+
     /// The computation that has begun now is a part of an outer one of the
     /// same place, when there is one.
     #[cold]

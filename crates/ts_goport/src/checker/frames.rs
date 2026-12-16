@@ -1193,6 +1193,12 @@ impl Checker {
         Frame(())
     }
 
+    /// The last `begin_fact` was for a slot that is computed already.
+    #[inline]
+    pub(crate) fn is_in_itself(&self) -> bool {
+        self.frames.values.is_in_itself()
+    }
+
     /// As `begin_fact`, for a computation that makes no unfinished state and
     /// reports nothing itself. Only what it reads is kept apart from what the
     /// computation around it has read. `set` gives its value to the slot, and
