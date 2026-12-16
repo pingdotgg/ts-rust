@@ -563,6 +563,7 @@ impl Checker {
     ) -> bool {
         // Go: relater.go:369 checkTypeRelatedToEx: it reads the relation size before isRelatedToEx normalizes.
         let relation_size = self.identity_relation.borrow().size();
+        let reads_before = self.unfinished_reads();
         // Go: relater.go:2654-2655 getNormalizedType, the source before the target.
         let normalized_source =
             self.normalize_for_matching(source, false /*writing*/, source_slot);
@@ -586,6 +587,7 @@ impl Checker {
             normalized_source,
             normalized_target,
             relation_size,
+            reads_before,
         )
     }
 
@@ -662,7 +664,7 @@ impl Checker {
     // Go: checker/relater.go:358 checkTypeRelatedToEx with identityRelation and no error node, from the end of
     // isRelatedToEx's identity branch (relater.go:2666 traceUnionsOrIntersectionsTooLarge) on: `source` and
     // `target` are the pair after the fresh literal step, `normalized_*` its normalized types, `relation_size` the
-    // size read before they were made.
+    // size read before they were made, `reads_before` as in `recursive_type_related_to`.
     // PORT: perf (identmatch1). Not in Go as a function. It saves the second normalization of the pair.
     // Second copy: this repeats Go's `checkTypeRelatedToEx` (relater.go:358, whose port is
     // `check_type_related_to_ex` in relater_p1.rs) and the identity branch end of isRelatedToEx
@@ -675,6 +677,7 @@ impl Checker {
         normalized_source: TypeId,
         normalized_target: TypeId,
         relation_size: i32,
+        reads_before: u64,
     ) -> bool {
         let r = self.get_relater();
         {
@@ -692,6 +695,7 @@ impl Checker {
             false, /*reportErrors*/
             IntersectionState::NONE,
             RecursionFlags::BOTH,
+            reads_before,
         );
         if r.borrow().doubt.is_some() {
             self.settle_doubt(&r, source, target, None, result);
