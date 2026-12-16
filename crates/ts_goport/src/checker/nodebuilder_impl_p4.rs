@@ -121,6 +121,7 @@ impl Checker {
                 .get(&enclosing_declaration)
                 .and_then(|links| links.serialized_types.get(&key).cloned());
             if let Some(cached_result) = cached_result {
+                self.take_text((enclosing_declaration, key));
                 // TODO:: check if we instead store late painted statements associated with this?
                 let tracker = nb_tracker(b);
                 for arg in &cached_result.tracked_symbols {
@@ -211,6 +212,7 @@ impl Checker {
             if enclosing_declaration.is_some() && !crate::ast::is_print_node(enclosing_declaration)
             {
                 crate::ast::pin_print_scope();
+                self.keep_text((enclosing_declaration, key));
             }
             // PORT: Go creates the map when nil; the Rust map always exists.
             b.borrow_mut()
