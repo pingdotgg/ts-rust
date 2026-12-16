@@ -96,5 +96,8 @@ fn remove_redundant_find_requests_test() {
         remove_redundant_find_requests(level, &mut |_| false);
     });
 
-    assert_eq!(remaining, [find_only, first, second].map(|node| key_for(&node)));
+    assert_eq!(
+        remaining,
+        [find_only, first, second].map(|node| key_for(&node))
+    );
 }

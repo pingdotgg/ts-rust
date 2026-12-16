@@ -356,6 +356,42 @@ mod tests {
     use super::*;
     use std::time::Instant;
 
+    // Go: cmd/tsc/lsp_test.go:9 TestParseLSPFlags (ts#65849)
+    // PORT: one test for the rows of the Go table.
+    #[test]
+    fn lsp_flags() {
+        for (args, want) in [
+            (
+                "--stdio",
+                LSPFlags {
+                    stdio: true,
+                    ..Default::default()
+                },
+            ),
+            (
+                "--stdio --runExternalCode",
+                LSPFlags {
+                    stdio: true,
+                    run_external_code: true,
+                    ..Default::default()
+                },
+            ),
+            (
+                "--stdio --clientProcessId 123 --runExternalCode --pprofDir profiles",
+                LSPFlags {
+                    stdio: true,
+                    client_process_id: 123,
+                    run_external_code: true,
+                    pprof_dir: "profiles".to_string(),
+                },
+            ),
+        ] {
+            let args: Vec<String> = args.split(' ').map(str::to_string).collect();
+            let got = parse_lsp_flags(&args).unwrap_or_else(|err| panic!("{}", err.error()));
+            assert_eq!(got, want);
+        }
+    }
+
     // ts#64544 (cmd/tsc/lsp.go:61): `exec.CommandContext` kills the command
     // when ctx is done, so Session.Close does not wait for a running npm.
     #[test]

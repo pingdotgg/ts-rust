@@ -217,7 +217,12 @@ fn disk_change_then_transition(disk_change: FileChangeKind, transition: FileChan
         change(disk_change, TEST_URI1),
         FileChange {
             kind: transition,
-            ..open_change(TEST_URI1, 2, SAVED_CONTENT, lsproto::LanguageKind::TYPE_SCRIPT)
+            ..open_change(
+                TEST_URI1,
+                2,
+                SAVED_CONTENT,
+                lsproto::LanguageKind::TYPE_SCRIPT,
+            )
         },
     ]);
 

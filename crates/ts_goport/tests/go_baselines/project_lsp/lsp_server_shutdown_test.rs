@@ -1,4 +1,4 @@
-//! Port of Go `internal/lsp/server_shutdown_test.go`.
+//! Port of Go `internal/lsp/server_test.go` (before: `server_shutdown_test.go`).
 
 use std::rc::Rc;
 use std::sync::atomic::Ordering;
@@ -51,6 +51,54 @@ fn server_options(
         set_parent_process_id: None,
         run_external_code: false,
     }
+}
+
+/// Go `lsproto.DocumentUriOrNull{DocumentUri: new(lsproto.DocumentUri(uri))}`.
+fn root_uri(uri: &str) -> lsproto::DocumentUriOrNull {
+    lsproto::DocumentUriOrNull {
+        document_uri: Some(lsproto::DocumentUri(uri.to_string())),
+    }
+}
+
+// Go: server_test.go:46 TestGetContentMapperWorkspaceRoots/no workspace (ts#64837)
+#[test]
+fn content_mapper_workspace_roots_no_workspace() {
+    let roots = lsp::get_initial_workspace_roots(&lsproto::InitializeParams::default());
+    assert!(roots.is_empty(), "{roots:?}");
+}
+
+// Go: server_test.go:52 TestGetContentMapperWorkspaceRoots/all file workspace folders (ts#64837)
+#[test]
+fn content_mapper_workspace_roots_all_file_workspace_folders() {
+    let folders = [
+        ("file:///home/first", "first"),
+        ("untitled:ignored", "ignored"),
+        ("file:///home/second", "second"),
+    ]
+    .map(|(uri, name)| {
+        Some(lsproto::WorkspaceFolder {
+            uri: lsproto::URI(uri.to_string()),
+            name: name.to_string(),
+        })
+    });
+    let roots = lsp::get_initial_workspace_roots(&lsproto::InitializeParams {
+        root_uri: root_uri("file:///fallback"),
+        workspace_folders: Some(lsproto::WorkspaceFoldersOrNull {
+            workspace_folders: Some(folders.into()),
+        }),
+        ..Default::default()
+    });
+    assert_eq!(roots, ["/home/first", "/home/second"]);
+}
+
+// Go: server_test.go:66 TestGetContentMapperWorkspaceRoots/root URI fallback (ts#64837)
+#[test]
+fn content_mapper_workspace_roots_root_uri_fallback() {
+    let roots = lsp::get_initial_workspace_roots(&lsproto::InitializeParams {
+        root_uri: root_uri("file:///home/root"),
+        ..Default::default()
+    });
+    assert_eq!(roots, ["/home/root"]);
 }
 
 child_test! {

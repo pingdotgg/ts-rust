@@ -722,7 +722,9 @@ fn content_mapper_package_must_be_in_workspace(test: &PackageTest) {
     } else {
         assert!(program.get_source_file(&box_path).is_none());
         assert_eq!(spawner.spawns(), 0);
-        let code = diag::The_content_mapper_package_0_is_outside_the_open_workspace_and_will_not_be_loaded.code() as i32;
+        let code =
+            diag::The_content_mapper_package_0_is_outside_the_open_workspace_and_will_not_be_loaded
+                .code() as i32;
         assert!(
             command_line
                 .get_config_file_parsing_diagnostics()
@@ -1189,7 +1191,10 @@ child_test! {
 /// declaration output.
 fn assert_module_format_diagnostic(program: &NewProgram, file: &SourceFile) {
     let diagnostics = ls_program::get_syntactic_diagnostics(program, &bg(), file.root);
-    let codes: Vec<i32> = diagnostics.iter().map(|diagnostic| diagnostic.code()).collect();
+    let codes: Vec<i32> = diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic.code())
+        .collect();
     assert_eq!(
         codes,
         [diag::The_content_mapper_0_returned_virtual_extension_1_whose_module_format_does_not_match_declaration_output_2.code() as i32]
