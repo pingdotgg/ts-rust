@@ -1,8 +1,10 @@
 //! Port of internal/lsp/lsproto/lsp.go.
 //!
-//! PORT: `DocumentUri`, `URI` and `Method` are Go string types; their JSON
-//! form is the v2 string arshaler. `IndexMap<DocumentUri, V>` (Go
-//! `map[DocumentUri]V`) gets the v2 map arshaler through `JsonMapKey`. The
+//! PORT: `DocumentUri`, `URI` and `Method` are Go string types. The JSON form
+//! of `Method` is the v2 string arshaler; the two URI types have a method
+//! that normalizes a URI as it is read (`unmarshal_uri`).
+//! `IndexMap<DocumentUri, V>` (Go `map[DocumentUri]V`) gets the v2 map
+//! arshaler through `JsonMapKey`. The
 //! `err*` functions, the asserts and the union helpers of Go `lsp.go` are in
 //! goport_util (`json_union`, `json_shape`), with the engine that reads and
 //! writes all types.
@@ -10,13 +12,15 @@
 use crate::lsp::lsproto::prelude::*;
 
 use crate::frontend::bundled::is_bundled;
+use crate::frontend::json::append_json_quote;
+use crate::frontend::json_ext::{GoType, SemanticError};
 use crate::frontend::json_map::JsonMapKey;
 use crate::frontend::json_shape::write_object;
 use std::marker::PhantomData;
 
 // Go: lsp.go:17 DocumentUri
 #[derive(Clone, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct DocumentUri(pub String); // !!!
+pub struct DocumentUri(pub String);
 
 // By hand: a build with `-Zfmt-debug=shallow` cuts a derive to `DocumentUri`, and the
 // language server logs this text.
@@ -26,8 +30,46 @@ impl std::fmt::Debug for DocumentUri {
     }
 }
 
+// Go: lsp.go:30 unmarshalURI (ts#64396, ts#65646)
+/// The normalized text of the URI `value` that a JSON string holds.
+/// PORT: Go also reads the JSON string. The error is the one that the caller
+/// of Go `UnmarshalJSONFrom` makes for the type `go_type`.
+fn unmarshal_uri(go_type: &'static str, value: String) -> Result<String, JsonError> {
+    let invalid = |suffix: &str| {
+        SemanticError {
+            wrapped: true,
+            go_type: GoType::Name(go_type),
+            err: format!("invalid URI {}{suffix}", gostd::strconv::quote(&value)).into(),
+            ..SemanticError::default()
+        }
+        .into_json_error()
+    };
+    let mut parsed = gostd::url::parse(&value).map_err(|_| invalid(""))?;
+    // Match vscode-uri's compatibility behavior, which is used by
+    // vscode-languageclient: schemeless values use the file scheme, and file
+    // URI paths are resolved against the root.
+    if parsed.scheme.is_empty() {
+        parsed.scheme = "file".to_string();
+    }
+    if parsed.scheme != "file" {
+        return Ok(value);
+    }
+    parsed.omit_host = false;
+    if !parsed.opaque.is_empty() {
+        parsed.path = gostd::url::path_unescape(&parsed.opaque).map_err(|_| invalid(""))?;
+        parsed.opaque.clear();
+    }
+    if !parsed.path.starts_with('/') {
+        parsed.path.insert(0, '/');
+    }
+    if parsed.host.is_empty() && parsed.path.starts_with("//") {
+        return Err(invalid(": path cannot start with // without an authority"));
+    }
+    Ok(parsed.string())
+}
+
 impl DocumentUri {
-    // Go: lsp.go:19 Path (ts#64159: N's FileName; FileName at :77 is the
+    // Go: lsp.go:69 Path (ts#64159: N's FileName; FileName at :77 is the
     // same text with file intent)
     // ts#64159: a bundled or file URI gives a rooted, normalized path
     // (`RootedPathFromAbsolute`; a relative path panics), so "/a/../b.ts"
@@ -238,9 +280,9 @@ pub trait HasLocation {
     fn get_location(&self) -> Location;
 }
 
-// Go: lsp.go:170 URI
+// Go: lsp.go:220 URI
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct URI(pub String); // !!!
+pub struct URI(pub String);
 
 // Go: lsp.go:172 Method
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -265,10 +307,37 @@ impl std::fmt::Display for Method {
     }
 }
 
-// Go v2 string arshaler for the three string types.
-goport_cell::shape_newtype!(Json, DocumentUri, "lsproto.DocumentUri");
-goport_cell::shape_newtype!(Json, URI, "lsproto.URI");
+// Go v2 string arshaler.
 goport_cell::shape_newtype!(Json, Method, "lsproto.Method");
+
+/// The JSON form of the types `DocumentUri` and `URI`.
+macro_rules! uri_type {
+    ($ty:ident, $name:literal) => {
+        impl Custom<Json> for $ty {
+            const NAME: &'static str = $name;
+
+            fn write(&self, enc: &mut String) -> Result<(), JsonError> {
+                append_json_quote(enc, &self.0);
+                Ok(())
+            }
+
+            // Go: lsp.go:21 and :224 UnmarshalJSONFrom (ts#64396)
+            fn read(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
+                let mut value = String::new();
+                json_unmarshal_decode(dec, &mut value)?;
+                self.0 = unmarshal_uri($name, value)?;
+                Ok(())
+            }
+
+            fn is_zero(&self) -> bool {
+                self.0.is_empty()
+            }
+        }
+        goport_cell::shape_custom!(Json, $ty);
+    };
+}
+uri_type!(DocumentUri, "lsproto.DocumentUri");
+uri_type!(URI, "lsproto.URI");
 
 /// The JSON form of a generated type: `json_type!(Name: Rules { .. })` with its
 /// `Rules` (`json_union`: `Message`, `Literal` or `Union`),
@@ -308,6 +377,10 @@ impl JsonMapKey for DocumentUri {
 
     fn from_text(text: String) -> Self {
         DocumentUri(text)
+    }
+
+    fn read_name(name: String) -> Result<String, JsonError> {
+        unmarshal_uri(<Self as JsonMapKey>::NAME, name)
     }
 }
 
@@ -702,7 +775,7 @@ mod unmarshal_error_tests {
             params_err_text::<HoverParams>(
                 r#"{"textDocument":{"uri":5},"position":{"line":0,"character":0}}"#
             ),
-            r#"InvalidParams: json: cannot unmarshal JSON number into Go lsproto.DocumentUri within "/textDocument/uri""#
+            r#"InvalidParams: json: cannot unmarshal JSON number into Go string within "/textDocument/uri""#
         );
         assert_eq!(
             params_err_text::<HoverParams>(
@@ -836,6 +909,23 @@ mod unmarshal_error_tests {
                 ),
             ),
             (
+                "we-uri-keys",
+                r#"{"changes":{"file://":[],"x":[],"untitled:a":[]}}"#,
+                ok(r#"{"changes":{"file:///":[],"file:///x":[],"untitled:a":[]}}"#),
+            ),
+            (
+                "we-same-uri",
+                r#"{"changes":{"file:///x":[],"x":[]}}"#,
+                invalid(r#"jsontext: duplicate object member name "x" within "/changes""#),
+            ),
+            (
+                "we-bad-uri",
+                r#"{"changes":{"file:////x":[]}}"#,
+                invalid(
+                    r#"json: cannot unmarshal into Go lsproto.DocumentUri within "/changes/file:~1~1~1~1x": invalid URI "file:////x": path cannot start with // without an authority"#,
+                ),
+            ),
+            (
                 "we-bad-value",
                 r#"{"changeAnnotations":{"a":5}}"#,
                 invalid(
@@ -853,14 +943,14 @@ mod unmarshal_error_tests {
                 "ca-docchange-after",
                 r#"{"title":"t","edit":{"documentChanges":[{"kind":"create","uri":5}]}}"#,
                 invalid(
-                    r#"json: cannot unmarshal JSON number into Go lsproto.DocumentUri within "/edit/documentChanges/0/uri""#,
+                    r#"json: cannot unmarshal JSON number into Go string within "/edit/documentChanges/0/uri""#,
                 ),
             ),
             (
                 "ca-docchange-deferred",
                 r#"{"title":"t","edit":{"documentChanges":[{"uri":5,"kind":"create"}]}}"#,
                 invalid(
-                    r#"json: cannot unmarshal JSON number into Go lsproto.DocumentUri within "/edit/documentChanges/0""#,
+                    r#"json: cannot unmarshal JSON number into Go string within "/edit/documentChanges/0""#,
                 ),
             ),
         ];

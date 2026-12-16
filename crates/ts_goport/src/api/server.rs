@@ -221,6 +221,8 @@ impl StdioServer {
                 watch_enabled: false,
                 telemetry_enabled: false,
                 push_diagnostics_enabled: false,
+                initial_workspace_roots: None,
+                initial_workspace_folders: Vec::new(),
                 debounce_delay: Duration::ZERO,
                 checker_pool_options: project::CheckerPoolOptions::default(),
             }),

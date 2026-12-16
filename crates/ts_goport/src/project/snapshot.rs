@@ -233,7 +233,7 @@ impl Snapshot {
         request
     }
 
-    // Go: project/snapshot.go:134 processFileChanges (ts#63950, ts#64291)
+    // Go: project/snapshot.go:134 processFileChanges (ts#63950, ts#64291, ts#64909)
     pub fn process_file_changes(
         &self,
         fs: &Rc<SnapshotFSBuilder>,
@@ -250,6 +250,8 @@ impl Snapshot {
         let previous_open_files = overlay_file_handles(previous_overlays);
         let open_files = overlay_file_handles(overlays);
         if file_changes.has_excessive_watch_events() {
+            file_changes = fs.expand_created_cache_entries(file_changes);
+            file_changes = self.fs.expand_realpath_aliases(file_changes);
             let invalidate_start = Instant::now();
             if file_changes.invalidate_all {
                 fs.invalidate_cache();
@@ -305,6 +307,7 @@ impl Snapshot {
                 &previous_open_files,
                 &open_files,
             );
+            file_changes = fs.expand_created_cache_entries(file_changes);
             file_changes = self.fs.expand_realpath_aliases(file_changes);
             file_changes = fs.mark_dirty_files(file_changes);
             file_changes = fs.convert_open_and_close_to_changes(
@@ -368,6 +371,11 @@ impl Snapshot {
     // Go: project/snapshot.go:232 GetPreferences
     pub fn get_preferences(&self, _active_file: &str) -> lsutil::UserPreferences {
         self.user_preferences.clone()
+    }
+
+    // Go: project/snapshot.go:239 GetWorkspaceFolders (ts#64108)
+    pub fn get_workspace_folders(&self) -> &[ls::WorkspaceFolder] {
+        &self.host.options.initial_workspace_folders
     }
 
     // Go: project/snapshot.go:236 UserPreferences
@@ -515,6 +523,10 @@ impl ls::Host for Snapshot {
 
     fn get_preferences(&self, active_file: &str) -> lsutil::UserPreferences {
         Snapshot::get_preferences(self, active_file)
+    }
+
+    fn get_workspace_folders(&self) -> &[ls::WorkspaceFolder] {
+        Snapshot::get_workspace_folders(self)
     }
 
     fn get_ecma_line_info(&self, file_name: &str) -> Option<Rc<sourcemap::lineinfo::ECMALineInfo>> {
@@ -1036,6 +1048,14 @@ impl Snapshot {
             api_error = project_collection_builder
                 .handle_api_request(api_request, logger.fork("HandleAPIRequest"))
                 .err();
+        }
+
+        // ts#64603
+        if change.reason == UpdateReason::IDLE_CLEAN_DISK_CACHE {
+            project_collection_builder.cleanup_configured_projects(
+                &FxHashSet::default(),
+                logger.fork("cleanupConfiguredProjects"),
+            );
         }
 
         for uri in &change.resource_request.documents {

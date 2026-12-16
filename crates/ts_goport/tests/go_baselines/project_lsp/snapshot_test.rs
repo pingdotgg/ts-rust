@@ -1,6 +1,7 @@
 //! Port of Go `internal/project/snapshot_test.go` (`TestSnapshot`; the
 //! benchmark is not ported).
 
+use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
 use goport_cell::index_map::IndexMap;
@@ -15,7 +16,8 @@ use ts_goport::program::ls_program;
 use ts_goport::project::{
     APICreateProgramRequest, APISnapshotRequest, CompilerHost, ConfiguredProjectID, FileChange,
     FileChangeKind, FileChangeSummary, FileSource, ID, INFERRED_PROJECT_NAME, ProgramUpdateKind,
-    Session, inferred_project_id, new_synthetic_project_id, parse_configured_project_id,
+    Project, Session, SnapshotChange, UpdateReason, inferred_project_id, new_synthetic_project_id,
+    parse_cache_key_for_file, parse_configured_project_id,
 };
 
 use super::projecttestutil::{FileMap, files, with_request_id};
@@ -342,6 +344,204 @@ child_test! {
         // a.ts is cleaned up, b.ts is still cached
         assert!(!snapshot_after.fs.cache_files.contains_key(&path("/home/projects/ts/p1/a.ts")));
         assert!(snapshot_after.fs.cache_files.contains_key(&path("/home/projects/ts/p2/b.ts")));
+    }
+}
+
+/// Go `session.UpdateSnapshot(ctx, session.Snapshot().overlays(), SnapshotChange{reason:
+/// UpdateReasonIdleCleanDiskCache, cleanFileCache: true})`.
+fn clean_idle_without_changes(session: &Rc<Session>) {
+    session.update_snapshot_exported(
+        &bg(),
+        (*session.snapshot().overlays()).clone(),
+        SnapshotChange {
+            reason: UpdateReason::IDLE_CLEAN_DISK_CACHE,
+            clean_file_cache: true,
+            ..Default::default()
+        },
+    );
+}
+
+// Go: snapshot_test.go:288 cleanIdle
+fn clean_idle(session: &Rc<Session>) {
+    session.cancel_scheduled_snapshot_update();
+    let (file_changes, overlays, ata_changes, new_config) = session.flush_changes(&bg());
+    session.update_snapshot_exported(
+        &bg(),
+        overlays,
+        SnapshotChange {
+            reason: UpdateReason::IDLE_CLEAN_DISK_CACHE,
+            file_changes,
+            ata_changes,
+            new_config,
+            clean_file_cache: true,
+            ..Default::default()
+        },
+    );
+}
+
+fn configured(session: &Rc<Session>, p: &str) -> Option<Rc<RefCell<Project>>> {
+    session
+        .snapshot()
+        .project_collection
+        .configured_project(&path(p))
+}
+
+fn program_of(project: &Rc<RefCell<Project>>) -> Rc<NewProgram> {
+    project.borrow().program.clone().expect("program")
+}
+
+child_test! {
+    // Go: snapshot_test.go:244 TestSnapshot/idle cleanup releases unused configured projects
+    fn idle_cleanup_releases_unused_configured_projects() {
+        const URI1: &str = "file:///p1/index.ts";
+        const URI2: &str = "file:///p2/index.ts";
+        const TEXT1: &str = "export const a = 1;";
+        const TEXT2: &str = "export const b = 2;";
+        const CONFIG1: &str = "/p1/tsconfig.json";
+        const CONFIG2: &str = "/p2/tsconfig.json";
+        let session = setup(files(&[
+            (CONFIG1, r#"{"extends":"./base.json","files":["index.ts"]}"#),
+            ("/p1/base.json", r#"{"compilerOptions":{"noLib":true}}"#),
+            ("/p1/index.ts", TEXT1),
+            (CONFIG2, r#"{"compilerOptions":{"noLib":true},"files":["index.ts"]}"#),
+            ("/p2/index.ts", TEXT2),
+        ]));
+        open(&session, URI1, TEXT1);
+        open(&session, URI2, TEXT2);
+        session.wait_for_background_tasks();
+        let project1 = configured(&session, CONFIG1).expect("project 1");
+        let project2 = configured(&session, CONFIG2).expect("project 2");
+        let program1 = program_of(&project1);
+        let program2 = program_of(&project2);
+        let key1 = parse_cache_key_for_file(&program1.get_source_file("/p1/index.ts").expect("index.ts"));
+        assert!(session.parse_cache.has(&key1));
+
+        close(&session, URI1);
+        session.wait_for_background_tasks();
+        let closed_project1 = configured(&session, CONFIG1).expect("project 1 after the close");
+        assert!(same_program(&program_of(&closed_project1), &program1));
+
+        // Reopening during the grace period should reuse the program.
+        open(&session, URI1, TEXT1);
+        let reopened_project1 = configured(&session, CONFIG1).expect("project 1 opened again");
+        assert!(same_program(&program_of(&reopened_project1), &program1));
+        close(&session, URI1);
+        session.wait_for_background_tasks();
+
+        let retained_snapshot = session.snapshot();
+        session.retain_snapshot(&retained_snapshot);
+        clean_idle(&session);
+        session.wait_for_background_tasks();
+        let snapshot = session.snapshot();
+        assert!(!has_configured_project(&session, CONFIG1));
+        assert!(!has_config(&session, CONFIG1));
+        assert!(!snapshot.fs.cache_files.contains_key(&path("/p1/index.ts")));
+        let retained_project2 = configured(&session, CONFIG2).expect("project 2 after the cleanup");
+        assert!(same_program(&program_of(&retained_project2), &program2));
+        assert!(
+            session.parse_cache.has(&key1),
+            "an in-flight snapshot must keep its source files alive"
+        );
+        retained_snapshot.deref();
+        assert!(!session.parse_cache.has(&key1));
+        assert!(!session.extended_config_cache.entries.borrow().contains_key(&path("/p1/base.json")));
+        assert_eq!(session.program_counter.len(), 1);
+
+        close(&session, URI2);
+        clean_idle(&session);
+        session.wait_for_background_tasks();
+        assert_eq!(projects_len(&session), 0);
+        assert!(!has_config(&session, CONFIG2));
+        assert_eq!(session.snapshot().fs.cache_files.len(), 0);
+        assert_eq!(session.program_counter.len(), 0);
+
+        session.did_open_file(&bg(), &uri(URI1), 2, TEXT1, &lsproto::LanguageKind::TYPE_SCRIPT);
+        assert!(has_configured_project(&session, CONFIG1));
+        // Go: t.Cleanup(session.Close)
+        session.close();
+    }
+}
+
+/// Go: snapshot_test.go:325 TestSnapshot/idle cleanup retains API projects and files (the body of the loop)
+fn idle_cleanup_retains_api_project(open_project: bool) {
+    const CONFIG: &str = "/p1/tsconfig.json";
+    let session = setup(files(&[
+        (
+            CONFIG,
+            r#"{"compilerOptions":{"noLib":true},"files":["index.ts"]}"#,
+        ),
+        ("/p1/index.ts", "export const a = 1;"),
+    ]));
+    let request = if open_project {
+        APISnapshotRequest {
+            open_projects: Some(FxHashSet::from_iter([CONFIG.to_string()])),
+            ..Default::default()
+        }
+    } else {
+        APISnapshotRequest {
+            open_files: Some(IndexMap::from_iter([(
+                path("/p1/index.ts"),
+                "/p1/index.ts".to_string(),
+            )])),
+            ..Default::default()
+        }
+    };
+    let snapshot = session
+        .api_update(&bg(), FileChangeSummary::default(), Some(&request))
+        .unwrap_or_else(|err| panic!("APIUpdate: {}", err.error()));
+    snapshot.deref();
+    session.wait_for_background_tasks();
+    let project = configured(&session, CONFIG).expect("project");
+    clean_idle_without_changes(&session);
+    assert!(configured(&session, CONFIG).is_some_and(|after| Rc::ptr_eq(&after, &project)));
+    session.close();
+}
+
+child_test! {
+    // Go: snapshot_test.go:328 TestSnapshot/idle cleanup retains API projects and files/openProject=false
+    fn idle_cleanup_retains_api_files() {
+        idle_cleanup_retains_api_project(false);
+    }
+}
+
+child_test! {
+    // Go: snapshot_test.go:328 TestSnapshot/idle cleanup retains API projects and files/openProject=true
+    fn idle_cleanup_retains_api_projects() {
+        idle_cleanup_retains_api_project(true);
+    }
+}
+
+child_test! {
+    // Go: snapshot_test.go:360 TestSnapshot/idle cleanup retains referenced projects
+    fn idle_cleanup_retains_referenced_projects() {
+        const APP_CONFIG: &str = "/app/tsconfig.json";
+        const LIB_CONFIG: &str = "/lib/tsconfig.json";
+        const APP_TEXT: &str = r#"import { value } from "../lib"; export { value };"#;
+        const LIB_TEXT: &str = "export const value = 1;";
+        let session = setup(files(&[
+            (
+                APP_CONFIG,
+                r#"{"compilerOptions":{"noLib":true},"files":["index.ts"],"references":[{"path":"../lib"}]}"#,
+            ),
+            ("/app/index.ts", APP_TEXT),
+            (
+                LIB_CONFIG,
+                r#"{"compilerOptions":{"noLib":true,"composite":true},"files":["index.ts"]}"#,
+            ),
+            ("/lib/index.ts", LIB_TEXT),
+        ]));
+        open(&session, "file:///lib/index.ts", LIB_TEXT);
+        open(&session, "file:///app/index.ts", APP_TEXT);
+        session.wait_for_background_tasks();
+        let app_project = configured(&session, APP_CONFIG).expect("app project");
+        let lib_project = configured(&session, LIB_CONFIG).expect("lib project");
+        close(&session, "file:///lib/index.ts");
+        session.wait_for_background_tasks();
+        clean_idle_without_changes(&session);
+        assert!(configured(&session, APP_CONFIG).is_some_and(|after| Rc::ptr_eq(&after, &app_project)));
+        assert!(configured(&session, LIB_CONFIG).is_some_and(|after| Rc::ptr_eq(&after, &lib_project)));
+        assert!(has_config(&session, LIB_CONFIG));
+        session.close();
     }
 }
 

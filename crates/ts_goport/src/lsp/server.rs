@@ -171,9 +171,13 @@ pub struct ServerOptions {
     pub spawn: Option<Rc<contentmapper::SpawnFn>>,
     pub progress_delay: Duration, // delay before showing progress UI; 0 means no delay
     pub set_parent_process_id: Option<Box<dyn Fn(i32) + Send + Sync>>,
+    // RunExternalCode allows configured content mappers to launch external plugin processes,
+    // as with the --runExternalCode command line flag. It is enabled if either this option or
+    // the runExternalCode initialization option is set.
+    pub run_external_code: bool,
 }
 
-// Go: server.go:61 NewServer
+// Go: server.go:65 NewServer
 pub fn new_server(opts: ServerOptions) -> Rc<Server> {
     if opts.cwd.is_empty() {
         crate::core::go_panic("Cwd is required".to_string());
@@ -192,6 +196,7 @@ pub fn new_server(opts: ServerOptions) -> Rc<Server> {
         spawn,
         progress_delay,
         set_parent_process_id,
+        run_external_code,
     } = opts;
 
     // Go: s.logger = newLogger(s)
@@ -231,6 +236,7 @@ pub fn new_server(opts: ServerOptions) -> Rc<Server> {
         fs,
         default_library_path,
         typings_location,
+        run_external_code,
         watch_enabled: Cell::new(false),
         telemetry_enabled: Cell::new(false),
         watcher_id: Cell::new(0),
@@ -569,6 +575,7 @@ pub struct Server {
     pub fs: Rc<dyn vfs::Fs>,
     pub default_library_path: String,
     pub typings_location: String,
+    pub run_external_code: bool,
 
     pub watch_enabled: Cell<bool>,
     pub telemetry_enabled: Cell<bool>,
@@ -1092,6 +1099,34 @@ impl Server {
     }
 }
 
+// Go: server.go:461 contentMapperDocumentPattern (ts#65047)
+pub fn content_mapper_document_pattern(
+    selector: &project::ContentMapperSelector,
+    relative_pattern_support: bool,
+) -> lsproto::PatternOrRelativePattern {
+    let pattern = if selector.base.is_empty() {
+        selector.pattern.clone()
+    } else if !relative_pattern_support {
+        tspath::combine_paths(&selector.base, &[&selector.pattern])
+    } else {
+        let base_uri = lsproto::URI(lsconv::file_name_to_document_uri(&selector.base).0);
+        return lsproto::PatternOrRelativePattern {
+            relative_pattern: Some(lsproto::RelativePattern {
+                base_uri: lsproto::WorkspaceFolderOrURI {
+                    uri: Some(base_uri),
+                    ..Default::default()
+                },
+                pattern: selector.pattern.clone(),
+            }),
+            ..Default::default()
+        };
+    };
+    lsproto::PatternOrRelativePattern {
+        pattern: Some(pattern),
+        ..Default::default()
+    }
+}
+
 impl project::Client for Server {
     // Go: server.go:300 WatchFiles
     // WatchFiles implements project.Client.
@@ -1187,15 +1222,12 @@ impl project::Client for Server {
         )))
     }
 
-    // Go: server.go:459 RegisterContentMapperExtensions (tsgo#4712)
-    // RegisterContentMapperExtensions implements project.Client. It dynamically registers text document
-    // synchronization and pull diagnostics for the given otherwise unsupported file extensions so the editor forwards their
-    // open/change/close notifications to the server and requests diagnostics for them. It is called with the
-    // full desired set each time it changes; an empty slice removes any prior registration.
-    fn register_content_mapper_extensions(
+    // Go: server.go:478 RegisterContentMapperSelectors (tsgo#4712, ts#65047)
+    // RegisterContentMapperSelectors replaces the client registrations; an empty slice removes them.
+    fn register_content_mapper_selectors(
         &self,
         ctx: &Context,
-        extensions: &[String],
+        selectors: &[project::ContentMapperSelector],
     ) -> Result<(), GoError> {
         let client_capabilities = self.shared.client_capabilities();
         if !client_capabilities
@@ -1233,31 +1265,36 @@ impl project::Client for Server {
             self.content_mapper_extensions_registered.set(false);
         }
 
-        if extensions.is_empty() {
+        if selectors.is_empty() {
             return Ok(());
         }
 
+        let relative_pattern_support = client_capabilities
+            .text_document
+            .filters
+            .relative_pattern_support;
         let mut filters: Vec<lsproto::TextDocumentFilterLanguageOrSchemeOrPattern> =
-            Vec::with_capacity(extensions.len());
-        for ext in extensions {
+            Vec::with_capacity(selectors.len());
+        for selector in selectors {
             filters.push(lsproto::TextDocumentFilterLanguageOrSchemeOrPattern {
                 pattern: Some(lsproto::TextDocumentFilterPattern {
-                    pattern: lsproto::PatternOrRelativePattern {
-                        pattern: Some(format!("**/*{ext}")),
-                        ..Default::default()
-                    },
+                    pattern: content_mapper_document_pattern(selector, relative_pattern_support),
                     ..Default::default()
                 }),
                 ..Default::default()
             });
         }
         let mut content_mapper_file_rename_filters: Vec<lsproto::FileOperationFilter> =
-            Vec::with_capacity(extensions.len());
-        for extension in extensions {
+            Vec::with_capacity(selectors.len());
+        let mut seen_extensions: FxHashSet<&str> = FxHashSet::default();
+        for selector in selectors {
+            if !seen_extensions.insert(&selector.extension) {
+                continue;
+            }
             content_mapper_file_rename_filters.push(lsproto::FileOperationFilter {
                 scheme: Some("file".to_string()),
                 pattern: Some(lsproto::FileOperationPattern {
-                    glob: format!("**/*{extension}"),
+                    glob: project::content_mapper_extension_pattern(&selector.extension),
                     ..Default::default()
                 }),
             });
@@ -2404,7 +2441,9 @@ impl Server {
             // PORT: Go prints `time.Duration`; log text is not compared.
             let do_async_work = match result {
                 Err(err) => {
-                    if let Some(resp) = content_mapper_fallback_response(&req.method, &err) {
+                    if let Some(resp) =
+                        content_mapper_fallback_response(&req.method, req.params.as_ref(), &err)
+                    {
                         if !self.logger.is_tracing() {
                             self.logger.info(&format!(
                                 "handled method '{}'{} in {:?}",
@@ -2487,7 +2526,7 @@ impl Server {
     }
 }
 
-// Go: server.go:1235 contentMapperFallbackResponse (tsgo#4712)
+// Go: server.go:1253 contentMapperFallbackResponse (tsgo#4712, ts#65557)
 // contentMapperFallbackResponse returns an empty response for requests made for
 // unknown file types not handled by any content mapper. This typically serves a
 // short window in time between when the server has unregistered content mapper
@@ -2495,6 +2534,7 @@ impl Server {
 // PORT: Go returns `(any, bool)`; `None` is Go `false`.
 pub fn content_mapper_fallback_response(
     method: &lsproto::Method,
+    params: Option<&AnyValue>,
     err: &GoError,
 ) -> Option<AnyValue> {
     if !errors::is(err, &project::ERR_NO_PROJECT_FOR_UNKNOWN_SCRIPT_KIND) {
@@ -2513,19 +2553,39 @@ pub fn content_mapper_fallback_response(
             };
         return Some(AnyValue::new(resp));
     }
-    if *method == lsproto::Method::TEXT_DOCUMENT_HOVER
-        || *method == lsproto::Method::TEXT_DOCUMENT_SIGNATURE_HELP
-        || *method == lsproto::Method::TEXT_DOCUMENT_DEFINITION
-        || *method == lsproto::Method::TEXT_DOCUMENT_TYPE_DEFINITION
-        || *method == lsproto::Method::TEXT_DOCUMENT_IMPLEMENTATION
-        || *method == lsproto::Method::TEXT_DOCUMENT_REFERENCES
-        || *method == lsproto::Method::TEXT_DOCUMENT_DOCUMENT_HIGHLIGHT
-        || *method == lsproto::Method::TEXT_DOCUMENT_COMPLETION
-        || *method == lsproto::Method::TEXT_DOCUMENT_RENAME
-    {
-        return Some(AnyValue::new(lsproto::Null));
+    if *method == lsproto::Method::COMPLETION_ITEM_RESOLVE {
+        return params.cloned();
     }
-    None
+    static NULL_METHODS: [lsproto::Method; 25] = [
+        lsproto::Method::TEXT_DOCUMENT_HOVER,
+        lsproto::Method::TEXT_DOCUMENT_SIGNATURE_HELP,
+        lsproto::Method::TEXT_DOCUMENT_DEFINITION,
+        lsproto::Method::TEXT_DOCUMENT_TYPE_DEFINITION,
+        lsproto::Method::TEXT_DOCUMENT_IMPLEMENTATION,
+        lsproto::Method::TEXT_DOCUMENT_REFERENCES,
+        lsproto::Method::TEXT_DOCUMENT_DOCUMENT_HIGHLIGHT,
+        lsproto::Method::TEXT_DOCUMENT_COMPLETION,
+        lsproto::Method::TEXT_DOCUMENT_RENAME,
+        lsproto::Method::TEXT_DOCUMENT_CODE_ACTION,
+        lsproto::Method::TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL,
+        lsproto::Method::TEXT_DOCUMENT_SEMANTIC_TOKENS_RANGE,
+        lsproto::Method::TEXT_DOCUMENT_DOCUMENT_SYMBOL,
+        lsproto::Method::TEXT_DOCUMENT_FOLDING_RANGE,
+        lsproto::Method::TEXT_DOCUMENT_SELECTION_RANGE,
+        lsproto::Method::TEXT_DOCUMENT_INLAY_HINT,
+        lsproto::Method::TEXT_DOCUMENT_CODE_LENS,
+        lsproto::Method::TEXT_DOCUMENT_FORMATTING,
+        lsproto::Method::TEXT_DOCUMENT_RANGE_FORMATTING,
+        lsproto::Method::TEXT_DOCUMENT_ON_TYPE_FORMATTING,
+        lsproto::Method::TEXT_DOCUMENT_LINKED_EDITING_RANGE,
+        lsproto::Method::TEXT_DOCUMENT_PREPARE_CALL_HIERARCHY,
+        lsproto::Method::TEXT_DOCUMENT_PREPARE_RENAME,
+        lsproto::Method::CALL_HIERARCHY_INCOMING_CALLS,
+        lsproto::Method::CALL_HIERARCHY_OUTGOING_CALLS,
+    ];
+    NULL_METHODS
+        .contains(method)
+        .then(|| AnyValue::new(lsproto::Null))
 }
 
 // Go: server.go:1264 handlerMap
@@ -3508,8 +3568,48 @@ impl ServerShared {
     }
 }
 
+/// The workspace folders of `initialize`, when the client sent a list of them.
+fn workspace_folders_of(
+    params: &lsproto::InitializeParams,
+) -> Option<impl Iterator<Item = &lsproto::WorkspaceFolder>> {
+    let folders = params
+        .workspace_folders
+        .as_ref()?
+        .workspace_folders
+        .as_ref()?;
+    // A null folder: Go faults at its read of the length word of `Uri`,
+    // offset 0x8.
+    Some(folders.iter().map(|folder| {
+        folder
+            .as_ref()
+            .unwrap_or_else(|| crate::core::go_nil_dereference_at(0x8))
+    }))
+}
+
+// Go: server.go:1902 getInitialWorkspaceRoots (ts#64837)
+pub fn get_initial_workspace_roots(params: &lsproto::InitializeParams) -> Vec<String> {
+    if let Some(folders) = workspace_folders_of(params) {
+        return folders
+            .filter(|folder| folder.uri.0.starts_with("file://"))
+            .map(|folder| lsproto::DocumentUri(folder.uri.0.clone()).file_name())
+            .collect();
+    }
+    if let Some(root_uri) = &params.root_uri.document_uri
+        && root_uri.0.starts_with("file://")
+    {
+        return vec![root_uri.file_name()];
+    }
+    let root_path = params.root_path.as_ref();
+    match root_path.and_then(|root_path| root_path.string.as_ref()) {
+        Some(root_path) if tspath::path_is_absolute(root_path) => {
+            vec![lsproto::rooted_path_from_absolute(root_path)]
+        }
+        _ => Vec::new(),
+    }
+}
+
 impl Server {
-    // Go: server.go:1714 handleInitialized
+    // Go: server.go:1755 handleInitialized
     pub fn handle_initialized(
         self: &Rc<Self>,
         ctx: &Context,
@@ -3530,10 +3630,8 @@ impl Server {
         if let Some(v) = initialization_options.enable_telemetry {
             enable_telemetry = v;
         }
-        let mut run_external_code = false;
-        if let Some(v) = initialization_options.run_external_code {
-            run_external_code = v;
-        }
+        let run_external_code =
+            self.run_external_code || initialization_options.run_external_code == Some(true);
         let client_capabilities = self.shared.client_capabilities();
         let has_dynamic_watch_registration = client_capabilities
             .workspace
@@ -3574,8 +3672,26 @@ impl Server {
             );
         }
 
-        let mut cwd = self.shared.cwd.clone();
         let initialize_params = self.shared.initialize_params();
+        let workspace_roots = get_initial_workspace_roots(initialize_params);
+        let workspace_folders: Vec<ls::WorkspaceFolder> =
+            match workspace_folders_of(initialize_params) {
+                Some(folders) => folders
+                    .map(|folder| ls::WorkspaceFolder {
+                        path: lsproto::DocumentUri(folder.uri.0.clone()).file_name(),
+                        name: folder.name.clone(),
+                    })
+                    .collect(),
+                None => workspace_roots
+                    .iter()
+                    .map(|root| ls::WorkspaceFolder {
+                        path: root.clone(),
+                        name: tspath::get_base_file_name(root),
+                    })
+                    .collect(),
+            };
+
+        let mut cwd = self.shared.cwd.clone();
         let single_workspace_folder = match &initialize_params.workspace_folders {
             Some(folders) => match &folders.workspace_folders {
                 Some(folders) if folders.len() == 1 => Some(&folders[0]),
@@ -3630,6 +3746,8 @@ impl Server {
                 debounce_delay: Duration::from_millis(500),
                 push_diagnostics_enabled: !disable_push_diagnostics,
                 run_external_code,
+                initial_workspace_roots: Some(workspace_roots),
+                initial_workspace_folders: workspace_folders,
                 checker_pool_options: project::CheckerPoolOptions::default(),
             }),
             fs: self.fs.clone(),
@@ -4907,7 +5025,7 @@ impl Server {
         let rnd = std::collections::hash_map::RandomState::new()
             .build_hasher()
             .finish();
-        format!("tsgo-api-{now:x}-{rnd:x}")
+        format!("typescript-api-{now:x}-{rnd:x}")
     }
 
     // Go: server.go:2415 removeAPISession
@@ -5350,7 +5468,7 @@ impl Server {
     }
 }
 
-// Go: server.go:2534 parseContentMapperContributions (tsgo#4712, ts#64581)
+// Go: server.go:2612 parseContentMapperContributions (tsgo#4712, ts#64581, ts#65047)
 // PORT: Go `json.Marshal` of the options map (`LSPObject`) writes the keys in Go map
 // order (random); `IndexMap` writes them in the order the client sent them.
 pub fn parse_content_mapper_contributions(
@@ -5466,6 +5584,7 @@ pub fn parse_content_mapper_contributions(
             contribution_id: identity.clone(),
             ..Default::default()
         };
+        mapper.manifest.default_extensions = manifest.extensions.clone();
         // ts#64581: Go `maps.Clone` keeps a nil map nil and an empty map empty.
         mapper.manifest.default_output_extensions = manifest
             .output_extensions

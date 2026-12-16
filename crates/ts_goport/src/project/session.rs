@@ -49,6 +49,7 @@ impl UpdateReason {
     pub const REQUESTED_LANGUAGE_SERVICE_PROJECT_DIRTY: UpdateReason = UpdateReason(7);
     pub const REQUESTED_LOAD_PROJECT_TREE: UpdateReason = UpdateReason(8);
     pub const REQUESTED_LANGUAGE_SERVICE_WITH_AUTO_IMPORTS: UpdateReason = UpdateReason(9);
+    // Unloads unused configured projects and cleans the file cache.
     pub const IDLE_CLEAN_DISK_CACHE: UpdateReason = UpdateReason(10);
     pub const DID_CHANGE_CONFIG_FILE: UpdateReason = UpdateReason(11);
     // tsgo#4712
@@ -89,6 +90,10 @@ pub struct SessionOptions {
     // RunExternalCode allows configured content mappers to run their (external) processes,
     // gated on workspace trust by the client. It corresponds to the --runExternalCode CLI flag.
     pub run_external_code: bool,
+    // ts#64837. PORT: `None` is the Go nil slice: no limit on the packages of content mappers.
+    pub initial_workspace_roots: Option<Vec<String>>,
+    // ts#64108
+    pub initial_workspace_folders: Vec<ls::WorkspaceFolder>,
     pub debounce_delay: Duration,
     pub checker_pool_options: CheckerPoolOptions,
 }
@@ -145,7 +150,7 @@ pub struct Session {
     // contentMapperRegistrationMu serializes updates and the snapshot ID keeps a stale task from
     // overwriting a newer snapshot's registration.
     // PORT: `contentMapperRegistrationMu` is dropped (one thread).
-    pub registered_content_mapper_extensions: RefCell<Vec<String>>,
+    pub registered_content_mapper_selectors: RefCell<Vec<ContentMapperSelector>>,
     pub registered_content_mapper_snapshot_id: Cell<u64>,
 
     // read-only after initialization
@@ -205,9 +210,9 @@ pub struct Session {
     // (see `run_pending_warm`).
     pub warm_auto_import_slow: Cell<bool>,
 
-    // idleCacheCleanTimer is a resettable timer for scheduling idle disk
-    // cache cleans. The timer resets on any file event (open, close,
-    // change, save, watch) and fires after 30 seconds of inactivity.
+    // idleCacheCleanTimer is a resettable timer for unloading unused projects
+    // and cleaning the file cache. The timer resets on any file event (open,
+    // close, change, save, watch) and fires after 30 seconds of inactivity.
     pub idle_cache_clean_timer: RefCell<Option<gostd::local::LocalTimer>>,
     // ts#64544. PORT: Go `idleCacheCleanWG` is dropped: the timer function
     // runs on the dispatch thread, so it never runs while Close waits.
@@ -285,7 +290,7 @@ pub fn new_session(init: &SessionInit) -> Rc<Session> {
             snapshot_host.to_path.clone(),
         ),
         content_mapper_timings: RefCell::new(contentmapper::Timings::default()),
-        registered_content_mapper_extensions: RefCell::new(Vec::new()),
+        registered_content_mapper_selectors: RefCell::new(Vec::new()),
         registered_content_mapper_snapshot_id: Cell::new(0),
         background_queue: background::new_queue(),
         start_time: Instant::now(),
@@ -617,10 +622,6 @@ impl Session {
         let config_file_registry = snapshot.config_file_registry.clone();
         let (content_mapper_extensions, content_mapper_watched_files) =
             snapshot.content_mapper_watch_state();
-        let content_mapper_extensions: Vec<&str> = content_mapper_extensions
-            .iter()
-            .map(String::as_str)
-            .collect();
         for change in changes {
             // Go: change.Type (a nil element panics)
             let change = change
@@ -648,7 +649,14 @@ impl Session {
             if !has_relevant_change {
                 let file_name = change.uri.file_name();
                 let path = (self.to_path)(&file_name).remove_trailing_directory_separator();
-                if content_mapper_watched_files.contains(&path) {
+                if content_mapper_watched_files.contains(&path)
+                    || !tspath::get_longest_extension_from_path(
+                        &file_name,
+                        &content_mapper_extensions,
+                        !vfs::Fs::use_case_sensitive_file_names(&*self.fs),
+                    )
+                    .is_empty()
+                {
                     has_relevant_change = true;
                     continue;
                 }
@@ -672,9 +680,7 @@ impl Session {
                             has_relevant_change = true;
                         }
                     }
-                } else if is_relevant_extension(extension)
-                    || tspath::file_extension_is_one_of(path.as_str(), &content_mapper_extensions)
-                {
+                } else if is_relevant_extension(extension) {
                     has_relevant_change = true;
                 }
             }
@@ -2759,11 +2765,8 @@ fn update_watch_dyn(
 }
 
 impl Session {
-    // Go: project/session.go:1592 updateContentMapperRegistrations (tsgo#4712)
-    // updateContentMapperRegistrations computes the union of content mapper extensions across all loaded
-    // configs in the new snapshot and, when the set changes, asks the client to synchronize text documents
-    // with those extensions. This is how an otherwise unsupported file (e.g. a `.vue`) begins flowing to the server once a
-    // config that maps it is discovered.
+    // Go: project/session.go:1592 updateContentMapperRegistrations (tsgo#4712, ts#65047)
+    // updateContentMapperRegistrations synchronizes selectors from loaded configs and inferred projects.
     // PORT: `contentMapperRegistrationMu` is dropped (one thread).
     pub fn update_content_mapper_registrations(
         &self,
@@ -2774,37 +2777,32 @@ impl Session {
             return Ok(());
         };
         let content_mappers = snapshot.config_file_registry.content_mappers();
-        let mut extensions = content_mappers.extensions.clone();
-        extensions.extend(
-            snapshot
-                .inferred_project_content_mapper_extensions
-                .iter()
-                .cloned(),
-        );
-        crate::gostd::slices::stable_sort_by(&mut extensions, Ord::cmp);
-        extensions.dedup();
+        let mut selectors: Vec<ContentMapperSelector> = Vec::new();
+        for extension in &snapshot.inferred_project_content_mapper_extensions {
+            selectors.push(extension_selector(extension));
+        }
+        selectors.extend_from_slice(&content_mappers.selectors);
+        gostd::slices::stable_sort_by(&mut selectors, Ord::cmp);
+        selectors.dedup();
 
         // Background tasks may finish out of order; never let an older snapshot's task overwrite the
         // registration derived from a newer one.
         if snapshot.id() <= self.registered_content_mapper_snapshot_id.get() {
             return Ok(());
         }
-        if extensions == *self.registered_content_mapper_extensions.borrow() {
+        if selectors == *self.registered_content_mapper_selectors.borrow() {
             self.registered_content_mapper_snapshot_id
                 .set(snapshot.id());
             return Ok(());
         }
-        // RegisterContentMapperExtensions replaces the prior registration wholesale (unregistering extensions
-        // that are no longer mapped and registering the current set), so an empty set removes the registration
-        // once the last mapping config unloads. On failure we leave the state unadvanced so the next snapshot
-        // update retries.
-        if let Err(err) = client.register_content_mapper_extensions(ctx, &extensions) {
+        // Registration replaces the previous set; leave state unchanged on failure so the next update retries.
+        if let Err(err) = client.register_content_mapper_selectors(ctx, &selectors) {
             if self.options.logging_enabled {
                 self.logger.log(&err.error());
             }
             return Err(err);
         }
-        *self.registered_content_mapper_extensions.borrow_mut() = extensions;
+        *self.registered_content_mapper_selectors.borrow_mut() = selectors;
         self.registered_content_mapper_snapshot_id
             .set(snapshot.id());
         Ok(())

@@ -134,6 +134,108 @@ fn test_unmarshal_rejects_null_for_optional_non_nullable_fields() {
     }
 }
 
+// Go: lsp_json_test.go:117 TestUnmarshalURI (ts#64396, ts#65646)
+#[test]
+fn test_unmarshal_uri() {
+    // The name, the URI, and the text that it is read as (`None`: an error).
+    let tests: [(&str, &str, Option<&str>); 12] = [
+        ("file", "file:///test.ts", Some("file:///test.ts")),
+        (
+            "single slash file",
+            "file:/test.ts",
+            Some("file:///test.ts"),
+        ),
+        (
+            "escaped single slash file",
+            "file:/file%20name.ts",
+            Some("file:///file%20name.ts"),
+        ),
+        (
+            "untitled",
+            "untitled:Untitled-1",
+            Some("untitled:Untitled-1"),
+        ),
+        ("empty file path", "file://", Some("file:///")),
+        (
+            "relative file path",
+            "file:test.ts",
+            Some("file:///test.ts"),
+        ),
+        (
+            "escaped opaque file path",
+            "file:workspace/file%20name.ts",
+            Some("file:///workspace/file%20name.ts"),
+        ),
+        (
+            "escaped percent in opaque file path",
+            "file:workspace/file%2520name.ts",
+            Some("file:///workspace/file%2520name.ts"),
+        ),
+        (
+            "invalid opaque file escape",
+            "file:workspace/file%xx.ts",
+            None,
+        ),
+        ("missing scheme", "/test.ts", Some("file:///test.ts")),
+        ("invalid escape", "file:///test%xx.ts", None),
+        ("path without authority", "file:////server/share", None),
+    ];
+    for (name, uri, expected) in tests {
+        let data = gostd::strconv::quote(uri);
+        let mut document_uri = DocumentUri::default();
+        let mut other_uri = URI::default();
+        for (uri_type, err) in [
+            (
+                "DocumentUri",
+                json_unmarshal(data.as_bytes(), &mut document_uri, &[]),
+            ),
+            ("URI", json_unmarshal(data.as_bytes(), &mut other_uri, &[])),
+        ] {
+            let name = format!("{uri_type}/{name}");
+            match expected {
+                Some(_) => assert_nil_error(&name, &err),
+                None => assert_error_contains(&name, &err, "invalid URI"),
+            }
+        }
+        if let Some(expected) = expected {
+            assert_eq!(
+                (&*document_uri.0, &*other_uri.0),
+                (expected, expected),
+                "{name}"
+            );
+        }
+    }
+
+    let request = RequestMessage {
+        params: Some(AnyValue::new(JsonValue(
+            br#"{"textDocument":{"uri":"file:////server/share","languageId":"typescript","version":1,"text":""}}"#
+                .to_vec(),
+        ))),
+        ..RequestMessage::default()
+    };
+    let err = unmarshal_params::<DidOpenTextDocumentParams>(&request).expect_err("a bad URI");
+    assert!(gostd::errors::is(
+        &err,
+        &gostd::errors::from_value(ErrorCode::INVALID_PARAMS)
+    ));
+    assert!(err.error().contains("invalid URI"), "{}", err.error());
+}
+
+// Go: lsp_json_test.go:170 TestUnmarshalDocumentUriMapKey (ts#64396)
+#[test]
+fn test_unmarshal_document_uri_map_key() {
+    let mut value: IndexMap<DocumentUri, i32> = IndexMap::default();
+    let err = json_unmarshal(br#"{"file://":1}"#, &mut value, &[]);
+    assert_nil_error("empty path", &err);
+    assert_eq!(
+        value,
+        IndexMap::from_iter([(DocumentUri("file:///".to_string()), 1)])
+    );
+
+    let err = json_unmarshal(br#"{"file:////server/share":1}"#, &mut value, &[]);
+    assert_error_contains("no authority", &err, "invalid URI");
+}
+
 // Go: lsp_json_test.go:116 TestUnmarshalAcceptsNullForNullableFields
 #[test]
 fn test_unmarshal_accepts_null_for_nullable_fields() {

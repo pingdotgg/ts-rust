@@ -15,13 +15,9 @@
 //! job skips its visit only when its goroutine runs the start check after
 //! an earlier job's `visit` has stored `lowestGoal`. That can happen only
 //! when the earlier visit is fast (a project that is already loaded and up
-//! to date, as at a hono reopen), and then it depends on the scheduler and
-//! the CPU: Go N skipped hono's spec project in 5 of 7 reopens on
-//! mini-743d, took the common schedule in both runs on alvin
-//! (projsearch1b), and skipped it in about 4 of 15 reopens for the R170
-//! reviewer. Both answers are Go's. The port keeps the
-//! common one, so its answers (willRenameFiles: 11 files, 2 tests) do not
-//! change from run to run or host to host.
+//! to date, as at a hono reopen). Since ts#64936 the project search removes
+//! the jobs after such a project before the level starts
+//! (`prune_after_cached_match`), so there Go has one answer too.
 
 use crate::frontend::prelude::*;
 use std::hash::Hash;
@@ -46,7 +42,7 @@ pub struct BreadthFirstSearchLevel<K, N> {
     pub jobs: RefCell<IndexMap<K, Rc<BreadthFirstSearchJob<N>>>>,
 }
 
-impl<K: Eq + Hash, N: Clone> BreadthFirstSearchLevel<K, N> {
+impl<K: Clone + Eq + Hash, N: Clone> BreadthFirstSearchLevel<K, N> {
     // Go: core/bfs.go:25 Has
     pub fn has(&self, key: &K) -> bool {
         self.jobs.borrow().contains_key(key)
@@ -58,24 +54,20 @@ impl<K: Eq + Hash, N: Clone> BreadthFirstSearchLevel<K, N> {
         self.jobs.borrow_mut().shift_remove(key);
     }
 
-    // Go: core/bfs.go:33 Range
-    pub fn range(&self, f: &mut dyn FnMut(&N) -> bool) {
-        // Go: OrderedMap.Values reads the key slice by index on every step,
+    // Go: core/bfs.go:33 Range (ts#64936: the key too)
+    pub fn range(&self, f: &mut dyn FnMut(&K, &N) -> bool) {
+        // Go: OrderedMap.Entries reads the key slice by index on every step,
         // so a Delete during the loop shifts the later jobs down.
         let mut i = 0;
         loop {
-            let node = {
+            let (key, job) = {
                 let jobs = self.jobs.borrow();
-                if i >= jobs.len() {
-                    break;
-                }
-                jobs.get_index(i)
-                    .expect("index checked above")
-                    .1
-                    .node
-                    .clone()
+                let Some((key, job)) = jobs.get_index(i) else {
+                    return;
+                };
+                (key.clone(), job.clone())
             };
-            if !f(&node) {
+            if !f(&key, &job.node) {
                 return;
             }
             i += 1;
@@ -133,7 +125,7 @@ struct ProcessLevelResult<K, N> {
 // BreadthFirstSearchParallelEx is an extension of BreadthFirstSearchParallel that allows
 // the caller to pass a pre-seeded set of already-visited nodes and a preprocessing function
 // that can be used to remove nodes from each level before parallel processing.
-pub fn breadth_first_search_parallel_ex<K: Eq + Hash, N: Clone>(
+pub fn breadth_first_search_parallel_ex<K: Clone + Eq + Hash, N: Clone>(
     start: N,
     neighbors: &mut dyn FnMut(&N) -> Vec<N>,
     visit: &mut dyn FnMut(&N) -> (bool, bool),
@@ -194,7 +186,7 @@ pub fn breadth_first_search_parallel_ex<K: Eq + Hash, N: Clone>(
 // or a result if the visit function returns true for any node.
 // PORT: a function with the closure's captures as parameters. The job
 // goroutines run serially in queue order.
-fn process_level<'o, K: Eq + Hash, N: Clone>(
+fn process_level<'o, K: Clone + Eq + Hash, N: Clone>(
     _index: i32,
     jobs: IndexMap<K, Rc<BreadthFirstSearchJob<N>>>,
     fallback: &mut Option<Rc<BreadthFirstSearchJob<N>>>,

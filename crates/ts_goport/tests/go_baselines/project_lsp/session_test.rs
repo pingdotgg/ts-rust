@@ -164,6 +164,35 @@ child_test! {
 }
 
 child_test! {
+    // Go: session_test.go:139 TestSession/DidOpenFile/inferred project with URL imports containing query or fragment
+    fn did_open_file_inferred_project_with_url_imports_containing_query_or_fragment() {
+        const CONTENT: &str = "import \"https://esm.sh/preact?dev\";\nimport \"https://esm.sh/preact#main\";";
+        // The typings cache must exist for the extra typings-location resolution pass to run.
+        let typings_file = format!(
+            "{}/node_modules/@types/somelib/index.d.ts",
+            projecttestutil::TEST_TYPINGS_LOCATION
+        );
+        let (session, _) = projecttestutil::setup(files(&[
+            ("/home/projects/TS/p1/index.ts", CONTENT),
+            (typings_file.as_str(), "export const x: number;"),
+        ]));
+
+        open(&session, &p1_uri("index.ts"), CONTENT);
+
+        let program = program(&session, &p1_uri("index.ts"));
+        let file = program.get_source_file(&p1("index.ts")).expect("index.ts");
+        assert_eq!(file.imports.len(), 2);
+        for import in file.imports.iter() {
+            assert!(
+                !program
+                    .get_resolved_module_from_module_specifier(&*file, import)
+                    .is_some_and(|module| module.is_resolved())
+            );
+        }
+    }
+}
+
+child_test! {
     // Go: session_test.go:116 TestSession/watchChange and didOpen in same batch rebuilds program
     fn watch_change_and_did_open_in_same_batch_rebuilds_program() {
         let files = files(&[
@@ -452,6 +481,49 @@ child_test! {
     }
 }
 
+/// Go: session_test.go:557 TestSession/DidSaveFile/created watch event compares overlay with disk in either order (the body of the table)
+fn created_event_compares_overlay_with_disk(save_first: bool) {
+    const OVERLAY_CONTENT: &str = r#"import { x } from "./x";"#;
+    let (session, utils) = projecttestutil::setup(default_files());
+    let index = uri(&p1_uri("src/index.ts"));
+    open(&session, &index.0, OVERLAY_CONTENT);
+    utils
+        .fs()
+        .write_file(&index.file_name(), "const disk = true;")
+        .unwrap();
+
+    if save_first {
+        session.did_save_file(&bg(), &index);
+        watch(&session, &[(CREATED, &index.0)]);
+    } else {
+        watch(&session, &[(CREATED, &index.0)]);
+        session.did_save_file(&bg(), &index);
+    }
+
+    session.wait_for_background_tasks();
+    open(&session, &p1_uri("src/x.ts"), "export const x = 1;");
+    let file = session
+        .snapshot()
+        .get_file(&index.file_name())
+        .expect("snapshot file index.ts");
+    assert_eq!(file.content(), OVERLAY_CONTENT);
+    assert!(!file.matches_disk_text());
+}
+
+child_test! {
+    // Go: session_test.go:559 TestSession/DidSaveFile/created watch event compares overlay with disk in either order/save event first
+    fn did_save_file_created_event_after_save_compares_overlay_with_disk() {
+        created_event_compares_overlay_with_disk(true);
+    }
+}
+
+child_test! {
+    // Go: session_test.go:559 TestSession/DidSaveFile/created watch event compares overlay with disk in either order/watch event first
+    fn did_save_file_created_event_before_save_compares_overlay_with_disk() {
+        created_event_compares_overlay_with_disk(false);
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Source file sharing
 // ---------------------------------------------------------------------------
@@ -577,6 +649,54 @@ child_test! {
 
         let program_after = program(&session, &p1_uri("src/index.ts"));
         assert!(!same_program(&program_after, &program_before));
+    }
+}
+
+/// The body of the two atomic save tests: `x.ts` gets `text` on disk, the
+/// watcher sends `events`, and the program has the new text.
+fn atomic_save_reloads_content(text_on_disk: &str, events: &[(lsproto::FileChangeType, &str)]) {
+    let (session, utils) = projecttestutil::setup(default_files());
+
+    open(
+        &session,
+        &p1_uri("src/index.ts"),
+        r#"import { x } from "./x";"#,
+    );
+
+    let program_before = program(&session, &p1_uri("src/index.ts"));
+
+    utils
+        .fs()
+        .write_file(&p1("src/x.ts"), text_on_disk)
+        .unwrap();
+
+    watch(&session, events);
+
+    let program_after = program(&session, &p1_uri("src/index.ts"));
+    assert!(!same_program(&program_after, &program_before));
+    assert_eq!(text(&program_after, &p1("src/x.ts")), text_on_disk);
+}
+
+child_test! {
+    // Go: session_test.go:723 TestSession/DidChangeWatchedFiles/create closed program file reloads content (atomic save)
+    fn did_change_watched_files_create_closed_program_file_reloads_content() {
+        // Simulate atomic save / rename where watcher reports Created (type 1)
+        atomic_save_reloads_content("export const x = 2;", &[(CREATED, &p1_uri("src/x.ts"))]);
+    }
+}
+
+child_test! {
+    // Go: session_test.go:753 TestSession/DidChangeWatchedFiles/atomic save sequence with temp file reloads content
+    fn did_change_watched_files_atomic_save_sequence_with_temp_file_reloads_content() {
+        // Sequence sent by editors like VS Code on atomic save: tmp create -> target create -> tmp delete
+        atomic_save_reloads_content(
+            "export const x = 42;",
+            &[
+                (CREATED, &p1_uri("src/x.ts.tmp")),
+                (CREATED, &p1_uri("src/x.ts")),
+                (DELETED, &p1_uri("src/x.ts.tmp")),
+            ],
+        );
     }
 }
 

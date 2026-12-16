@@ -125,10 +125,29 @@ child_test! {
 }
 
 child_test! {
-    // Go: server_projectinfo_test.go:77 TestProjectInfoInferredProject
+    // Go: server_projectinfo_test.go:81 TestProjectInfoInferredProject
     fn project_info_inferred_project() {
         let client = init_project_info_client(&[("/home/projects/index.ts", "export const x = 1;")]);
         let resp = open_and_project_info(&client, "export const x = 1;");
         assert_eq!(resp.config_file_path, "");
+    }
+}
+
+child_test! {
+    // Go: server_projectinfo_test.go:105 TestEmptyFileURIDoesNotStopServer (ts#64396)
+    fn empty_file_uri_does_not_stop_server() {
+        let client = init_project_info_client(&[("/home/projects/index.ts", "export const x = 1;")]);
+        client.send_notification(
+            &lsproto::TEXT_DOCUMENT_DID_OPEN_INFO,
+            lsproto::DidOpenTextDocumentParams {
+                text_document: Some(lsproto::TextDocumentItem {
+                    uri: uri("file://"),
+                    language_id: lsproto::LanguageKind::TYPE_SCRIPT,
+                    version: 1,
+                    text: "export const root = true;".to_string(),
+                }),
+            },
+        );
+        open_and_project_info(&client, "export const x = 1;");
     }
 }

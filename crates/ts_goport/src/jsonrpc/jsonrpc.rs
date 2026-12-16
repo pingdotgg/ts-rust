@@ -206,7 +206,7 @@ pub struct ResponseError {
 }
 
 impl ResponseError {
-    // Go: jsonrpc.go:104 String
+    // Go: jsonrpc.go:104 String (ts#65500)
     // PORT: the Go method checks a nil receiver, so the Rust receiver is an
     // `Option` (`None` is nil).
     pub fn string(r: Option<&ResponseError>) -> String {
@@ -214,11 +214,8 @@ impl ResponseError {
             return String::new();
         };
         let mut data = String::new();
-        if r.data.marshal_json_to(&mut data).is_err() {
-            // Go `%v` of a []byte prints the byte values of the partial
-            // output of the failed marshal.
-            let bytes: Vec<String> = data.bytes().map(|b| b.to_string()).collect();
-            return format!("[{}]: {}\n[{}]", r.code, r.message, bytes.join(" "));
+        if r.data.is_some() && r.data.marshal_json_to(&mut data).is_ok() {
+            return format!("[{}]: {}\n{data}", r.code, r.message);
         }
         format!("[{}]: {}", r.code, r.message)
     }

@@ -28,8 +28,12 @@ impl Client for NoopClient {
     fn unwatch_files(&self, _: &Context, _: WatcherID) -> Result<(), GoError> {
         Ok(())
     }
-    // Go: extendedconfigcache_test.go:28 noopClient.RegisterContentMapperExtensions (tsgo#4712)
-    fn register_content_mapper_extensions(&self, _: &Context, _: &[String]) -> Result<(), GoError> {
+    // Go: extendedconfigcache_test.go:28 noopClient.RegisterContentMapperSelectors (tsgo#4712, ts#65047)
+    fn register_content_mapper_selectors(
+        &self,
+        _: &Context,
+        _: &[project::ContentMapperSelector],
+    ) -> Result<(), GoError> {
         Ok(())
     }
     fn refresh_diagnostics(&self, _: &Context) -> Result<(), GoError> {
@@ -207,10 +211,11 @@ child_test! {
     }
 }
 
-// Go: extendedconfigcache_test.go:307 testParseConfigHost
-struct TestParseConfigHost {
-    fs: Rc<dyn Fs>,
-    cwd: String,
+/// Go `tsoptions.NewDefaultParseConfigHost(fs)`, with the current directory
+/// `cwd` (Go paths are rooted, so its host has none).
+pub(super) struct TestParseConfigHost {
+    pub fs: Rc<dyn Fs>,
+    pub cwd: String,
 }
 
 impl tsoptions::ParseConfigHost for TestParseConfigHost {

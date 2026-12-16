@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use ts_goport::ast::get_source_file_of_node;
 use ts_goport::diag;
 use ts_goport::frontend::core_context::{self, CheckerLifetime};
 use ts_goport::lsp::lsproto;
@@ -68,6 +69,66 @@ child_test! {
         edit(&session, SRC_INDEX, 2, (0, 20), (0, 20), "\n");
         let _ = language_service(&session, SRC_INDEX);
         assert_eq!(configured_update_kind(&session, "/src/tsconfig.json"), ProgramUpdateKind::CLONED);
+    }
+}
+
+child_test! {
+    // Go: project_test.go:88 TestProjectProgramUpdateKind/Cloned on change to file with unchanged synthetic imports
+    fn program_update_kind_cloned_on_change_to_file_with_unchanged_synthetic_imports() {
+        const INDEX: &str = "/src/index.tsx";
+        const INDEX_URI: &str = "file:///src/index.tsx";
+        const INDEX_TEXT: &str = "export const a = <div />;";
+        let (session, _) = projecttestutil::setup(files(&[
+            (
+                "/src/tsconfig.json",
+                r#"{"compilerOptions": {"module": "esnext", "moduleResolution": "bundler", "jsx": "react-jsx", "importHelpers": true, "noEmit": true}}"#,
+            ),
+            (INDEX, INDEX_TEXT),
+            (
+                "/src/node_modules/react/package.json",
+                r#"{"name": "react", "version": "1.0.0"}"#,
+            ),
+            (
+                "/src/node_modules/react/jsx-runtime.d.ts",
+                "export declare function jsx(...args: any[]): any;\ndeclare global { namespace JSX { interface IntrinsicElements { [name: string]: any } } }",
+            ),
+            (
+                "/src/node_modules/tslib/package.json",
+                r#"{"name": "tslib", "version": "1.0.0", "types": "tslib.d.ts"}"#,
+            ),
+            ("/src/node_modules/tslib/tslib.d.ts", "export {};"),
+        ]));
+        open_kind(&session, INDEX_URI, INDEX_TEXT, lsproto::LanguageKind::TYPE_SCRIPT_REACT);
+        let _ = language_service(&session, INDEX_URI);
+
+        let change = |version: i32, text: &str| {
+            session.did_change_file(
+                &bg(),
+                &uri(INDEX_URI),
+                version,
+                &[lsproto::TextDocumentContentChangePartialOrWholeDocument {
+                    partial: None,
+                    whole_document: Some(lsproto::TextDocumentContentChangeWholeDocument {
+                        text: text.to_string(),
+                    }),
+                }],
+            );
+            program(&session, INDEX_URI)
+        };
+
+        let program = change(2, "export const a = <span />;");
+        assert_eq!(configured_update_kind(&session, "/src/tsconfig.json"), ProgramUpdateKind::CLONED);
+        let file = program.get_source_file(INDEX).expect("index.tsx");
+        let (_, jsx_specifier) = program.get_jsx_runtime_import_specifier(file.path());
+        assert_eq!(get_source_file_of_node(jsx_specifier), file.root);
+        assert_eq!(
+            get_source_file_of_node(program.get_import_helpers_import_specifier(file.path())),
+            file.root
+        );
+        assert_eq!(sem_diag_count(&program, INDEX), 0);
+
+        change(3, "/** @jsxImportSource preact */\nexport const a = <span />;");
+        assert_ne!(configured_update_kind(&session, "/src/tsconfig.json"), ProgramUpdateKind::CLONED);
     }
 }
 

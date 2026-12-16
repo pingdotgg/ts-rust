@@ -20,29 +20,53 @@ use std::io::Write;
 use std::sync::Arc;
 use std::time::Duration;
 
-// Go: cmd/tsc/lsp.go:21 runLSP (ts#64836)
-pub fn run_lsp(args: &[String]) -> i32 {
-    let mut flag = new_flag_set("lsp", ErrorHandling::ContinueOnError);
-    let stdio = flag.bool("stdio", false, "use stdio for communication");
-    let pprof_dir = flag.string(
+// Go: cmd/tsc/lsp.go:18 lspFlags (ts#65849)
+// PORT: `pipe` and `socket` are not here: Go reads them nowhere.
+#[derive(Debug, Default, PartialEq)]
+pub struct LSPFlags {
+    pub stdio: bool,
+    pub pprof_dir: String,
+    pub client_process_id: i64,
+    pub run_external_code: bool,
+}
+
+// Go: cmd/tsc/lsp.go:27 parseLSPFlags (ts#65849)
+pub fn parse_lsp_flags(args: &[String]) -> Result<LSPFlags, GoError> {
+    let mut flags = new_flag_set("lsp", ErrorHandling::ContinueOnError);
+    let stdio = flags.bool("stdio", false, "use stdio for communication");
+    let pprof_dir = flags.string(
         "pprofDir",
         "",
         "Generate pprof CPU/memory profiles to the given directory.",
     );
-    let pipe = flag.string("pipe", "", "use named pipe for communication");
-    let _ = pipe;
-    let socket = flag.string("socket", "", "use socket for communication");
-    let _ = socket;
-    let client_process_id = flag.int(
+    flags.string("pipe", "", "use named pipe for communication");
+    flags.string("socket", "", "use socket for communication");
+    let client_process_id = flags.int(
         "clientProcessId",
         0,
         "use the given PID for the parent process watchdog",
     );
-    if flag.parse(args).is_err() {
-        return 2;
-    }
+    let run_external_code = flags.bool(
+        "runExternalCode",
+        false,
+        "allow projects to execute configured external plugins",
+    );
+    flags.parse(args)?;
+    Ok(LSPFlags {
+        stdio: stdio.get(),
+        pprof_dir: pprof_dir.take(),
+        client_process_id: client_process_id.get(),
+        run_external_code: run_external_code.get(),
+    })
+}
 
-    if !stdio.get() {
+// Go: cmd/tsc/lsp.go:44 runLSP (ts#64836)
+pub fn run_lsp(args: &[String]) -> i32 {
+    let Ok(flags) = parse_lsp_flags(args) else {
+        return 2;
+    };
+
+    if !flags.stdio {
         let _ = writeln!(stdio::Stderr, "only stdio is supported");
         return 1;
     }
@@ -50,16 +74,16 @@ pub fn run_lsp(args: &[String]) -> i32 {
     // Go: profileSession := pprof.BeginProfiling(*pprofDir, os.Stderr); defer profileSession.Stop()
     // PORT: the session stops when it drops at the return of `run_lsp`,
     // after `stop`, as the Go defers run (last in, first out).
-    let _profile_session = if pprof_dir.borrow().is_empty() {
+    let _profile_session = if flags.pprof_dir.is_empty() {
         None
     } else {
         let _ = writeln!(
             stdio::Stderr,
             "pprof profiles will be written to: {}",
-            pprof_dir.borrow()
+            flags.pprof_dir
         );
         let stderr: Writer = Rc::new(RefCell::new(stdio::Stderr));
-        Some(crate::pprof::begin_profiling(&pprof_dir.borrow(), stderr))
+        Some(crate::pprof::begin_profiling(&flags.pprof_dir, stderr))
     };
 
     let fs = bundled::wrap_fs_exported(osvfs::osvfs_fs());
@@ -89,7 +113,8 @@ pub fn run_lsp(args: &[String]) -> i32 {
         // ported in `execute::tsc::compile`).
         spawn: Some(Rc::new(spawn_process)),
         progress_delay: Duration::from_millis(250),
-        set_parent_process_id: new_parent_process_watchdog(&ctx, &stop, client_process_id.get()),
+        set_parent_process_id: new_parent_process_watchdog(&ctx, &stop, flags.client_process_id),
+        run_external_code: flags.run_external_code,
     });
 
     let result = s.run(&ctx);
@@ -330,6 +355,42 @@ fn command_context_output(
 mod tests {
     use super::*;
     use std::time::Instant;
+
+    // Go: cmd/tsc/lsp_test.go:9 TestParseLSPFlags (ts#65849)
+    // PORT: one test for the rows of the Go table.
+    #[test]
+    fn lsp_flags() {
+        for (args, want) in [
+            (
+                "--stdio",
+                LSPFlags {
+                    stdio: true,
+                    ..Default::default()
+                },
+            ),
+            (
+                "--stdio --runExternalCode",
+                LSPFlags {
+                    stdio: true,
+                    run_external_code: true,
+                    ..Default::default()
+                },
+            ),
+            (
+                "--stdio --clientProcessId 123 --runExternalCode --pprofDir profiles",
+                LSPFlags {
+                    stdio: true,
+                    client_process_id: 123,
+                    run_external_code: true,
+                    pprof_dir: "profiles".to_string(),
+                },
+            ),
+        ] {
+            let args: Vec<String> = args.split(' ').map(str::to_string).collect();
+            let got = parse_lsp_flags(&args).unwrap_or_else(|err| panic!("{}", err.error()));
+            assert_eq!(got, want);
+        }
+    }
 
     // ts#64544 (cmd/tsc/lsp.go:61): `exec.CommandContext` kills the command
     // when ctx is done, so Session.Close does not wait for a running npm.

@@ -14,7 +14,7 @@ use ts_goport::frontend::compiler::DuplicateSourceFile;
 use ts_goport::frontend::parser::{self, SourceFileParseOptions};
 use ts_goport::frontend::tspath::Path;
 use ts_goport::frontend::vfs::Fs;
-use ts_goport::gostd::GoError;
+use ts_goport::gostd::{GoError, context};
 use ts_goport::lsp::lsproto;
 use ts_goport::options::Tristate;
 use ts_goport::project::{
@@ -727,8 +727,10 @@ child_test! {
         let u = uri(MAIN_URI);
         let base_snapshot = session.snapshot();
         let extended_config_path = "/user/username/projects/myproject/tsconfig.base.json";
+        let (ctx, cancel) = context::with_cancel(&bg());
+        cancel();
         let clone = base_snapshot.clone_(
-            &bg(),
+            &ctx,
             SnapshotChange {
                 reason: UpdateReason::REQUESTED_LANGUAGE_SERVICE_PROJECT_NOT_LOADED,
                 resource_request: ResourceRequest {

@@ -57,6 +57,13 @@ fn change(kind: FileChangeKind, u: &str) -> FileChange {
     }
 }
 
+/// Go `fs.host.WriteFile(testURI1.FileName(), content)` with `assert.NilError`.
+fn write_disk(fs: &OverlayFS, content: &str) {
+    fs.host
+        .write_file(&uri(TEST_URI1).file_name(), content)
+        .expect("write the file");
+}
+
 fn file(fs: &OverlayFS, u: &str) -> Rc<dyn FileHandle> {
     fs.get_file(&uri(u).file_name()).expect("file handle")
 }
@@ -134,6 +141,7 @@ fn multiple_watch_changes_deduplicated() {
 
     assert!(result.changed.contains(&uri(TEST_URI1)));
     assert_eq!(result.changed.len(), 1);
+    assert!(result.disk_changed.contains(&uri(TEST_URI1)));
 }
 
 // Go: overlayfs_test.go:135 TestProcessChanges/save marks overlay as matching disk
@@ -149,14 +157,95 @@ fn save_marks_overlay_as_matching_disk() {
         lsproto::LanguageKind::TYPE_SCRIPT,
     )]);
     // Then save
+    write_disk(&fs, "const x = 1;");
     let (result, _) = fs.process_changes(&[change(FileChangeKind::SAVE, TEST_URI1)]);
-    // We don't observe saves for snapshot changes,
-    // so they're not included in the summary
-    assert!(result.is_empty());
+    assert_eq!(result.changed.len(), 0);
+    assert!(result.disk_changed.contains(&uri(TEST_URI1)));
+    assert!(!result.is_empty());
 
     // Check that the overlay is marked as matching disk text
     let fh = file(&fs, TEST_URI1);
     assert!(fh.matches_disk_text());
+}
+
+// Go: overlayfs_test.go:167 TestProcessChanges/save followed by edit records disk change
+#[test]
+fn save_followed_by_edit_records_disk_change() {
+    let fs = create_overlay_fs();
+    const SAVED_CONTENT: &str = "const x = 1;";
+    fs.process_changes(&[open_change(
+        TEST_URI1,
+        1,
+        SAVED_CONTENT,
+        lsproto::LanguageKind::TYPE_SCRIPT,
+    )]);
+    write_disk(&fs, SAVED_CONTENT);
+
+    let (result, _) = fs.process_changes(&[
+        change(FileChangeKind::SAVE, TEST_URI1),
+        FileChange {
+            version: 2,
+            changes: vec![lsproto::TextDocumentContentChangePartialOrWholeDocument {
+                partial: None,
+                whole_document: Some(lsproto::TextDocumentContentChangeWholeDocument {
+                    text: "const x = 2;".to_string(),
+                }),
+            }],
+            ..change(FileChangeKind::CHANGE, TEST_URI1)
+        },
+    ]);
+
+    assert!(result.disk_changed.contains(&uri(TEST_URI1)));
+    assert!(!file(&fs, TEST_URI1).matches_disk_text());
+}
+
+// Go: overlayfs_test.go:203 TestProcessChanges (the body of the table)
+fn disk_change_then_transition(disk_change: FileChangeKind, transition: FileChangeKind) {
+    let fs = create_overlay_fs();
+    const SAVED_CONTENT: &str = "const x = 1;";
+    if disk_change == FileChangeKind::SAVE {
+        fs.process_changes(&[open_change(
+            TEST_URI1,
+            1,
+            SAVED_CONTENT,
+            lsproto::LanguageKind::TYPE_SCRIPT,
+        )]);
+    }
+    write_disk(&fs, SAVED_CONTENT);
+
+    let (result, _) = fs.process_changes(&[
+        change(disk_change, TEST_URI1),
+        FileChange {
+            kind: transition,
+            ..open_change(
+                TEST_URI1,
+                2,
+                SAVED_CONTENT,
+                lsproto::LanguageKind::TYPE_SCRIPT,
+            )
+        },
+    ]);
+
+    assert!(result.disk_changed.contains(&uri(TEST_URI1)));
+    assert_eq!(result.changed.len(), 0);
+}
+
+// Go: overlayfs_test.go:203 TestProcessChanges/watch then open
+#[test]
+fn watch_then_open() {
+    disk_change_then_transition(FileChangeKind::WATCH_CHANGE, FileChangeKind::OPEN);
+}
+
+// Go: overlayfs_test.go:204 TestProcessChanges/save then reopen
+#[test]
+fn save_then_reopen() {
+    disk_change_then_transition(FileChangeKind::SAVE, FileChangeKind::OPEN);
+}
+
+// Go: overlayfs_test.go:205 TestProcessChanges/save then close
+#[test]
+fn save_then_close() {
+    disk_change_then_transition(FileChangeKind::SAVE, FileChangeKind::CLOSE);
 }
 
 // Go: overlayfs_test.go:166 TestProcessChanges/open falls back to file extension for unknown language kind
@@ -221,12 +310,47 @@ fn watch_change_on_overlay_marks_as_not_matching_disk() {
     assert!(!file(&fs, TEST_URI1).matches_disk_text());
 
     // Then save
+    write_disk(&fs, "const x = 1;");
     fs.process_changes(&[change(FileChangeKind::SAVE, TEST_URI1)]);
     assert!(file(&fs, TEST_URI1).matches_disk_text());
 
     // Now process a watch change
-    fs.process_changes(&[change(FileChangeKind::WATCH_CHANGE, TEST_URI1)]);
+    write_disk(&fs, "const x = 2;");
+    let (result, _) = fs.process_changes(&[change(FileChangeKind::WATCH_CHANGE, TEST_URI1)]);
+    assert_eq!(result.changed.len(), 0);
+    assert!(result.disk_changed.contains(&uri(TEST_URI1)));
     assert!(!file(&fs, TEST_URI1).matches_disk_text());
+}
+
+// Go: overlayfs_test.go:326 TestProcessChanges/save and watch create compare overlay with disk in either order (the body of the table)
+fn compares_overlay_with_disk(changes: [FileChangeKind; 2]) {
+    let fs = create_overlay_fs();
+    const OVERLAY_CONTENT: &str = "const value = 'overlay';";
+    fs.process_changes(&[open_change(
+        TEST_URI1,
+        1,
+        OVERLAY_CONTENT,
+        lsproto::LanguageKind::TYPE_SCRIPT,
+    )]);
+    write_disk(&fs, "const value = 'disk';");
+
+    fs.process_changes(&changes.map(|kind| change(kind, TEST_URI1)));
+
+    let file = file(&fs, TEST_URI1);
+    assert_eq!(&*file.content(), OVERLAY_CONTENT);
+    assert!(!file.matches_disk_text());
+}
+
+// Go: overlayfs_test.go:333 TestProcessChanges/save and watch create compare overlay with disk in either order/save then create
+#[test]
+fn save_then_create() {
+    compares_overlay_with_disk([FileChangeKind::SAVE, FileChangeKind::WATCH_CREATE]);
+}
+
+// Go: overlayfs_test.go:340 TestProcessChanges/save and watch create compare overlay with disk in either order/create then save
+#[test]
+fn create_then_save() {
+    compares_overlay_with_disk([FileChangeKind::WATCH_CREATE, FileChangeKind::SAVE]);
 }
 
 // Go: overlayfs_test.go:221 TestProcessChanges/save without overlay should not panic

@@ -150,7 +150,7 @@ impl Message {
 impl Custom<Json> for Message {
     const NAME: &'static str = "lsproto.Message";
 
-    // Go: jsonrpc.go:76 MarshalJSON
+    // Go: jsonrpc.go:78 MarshalJSONTo (ts#65407)
     fn write(&self, enc: &mut String) -> Result<(), JsonError> {
         let msg = match &self.msg {
             Msg::Nil => {
@@ -160,10 +160,9 @@ impl Custom<Json> for Message {
             Msg::Request(msg) => Ref::new(msg),
             Msg::Response(msg) => Ref::new(msg),
         };
-        // PERF: Go v2 writes the output of MarshalJSON with WriteValue, which
-        // reads all of the text again. The text is already as WriteValue
-        // writes it. It can only have an error when two names of a map became
-        // equal, because U+FFFD is in the place of their invalid bytes.
+        // PORT: the Go encoder gives an error when two names of a map are
+        // equal. That is only possible when U+FFFD is in the place of their
+        // invalid bytes, so only a text with it is read again.
         let start = enc.len();
         json_shape::write(msg, enc)?;
         if has_replaced_text(&enc[start..]) {

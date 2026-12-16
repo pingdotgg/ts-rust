@@ -1264,6 +1264,28 @@ impl tsoptions::ParseConfigHost for ConfigFileRegistryBuilder {
     fn get_current_directory(&self) -> String {
         ConfigFileRegistryBuilder::get_current_directory(self)
     }
+
+    // Go: project/configfileregistrybuilder.go:798 IsContentMapperPackageAllowed (ts#64837, ts#65047)
+    fn is_content_mapper_package_allowed(&self, package_directory: &str) -> bool {
+        let Some(roots) = &self.session_options.initial_workspace_roots else {
+            return true;
+        };
+        let case_sensitive = vfs::Fs::use_case_sensitive_file_names(&*self.fs);
+        let in_workspace = |directory: &str| {
+            roots
+                .iter()
+                .any(|root| tspath::contains_rooted_path(root, directory, case_sensitive))
+        };
+        // Go: SplitAtLastComponent("node_modules")
+        let root_length = tspath::get_root_length(package_directory);
+        in_workspace(package_directory)
+            || package_directory
+                .rmatch_indices("/node_modules")
+                .filter(|(i, _)| i + 1 >= root_length)
+                .map(|(i, component)| package_directory.split_at(i + component.len()))
+                .find(|(_, rest)| rest.is_empty() || rest.starts_with('/'))
+                .is_some_and(|(node_modules, _)| in_workspace(node_modules))
+    }
 }
 
 // Go: project/configfileregistrybuilder.go:20 `_ tsoptions.ExtendedConfigCache = (*configFileRegistryBuilder)(nil)`

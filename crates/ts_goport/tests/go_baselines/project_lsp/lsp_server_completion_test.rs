@@ -778,6 +778,7 @@ mod completion_internal {
             spawn: None,
             progress_delay: Duration::ZERO,
             set_parent_process_id: None,
+            run_external_code: false,
         });
         let item = lsproto::CompletionItem {
             data: Some(lsproto::CompletionItemData {
