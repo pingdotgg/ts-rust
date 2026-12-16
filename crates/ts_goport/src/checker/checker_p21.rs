@@ -1179,6 +1179,12 @@ impl Checker {
         if let Some(&(_, so_far)) = self.open_members.iter().rfind(|members| members.0 == t) {
             // Who asks after the end gets more members.
             self.never_final();
+            let last = self.type_resolutions.last();
+            if last.is_some_and(|last| last.property_name == TypeSystemPropertyName::ALIAS_TARGET) {
+                // The members ask for an alias, and its target asks for them.
+                // It is a circle only for who asks first for the alias.
+                self.reach_limit();
+            }
             return so_far;
         }
         let frame = self.begin_fact(Members(t));
