@@ -2,19 +2,6 @@
 
 use crate::prelude::*;
 
-use crate::ast::visitor::NodeVisitor;
-
-// Go: transformers/modifiervisitor.go:13 modifierVisitor.visit
-// PORT: Go `modifierVisitor` only holds `AllowedModifiers`; it is the
-// visitor context here.
-fn visit(node: Node, allowed_modifiers: ModifierFlags) -> Node {
-    let flags = modifier_to_flag(node.kind());
-    if flags != ModifierFlags::NONE && !flags.intersects(allowed_modifiers) {
-        return Node::NIL;
-    }
-    node
-}
-
 // Go: transformers/modifiervisitor.go:21 ExtractModifiers
 pub fn extract_modifiers(
     emit_context: &EmitContext,
@@ -24,9 +11,16 @@ pub fn extract_modifiers(
     if modifiers.is_nil() {
         return ModifierList::NIL;
     }
-    let mut visitor = emit_context.new_node_visitor(
-        |node, v: &mut NodeVisitor<'_, ModifierFlags>| visit(node, v.ctx),
-        allowed,
-    );
+    // Go: transformers/modifiervisitor.go:13 modifierVisitor.visit
+    let mut visitor = VisitWith {
+        factory: emit_context.factory().as_node_factory(),
+        visit: &|_, node| {
+            let flags = modifier_to_flag(node.kind());
+            if flags != ModifierFlags::NONE && !flags.intersects(allowed) {
+                return Node::NIL;
+            }
+            node
+        },
+    };
     visitor.visit_modifiers(modifiers)
 }

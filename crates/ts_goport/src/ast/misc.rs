@@ -785,6 +785,11 @@ impl DiagnosticsCollection {
         if let Some(existing) = self.find_equal(key, &diagnostic) {
             return existing;
         }
+        self.push(key, diagnostic)
+    }
+
+    /// Adds `diagnostic`, which has this key, at the end of `all`.
+    fn push(&mut self, key: DiagnosticLocationKey, diagnostic: Diagnostic) -> usize {
         let id = self.diagnostics.len();
         match self.diagnostic_index.entry(key) {
             hashbrown::hash_map::Entry::Vacant(entry) => {
@@ -818,8 +823,10 @@ impl DiagnosticsCollection {
         if len < self.diagnostics.len() {
             let mut kept = std::mem::take(self).diagnostics;
             kept.truncate(len);
+            // Two of them can be equal now, because one got its related
+            // information later. Each one keeps its position.
             for diagnostic in kept {
-                self.add(diagnostic);
+                self.push(get_diagnostic_location_key(&diagnostic), diagnostic);
             }
         }
     }

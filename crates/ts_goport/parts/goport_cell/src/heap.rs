@@ -116,13 +116,8 @@ pub(crate) mod region {
     /// The bytes that a `u32` handle can reach.
     pub const SIZE: usize = 1 << (32 + super::UNIT_SHIFT);
     /// Nothing is mapped here after the region: a list of 2^32 words that
-    /// starts at the last handle ends in it. macOS on arm64 keeps the last
-    /// GiB before 64 GiB for its commpage, which nothing can write.
-    const GUARD: usize = if cfg!(target_vendor = "apple") {
-        15 << 30
-    } else {
-        16 << 30
-    };
+    /// starts at the last handle ends in it.
+    const GUARD: usize = 16 << 30;
 
     /// Linux: 1.5 GiB. The static, non-PIE tsc is below it, and its `brk`
     /// heap starts at most 1 GiB after it (32 MiB before Linux 6.9). A signed
@@ -131,16 +126,14 @@ pub(crate) mod region {
     /// its code at 1.375 GiB.
     #[cfg(any(target_os = "linux", target_os = "android"))]
     pub const BASE: usize = 3 << 29;
-    /// Windows: 16 TiB and 16 GiB. High-entropy ASLR puts stacks, heaps and
-    /// mapped files at a random place in the first TiB, and images near 128
-    /// TiB. Without a bit that a handle also has, the compiler takes more
+    /// Windows and macOS: 16 TiB and 16 GiB. High-entropy ASLR of Windows puts
+    /// stacks, heaps and mapped files at a random place in the first TiB, and
+    /// images near 128 TiB. macOS on arm64 fills the first 64 GiB, then goes on
+    /// at 448 GiB. (The malloc of macOS 26 keeps 24 GiB at a random place below
+    /// 64 GiB.) Without a bit that a handle also has, the compiler takes more
     /// instructions for a field on arm64.
-    #[cfg(windows)]
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
     pub const BASE: usize = (16 << 40) + (16 << 30);
-    /// macOS: 16 GiB. The low 4 GiB are `__PAGEZERO`, and on arm64 the dyld
-    /// shared cache has 6 to 12 GiB.
-    #[cfg(not(any(target_os = "linux", target_os = "android", windows)))]
-    pub const BASE: usize = 16 << 30;
 
     #[inline(always)]
     pub fn base() -> usize {
@@ -461,23 +454,21 @@ impl Run {
     /// `n` pages, at most `RUN`.
     fn take(&self, n: u32) -> u32 {
         if self.end.get() - self.next.get() < n {
-            if let Some(page) = free_pages(n) {
-                region::fill(page_address(page), n as usize * PAGE);
-                return page;
-            }
             self.give_back();
-            let first = region_pages(RUN);
+            // PERF: a whole range, and not only `n` pages of it. The threads
+            // of a check start with the ranges that the load left, and they
+            // took their pages side by side.
+            let (first, pages) = free_pages(n, RUN).unwrap_or_else(|| (region_pages(RUN), RUN));
             self.next.set(first);
             self.fill.set(first);
-            self.end.set(first + RUN);
+            self.end.set(first + pages);
         }
         let page = self.next.get();
         let next = page + n;
         self.next.set(next);
         let fill = self.fill.get();
         if next > fill {
-            // `fill` and `end` are multiples of `FILL`.
-            let to = next.next_multiple_of(FILL);
+            let to = next.next_multiple_of(FILL).min(self.end.get());
             region::fill(page_address(fill), (to - fill) as usize * PAGE);
             self.fill.set(to);
         }
@@ -522,23 +513,25 @@ fn give_pages(page: u32, n: u32) {
     }
 }
 
-/// `n` pages of `FREE`.
+/// `n` pages of `FREE` that are side by side, and those after them, `most` in
+/// all: the first one and how many.
 #[cfg(target_pointer_width = "64")]
-fn free_pages(n: u32) -> Option<u32> {
+fn free_pages(n: u32, most: u32) -> Option<(u32, u32)> {
     let mut free = FREE.lock().ok()?;
     let i = free.iter().position(|&(_, pages)| pages >= n)?;
     let (page, pages) = free[i];
-    if pages == n {
+    let taken = pages.min(most);
+    if pages == taken {
         free.remove(i);
     } else {
-        free[i] = (page + n, pages - n);
+        free[i] = (page + taken, pages - taken);
     }
     // They can be pages without memory. So `KEPT` can be too small, by as
-    // much as the living owners have. Only the thread that has the lock makes
-    // it smaller.
+    // much as the living owners and the runs have. Only the thread that has
+    // the lock makes it smaller.
     let kept = KEPT.load(Ordering::Relaxed);
-    KEPT.fetch_sub(kept.min(n), Ordering::Relaxed);
-    Some(page)
+    KEPT.fetch_sub(kept.min(taken), Ordering::Relaxed);
+    Some((page, taken))
 }
 
 /// The pages of a chunk that nothing uses go to `FREE`, as zeros.
@@ -663,7 +656,7 @@ fn take_pages(n: u32) -> u32 {
             None
         };
         let page = page
-            .or_else(|| free_pages(n))
+            .or_else(|| free_pages(n, n).map(|(page, _)| page))
             .unwrap_or_else(|| region_pages(n));
         page * PAGE_UNITS
     }

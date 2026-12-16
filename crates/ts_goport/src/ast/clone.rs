@@ -18,66 +18,57 @@ impl NodeFactory {
 }
 
 // Go: ast/deepclone.go:6 getDeepCloneVisitor
-// Ideally, this would get cached on the node factory so there's only ever one set of closures made per factory
-fn get_deep_clone_visitor<'a>(f: &'a NodeFactory, synthetic_location: bool) -> NodeVisitor<'a, ()> {
-    new_node_visitor(
-        move |node: Node, visitor: &mut NodeVisitor<'a, ()>| {
-            let visited = visitor.visit_each_child(node);
-            if visited != node {
-                if synthetic_location {
-                    set_node_loc(visited, TextRange::new(-1, -1));
-                }
-                return visited;
-            }
-            let c = f.clone_node(node); // forcibly clone leaf nodes, which will then cascade new nodes/arrays upwards via `update` calls
-            // In strada, `factory.cloneNode` was dynamic and did _not_ clone positions for any "special cases", meanwhile
-            // Node.Clone in corsa reliably uses `Update` calls for all nodes and so copies locations by default.
-            // Deep clones are done to copy a node across files, so here, we explicitly make the location range synthetic on all cloned nodes
-            if synthetic_location {
-                set_node_loc(c, TextRange::new(-1, -1));
-            }
-            c
-        },
-        Some(f),
-        NodeVisitorHooks {
-            visit_nodes: Some(Rc::new(
-                move |nodes: NodeList, v: &mut NodeVisitor<'a, ()>| {
-                    if nodes.is_nil() {
-                        return NodeList::NIL;
-                    }
-                    let visited = v.visit_nodes(nodes);
-                    let new_list = if visited != nodes {
-                        visited
-                    } else {
-                        v.factory().clone_node_list(nodes)
-                    };
-                    if synthetic_location {
-                        make_location_synthetic(new_list, nodes);
-                    }
-                    new_list
-                },
-            )),
-            visit_modifiers: Some(Rc::new(
-                move |nodes: ModifierList, v: &mut NodeVisitor<'a, ()>| {
-                    if nodes.is_nil() {
-                        return ModifierList::NIL;
-                    }
-                    let visited = v.visit_modifiers(nodes);
-                    let new_list = if visited != nodes {
-                        visited
-                    } else {
-                        v.factory().clone_modifier_list(nodes)
-                    };
-                    if synthetic_location {
-                        make_location_synthetic(new_list.node_list(), nodes.node_list());
-                    }
-                    new_list
-                },
-            )),
-            ..NodeVisitorHooks::default()
-        },
-        (),
-    )
+struct DeepCloneVisitor<'a> {
+    f: &'a NodeFactory,
+    synthetic_location: bool,
+}
+
+impl<'a> NodeVisitor<'a> for DeepCloneVisitor<'a> {
+    fn visit(&mut self, node: Node) -> Node {
+        let mut c = self.visit_each_child(node);
+        if c == node {
+            c = self.f.clone_node(node); // forcibly clone leaf nodes, which will then cascade new nodes/arrays upwards via `update` calls
+        }
+        // In strada, `factory.cloneNode` was dynamic and did _not_ clone positions for any "special cases", meanwhile
+        // Node.Clone in corsa reliably uses `Update` calls for all nodes and so copies locations by default.
+        // Deep clones are done to copy a node across files, so here, we explicitly make the location range synthetic on all cloned nodes
+        if self.synthetic_location {
+            set_node_loc(c, TextRange::new(-1, -1));
+        }
+        c
+    }
+
+    fn factory(&self) -> &'a NodeFactory {
+        self.f
+    }
+
+    fn hook_nodes(&mut self, nodes: NodeList) -> Option<NodeList> {
+        if nodes.is_nil() {
+            return Some(nodes);
+        }
+        let mut new_list = self.visit_nodes(nodes);
+        if new_list == nodes {
+            new_list = self.f.clone_node_list(nodes);
+        }
+        if self.synthetic_location {
+            make_location_synthetic(new_list, nodes);
+        }
+        Some(new_list)
+    }
+
+    fn hook_modifiers(&mut self, nodes: ModifierList) -> Option<ModifierList> {
+        if nodes.is_nil() {
+            return Some(nodes);
+        }
+        let mut new_list = self.visit_modifiers(nodes);
+        if new_list == nodes {
+            new_list = self.f.clone_modifier_list(nodes);
+        }
+        if self.synthetic_location {
+            make_location_synthetic(new_list.node_list(), nodes.node_list());
+        }
+        Some(new_list)
+    }
 }
 
 /// The list part of Go `getDeepCloneVisitor` for `syntheticLocation`.
@@ -90,10 +81,17 @@ fn make_location_synthetic(new_list: NodeList, old: NodeList) {
 }
 
 impl NodeFactory {
+    fn deep_clone_visitor(&self, synthetic_location: bool) -> DeepCloneVisitor<'_> {
+        DeepCloneVisitor {
+            f: self,
+            synthetic_location,
+        }
+    }
+
     // Go: ast/deepclone.go:71 DeepCloneNode
     #[must_use]
     pub fn deep_clone_node(&self, node: Node) -> Node {
-        get_deep_clone_visitor(self, true /*syntheticLocation*/).visit_node(node)
+        self.deep_clone_visitor(true).visit_node(node)
     }
 
     // Go: ast/deepclone.go:75 DeepCloneReparse
@@ -101,7 +99,7 @@ impl NodeFactory {
     pub fn deep_clone_reparse(&self, node: Node) -> Node {
         let mut node = node;
         if node.is_some() {
-            node = get_deep_clone_visitor(self, false /*syntheticLocation*/).visit_node(node);
+            node = self.deep_clone_visitor(false).visit_node(node);
             set_parent_in_children(node);
             set_node_flags(node, node.flags() | NodeFlags::REPARSED);
         }
@@ -111,7 +109,7 @@ impl NodeFactory {
     // Go: ast/deepclone.go:84 DeepCloneReparseModifiers
     #[must_use]
     pub fn deep_clone_reparse_modifiers(&self, modifiers: ModifierList) -> ModifierList {
-        get_deep_clone_visitor(self, false /*syntheticLocation*/).visit_modifiers(modifiers)
+        self.deep_clone_visitor(false).visit_modifiers(modifiers)
     }
 }
 
@@ -146,27 +144,23 @@ mod tests {
             }
             assert_eq!(tree(f.deep_clone_node(statement)), no_loc);
 
-            let mut same = new_node_visitor(
-                |n, v| v.visit_each_child(n),
-                Some(&f),
-                NodeVisitorHooks::default(),
-                (),
-            );
+            let mut same = VisitWith {
+                factory: &f,
+                visit: &|v, n| visit_each_child(v, n),
+            };
             assert_eq!(same.visit_node(statement), statement);
 
-            let mut rename = new_node_visitor(
-                |n, v| {
+            let mut rename = VisitWith {
+                factory: &f,
+                visit: &|v, n| {
                     if !is_identifier(n) {
-                        return v.visit_each_child(n);
+                        return visit_each_child(v, n);
                     }
                     let new = f.new_identifier(n.text());
                     set_node_loc(new, n.loc());
                     new
                 },
-                Some(&f),
-                NodeVisitorHooks::default(),
-                (),
-            );
+            };
             assert_eq!(tree(rename.visit_node(statement)), old);
         }
     }

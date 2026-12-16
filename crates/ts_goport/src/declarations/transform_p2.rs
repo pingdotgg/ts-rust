@@ -1,14 +1,6 @@
 //! Port of `transformers/declarations/transform.go` lines 753 to 1486:
 //! `transformImportTypeNode` through `transformCommonJSExportWorker`.
 //!
-//! PORT: Go `tx.Visitor()` is the root visitor that `NewTransformer` builds
-//! with `EmitContext.NewNodeVisitor(tx.visit)`. Its `Visit` field is
-//! `tx.visit`, so Go `tx.Visitor().Visit(n)` is `self.visit(n)` here. The
-//! other visitor methods (`VisitNode`, `VisitNodes`, `VisitEachChild`) go
-//! through `with_visitor`, which builds an `ast` visitor over the transformer.
-//! `with_visitor` uses `EmitContext::new_node_visitor`, so the emit context
-//! hooks (`VisitParameters`, `VisitFunctionBody`, ...) are attached as in Go.
-//!
 //! Methods ported in other files of this module (`rewriteModuleSpecifier`,
 //! `ensureType`, `ensureModifiers`, `preserveJsDoc`, ...) are called with their
 //! Go snake names.
@@ -20,7 +12,6 @@ use super::transform_p3::is_common_js_alias_export;
 use super::util::{
     get_binding_name_visible, is_private_method_type_parameter, unwrap_parenthesized_expression,
 };
-use crate::ast::visitor::NodeVisitor;
 use crate::prelude::*;
 use crate::printer::{
     AutoGenerateOptions, EmitSymbolTracker, GeneratedIdentifierFlags, SymbolAccessibilityResult,
@@ -55,31 +46,7 @@ impl Drop for ResetWatchedClassSymbol {
     }
 }
 
-impl DeclarationTransformer {
-    /// Runs `f` with Go `tx.Visitor()`.
-    // PORT: see the module comment.
-    pub(super) fn with_visitor<R>(
-        &mut self,
-        f: impl FnOnce(&mut NodeVisitor<'_, &mut DeclarationTransformer>) -> R,
-    ) -> R {
-        self.with_visitor_of(DeclarationTransformer::visit, f)
-    }
-
-    /// Runs `f` with the visitor that Go keeps as a transformer field for the
-    /// callback `visit`.
-    pub(super) fn with_visitor_of<R>(
-        &mut self,
-        visit: impl Fn(&mut DeclarationTransformer, Node) -> Node,
-        f: impl FnOnce(&mut NodeVisitor<'_, &mut DeclarationTransformer>) -> R,
-    ) -> R {
-        let emit_context = self.emit_context.clone();
-        let mut visitor = emit_context.new_node_visitor(
-            |node, v: &mut NodeVisitor<'_, &mut DeclarationTransformer>| visit(&mut *v.ctx, node),
-            self,
-        );
-        f(&mut visitor)
-    }
-
+impl DeclarationTransformer<'_> {
     /// Go `tx.tracker` passed to a resolver call.
     pub(super) fn emit_tracker(&self) -> EmitSymbolTracker {
         Some(self.tracker.clone())
@@ -90,12 +57,12 @@ impl DeclarationTransformer {
         if !is_literal_import_type_node(input) {
             return input;
         }
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let f = ec.factory();
         let argument = input.argument();
         let literal = self.rewrite_module_specifier(input, argument.literal());
         let argument = f.update_literal_type_node(argument, literal);
-        let type_arguments = self.with_visitor(|v| v.visit_nodes(input.type_argument_list()));
+        let type_arguments = self.visit_nodes(input.type_argument_list());
         f.update_import_type_node(
             input,
             input.is_type_of(),
@@ -108,9 +75,9 @@ impl DeclarationTransformer {
 
     // Go: transformers/declarations/transform.go:773 DeclarationTransformer.transformConstructorTypeNode
     pub(super) fn transform_constructor_type_node(&mut self, input: Node) -> Node {
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let modifiers = self.ensure_modifiers(input);
-        let type_parameters = self.with_visitor(|v| v.visit_nodes(input.type_parameter_list()));
+        let type_parameters = self.visit_nodes(input.type_parameter_list());
         let parameters = self.update_param_list(input, input.parameter_list());
         let type_node = self.visit(input.type_());
         ec.factory().update_constructor_type_node(
@@ -124,8 +91,8 @@ impl DeclarationTransformer {
 
     // Go: transformers/declarations/transform.go:783 DeclarationTransformer.transformFunctionTypeNode
     pub(super) fn transform_function_type_node(&mut self, input: Node) -> Node {
-        let ec = self.emit_context.clone();
-        let type_parameters = self.with_visitor(|v| v.visit_nodes(input.type_parameter_list()));
+        let ec = self.emit_context;
+        let type_parameters = self.visit_nodes(input.type_parameter_list());
         let parameters = self.update_param_list(input, input.parameter_list());
         let type_node = self.visit(input.type_());
         ec.factory()
@@ -142,7 +109,7 @@ impl DeclarationTransformer {
         self.enclosing_declaration = old_enclosing_decl;
         let false_type = self.visit(input.false_type());
 
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         ec.factory().update_conditional_type_node(
             input,
             check_type,
@@ -155,7 +122,7 @@ impl DeclarationTransformer {
     // Go: transformers/declarations/transform.go:810 DeclarationTransformer.transformTypeReference
     pub(super) fn transform_type_reference(&mut self, input: Node) -> Node {
         self.check_entity_name_visibility(input.type_name(), self.enclosing_declaration);
-        self.with_visitor(|v| v.visit_each_child(input))
+        self.visit_each_child(input)
     }
 
     // Go: transformers/declarations/transform.go:815 DeclarationTransformer.transformExpressionWithTypeArguments
@@ -163,7 +130,7 @@ impl DeclarationTransformer {
         if is_entity_name(input.expression()) || is_entity_name_expression(input.expression()) {
             self.check_entity_name_visibility(input.expression(), self.enclosing_declaration);
         }
-        self.with_visitor(|v| v.visit_each_child(input))
+        self.visit_each_child(input)
     }
 
     // Go: transformers/declarations/transform.go:822 DeclarationTransformer.transformTypeParameterDeclaration
@@ -171,7 +138,7 @@ impl DeclarationTransformer {
         if is_private_method_type_parameter(&*self.resolver, input)
             && (input.default_type().is_some() || input.constraint().is_some())
         {
-            let ec = self.emit_context.clone();
+            let ec = self.emit_context;
             return ec.factory().update_type_parameter_declaration(
                 input,
                 input.modifiers(),
@@ -181,7 +148,7 @@ impl DeclarationTransformer {
                 Node::NIL,
             );
         }
-        self.with_visitor(|v| v.visit_each_child(input))
+        self.visit_each_child(input)
     }
 
     // Go: transformers/declarations/transform.go:836 DeclarationTransformer.transformVariableDeclaration
@@ -199,10 +166,8 @@ impl DeclarationTransformer {
         }
         // Variable declaration types also suppress new diagnostic contexts, provided the contexts wouldn't be made for binding pattern types
         self.suppress_new_diagnostic_contexts = true;
-        let ec = self.emit_context.clone();
-        let name = self.with_visitor_of(DeclarationTransformer::visit_binding_name, |v| {
-            v.visit_node(input.name())
-        });
+        let ec = self.emit_context;
+        let name = self.with(Self::visit_binding_name).visit_node(input.name());
         let type_node = self.ensure_type(input, false);
         let initializer = self.ensure_no_initializer(input);
         ec.factory()
@@ -211,7 +176,7 @@ impl DeclarationTransformer {
 
     // Go: transformers/declarations/transform.go:870 DeclarationTransformer.transformCjsRequireVariableDeclaration
     pub(super) fn transform_cjs_require_variable_declaration(&mut self, input: Node) -> Node {
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let f = ec.factory();
         let specifier =
             self.rewrite_module_specifier(input, input.initializer().arguments().get(0));
@@ -231,16 +196,15 @@ impl DeclarationTransformer {
 
             // `const {x, y: z} = require("something")` -> `import {x, y as z} from "something"`
             let b = input.name();
-            let mut import_specifiers: Vec<Node> = Vec::new();
+            let mut import_specifiers = Nodes::new();
             for elem in b.elements().iter() {
                 if !is_identifier(elem.name()) {
                     continue; // nested destructuring, bail
                 }
-                import_specifiers.push(f.new_import_specifier(
-                    false,
-                    elem.property_name(),
-                    elem.name(),
-                ));
+                import_specifiers.push(
+                    f,
+                    f.new_import_specifier(false, elem.property_name(), elem.name()),
+                );
             }
             f.new_import_declaration(
                 ModifierList::NIL,
@@ -257,16 +221,17 @@ impl DeclarationTransformer {
 
     // Go: transformers/declarations/transform.go:902 DeclarationTransformer.recreateBindingPattern
     pub(super) fn recreate_binding_pattern(&mut self, input: Node) -> Node {
-        let mut results: Vec<Node> = Vec::new();
+        let f = self.emit_context.factory();
+        let mut results = Nodes::new();
         for elem in input.elements().iter() {
             let result = self.recreate_binding_element(elem);
             if result.is_nil() {
                 continue;
             }
             if result.kind() == SyntaxKind::SyntaxList {
-                results.extend(result.syntax_children());
+                results.extend(f, &result.syntax_children());
             } else {
-                results.push(result);
+                results.push(f, result);
             }
         }
         if results.is_empty() {
@@ -275,7 +240,7 @@ impl DeclarationTransformer {
         if results.len() == 1 {
             return results[0];
         }
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         ec.factory().new_syntax_list(&results)
     }
 
@@ -290,7 +255,7 @@ impl DeclarationTransformer {
         if is_binding_pattern(e.name()) {
             return self.recreate_binding_pattern(e.name());
         }
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let type_node = self.ensure_type(e, false);
         ec.factory().new_variable_declaration(
             e.name(),
@@ -302,7 +267,7 @@ impl DeclarationTransformer {
 
     // Go: transformers/declarations/transform.go:942 DeclarationTransformer.transformIndexSignatureDeclaration
     pub(super) fn transform_index_signature_declaration(&mut self, input: Node) -> Node {
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let f = ec.factory();
         let mut t = self.visit(input.type_());
         if t.is_nil() {
@@ -315,7 +280,7 @@ impl DeclarationTransformer {
 
     // Go: transformers/declarations/transform.go:955 DeclarationTransformer.transformCallSignatureDeclaration
     pub(super) fn transform_call_signature_declaration(&mut self, input: Node) -> Node {
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let type_parameters = self.ensure_type_params(input, input.type_parameter_list());
         let parameters = self.update_param_list(input, input.parameter_list());
         let type_node = self.ensure_type(input, false);
@@ -332,7 +297,7 @@ impl DeclarationTransformer {
         if is_private_identifier(input.name()) {
             return Node::NIL;
         }
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let modifiers = self.ensure_modifiers(input);
         let type_node = self.ensure_type(input, false);
         let initializer = self.ensure_no_initializer(input); // TODO: possible strada bug (fixed here) - const property signatures never initialized
@@ -358,7 +323,7 @@ impl DeclarationTransformer {
         if postfix_token.is_some() && postfix_token.kind() == SyntaxKind::ExclamationToken {
             postfix_token = Node::NIL;
         }
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let modifiers = self.ensure_modifiers(input);
         let type_node = self.ensure_type(input, false);
         let initializer = self.ensure_no_initializer(input);
@@ -378,7 +343,7 @@ impl DeclarationTransformer {
             return Node::NIL;
         }
 
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let modifiers = self.ensure_modifiers(input);
         let is_private = !self
             .resolver
@@ -402,7 +367,7 @@ impl DeclarationTransformer {
         if is_private_identifier(input.name()) {
             return Node::NIL;
         }
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let modifiers = self.ensure_modifiers(input);
         let is_private = !self
             .resolver
@@ -424,13 +389,13 @@ impl DeclarationTransformer {
 
     // Go: transformers/declarations/transform.go:1032 DeclarationTransformer.updateAccessorParamList
     pub(super) fn update_accessor_param_list(&mut self, input: Node, is_private: bool) -> NodeList {
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let f = ec.factory();
-        let mut new_params: Vec<Node> = Vec::new();
+        let mut new_params = Nodes::new();
         if !is_private {
             let this_param = get_this_parameter(input);
             if this_param.is_some() {
-                new_params.push(self.ensure_parameter(this_param));
+                new_params.push(f, self.ensure_parameter(this_param));
             }
         }
         if is_set_accessor_declaration(input) {
@@ -458,14 +423,14 @@ impl DeclarationTransformer {
                     Node::NIL,
                 );
             }
-            new_params.push(value_param);
+            new_params.push(f, value_param);
         }
         f.new_node_list(&new_params)
     }
 
     // Go: transformers/declarations/transform.go:1069 DeclarationTransformer.transformConstructorDeclaration
     pub(super) fn transform_constructor_declaration(&mut self, input: Node) -> Node {
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let modifiers = self.ensure_modifiers(input);
         let parameters = self.update_param_list(input, input.parameter_list());
         // A constructor declaration may not have a type annotation
@@ -482,7 +447,7 @@ impl DeclarationTransformer {
 
     // Go: transformers/declarations/transform.go:1082 DeclarationTransformer.transformConstructSignatureDeclaration
     pub(super) fn transform_construct_signature_declaration(&mut self, input: Node) -> Node {
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let type_parameters = self.ensure_type_params(input, input.type_parameter_list());
         let parameters = self.update_param_list(input, input.parameter_list());
         let type_node = self.ensure_type(input, false);
@@ -503,7 +468,7 @@ impl DeclarationTransformer {
                 return Node::NIL;
             }
         }
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let result;
         if is_method_signature_declaration(input) {
             let modifiers = self.ensure_modifiers(input);
@@ -530,7 +495,7 @@ impl DeclarationTransformer {
 
     // Go: transformers/declarations/transform.go:1117 DeclarationTransformer.transformMethodSignatureDeclaration
     pub(super) fn transform_method_signature_declaration(&mut self, input: Node) -> Node {
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         if !self
             .resolver
             .get_effective_declaration_flags(ec.parse_node(input), ModifierFlags::PRIVATE)
@@ -558,7 +523,7 @@ impl DeclarationTransformer {
 
     // Go: transformers/declarations/transform.go:1135 DeclarationTransformer.transformMethodDeclaration
     pub(super) fn transform_method_declaration(&mut self, input: Node) -> Node {
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         if !self
             .resolver
             .get_effective_declaration_flags(ec.parse_node(input), ModifierFlags::PRIVATE)
@@ -599,7 +564,7 @@ impl DeclarationTransformer {
                 }
                 self.result_has_scope_marker = true;
                 // Rewrite external module names if necessary
-                let ec = self.emit_context.clone();
+                let ec = self.emit_context;
                 let module_specifier =
                     self.rewrite_module_specifier(input, input.module_specifier());
                 ec.factory().update_export_declaration(
@@ -644,7 +609,7 @@ impl DeclarationTransformer {
             name_text = unwrapped.text();
         }
         if !name_text.is_empty() && name_text != "default" {
-            let ec = self.emit_context.clone();
+            let ec = self.emit_context;
             if self
                 .resolver
                 .is_name_resolvable(self.enclosing_declaration, name_text)
@@ -667,7 +632,7 @@ impl DeclarationTransformer {
     ) -> Node {
         let mut name_node = self.try_get_name_of_assigned_expression(unwrapped);
         if name_node.is_nil() {
-            let ec = self.emit_context.clone();
+            let ec = self.emit_context;
             let current_source_file = self.state.borrow().current_source_file;
             // fallback to a default name
             if is_export_equals && is_source_file_js(current_source_file) {
@@ -689,7 +654,7 @@ impl DeclarationTransformer {
         expression: Node,
         is_export_equals: bool,
     ) -> Node {
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let f = ec.factory();
         if is_source_file(input.parent()) {
             self.result_has_external_module_indicator = true;
@@ -716,9 +681,9 @@ impl DeclarationTransformer {
         );
         let new_id = self.get_name_of_exported_assigned_expression(unwrapped, is_export_equals);
         if is_class_expression(unwrapped) {
-            let mut mods: Vec<Node> = Vec::new();
+            let mut mods = Nodes::new();
             if self.needs_declare {
-                mods.push(f.new_modifier(SyntaxKind::DeclareKeyword));
+                mods.push(f, f.new_modifier(SyntaxKind::DeclareKeyword));
             }
             let class_decl = self.transform_class_expression_to_declaration(
                 unwrapped,
@@ -735,9 +700,9 @@ impl DeclarationTransformer {
             return f.new_syntax_list(&[export_assignment, class_decl]);
         } else if is_function_like(unwrapped) {
             // Promote function or arrow function expressions to a function declaration
-            let mut mods: Vec<Node> = Vec::new();
+            let mut mods = Nodes::new();
             if self.needs_declare {
-                mods.push(f.new_modifier(SyntaxKind::DeclareKeyword));
+                mods.push(f, f.new_modifier(SyntaxKind::DeclareKeyword));
             }
             let full_signature_type = assignment.type_();
             let func_decl = self.transform_function_like_to_declaration(
@@ -796,7 +761,7 @@ impl DeclarationTransformer {
         mods: ModifierList,
         full_signature_type: Node,
     ) -> Node {
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let f = ec.factory();
         // PORT: Go reads `unwrapped.FunctionLikeData()`; these are the same fields.
         let mut sig = unwrapped.full_signature();
@@ -808,7 +773,7 @@ impl DeclarationTransformer {
                 self.ensure_type_params(unwrapped, unwrapped.type_parameter_list());
             let parameters = self.update_param_list(unwrapped, unwrapped.parameter_list());
             let type_node = self.ensure_type(unwrapped, false);
-            let full_signature = self.with_visitor(|v| v.visit_node(sig));
+            let full_signature = self.visit_node(sig);
             f.new_function_declaration(
                 mods,
                 Node::NIL,
@@ -821,7 +786,7 @@ impl DeclarationTransformer {
             )
         } else {
             // If a full signature type node is present, emit as a variable statement to reuse it
-            let type_node = self.with_visitor(|v| v.visit_node(sig));
+            let type_node = self.visit_node(sig);
             f.new_variable_statement(
                 mods,
                 f.new_variable_declaration_list(
@@ -855,7 +820,7 @@ impl DeclarationTransformer {
             property_name = Node::NIL;
         }
 
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let f = ec.factory();
         f.new_export_declaration(
             ModifierList::NIL,
@@ -881,7 +846,7 @@ impl DeclarationTransformer {
 
     // Go: transformers/declarations/transform.go:1353 DeclarationTransformer.transformCommonJSExportWorker
     pub(super) fn transform_common_js_export_worker(&mut self, input: Node, name: Node) -> Node {
-        let ec = self.emit_context.clone();
+        let ec = self.emit_context;
         let f = ec.factory();
         let mut name_text = "";
         if is_identifier(name) || is_string_literal(name) {
@@ -941,9 +906,9 @@ impl DeclarationTransformer {
 
                     if needs_isolation {
                         let ns_name = f.new_unique_name_ex("_ns", optimistic());
-                        let mut ns_mods: Vec<Node> = Vec::new();
+                        let mut ns_mods = Nodes::new();
                         if self.needs_declare {
-                            ns_mods.push(f.new_modifier(SyntaxKind::DeclareKeyword));
+                            ns_mods.push(f, f.new_modifier(SyntaxKind::DeclareKeyword));
                         }
                         let ns_decl = f.new_module_declaration(
                             f.new_modifier_list(&ns_mods),
@@ -987,10 +952,10 @@ impl DeclarationTransformer {
 
                     // No isolation needed: names match and no self-references.
                     // Update modifiers to include declare if needed.
-                    let mut mods: Vec<Node> = Vec::new();
-                    mods.push(f.new_modifier(SyntaxKind::ExportKeyword));
+                    let mut mods = Nodes::new();
+                    mods.push(f, f.new_modifier(SyntaxKind::ExportKeyword));
                     if self.needs_declare {
-                        mods.push(f.new_modifier(SyntaxKind::DeclareKeyword));
+                        mods.push(f, f.new_modifier(SyntaxKind::DeclareKeyword));
                     }
                     class_decl = f.update_class_declaration(
                         class_decl,
@@ -1002,10 +967,10 @@ impl DeclarationTransformer {
                     );
                     return class_decl;
                 }
-                let mut mods: Vec<Node> = Vec::new();
-                mods.push(f.new_modifier(SyntaxKind::ExportKeyword));
+                let mut mods = Nodes::new();
+                mods.push(f, f.new_modifier(SyntaxKind::ExportKeyword));
                 if self.needs_declare {
-                    mods.push(f.new_modifier(SyntaxKind::DeclareKeyword));
+                    mods.push(f, f.new_modifier(SyntaxKind::DeclareKeyword));
                 }
                 let mut class_name = name;
                 if !is_identifier(class_name) {

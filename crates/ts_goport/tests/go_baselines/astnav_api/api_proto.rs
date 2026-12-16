@@ -135,10 +135,11 @@ fn test_document_identifier_unmarshal_json() {
                             tt.err
                         ));
                     }
-                    Err(err) if !err.message.contains(tt.err) => {
+                    Err(err) if !err.to_string().contains(tt.err) => {
                         return Err(format!(
                             "expected error {:?} to contain {:?}",
-                            err.message, tt.err
+                            err.to_string(),
+                            tt.err
                         ));
                     }
                     Err(_) => return Ok(()),
@@ -181,9 +182,9 @@ fn test_ensure_programs_unmarshal_json() {
     match json_unmarshal(b"false", &mut invalid, &[]) {
         Ok(()) => panic!("expected an error containing \"must be true or an array\", got nil"),
         Err(err) => assert!(
-            err.message.contains("must be true or an array"),
+            err.to_string().contains("must be true or an array"),
             "expected error {:?} to contain \"must be true or an array\"",
-            err.message
+            err.to_string()
         ),
     }
 }

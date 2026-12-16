@@ -172,15 +172,27 @@ fn test_name_generation() {
 
 /// The visitor of TestNoTrailingCommaAfterTransform and
 /// TestTrailingCommaAfterTransform: it drops each `!` (NonNullExpression).
-fn strip_non_null(emit_context: &Rc<EmitContext>, file: Node) -> Node {
-    let mut visitor = emit_context.new_node_visitor(
-        |node: Node, v: &mut ts_goport::ast::NodeVisitor<'_, ()>| match node.kind() {
+struct StripNonNull<'a>(&'a EmitContext);
+
+impl<'a> NodeVisitor<'a> for StripNonNull<'a> {
+    fn visit(&mut self, node: Node) -> Node {
+        match node.kind() {
             SyntaxKind::NonNullExpression => node.expression(),
-            _ => node.visit_each_child(v),
-        },
-        (),
-    );
-    visitor.visit_source_file(file)
+            _ => self.visit_each_child(node),
+        }
+    }
+
+    fn factory(&self) -> &'a NodeFactory {
+        self.0.factory().as_node_factory()
+    }
+
+    fn emit_context(&self) -> Option<&'a EmitContext> {
+        Some(self.0)
+    }
+}
+
+fn strip_non_null(emit_context: &EmitContext, file: Node) -> Node {
+    visit_source_file(&mut StripNonNull(emit_context), file)
 }
 
 // Go: printer/printer_test.go:2466 TestNoTrailingCommaAfterTransform
@@ -217,12 +229,10 @@ fn test_partially_emitted_expression() {
     );
 
     let emit_context = new_emit_context();
-    let file = new_type_eraser_transformer(&super::tstransforms::transform_options(
-        compiler_options,
-        &emit_context,
-    ))
-    .expect("type eraser")
-    .transform_source_file(file);
+    let options = super::tstransforms::transform_options(compiler_options, &emit_context);
+    let mut tx = new_type_eraser_transformer(&options).expect("type eraser");
+    let file = visit_source_file(&mut *tx, file);
+    drop(tx);
     must(check_emit(
         Some(emit_context),
         file,
@@ -236,7 +246,7 @@ fn test_partially_emitted_expression() {
 // Go: printer/printer_test.go:2595 TestOmitTrailingSemicolon
 #[test]
 fn test_omit_trailing_semicolon() {
-    let factory = NodeFactory::new_with_hooks(NodeFactoryHooks::default());
+    let factory = NodeFactory::new();
     let method_signature = factory.new_method_signature_declaration(
         nil(), /*modifiers*/
         factory.new_identifier("m"),
