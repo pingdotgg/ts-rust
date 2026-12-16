@@ -1198,6 +1198,11 @@ impl Session {
             IDLE_CACHE_CLEAN_DELAY,
             Box::new(move || {
                 *s.idle_cache_clean_timer.borrow_mut() = None;
+                // PORT: this run was in the queue when the session closed. Go
+                // waits for it before it releases the snapshot.
+                if s.idle_cache_clean_closed.get() {
+                    return;
+                }
 
                 s.cancel_scheduled_snapshot_update();
 
@@ -1235,7 +1240,8 @@ impl Session {
 
     // Go: project/session.go:717 closeIdleCacheClean (ts#64544)
     // PORT: Go then waits for a timer function that already runs
-    // (`idleCacheCleanWG`); on the dispatch thread none can be running.
+    // (`idleCacheCleanWG`). On the dispatch thread none can be running, and
+    // one that waits in the queue does nothing.
     pub fn close_idle_cache_clean(&self) {
         self.idle_cache_clean_closed.set(true);
         self.cancel_idle_cache_clean();
