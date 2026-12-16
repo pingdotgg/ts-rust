@@ -221,8 +221,13 @@ heap_struct! {
     // Links for variances of type aliases and interface types
 
     // Go: checker/types.go:362 VarianceLinks
-    pub struct VarianceLinks: (12) [
+    pub struct VarianceLinks: (20) [
         variances: List<VarianceFlags> = 8;
+        /// Not in Go. The variances depend on which type of a group is asked
+        /// first. These are right after this one (`Checker::settle_variances`).
+        first: SymbolId = 12;
+        /// Not in Go. 1 or 2: `Checker::marker_matters` says no or yes.
+        marker: u32 = 16;
     ] {}
 
     // Go: checker/types.go:380 MarkedAssignmentSymbolLinks

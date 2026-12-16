@@ -85,6 +85,9 @@ pub(crate) enum Once {
     Node,
     /// Go `NodeLinks.hasReportedStatementInAmbientContext`.
     AmbientStatement,
+    /// Not in Go, and no check: the job has asked for the variances of the
+    /// symbol before those of the other types of its group.
+    Variances,
 }
 
 /// The nodes that a thread found in the files of other jobs, by the index of
@@ -192,6 +195,7 @@ impl Checker {
     /// The job ends. Nothing that only this job can know stays in the checker.
     pub(crate) fn end_file(&mut self) {
         self.job = FileJob::default();
+        self.open_variances = OpenVariances::default();
         self.frames.drop_private_values();
         // These memos can have types of the private values.
         self.flow_type_cache.clear();
@@ -231,6 +235,11 @@ impl Checker {
                 false
             }
         }
+    }
+
+    /// `first_check` was called before. A read, so it leaves no note.
+    pub(crate) fn has_checked(&self, check: Once, object: impl Word) -> bool {
+        self.job.checked.contains_key(&(check, object.to_bits()))
     }
 
     /// Go `sourceFileLinks.Get(file)`.

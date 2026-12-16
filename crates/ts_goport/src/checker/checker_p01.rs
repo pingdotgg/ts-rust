@@ -896,8 +896,10 @@ pub struct Checker {
     /// circular computation again.
     pub variance_start: usize,
     /// Fast mode: the types whose variances the outermost computation of the
-    /// stack has found so far (`share_variances`).
-    pub variance_group: Vec<SymbolId>,
+    /// stack has found so far (`share_variances`, `settle_variances`).
+    pub variance_group: Vec<VarianceStackEntry>,
+    /// In a store: what the variances need beside this stack.
+    pub(crate) open_variances: OpenVariances,
     #[cfg(debug_assertions)]
     pub(crate) recheck: Option<Box<super::recheck::Recheck>>,
     pub call_resolution_stack: Vec<Node>,
@@ -1130,6 +1132,7 @@ impl Checker {
             variance_stack: Vec::new(),
             variance_start: 0,
             variance_group: Vec::new(),
+            open_variances: OpenVariances::default(),
             #[cfg(debug_assertions)]
             recheck: None,
             call_resolution_stack: Vec::new(),
