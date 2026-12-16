@@ -194,8 +194,6 @@ struct CheckerPool {
     split: Option<fast_check::Split>,
     /// Fast mode: the first check pass.
     pass: Option<OfThreads<fast_check::Pass>>,
-    /// The first check pass until it starts, when it is made before.
-    next_pass: Option<fast_check::Pass>,
     /// The checkers are workers of a store (`checker/worker.rs`).
     store: StoreOnly<StoreAnswers>,
 }
@@ -1798,9 +1796,11 @@ pub(crate) fn bind_after_parse(file: &SourceFile) -> bool {
 // PORT: not in Go (bindgap1, go-note 5.2 B1). Go binds when the program is
 // made (program.go:600 BindSourceFiles), and the bind reads only its file
 // (binder.go:120 to :130, `file.BindOnce`), so an early bind gives the same
-// output when nothing sees it before `bind_all`: `file_bind` stays empty
-// until then, so the "Symbols" sum and the file format lines read no bind. A
-// bind writes the binder fields of the nodes and the binder bits of their
+// output when nothing sees it before `bind_all`. The files that start here get
+// their `file_bind` there. A file of `bind_after_parse` has it at once, so the
+// two places that can come before `bind_all` ask if it ran: the "Symbols" sum
+// (`symbol_count`) and the file format lines (`IncludeProcessor::program_bound`).
+// A bind writes the binder fields of the nodes and the binder bits of their
 // flags (`BINDER_ADDED_FLAGS`) while it runs; no code from the load to
 // `bind_all` reads them (bindgap1 report section 2).
 // Go binds a program with a syntactic diagnostic only to emit it or for
@@ -3049,7 +3049,6 @@ fn start_checkers(count: usize) -> CheckerPool {
         emit: None,
         split: None,
         pass: None,
-        next_pass: None,
         store: StoreOnly::new(store, StoreAnswers::default),
     }
 }
@@ -3062,7 +3061,6 @@ fn start_checkers(count: usize) -> CheckerPool {
         checkers: (0..count).map(|_| InlineChecker::Unmade).collect(),
         split: None,
         pass: None,
-        next_pass: None,
         store: StoreOnly::default(),
     }
 }
@@ -3423,14 +3421,7 @@ pub fn for_each_checker_parallel<R: Send + 'static>(cb: fn(usize, &mut Checker) 
 // Go: compiler/checkerpool.go:464 GetGlobalDiagnostics
 fn pool_get_global_diagnostics() -> Vec<Diagnostic> {
     if pool_has_store() {
-        let start = send_job(0, |checker| checker.start_global_diagnostics());
-        // PERF: most often the check of all files comes next, so its queue is
-        // made while the first checker is.
-        if with_pool(|pool| pool.pass.is_none() && pool.next_pass.is_none()) {
-            let pass = new_pass(&source_files());
-            with_pool(|pool| pool.next_pass = pass);
-        }
-        let mut found = wait_job(start);
+        let mut found = wait_job(send_job(0, |checker| checker.start_global_diagnostics()));
         with_pool(|pool| {
             found.extend(pool.pass.iter().flat_map(|pass| pass.globals()));
             found.extend(
@@ -3490,18 +3481,6 @@ impl PendingCheckerGroup {
     }
 }
 
-/// The pass of a check of `files`, when the check has one (`fast_check`).
-fn new_pass(files: &[Node]) -> Option<fast_check::Pass> {
-    if cfg!(target_family = "wasm") {
-        return None;
-    }
-    let split = with_pool(|pool| pool.split.take())?;
-    let pass = fast_check::Pass::new(Arc::new(files.to_vec()), &split);
-    // Each check of files is a pass.
-    with_pool(|pool| pool.split = Some(split));
-    Some(pass)
-}
-
 /// The first half of `for_each_checker_group_do`: sends one job to each
 /// checker of the current program and returns without waiting.
 fn start_checker_group_do(
@@ -3509,12 +3488,15 @@ fn start_checker_group_do(
     cb: fn(&mut Checker, Node) -> Vec<Diagnostic>,
 ) -> PendingCheckerGroup {
     let count = checker_count();
-    let next_pass = with_pool(|pool| pool.next_pass.take());
-    let next_pass = next_pass.filter(|pass| *pass.files == files);
-    if let Some(mut pass) = next_pass.or_else(|| new_pass(files)) {
+    let files: Arc<Vec<Node>> = Arc::new(files.to_vec());
+    if !cfg!(target_family = "wasm")
+        && let Some(split) = with_pool(|pool| pool.split.take())
+    {
+        let mut pass = fast_check::Pass::new(Arc::clone(&files), &split);
         pass.emit = file_jobs::begin_planned_emit();
-        let files = Arc::clone(&pass.files);
         let pass = OfThreads::new(pass);
+        // Each check of files is a pass.
+        with_pool(|pool| pool.split = Some(split));
         with_pool(|pool| pool.pass = Some(pass.clone()));
         for index in 0..count {
             let pass = pass.clone();
@@ -3527,7 +3509,6 @@ fn start_checker_group_do(
             receivers: Vec::new(),
         };
     }
-    let files: Arc<Vec<Node>> = Arc::new(files.to_vec());
     let receivers = (0..count)
         .map(|checker_index| {
             let files = Arc::clone(&files);
