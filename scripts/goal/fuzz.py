@@ -28,7 +28,8 @@ tool uses to read the test cases. The binary must have `--features noembed`, as 
                   packages and imports), big (long lists of types, members, cases and overloads), names (members whose names
                   are nearly the same: 1, "+1", [+1], 0x1), jsx (typed components and elements), more (merged
                   declarations, class members, circular declarations, inference, operators and JavaScript), clean (gen and batch
-                  without the statements that have an error: valid code, mostly for the fast modes)
+                  without the statements that have an error: valid code, mostly for the fast modes), print (all syntax with
+                  comments and odd line ends: js, d.ts and map files), dts (small modules for the declaration emit)
   -j N            worker processes (default: the core count)
   --modes M,..    only these modes
   --probe TSC --switches NAME,NAME=VALUE,..
@@ -48,9 +49,11 @@ Results: diffs.jsonl has one line for each difference. raw/<id>.ts is the progra
 reduction, both as one file in the format of TypeScript's test cases (// @option: value, // @filename: name) with the mode
 in the first line. `check` runs such files again, so a directory of them is a regression test.
 A difference is `new` when the main compiler gives Go's answer, `old` when main has the difference too.
+When Go crashes, ours must crash with the same panic lines and exit code, and with one thread the output before the crash
+must be equal. The name of such a difference is `go crash`, the panic and the line of Go's source.
 Counted apart, not as a difference: programs for which Go gives two answers (up to 60 runs when no switch explains the
-difference), or stops with a panic, or needs more than 20 seconds, and in the fast modes those where the answer of Go itself
-depends on the number of checkers.
+difference), or crashes, or needs more than 20 seconds, and in the fast modes those where the answer of Go itself depends on
+the number of checkers.
 """
 import argparse
 import bisect
@@ -1220,7 +1223,9 @@ class Gen:
     g_n = lambda self, d, scope: self.new("v", self.values)
 
     def statement(self):
-        s = weighted(self.rng, self.statements_of)
+        return self.declaration(weighted(self.rng, self.statements_of))
+
+    def declaration(self, s):
         m = re.search(r"«[TC]»<([^>]*)>", s)
         old, before = self.n, list(self.types)
         first = [None]
@@ -1854,6 +1859,8 @@ EMIT_STATEMENTS = """
 """.strip("\n").split("\n")
 EMIT_STATEMENTS = [(s.split(" ", 1)[1], int(s.split(" ", 1)[0])) for s in EMIT_STATEMENTS]
 class EmitGen(Gen):
+    VALUES, MEMBERS, STATEMENTS = EMIT_VALUES, EMIT_MEMBERS, EMIT_STATEMENTS
+
     def __init__(self, rng, tsx):
         super().__init__(rng)
         self.tsx = tsx
@@ -1867,7 +1874,7 @@ class EmitGen(Gen):
 
     def g_e(self, d, scope):
         if d > 0 and self.rng.random() < 0.7:
-            return self.fill(choose(self.rng, EMIT_VALUES), d, scope)
+            return self.fill(choose(self.rng, self.VALUES), d, scope)
         return choose(self.rng, self.values) if self.rng.random() < 0.6 else choose(self.rng, LEAF_VALUES)
 
     def g_e2(self, d, scope):  # as a statement
@@ -1875,12 +1882,12 @@ class EmitGen(Gen):
         return f"({x})" if x.startswith(("{", "function", "class", "async function", "let")) else x
 
     def g_m(self, d, scope):
-        return self.fill(choose(self.rng, EMIT_MEMBERS), d, scope)
+        return self.fill(choose(self.rng, self.MEMBERS), d, scope)
 
     def g_s(self, d, scope):
         if d <= -1:
             return choose(self.rng, ["", "a();", "b = 1;"])
-        return self.fill(weighted(self.rng, EMIT_STATEMENTS), d, scope)
+        return self.fill(weighted(self.rng, self.STATEMENTS), d, scope)
 
     def g_N(self, d, scope):
         self.last = self.new("N", self.values)
@@ -1893,11 +1900,607 @@ class EmitGen(Gen):
         head = "declare let a: any, b: any, ns: any, dec: any, await0: any; declare class Base { [k: string]: any }\n"
         out = []
         for _ in range(count):
-            s = self.fill(weighted(self.rng, EMIT_STATEMENTS), self.rng.choice([2, 3, 4, 5]))
+            s = self.fill(weighted(self.rng, self.STATEMENTS), self.rng.choice([2, 3, 4, 5]))
             if self.rng.random() < 0.3 and re.match(r"(const|let|var|function|async function|class|abstract|enum|namespace|@)", s):
                 s = "export " + s
             out.append(s)
         return head + "\n".join(out) + "\nexport {};\n"
+
+
+# The kind `print`: more forms for the emit, comments and line ends at many places, and maps and d.ts files of all of it.
+
+PRINT_VALUES = [x for x in r"""
+«v»?.#q
+«v»?.«k».#w(«e»)
+(«v»?.«k»).«k»(«e»)
+super["«k»"]
+super[«e»](«e»)
+(super.«k» ??= «e»)
+super.«k»++
+(this.#q &&= «e»)
+this.#q++
+new this.#q(«e»)
+«v»[«e»] **= «e»
+«v»`\u{zz}${«e»}\x4`
+«v»`a
+  ${«e»}
+b`
+"a\
+b"
+'\'" '
+"\0\x7fé\uD83D"
+`\``
+0B11
+0O17
+0xAF_ff
+1_0.0_1e1_0
+1..«k»
+1.5.«k»
+1 .«k»
+-1n
+010
+«v» - -«e»
+«v» + +«e» + ++«v»
+«v»-- > «e»
+(«e», «e»).«k»
+(() => { })()
+(function () { })()
+(async () => await «e»)()
+new («v»())(«e»)
+new («v».«k»(«e»))
+new («e» as any)
+(«e» as any).«k»
+((«v» as any)!)[«e»]
+(«v» = «e») as any
+(«v» as any) = «e»
+(<any>«v»).«k» = «e»
+«v» satisfies any as any
+[ , ]
+[ , , «e»]
+[«e», ]
+{ }
+({ «k»: «e», })
+({ «v», «k»: { «k»: [«e»] } })
+({ __proto__: «e», "__proto__"() { } })
+({ async: 1, await: «e», get: 2, set: 3, static: 4 })
+({ "«k»": «e», 1: «e», 1n: «e», [`x`]: «e» })
+({ get ["«k»"]() { return «e» }, set 1(x) { } })
+«e» ? «e» : «e» ? «e» : «e»
+(«e» ? «v» : «e»).«k»
+!(«e» && «e» || «e»)
+(«e» || «e») ?? «e»
+«e» in «v»
+«e» instanceof «v»
+(yield) + (yield «e»)
+(await «v»).«k»(await «e»)
+async function «f»() { «s» }
+(function «f»() { return «f1»; })
+function* «f»() { «s» }
+(class «C» { static «k» = «C1»; static { «s» } })
+@«v» class { «m» }
+(@«v»(«e») class «C» extends «v» { «m» «m» })
+{ «k»: @«v» class { «m» } }
+«v» = class { static «k» = this; «m» }
+(class { static [«e»] = class { static #q = «e»; static m() { return this.#q } } })
+import("./e1", { with: { type: "json" } })
+import(«e»)
+require("./e1").«k»
+import.meta.«k»?.(«e»)
+import.meta
+new.target
+arguments[0]
+((a, b) => { «s» })
+(async ({ «k»: [x = «e»], ...y }, ...[z]) => x)
+(<T,>(x: T) => x)
+(x?: string, ...y): any => x
+/[/\]]+/giu
+/\p{L}(?<a>x)|(?<a>y)/v
+/(?i:a)/
+<div>&«ent»;&#«num»;&#x«hex»; &«ent» &;</div>
+<div title="&«ent»;&#«num»; 'a'" alt='"&«ent»;"' />
+<div a b="
+ x	y
+" c={"d"} e={«e»}></div>
+<a:b c:d="1" />
+<this.«k» />
+<«v».«k» {...«v»} «k»={«e»} />
+<div {...{ «k»: «e» }} {...«v»} key={«e»}>{...«e»}</div>
+<>
+
+  a {/* c */}
+  {«e»}{" "}
+
+  b&nbsp;
+</>
+<div>{ }{«e»}<><i/></></div>
+<«C2» «k» />
+""".strip("\n").replace("\nb`", "@@b`").replace("\n  ${«e»}\nb", "@@  ${«e»}@@b").replace("a\\\nb", "a\\@@b").replace('"\n x', '"@@ x').replace('y\n"', 'y@@"')
+    .replace("<>\n\n  a", "<>@@@@  a").replace("*/}\n  {", "*/}@@  {").replace('{" "}\n\n  b&nbsp;\n<', '{" "}@@@@  b&nbsp;@@<').split("\n") if x]
+PRINT_MEMBERS = """
+static «k»;
+"«k»-x" = «e»;
+1 = «e»;
+"constructor" = «e»;
+'constructor'() { «s» }
+static async *#«k»g() { «s» }
+static get #g«k»() { return «e» } static { this.#g«k»; «v» = () => this.#g«k»; }
+#q; static s(o) { return #q in o ? o.#q : o?.#q ?? delete o?.«k»; }
+«k» = () => { this.#q = super.«k»; }; #q = this;
+static «k» = () => super.«k»;
+static accessor «k»;
+accessor [«e»] = «e»;
+@«v» accessor #«k»z = «e»;
+@«v» static accessor [«e»];
+@«v» [«e»]() { «s» }
+@«v» @«v»(«e») static async *[«e»]() { }
+@«v» #«k»y() { «s» }
+@«v» get #«k»x() { return 1 } @«v» set #«k»x(x) { }
+@«v» declare «k»: any;
+«k»(this: any, x?, ...y): asserts x { }
+«k»<T>(x: T): T;
+constructor(private x, y) { if (y) { super(x); } else super(y); «s» }
+constructor(readonly x = «e», { y }, protected override z?) { "use strict"; try { super(); } finally { «s» } }
+constructor(x) { const y = () => super(x); y(); }
+constructor() { return «e»; }
+[x: string]: any;
+static [x: number]: any;
+static static;
+async;
+get;
+'use strict';
+;
+""".strip().split("\n")
+PRINT_STATEMENTS = """
+6 enum «E» { a, b = "x", c = a, "d e" = 1 } enum «E1» { f = 10, g = f | 1, h = E1.a, [`i`] = -1 } «v» = «E1».g + «E1»["d e"];
+4 const enum «E» { a = 1 / 3, b = "x\\n\\"", c = -a, d = ~1, e = `y${b}` } «v» = [«E1».a, «E1».b, «E1»["c"], «E1».d.«k», «E1»?.e];
+4 function «f»() { «s» } namespace «f1» { export let a = «e»; export const { «k»: b = «e» } = a; } «f1».a;
+4 class «C» { «m» } namespace «C1» { export let a = «e»; export function b() { return a; } «s» } namespace «C1» { a++; [a] = [1]; ({ a } = «v»); export class D extends «C1» { } }
+4 namespace «N» { namespace P { export let x = «e»; } export namespace P { x; export namespace R.S { export let y = x; } } P.R.S.y; import Q = P.R; Q; } namespace «N1» { P.x; }
+3 namespace «N» { export type T = 1; export interface I { a: 1 } } «v»;
+3 namespace «N» { export declare const x: 1; export declare namespace Q { let y; } x; Q.y; }
+3 var «n» = «e», «n»; var { «k»: «n», ...«n» } = «v», [«n»] = «v»;
+3 let «n», «n» = () => «v»; { let «n» = «v»; const «n» = 1; { var «n» = «v»; } }
+3 for (let «n» = 0, x = «e»; ; ) { «v» = () => «v» + x; { let «n» = x; } break; }
+3 for (let { «k»: «n», ...r } of «e») { () => r; if (r) continue; «s» }
+2 for (const x of []) for (const x in {}) for (;;) break;
+2 for (var i = 0; i < 1; i++) («v»), «e2»;
+2 for (async of «e») ;
+2 for («v».«k» of «e») { «s» } for ([«v», ...«v»] of «e») ; for ({ «k»: «v», ...«v» } of «e») ;
+2 async function «f»() { for await (var { x, ...y } of «e») { «s» if (x) break; } L: for await (x of y) { continue L; } }
+3 a: b: for (;;) { switch («e») { case 1: { break a; } case 2: continue b; default: break; } }
+2 c: { «s» break c; } d: if («e») break d; else { }
+2 if («e») ; else ; if («e») if («e») «e2»; else «e2»;
+2 if («e») return; else throw «e»;
+2 while («e») ; do ; while («e») do «e2»; while («e»); «e2»;
+2 switch («e») { } switch («e») { default: } switch («e») { case 1: case 2: «s» case «e»: { using x = «e»; } }
+2 try { } catch { } try { } finally { } try { «s» } catch (e: unknown) { throw e } finally { }
+2 try { «s» } catch ({ «k»: [x = «e»], ...y }) { y; } try { } catch ([x, ...{ length }]) { }
+4 function «f»({ «k»: a = «e», ...b }, [c, ...d] = «e», ...{ length }) { "use strict"; "x"; «s» return [a, b, c, d, length]; }
+3 async function «f»(x, y = () => arguments) { «s» const z = async () => { arguments; this; await x; }; return super.x; }
+3 async function* «f»(a, { b } = «e») { for (const x of «e») yield await x; yield* «e»; return yield; }
+2 function «f»(a?: number, b: string = "x", ...c: any[]): asserts a is 1 { }
+2 function «f»(x: string): void; function «f1»(x: any) { «s» }
+3 { using «n» = «e», «n» = «v»; await using «n» = «v»; «s» } 
+2 using «n» = «e»;
+2 await using «n» = «e»;
+2 function «f»() { using x = «e»; return () => x; } async function* «f»() { await using x = «e»; yield x; }
+2 for (using x of «e») { using y = x; «s» continue; } for (using x = «e»; ;) { break; }
+4 @«v» @«v».«k»(«e») class «C» extends («e») { constructor(@«v» private x: string, @«v»() y?: number) { super(x); } «m» «m» @«v» «k»: Date; @«v»() m(@«v» a: Base, b: any[]): Promise<void> { return null!; } }
+3 @«v» class «C» { static «k» = «C1»; static #p = new «C1»; static m() { return «C1».#p; } #x = «C1»; [«e»] = «C1».name; }
+2 export @«v» class «C» { «m» }
+2 @«v» export class «C» { «m» }
+2 export default @«v» class { «m» }
+2 @«v» export default class «C» { «m» }
+2 export default abstract class «C» { abstract x; «m» }
+1 export default interface «C» { a: 1 }
+2 export default async function* «f»() { «s» }
+1 export default async () => { «s» };
+1 export default [«e», «e»];
+1 export default «v»;
+2 export const { «k»: «n», «k»: [«n» = «e»], ...«n» } = «e»; [«v», «v»] = [«v», «e»]; ({ «k»: «v» } = «v»); «v»++; for («v» of «e») ;
+2 export let «n» = «e», «n»; «v» = «v» += 1; «v»?.(); (0, «v»)(); «v»`x`; new «v»;
+2 export function «f»() { «f1»++; } export { «f1» as default, «f1» as "x-y", «f1» as if };
+2 export { «v», type «v» as t }; export type { «v» as u }; export { };
+2 export { a as "p q", default as b, type c } from "./e«0»";
+1 export * from "./e«0»" with { type: "json" }; export * as default from "./e1"; export * as "s t" from "./e2";
+1 export type * from "./e1"; export type * as «N» from "./e1";
+2 import «n», * as «n» from "./e1"; «v»; [«v»]; export { «v» as i«0» };
+2 import { default as «n», "x y" as «n», type Z as «n» } from "./e2"; «v»(«v»); «v».«k»++; export { «v» };
+1 import "./e1"; import { } from "./e2"; import type «n» from "./e3"; import { type a } from "./e4";
+1 import defer * as «n» from "./e1"; «v».«k»;
+1 import «n» = require("./e1"); export import «n» = require("./e2"); import type «n» = require("./e3"); «v»;
+1 import x«0» = «v».«k»; export import y«0» = «v».«k».z; import type z«0» = «v»;
+1 export = «v»;
+1 export as namespace Umd;
+1 declare global { interface Q { a: 1 } var g: any; }
+1 declare module "./e1" { interface R { } }
+1 declare namespace «N» { let a; namespace b { } export { a as c }; }
+1 abstract class «C»<in out T = any> implements I, J<T> { abstract accessor x: T; abstract get y(); private constructor(); protected constructor(private z?) { super() } «m» }
+2 type «T»<A extends any = 1> = { readonly [K in keyof A as `x${K & string}`]?: A[K] } | (new () => A) | [a?: A, ...b: A[]] | (A extends (infer U extends A)[] ? U : never) | typeof «v» | import("./e1").X<A>;
+1 interface «T»<A> extends I, J<A> { (x: A): void; new (x?): A; readonly [k: string]: any; "q-r"?(this: A): asserts this is A; get g(): 1; set g(x); }
+2 export const «n»: «T1»<any> = «e»; export function «f»(a: «T1»<1>, { b, ...c }: { b: 1 }, [d]: [1]): «T1»<2> { return «e»; }
+2 "use strict"; "use client"; 'x'; "y".length;
+2 var x = <any>«e», y = «e» as const, z = «e» satisfies any;
+1 delete «v»[«e»], void 0, typeof «v», debugger1; debugger
+1 «v» = function () { return «e» }, «v» = () => { }, «v» = class { };
+1 («v»?.«k» as any).«k»; («v»?.«k»)!.«k»; «v»!?.«k»; («v»!)(«e»); «v»!«v1»;
+""".strip("\n").replace("«v»!«v1»;", "«v»!;").split("\n")
+PRINT_STATEMENTS = [(s.split(" ", 1)[1], int(s.split(" ", 1)[0])) for s in PRINT_STATEMENTS]
+PRAGMAS = ["/** @jsx h */", "/** @jsxFrag F */ /** @jsx h.x */", "/** @jsxRuntime classic */", "/** @jsxRuntime automatic */", "/** @jsxImportSource p */",
+           "/* @jsx h */", "#!/usr/bin/env node", "/// <reference path=\"./e1.ts\" />", "/// <reference types=\"node\" />", "/// <reference lib=\"es5\" />",
+           "/// <reference path=\"./e2.ts\" preserve=\"true\" />", "/// <amd-module name=\"m\" />", "// @ts-nocheck", "\"use strict\";", "'use client'", "/*! license */",
+           "/** doc of the file */", "// c0", "﻿", "", "\n\n", "/* a */ // b", "/// <reference no-default-lib=\"true\"/>", "// @ts-check", "/** @internal */"]
+ENTITIES = "nbsp amp lt gt quot apos copy eacute Eacute hellip mdash euro hearts zwj thorn THORN sup1 frac12 Omega thetasym upsih rsaquo loz bogus AMP nbs lang".split()
+SPACES = ["\n", "\n", "\n\n", "\n\n\n", "\n    ", "\t", "  ", "\r\n", "\r", " \n ", " ", "\f", " ", "\v"]
+
+
+class PrintGen(EmitGen):
+    VALUES, MEMBERS, STATEMENTS = EMIT_VALUES + PRINT_VALUES, EMIT_MEMBERS + PRINT_MEMBERS, EMIT_STATEMENTS + PRINT_STATEMENTS
+
+    def fill(self, template, d, scope=()):
+        name = lambda list_: list_[-1] if list_ else "a"
+        for word, value in (("«T1»", choose(self.rng, self.types) or "Array"), ("«E1»", name([v for v in self.values if v[0] == "E"])), ("«f1»", name([v for v in self.values if v[0] == "f"])),
+                            ("«C2»", name(self.classes)), ("«ent»", choose(self.rng, ENTITIES)), ("«num»", str(self.rng.choice([39, 65, 160, 8364, 55357, 128512, 1114112]))),
+                            ("«hex»", self.rng.choice(["41", "1F600", "a0", "D83D", "110000", "zz"]))):
+            if word in template and not re.search(rf"«{word[1]}»[^@]*" + word, template):
+                template = template.replace(word, value)
+        for word, prefix in (("«E1»", "E"), ("«f1»", "f"), ("«C1»", "C")):  # the name that the statement makes: the next number
+            if word in template:
+                template = template.replace(word, f"{prefix}{self.n + 1}").replace(f"«{prefix}»", f"{prefix}{self.n + 1}", 1)
+                self.new(prefix, self.values, *([self.classes] if prefix == "C" else []))
+        return super().fill(template, d, scope)
+
+    def module(self, count):
+        text = super().module(count)
+        if self.rng.random() < 0.45:
+            text = "\n".join(self.rng.sample(PRAGMAS, self.rng.choice([1, 1, 2, 3]))) + "\n" + text
+        if self.rng.random() < 0.2:
+            text = text.replace("\nexport {};\n", "")
+        return text
+
+
+def noise(rng, text):
+    """Comments, line ends and other white space between many tokens."""
+    s, share = Source(text), rng.choice([.01, .04, .1, .3])
+    for i in range(len(s)):
+        r = rng.random()
+        if r < share:
+            c = choose(rng, COMMENTS)
+            s.lead[i] = choose(rng, [s.lead[i] + c, c + s.lead[i], s.lead[i] + c + choose(rng, SPACES), choose(rng, SPACES) + c, s.lead[i] + c + " "])
+        elif r < 1.7 * share:
+            s.lead[i] = choose(rng, SPACES)
+        elif r < 2.2 * share and i and not (re.match(r"[\w$#]", s.text[i]) and re.search(r"[\w$]$", s.text[i - 1])):
+            s.lead[i] = ""
+    if rng.random() < share * 3:
+        s.tail += choose(rng, COMMENTS)
+    return s.edit()
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Random code for the declaration emit: inferred types with names that are not exported, are hidden by other names or come
+# from other modules, and all forms of declarations, exports and written types. «f1» is the last name of a kind that the
+# module made, «q» a type of another module, «x» the path of one, «u» a unique symbol and «en» an enum.
+
+DTS_TYPES = """
+'single'
+"it's"
+`tpl`
+0x10
+1_000
+-1
+1e3
+.5
+-0b11n
+⟨ «t» | («t») ⟩
+⟨| «t» | «t»⟩
+⟨& «t»⟩
+{ a: «t», b: «t»; c: «t» }
+{ "a-b": «t»; 'c d'?: «t»; 1: «t»; [«us»]: «t» }
+{ /* c */ a: /* d */ «t» /* e */; // f¶ /** doc */ b?: «t»¶}
+{ a: { b: { c: «t»; d(): «t» } }[]; e: (typeof «v»)[] }
+[first: «t», second?: «t», ...rest: («t»)[]]
+readonly [a: «t», «t»?, ...(«t»)[]]
+⟨(a: «t», { b, c: d }: { b: «t», c: «t» }, [e, , f]: any[], ...g: («t»)[]) => «t»⟩
+⟨(this: «t», a?: «t») => asserts a is «t»⟩
+⟨new <const A extends readonly («t»)[]>(...a: A) => A[0]⟩
+⟨abstract new (...args: any) => «t»⟩
+⟨<A extends «t» = «t»>(x: A, y?: typeof x) => typeof x⟩
+typeof «v».«k»
+typeof «v»<«t»>
+typeof import("«x»")
+typeof import("«x»").«k»
+«q»
+«q»
+«q»["a"]
+(«q»)[]
+keyof typeof «v»
+typeof «v»[«ks»]
+«en».a
+«en»
+typeof «en»
+typeof «en».b
+globalThis.Array<«t»>
+globalThis.Partial<«q»>
+{ readonly [K in «keys» as Uppercase<K>]+?: «t:K» }
+{ -readonly [K in keyof typeof «v»]-?: «t:K» }
+{ [x: string]: «t»; [y: number]: any; [z: symbol]: «t»; [w: `a${string}`]: any }
+{ <A>(x: A): A; new <A>(x: A): A; (): void; m?<B>(x: B): «t:B» }
+{ get a(): «t»; set a(v: any) }
+⟨«t» extends infer U extends string ? `${U}-${«ks»}` : never⟩
+⟨«t» extends { a: infer U, b: infer U } ? «t:U» : «t»⟩
+undefined | «t»
+Promise<readonly «q»[]>
+Record<`${«ks»}_${number}`, «t»>
+""".strip().split("\n")
+DTS_MEMBERS = """
+«k»: «t»
+"a-b"?: «t»
+readonly 'c d': «t»
+1: «t»
+[«us»]: «t»
+[«us»]?(x: «t»): «t»
+readonly [Symbol.toStringTag]: «s»
+["«k»"]: «t»
+[«en».b]: «t»
+method<B extends «t»>(this: this, cb: (x: B) => asserts x is B): this
+get z(): «t»
+set z(v: «q»)
+new <A>(x: A): «t:A»
+/** @internal */ hidden: «t»
+/** doc of a member¶ * @deprecated */ shown?: «q»
+// a line¶ «k»(): «t»
+""".strip().split("\n")
+DTS_VALUES = """
+⟨{ «k»: «e», "a-b": «e», 1: «e», [«us»]: «e», «k»() { return «v»; }, get z() { return «e»; }, set z(x) { } }⟩
+⟨{ [«en».a]: «e», [`t`]: «e», [-1]: «e», ["x y"]: «e», [Symbol.iterator]() { return null!; } }⟩
+⟨{ /** doc */ «k»: «v», /* c */ «k»: «e», "__proto__": «e», "é": 1, constructor: «v» }⟩
+⟨{ async «k»(a: «t») { return «v»; }, *«k»() { yield «v»; }, async *g() { yield «e»; } }⟩
+⟨{ «k»: «v», get "q-r"(): «t» { return «e»; }, "s t"(x?: «t») { return x; } }⟩
+«v»
+⟨() => «v»⟩
+⟨(a = «e», b?: «t», ...c: («t»)[]) => ({ a, b, c })⟩
+⟨({ «k»: a, «k»: b = «e», ...c }: «t») => [a, b, c]⟩
+⟨<A,>(a: A) => <B,>(b: B) => ({ a, b, c: «v» })⟩
+⟨<A extends «t»>(a: A, b = a) => { type L = A | B1; interface B1 { x: A } return null! as L; }⟩
+⟨(x: unknown) => typeof x === "string"⟩
+⟨(x: «t» | null) => x !== null⟩
+⟨(x: «q»): x is «q» & {} => true⟩
+⟨async (x: «t») => «v»⟩
+⟨function* (a: «t») { const z: «t» = yield «v»; return z; }⟩
+⟨class { «k» = «e»; private p = «v»; static s: «t» = «e» }⟩
+⟨class extends «c» { «k» = «v»; #q = 1; get r() { return «v»; } }⟩
+[«v», «e», { «k»: «v» }]
+⟨[«v», ...«v»] as const⟩
+⟨{ «k»: [«s», 1n, -1, null, undefined, `a`], «k»: { «k»: true } } as const⟩
+«v».«k»
+«v»<«t»>
+«v»(«e»)
+new «c»(«e»)
+«en».a
+«en»
+⟨{ ...«en», ...«v» }⟩
+Symbol()
+Symbol.for("x")
+«us»
+null
+undefined
+⟨-1⟩
+⟨- 1n⟩
+`a${1}`
+"é\\n\\u{1F600}\\"'"
+(«e» satisfies «t»)
+(«e» as const)
+(«e» as «t»)
+(«e» as «q»)
+⟨<«t»>«e»⟩
+«v»!
+import("«x»")
+import.meta
+/a/g
+Object.freeze(«e»)
+""".strip().split("\n")
+DTS_STATEMENTS = """
+6 «x!»const «n» = «e»;
+3 «x!»const «n» = «e», «n»: «t» = «e», «n» = () => «v»;
+3 «x!»let «n» = «e»;
+3 «x!»var «n» = «v», «n»: «t»;
+3 «x!»const { «k»: «n», «k»: { «k»: «n» } = «e», ...«n» } = «v»;
+2 «x!»const [«n», , [«n»] = [«e»], ...«n»] = «e»;
+2 «x!»const «n»: unique symbol = Symbol();
+3 declare const «U»: unique symbol;
+2 «x!»declare const «U»: unique symbol;
+4 «x!»function «f»(a = «e», { «k»: b, «k»: c = «e», ...d } = «e», [g, h = «e»]: «t» = «e», ...r: («t»)[]) { return { a, b, d, r }; }
+4 «x!»function «f»(a?: «t», b: «t» = «e», c?: «t» | undefined, d = «v», e: «q») { return [a, b, d, e] as const; }
+3 «x!»function «f»<A extends «t», B = A>(this: «t», a: A, b = a) { return { a, b, c: () => a, d: class { x = a; static y: B } }; }
+2 «x!»function «f»(a: «t»): «t»; «x=»function «f1»(a: «t», b?: «t»): «q»; «x=»function «f1»(...a: any[]) { return a as any; }
+2 «x!»async function «f»(a: «t») { return «v»; }
+2 «x!»async function* «f»(a = «e») { yield a; const z: «t» = yield «v»; return «v»; }
+2 «x!»function «f»(x: «t» | null) { return x !== null && x !== undefined; }
+3 «x!»function «f»() { return «v»; } «f1».«k» = «e»; «f1».«k» = () => «f1»; «f1»["x-y"] = «v»; «f1».b = class { a = «v» };
+3 «x!»const «f» = (x: «t») => x; «f1».«k» = «v»; «f1».c = «e»;
+2 «x!»function «f»() { class Local { «k» = «e»; private p = «v» } return new Local(); }
+2 «x!»function «f»<T>(x: T) { interface Local<U> { a: T; b: U } return null! as Local<«t:T»>; }
+2 «x!»function «f»<T extends new (...args: any[]) => {}>(Base: T) { return class M extends Base { «k» = «e»; static s = «v»; }; } «x!»class «C» extends «f1»(«c») { z = «v» }
+5 «x!»class «C» { constructor(public a = «e», private b?: «t», protected readonly c: «t» = «e», readonly d = «v», ...f: («t»)[]) { } «k» = «e»; private «k» = «v»; static readonly s = «s»; readonly t = -1; }
+4 «x!»class «C»<A> extends «c» implements «h» { [«us»] = «e»; ["a-x"]: «t»; 12 = «v»; static [«us»]: «t»; [«en».a]() { return this; } get «k»() { return «e»; } set «k»(v) { } accessor h = «e»; static accessor q = «v»; declare r: «t:A»; t!: «t»; u?(): «t»; }
+3 «x!»abstract class «C» { abstract «k»: «t»; protected abstract get x(): «t»; abstract set x(v); m(a: «t»): «t»; m(a: any, b?: «t») { return «e»; } private n<T>(x: T) { return x; } #p = 1; static { } }
+2 «x!»class «C» { private constructor(a: «t»); private constructor(a: any, public b: «t») { } private static p = «v»; protected static get q() { return «v»; } private set w(x: «t») { } }
+2 «x!»class «C» extends («v» as new () => «t») { «k» = «v»; }
+2 «x!»class «C» { a = «v» } «x=»interface «C1» { «m» } «x=»namespace «C1» { export type Q = «t»; const hidden = «e»; export const shown = hidden; interface R { } export let r: R; }
+4 «x!»type «T» = «t»;
+3 «x!»type «T»<A, B extends «t» = A> = «t:A,B» | «q»;
+4 «x!»interface «T» { «m»; «m»; «m» }
+3 «x!»interface «T»<A = «t»> extends «h» { «m:A»; «m» }
+1 «x!»interface «T» { «m» } «x=»interface «Tl» { «m» }
+3 «x!»enum «E» { a, b = 1 << 2, c = a | b, "x-y" = 4, d = -1, e = "s'\\"", f = `t`, g = "abc".length, h = 1 / 0, i = 1e21, j = c }
+2 «x!»const enum «E» { a = "a", b = 1.5, c = -0, d = 0xff }
+1 «x!»declare enum «E» { a, b = 2, c }
+1 «x!»enum «E» { a = 10 } «x=»enum «E1» { b = a, c = 3 }
+3 «x!»namespace «N» { interface Hidden { «m» } export const a: Hidden = «e»; export function b() { return a; } export namespace M { export type T = Hidden; export class K { x: T = a; y = «v»; } } const q = «e»; export { q as r }; }
+2 «x!»namespace «N».Inner.Deep { export let x = «v»; export type T = «t»; } «x!»import «n» = «N1».Inner; «x!»import «n» = «N1».Inner.Deep.x;
+1 «x!»declare namespace «N» { let a: «t»; function b(): «t»; class C { x; private y: «t» } namespace D { const e = 1; } export {}; export { a }; }
+1 declare global { interface Array<T> { g«#»: «t» } var glob«#»: typeof «v»; namespace NG { type T = «t» } }
+1 declare module "«x»" { interface Extra { z: «t» } export function added(): «t»; }
+2 export { «v» as «al», «v» as "string name «#»", type «ty» as «al» };
+2 export * from "«x»"; export * as «al» from "«x»";
+1 export type * from "«x»"; export type * as «al» from "«x»"; export { default as «al» } from "«x»";
+1 { const block = «e»; } «v»;
+""".strip().split("\n")
+DTS_STATEMENTS = [(s.split(" ", 1)[1], int(s.split(" ", 1)[0])) for s in DTS_STATEMENTS]
+DTS_DEFAULTS = """
+export default «e»;
+export default «v»;
+export default { «k»: «v», m() { return «v»; } };
+export default function () { return «v»; }
+export default function «f»<A>(a: A): «t:A»; export default function «f1»(a) { return a; }
+export default class { «k» = «v» }
+export default abstract class «C» extends «c» { abstract x: «t»; }
+export default interface «T» { «m» }
+export { «v» as default };
+""".strip().split("\n")
+DTS_HIDING = ["interface Array<T> { mine: T }", "type Promise<T> = T;", "class Map { a = 1 }", "namespace React { export interface Node { } }", "type Record = 1;",
+              "interface Partial<T> { p: T }", "type string2 = string;", "const Symbol = globalThis.Symbol;", "type Iterable = 1;", "class Generator { }"]
+BARE = re.compile(r"(?<=[=:,] )«([et])((?::[\w,]+)?)»(?=[,;)\]}]| [=}]|$)")  # places of a value or a type that need no parentheses
+for table in (DTS_TYPES, DTS_MEMBERS, DTS_VALUES, DTS_STATEMENTS, DTS_DEFAULTS):
+    table[:] = [(BARE.sub(r"«\1i\2»", x[0]), x[1]) if isinstance(x, tuple) else BARE.sub(r"«\1i\2»", x) for x in table]
+DTS_NOISE = ["/** doc */ ", "/** @internal */ ", "/* c */ ", "// line\n", "/** a\n * b\n */\n", "/*! keep */ ", "/** @deprecated */ ", "/**\n * @internal\n * x */\n",
+             "// @ts-ignore\n", "/** one */ /** two */ ", "\n\n", "/* @internal */ "]
+
+
+class DtsGen(Gen):
+    """A module for the declaration emit. `made` are the modules before it: [(path, DtsGen)]. It has nearly no name that
+    does not exist: for such a name Go looks for a similar one in a random order, and then makes its types in that order."""
+    EXPORTED = re.compile(r"\bexport (?:declare |abstract |async |const |default )*(?:function\*? ?|class|interface|type|enum|namespace|let|var|const) ?(\w+)")
+
+    def __init__(self, rng, made):
+        super().__init__(rng)
+        self.made, self.uniques, self.aliases, self.word, self.exported = made, [], 0, "", {"E0", "u0"}
+
+    def g_t(self, d, scope):
+        if d > 0 and self.rng.random() < 0.3:
+            return self.fill(choose(self.rng, DTS_TYPES), d, scope)
+        return super().g_t(d, scope)
+
+    def g_m(self, d, scope):
+        return self.fill(choose(self.rng, DTS_MEMBERS), d + 1, scope) if self.rng.random() < 0.6 else super().g_m(d, scope)
+
+    def g_e(self, d, scope):
+        if d > 0 and self.rng.random() < 0.6:
+            return self.fill(choose(self.rng, DTS_VALUES), d, scope)
+        text = super().g_e(d, scope)
+        return f"⟨{text}⟩" if re.match(r"[-\d.!{<]|(?:async|function|class|await|yield|typeof|void|x|a)\b|\((?:.*)\)(?:: [^=]*)? =>", text) or "=>" in text else text
+
+    def bare(self, text):
+        """The text without its outer parentheses, mostly. The marks ⟨ and ⟩ are parentheses that a value or a type needs only
+        as a part of another one."""
+        if text[:1] == "⟨" and self.rng.random() < 0.8:
+            depth = 0
+            for i, c in enumerate(text):
+                depth += (c == "⟨") - (c == "⟩")
+                if not depth:
+                    return text[1:-1] if i == len(text) - 1 else text
+        return text
+
+    def g_ei(self, d, scope):
+        return self.bare(self.g_e(d, scope))
+
+    def g_ti(self, d, scope):
+        return self.bare(self.g_t(d, scope))
+
+    def last(self, prefix, lists):
+        return next((n for n in reversed(lists) if re.fullmatch(prefix + r"\d+", n)), "E0")
+
+    g_f1 = lambda self, d, scope: self.last("f", self.values)
+    g_C1 = lambda self, d, scope: self.last("C", self.values)
+    g_E1 = lambda self, d, scope: self.last("E", self.values)
+    g_N1 = lambda self, d, scope: self.last("N", self.values)
+    g_Tl = lambda self, d, scope: self.last("T", self.types)
+    g_ty = lambda self, d, scope: choose(self.rng, self.types) or "E0"
+
+    def g_U(self, d, scope):
+        return self.new("u", self.values, self.uniques)
+
+    def g_us(self, d, scope):
+        return choose(self.rng, self.uniques) if self.uniques and self.rng.random() < 0.8 else choose(self.rng, ["Symbol.iterator", "Symbol.asyncIterator", "u0"])
+
+    def g_en(self, d, scope):
+        return choose(self.rng, [v for v in self.values if v[0] == "E"]) or "E0"
+
+    def g_x(self, d, scope):
+        return choose(self.rng, self.made)[0] if self.made else "./d00"
+
+    def g_q(self, d, scope):
+        path, g = choose(self.rng, self.made) or (None, self)
+        if not path:
+            return "E0"
+        if self.rng.random() < 0.03:
+            return f'import("{path}")'
+        name = choose(self.rng, [t for t in g.types if t in g.exported])
+        n = g.arity.get(name, 0)
+        return f'import("{path}").{name}' + (f"<{', '.join(self.g_t(d - 1, scope) for _ in range(n))}>" if n else "")
+
+    def g_al(self, d, scope):
+        self.aliases += 1
+        return f"al{self.aliases}"
+
+    def fill(self, template, d, scope=()):
+        if "«#»" in template:
+            self.aliases += 1
+            template = template.replace("«#»", str(self.aliases))
+        while "«x!»" in template:  # exported or not; «x=» is the same again
+            self.word = "export " if self.rng.random() < 0.72 else ""
+            head, _, tail = template.partition("«x!»")
+            template = head + self.word + tail.replace("«x=»", self.word, tail.count("«x=»") if "«x!»" not in tail else tail.partition("«x!»")[0].count("«x=»"))
+        return super().fill(template.replace("¶", "\n"), d, scope)
+
+    def imports(self):
+        out = []
+        for path, g in self.rng.sample(self.made, min(len(self.made), self.rng.choice([0, 1, 1, 2, 3]))):
+            r = self.rng.random()
+            names = sorted(n for n in g.arity if n in g.exported or self.rng.random() < 0.01)
+            names = self.rng.sample(names, min(len(names), self.rng.randint(1, 3)))
+            if r < 0.15:
+                self.values.append(ns := f"ns{len(out)}")
+                self.arity[ns] = 0
+                out.append(f'import {"type " if self.rng.random() < .1 else ""}* as {ns} from "{path}";')
+            elif r < 0.25 and "default" in g.exported:
+                self.values.append(ns := f"df{len(out)}")
+                self.arity[ns] = 0
+                out.append(f'import {ns} from "{path}";')
+            elif r < 0.3:
+                self.values.append(ns := f"rq{len(out)}")
+                self.arity[ns] = 0
+                out.append(f'import {ns} = require("{path}");')
+            elif names:
+                parts = []
+                for name in names:
+                    mine = name if name not in self.arity and self.rng.random() < 0.3 else f"{name}_{path.rsplit('/', 1)[-1].split('.')[0]}"
+                    parts.append((choose(self.rng, ["", "", "", "type "]) if r < .8 else "") + (name if mine == name else f"{name} as {mine}"))
+                    self.arity[mine] = g.arity[name]
+                    for of, to in ((g.types, self.types), (g.values, self.values), (g.classes, self.classes), (g.uniques, self.uniques)):
+                        if name in of:
+                            to.append(mine)
+                out.append(f'import {"type " if r > .9 else ""}{{ {", ".join(parts)} }} from "{path}";')
+        return out
+
+    def module(self, count):
+        out = self.imports()
+        if "E0" not in self.arity:
+            out.append("export enum E0 { a = 1, b = \"b\" } export declare const u0: unique symbol;")
+            self.values += ["E0", "u0"]
+            self.types.append("E0")
+            self.arity.update(E0=0, u0=0)
+        if self.rng.random() < 0.12:
+            out.append(choose(self.rng, DTS_HIDING))
+        for _ in range(count):
+            s = weighted(self.rng, DTS_STATEMENTS) if self.rng.random() < 0.8 else weighted(self.rng, STATEMENTS)
+            out.append(("" if self.rng.random() < 0.8 else choose(self.rng, DTS_NOISE)) + self.declaration(s))
+            self.exported.update(self.EXPORTED.findall(out[-1]))
+        if self.rng.random() < 0.3:
+            out.append(self.fill(choose(self.rng, DTS_DEFAULTS), 2))
+            self.exported.add("default")
+        self.rng.random() < 0.1 and self.rng.shuffle(out)
+        return "\n".join(out).replace("⟨", "(").replace("⟩", ")") + ("\nexport {};\n" if self.rng.random() < 0.8 else "\n")
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -2558,6 +3161,20 @@ def output_options(rng, o):
     return o
 
 
+def dts_options(rng, o):
+    """The options of the emit for the kind `dts`: always with declarations."""
+    o.pop("noEmit", None)
+    o.update(outDir="out", declaration=True)
+    for name, value, share in (("declarationMap", True, .3), ("isolatedDeclarations", True, .2), ("stripInternal", True, .25), ("emitDeclarationOnly", True, .1),
+                               ("declarationDir", "out/types", .05), ("noCheck", True, .1), ("removeComments", True, .08),
+                               ("sourceMap", True, .1), ("newLine", choose(rng, ["crlf", "lf"]), .05)):
+        if rng.random() < share:
+            o[name] = value
+    if o.get("isolatedDeclarations"):
+        o.pop("allowJs", None), o.pop("checkJs", None)
+    return o
+
+
 # ---------------------------------------------------------------------------------------------------------------
 # Programs
 
@@ -2655,7 +3272,7 @@ def encode(text):
 
 class Answer:
     """What one tsc did."""
-    __slots__ = ("code", "out", "err", "files", "cpu", "wall", "rss", "state")
+    __slots__ = ("code", "out", "err", "files", "cpu", "wall", "rss", "state", "single")
 
 
 DIAG = re.compile(r"^(?:(.+?)\((\d+),(\d+)\): )?(error|warning|message) TS(\d+): (.*)$")
@@ -2664,8 +3281,19 @@ STAT = re.compile(r"^([A-Z][A-Za-z/ -]*?):\s+([\d.]+)(K|s)?$", re.M)
 STATS = ("Files", "Lines", "Identifiers", "Symbols", "Types", "Instantiations")
 TYPE_NAME = re.compile(rb'"symbolName":"[^"]*"|"display":"(?:[^"\\\\]|\\\\.)*"')
 PRIVATE = re.compile(rb"(?<=#)\d+(?=@#)|(?<=\"pattern@)\d+")  # the id of the class in the inner name of a private member: another number in ours (known)
-GENERATED = re.compile(rb"_\((?:generated|auto)@\d+\)")
+GENERATED = re.compile(rb"\((?:generated|auto)@\d+\)")
+
 CRASH = re.compile(r"panicked at|panic:|fatal error:|internal error|stack overflow|SIG[A-Z]+|goroutine \d+")
+
+
+def mask_generated(text, single):
+    """The js without the numbers of names that the name generator does not know, and without the inline map (its columns move
+    with the length of a number). `generated` has the number of a node, from a counter of all threads: ours has other numbers
+    (a known difference). `auto` has the number of the name: with one thread it is equal."""
+    if not GENERATED.search(text):
+        return text
+    text = GENERATED.sub(lambda m: m[0] if single and b"auto" in m[0] else b"(n)", text)
+    return re.sub(rb"(?<=sourceMappingURL=data:)\S+", b"", text)
 
 
 class Lab:
@@ -2703,6 +3331,7 @@ class Lab:
             os.ftruncate(fd, 0)
             os.lseek(fd, 0, 0)
         a, start = Answer(), time.monotonic()
+        a.single = "--singleThreaded" in args
         p = subprocess.Popen([self.bins[which], *(args if "-b" in args else ["-p", ".", *args])], cwd=self.dir, stdin=subprocess.DEVNULL, stdout=self.outs[0],
                              stderr=self.outs[1], env={**self.env, **(env or {})}, start_new_session=True)
         pidfd = os.pidfd_open(p.pid)
@@ -2764,6 +3393,10 @@ class Lab:
             for n, t in texts.items():
                 if t == GONE:
                     (self.dir / n).unlink(missing_ok=True)
+                    d = (self.dir / n).parent
+                    while d != self.dir and d.is_dir() and not os.listdir(d):  # an empty folder of a package counts as a lookup
+                        os.rmdir(d)
+                        d = d.parent
                 elif not (self.dir / n).is_file() or (self.dir / n).read_bytes() != encode(t):  # the time of an equal file stays
                     (self.dir / n).parent.mkdir(parents=True, exist_ok=True)
                     (self.dir / n).write_bytes(encode(t))
@@ -2835,8 +3468,50 @@ def crash_text(a):
     return re.sub(r"0x[0-9a-f]+|\d+", "0", m[0][:120]) if m else f"exit {a.code}"
 
 
+def go_site(err):
+    """The line of Go's source where a crash began. A stack overflow has no such line."""
+    trace = err.partition("\ngoroutine ")[2].partition("\n\ngoroutine ")[0]
+    frames = re.findall(r"^(\S[^\n]*)\n\t(\S+?):(\d+)", trace, re.M) if "stack overflow" not in err else []
+    last = max((i for i, f in enumerate(frames) if f[0].startswith("panic(")), default=-1)
+    return next((f"{f.split('/internal/')[-1]}:{n}" for name, f, n in frames[last + 1:] if not re.match(r"runtime|\S*/internal/debug\.", name)), "")
+
+
+def crash_lines(a):
+    """What a crash prints before the stack: the panic values, and the signal line when it is there."""
+    m = re.search(r"^(?:panic: |fatal error: )[\s\S]*?(?=\n\n|\ngoroutine |\Z)", a.err, re.M)
+    return re.sub(r"pc=0x[0-9a-f]+", "pc=", m[0]) if m else f"exit {a.code}: {a.err[:400]}" if a.state == "crash" else f"no crash, exit {a.code}"
+
+
+def compare_crash(go, our):
+    """Go crashed. Ours must crash with the same lines and exit code. With one thread the output before it is equal too:
+    with more threads the crash comes at another moment in each run."""
+    text = crash_text(go).partition(" [recovered")[0]
+    key = f"go crash {text} {go_site(go.err)}".rstrip()
+    a, b = crash_lines(go), crash_lines(our)
+    if "stack overflow" in a and our.code != 70:  # the limit of Go's stack, 1 GB. Ours can end with an answer (its frames are
+        return []  # smaller), with the text and the signal of Rust (gostd/stack.rs), or at the memory limit of this tool
+    if "Debug failure. False expression" in a and our.state != "crash":  # the port goes on where only a debug.Assert of Go stops
+        return []  # (decision sweepN3-go-assert-2026-10-01)
+    if "[signal" not in b:  # the port has not the address of each nil dereference
+        a = re.sub(r"\n\[signal [^\n]*", "", a)
+    if a != b or go.code != our.code:
+        return [(key, "", f"exit code: go {go.code}, ours {our.code}\n  go:   {a[:500]}\n  ours: {b[:500]}")]
+    if not go.single:
+        return []
+    out = []
+    if go.out != our.out:
+        out.append((key + " (stdout)", "", f"go: {go.out[:600]!r}\n  ours: {our.out[:600]!r}"))
+    files = [n for n in sorted({*go.files, *our.files}) if mask_generated(go.files.get(n, b"-"), True) != mask_generated(our.files.get(n, b"-"), True)
+             and not n.endswith(".map") and "/trace/" not in n]
+    if files:
+        out.append((key + " (files)", files[0], "\n  ".join(f"{n}: go {len(go.files.get(n, b''))} bytes, ours {len(our.files.get(n, b''))} bytes" for n in files[:8])))
+    return out
+
+
 def compare(go, our):
     """The differences between two answers: [(key, file, detail)]. The same key means the same kind of difference."""
+    if go.state == "crash":
+        return compare_crash(go, our)
     if our.state != "ok":
         return [(f"{our.state}: {crash_text(our) if our.state == 'crash' else ''}", "", (our.err or our.out)[:1500])]
     out = []
@@ -2871,13 +3546,19 @@ def compare(go, our):
         out.append(("stderr", "", f"go: {go.err[:300]!r}\n  ours: {our.err[:300]!r}"))
     for name in sorted({*go.files, *our.files}):
         x, y = go.files.get(name), our.files.get(name)
-        # Go writes the number of a generated name in the private names of a class without a name. It comes from a counter of
-        # all threads, and ours has other numbers (a known difference). The map of such a file has other columns.
+        # Go writes the number of a generated name in the private names of a class without a name. The map of such a file has
+        # other columns.
         if GENERATED.search(x or b""):
-            x, y = (z and GENERATED.sub(b"_(n)", z) for z in (x, y))
+            x, y = (z and mask_generated(z, go.single) for z in (x, y))
         elif name.endswith(".map") and GENERATED.search(go.files.get(name[:-4], b"")):
             continue
         kind = name.rsplit(".", 1)[-1]
+        if name.endswith("/trace.json") and go.single and None not in (x, y):
+            a, b = trace_events(x), trace_events(y)
+            k = next((k for k in range(max(len(a), len(b))) if a[k:k + 1] != b[k:k + 1]), None)
+            if k is not None:
+                out.append(("trace events", "", f"event {k}\n  go:   {a[k:k + 2]}\n  ours: {b[k:k + 2]}"[:1500]))
+            continue
         if "/trace/" in name:
             if "/types_" not in name:  # the events depend on the threads
                 continue
@@ -2901,6 +3582,13 @@ def compare(go, our):
         out.append((f"file .{kind}" + (f": {shape(p[1])} / {shape(q[1])}" if kind != "map" else ""), source,
                     f"{name}:{p[0]}\n  go:   {p[1][:600]}\n  ours: {q[1][:600]}"))
     return out
+
+
+def trace_events(raw):
+    """The events of a trace that do not depend on the time, with one thread. Go emits the files of an incremental
+    program in a random order."""
+    events = [json.dumps([e["ph"], e["cat"], e["name"], e.get("args"), e["tid"]], sort_keys=True) for e in json.loads(raw) if e["ph"] not in "XM"]
+    return sorted(events) if any('"emitBuildInfo"' in e for e in events) else events
 
 
 def first_change(x, y):
@@ -2955,6 +3643,7 @@ class Reducer:
         self.broken = bool(parser_errors(go))  # a program without syntax errors stays so
         self.valid = not diagnostics(go.out)[0]  # and valid code stays valid
         self.keys = {short(k) for k in keys}
+        self.state = go.state  # a crash of Go stays one
         self.with_main = with_main  # main gives Go's answer, and it must stay so
         self.end, self.tests = time.time() + seconds, 0
         self.hang = any(k.startswith("hang") for k in keys)
@@ -2969,7 +3658,7 @@ class Reducer:
         self.tests += 1
         self.lab.write(program)
         go = self.lab.ask("go", program, mode, self.seed, 10)
-        if go.state != "ok":
+        if go.state != self.state:
             return False
         limit = min(20, max(3, 30 * go.wall)) if self.hang else 60
         if self.valid and diagnostics(go.out)[0]:
@@ -3201,12 +3890,12 @@ class Fuzz:
             files["tsconfig.json" + THEN] = json.dumps({k: None if o.get(k) == v else v})
         return program.but(files=files, options=o)
 
-    def semantic(self, rng, files, options, what="check"):
+    def semantic(self, rng, files, options, what="check", output=output_options):
         if self.modes == ["order"]:  # only modules: the merge of global names has the order of the files too
             files = {n: t + "\nexport {};\n" if re.search(r"(?<!\.d)\.[cm]?[jt]sx?$", n) and "node_modules" not in n else t for n, t in files.items()}
         if "dom" not in options.get("lib", ["dom"]):
             files = {"prelude.d.ts": PRELUDE, **files}
-        output_options(rng, options)
+        output(rng, options)
         args = []
         mode = self.a_mode(rng)
         if mode in ("default", "single", "two"):
@@ -3382,6 +4071,92 @@ class Fuzz:
             bad = parser_errors(go) and {at[0] for at, _ in diagnostics(go.out)[0]} if go else ()
             files = {n: t for n, t in files.items() if n not in bad}
 
+    def block_print(self, rng):
+        """All syntax with comments and odd line ends: js, d.ts and map files, with the options for paths, comments and helpers."""
+        tsx = rng.random() < 0.35
+        files = {}
+        for k in range(rng.randint(15, 50)):
+            r = rng.random()
+            if r < 0.75:
+                text = PrintGen(rng, tsx).module(rng.choice([1, 2, 3, 5]))
+            elif r < 0.85:
+                text = Gen(rng).module(rng.choice([2, 5, 8]))
+            else:
+                text = next(iter(choose(rng, self.pool.batch).files.values()))
+            if rng.random() < 0.7:
+                text = noise(rng, text)
+            if rng.random() < 0.15:
+                text = change(rng, text, self.pool, 1)
+            if rng.random() < 0.06:
+                text = change_text(rng, Source(text), self.pool) or text
+            ext = ".tsx" if tsx else weighted(rng, [(".ts", 20), (".mts", 1), (".cts", 1), (".js", 2)])
+            files[choose(rng, ["", "", "", "s/", "s/t/"]) + f"e{k}{ext}"] = text
+        for n in range(4):
+            o = {k: v for k, v in random_options(rng).items() if k not in ("strict", "skipLibCheck", *STRICT)}
+            o.update(outDir="out", target=choose(rng, TARGETS), noCheck=rng.random() < 0.6, allowJs=True)
+            if rng.random() < 0.8:
+                o.pop("lib", None)
+                o["noLib"] = True
+            if rng.random() < 0.6:
+                o["declaration"] = True
+                for name, share in (("declarationMap", .5), ("stripInternal", .2), ("emitDeclarationOnly", .05), ("isolatedDeclarations", .1)):
+                    if rng.random() < share:
+                        o[name] = True
+                if o.get("isolatedDeclarations"):
+                    o.pop("allowJs")
+                if rng.random() < 0.15:
+                    o["declarationDir"] = choose(rng, ["out/types", "out/a/b"])
+            r = rng.random()
+            if r < 0.7:
+                o["sourceMap" if r < 0.55 else "inlineSourceMap"] = True
+                for name, value, share in (("inlineSources", True, .3), ("mapRoot", choose(rng, ["maps", "http://x/y", "out/m/"]), .1),
+                                           ("sourceRoot", choose(rng, ["src", "http://x/z/", "/abs"]), .1)):
+                    if rng.random() < share and not (name == "mapRoot" and r >= 0.55):
+                        o[name] = value
+            for name, value, share in (("rootDir", ".", .5), ("newLine", choose(rng, ["crlf", "lf"]), .15), ("emitBOM", True, .05), ("removeComments", True, .1),
+                                       ("importHelpers", True, .1), ("jsxFactory", choose(rng, ["h", "a.b.c"]), .15), ("jsxFragmentFactory", "F", .1),
+                                       ("reactNamespace", "R", .05), ("jsxImportSource", "p", .15), ("rewriteRelativeImportExtensions", True, .1),
+                                       ("esModuleInterop", False, .1), ("moduleDetection", choose(rng, ["force", "legacy", "auto"]), .2), ("noEmitHelpers", True, .05)):
+                if rng.random() < share:
+                    o[name] = value
+            if o.get("jsxFactory"):
+                o.pop("reactNamespace", None)
+                if str(o.get("jsx", "react")) != "react":
+                    o["jsx"] = "react"
+            else:
+                o.pop("jsxFragmentFactory", None)
+            if o.get("jsx", "react") in ("react", "preserve", "react-native"):
+                o.pop("jsxImportSource", None)
+            else:
+                o.pop("reactNamespace", None)
+            more = {"node_modules/tslib/index.d.ts": "export declare const __rest: any, __decorate: any;"} if o.get("importHelpers") and rng.random() < 0.6 else {}
+            args = ["--listEmittedFiles"] if rng.random() < 0.05 else []
+            go = self.compare(rng, Program({**files, **more}, valid(rng, o), args=args), self.a_mode(rng), "print")
+            # One time with the syntax errors, then without these files.
+            bad = parser_errors(go) and {at[0] for at, _ in diagnostics(go.out)[0]} if go and n == 0 else ()
+            files = {n: t for n, t in files.items() if n not in bad}
+            if not files:
+                break
+
+    def block_dts(self, rng):
+        """Small modules that import each other, for the declaration emit."""
+        for _ in range(4):
+            files, made, homes = {}, [], choose(rng, [[""], [""], ["", "a/"], ["", "a/", "a/b/"]])
+            for k in range(rng.randint(10, 40)):
+                home = choose(rng, homes)
+                g = DtsGen(rng, [(p if (p := posixpath.relpath(path, home or ".")).startswith(".") else "./" + p, m) for path, m in made]
+                           if rng.random() < 0.9 else [])
+                text = g.module(rng.choice([2, 3, 5, 8]))
+                if rng.random() < 0.15:
+                    text = change(rng, text, self.pool, rng.choice([1, 1, 2]))
+                files[f"{home}d{k:02}{'.d' * (rng.random() < .05)}.ts"] = text
+                made.append((f"{home}d{k:02}", g))
+            o = random_options(rng)
+            go = self.semantic(rng, files, valid(rng, o), "dts", dts_options)
+            if go and self.stopped(go):  # a syntax error: again without these files
+                bad = {at[0] for at, _ in diagnostics(go.out)[0]}
+                self.semantic(rng, {n: t for n, t in files.items() if n not in bad}, valid(rng, o), "dts", dts_options)
+
     def block_names(self, rng):
         for _ in range(3):
             js = rng.random() < 0.2
@@ -3474,6 +4249,10 @@ class Fuzz:
             st[f"go {go.state}"] += 1
             if go.state == "crash" and st["go crash"] <= 5:
                 self.save(program, mode, seed, [("go " + crash_text(go), "", go.err[:1500])], "go-crash", go)
+            if go.state == "crash" and mode != "order":
+                our = lab.ask("ours", program, mode, seed)
+                if found := compare(go, our):
+                    self.difference(program, mode, seed, go, our, found)
             return None
         for at, _ in diagnostics(go.out)[0]:
             self.codes[at[3]] += 1
@@ -3514,12 +4293,13 @@ class Fuzz:
         moving, cause = set(), ""
         for n in range(60):
             again = lab.ask("go", program, mode)
-            moving |= {short(k) for k, _, _ in compare(go, again)} if again.state == "ok" else {short(k) for k, _, _ in found}
+            moving |= {short(k) for k, _, _ in compare(go, again)} if again.state == go.state else {short(k) for k, _, _ in found}
             if n >= 3 and moving >= {short(k) for k, _, _ in found}:
                 break
             if n == 3 and our.state == "ok":
                 cause = "".join(lab.causes(program, mode, seed, go, {short(k) for k, _, _ in found}))
-            if n >= 3 and (cause and not cause.endswith("+") or our.state != "ok"):
+            # Two files of one program can crash, and the time decides which crash Go reports.
+            if n >= 3 and (cause and not cause.endswith("+") or our.state != "ok" and (n >= 20 or go.state != "crash")):
                 break
         if left := [f for f in found if short(f[0]) not in moving and not (moving and f[0].startswith(("count", "trace")))]:
             found = left

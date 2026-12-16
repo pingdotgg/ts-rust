@@ -1570,7 +1570,7 @@ struct ReleasedFileSource {
 }
 
 fn released_file_source_used() -> ! {
-    panic!("the file system of a released program's compiler host was used");
+    std::panic!("the file system of a released program's compiler host was used");
 }
 
 impl FileHandleSource for ReleasedFileSource {

@@ -58,7 +58,7 @@ heap_struct! {
         subject_node, set_subject_node: Node = 4;
         /// May be nil.
         subject_type, set_subject_type: TypeId = 8;
-        transformations, set_transformations: List<Step> = 12;
+        transformations, set_transformations: Grow<Step> = 12;
         /// The first step, while the flow is built from its end.
         first, set_first: Step = 16;
     }
