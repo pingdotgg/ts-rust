@@ -850,13 +850,15 @@ impl<P: Copy + PartialEq> Frames<P> {
         is_quiet
     }
 
-    /// True when a statement that has ended before the running one has made the
-    /// value `mixed` (`first_mixed`). The two have then used two values for one
-    /// place, and all values of the statements before are dropped.
+    /// The place of the value `mixed` (`first_mixed`) when a statement that has
+    /// ended before the running one has made it. The two have used two values
+    /// for the place, and all values of the statements before are dropped.
     #[inline]
     #[must_use]
-    pub fn is_from_older_statement(&self, mixed: usize) -> bool {
-        mixed != NONE && self.running.len() == 1 && mixed < self.running[0].older as usize
+    pub fn mixed_with_older(&self, mixed: usize) -> Option<P> {
+        let is_outermost = self.running.len() == 1;
+        let is_older = is_outermost && mixed != NONE && mixed < self.running[0].older as usize;
+        is_older.then(|| self.privates[mixed].place)
     }
 
     /// The statement ends. What it has read says nothing about the code around

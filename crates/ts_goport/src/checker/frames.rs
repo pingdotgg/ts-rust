@@ -1844,9 +1844,12 @@ impl Checker {
         self.close_inference_contexts(start);
         let values = &self.frames.values;
         let mixed = values.first_mixed(|place| place.settled(self));
-        if values.is_from_older_statement(mixed) {
-            // Which values the next statements see depends on the time. In a
-            // circle of imports they then enter it at another place.
+        if let Some(Place::Members(_)) = values.mixed_with_older(mixed) {
+            // A circle of imports: the members of a module are private, because
+            // they were read while they were open. Another thread has public
+            // ones now, and the private values are dropped. So the time decides
+            // where the next statements enter the circle, and which errors
+            // they find.
             self.reach_limit();
         }
         let lost = match self.frames.values.end_statement(statement, mixed) {
