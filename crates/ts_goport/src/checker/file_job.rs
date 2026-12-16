@@ -304,10 +304,6 @@ pub(crate) struct ForeignNodes {
     /// True for each of `files` that the running pass does not check, as the
     /// ones that an incremental check leaves out.
     without_job: Vec<AtomicBool>,
-    /// The questions that the first file of a checker of Go answers for its
-    /// other files, too: the files that have asked, each with the answer that
-    /// it gave (`Checker::asks_first`).
-    questions: Mutex<FxHashMap<(TypeId, TypeId), Vec<(Node, u32)>>>,
     /// The facts with an error, by `Slot::code` (`Checker::read_in_text`).
     facts_with_error: Mutex<FxHashSet<u64>>,
 }
@@ -345,7 +341,6 @@ impl ForeignNodes {
         let nodes = Self {
             without_job: nodes.iter().map(|_| AtomicBool::new(false)).collect(),
             files: nodes,
-            questions: Mutex::default(),
             facts_with_error: Mutex::default(),
         };
         for file in files {
@@ -1072,37 +1067,7 @@ impl Checker {
         } else {
             (target, source)
         };
-        self.asks_first(types, source.bits());
-    }
-
-    /// This job gives `answer` to a question about `types`. In Go the file that
-    /// asks first answers it for all files of its checker. When two of them
-    /// have another answer, the program is checked as Go does. True when any
-    /// two files have.
-    pub(crate) fn asks_first(&mut self, types: (TypeId, TypeId), answer: u32) -> bool {
-        let file = self.job_order.file;
-        let Some(foreign) = self.foreign_nodes.get() else {
-            return false;
-        };
-        if file.is_nil() || self.job.is_lost {
-            return false;
-        }
-        let mut questions = (foreign.questions.lock()).unwrap_or_else(PoisonError::into_inner);
-        let asked = questions.entry(types).or_default();
-        let others = asked.iter().filter(|&&(_, first)| first != answer);
-        let (mut differs, mut decides) = (false, false);
-        for &(other, _) in others {
-            differs = true;
-            decides |= goes_before(other, file) || goes_before(file, other);
-        }
-        if asked.iter().all(|&(other, _)| other != file) {
-            asked.push((file, answer));
-        }
-        drop(questions);
-        if decides {
-            self.stop_workers("the first of two files answers a question for both");
-        }
-        differs
+        self.note_first(types, source);
     }
 
     /// Adds an error that Go has one time for each name: the first one. The mark

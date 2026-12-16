@@ -600,9 +600,6 @@ pub struct Fixed {
     pub(crate) fast_never_order: bool,
     /// The number of the last type that the start made, 0 before its end.
     pub(crate) start_type_count: u32,
-    /// The answers for the default of `import()`, by the type of the module
-    /// (`Checker::ask_import_default`). For all workers.
-    pub(crate) import_defaults: Arc<PairMap>,
     /// PERF: the comparisons with a doubt, for all workers
     /// (`Checker::is_guess_useful`).
     pub(crate) doubts: Arc<PairMap>,
@@ -751,11 +748,6 @@ impl Fixed {
             fast: is_fast,
             shared_rules: SharedRules::of_mode(program, is_fast),
             start_type_count: 0,
-            import_defaults: Arc::new(if store {
-                PairMap::shared()
-            } else {
-                PairMap::private()
-            }),
             doubts: Arc::new(if store {
                 PairMap::shared()
             } else {

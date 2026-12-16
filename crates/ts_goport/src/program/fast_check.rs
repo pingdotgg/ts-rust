@@ -54,6 +54,8 @@
 //!   only (`State::private`);
 //! - an output of a file with a sign or a cycle is not the same in each order
 //!   (`file_jobs::answer_in_job`);
+//! - a file is checked again after the last job, and its job has printed a
+//!   declaration file or looked for errors in it;
 //! - with `noEmitOnError`, an error is not in each order;
 //! - a worker has a panic. The second check has it too, or the first one came
 //!   from the types of two workers that do not fit together.
@@ -1002,6 +1004,11 @@ impl Pass {
             }
         }
         drop(state);
+        let has_types = self.works_after_check() && options().get_emit_declarations();
+        if let Some(&i) = again.iter().chain(&late).next().filter(|_| has_types) {
+            Stats::add_redo(|| format!("{}: a declaration of another order", self.name(i)));
+            return None;
+        }
         let found = [
             self.check_again(again, check),
             self.check_in_lines(&late, check),

@@ -1027,10 +1027,8 @@ impl Checker {
     /// module kind of the file that asks, but in Go each type `t` has the one
     /// answer that the first asker gets (checker.go:16057). Two modules have
     /// one type when one is `export = other`.
-    pub fn ask_import_default(&mut self, t: TypeId, has_default: bool) {
-        if self.asks_first((t, TypeId::NIL), has_default.into()) {
-            self.first_decides();
-        }
+    pub fn ask_import_default(&self, t: TypeId, has_default: bool) {
+        self.note_first((t, "default"), has_default);
     }
 
     /// Go's `isDeeplyNestedType` (relater.go:766) for type references. Another
