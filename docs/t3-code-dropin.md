@@ -61,29 +61,31 @@ the plugin options in tsconfig.json) and its oxlint presets. T3 Code uses none o
 
 ## Incremental runs
 
-With `incremental: true`, an edit of an exported type made an incremental run slower than a cold
-one (apps/server, an edit of `config.ts` with about 200 importers: 1.45x cold on 0.7.0). Go's
-`getFilesAffectedBy` emits the d.ts of each importer, one at a time, to see whether the change
-spreads, and tsc-rs ported that. Under `noEmit`, Go rechecks the whole closure anyway. tsc-rs now
-skips that d.ts walk in large `noEmit` programs, and skips the changed file's own d.ts emit when it
-has at most 32 importers, none of them affects the global scope, and the pending emit stays Go's
-(`crates/ts_goport/PORTING.md`, `skips_dts_walk`; `GOPORT_DTS_WALK_FALLBACK=0` restores Go's
-walk). The output is the same. The build info stores file versions where Go stores d.ts hashes.
+With `incremental: true`, the run after an edit makes the d.ts text of the changed file. When the text
+is new, it makes the text of each file that imports the changed file, and so on. This shows how far the
+edit goes. Go makes the texts one after another. tsc-rs makes all texts of one step at the same time,
+on its checker threads. The build info is the same as Go's.
 
-T3 Code setup, 5 runs, incremental/cold, 0.7.0 to now:
+T3 Code setup, release builds, seconds (median of 5 runs):
 
-| Edit | Project | 0.7.0 | now |
-|---|---|---|---|
-| contracts field | packages/contracts | 2.87 | 0.86 |
-| contracts field | apps/server, apps/web, client-runtime, shared | 0.79 to 1.02 | 0.76 to 1.00 |
-| contracts ThreadId brand | packages/contracts | 3.84 | 0.97 |
-| contracts ThreadId brand | apps/server, apps/web, client-runtime, shared | 0.98 to 1.05 | 0.98 to 1.02 |
-| server config.ts | apps/server | 1.45 | 0.82 |
+| Edit | Project | Go: cold | Go: after the edit | tsc-rs: cold | tsc-rs: after the edit |
+|---|---|---|---|---|---|
+| server `config.ts`, about 200 importers | apps/server | 15.4 | 17.6 | 3.3 | 3.1 |
+| contracts field | packages/contracts | 1.4 | 3.6 | 0.24 | 0.95 |
+| contracts `ThreadId` brand | packages/contracts | 1.1 | 3.9 | 0.25 | 0.89 |
+| `HostedBrowserWebview.tsx`, a file of the global scope | apps/web | 5.0 | 5.2 | 1.4 | 1.5 |
+| contracts field | apps/server | 11.2 | 7.0 | 2.4 | 2.5 |
+| contracts field | apps/web | 4.7 | 4.8 | 1.3 | 1.4 |
+| contracts field | client-runtime | 1.9 | 1.8 | 0.46 | 0.43 |
+| contracts field | shared | 0.86 | 0.72 | 0.18 | 0.13 |
+
+In packages/contracts nearly all of the time is the d.ts text of `orchestrationV2.ts`: two of its
+inferred types are longer than the compiler prints (TS7056). An earlier rule skipped the d.ts texts in
+large `noEmit` programs. That run took 0.17 s, but its build info had file versions where Go has d.ts
+hashes.
 
 Other projects reach `@t3tools/contracts` through `node_modules`, as external files, so a contracts
-edit does not walk their files. Known: an edit of a file that affects the global scope (apps/web
-`HostedBrowserWebview.tsx`) is about 2x a cold run, on 0.7.0 and now. Go runs that d.ts step on a
-work group and tsc-rs runs it on one thread.
+edit does not walk their files.
 
 Repro: `scripts/goport/t3-incremental-bench.sh -t -n 5 -c contracts-field <t3code> <tsc>...`.
 Package checks: `scripts/goport/npm-alias-test.sh`.
