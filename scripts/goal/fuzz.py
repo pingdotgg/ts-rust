@@ -52,7 +52,7 @@ reduction, both as one file in the format of TypeScript's test cases (// @option
 in the first line. `check` runs such files again, so a directory of them is a regression test.
 A difference is `new` when the main compiler gives Go's answer, `old` when main has the difference too.
 `one-thread`: ours is the answer of Go with --singleThreaded, but not that of Go's threads. Right only for the order in which
-files load. `none-of-go`: Go gives more than one answer, and none of 60 runs gives ours.
+files load. `none-of-go`: Go gives more than one answer, and a line of ours is in none of 100 runs, or a pair of lines in none of 300.
 When Go crashes, ours must crash with the same panic lines and exit code, and with one thread the output before the crash
 must be equal. The name of such a difference is `go crash`, the panic and the line of Go's source.
 Counted apart, not as a difference: programs for which Go gives two answers (up to 60 runs when no switch explains the
@@ -3930,6 +3930,14 @@ def no_ids(answer):
     return answer
 
 
+def lines_of(answer):
+    """The errors of an answer and the lines of its files, without an order and without symbol ids."""
+    answer = no_ids(answer)
+    errors = collections.Counter((*at, text) for at, text in diagnostics(answer.out)[0])
+    return {*errors.items(), *((n, line) for n, t in answer.files.items() if not n.endswith((".map", ".tsbuildinfo")) and "/trace/" not in n
+                               for line in t.split(b"\n"))}
+
+
 def go_site(err):
     """The line of Go's source where a crash began. A stack overflow has no such line."""
     trace = err.partition("\ngoroutine ")[2].partition("\n\ngoroutine ")[0]
@@ -4806,6 +4814,20 @@ class Fuzz:
             self.stats[sig] += 1
             self.save(program, "order", seed, [f], "order", go)
 
+    def mix_of_go(self, program, mode, our):
+        """True when each line of ours is in one of 100 runs of Go, and each pair of lines in one of 300. The lines that change
+        from run to run are of many places that do not depend on each other, so that the whole answer can be in no run."""
+        ours, runs = lines_of(our), []
+        while len(runs) < 300:
+            runs += [lines_of(self.lab.ask("go", program, mode)) for _ in range(20)]
+            # For each line: the runs that have it as ours, there or not there.
+            same = {sum(1 << k for k, r in enumerate(runs) if (x in r) == (x in ours)) for x in ours.union(*runs)}
+            if all(a & b for a in same for b in same):
+                return True
+            if len(runs) >= 100 and 0 in same:
+                return False
+        return False
+
     def difference(self, program, mode, seed, go, our, found):
         if mode == "order":
             return self.order(program, seed, go, found)
@@ -4829,7 +4851,7 @@ class Fuzz:
             st["go unstable"] += 1
             # Ours must be one of the answers of Go. (The order in a trace and the counts have too many forms.)
             ask = our.state == "ok" and not all(k.startswith(("file .trace", "count", "trace")) for k, _, _ in found)
-            none = ask and self.count("asked " + found[0][0]) <= 60 and all(compare(no_ids(lab.ask("go", program, mode)), no_ids(our)) for _ in range(60))
+            none = ask and self.count("asked " + found[0][0]) <= 60 and not self.mix_of_go(program, mode, our)
             self.save(program, mode, seed, found, "go-unstable" if not none else "one-thread" if self.one_thread(program, mode, our) else "none-of-go", go)
             return
         if mode == "build" and our.state == "ok":
