@@ -1,15 +1,17 @@
 # Upstream provenance
 
 The port tracks the Go code of [`microsoft/TypeScript`](https://github.com/microsoft/TypeScript)
-(under `tsc/`, TypeScript 7.1.0-beta).
+(under `tsc/`, TypeScript 7.2.0-dev).
 
-- Commit: [`3e9236361fa9`](https://github.com/microsoft/TypeScript/commit/3e9236361fa97a9e6c685f4833ac457ae2d8c50a)
-- Commit date: 2026-10-19
-- Same commit as the npm build `typescript@7.1.0-beta` (its `gitHead`): the release-7.1 merge of
-  main `d7d39da5c4`. Its `tsc/` equals `d7d39da5c4` except `internal/core/version.go`.
-- Oracle: `tsc/cmd/tsc` built with Go 1.27.1 (`~/.local/bin/tsgo-oracle-3e9236361fa9`)
-- Since R222 (bump E), after tsc-rs 0.8.0. tsc-rs 0.4.0 to 0.8.0 used the pin `fed0bf24149f`
-  below, and 0.3.0 and earlier the pin `673a5f17d713`.
+- Commit: [`37bcb0e907ba`](https://github.com/microsoft/TypeScript/commit/37bcb0e907ba5311a7f012e9d105a3fbe6da7922)
+- Commit date: 2026-12-08
+- Same commit as the npm build `typescript@7.2.0-dev.20261208.1` (its `gitHead`). T3 Code uses
+  this TypeScript, through `@effect/tsgo`.
+- Version: `tsc-rs --version` and the build info print `7.2.0-dev.20261208.1`, as the npm build
+  does. A `tsc` that you build from the commit prints `7.2.0-dev`: the npm build sets the rest.
+- Oracle: `tsc/cmd/tsc` built with Go 1.27.1 (`~/.local/bin/tsgo-oracle-37bcb0e907ba`), or `lib/tsc`
+  of the npm package `@typescript/typescript-linux-x64@7.2.0-dev.20261208.1`. `"target"` in
+  `UPSTREAM.json` names this pin.
 
 `tsc-rs` output is meant to be byte-equal to `tsc` at this commit. When you compare, use the
 pinned build, not `typescript@7.0.x` or `@typescript/native-preview` (its last build is from
@@ -18,6 +20,10 @@ port moves to a newer pin after upstream fixes it.
 
 ## Earlier pins
 
+- [`3e9236361fa9`](https://github.com/microsoft/TypeScript/commit/3e9236361fa97a9e6c685f4833ac457ae2d8c50a)
+  (2026-10-19, the `gitHead` of `typescript@7.1.0-beta`, oracle
+  `~/.local/bin/tsgo-oracle-3e9236361fa9`): the release-7.1 merge of main `d7d39da5c4`. Its `tsc/`
+  equals `d7d39da5c4` except `internal/core/version.go`. From R222 (bump E), after tsc-rs 0.8.0.
 - [`fed0bf24149f`](https://github.com/microsoft/TypeScript/commit/fed0bf24149fb1ed36039212648bafdafc1ea10e)
   (2026-10-08, the `gitHead` of `typescript@7.1.0-dev.20261008.1`, oracle
   `~/.local/bin/tsgo-oracle-fed0bf24149f`): tsc-rs 0.4.0 to 0.8.0 (R191 to R221).
@@ -30,7 +36,7 @@ Before 2026-09-29 the port tracked
 [`microsoft/typescript-go`](https://github.com/microsoft/typescript-go) (now archived):
 `dc37b5249ab60e2bbce936f71b883e6c8136167e` (2026-06-19), then pin B `16c25522e123`. The tooling
 below still names `dc37b5249ab6` as the default pin in `UPSTREAM.json`; development runs select
-the current pin with `GOPORT_PIN=3e9236361fa9`.
+the current pin with `GOPORT_PIN=37bcb0e907ba`.
 
 Generated Rust inputs under `spec/` record their own source paths and must be
 updated intentionally. Normal Cargo builds must not depend on a Go or Node
@@ -72,7 +78,8 @@ each one against Go at the new pin (`drift.py` lists the Go changes), and fix or
 when the condition no longer holds.
 
 - `crates/ts_goport/src/flags.rs` holds Go's integer flag and enum consts, kept in step by hand.
-  Compare it with `internal/{ast,binder,checker,core}` at the new pin.
+  Compare it with `internal/{ast,binder,checker,core}` at the new pin. At `37bcb0e907ba` its 915
+  numbers are equal to Go's, but one: `TypeMapperKind` has only the kinds that the port has.
 - Identity matching in inference (identmatch1) keeps each member's normalized type between the
   pairs of one `inferFromMatchingTypes` call, so it holds second copies of Go code (Go lines at
   `3e9236361fa9`): `infer_from_identical_types` (`checker/inference_p1.rs`) copies the loop of
