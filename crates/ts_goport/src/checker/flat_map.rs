@@ -40,7 +40,7 @@ impl<A: Word + Eq, B: Word + Eq> FlatKey for (A, B) {
 
 /// A map of small keys and values.
 // PERF: a search of hashbrown looks at a group of slots with one branch. With
-// linear probing, a check had 6% more branch misses.
+// linear probing, a check had 7% more branch misses and 2% more cycles.
 #[derive(Clone, Debug)]
 pub struct FlatMap<K, V>(HashTable<(K, V)>);
 
