@@ -262,7 +262,7 @@ impl Checker {
         if resolved.is_some() && self.is_unfinished(table) {
             // The type of a late name asks for the table that shall have it.
             // Who starts with the type gets another answer.
-            self.reach_limit();
+            self.first_decides();
         }
         if resolved.is_nil() {
             let frame = self.begin();
@@ -854,7 +854,7 @@ impl Checker {
                     // The members of a module are computed now, and they ask
                     // for this alias. For who starts here the alias is in a
                     // circle, and Go reports that.
-                    self.reach_limit();
+                    self.first_decides();
                 }
                 alias_target = self.finish(frame, links.alias_target(), alias_target);
             } else {
