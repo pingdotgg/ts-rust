@@ -47,8 +47,8 @@ pub struct JobOrder {
     pub constraints: Notes<ConstraintOfJob>,
     /// One of `constraints` has `needs_order`.
     pub has_own_constraints: bool,
-    /// This check takes the other answer for `Nesting::Unsure`
-    /// (`Checker::order_is_open`).
+    /// Where the order of the types of other jobs decides, this check takes the
+    /// one that they have (`Checker::order_is_open`).
     pub in_other_order: bool,
     /// PERF: what `Checker::contains_part` has found.
     contained: RefCell<FxHashMap<(TypeId, TypeId), bool>>,
@@ -451,7 +451,6 @@ impl Checker {
             Nesting::YesHere => side | side.only_here(),
             Nesting::NoHere => side.only_here(),
             Nesting::Cut => side | ExpandingFlags::CUT,
-            Nesting::Unsure if self.job_order.in_other_order => side | side.only_here(),
             Nesting::Unsure => side.unsure(),
             // Go keeps only what the first creator of a type reference was
             // (`FROM_TYPE_NODE`, relater.go:849 and 856).
@@ -488,7 +487,7 @@ impl Checker {
             }
             Nesting::Unsure => {
                 self.order_is_open();
-                self.job_order.in_other_order
+                false
             }
             Nesting::Cut => {
                 self.first_decides();
@@ -530,14 +529,15 @@ impl Checker {
                 nesting => nesting,
             };
         }
-        if self.shared_rules.alone {
-            // All types are of this checker.
-            self.note_imports_of(&same);
+        if self.shared_rules.alone || self.job_order.in_other_order {
             let newer = same.windows(2).filter(|t| t[1].number() >= t[0].number());
-            nesting = if 1 + newer.count() >= max_depth {
-                Nesting::Yes
+            let is_nested = 1 + newer.count() >= max_depth;
+            nesting = if self.shared_rules.alone {
+                // All types are of this checker.
+                self.note_imports_of(&same);
+                [Nesting::No, Nesting::Yes][usize::from(is_nested)]
             } else {
-                Nesting::No
+                [Nesting::NoHere, Nesting::YesHere][usize::from(is_nested)]
             };
         }
         nesting

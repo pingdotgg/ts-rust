@@ -200,9 +200,8 @@ pub(super) fn check_backwards(checker: &mut Checker, file: Node, check: Check) -
     diagnostics
 }
 
-/// Checks `file` with the other answer to each question for which the order of
-/// the types of other jobs decides (`Checker::order_is_open`), in the job of
-/// `checker`.
+/// Checks `file` in the job of `checker` with another order of the types of other
+/// jobs (`Checker::order_is_open`): the one in which they were made.
 fn check_in_other_order(checker: &mut Checker, file: Node, check: Check) -> Vec<Diagnostic> {
     let mut other = Box::new(checker.worker());
     other.is_stopped.clone_from(&checker.is_stopped);

@@ -486,9 +486,10 @@ impl Checker {
         self.never_final();
     }
 
-    /// The order of the types of other jobs decides a result here, and it is the
-    /// one for `Nesting::Unsure`. When the check of the file ends in the same way
-    /// with the other answer, that is no sign (`fast_check::check_in_other_order`).
+    /// The order of the types of other jobs decides a result here. It is now the
+    /// one for types that are not nested. When the check of the file ends in the
+    /// same way in the order in which the types were made, that is no sign
+    /// (`fast_check::check_in_other_order`).
     #[cold]
     #[inline(never)]
     #[track_caller]

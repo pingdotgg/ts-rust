@@ -493,8 +493,8 @@ impl Checker {
         self.job.special = Some(Reach::Job);
     }
 
-    /// As `begin_file`, for a check of the file of `first` with the other answer
-    /// where only the order of other jobs decides
+    /// As `begin_file`, for a check of the file of `first` in which the types of
+    /// other jobs have the order in which they were made
     /// (`fast_check::check_in_other_order`).
     pub(crate) fn begin_file_in_other_order(&mut self, file: Node, first: &Checker) {
         self.begin_file_again(file, &first.job);
