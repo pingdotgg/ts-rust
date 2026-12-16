@@ -1189,7 +1189,7 @@ impl Frames {
         }
     }
 
-    /// Frames for a test that does not set `GOPORT_STORE`.
+    /// Frames for a test without `--fast`.
     #[cfg(test)]
     pub(super) fn turn_on(&mut self) {
         self.values = goport_cell::frames::Frames::new(true);
