@@ -1565,6 +1565,7 @@ pub fn has_overlapping_inferences(a: Inferences, b: Inferences) -> bool {
 impl Checker {
     // Go: checker/inference.go:1655 clearCachedInferences
     /// Each change of a candidate, a priority or a fixed inference is here.
+    #[inline]
     pub fn clear_cached_inferences(&mut self, inferences: Inferences) {
         self.changes_inferences(inferences);
         for inference in inferences.iter() {
@@ -1577,8 +1578,15 @@ impl Checker {
     /// See `changes_older`: another computation can have made `inferences`.
     #[inline]
     fn changes_inferences(&mut self, inferences: Inferences) {
-        if self.has_frames() && inferences.context().is_some() {
-            self.changes_older(inferences.context().time());
+        if self.has_frames() {
+            self.changes_context(inferences.context());
+        }
+    }
+
+    #[inline(never)]
+    fn changes_context(&mut self, context: InferenceContextId) {
+        if context.is_some() {
+            self.changes_older(context.time());
         }
     }
 

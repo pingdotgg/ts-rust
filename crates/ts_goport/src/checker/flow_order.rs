@@ -406,10 +406,16 @@ impl Checker {
         // do not find the errors of a fact that `walk` has computed. So when
         // it has found more, nobody knows.
         let finds = self.job.finds.wrapping_sub(f.loops.finds);
-        let [first, later] = [LoopOrder::First, LoopOrder::Later].map(|order| {
+        let mut is_final = [true; 2];
+        let mut trials = [LoopOrder::First, LoopOrder::Later]
+            .into_iter()
+            .zip(&mut is_final);
+        let [first, later] = [(); 2].map(|()| {
+            let (order, is_final) = trials.next().expect("two trials");
             self.try_order(f, order, |c, f| {
                 let before = c.job.finds;
                 let t = walk(c, f).t;
+                *is_final = c.low() != 0;
                 (t, c.job.finds - before)
             })
         });
@@ -419,6 +425,10 @@ impl Checker {
             if is_foreign || f.loops.is_foreign {
                 self.first_decides();
             }
+            self.never_final();
+        } else if is_final[0] != is_final[1] {
+            // One order needs a value that is open now, and gets the answer of a
+            // cycle. In another job it is not open, and the cycle can be here.
             self.never_final();
         }
     }
