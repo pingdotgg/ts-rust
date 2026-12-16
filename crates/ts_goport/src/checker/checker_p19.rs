@@ -29,13 +29,8 @@ impl Checker {
                 }
                 c.check_expression_cached_ex(initializer, check_mode)
             };
-            // The check of a parameter of a function without a body ends before
-            // the initializer (`check_variable_like_declaration`).
-            let has_no_check = is_parameter
-                && self.has_frames()
-                && node_is_missing(get_containing_function(declaration).body());
-            t = if has_no_check {
-                self.report_to_reader(check)
+            t = if is_parameter {
+                self.check_part_of_parameter(declaration, check)
             } else {
                 check(self)
             };

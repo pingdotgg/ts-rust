@@ -708,6 +708,21 @@ impl Checker {
         self.with_special_errors(Reach::Later, compute)
     }
 
+    /// Runs `check` for a parameter or a part of its pattern. Without a body the
+    /// check of the parameter can end before it needs the type
+    /// (`check_variable_like_declaration`).
+    pub(crate) fn check_part_of_parameter<T>(
+        &mut self,
+        declaration: Node,
+        check: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        if self.has_frames() && node_is_missing(get_containing_function(declaration).body()) {
+            self.report_to_reader(check)
+        } else {
+            check(self)
+        }
+    }
+
     /// Runs a trial (`try_out`): Go does not always do this work here. So no
     /// other job gets a fact with an error, a callback or a node for its file.
     pub(super) fn find_alone<T>(&mut self, run: impl FnOnce(&mut Self) -> T) -> T {
@@ -805,6 +820,10 @@ impl Checker {
         // job that is lost must not have it, when nobody else needs the type.
         let special = if file.is_nil() || CYCLE_CODES.contains(&code) {
             Some(Reach::Job)
+        } else if self.serialization_level > 0 {
+            // The text of an error can need the fact, and the check of its own
+            // file does not. In a text inside of a text the error is lost.
+            job.special.or(Some(Reach::Later))
         } else {
             job.special
         };
@@ -905,6 +924,8 @@ impl Checker {
         self.job.finds += 1;
         let at = self.job.deferred_diagnostic_callbacks.len();
         let in_statement = self.frames.runs_only_statements();
+        // As an error in the text of another error (`share_error`).
+        let in_statement = in_statement || self.serialization_level > 0;
         self.job.deferred_diagnostic_callbacks.push(Callback {
             run: callback,
             reach: if in_statement {
