@@ -11,6 +11,7 @@ use goport_cell::once::OnceLock;
 use std::any::Any;
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use super::emitter::{EmitOnly, Emitter, js_emit_needs_checker};
@@ -558,6 +559,22 @@ fn run_emit_jobs(
     if last_queued_first {
         queued.reverse();
     }
+    // There a Go panic ends the process, so the files that are queued after it
+    // write nothing. On the parallel group it depends on the run what they
+    // write.
+    let panicked = AtomicBool::new(false);
+    let job = move |file| {
+        if panicked.load(Ordering::Relaxed) {
+            return EmitResult::default();
+        }
+        catch_unwind(AssertUnwindSafe(|| job(file))).unwrap_or_else(|payload| {
+            panicked.store(
+                last_queued_first && payload.is::<crate::core::GoPanic>(),
+                Ordering::Relaxed,
+            );
+            resume_unwind(payload)
+        })
+    };
     let mut results = wait_emit_jobs(|| run_on_checker_threads_for_files(&queued, job));
     if last_queued_first {
         results.reverse();
