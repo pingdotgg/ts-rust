@@ -954,7 +954,9 @@ impl Checker {
                         {
                             // A circle of interfaces (TS2310): the one that is
                             // asked for first decides which get a `this` type.
-                            self.first_decides();
+                            // The declared type is public at once, so the
+                            // other files do not see that it is a question.
+                            self.reach_limit();
                         }
                         if declared.as_interface_type().this_type().is_some() {
                             return false;
