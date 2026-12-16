@@ -11,12 +11,13 @@
 //! and `child_test!`. Go `bundled.Embedded` is always true in the port, so
 //! the skip is dropped.
 
+use ts_goport::api::requestfilesystem::{Kind, RequestFileSystem};
 use ts_goport::api::{
     self, CreateSnapshotParams, DocumentIdentifier, GetCompletionsAtPositionParams,
     GetCurrentLanguageServerSnapshotParams, GetDefaultProjectForFileParams, GetTypeOfSymbolParams,
     SnapshotID, SnapshotRequestChangesParams, UpdateSnapshotParams,
 };
-use ts_goport::gostd::GoError;
+use ts_goport::gostd::{GoError, errors};
 use ts_goport::ls::autoimport;
 use ts_goport::ls::lsutil;
 use ts_goport::lsp::lsproto;
@@ -399,9 +400,9 @@ fn is_prepared(snapshot: &ts_goport::project::Snapshot, file_uri: &str, file_nam
 }
 
 // Go: session_completion_test.go:327 TestSnapshotCreatesProgramsAndPreparesAutoImportsInOneClone (ts#64554)
-// PORT: the "create" and "update" subtests are one test each. Go
-// `testutil.RecoverAndFail` is the child runner's panic report.
-fn snapshot_creates_programs_and_prepares_auto_imports_in_one_clone(update: bool) {
+// PORT: each subtest is one test. Go `testutil.RecoverAndFail` is the child
+// runner's panic report.
+fn snapshot_creates_programs_and_prepares_auto_imports_in_one_clone(operation: &str) {
     const FILE_NAME: &str = "/home/projects/p/index.ts";
     let (project_session, _) = projecttestutil::setup(files(&[
         ("/home/projects/p/tsconfig.json", "{}"),
@@ -411,7 +412,7 @@ fn snapshot_creates_programs_and_prepares_auto_imports_in_one_clone(update: bool
     ]));
     let session = api::new_lsp_session(project_session.clone(), None);
     let ctx = bg();
-    let params = CreateSnapshotParams {
+    let mut params = CreateSnapshotParams {
         snapshot_request_changes_params: SnapshotRequestChangesParams {
             open_projects: vec![doc("/home/projects/p/tsconfig.json")],
             create_programs: Some(vec![Some(program_params(
@@ -423,9 +424,12 @@ fn snapshot_creates_programs_and_prepares_auto_imports_in_one_clone(update: bool
         prepare_auto_imports: Some(doc(FILE_NAME)),
         ..Default::default()
     };
-    let (response, expected_id) = if update {
+    let (response, expected_id) = if operation != "create" {
         let base =
             nil_error(session.handle_create_snapshot(&ctx, &CreateSnapshotParams::default()));
+        if operation == "snapshot filesystem" {
+            params.file_system = Some(file_system_of(base.snapshot));
+        }
         let response = session.handle_update_snapshot(
             &ctx,
             &UpdateSnapshotParams {
@@ -462,13 +466,59 @@ fn snapshot_creates_programs_and_prepares_auto_imports_in_one_clone(update: bool
 
 child_test! {
     fn snapshot_creates_programs_and_prepares_auto_imports_in_one_clone_create() {
-        snapshot_creates_programs_and_prepares_auto_imports_in_one_clone(false);
+        snapshot_creates_programs_and_prepares_auto_imports_in_one_clone("create");
     }
 }
 
 child_test! {
     fn snapshot_creates_programs_and_prepares_auto_imports_in_one_clone_update() {
-        snapshot_creates_programs_and_prepares_auto_imports_in_one_clone(true);
+        snapshot_creates_programs_and_prepares_auto_imports_in_one_clone("update");
+    }
+}
+
+child_test! {
+    // ts#64679
+    fn snapshot_creates_programs_and_prepares_auto_imports_in_one_clone_snapshot_filesystem() {
+        snapshot_creates_programs_and_prepares_auto_imports_in_one_clone("snapshot filesystem");
+    }
+}
+
+/// Go `&requestfilesystem.RequestFileSystem{Kind: KindSnapshot, Snapshot: uint64(snapshot)}`.
+fn file_system_of(snapshot: SnapshotID) -> RequestFileSystem {
+    RequestFileSystem {
+        kind: Kind::SNAPSHOT,
+        snapshot: snapshot.0,
+        ..Default::default()
+    }
+}
+
+child_test! {
+    // Go: session_completion_test.go:379 TestSnapshotFileSystemRejectsUnpreparedAutoImports (ts#64679)
+    fn snapshot_file_system_rejects_unprepared_auto_imports() {
+        let (project_session, _) = projecttestutil::setup(files(&[]));
+        let session = api::new_lsp_session(project_session.clone(), None);
+        let base = nil_error(session.handle_create_snapshot(&bg(), &Default::default()));
+        let result = session.handle_update_snapshot(
+            &bg(),
+            &UpdateSnapshotParams {
+                snapshot: base.snapshot,
+                changes: Some(CreateSnapshotParams {
+                    prepare_auto_imports: Some(doc("/missing.ts")),
+                    file_system: Some(file_system_of(base.snapshot)),
+                    ..Default::default()
+                }),
+            },
+        );
+        let err = result.err().expect("an error");
+        assert!(errors::is(&err, &api::ERR_CLIENT_ERROR));
+        assert!(err.error().contains("could not prepare auto-imports"), "{}", err.error());
+        {
+            let snapshots = session.snapshots.borrow();
+            assert_eq!(snapshots.len(), 1);
+            assert_eq!(snapshots[&base.snapshot].ref_count.get(), 1);
+        }
+        session.close();
+        project_session.close();
     }
 }
 
