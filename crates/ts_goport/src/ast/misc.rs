@@ -952,9 +952,9 @@ pub fn equal_diagnostics(d1: &Diagnostic, d2: &Diagnostic) -> bool {
     if std::ptr::eq(d1, d2) {
         return true;
     }
-    // PERF: the lengths first. A diagnostic that gets its related information
-    // after `add` is not equal to the next one at its place, so a list can
-    // have thousands of them (TS2313), and the texts are not in the cache.
+    // PERF: the lengths first. An error that comes again does not equal a
+    // stored one that got related information later, and a list can have
+    // thousands of those.
     d1.related_information().len() == d2.related_information().len()
         && equal_diagnostics_no_related_info(d1, d2)
         && d1
