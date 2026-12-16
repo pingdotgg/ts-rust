@@ -67,7 +67,9 @@ impl CostId {
     #[must_use]
     pub fn new(value: u32, slot: u64, parts: Vec<u32>) -> Option<Self> {
         assert!(value != NIL && value < FIRST, "only a value has a cost");
-        let total = parts.iter().fold(0, |sum: u32, &part| sum.saturating_add(total_of(part)));
+        let total = parts
+            .iter()
+            .fold(0, |sum: u32, &part| sum.saturating_add(total_of(part)));
         let number = NEXT.fetch_add(1, Relaxed);
         if number >= LEN {
             NEXT.store(LEN, Relaxed);
