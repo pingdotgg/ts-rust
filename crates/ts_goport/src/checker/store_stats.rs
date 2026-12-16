@@ -136,7 +136,10 @@ impl Stats {
             n(&STATS.other_answers),
         );
         eprintln!("store: errors taken back: {}", n(&STATS.undone_errors));
-        eprintln!("store: private at the end of a file: {}", kinds(&STATS.left));
+        eprintln!(
+            "store: private at the end of a file: {}",
+            kinds(&STATS.left)
+        );
         eprintln!("store: waits: {}", n(&goport_cell::fact::WAITS));
         eprintln!(
             "store: values with a cost: {}, read {} times, most instantiations: {}",

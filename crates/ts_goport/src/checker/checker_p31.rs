@@ -1492,7 +1492,9 @@ impl Checker {
         // PERF: most types are primitive or a `Promise` with known arguments,
         // and need no computation. So a store needs no entry for them.
         if self.has_frames() {
-            if t.flags().intersects(TypeFlags::PRIMITIVE | TypeFlags::NEVER) {
+            if t.flags()
+                .intersects(TypeFlags::PRIMITIVE | TypeFlags::NEVER)
+            {
                 return TypeId::NIL;
             }
             let global_promise_type = self.get_global_promise_type();
