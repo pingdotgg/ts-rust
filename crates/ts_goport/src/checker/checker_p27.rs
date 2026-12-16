@@ -485,10 +485,12 @@ impl Checker {
             let outer_type_parameters = new_root.outer_type_parameters();
             if !outer_type_parameters.is_empty() {
                 // PERF: the combined mapper is applied and not made.
-                let type_arguments = self.map_type_parameters(
+                let mut type_arguments = SmallVec::new();
+                self.map_type_parameters(
                     outer_type_parameters,
                     new_type.as_conditional_type().mapper(),
                     new_mapper,
+                    &mut type_arguments,
                 );
                 let type_arguments = self.list(&type_arguments);
                 let new_root_mapper =

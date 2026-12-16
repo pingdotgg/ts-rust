@@ -1143,13 +1143,14 @@ impl Checker {
 
     // Go: checker/checker.go:22341 getReducedUnionType
     pub fn get_reduced_union_type(&mut self, union_type: TypeId) -> TypeId {
-        // PORT: Go `core.SameMap` returns the input slice when no element
-        // changes, so `core.Same` is "no element changed" (`None`) here.
-        let Some(reduced_types) =
-            self.map_types_if_changed(&union_type.types(), Checker::get_reduced_type)
-        else {
+        let mut reduced_types = SmallVec::new();
+        if !self.map_types_if_changed(
+            &union_type.types(),
+            &mut reduced_types,
+            Checker::get_reduced_type,
+        ) {
             return union_type;
-        };
+        }
         let reduced = self.get_union_type(&reduced_types);
         if reduced.flags().intersects(TypeFlags::UNION) {
             reduced.as_union_type().set_resolved_reduced_type(reduced);
@@ -1288,30 +1289,32 @@ impl Checker {
     }
 
     /// Go `core.SameMap` + `core.Same` over a type list: each element is
-    /// mapped once, in order, and `None` means no element changed. Callers
-    /// only read the result as a slice, so a short list stays on the stack.
+    /// mapped once, in order. False means no element changed; else `out`,
+    /// which is empty before, has the new list.
+    // PERF: `out` and not the return value, as in `map_type_parameters`.
     fn map_types_if_changed(
         &mut self,
         types: &[TypeId],
+        out: &mut SmallVec<[TypeId; 8]>,
         mut map: impl FnMut(&mut Checker, TypeId) -> TypeId,
-    ) -> Option<SmallVec<[TypeId; 8]>> {
+    ) -> bool {
         for (i, &t) in types.iter().enumerate() {
             let mapped = map(self, t);
             if mapped != t {
-                let mut result: SmallVec<[TypeId; 8]> = SmallVec::with_capacity(types.len());
-                // PERF: a push loop; the prefix is short, and
-                // `extend_from_slice` calls memmove and memcpy.
+                // PERF: not `extend_from_slice`: the prefix is short, and
+                // that one calls memmove and memcpy.
+                out.reserve(types.len());
                 for &t in &types[..i] {
-                    result.push(t);
+                    out.push(t);
                 }
-                result.push(mapped);
+                out.push(mapped);
                 for &t in &types[i + 1..] {
-                    result.push(map(self, t));
+                    out.push(map(self, t));
                 }
-                return Some(result);
+                return true;
             }
         }
-        None
+        false
     }
 
     /// `map_types_if_changed` with `instantiate_type`.
@@ -1319,8 +1322,9 @@ impl Checker {
         &mut self,
         types: &[TypeId],
         m: MapperId,
-    ) -> Option<SmallVec<[TypeId; 8]>> {
-        self.map_types_if_changed(types, |c, t| c.instantiate_type(t, m))
+        out: &mut SmallVec<[TypeId; 8]>,
+    ) -> bool {
+        self.map_types_if_changed(types, out, |c, t| c.instantiate_type(t, m))
     }
 
     // Go: checker/checker.go:22390 getTypeArguments
@@ -2100,13 +2104,14 @@ impl Checker {
             {
                 if object_flags.intersects(ObjectFlags::REFERENCE) && t.node().is_nil() {
                     let type_arguments = t.resolved_type_arguments();
-                    // PORT: Go `core.Same` on the `instantiateTypes` result
-                    // is "no element changed" (`None`) here.
-                    let Some(new_type_arguments) =
-                        self.instantiate_types_if_changed(&type_arguments, m)
-                    else {
+                    let mut new_type_arguments = SmallVec::new();
+                    if !self.instantiate_types_if_changed(
+                        &type_arguments,
+                        m,
+                        &mut new_type_arguments,
+                    ) {
                         return t;
-                    };
+                    }
                     return self.create_normalized_type_reference(t.target(), &new_type_arguments);
                 }
                 if object_flags.intersects(ObjectFlags::REVERSE_MAPPED) {
@@ -2124,11 +2129,12 @@ impl Checker {
                 }
             }
             let types = source.types();
-            let changed = self.instantiate_types_if_changed(&types, m);
-            if changed.is_none() && alias.symbol() == t.alias().symbol() {
+            let mut new_types = SmallVec::new();
+            let changed = self.instantiate_types_if_changed(&types, m, &mut new_types);
+            if !changed && alias.symbol() == t.alias().symbol() {
                 return t;
             }
-            let new_types: &[TypeId] = changed.as_deref().unwrap_or(&types);
+            let new_types: &[TypeId] = if changed { &new_types } else { &types };
             if alias.is_nil() {
                 alias = self.instantiate_type_alias(t.alias(), m);
             }

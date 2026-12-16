@@ -63,7 +63,8 @@ impl Checker {
         // We are instantiating an anonymous type that has one or more type parameters in scope. Apply the
         // mapper to the type parameters to produce the effective list of type arguments, and compute the
         // instantiation cache key from the type IDs of the type arguments.
-        let type_arguments = self.map_type_parameters(outer_type_parameters, t.mapper(), m);
+        let mut type_arguments = SmallVec::new();
+        self.map_type_parameters(outer_type_parameters, t.mapper(), m, &mut type_arguments);
         // Go `c.instantiateTypeAlias(t.alias, m)` when `alias` is nil. The
         // alias itself is made only on a cache miss.
         let mut alias_symbol = alias.symbol();
@@ -362,7 +363,8 @@ impl Checker {
             // We are instantiating a conditional type that has one or more type parameters in scope. Apply the
             // mapper to the type parameters to produce the effective list of type arguments, and compute the
             // instantiation cache key from the type IDs of the type arguments.
-            let type_arguments = self.map_type_parameters(outer_type_parameters, m1, m2);
+            let mut type_arguments = SmallVec::new();
+            self.map_type_parameters(outer_type_parameters, m1, m2, &mut type_arguments);
             let key = instantiation_key(
                 root.bits(),
                 get_conditional_type_key(&type_arguments, alias, for_constraint),

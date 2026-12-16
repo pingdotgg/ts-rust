@@ -1016,19 +1016,25 @@ impl KeyBuilder {
         self.write_type_list(Self::TYPES, types);
     }
 
-    // PERF: the first word has the length and the first type, each other word
-    // has two types.
+    // PERF: the first word has the length and the first type. The other words
+    // of a long list have two types. A short list was often just written, type
+    // by type, and a read of two types at once waits until both are in the
+    // cache.
     #[inline(always)]
     fn write_type_list(&mut self, tag: u64, types: &[TypeId]) {
         let word = |a: u64, b: TypeId| a << 32 | u64::from(b.bits());
         let first = types.first().copied().unwrap_or_default();
         self.write_word(tag | word(types.len() as u64, first));
-        let (pairs, last) = types.get(1..).unwrap_or_default().as_chunks::<2>();
-        for &[a, b] in pairs {
-            self.write_word(word(a.bits().into(), b));
+        let mut rest = types.get(1..).unwrap_or_default();
+        if rest.len() > 7 {
+            let (pairs, last) = rest.as_chunks::<2>();
+            for &[a, b] in pairs {
+                self.write_word(word(a.bits().into(), b));
+            }
+            rest = last;
         }
-        if let &[last] = last {
-            self.write_word(word(0, last));
+        for t in rest {
+            self.write_word(t.bits().into());
         }
     }
 

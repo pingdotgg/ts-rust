@@ -315,14 +315,18 @@ impl Checker {
 
     // Go: checker/mapper.go:110 mapTypeWithCompositeMapper
     /// Go `mapTypeWithCompositeMapper` of each type parameter of a
-    /// declaration.
+    /// declaration. `out` is empty.
+    // PERF: not the return value. The move of a small vector reads in 16 byte
+    // parts what was just written in 4 byte parts, and the processor waits
+    // (half of the time of this function).
     pub fn map_type_parameters(
         &mut self,
         type_parameters: List<TypeId>,
         m1: MapperId,
         m2: MapperId,
-    ) -> SmallVec<[TypeId; 8]> {
-        let mut result = SmallVec::with_capacity(type_parameters.len());
+        out: &mut SmallVec<[TypeId; 8]>,
+    ) {
+        out.reserve(type_parameters.len());
         let (mut next1, mut next2) = (0, 0);
         for t in type_parameters {
             debug_assert_eq!(t, self.get_non_distributed_type_parameter(t));
@@ -331,13 +335,12 @@ impl Checker {
             } else {
                 t
             };
-            result.push(if t1 != t {
+            out.push(if t1 != t {
                 self.instantiate_type(t1, m2)
             } else {
                 self.map_in_order(m2, t, &mut next2)
             });
         }
-        result
     }
 
     /// `mapper_map` for a caller that maps the type parameters of a
