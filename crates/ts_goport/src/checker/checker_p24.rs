@@ -433,7 +433,7 @@ impl Checker {
                     let mut index_info = IndexInfoId::NIL;
                     if name_literal_type.is_some() || !is_late_bound_name(name.text()) {
                         if name_literal_type.is_nil() {
-                            name_literal_type = self.get_string_literal_type(name);
+                            name_literal_type = self.get_literal_type_of_name(name);
                         }
                         index_info = self.get_applicable_index_info(t, name_literal_type);
                     }
@@ -789,6 +789,19 @@ impl Checker {
             return t;
         }
         self.get_apparent_type_worker(t)
+    }
+
+    /// `get_apparent_type` where Go reads the answer at `offset` next (`TypeId::go_read`): only the
+    /// slow path gives a global type, which can be nil.
+    #[inline]
+    #[track_caller]
+    pub fn get_apparent_type_read(&mut self, t: TypeId, offset: u64) -> TypeId {
+        if t.flags().intersects(TypeFlags::OBJECT)
+            && !t.object_flags().intersects(ObjectFlags::MAPPED)
+        {
+            return t;
+        }
+        self.get_apparent_type_worker(t).go_read(offset)
     }
 
     #[inline(never)]

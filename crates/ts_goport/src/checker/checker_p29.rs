@@ -47,13 +47,8 @@ impl Checker {
     }
 
     // Go: checker/checker.go:26657 getIntersectionTypeEx
-    // PORT: Go `orderedSet[*Type]` is a stack `TypeSet` here. It keeps
-    // insertion order, and `contains` and `push` are Go `contains` and `add`
-    // (checker/utilities.go:963, :971). Go `add` appends with no duplicate
-    // test: each caller tests `contains` or a flag first
-    // (addTypeToIntersection, checker.go:26882 and :26865). Intersections
-    // are small, so a linear `contains` is cheaper than a hash set. The
-    // reductions below change the set in place, and `new_intersection_type`
+    // PORT: Go `orderedSet[*Type]` is an `OrderedSet` on the stack. The
+    // reductions below change its list in place, and `new_intersection_type`
     // copies it only when it creates the type.
     pub fn get_intersection_type_ex(
         &mut self,
@@ -61,9 +56,9 @@ impl Checker {
         flags: IntersectionFlags,
         alias: TypeAliasId,
     ) -> TypeId {
-        let mut type_set = TypeSet::with_capacity(types.len());
-        let includes =
-            self.add_types_to_intersection(&mut type_set, TypeFlags::NONE, types, usize::MAX);
+        let mut set = OrderedSet::with_capacity(types.len());
+        let includes = self.add_types_to_intersection(&mut set, TypeFlags::NONE, types, usize::MAX);
+        let type_set = &mut set.values;
         let mut object_flags = ObjectFlags::NONE;
         // An intersection type is considered empty if it contains
         // the type never, or
@@ -86,7 +81,7 @@ impl Checker {
         if includes.intersects(TypeFlags::TEMPLATE_LITERAL | TypeFlags::STRING_MAPPING)
             && includes.intersects(TypeFlags::STRING_LITERAL)
         {
-            let is_empty_set = self.extract_redundant_template_literals(&mut type_set);
+            let is_empty_set = self.extract_redundant_template_literals(type_set);
             if is_empty_set {
                 return self.never_type;
             }
@@ -124,7 +119,7 @@ impl Checker {
                 && includes.intersects(TypeFlags::DEFINITELY_NON_NULLABLE)
         {
             if !flags.intersects(IntersectionFlags::NO_SUPERTYPE_REDUCTION) {
-                self.remove_redundant_supertypes(&mut type_set, includes);
+                self.remove_redundant_supertypes(type_set, includes);
             }
         }
         if includes.intersects(TypeFlags::INCLUDES_MISSING_TYPE) {
@@ -190,7 +185,7 @@ impl Checker {
                 }
             }
         }
-        let slot = Intersection(get_intersection_key(&type_set, flags, alias));
+        let slot = Intersection(get_intersection_key(type_set, flags, alias));
         let mut result = self.get(slot);
         if result.is_nil() {
             #[cfg(debug_assertions)]
@@ -203,18 +198,18 @@ impl Checker {
                 self.never_final();
             }
             if includes.intersects(TypeFlags::UNION) {
-                let reduced = self.intersect_unions_of_primitive_types(&mut type_set);
+                let reduced = self.intersect_unions_of_primitive_types(type_set);
                 let every_union_with_undefined =
                     type_set.iter().all(|&t| self.is_union_with_undefined(t));
                 if reduced {
                     // When the intersection creates a reduced set (which might mean that *all* union types have
                     // disappeared), we restart the operation to get a new set of combined flags. Once we have
                     // reduced we'll never reduce again, so this occurs at most once.
-                    result = self.get_intersection_type_ex(&type_set, flags, alias);
+                    result = self.get_intersection_type_ex(type_set, flags, alias);
                 } else if every_union_with_undefined {
                     let mut contained_undefined_type = self.undefined_type;
                     let mut some_contains_missing = false;
-                    for &t in &type_set {
+                    for &t in type_set.iter() {
                         if self.contains_missing_type(t) {
                             some_contains_missing = true;
                             break;
@@ -223,11 +218,11 @@ impl Checker {
                     if some_contains_missing {
                         contained_undefined_type = self.missing_type;
                     }
-                    self.filter_types(&mut type_set, &mut |c: &mut Checker, t: TypeId| {
+                    self.filter_types(type_set, &mut |c: &mut Checker, t: TypeId| {
                         c.is_not_undefined_type(t)
                     });
                     let inner = self.get_intersection_type_ex(
-                        &type_set,
+                        type_set,
                         flags,
                         TypeAliasId::NIL, /*alias*/
                     );
@@ -238,11 +233,11 @@ impl Checker {
                         TypeId::NIL, /*origin*/
                     );
                 } else if type_set.iter().all(|&t| self.is_union_with_null(t)) {
-                    self.filter_types(&mut type_set, &mut |c: &mut Checker, t: TypeId| {
+                    self.filter_types(type_set, &mut |c: &mut Checker, t: TypeId| {
                         c.is_not_null_type(t)
                     });
                     let inner = self.get_intersection_type_ex(
-                        &type_set,
+                        type_set,
                         flags,
                         TypeAliasId::NIL, /*alias*/
                     );
@@ -274,20 +269,20 @@ impl Checker {
                     // We are attempting to construct a type of the form X & (A | B) & (C | D). Transform this into a type of
                     // the form X & A & C | X & A & D | X & B & C | X & B & D. If the estimated size of the resulting union type
                     // exceeds 100000 constituents, report an error.
-                    if !self.check_cross_product_union(&type_set) {
+                    if !self.check_cross_product_union(type_set) {
                         self.end(frame);
                         return self.error_type;
                     }
-                    let constituents = self.get_cross_product_intersections(&type_set, flags);
+                    let constituents = self.get_cross_product_intersections(type_set, flags);
                     // We attach a denormalized origin type when at least one constituent of the cross-product union is an
                     // intersection (i.e. when the intersection didn't just reduce one or more unions to smaller unions) and
                     // the denormalized origin has fewer constituents than the union itself.
                     let mut origin = TypeId::NIL;
                     if constituents.iter().any(|&t| self.is_intersection_type(t))
                         && self.get_constituent_count_of_types(&constituents)
-                            > self.get_constituent_count_of_types(&type_set)
+                            > self.get_constituent_count_of_types(type_set)
                     {
-                        origin = self.new_intersection_type(ObjectFlags::NONE, &type_set);
+                        origin = self.new_intersection_type(ObjectFlags::NONE, type_set);
                     }
                     result = self.get_union_type_ex(
                         &constituents,
@@ -301,7 +296,7 @@ impl Checker {
                     types,
                     TypeFlags::NULLABLE, /*excludeKinds*/
                 );
-                result = self.new_intersection_type(object_flags | propagating, &type_set);
+                result = self.new_intersection_type(object_flags | propagating, type_set);
                 result.set_alias(alias);
             }
             result = self.finish(frame, slot, result);
@@ -375,7 +370,7 @@ impl Checker {
     /// PORT: a duplicate can only be in the first `others` types of the set.
     fn add_types_to_intersection(
         &mut self,
-        type_set: &mut TypeSet,
+        type_set: &mut OrderedSet,
         mut includes: TypeFlags,
         types: &[TypeId],
         others: usize,
@@ -390,7 +385,7 @@ impl Checker {
     // Go: checker/checker.go:26859 addTypeToIntersection
     fn add_type_to_intersection(
         &mut self,
-        type_set: &mut TypeSet,
+        type_set: &mut OrderedSet,
         mut includes: TypeFlags,
         mut t: TypeId,
         others: usize,
@@ -399,16 +394,15 @@ impl Checker {
         if flags.intersects(TypeFlags::INTERSECTION) {
             // PERF: the types of an intersection are distinct. A union of
             // 3,000 functions makes 3,000 of them, each from the one before.
-            let others = type_set.len();
+            let others = type_set.values.len();
             return self.add_types_to_intersection(type_set, includes, &t.types(), others);
         }
         if self.is_empty_anonymous_object_type(t) {
             if !includes.intersects(TypeFlags::INCLUDES_EMPTY_OBJECT) {
                 includes |= TypeFlags::INCLUDES_EMPTY_OBJECT;
-                // Go `typeSet.add(t)`: the checker's `orderedSet.add`
-                // appends with no duplicate test. The flag test above keeps
-                // a second empty object out.
-                type_set.push(t);
+                // `add` has no duplicate test. The flag test above keeps a
+                // second empty object out.
+                type_set.add(t);
             }
         } else {
             if flags.intersects(TypeFlags::ANY_OR_UNKNOWN) {
@@ -423,15 +417,14 @@ impl Checker {
                     includes |= TypeFlags::INCLUDES_MISSING_TYPE;
                     t = self.undefined_type;
                 }
-                let others = others.min(type_set.len());
-                if !type_set[..others].contains(&t) {
+                if !type_set.contains(t, others) {
                     if t.flags().intersects(TypeFlags::UNIT) && includes.intersects(TypeFlags::UNIT)
                     {
                         // We have seen two distinct unit types which means we should reduce to an
                         // empty intersection. Adding TypeFlags.NonPrimitive causes that to happen.
                         includes |= TypeFlags::NON_PRIMITIVE;
                     }
-                    type_set.push(t);
+                    type_set.add(t);
                 }
             }
             includes |= flags & TypeFlags::INCLUDES_MASK;
@@ -624,7 +617,8 @@ impl Checker {
         types: &[TypeId],
         flags: IntersectionFlags,
     ) -> Vec<TypeId> {
-        let count = self.get_cross_product_union_size(types);
+        // Below the limit of `check_cross_product_union`.
+        let count = self.get_cross_product_union_size(types) as i32;
         let mut intersections: Vec<TypeId> = Vec::new();
         let mut constituents = types.to_vec();
         for i in 0..count {
@@ -1196,18 +1190,17 @@ impl Checker {
     }
 
     // Go: checker/checker.go:27265 getCrossProductUnionSize
-    // PORT: Go `int` is `i32` (PORTING.md), so the overflow cap is `i32::MAX`
-    // in place of `math.MaxInt`. Both are far above the 100_000 limit.
-    pub fn get_cross_product_union_size(&self, types: &[TypeId]) -> i32 {
-        let mut size: i32 = 1;
+    // PORT: Go `int` is `i64` here, as a trace shows the size.
+    pub fn get_cross_product_union_size(&self, types: &[TypeId]) -> i64 {
+        let mut size: i64 = 1;
         for &t in types {
             if t.flags().intersects(TypeFlags::UNION) {
-                let n = t.types().len() as i32;
+                let n = t.types().len() as i64;
                 // Cap the result to avoid integer overflow when computing the cross product of many large unions.
                 // In TypeScript, number overflow produces Infinity which naturally exceeds the limit check;
                 // in Go, we must guard against int wrapping to zero or negative.
-                if n > 0 && size > i32::MAX / n {
-                    return i32::MAX;
+                if n > 0 && size > i64::MAX / n {
+                    return i64::MAX;
                 }
                 size *= n;
             } else if t.flags().intersects(TypeFlags::NEVER) {
@@ -1358,7 +1351,7 @@ impl Checker {
                         t = self.get_literal_type_from_property_name(name);
                     }
                     if t.is_nil() && !self.is_known_symbol(prop) {
-                        t = self.get_string_literal_type(symbol_text_name(prop));
+                        t = self.get_literal_type_of_name(symbol_text_name(prop).into());
                     }
                 }
             }
@@ -1367,6 +1360,68 @@ impl Checker {
             }
         }
         self.never_type
+    }
+
+    /// `get_string_literal_type` for the name of a member.
+    // PORT: the name of a private member holds the key of its class, and Go's holds the id of the class symbol. A
+    // literal type has the text of Go, which a message can print and a template can split. `property_name_of_text`
+    // finds the member again.
+    #[inline]
+    pub fn get_literal_type_of_name(&mut self, name: TableKey<'_>) -> TypeId {
+        if is_internal_name(name.text()) {
+            return self.get_literal_type_of_internal_name(name);
+        }
+        self.get_string_literal_type(name)
+    }
+
+    /// The key of the index info for a name with the internal prefix (`get_applicable_index_info_for_name`).
+    #[inline(never)]
+    pub fn get_key_type_of_internal_name(&mut self, name: TableKey<'_>) -> TypeId {
+        if is_late_bound_name(name.text()) {
+            return self.es_symbol_type;
+        }
+        self.get_literal_type_of_internal_name(name)
+    }
+
+    #[inline(never)]
+    fn get_literal_type_of_internal_name(&mut self, name: TableKey<'_>) -> TypeId {
+        match self.go_private_name_text(name.text()) {
+            Some(text) => self.get_string_literal_type(text.as_str()),
+            None => self.get_string_literal_type(name),
+        }
+    }
+
+    /// The text of Go for the name of a private member, else None. A property
+    /// that is made from a literal type has such a name and no declaration.
+    pub fn go_private_name_text(&self, name: &str) -> Option<String> {
+        with_number(name, &|key| {
+            self.private_numbers().id_of_key.get(key).copied()
+        })
+    }
+
+    /// The name in our symbol tables for the text of a literal type.
+    // PORT: the text alone decides. "Has somebody asked for the literal type of
+    // this name?" depends on the order of the files.
+    #[inline]
+    pub fn property_name_of_text(&self, text: Name) -> Name {
+        if is_internal_name(&text) {
+            return self.property_name_of_internal_text(text);
+        }
+        text
+    }
+
+    #[inline(never)]
+    fn property_name_of_internal_text(&self, text: Name) -> Name {
+        let name = with_number(&text, &|id| {
+            self.private_numbers().key_of_id.get(id).copied()
+        });
+        name.map_or(text, Name::from)
+    }
+
+    fn private_numbers(&self) -> &PrivateNumbers {
+        let files = self.program.source_files().map(|file| file.root);
+        self.private_numbers
+            .get_or_init(|| PrivateNumbers::new(files))
     }
 
     // Go: checker/checker.go:27374 getLiteralTypeFromPropertyName
@@ -1425,6 +1480,10 @@ fn has_intersection_with(t: TypeId, part: TypeId, depth: u32) -> bool {
 
 // Go: checker/checker.go:27401 isInvalidComputedPropertyName
 pub fn is_invalid_computed_property_name(node: Node) -> bool {
+    if node.parent().is_nil() {
+        // Go stops: the copy of a name has no parent.
+        crate::core::go_nil_dereference_at(0x18);
+    }
     let grandparent = node.parent().parent();
     (is_type_literal_node(grandparent)
         || is_class_like(grandparent)

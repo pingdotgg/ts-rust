@@ -1082,7 +1082,7 @@ impl Checker {
     ) -> TypeId {
         let mut property_name_type = name_type;
         if property_name_type.is_nil() {
-            property_name_type = self.get_string_literal_type(name);
+            property_name_type = self.get_literal_type_of_name(name);
         }
         let constraint = self.get_constraint_type_from_mapped_type(t);
         // special case for conditional types pretending to be negated types
@@ -1172,14 +1172,14 @@ impl Checker {
         // PERF: most types have no index signature. Without a store the literal
         // type is made first in any case: the later types get their ids after it.
         if name_type.is_nil() && !self.has_frames() {
-            name_type = self.get_string_literal_type(name);
+            name_type = self.get_literal_type_of_name(name);
         }
         let infos = self.get_index_infos_of_structured_type(t);
         if infos.is_empty() {
             return TypeId::NIL;
         }
         if name_type.is_nil() {
-            name_type = self.get_string_literal_type(name);
+            name_type = self.get_literal_type_of_name(name);
         }
         let index_info = self.find_applicable_index_info(infos, name_type);
         if index_info.is_nil() {
@@ -1282,6 +1282,7 @@ impl Checker {
                 },
                 true,
             );
+            let apparent_type = apparent_type.go_read(0x0);
             if apparent_type.flags().intersects(TypeFlags::UNION)
                 && is_object_literal_expression(node)
             {

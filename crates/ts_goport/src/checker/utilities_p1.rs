@@ -1973,53 +1973,51 @@ pub fn is_declaration_readonly(declaration: Node) -> bool {
 // orderedSetMapThreshold is the size at which an orderedSet materializes its dedup map.
 // Below this, contains() scans the values slice.
 // Go: checker/utilities.go:891 orderedSetMapThreshold
-pub const ORDERED_SET_MAP_THRESHOLD: usize = 16;
+// PORT: Go has 16. A scan of 4-byte ids is faster than a hash for more of them.
+const ORDERED_SET_MAP_THRESHOLD: usize = 128;
 
 // Go: checker/utilities.go:893 orderedSet
-// PORT: Go nil map is `None`.
-#[derive(Clone, Debug)]
-pub struct OrderedSet<T: Eq + std::hash::Hash + Clone> {
-    pub values_by_key: Option<FxHashSet<T>>,
-    pub values: Vec<T>,
+/// The types of an intersection under construction, in the order of their first use. The table is
+/// for two long intersections: without it each type of the second one needs a scan of the first.
+// PORT: Go nil map is `None`. Go fills the map in `add`, here the next `contains` does it.
+pub struct OrderedSet {
+    pub values: TypeSet,
+    values_by_key: Option<Box<FxHashSet<TypeId>>>,
 }
 
-impl<T: Eq + std::hash::Hash + Clone> Default for OrderedSet<T> {
-    fn default() -> Self {
+impl OrderedSet {
+    pub fn with_capacity(len: usize) -> Self {
         Self {
+            values: TypeSet::with_capacity(len),
             values_by_key: None,
-            values: Vec::new(),
         }
     }
-}
 
-impl<T: Eq + std::hash::Hash + Clone> OrderedSet<T> {
     // Go: checker/utilities.go:963 orderedSet.contains
-    pub fn contains(&self, value: &T) -> bool {
-        match &self.values_by_key {
-            None => self.values.contains(value),
-            Some(values_by_key) => values_by_key.contains(value),
+    /// PORT: `value` can only be one of the first `others` types.
+    #[inline]
+    pub fn contains(&mut self, value: TypeId, others: usize) -> bool {
+        let others = others.min(self.values.len());
+        if others > ORDERED_SET_MAP_THRESHOLD {
+            return self.map_contains(value);
         }
+        self.values[..others].contains(&value)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn map_contains(&mut self, value: TypeId) -> bool {
+        let values_by_key = self.values_by_key.get_or_insert_default();
+        // The types have no duplicates, so the length of the map is the place of the first new one.
+        values_by_key.extend(self.values[values_by_key.len()..].iter().copied());
+        values_by_key.contains(&value)
     }
 
     // Go: checker/utilities.go:971 orderedSet.add
-    pub fn add(&mut self, value: T) {
-        self.values.push(value.clone());
-        // Small sets are served by a linear scan over values; only materialize the map once the set
-        // grows large enough for hashing to win.
-        if self.values_by_key.is_none() {
-            if self.values.len() <= ORDERED_SET_MAP_THRESHOLD {
-                return;
-            }
-            let mut values_by_key = FxHashSet::default();
-            values_by_key.reserve(self.values.len());
-            for v in &self.values[..self.values.len() - 1] {
-                values_by_key.insert(v.clone());
-            }
-            self.values_by_key = Some(values_by_key);
-        }
-        if let Some(values_by_key) = &mut self.values_by_key {
-            values_by_key.insert(value);
-        }
+    // Appends with no duplicate test: each caller tests `contains` or a flag first.
+    #[inline]
+    pub fn add(&mut self, value: TypeId) {
+        self.values.push(value);
     }
 }
 
@@ -2044,7 +2042,9 @@ impl Checker {
      */
     pub fn get_property_name_from_type(&self, t: TypeId) -> String {
         if t.flags().intersects(TypeFlags::STRING_LITERAL) {
-            return literal_string_value(t).to_string();
+            return self
+                .property_name_of_text(literal_string_value(t))
+                .to_string();
         }
         if t.flags().intersects(TypeFlags::NUMBER_LITERAL) {
             return literal_number_value(t).to_string();

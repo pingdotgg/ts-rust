@@ -777,7 +777,7 @@ impl Checker {
             if !t.flags().intersects(TypeFlags::STRING_LITERAL) {
                 continue;
             }
-            let name = t.literal_text();
+            let name = self.property_name_of_text(t.literal_text());
             let literal_prop = self.new_symbol(SymbolFlags::PROPERTY, name);
             let any_type = self.any_type;
             self.value_symbol_links(literal_prop)
