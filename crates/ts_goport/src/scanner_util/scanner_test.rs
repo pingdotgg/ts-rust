@@ -1,13 +1,13 @@
 //! Ports of the internal/scanner/scanner_test.go tests that call private
 //! scanner functions (tsgo#4839): TestNormalizeJSDocTypeSourceText,
-//! TestIsJSDocTypeExpressionOrChild and
+//! TestIsJSDocTypeExpressionOrChild, TestConflictMarkerLineStart and
 //! TestGetTextOfNodeFromJSDocTypePreservesAsteriskType. A child module of
 //! `scanner_util`, so it can call the private helpers. The other
 //! scanner_test.go tests are in `tests/go_baselines/units_emit/scanner_parser.rs`.
 
 use super::{
-    get_text_of_node_from_source_text, is_js_doc_type_expression_or_child,
-    normalize_js_doc_type_source_text,
+    get_text_of_node_from_source_text, go_string_from_bytes, is_conflict_marker_trivia,
+    is_js_doc_type_expression_or_child, normalize_js_doc_type_source_text,
 };
 use crate::prelude::*;
 
@@ -121,4 +121,43 @@ fn test_get_text_of_node_from_js_doc_type_preserves_asterisk_type() {
             "*"
         );
     });
+}
+
+// Go: scanner/scanner_test.go:113 TestConflictMarkerLineStart
+#[test]
+fn test_conflict_marker_line_start() {
+    let tests: [(&str, &[u8], bool); 18] = [
+        ("start of file", b"", true),
+        ("line feed", b"\n", true),
+        ("carriage return", b"\r", true),
+        ("CRLF", b"\r\n", true),
+        ("line separator", "\u{2028}".as_bytes(), true),
+        ("paragraph separator", "\u{2029}".as_bytes(), true),
+        ("text then line separator", "a\u{2028}".as_bytes(), true),
+        ("one ASCII byte", b"a", false),
+        ("two ASCII bytes", b"ab", false),
+        ("ASCII after line feed", b"\nab", false),
+        ("spaces after line feed", b"\n  ", false),
+        ("two byte rune after line feed", "\né".as_bytes(), false),
+        ("three byte rune after line feed", "\n€".as_bytes(), false),
+        ("four byte rune after line feed", "\n🦀".as_bytes(), false),
+        ("ASCII after line separator", "\u{2028}ab".as_bytes(), false),
+        (
+            "ASCII after paragraph separator",
+            "\u{2029}ab".as_bytes(),
+            false,
+        ),
+        ("invalid UTF-8 byte", b"\xff", false),
+        ("invalid UTF-8 after line feed", b"\n\xff\xfe", false),
+    ];
+    for (name, prefix, expected) in tests {
+        let prefix = go_string_from_bytes(prefix.to_vec());
+        for marker in ["<<<<<<< x", "======= x", ">>>>>>> x", "||||||| x"] {
+            assert_eq!(
+                is_conflict_marker_trivia(&format!("{prefix}{marker}"), prefix.len()),
+                expected,
+                "{name}: {marker}"
+            );
+        }
+    }
 }

@@ -214,13 +214,16 @@ impl<'a> Scanner<'a> {
         self.scanner_state.token
     }
 
-    // Go: scanner/scanner.go:1317 ScanJsxIdentifier
+    // Go: scanner/scanner.go:1370 ScanJsxIdentifier
     // Scans a JSX identifier; these differ from normal identifiers in that they allow dashes
     pub fn scan_jsx_identifier(&mut self) -> SyntaxKind {
         // PORT: Go `tokenIsIdentifierOrKeyword` from scanner/utilities.go is
         // private there; this uses the same pub function from the prelude
         // (checker/utilities_p1.rs).
-        if token_is_identifier_or_keyword(self.scanner_state.token) {
+        // '#' is not a valid JSX identifier character, so a private identifier is left for the parser to report.
+        if self.scanner_state.token != SyntaxKind::PrivateIdentifier
+            && token_is_identifier_or_keyword(self.scanner_state.token)
+        {
             // An identifier or keyword has already been parsed - check for a `-` or a single instance of `:` and then append it and
             // everything after it to the token
             // Do note that this means that `scanJsxIdentifier` effectively _mutates_ the visible token without advancing to a new token
@@ -229,8 +232,8 @@ impl<'a> Scanner<'a> {
             let value = self.token_value();
             let parts = self.scan_identifier_parts(IdentifierVariant::JSX);
             // PERF: Go does this for every name. When no text is added, it
-            // changes only the token of `#x`, to an identifier.
-            if !parts.is_empty() || self.scanner_state.token == SyntaxKind::PrivateIdentifier {
+            // changes nothing.
+            if !parts.is_empty() {
                 self.set_token_value(&format!("{value}{parts}"));
                 self.scanner_state.token = get_identifier_token(self.token_value());
             }

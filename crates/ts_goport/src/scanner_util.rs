@@ -85,15 +85,14 @@ pub fn is_white_space_like(ch: char) -> bool {
 
 // Go: stringutil/util.go:16 IsWhiteSpaceSingleLine
 pub fn is_white_space_single_line(ch: char) -> bool {
-    // Note: nextLine is in the Zs space, and should be considered to be a whitespace.
-    // It is explicitly not a line-break as it isn't in the exact set specified by EcmaScript.
+    // ECMAScript WhiteSpace: TAB, VT, FF, ZWNBSP, and any code point in general category Zs.
+    // Notably, nextLine (U+0085, Cc) and zeroWidthSpace (U+200B, Cf) are not whitespace.
     matches!(
         ch,
         ' '          // space
         | '\t'       // tab
         | '\u{000B}' // verticalTab
         | '\u{000C}' // formFeed
-        | '\u{0085}' // nextLine
         | '\u{00A0}' // nonBreakingSpace
         | '\u{1680}' // ogham
         | '\u{2000}' // enQuad
@@ -107,7 +106,6 @@ pub fn is_white_space_single_line(ch: char) -> bool {
         | '\u{2008}' // punctuationEmSpace
         | '\u{2009}' // thinSpace
         | '\u{200A}' // hairSpace
-        | '\u{200B}' // zeroWidthSpace
         | '\u{202F}' // narrowNoBreakSpace
         | '\u{205F}' // mathematicalSpace
         | '\u{3000}' // ideographicSpace
@@ -134,6 +132,11 @@ pub fn is_line_break(ch: char) -> bool {
         | '\u{2028}' // lineSeparator
         | '\u{2029}' // paragraphSeparator
     )
+}
+
+// Go: stringutil/util.go:69 ContainsLineBreak
+pub fn contains_line_break(s: &str) -> bool {
+    s.contains(is_line_break)
 }
 
 // Go: stringutil/util.go:71 IsDigit
@@ -972,8 +975,8 @@ pub(crate) fn is_conflict_marker_trivia(text: &str, pos: usize) -> bool {
 
     // Conflict markers must be at the start of a line.
     let mut at_line_start = pos == 0 || is_line_break(char::from(bytes[pos - 1]));
-    if !at_line_start && pos >= 2 {
-        let (prev, _) = decode_last_rune_before(text, pos - 2);
+    if !at_line_start && bytes[pos - 1] > MAX_ASCII_CHARACTER {
+        let (prev, _) = decode_last_rune_before(text, pos);
         at_line_start = is_line_break(prev);
     }
     if at_line_start {
