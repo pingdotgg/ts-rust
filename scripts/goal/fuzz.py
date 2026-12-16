@@ -27,7 +27,8 @@ tool uses to read the test cases. The binary must have `--features noembed`, as 
                   options and files), gen (random typed code), emit (random syntax, js emit only), project (random
                   packages and imports), big (long lists of types, members, cases and overloads), names (members whose names
                   are nearly the same: 1, "+1", [+1], 0x1), jsx (typed components and elements), clean (gen and batch
-                  without the statements that have an error: valid code, mostly for the fast modes)
+                  without the statements that have an error: valid code, mostly for the fast modes), config (config files
+                  with extends, patterns, references and wrong values, and all kinds of command lines)
   -j N            worker processes (default: the core count)
   --modes M,..    only these modes
   --probe TSC --switches NAME,NAME=VALUE,..
@@ -1738,6 +1739,212 @@ class Project:
 
 
 # ---------------------------------------------------------------------------------------------------------------
+# Config files and command lines
+
+CONFIG_FLAGS = """allowJs checkJs strict noImplicitAny strictNullChecks declaration declarationMap sourceMap inlineSourceMap inlineSources composite incremental
+noEmit emitDeclarationOnly noEmitOnError noCheck skipLibCheck resolveJsonModule esModuleInterop isolatedModules isolatedDeclarations verbatimModuleSyntax
+removeComments importHelpers listFiles listEmittedFiles preserveConstEnums allowImportingTsExtensions rewriteRelativeImportExtensions noResolve
+allowArbitraryExtensions preserveSymlinks forceConsistentCasingInFileNames emitDecoratorMetadata experimentalDecorators noUnusedLocals pretty
+exactOptionalPropertyTypes strictPropertyInitialization downlevelIteration alwaysStrict stripInternal emitBOM noLib resolvePackageJsonExports
+allowSyntheticDefaultImports libReplacement disableSourceOfProjectReferenceRedirect disableSolutionSearching deduplicatePackages explainFiles""".split()
+CONFIG_VALUES = {
+    "target": "es2022 ESNext es5 es3 es6 es2015 es2025 latest".split(), "module": "nodenext NodeNext esnext commonjs amd node16 preserve none es6 system".split(),
+    "moduleResolution": "bundler nodenext node node10 classic Bundler node16".split(), "jsx": "react react-jsx preserve React none".split(),
+    "newLine": ["lf", "crlf", "LF", "cr"], "moduleDetection": ["force", "auto", "legacy", "x"], "jsxImportSource": ["preact", ""], "jsxFactory": ["h", "a.b", "1x"],
+    "outDir": ["out", "./out", "./", ".", "src", "../out", "${configDir}/out", "./out/", "/", "lib"], "rootDir": ["src", ".", "./src/", "lib", "${configDir}", ".."],
+    "declarationDir": ["types", "./out/types", "out"], "tsBuildInfoFile": ["info", "./out/x.tsbuildinfo", "${configDir}/i.tsbuildinfo"],
+    "baseUrl": [".", "src"], "outFile": ["all.js"], "sourceRoot": ["/x", "https://x.dev/"], "mapRoot": ["maps", "/m"], "ignoreDeprecations": ["5.0", "6.0", "7"],
+    "maxNodeModuleJsDepth": [0, 2, -1], "locale": ["de", "ja-JP", "xx"], "reactNamespace": ["R"], "checkers": [1, 3], "charset": ["utf8"],
+    "lib": [["esnext"], ["es2020", "DOM"], ["es5", "bad"], ["lib.es5.d.ts"], [], ["esnext.disposable", "ES2015.Iterable"]], "types": [[], ["p"], ["*"], ["missing"], ["./src/a"]],
+    "typeRoots": [["types"], ["./node_modules/@types", "${configDir}/t"], []], "rootDirs": [["src", "lib"], ["."]], "moduleSuffixes": [[".x", ""], [""]],
+    "customConditions": [["custom"], []], "paths": [{"@/*": ["./src/*"]}, {"*": ["${configDir}/lib/*"]}, {"a": []}, {"a*b*": ["./*"], "b": ["*/*"]}, {"a": ["src/a"]}, {"c": "x"}, {}],
+    "plugins": [[{"name": "x"}], [1]], "unknownOption": [1], "Strict": [True], "sourcemap": [True], "noImplicitany": [True], "keyofStringsOnly": [True],
+    "importsNotUsedAsValues": ["error"], "preserveWatchOutput": [True], "traceResolution": [True], "extendedDiagnostics": [False]}
+CONFIG_WRONG = [1, "x", True, False, None, [], {}, "", ["a", 1, None], -1.5, "true", [None], {"a": 1}, ["src", ""], 1e99]
+CONFIG_GLOBS = """src src/ ./src src/** src/**/* **/* **/*.ts src/*.ts * ** **/** src/?.ts **/a* **/.* .hid/** lib test/**/*.ts src/../lib ${configDir}/src ${configDir}/**/*
+src/**/ src//a SRC src/a.ts src/a.js **/*.js **/*.json src/*.json **/*.d.ts node_modules node_modules/p **/node_modules/p/* src/**/../x ../p/src /src **/x/**/y/** dist out
+!src [ab].ts src/{a,b}.ts src/a* src/*/ *.min.js **/*.min.js . .. ./ ./* src/. *.* src/*.*.ts **/*.tsx **/a/** a.ts b src/a src/[ **/[a] ./**/*.mts src/a/*/b.ts""".split()
+CONFIG_NAMES = """a.ts b.ts c.ts a.tsx a.js b.js b.jsx c.d.ts a.d.ts m.mts m.cts m.mjs m.d.mts x.json a.min.js A.ts a.b.ts a.b.d.ts index.ts index.js t.test.ts .h.ts noext
+a.d.json.ts x.jsonc tsconfig.ts e\u0301.ts \u00e9.ts src.ts a.ts.map s\u0070ace\u00a0.ts a.TS package.ts""".split()
+CONFIG_DIRS = ["", "", "src", "src", "src", "src/a", "src/a/b", "lib", "test", ".hid", "src/.hid", "node_modules/p", "node_modules/@types/u", "src/node_modules/q", "dist", "out", "bower_components"]
+
+
+class Configs:
+    """A small program with its own config files (extends, include patterns, references, wrong values) and its own command line."""
+
+    def __init__(self, rng, build):
+        self.rng, self.files, self.links = rng, {}, {}
+        for _ in range(weighted(rng, [(0, 1), (2, 6), (4, 6), (8, 4), (14, 1)])):
+            name = posixpath.join(choose(rng, CONFIG_DIRS), choose(rng, CONFIG_NAMES).encode().decode("unicode_escape"))
+            self.files[name] = self.source(name)
+        self.configs = []
+        if build or rng.random() < 0.15:
+            homes = rng.sample(["packages/x", "packages/y", "packages/z", "src", "lib"], rng.randint(1, 3))
+            for home in homes:
+                for name in rng.sample(["index.ts", "a.ts", "src/b.ts", "x.json", "c.d.ts"], rng.randint(1, 3)):
+                    self.files[f"{home}/{name}"] = self.source(f"{home}/{name}", homes)
+                self.config(f"{home}/tsconfig.json", 1, homes, composite=posixpath.basename(home))
+            if rng.random() < 0.3:
+                self.links = {f"node_modules/{posixpath.basename(h)}": h for h in homes}
+            self.config("tsconfig.json", 1, homes, solution=True)
+        else:
+            self.config("tsconfig.json", 2, [])
+        if rng.random() < 0.06:
+            self.links[choose(rng, ["src/link", "link", "lib/up", "src/a/loop"])] = choose(rng, ["lib", "src", "test", "."])
+        if rng.random() < 0.25:
+            self.files["package.json"] = json.dumps({"name": "root", "type": choose(rng, ["module", "commonjs"])})
+        if rng.random() < 0.15:
+            self.files["node_modules/p/package.json"] = json.dumps({"name": "p", "types": "./c.d.ts", **({"tsconfig": "./base.json"} if rng.random() < 0.5 else {}),
+                                                                    **({"exports": {"./*": "./*", ".": "./base.json"}} if rng.random() < 0.3 else {})})
+
+    def source(self, name, homes=()):
+        rng = self.rng
+        if name.endswith((".json", ".jsonc", ".map")):
+            return choose(rng, ['{ "a": 1 }', '{ "a": 1, }', "[1]", "", "{ // c\n}"])
+        if ".d." in name:
+            return "export declare const d: 1;\n"
+        out = [f"export const v{rng.randrange(5)} = {rng.randrange(9)};"]
+        if rng.random() < 0.3:
+            out.append(choose(rng, ["let bad: string = 1;", "let x = ;", "missing;", "export const f = (p) => p;", "export default class { x; }"]))
+        if rng.random() < 0.35:
+            to = choose(rng, [n for n in self.files if n != name]) or name
+            stem = re.sub(r"(?:\.d)?\.[cm]?[jt]sx?$", "", posixpath.relpath(to, posixpath.dirname(name) or "."))
+            stem = stem if stem.startswith(".") else "./" + stem
+            out.append(f'import * as i from "{stem}{choose(rng, ["", "", ".js"])}"; i;')
+        if homes and rng.random() < 0.6:
+            home = choose(rng, sorted(homes))
+            out.append(f'export * from "{choose(rng, [posixpath.basename(home), posixpath.relpath(home, posixpath.dirname(name)) + choose(rng, ["", "/a", "/index.js", "/src/b"])])}";')
+        rng.shuffle(out)
+        text = "\n".join(out) + "\n"
+        return text if rng.random() < 0.95 else self.encoded(text)
+
+    def encoded(self, text):
+        """The text with a byte order mark, in UTF-16, or with bytes that are no text."""
+        rng = self.rng
+        data = choose(rng, [b"\xef\xbb\xbf" + encode(text), b"\xff\xfe" + text.encode("utf-16-le", "surrogatepass"), b"\xfe\xff" + text.encode("utf-16-be", "surrogatepass"), b"\xff\xfe" + encode(text),
+                            text.encode("utf-16-le", "surrogatepass"), encode(text) + b"\xff// \xe2\x82 \x80\n", b"\xef\xbb\xbf", b"\xff\xfe", b"\xfe", encode(text) + b"\0", encode(text)[:-1] + b"\r"])
+        return data.decode("utf-8", "surrogateescape")
+
+    def options(self, composite=""):
+        rng, o = self.rng, {"lib": ["es5"], "types": []} if self.rng.random() < 0.8 else {}
+        if composite and rng.random() < 0.9:
+            o.update(composite=True, **({"outDir": choose(rng, ["dist", "out", f"../../out/{composite}"])} if rng.random() < 0.7 else {}))
+        for name in rng.sample(CONFIG_FLAGS, rng.choice([0, 1, 1, 2, 3, 5])):
+            o[name] = choose(rng, CONFIG_WRONG) if rng.random() < 0.08 else rng.random() < 0.8
+        for name in rng.sample(sorted(CONFIG_VALUES), rng.choice([0, 1, 1, 2, 3])):
+            o[name] = choose(rng, CONFIG_WRONG) if rng.random() < 0.12 else choose(rng, CONFIG_VALUES[name])
+        return o
+
+    def config(self, name, depth, homes, composite="", solution=False):
+        """Adds a config file, and the files that it extends."""
+        if name in self.configs:
+            return
+        self.configs.append(name)
+        rng, here, c = self.rng, posixpath.dirname(name), []
+        some = lambda items: rng.sample(items, min(len(items), rng.choice([1, 1, 2, 3])))
+        if depth and rng.random() < 0.35:
+            to, bases = some(["./base.json", "./base", "./cfg/b.json", "p", "p/base.json", "@s/c/tsconfig.json", "../base.json", "./tsconfig.json", "./none.json", "", "p/cfg",
+                              "/base.json", ".", "./cfg"]), []
+            for spec in to:
+                file = posixpath.join(here, spec) if spec.startswith(".") else "node_modules/" + spec
+                file = posixpath.normpath(file + ("" if file.endswith(".json") else choose(rng, [".json", "/tsconfig.json", "/base.json"])))
+                if spec and not file.startswith("..") and rng.random() < 0.9:
+                    self.config(file, depth - 1, [])
+                bases.append(spec)
+            c.append(("extends", bases[0] if len(bases) == 1 and rng.random() < 0.8 else bases))
+        if rng.random() < 0.85 or composite:
+            c.append(("compilerOptions", self.options(composite)))
+        code = sorted(self.files)
+        if rng.random() < (0.7 if solution else 0.25):
+            files = [posixpath.relpath(n, here or ".") for n in some(code)] if code and rng.random() < 0.9 else ["none.ts"]
+            c.append(("files", [] if solution and rng.random() < 0.7 else files + ([files[0]] if rng.random() < 0.1 else [])))
+        for key, share in (("include", 0.1 if solution or composite else 0.55), ("exclude", 0.3)):
+            if rng.random() < share:
+                c.append((key, some(CONFIG_GLOBS) if rng.random() < 0.95 else []))
+        if homes and (solution or rng.random() < 0.6):
+            refs = [posixpath.relpath(h, here or ".") + choose(rng, ["", "", "/tsconfig.json", "/"]) for h in homes if solution or rng.random() < 0.5]
+            c.append(("references", [{"path": choose(rng, ["./", ""]) + r, **({"circular": True} if rng.random() < 0.05 else {})} for r in refs]))
+        for key, value, share in (("compileOnSave", True, .03), ("typeAcquisition", {"enable": True, "include": ["x"], "bad": 1}, .03), ("watchOptions", {"watchFile": "x"}, .03),
+                                  ("$schema", "https://x", .05), ("excludes", ["x"], .03), ("strict", True, .03), ("references", [{"path": "./none"}], .03), ("display", "D", .03)):
+            if rng.random() < share:
+                c.append((key, value))
+        if rng.random() < 0.07 and c:
+            k = rng.randrange(len(c))
+            c[k] = (c[k][0], choose(rng, CONFIG_WRONG))
+        rng.shuffle(c)
+        text = "{" + ",".join(f"\n  {json.dumps(k)}: {json.dumps(v)}" for k, v in c) + "\n}\n"
+        if rng.random() < 0.3:
+            text = "{" + ",".join(f"\n  {json.dumps(k)}: {json.dumps(v, indent=2)}" for k, v in c) + "\n}\n"
+        while rng.random() < 0.2:
+            text = self.noise(text)
+        self.files[name] = text
+
+    def noise(self, text):
+        """A comment, or an error in the JSON text."""
+        rng = self.rng
+        r = rng.random()
+        if r < 0.06:
+            return choose(rng, ["", "{", "[]", "null", "1", '"x"', "{}{}", "// only\n", "[{}]", "{} x"])
+        if r < 0.12:
+            return self.encoded(text)
+        at = choose(rng, [m.start() for m in re.finditer(r'[{}\[\],:"]', text)]) or 0
+        if r < 0.45:
+            return text[:at] + choose(rng, ["/* c */", " // c\n", "/** @x */\n", "\n\n", "\r\n", "\t"]) + text[at:]
+        if r < 0.6:
+            return text[:at] + text[at + 1:]
+        if r < 0.75:
+            return re.sub(r"(?<=[^\s{\[,])(?=\s*[}\]])", ",", text, count=rng.randint(1, 3))
+        if r < 0.85:
+            return text[:at] + choose(rng, [",", "'x'", "x", "1", "}", "{", ": 1", "`t`", "-1", "+", "\\", "\u2028"]) + text[at:]
+        if r < 0.93:
+            line = choose(rng, text.split("\n"))
+            return text.replace(line, line.rstrip(",") + ",\n" + line, 1)
+        return text.replace('"', "'", 2)
+
+    def args(self, build):
+        """The words after `tsc`. Not one that never ends (--watch) or has a random output (a profile)."""
+        rng, out = self.rng, []
+        if build:
+            words = ["--verbose", "--dry", "--force", "--clean", "--stopBuildOnErrors", "--builders", "-v", "-d", "-f", "--listEmittedFiles", "--explainFiles", "--noEmit",
+                     "--declaration", "--incremental", "--pretty", "--quiet", "--listFiles", "--noCheck", "--emitDeclarationOnly", "--strict", "--showConfig", "--sourceMap"]
+            out = [w for w, share in ((w, .35 if k == 0 else .08 if k < 5 else .03) for k, w in enumerate(words)) if rng.random() < share]
+            if rng.random() < 0.08:
+                out.append(choose(rng, ["packages/x", "packages/y/tsconfig.json", "missing", "src", "--bad"]))
+            return out
+        r = rng.random()
+        if r < 0.75:
+            out = ["-p", "."]
+        elif r < 0.92:
+            out = [choose(rng, ["-p", "--project", "-P"]), choose(rng, [*self.configs, "src", "none", "tsconfig", "./tsconfig.json", "packages/x"])]
+        elif r < 0.97:
+            out = [n for n in rng.sample(sorted(self.files), min(len(self.files), rng.randint(1, 3))) if not re.search(r"\s", n)]
+            out += ["--ignoreConfig"] if rng.random() < 0.7 else []
+        r = rng.random()
+        if r < 0.3:
+            out.append("--showConfig")
+        elif r < 0.6:
+            out.append(choose(rng, ["--listFilesOnly", "--listFiles", "--explainFiles"]))
+        elif r < 0.62:
+            out.append(choose(rng, ["--init", "--help", "--all", "-h", "--version", "-v", "-?", "--build"]))
+        for _ in range(rng.choice([0, 0, 0, 1, 1, 2])):
+            r = rng.random()
+            if r < 0.5:
+                name = choose(rng, CONFIG_FLAGS)
+                out += [choose(rng, ["--", "--", "--", "-"]) + (name.lower() if rng.random() < 0.2 else name)]
+                out += [choose(rng, ["true", "false", "null", "False", "1"])] if rng.random() < 0.35 else []
+            elif r < 0.95:
+                name = choose(rng, sorted(CONFIG_VALUES))
+                value = choose(rng, CONFIG_VALUES[name])
+                value = ",".join(value) if isinstance(value, list) and all(isinstance(x, str) for x in value) else value if isinstance(value, (str, int)) else "x"
+                out += ["--" + name, *([str(value)] if value != "" and rng.random() < 0.93 else [])]
+            else:
+                out.append(choose(rng, ["--bad", "-", "--", "@args.txt", "@none", "--traceResolution", "x.ts", "--target=es5", "-t", "es2020", "-m", "--strict=true", "null"]))
+        if "@args.txt" in out:
+            self.files["args.txt"] = choose(rng, ["--strict\n--target es2020", '"--outDir" "a b" --noEmit', "--noEmit -p .", '"x', "@args.txt", ""])
+        return ["raw", *out]
+
+
+# ---------------------------------------------------------------------------------------------------------------
 # Long lists. Tables, unions and sorts of the compiler change their method with the size.
 
 SIZES = [3, 5, 8, 9, 10, 11, 15, 16, 17, 20, 25, 26, 31, 32, 33, 40, 50, 63, 64, 65, 80, 100, 128, 130, 200, 257, 300, 520, 1100]
@@ -2099,6 +2306,8 @@ class Program:
         return [n for n in roots if n in self.files]
 
     def config(self):
+        if "tsconfig.json" in self.files:  # kind `config`
+            return self.files["tsconfig.json"]
         options = self.options
         if {"incremental", "composite"} & set(options) and "outDir" not in options:  # the build info of a run is not input of the next run
             options = {**options, "tsBuildInfoFile": "./out/tsconfig.tsbuildinfo"}
@@ -2116,7 +2325,7 @@ class Program:
         for k, v in self.options.items():
             out.append(f"// @{k}: {','.join(v) if isinstance(v, list) else json.dumps(v) if isinstance(v, dict) else str(v).lower() if isinstance(v, bool) else v}")
         out += [f"// @link: {target} -> {path}" for path, target in self.links.items()]
-        roots = self.root_files()
+        roots = self.root_files() if "tsconfig.json" not in self.files else self.files
         for n, t in self.files.items():
             out += [f"// @filename: {n}" + ("" if n in roots or not re.search(r"\.[cm]?[jt]sx?$", n) else " (not a root)"), t]
         return "\n".join(out) + "\n"
@@ -2189,6 +2398,7 @@ STATS = ("Files", "Lines", "Identifiers", "Symbols", "Types", "Instantiations")
 TYPE_NAME = re.compile(rb'"symbolName":"[^"]*"|"display":"(?:[^"\\\\]|\\\\.)*"')
 PRIVATE = re.compile(rb"(?<=#)\d+(?=@#)|(?<=\"pattern@)\d+")  # the id of the class in the inner name of a private member: with threads another number in each run
 GENERATED = re.compile(rb"_\((?:generated|auto)@\d+\)")
+CLOCK = re.compile(r"(?<!\d)\d{1,2}:\d\d:\d\d [AP]M\b")
 CRASH = re.compile(r"panicked at|panic:|fatal error:|internal error|stack overflow|SIG[A-Z]+|goroutine \d+")
 
 
@@ -2208,6 +2418,7 @@ class Lab:
     def write(self, program):
         shutil.rmtree(self.dir, ignore_errors=True)
         self.dir.mkdir()
+        self.given = {n: encode(t) for n, t in program.files.items() if not n.endswith(THEN)} if "tsconfig.json" in program.files else None
         made = set()
         for name, text in {**program.files, "tsconfig.json": program.config()}.items():
             if name.endswith(THEN):
@@ -2227,7 +2438,8 @@ class Lab:
             os.ftruncate(fd, 0)
             os.lseek(fd, 0, 0)
         a, start = Answer(), time.monotonic()
-        p = subprocess.Popen([self.bins[which], *(args if "-b" in args else ["-p", ".", *args])], cwd=self.dir, stdin=subprocess.DEVNULL, stdout=self.outs[0],
+        words = [w for w in args if w != "raw"] if "raw" in args or "-b" in args else ["-p", ".", *args]
+        p = subprocess.Popen([self.bins[which], *words], cwd=self.dir, stdin=subprocess.DEVNULL, stdout=self.outs[0],
                              stderr=self.outs[1], env={**self.env, **(env or {})}, start_new_session=True)
         pidfd = os.pidfd_open(p.pid)
         late = not select.select([pidfd], [], [], limit)[0]
@@ -2243,8 +2455,12 @@ class Lab:
         mask = (lambda b: b) if "--singleThreaded" in args else lambda b: PRIVATE.sub(b"n", b)
         read = lambda fd: mask(os.pread(fd, min(os.fstat(fd).st_size, 1 << 26), 0)).decode("utf-8", "surrogateescape")
         a.out, a.err, a.files = read(self.outs[0]), read(self.outs[1]), {}
+        if "-b" in args:
+            a.out = CLOCK.sub("TIME", a.out)
         out = self.dir / "out"
-        if out.is_dir():
+        if self.given is not None:
+            a.files = {n: mask(data) for n, data in self.outputs(keep)}
+        elif out.is_dir():
             for d, _, names in os.walk(out):
                 for n in names:
                     a.files[os.path.relpath(f"{d}/{n}", self.dir)] = mask(Path(d, n).read_bytes())
@@ -2258,6 +2474,27 @@ class Lab:
         elif a.code < 0 or a.code > 5 or CRASH.search(a.err):
             a.state = "crash"
         return a
+
+    def outputs(self, keep):
+        """The files that are new or changed, in each directory. Takes them away and brings the input back (not with `keep`)."""
+        missing = dict(self.given)
+        for d, _, names in list(os.walk(self.base, topdown=False)):  # also `../out`
+            for path in (Path(d, n) for n in names if d != str(self.base) or n not in ("stdout", "stderr")):
+                name = os.path.relpath(path, self.dir)
+                if path.is_symlink() or (data := path.read_bytes()) == missing.pop(name, None):
+                    continue
+                yield name, data
+                if not keep and name in self.given:
+                    path.write_bytes(self.given[name])
+                elif not keep:
+                    path.unlink()
+            if not keep and d not in (str(self.dir), str(self.base)) and not os.listdir(d):
+                os.rmdir(d)
+        for name, data in missing.items():
+            yield name, b"(deleted)"
+            if not keep:
+                (self.dir / name).parent.mkdir(parents=True, exist_ok=True)
+                (self.dir / name).write_bytes(data)
 
     def ask(self, which, program, mode, seed=0, limit=None, env=None):
         flags = MODES[mode][0 if which == "go" else 1]
@@ -2280,13 +2517,18 @@ class Lab:
         a = self.tsc(which, args, env, limit, keep=True)
         old = {n: t for n, t in program.files.items() if not n.endswith(THEN)}
         new = {n.removesuffix(THEN): t for n, t in program.files.items() if n.endswith(THEN)}
-        options = {**program.options, **json.loads(new.pop("tsconfig.json", "{}"))}
+        options = {**program.options, **(json.loads(new.pop("tsconfig.json", "{}")) if self.given is None else {})}
         roots = program.root_files() + [n for n in new if n not in old and re.search(r"\.[cm]?[jt]sx?$", n)]
         state = Program({n: t for n, t in {**old, **new}.items() if t != GONE}, {k: v for k, v in options.items() if v is not None}, roots)
-        old["tsconfig.json"], new["tsconfig.json"] = program.config(), state.config()
+        if self.given is None:
+            old["tsconfig.json"], new["tsconfig.json"] = program.config(), state.config()
 
         def put(texts):
             for n, t in texts.items():
+                if self.given is not None:
+                    self.given[n] = encode(t)
+                    if t == GONE:
+                        del self.given[n]
                 if t == GONE:
                     (self.dir / n).unlink(missing_ok=True)
                 elif not (self.dir / n).is_file() or (self.dir / n).read_bytes() != encode(t):  # the time of an equal file stays
@@ -2560,7 +2802,7 @@ class Reducer:
         bare = re.sub(r"\n\s*\n+", "\n", re.sub(r"^\s*//[^\n]*\n|/\*.*?\*/", "", text, flags=re.S | re.M))
         if bare != text and self.put(name, bare):
             text = bare
-        if not re.search(r"\.[cm]?[jt]sx?$", name.removesuffix(THEN)):
+        if not re.search(r"\.[cm]?[jt]sx?$|\.json$", name.removesuffix(THEN)) or name == "tsconfig.json" + THEN and not self.lab.given:
             return
         # Statements, then the elements of each bracket from the outside to the inside.
         done = -2
@@ -2972,6 +3214,27 @@ class Fuzz:
             if program.root_files():
                 self.compare(rng, program, mode, "project")
 
+    def block_config(self, rng):
+        for _ in range(25):
+            mode = self.a_mode(rng)
+            c = Configs(rng, mode == "build")
+            args = c.args(mode == "build")
+            program = Program(c.files, {}, args=args, links=c.links)
+            if mode in ("again", "build") and rng.random() < 0.8:
+                for n in rng.sample(sorted(c.files), min(len(c.files), rng.choice([1, 1, 2]))):
+                    t, r = c.files[n], rng.random()
+                    if r < 0.2 and n != "tsconfig.json":
+                        t = GONE
+                    elif re.search(r"config|base|cfg", n):
+                        again = Configs(rng, False)
+                        again.config("x.json", 0, [])
+                        t = choose(rng, [again.files["x.json"], c.noise(t), re.sub(r"\btrue\b", "false", t, count=1), t + " ", t.replace("}\n", ', "z": 1 }\n')])
+                    else:
+                        t = choose(rng, [t + "export const then1 = 1;\n", t + "let then2: string = 1;\n", "\n" + t, "", c.source(n)])
+                    if t != c.files[n]:
+                        c.files[n + THEN] = t
+            self.compare(rng, program, mode, "config")
+
     # Comparison
 
     def compare(self, rng, program, mode, what="check"):
@@ -3157,6 +3420,9 @@ def make_bins(args, base):
     for f in (DC.FILES / "lib").iterdir():
         if f.is_file():
             shutil.copy2(f, lib / f.name)
+    loc = Path(args.ours).resolve().parent / "loc"  # the messages in other languages (crates/ts_goport/data/loc)
+    if loc.is_dir():
+        shutil.copytree(loc, lib / "loc", dirs_exist_ok=True)
     bins = {}
     for name, path in (("go", DC.oracle_lib() / "tsc"), ("ours", args.ours), ("main", args.main), ("probe", getattr(args, "probe", None))):
         if path:
