@@ -1140,17 +1140,8 @@ pub(super) fn start_checker_associations(program: &NewProgram) {
     if cfg!(target_family = "wasm") {
         return;
     }
-    let checker_count = super::checker_count_of(
-        program.single_threaded(),
-        program.options().checkers,
-        program.files.len(),
-        || super::program_size(program),
-    );
-    // PERF: fast mode needs only what the load has found (`take_checker_split`).
-    if checker_count <= 1 || crate::fast_mode::enabled() {
-        return;
-    }
-    if has_redirects(program) {
+    let checker_count = super::go_checker_count(program);
+    if checker_count <= 1 || has_redirects(program) {
         return;
     }
     let inputs = SplitInputs::of(program);
@@ -1178,14 +1169,7 @@ pub(super) fn start_checker_associations(program: &NewProgram) {
 /// program and count, else made now.
 pub(super) fn take_checker_split(program: &NewProgram, checker_count: usize) -> CheckerSplit {
     let pending = PENDING_SPLIT.with(|slot| slot.borrow_mut().take());
-    if let Some(pending) = pending
-        && Arc::ptr_eq(&pending.files, &program.processed_files.files)
-        && pending.checker_count == checker_count
-    {
-        let split = pending.split.join();
-        let checkers = split.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
-        return (checkers, None);
-    }
+    // Fast mode needs only what the load has found.
     if crate::fast_mode::enabled() {
         let split = Split {
             weights: fast_weights(&program.files, program.options().skip_lib_check.is_true()),
@@ -1196,6 +1180,14 @@ pub(super) fn take_checker_split(program: &NewProgram, checker_count: usize) -> 
         // The check of a file gives it to the worker that checks it.
         let checkers = (0..program.files.len()).map(|i| i % checker_count);
         return (checkers.collect(), Some(split));
+    }
+    if let Some(pending) = pending
+        && Arc::ptr_eq(&pending.files, &program.processed_files.files)
+        && pending.checker_count == checker_count
+    {
+        let split = pending.split.join();
+        let checkers = split.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        return (checkers, None);
     }
     (get_checker_associations(program, checker_count), None)
 }

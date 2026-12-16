@@ -2057,7 +2057,7 @@ impl Checker {
             self.drop_ended_resolutions();
         }
         let outputs = self.job.outputs();
-        outputs.marked_aliases = Some(FxHashSet::default());
+        outputs.is_emitting = true;
         let visible = outputs.visible.clone();
         EmitStatement {
             changes: self.job.changes(),
@@ -2070,7 +2070,7 @@ impl Checker {
 
     /// False when the statement is lost: the transforms must run again.
     pub(crate) fn end_emit(&mut self, emit: EmitStatement) -> bool {
-        self.job.outputs().marked_aliases = None;
+        self.job.outputs().is_emitting = false;
         let is_good =
             self.end_quiet_statement(&emit.statement) || !self.end_statement(emit.statement);
         if !is_good {
