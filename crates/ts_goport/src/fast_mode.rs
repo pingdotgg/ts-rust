@@ -2,8 +2,7 @@
 //!
 //! `tsgo --fast` (the tsc command line; the bin takes the flag before Go's
 //! option parsing, `take_flag`) or `GOPORT_FAST=1` turns it on, in a tsc
-//! process with one program and in `tsc -b`. Until the store is the default, it
-//! needs `GOPORT_STORE=1`, too: without it `--fast` changes nothing.
+//! process with one program and in `tsc -b`.
 //!
 //! - It has more checkers (`checker_count`). An explicit `--checkers N` or
 //!   `--singleThreaded` still wins.
@@ -138,10 +137,9 @@ pub fn enabled() -> bool {
     }
     match STATE.load(Ordering::Relaxed) {
         0 => {
-            let is_on = |name| crate::switch::var(name).as_deref() == Some("1");
-            let on = (HAS_FLAG.load(Ordering::Relaxed) || is_on("GOPORT_FAST"))
-                && (ONE_PROGRAM.load(Ordering::Relaxed) || BUILD.load(Ordering::Relaxed))
-                && is_on("GOPORT_STORE");
+            let is_set = || crate::switch::var("GOPORT_FAST").as_deref() == Some("1");
+            let on = (HAS_FLAG.load(Ordering::Relaxed) || is_set())
+                && (ONE_PROGRAM.load(Ordering::Relaxed) || BUILD.load(Ordering::Relaxed));
             STATE.store(if on { 2 } else { 1 }, Ordering::Relaxed);
             on
         }
