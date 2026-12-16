@@ -49,6 +49,7 @@ fn server_options(
         spawn: None,
         progress_delay: Duration::ZERO,
         set_parent_process_id: None,
+        run_external_code: false,
     }
 }
 

@@ -97,6 +97,8 @@ pub struct ServerSetup {
     /// gives the server `contentmappertest.NewSpawner().Spawn`.
     /// PORT: a spawner is `Rc`, so the server thread makes it.
     pub spawner: Option<fn() -> Rc<dyn contentmapper::Spawner>>,
+    /// Go `ServerOptions.RunExternalCode` (ts#65849).
+    pub run_external_code: bool,
 }
 
 // Go: lspclient.go:66 LSPClient
@@ -119,6 +121,7 @@ pub fn server_setup(cwd: &str, files: FileMap) -> ServerSetup {
         files: Some(map),
         default_library_path: bundled::lib_path(),
         spawner: None,
+        run_external_code: false,
     }
 }
 
@@ -132,6 +135,7 @@ pub fn os_server_setup(cwd: &str) -> ServerSetup {
         files: None,
         default_library_path: bundled::lib_path(),
         spawner: None,
+        run_external_code: false,
     }
 }
 
@@ -178,6 +182,7 @@ pub fn new_lsp_client(
                 spawn: setup.spawner.map(spawn_fn),
                 progress_delay: Duration::ZERO,
                 set_parent_process_id: None,
+                run_external_code: setup.run_external_code,
             });
             let result = server.run(&server_ctx);
             // Go: defer outputWriter.Close()

@@ -105,6 +105,7 @@ child_test! {
             spawn: None,
             progress_delay: Duration::ZERO,
             set_parent_process_id: None,
+            run_external_code: false,
         });
         let logger = server.content_mapper_logger();
         logger("hidden");

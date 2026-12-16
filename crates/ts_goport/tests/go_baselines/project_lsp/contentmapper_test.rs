@@ -422,9 +422,9 @@ child_test! {
 
         // The config's .box mapper should have been registered for text document synchronization.
         session.wait_for_background_tasks();
-        let calls = utils.client().register_content_mapper_extensions_calls();
-        assert!(!calls.is_empty(), "expected RegisterContentMapperExtensions to be called");
-        assert_eq!(calls.last().cloned(), Some(vec![".box".to_string()]));
+        let calls = utils.client().register_content_mapper_selectors_calls();
+        assert!(!calls.is_empty(), "expected RegisterContentMapperSelectors to be called");
+        assert_eq!(calls.last().cloned(), Some(vec![project::extension_selector(".box")]));
         // ts#64015 removed the log assertions here.
         session.close();
     }
@@ -447,10 +447,10 @@ child_test! {
 
         // No content mapper extensions should be registered without trust.
         session.wait_for_background_tasks();
-        for call in utils.client().register_content_mapper_extensions_calls() {
+        for call in utils.client().register_content_mapper_selectors_calls() {
             assert!(
                 call.is_empty(),
-                "expected no content mapper extensions to be registered without trust"
+                "expected no content mapper selectors to be registered without trust"
             );
         }
         session.close();
@@ -1089,13 +1089,11 @@ child_test! {
 
         open(&session, "file:///home/project/src/index.d.ts", "export {};");
         session.wait_for_background_tasks();
-        let calls = utils.client().register_content_mapper_extensions_calls();
-        let mut extensions = calls
-            .last()
-            .expect("expected RegisterContentMapperExtensions to be called")
-            .clone();
-        extensions.sort();
-        assert_eq!(extensions, vec![".svelte".to_string(), ".vue".to_string()]);
+        let calls = utils.client().register_content_mapper_selectors_calls();
+        assert_eq!(
+            calls.last().cloned(),
+            Some([".svelte", ".vue"].map(project::extension_selector).to_vec())
+        );
         session.close();
     }
 }
@@ -1258,13 +1256,13 @@ child_test! {
             1,
             "process should close after the final live snapshot is released"
         );
-        let calls = utils.client().register_content_mapper_extensions_calls();
+        let calls = utils.client().register_content_mapper_selectors_calls();
         let last = calls
             .last()
             .expect("expected content mapper registration updates");
         assert!(
             last.is_empty(),
-            "expected content mapper extensions to be unregistered"
+            "expected content mapper selectors to be unregistered"
         );
 
         close(&session, BOX_URI);
