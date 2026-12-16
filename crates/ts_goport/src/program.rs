@@ -634,6 +634,8 @@ pub(crate) struct VersionTables {
     /// `go_split` by file index, with the place of the file in the program
     /// (`place_in_go`).
     places_in_go: OnceLock<Vec<(usize, usize)>>,
+    /// As `places_in_go`, for Go with the most checkers (`line_before`).
+    places_in_lines: OnceLock<Vec<(usize, usize)>>,
     /// Go `Program.declarationDiagnosticCache`.
     declaration_diagnostic_cache: Mutex<DeclarationDiagnostics>,
     /// In a program with a store: see `file_jobs::plan_emit`.
@@ -681,6 +683,7 @@ impl VersionTables {
             declaration_diagnostic_cache: Mutex::new(FxHashMap::default()),
             go_split: Default::default(),
             places_in_go: OnceLock::new(),
+            places_in_lines: OnceLock::new(),
             planned_emit: Mutex::default(),
             host_fs_cache: Default::default(),
             package_json_cache: Arc::default(),
@@ -2793,15 +2796,34 @@ fn create_checkers() -> CheckerPool {
 /// program. The checker takes its files in the order of the program.
 fn place_in_go(file: Node) -> (usize, usize) {
     with_tables(|tables| {
-        let places = tables.places_in_go.get_or_init(|| {
-            let mut places = vec![(0, 0); tables.file_id_limit()];
-            let checkers = tables.go_split.checkers().iter();
-            for (at, (file, &checker)) in tables.source_files.iter().zip(checkers).enumerate() {
-                places[file.file_index()] = (checker, at);
-            }
-            places
-        });
-        places[file.file_index()]
+        let places = || places_with(tables, tables.go_split.checkers());
+        tables.places_in_go.get_or_init(places)[file.file_index()]
+    })
+}
+
+/// By file index: the entry of `checkers`, and the place of the file in the
+/// program.
+fn places_with(tables: &VersionTables, checkers: &[usize]) -> Vec<(usize, usize)> {
+    let mut places = vec![(0, 0); tables.file_id_limit()];
+    for (at, (file, &checker)) in tables.source_files.iter().zip(checkers).enumerate() {
+        places[file.file_index()] = (checker, at);
+    }
+    places
+}
+
+/// Fast mode: the files that Go checks before `file` with the same checker when
+/// it has the most checkers that it can have. In a program for which Go has one
+/// answer, no other file can change what it says about `file`.
+fn line_before(file: Node) -> Vec<Node> {
+    with_tables(|tables| {
+        let places = || places_with(tables, tables.go_split.most_checkers());
+        let places = tables.places_in_lines.get_or_init(places);
+        let (checker, at) = places[file.file_index()];
+        let before = tables.source_files[..at].iter().copied();
+        before
+            .filter(|other| places[other.file_index()].0 == checker)
+            .filter(|&other| !skip_type_checking(other, false))
+            .collect()
     })
 }
 

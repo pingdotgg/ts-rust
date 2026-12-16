@@ -926,6 +926,15 @@ impl SplitInputs {
         checker_count: usize,
         redirect: impl Fn(&ResolvedModule) -> Option<Arc<SourceFile>>,
     ) -> Vec<usize> {
+        self.associations_of(checker_count, || self.imports(redirect))
+    }
+
+    /// `associations` for the program files that each file imports.
+    fn associations_of(
+        &self,
+        checker_count: usize,
+        imports: impl FnOnce() -> Vec<Vec<usize>>,
+    ) -> Vec<usize> {
         let files = &*self.files;
         if checker_count <= 1 {
             return vec![0; files.len()];
@@ -961,7 +970,7 @@ impl SplitInputs {
             }
         }
         let file_weights = get_checker_association_weights(&base_weights, &import_counts);
-        let adjacent_files = self.import_adjacency(redirect);
+        let adjacent_files = self.import_adjacency(imports());
         let file_order = get_checker_association_order(
             &file_weights,
             &is_declaration_file,
@@ -982,12 +991,9 @@ impl SplitInputs {
     // file can benefit from sharing checker caches with the other.
     // PORT: Go ranges over the resolution map in random order; the order of a
     // list does not change the associations, only its length and contents do.
-    fn import_adjacency(
-        &self,
-        redirect: impl Fn(&ResolvedModule) -> Option<Arc<SourceFile>>,
-    ) -> Vec<Vec<usize>> {
+    fn import_adjacency(&self, imports: Vec<Vec<usize>>) -> Vec<Vec<usize>> {
         let mut adjacent_files: Vec<Vec<usize>> = vec![Vec::new(); self.files.len()];
-        for (file_index, imports) in self.imports(redirect).into_iter().enumerate() {
+        for (file_index, imports) in imports.into_iter().enumerate() {
             for imported_index in imports {
                 adjacent_files[file_index].push(imported_index);
                 adjacent_files[imported_index].push(file_index);
@@ -1077,28 +1083,47 @@ fn has_redirects(program: &NewProgram) -> bool {
 // PERF: few programs need it, so the first question makes it, on any thread.
 #[derive(Default)]
 pub(super) struct GoSplit {
-    inputs: OnceLock<(SplitInputs, usize)>,
+    /// The program, and the files that each file imports when only the program
+    /// knows them (`has_redirects`).
+    inputs: OnceLock<(SplitInputs, Option<Vec<Vec<usize>>>)>,
+    /// The number of checkers of Go.
+    checker_count: OnceLock<usize>,
     checkers: OnceLock<Vec<usize>>,
+    most_checkers: OnceLock<Vec<usize>>,
 }
 
 impl GoSplit {
     /// `checker_count`: the one of Go.
     pub fn plan(&self, program: &NewProgram, checker_count: usize) {
-        if has_redirects(program) {
-            let checkers = || get_checker_associations(program, checker_count);
-            self.checkers.get_or_init(checkers);
-        } else {
-            let inputs = || (SplitInputs::of(program), checker_count);
-            self.inputs.get_or_init(inputs);
-        }
+        self.checker_count.get_or_init(|| checker_count);
+        self.inputs.get_or_init(|| {
+            let inputs = SplitInputs::of(program);
+            let redirect =
+                |resolved: &ResolvedModule| program.get_source_file_for_resolved_module(resolved);
+            let imports = has_redirects(program).then(|| inputs.imports(redirect));
+            (inputs, imports)
+        });
     }
 
     /// In the order of the files.
     pub fn checkers(&self) -> &[usize] {
-        self.checkers.get_or_init(|| {
-            let (inputs, count) = self.inputs.get().expect("a program in fast mode");
-            inputs.associations(*count, |_| None)
-        })
+        let count = self.checker_count.get().expect("a program in fast mode");
+        self.checkers.get_or_init(|| self.split(*count))
+    }
+
+    /// As `checkers`, for Go with the most checkers that it can have. So a
+    /// checker has only files that belong together.
+    pub fn most_checkers(&self) -> &[usize] {
+        self.most_checkers.get_or_init(|| self.split(256))
+    }
+
+    fn split(&self, count: usize) -> Vec<usize> {
+        let (inputs, imports) = self.inputs.get().expect("a program in fast mode");
+        let count = super::limit_checkers(count as i64, inputs.files.len());
+        match imports {
+            Some(imports) => inputs.associations_of(count, || imports.clone()),
+            None => inputs.associations(count, |_| None),
+        }
     }
 }
 
