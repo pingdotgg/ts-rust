@@ -847,6 +847,11 @@ impl Checker {
                 let again = Some((key, RelationComparisonResult::NONE));
                 self.relation_of(kind).borrow_mut().again = again;
             }
+            // A symbol table has no nil values.
+            Place::UnionProperty(slot) => {
+                let cache = self.property_cache_table(slot.t, slot.without_augment);
+                cache.delete(slot.name);
+            }
             Place::Members(Members(t)) => {
                 place.store(self, 0);
                 // Who gives this word its value gives all others too.
