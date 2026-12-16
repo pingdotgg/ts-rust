@@ -2,7 +2,9 @@
 
 #![allow(unsafe_code)]
 
+use std::io;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
+use std::sync::{Condvar, Mutex, PoisonError};
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
@@ -10,6 +12,7 @@ unsafe extern "system" {
     fn GetConsoleMode(console: RawHandle, mode: *mut u32) -> i32;
     fn GetConsoleScreenBufferInfo(console: RawHandle, info: *mut [i16; 11]) -> i32;
     fn OpenProcess(access: u32, inherit: i32, id: u32) -> RawHandle;
+    fn SetConsoleCtrlHandler(handler: extern "system" fn(u32) -> i32, add: i32) -> i32;
     fn SetConsoleMode(console: RawHandle, mode: u32) -> i32;
     fn WaitForSingleObject(object: RawHandle, milliseconds: u32) -> u32;
 }
@@ -81,6 +84,86 @@ pub fn is_process_alive(id: u32) -> bool {
         }
         let process = OwnedHandle::from_raw_handle(process);
         WaitForSingleObject(process.as_raw_handle(), 0) == WAIT_TIMEOUT
+    }
+}
+
+/// The signal of the first event of the console, 0 before it. `None` when no
+/// one listens.
+static SIGNAL: Mutex<Option<i32>> = Mutex::new(None);
+static SIGNAL_CHANGED: Condvar = Condvar::new();
+
+fn set_signal(change: impl FnOnce(&mut Option<i32>)) {
+    change(&mut SIGNAL.lock().unwrap_or_else(PoisonError::into_inner));
+    SIGNAL_CHANGED.notify_all();
+}
+
+/// Windows calls this on a new thread when the console or the system tells the
+/// process to end. After the answer 0 Windows ends the process.
+// Go: runtime/os_windows.go:1041 ctrlHandler (go1.27.1)
+extern "system" fn on_console_event(event: u32) -> i32 {
+    const CTRL_C: u32 = 0;
+    const CTRL_BREAK: u32 = 1;
+    const SIGINT: i32 = 2;
+    const SIGTERM: i32 = 15;
+    let ends = !matches!(event, CTRL_C | CTRL_BREAK);
+    let mut listens = false;
+    set_signal(|signal| {
+        if let Some(signal) = signal {
+            listens = true;
+            if *signal == 0 {
+                *signal = if ends { SIGTERM } else { SIGINT };
+            }
+        }
+    });
+    if listens && ends {
+        loop {
+            // Windows ends the process when this function returns.
+            std::thread::park();
+        }
+    }
+    i32::from(listens)
+}
+
+/// `signal_hook::iterator::Signals` for the events of a console: Ctrl+C and
+/// Ctrl+Break are SIGINT, a closed window, a logoff and a shutdown are SIGTERM.
+/// One value at a time.
+pub struct Signals;
+
+/// Ends the wait of a [`Signals`].
+#[derive(Clone)]
+pub struct SignalsHandle;
+
+impl Signals {
+    /// Listens to both signals.
+    ///
+    /// # Errors
+    ///
+    /// Never. The function of `signal_hook` can fail.
+    pub fn new(_signals: [i32; 2]) -> io::Result<Self> {
+        set_signal(|signal| *signal = Some(0));
+        // SAFETY: the function lives as long as the process. As in Go, a
+        // failure is no error: then Windows handles the events itself.
+        unsafe { SetConsoleCtrlHandler(on_console_event, 1) };
+        Ok(Self)
+    }
+
+    #[must_use]
+    pub fn handle(&self) -> SignalsHandle {
+        SignalsHandle
+    }
+
+    /// Waits for the first signal. Empty after the handle closes.
+    pub fn forever(&mut self) -> impl Iterator<Item = i32> {
+        let signal = SIGNAL.lock().unwrap_or_else(PoisonError::into_inner);
+        let signal = SIGNAL_CHANGED.wait_while(signal, |signal| *signal == Some(0));
+        (*signal.unwrap_or_else(PoisonError::into_inner)).into_iter()
+    }
+}
+
+impl SignalsHandle {
+    /// Windows handles the next event itself: it ends the process.
+    pub fn close(&self) {
+        set_signal(|signal| *signal = None);
     }
 }
 
