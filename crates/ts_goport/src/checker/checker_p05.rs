@@ -674,7 +674,7 @@ impl Checker {
         self.check_variable_like_declaration(node);
     }
 
-    // Go: checker/checker.go:4331 checkClassDeclaration
+    // Go: checker/checker.go:4342 checkClassDeclaration
     pub fn check_class_declaration(&mut self, node: Node) {
         let first_decorator = node
             .modifier_nodes()
@@ -698,6 +698,13 @@ impl Checker {
                 node,
                 diag::A_class_declaration_without_the_default_modifier_must_have_a_name,
                 args![],
+            );
+        }
+        if !self.container_allows_block_scoped_variable(node.parent()) {
+            self.grammar_error_on_node(
+                node,
+                diag::X_0_declarations_can_only_be_declared_inside_a_block,
+                args!["class"],
             );
         }
         self.check_class_like_declaration(node);
@@ -935,8 +942,7 @@ impl Checker {
                 }
                 let source_type_node = tag.class_name();
                 let source_type = self.get_type_from_type_node(source_type_node);
-                let source_name =
-                    get_identifier_from_entity_name_expression(source_type_node.expression());
+                let source_name = get_last_identifier_of_entity_name(source_type_node.type_name());
                 if is_entity_name_expression(base_type_node.expression()) {
                     if self.is_type_identical_to(source_type, base_type) {
                         continue;
@@ -1167,6 +1173,7 @@ impl Checker {
             if !resolved.signatures().is_empty() {
                 let result = self.new_object_type(ObjectFlags::ANONYMOUS, t.symbol());
                 result.set_object_flags(result.object_flags() | ObjectFlags::MEMBERS_RESOLVED);
+                self.get_properties(resolved);
                 ResolvedMembers::of(result.bits()).share_members(resolved);
                 result.set_has_given_members(true);
                 self.keep_sources(result, t, TypeId::NIL, 0);

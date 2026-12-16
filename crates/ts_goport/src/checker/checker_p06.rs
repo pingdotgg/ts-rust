@@ -415,11 +415,16 @@ impl Checker {
                 for base_type in self.get_base_types(t) {
                     let base_with_this =
                         self.get_type_with_this_argument(base_type, t.this_type(), false);
+                    let message = if base_type.flags().intersects(TypeFlags::TYPE_PARAMETER) {
+                        diag::Interface_0_cannot_extend_type_parameter_1
+                    } else {
+                        diag::Interface_0_incorrectly_extends_interface_1
+                    };
                     self.check_type_assignable_to(
                         type_with_this,
                         base_with_this,
                         first_interface_declaration.name(),
-                        Some(diag::Interface_0_incorrectly_extends_interface_1),
+                        Some(message),
                     );
                 }
                 self.check_index_constraints(t, symbol, false /*isStaticIndex*/);
