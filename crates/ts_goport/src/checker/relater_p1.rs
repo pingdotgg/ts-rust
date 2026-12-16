@@ -2266,28 +2266,34 @@ impl Checker {
 
     // PORT: the second half of Go `getRecursionIdentityTarget`. Go calls
     // itself. The modifiers type of a circular mapped type can be the type
-    // itself, and then the Go stack ends: it has at most 2^29 bytes, and a
-    // frame of this function has 2^5. A chain of new types ends before that,
-    // at the limit of instantiations.
+    // itself, and then the Go stack ends. A walk that makes new types ends at
+    // the limit of instantiations, after up to 5 million steps.
     #[inline(never)]
     fn get_recursion_identity_target_of_mapped_type(&mut self, mut t: TypeId) -> TypeId {
-        for _ in 0..1 << 24 {
-            if t.flags().intersects(TypeFlags::INDEXED_ACCESS) {
-                t = t.as_indexed_access_type().object_type();
-                continue;
-            }
-            if !t.object_flags().contains(ObjectFlags::INSTANTIATED_MAPPED) {
+        // A type of the walk, to find a circle.
+        let mut seen = TypeId::NIL;
+        for step in 1_u64.. {
+            t = if t.flags().intersects(TypeFlags::INDEXED_ACCESS) {
+                t.as_indexed_access_type().object_type()
+            } else if t.object_flags().contains(ObjectFlags::INSTANTIATED_MAPPED) {
+                let target = self.get_modifiers_type_from_mapped_type(t);
+                if target.is_nil()
+                    || target.symbol().is_nil()
+                        && !(target.flags().intersects(TypeFlags::INTERSECTION)
+                            && target.types().into_iter().any(|t| t.symbol().is_some()))
+                {
+                    return t;
+                }
+                target
+            } else {
                 return t;
+            };
+            if t == seen {
+                break;
             }
-            let target = self.get_modifiers_type_from_mapped_type(t);
-            if target.is_nil()
-                || target.symbol().is_nil()
-                    && !(target.flags().intersects(TypeFlags::INTERSECTION)
-                        && target.types().into_iter().any(|t| t.symbol().is_some()))
-            {
-                return t;
+            if step.is_power_of_two() {
+                seen = t;
             }
-            t = target;
         }
         crate::core::go_panic("stack overflow".to_string())
     }
