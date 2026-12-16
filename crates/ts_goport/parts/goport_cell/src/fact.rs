@@ -118,7 +118,7 @@ impl<'a, T: Word> FactIn<'a, T> {
     #[inline(always)]
     #[must_use]
     pub fn is_held(self) -> bool {
-        self.load() >= cost::FIRST
+        self.load() > cost::MAX_VALUE
     }
 
     /// The cost of the value, when it took many steps.
@@ -374,9 +374,10 @@ pub fn commit(group: &mut [Write<'_>], fill: impl FnOnce()) -> bool {
         }
     }
     pause_at(Place::Taken);
-    let shared = Shared::new();
-    fill();
-    drop(shared);
+    {
+        let _all = Shared::new();
+        fill();
+    }
     for write in &group[..taken] {
         write.fact.store(write.value);
         pause_at(Place::Values);

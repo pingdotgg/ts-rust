@@ -4,8 +4,9 @@ use super::checker_p32::as_strs;
 use super::relater_p2::last_parameter;
 use super::shared_rules::Doubt;
 use crate::diagnostics::Message;
+use crate::gostd::strings::memmem;
 use crate::prelude::*;
-use smallvec::SmallVec;
+use goport_cell::small::SmallVec;
 use std::borrow::Cow;
 
 impl Checker {
@@ -1186,7 +1187,7 @@ impl Checker {
                 let mut s = seg;
                 let mut p = pos;
                 loop {
-                    if let Some(d) = memchr::memmem::find(&get_source_text(s)[p..], delim) {
+                    if let Some(d) = memmem::find(&get_source_text(s)[p..], delim) {
                         p += d;
                         break;
                     }
@@ -1237,7 +1238,7 @@ impl Checker {
         {
             return t;
         }
-        self.get_template_literal_type(&[Name::EMPTY, Name::EMPTY], &[t])
+        self.get_template_literal_type(&["", ""], &[t])
     }
 
     // Go: checker/relater.go:2510 isValidTypeForTemplateLiteralPlaceholder
@@ -1407,11 +1408,12 @@ pub struct Relater {
     pub related_info: RelatedInfo,
     /// The keys, and when the comparison of each one began.
     pub maybe_keys: Vec<(RelationKey, Time)>,
-    // PORT: perf. Go keeps the set in sync with `maybeKeys` at all times.
-    // Here it is empty while `maybe_keys.len() <= MAYBE_KEYS_SCAN_LIMIT` and
-    // holds exactly the stack keys above that. Use `maybe_key_time`,
-    // `push_maybe_key` and `truncate_maybe_keys`, not the fields directly.
-    pub maybe_keys_set: RelationKeySet,
+    // PORT: perf. Go `maybeKeysSet`, with the place of each key in
+    // `maybe_keys`. Go keeps it in sync at all times. Here it is empty while
+    // `maybe_keys.len() <= MAYBE_KEYS_SCAN_LIMIT` and holds exactly the stack
+    // keys above that. Use `maybe_key_time`, `push_maybe_key` and
+    // `truncate_maybe_keys`, not the fields directly.
+    pub maybe_key_places: RelationKeyPlaces,
     pub source_stack: Vec<TypeId>,
     pub target_stack: Vec<TypeId>,
     // PORT: perf. Not in Go. `stack_recursion_key` of a prefix of
@@ -1426,8 +1428,11 @@ pub struct Relater {
     pub expanding_flags: ExpandingFlags,
     pub overflow: bool,
     pub relation_count: i32,
+    /// Not in Go, for a store: the deepest level at which a part of the
+    /// running comparison has failed (`Checker::failed_at`).
+    pub deepest_failure: usize,
     /// Not in Go: the texts of `Checker::relation_text` in this run.
-    pub texts: FxHashMap<(u32, u32), (u64, [String; 2])>,
+    pub texts: FxHashMap<(u32, u32), (u64, Rc<[String; 2]>)>,
     /// Not in Go, for `Checker::settle_doubt`: the flags of the checker before
     /// this comparison. Set in a store (`Checker::related_in_run`).
     pub flags_before: RelationComparisonResult,
@@ -1437,7 +1442,7 @@ pub struct Relater {
 }
 
 // PORT: perf. Up to this many maybe keys, membership is a linear scan of
-// `maybe_keys` and `maybe_keys_set` stays empty. The stack is almost always
+// `maybe_keys` and `maybe_key_places` stays empty. The stack is almost always
 // this small, and the scan is cheaper than the hash probe and the set writes.
 const MAYBE_KEYS_SCAN_LIMIT: usize = 16;
 
@@ -1448,15 +1453,15 @@ const MAYBE_KEYS_SET_KEEP_CAPACITY: usize = 256;
 // Empties the maybe keys set. Drops a large allocation instead of keeping it,
 // so an empty set never holds more than the keep capacity.
 #[inline(always)]
-fn clear_maybe_keys_set(set: &mut RelationKeySet) {
+fn clear_maybe_key_places(places: &mut RelationKeyPlaces) {
     // Clearing an empty set still costs time in its capacity.
-    if set.is_empty() {
+    if places.is_empty() {
         return;
     }
-    if set.capacity() > MAYBE_KEYS_SET_KEEP_CAPACITY {
-        *set = RelationKeySet::default();
+    if places.capacity() > MAYBE_KEYS_SET_KEEP_CAPACITY {
+        *places = RelationKeyPlaces::default();
     } else {
-        set.clear();
+        places.clear();
     }
 }
 
@@ -1476,10 +1481,11 @@ impl Relater {
     // The result is the start of the comparison that has the key.
     #[inline]
     pub fn maybe_key_time(&self, key: &RelationKey) -> Option<Time> {
-        if self.maybe_keys.len() > MAYBE_KEYS_SCAN_LIMIT && !self.maybe_keys_set.contains(key) {
-            return None;
-        }
-        let found = self.maybe_keys.iter().find(|maybe| maybe.0 == *key)?;
+        let found = if self.maybe_keys.len() <= MAYBE_KEYS_SCAN_LIMIT {
+            self.maybe_keys.iter().find(|maybe| maybe.0 == *key)?
+        } else {
+            &self.maybe_keys[*self.maybe_key_places.get(key)? as usize]
+        };
         Some(found.1)
     }
 
@@ -1491,11 +1497,11 @@ impl Relater {
         self.maybe_keys.push((key, time));
         let len = self.maybe_keys.len();
         if len == MAYBE_KEYS_SCAN_LIMIT + 1 {
-            for &(key, _) in &self.maybe_keys {
-                self.maybe_keys_set.insert(key, ());
+            for (place, &(key, _)) in self.maybe_keys.iter().enumerate() {
+                self.maybe_key_places.insert(key, place as u32);
             }
         } else if len > MAYBE_KEYS_SCAN_LIMIT {
-            self.maybe_keys_set.insert(key, ());
+            self.maybe_key_places.insert(key, len as u32 - 1);
         }
         self.debug_check_maybe_keys();
     }
@@ -1507,10 +1513,10 @@ impl Relater {
     #[inline(always)]
     pub fn truncate_maybe_keys(&mut self, maybe_start: usize) {
         if maybe_start <= MAYBE_KEYS_SCAN_LIMIT {
-            clear_maybe_keys_set(&mut self.maybe_keys_set);
+            clear_maybe_key_places(&mut self.maybe_key_places);
         } else {
             for (key, _) in &self.maybe_keys[maybe_start..] {
-                self.maybe_keys_set.remove(key);
+                self.maybe_key_places.remove(key);
             }
         }
         self.maybe_keys.truncate(maybe_start);
@@ -1520,14 +1526,12 @@ impl Relater {
     fn debug_check_maybe_keys(&self) {
         if cfg!(debug_assertions) {
             if self.maybe_keys.len() <= MAYBE_KEYS_SCAN_LIMIT {
-                debug_assert!(self.maybe_keys_set.is_empty());
+                debug_assert!(self.maybe_key_places.is_empty());
             } else {
-                debug_assert_eq!(self.maybe_keys_set.len(), self.maybe_keys.len());
-                debug_assert!(
-                    self.maybe_keys
-                        .iter()
-                        .all(|(key, _)| self.maybe_keys_set.contains(key))
-                );
+                debug_assert_eq!(self.maybe_key_places.len(), self.maybe_keys.len());
+                debug_assert!(self.maybe_keys.iter().enumerate().all(|(place, (key, _))| {
+                    self.maybe_key_places.get(key) == Some(&(place as u32))
+                }));
             }
         }
     }
@@ -1569,7 +1573,7 @@ impl Checker {
             error_chain,
             related_info,
             maybe_keys,
-            maybe_keys_set,
+            maybe_key_places,
             source_stack,
             target_stack,
             source_ids,
@@ -1580,6 +1584,7 @@ impl Checker {
             expanding_flags,
             overflow,
             relation_count,
+            deepest_failure,
             texts,
             // The next user sets them first.
             flags_before: _,
@@ -1590,7 +1595,7 @@ impl Checker {
         related_info.clear();
         maybe_keys.clear();
         // PORT: resetMaybeStack usually removed every key already.
-        clear_maybe_keys_set(maybe_keys_set);
+        clear_maybe_key_places(maybe_key_places);
         source_stack.clear();
         target_stack.clear();
         source_ids.clear();
@@ -1601,6 +1606,7 @@ impl Checker {
         *expanding_flags = ExpandingFlags::NONE;
         *overflow = false;
         *relation_count = 0;
+        *deepest_failure = 0;
         if !texts.is_empty() {
             *texts = FxHashMap::default();
         }

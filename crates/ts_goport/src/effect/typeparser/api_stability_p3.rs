@@ -5,7 +5,7 @@
 use crate::effect::typeparser::checker_integration::{self as known, MappedPart};
 use crate::effect::typeparser::*;
 use crate::prelude::*;
-use smallvec::SmallVec;
+use goport_cell::small::SmallVec;
 
 impl ApiStabilitySession {
     // Go: typeparser/api_stability.go apiStabilityAnalysis.collectObjectSurface

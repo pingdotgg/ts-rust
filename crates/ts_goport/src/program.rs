@@ -291,7 +291,7 @@ impl CheckerPool {
     /// instance) ends.
     #[cfg(target_family = "wasm")]
     fn stop(self) -> Vec<std::thread::JoinHandle<()>> {
-        drop(self.checkers);
+        self.checkers.into_iter().for_each(InlineChecker::release);
         Vec::new()
     }
 }
@@ -748,6 +748,11 @@ thread_local! {
 // program's slot, because the cache is borrowed.
 fn with_tables<R>(f: impl FnOnce(&VersionTables) -> R) -> R {
     let program = prog();
+    // SIZE: the two arms below give each caller two copies of its `f`. A
+    // lock costs nothing with one thread, so the module needs no cache.
+    if cfg!(target_family = "wasm") {
+        return f(&held_tables(program));
+    }
     let slot = match &state_of(program).tables {
         TablesSlot::Leaked(tables) => return f(tables),
         TablesSlot::Version(slot) => slot,
@@ -823,6 +828,7 @@ impl Deref for HeldTables {
 /// The tables of `program`: this thread's copy when it holds one, else the
 /// ones in its slot. Panics when the program is released and this thread
 /// holds no copy, as `with_tables`.
+#[cfg_attr(target_family = "wasm", inline(never))]
 fn held_tables(program: &'static GoProgram) -> HeldTables {
     let slot = match &state_of(program).tables {
         TablesSlot::Leaked(tables) => return HeldTables::Leaked(tables),
@@ -2950,6 +2956,16 @@ impl InlineChecker {
             InlineChecker::Released => panic!("checker {index} used after its release"),
         }
     }
+
+    /// Drops the checker and frees its tables.
+    fn release(self) {
+        if let InlineChecker::Made(mut checker) = self {
+            checker.free_shared_tables();
+            // Not `drop(checker)`: a `Box` drops nothing in the module that
+            // npm/wasm ships (scripts/wasm/std.patch).
+            drop(*checker);
+        }
+    }
 }
 
 /// wasm: drops checker `index` of the current program's pool, as its
@@ -2965,8 +2981,10 @@ pub fn release_checker(index: usize) {
         Some(std::mem::replace(slot, InlineChecker::Released))
     });
     // The drop runs outside the pool borrow.
-    if let Some(InlineChecker::Busy) = slot {
-        panic!("checker {index} released while in use");
+    match slot {
+        Some(InlineChecker::Busy) => panic!("checker {index} released while in use"),
+        Some(slot) => slot.release(),
+        None => {}
     }
 }
 

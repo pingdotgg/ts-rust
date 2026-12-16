@@ -1,10 +1,10 @@
 //! Port of typescript-go `internal/checker/checker.go` lines 26861-27804.
 
+use super::checker_p32::as_strs;
 use crate::diagnostics::Message;
 use crate::jsnum::Number;
 use crate::prelude::*;
-use goport_cell::writers::allow;
-use smallvec::SmallVec;
+use goport_cell::small::SmallVec;
 
 /// The flags of the types whose base constraint Go
 /// `getBaseConstraintOfType` resolves (with generic tuple types).
@@ -1052,7 +1052,7 @@ impl Checker {
             }
             if known.is_nil() {
                 // Before the value: other threads read both.
-                allow(|| t.set_base_constraint_depth(depth.min(TESTED_LEVEL) as u8));
+                t.set_base_constraint_depth(depth.min(TESTED_LEVEL) as u8);
             }
         }
         if self.get(t.resolved_base_constraint()).is_nil() {
@@ -1151,7 +1151,7 @@ impl Checker {
             }
             if constraints.len() == types.len() {
                 let texts = t.as_template_literal_type().texts();
-                return self.get_template_literal_type(&texts, &constraints);
+                return self.get_template_literal_type(&as_strs(&texts), &constraints);
             }
             return self.string_type;
         } else if flags.intersects(TypeFlags::STRING_MAPPING) {

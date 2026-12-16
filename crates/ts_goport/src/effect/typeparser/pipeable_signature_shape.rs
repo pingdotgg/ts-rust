@@ -5,7 +5,7 @@
 use crate::effect::typeparser::checker_integration as known;
 use crate::effect::typeparser::*;
 use crate::prelude::*;
-use smallvec::SmallVec;
+use goport_cell::small::SmallVec;
 
 /// Go `pipeableShapeMaxDepth`, `pipeableShapeMaxWork` and
 /// `pipeableShapeMaxUnionSearch`.

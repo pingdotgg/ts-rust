@@ -1899,6 +1899,9 @@ impl Checker {
         }
         if self.frames.values.is_idle() {
             self.job.keep_changes();
+            // PERF: see `drop_ended_resolutions`. What other statements have
+            // left says nothing here.
+            self.type_resolutions.clear();
         }
         let mark = self.job.changes();
         let lookups = lookup_count();
@@ -1914,11 +1917,11 @@ impl Checker {
             let is_late = self.checking_file.is_nil() && self.frames.values.is_idle();
             let statement = self.frames.values.begin_statement(is_last || is_late);
             run(self);
+            let low = self.low();
             #[cfg(feature = "stress")]
             if round == 0 && goport_cell::stress::loses_statement() {
                 self.frames.values.lose();
             }
-            let low = self.low();
             if self.end_quiet_statement(&statement)
                 || !self.end_statement(statement)
                 // Nobody asks for its errors any more.
@@ -2324,8 +2327,11 @@ impl Checker {
             _ => {
                 let slot = Instantiation(key, 0);
                 let t = self.get_private(slot);
+                if t.is_nil() {
+                    return (t, 0);
+                }
                 let depth = match self.frames.values.place(slot.code()) {
-                    Some(Place::Instantiation(slot)) if t.is_some() => slot.1,
+                    Some(Place::Instantiation(slot)) => slot.1,
                     _ => 0,
                 };
                 (t, depth)
