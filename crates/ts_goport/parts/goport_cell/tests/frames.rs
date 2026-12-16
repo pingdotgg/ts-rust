@@ -312,6 +312,14 @@ impl Thread<'_> {
     fn finish(&mut self, i: u32, value: Thing) -> Thing {
         let place = self.world.slots[i as usize];
         let is_alone = self.frames.is_alone(code(i));
+        // It has lost, also with an equal value: what it has made can refer to
+        // an object that it has dropped for that one.
+        if is_alone && self.frames.low() != FINAL {
+            let known = self.load(place);
+            if known.is_some() {
+                return self.lose_running(known);
+            }
+        }
         if is_alone || self.frames.low() == FINAL {
             self.pause();
             let known = self.publish_one(place, value);
@@ -834,7 +842,7 @@ fn a_value_does_not_go_out_inside_of_a_computation_of_the_same_place() {
     }
 }
 
-/// A long run: see the start of the file.
+/// A long run: see the start of the file. `STRESS_SEED`: the first program.
 #[test]
 #[ignore = "it takes as long as you say"]
 fn stress() {
@@ -843,7 +851,8 @@ fn stress() {
     goport_cell::stress::set_pauses(1, 0);
     let end = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
     let mut all = Count::default();
-    let mut seed = 1_000;
+    let first = std::env::var("STRESS_SEED").map_or(1_000, |s| s.parse().unwrap());
+    let mut seed = first;
     while std::time::Instant::now() < end {
         seed += 1;
         let mut random = Random(seed);
@@ -856,5 +865,5 @@ fn stress() {
         all.mixed += count.mixed;
         all.statements += count.statements;
     }
-    println!("{} programs, {all:?}", seed - 1_000);
+    println!("{} programs, {all:?}", seed - first);
 }
