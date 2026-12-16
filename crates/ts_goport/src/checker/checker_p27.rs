@@ -1284,10 +1284,12 @@ impl Checker {
     /// mapped type too, or has one, these calls are nested.
     #[inline]
     fn is_generic_key_type(&mut self, t: TypeId) -> bool {
-        if t.object_flags().intersects(ObjectFlags::MAPPED)
-            || (t.flags()).intersects(TypeFlags::UNION_OR_INTERSECTION | TypeFlags::SUBSTITUTION)
-                && self.get(GenericKind(t)) == ObjectFlags::NONE
-        {
+        let can_nest = self.is_stopped.is_some()
+            && (t.object_flags().intersects(ObjectFlags::MAPPED)
+                || (t.flags())
+                    .intersects(TypeFlags::UNION_OR_INTERSECTION | TypeFlags::SUBSTITUTION)
+                    && self.get(GenericKind(t)) == ObjectFlags::NONE);
+        if can_nest {
             return self.is_generic_key_type_nested(t);
         }
         self.is_generic_index_type(t)
@@ -1299,9 +1301,8 @@ impl Checker {
     #[inline(never)]
     fn is_generic_key_type_nested(&mut self, t: TypeId) -> bool {
         self.generic_mapped_depth += 1;
-        let is_endless = self.generic_mapped_depth > 1
-            && self.is_stopped.is_some()
-            && (self.generic_mapped_depth > 100 || self.is_canceled());
+        let is_endless = self.generic_mapped_depth > 100
+            || self.generic_mapped_depth > 1 && self.is_canceled();
         if is_endless {
             self.reach_limit();
         }

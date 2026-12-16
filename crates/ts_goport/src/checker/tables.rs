@@ -22,6 +22,7 @@ use goport_cell::list::Word;
 use goport_cell::map::HMap;
 use goport_cell::shared::{HandleSet, pair};
 use goport_cell::store_only::StoreOnly;
+use goport_cell::writers::allow;
 use std::hash::Hash;
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
@@ -161,12 +162,12 @@ impl<K: Key, V: Word> Shared<K, V> {
     /// has. A nil value changes nothing: `get` gives `None` for it.
     #[must_use = "the key can have another value"]
     pub fn insert(&self, heap: &Bump, key: K, value: V) -> V {
-        V::from_bits(insert(&self.entries, heap, key.words(), 0, value.to_bits()))
+        V::from_bits(insert(&self.entries, heap, key.words(), value.to_bits()))
     }
 
     /// The place of the value of `key`, for `fact::commit`.
     pub fn fact(&self, heap: &Bump, key: K) -> Fact {
-        entry(&self.entries, heap, key.words(), 0, NIL).value()
+        entry(&self.entries, heap, key.words(), NIL).value()
     }
 }
 
@@ -184,17 +185,11 @@ fn find(entries: &HandleSet<Entry>, key: [u64; 2]) -> u32 {
 }
 
 #[inline(never)]
-fn insert(
-    entries: &HandleSet<Entry>,
-    heap: &Bump,
-    key: [u64; 2],
-    depth: u32,
-    value: u32,
-) -> u32 {
+fn insert(entries: &HandleSet<Entry>, heap: &Bump, key: [u64; 2], value: u32) -> u32 {
     if value == NIL {
         return NIL;
     }
-    let fact = entry(entries, heap, key, depth, value).value();
+    let fact = entry(entries, heap, key, value).value();
     match fact.published() {
         NIL => fact.publish(value),
         first => first,
@@ -258,19 +253,21 @@ impl Instantiations {
     #[must_use]
     pub fn fact(&self, heap: &Bump, key: CacheHashKey, depth: u8) -> Option<Fact> {
         let shared = self.shared.get()?;
-        let depth = u32::from(depth);
-        Some(entry(&shared.entries, heap, key.words(), depth, NIL).value())
+        let entry = entry(&shared.entries, heap, key.words(), NIL);
+        if depth > 0 {
+            // Before the value, so who finds that finds this.
+            allow(|| entry.set_depth(u32::from(depth)));
+        }
+        Some(entry.value())
     }
 
     /// `Table::insert`.
     #[inline]
     #[must_use = "the key can have another value"]
     pub fn insert(&mut self, heap: &Bump, key: CacheHashKey, depth: u8, value: TypeId) -> TypeId {
-        match self.shared.get() {
-            Some(shared) => {
-                let (depth, value) = (u32::from(depth), value.to_bits());
-                TypeId::from_bits(insert(&shared.entries, heap, key.words(), depth, value))
-            }
+        match self.fact(heap, key, depth) {
+            Some(fact) if value.is_some() => TypeId::from_bits(fact.publish(value.to_bits())),
+            Some(_) => value,
             None => {
                 let old = self.own.insert(key, (value, depth));
                 lazy::replaces(old.map_or(TypeId::NIL, |old| old.0), value);
@@ -293,19 +290,12 @@ fn find_entry(entries: &HandleSet<Entry>, key: [u64; 2]) -> Entry {
     entries.find(hash(key), |entry| entry.has(key))
 }
 
-/// The entry of `key`. A new one gets `depth` and `value`.
-fn entry(
-    entries: &HandleSet<Entry>,
-    heap: &Bump,
-    key: [u64; 2],
-    depth: u32,
-    value: u32,
-) -> Entry {
+/// The entry of `key`. A new one gets `value`.
+fn entry(entries: &HandleSet<Entry>, heap: &Bump, key: [u64; 2], value: u32) -> Entry {
     let make = || {
         let new = Entry::alloc(heap);
         new.set_first(key[0]);
         new.set_second(key[1]);
-        new.set_depth(depth);
         new.value().init(value);
         new
     };

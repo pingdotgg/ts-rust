@@ -722,11 +722,8 @@ impl Checker {
         if !object_flags.intersects(ObjectFlags::ANONYMOUS) {
             return false;
         }
-        if !self.open_members.is_empty() && self.is_empty_so_far(t) {
-            return true;
-        }
         if self.shared_rules.empty {
-            return self.has_no_members(t);
+            return self.is_empty_so_far(t) || self.has_no_members(t);
         }
         let resolved = self.get(Members(t));
         let empty = resolved.is_some() && self.is_empty_resolved_type(t, resolved)
