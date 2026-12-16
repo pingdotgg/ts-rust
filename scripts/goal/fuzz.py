@@ -2806,7 +2806,13 @@ STATS = ("Files", "Lines", "Identifiers", "Symbols", "Types", "Instantiations")
 TYPE_NAME = re.compile(rb'"symbolName":"[^"]*"|"display":"(?:[^"\\\\]|\\\\.)*"')
 PRIVATE = re.compile(rb"(?<=#)\d+(?=@#)|(?<=\"pattern@)\d+")  # the id of the class in the inner name of a private member: another number in ours (known)
 GENERATED = re.compile(rb"_\((?:generated|auto)@\d+\)")
+
 CRASH = re.compile(r"panicked at|panic:|fatal error:|internal error|stack overflow|SIG[A-Z]+|goroutine \d+")
+
+
+def mask_generated(text):
+    """The js without the numbers of generated names, and without the inline map (its columns move with the length of a number)."""
+    return re.sub(rb"(?<=sourceMappingURL=data:)\S+", b"", GENERATED.sub(b"_(n)", text)) if GENERATED.search(text) else text
 
 
 class Lab:
@@ -3014,7 +3020,7 @@ def compare_crash(go, our):
     out = []
     if go.out != our.out:
         out.append((key + " (stdout)", "", f"go: {go.out[:600]!r}\n  ours: {our.out[:600]!r}"))
-    files = [n for n in sorted({*go.files, *our.files}) if GENERATED.sub(b"", go.files.get(n, b"-")) != GENERATED.sub(b"", our.files.get(n, b"-"))
+    files = [n for n in sorted({*go.files, *our.files}) if mask_generated(go.files.get(n, b"-")) != mask_generated(our.files.get(n, b"-"))
              and not n.endswith(".map") and "/trace/" not in n]
     if files:
         out.append((key + " (files)", files[0], "\n  ".join(f"{n}: go {len(go.files.get(n, b''))} bytes, ours {len(our.files.get(n, b''))} bytes" for n in files[:8])))
@@ -3062,7 +3068,7 @@ def compare(go, our):
         # Go writes the number of a generated name in the private names of a class without a name. It comes from a counter of
         # all threads, and ours has other numbers (a known difference). The map of such a file has other columns.
         if GENERATED.search(x or b""):
-            x, y = (z and re.sub(rb"(?<=sourceMappingURL=data:)\S+", b"", GENERATED.sub(b"_(n)", z)) for z in (x, y))
+            x, y = (z and mask_generated(z) for z in (x, y))
         elif name.endswith(".map") and GENERATED.search(go.files.get(name[:-4], b"")):
             continue
         kind = name.rsplit(".", 1)[-1]
