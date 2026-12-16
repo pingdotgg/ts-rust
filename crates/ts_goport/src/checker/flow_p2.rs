@@ -5,7 +5,6 @@
 //! functions take `f: &mut FlowState`.
 
 use crate::prelude::*;
-use goport_cell::once::LazyLock;
 use std::borrow::Cow;
 
 impl Checker {
@@ -577,7 +576,7 @@ impl Checker {
             f.ref_key = ref_key;
         }
         let ref_key = f.ref_key;
-        if ref_key == *NON_DOTTED_NAME_CACHE_KEY {
+        if ref_key == NON_DOTTED_NAME_CACHE_KEY {
             // No cache key is generated when binding patterns are in unnarrowable situations
             return FlowType {
                 t: f.declared_type,
@@ -1256,8 +1255,7 @@ pub struct MatchingReferenceMemo {
 }
 
 // Go: checker/flow.go:1651 nonDottedNameCacheKey
-// PORT: Go package var. Read with `*NON_DOTTED_NAME_CACHE_KEY`.
-pub static NON_DOTTED_NAME_CACHE_KEY: LazyLock<CacheHashKey> = LazyLock::new(|| text_key("?"));
+pub const NON_DOTTED_NAME_CACHE_KEY: CacheHashKey = CacheHashKey::special(b'?');
 
 impl Checker {
     // Return the flow cache key for a "dotted name" (i.e. a sequence of identifiers
@@ -1282,7 +1280,7 @@ impl Checker {
         ) {
             return b.hash();
         }
-        *NON_DOTTED_NAME_CACHE_KEY // Reference isn't a dotted name
+        NON_DOTTED_NAME_CACHE_KEY // Reference isn't a dotted name
     }
 
     // Go: checker/flow.go:1665 writeFlowCacheKey

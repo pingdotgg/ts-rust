@@ -1704,7 +1704,7 @@ impl Checker {
         }
         let key = CachedSignatureKey {
             sig: signature,
-            key: *SIGNATURE_KEY_ERASED,
+            key: SIGNATURE_KEY_ERASED,
         };
         let mut erased = self
             .cached_signatures
@@ -1729,7 +1729,7 @@ impl Checker {
         }
         let key = CachedSignatureKey {
             sig: signature,
-            key: *SIGNATURE_KEY_CANONICAL,
+            key: SIGNATURE_KEY_CANONICAL,
         };
         let mut canonical = self
             .cached_signatures
@@ -1778,7 +1778,7 @@ impl Checker {
         }
         let key = CachedSignatureKey {
             sig: signature,
-            key: *SIGNATURE_KEY_BASE,
+            key: SIGNATURE_KEY_BASE,
         };
         if let Some(&cached) = self.cached_signatures.get(&key) {
             if cached.is_some() {

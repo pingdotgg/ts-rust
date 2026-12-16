@@ -190,17 +190,15 @@ impl FlatKey for CachedSignatureKey {
 }
 
 // Go: checker/checker.go:180 SignatureKeyErased
-// PORT: Go package vars become lazily computed statics. Read with
-// `*SIGNATURE_KEY_ERASED`.
-pub static SIGNATURE_KEY_ERASED: LazyLock<CacheHashKey> = LazyLock::new(|| text_key("-"));
+pub const SIGNATURE_KEY_ERASED: CacheHashKey = CacheHashKey::special(b'-');
 // Go: checker/checker.go:181 SignatureKeyCanonical
-pub static SIGNATURE_KEY_CANONICAL: LazyLock<CacheHashKey> = LazyLock::new(|| text_key("*"));
+pub const SIGNATURE_KEY_CANONICAL: CacheHashKey = CacheHashKey::special(b'*');
 // Go: checker/checker.go:182 SignatureKeyBase
-pub static SIGNATURE_KEY_BASE: LazyLock<CacheHashKey> = LazyLock::new(|| text_key("#"));
+pub const SIGNATURE_KEY_BASE: CacheHashKey = CacheHashKey::special(b'#');
 // Go: checker/checker.go:183 SignatureKeyInner
-pub static SIGNATURE_KEY_INNER: LazyLock<CacheHashKey> = LazyLock::new(|| text_key("<"));
+pub const SIGNATURE_KEY_INNER: CacheHashKey = CacheHashKey::special(b'<');
 // Go: checker/checker.go:184 SignatureKeyOuter
-pub static SIGNATURE_KEY_OUTER: LazyLock<CacheHashKey> = LazyLock::new(|| text_key(">"));
+pub const SIGNATURE_KEY_OUTER: CacheHashKey = CacheHashKey::special(b'>');
 
 // StringMappingKey
 
