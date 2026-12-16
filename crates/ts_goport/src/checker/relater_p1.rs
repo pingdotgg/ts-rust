@@ -1311,6 +1311,7 @@ impl Checker {
             rb.error_node = error_node;
             rb.relation_count = (16_000_000 - relation_size) / 8;
             rb.flags_before = self.reliability_flags;
+            rb.work_before = self.job_order.work;
             if let Some(order) = order {
                 self.begin_order_test(&mut rb, order);
             }
@@ -2380,6 +2381,15 @@ impl Checker {
                 f(t);
             }
         };
+        // The key of an instantiation has the arguments of its alias:
+        // `F<F<T>>` with `type F<T> = T & A` has the same types as `F<T>`.
+        let alias = t.alias();
+        if alias.is_some()
+            && (t.object_flags().intersects(ObjectFlags::INSTANTIATED)
+                || t.flags().intersects(TypeFlags::UNION_OR_INTERSECTION))
+        {
+            alias.type_arguments().into_iter().for_each(&mut give);
+        }
         match t.kind() {
             // A fresh literal has its regular type. A regular type has itself.
             TypeKind::Literal => {
@@ -2470,7 +2480,7 @@ impl Checker {
         }
     }
 
-    fn for_each_mapper_target(m: MapperId, f: &mut dyn FnMut(TypeId)) {
+    pub(crate) fn for_each_mapper_target(m: MapperId, f: &mut dyn FnMut(TypeId)) {
         if m.is_nil() {
             return;
         }
