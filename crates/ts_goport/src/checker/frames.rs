@@ -43,6 +43,8 @@
 //!   is the facts in an object at offset 44.
 //! - `GOPORT_STORE_PAUSE=<seed>`, in a build with the feature `stress`: the
 //!   threads stop at random places (`goport_cell::stress`).
+//! - `GOPORT_STORE_LOSE=<count>`, in the same build: one of `count` statements
+//!   is lost for no reason. It runs again and must find the same errors.
 
 use crate::checker::checker_p01::{
     AssignmentReducedKey, CachedSignatureKey, CachedTypeKey, DiscriminatedContextualTypeKey,
@@ -1709,6 +1711,10 @@ impl Checker {
     /// No other computation runs.
     #[cfg(debug_assertions)]
     pub(super) fn alone<T>(&mut self, compute: impl FnOnce(&mut Self) -> T) -> T {
+        // As each expression does. Else all of them reach the limit together,
+        // also with the costs that they pay (`Checker::expression`).
+        self.instantiation_count = 0;
+        self.infer_memo.checked_expressions += 1;
         let statement = self.frames.values.begin_statement(false);
         let result = compute(self);
         let _ = self.end_statement(statement);
@@ -1884,6 +1890,9 @@ impl Checker {
     }
 
     fn run_shared_statement(&mut self, run: &dyn Fn(&mut Self)) {
+        if self.frames.values.is_lost() {
+            return;
+        }
         if self.frames.values.is_idle() {
             self.job.keep_changes();
         }
@@ -1899,6 +1908,10 @@ impl Checker {
             }
             let statement = self.frames.values.begin_statement(is_last);
             run(self);
+            #[cfg(feature = "stress")]
+            if round == 0 && goport_cell::stress::loses_statement() {
+                self.frames.values.lose();
+            }
             let low = self.low();
             if self.end_quiet_statement(&statement)
                 || !self.end_statement(statement)
@@ -2127,6 +2140,15 @@ impl Checker {
     pub(crate) fn changes_older(&mut self, time: Time) {
         if self.shares() {
             self.frames.values.changes_older(time);
+        }
+    }
+
+    /// A cycle that began at `time` is closed. No computation since then is
+    /// final, also not one around a statement.
+    #[cold]
+    pub(crate) fn close_cycle(&mut self, time: Time) {
+        if self.has_frames() {
+            self.frames.values.close_cycle(time);
         }
     }
 
