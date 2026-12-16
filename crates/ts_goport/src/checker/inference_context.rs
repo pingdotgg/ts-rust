@@ -35,8 +35,9 @@ goport_cell::heap_struct! {
         intra_expression_inference_sites, set_intra_expression_inference_sites:
             List<IntraExpressionInferenceSite> = 60;
         /// When the computation began that makes inferences in it. `FINAL`
-        /// after its end.
-        time, set_time: Time = 64;
+        /// after its end. `shared`: a public type can have a mapper of this
+        /// context.
+        time, set_time: Time = 64, shared;
     }
 
     /// Go `[]*InferenceInfo`: the count, and behind it the infos.

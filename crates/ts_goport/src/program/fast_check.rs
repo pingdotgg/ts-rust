@@ -419,8 +419,10 @@ impl Pass {
             let run = std::panic::AssertUnwindSafe(|| self.run_jobs(me, check));
             if let Err(panic) = std::panic::catch_unwind(run) {
                 let mut state = self.lock();
-                state.panic = Some(panic);
+                // The first one is the reason. The others have waited for it.
+                state.panic.get_or_insert(panic);
                 self.stop(&mut state);
+                goport_cell::shared::give_up();
             }
             return;
         }
@@ -429,6 +431,7 @@ impl Pass {
         // `GOPORT_TRACE=1`.
         if let Err(panic) = crate::core::go_recover(|| self.run_jobs(me, check)) {
             drop(panic);
+            goport_cell::shared::give_up();
             Stats::add_redo(|| format!("checker {me} has a panic"));
             self.stop(&mut self.lock());
         }
@@ -901,12 +904,10 @@ impl Pass {
         let order_shows = errors.iter().any(is_after_other);
         state.order_shows |= order_shows;
         let mut again = Self::files_with_cycles(&mut state);
-        // In Go the check of the file can lose the error, too.
-        let hidden = |e: &&LaterError| {
-            let result = &results[e.file];
-            let mut own = result.own.iter();
-            e.is_public && result.hides_errors && !own.any(|own| is_same(own, &e.error))
-        };
+        // In Go the check of the file can lose the error, too. Also when the job
+        // has it: it can come from a check that the job does only because another
+        // one has the value (the parameters of a function expression).
+        let hidden = |e: &&LaterError| e.is_public && results[e.file].hides_errors;
         again.extend(errors.iter().filter(hidden).map(|error| error.file));
         again.extend((0..results.len()).filter(|&i| results[i].has_lost_hidden));
         for (file, imports) in std::mem::take(&mut state.open_orders) {
