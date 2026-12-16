@@ -923,7 +923,8 @@ impl Checker {
             return t;
         }
         let known = t.resolved_base_constraint();
-        if known.is_some() {
+        let is_short = usize::from(t.base_constraint_depth()) < TESTED_LEVEL;
+        if known.is_some() && (is_short || !self.shared_rules.depth) {
             return known;
         }
         self.base_constraint_in_chain(t, &mut ConstraintChain::default())
@@ -934,9 +935,9 @@ impl Checker {
     /// In Go the value depends on where the chain began: from level 10 on
     /// (28071) it ends at an identity that repeats, but a value that is known
     /// ends it at once (28053). So a value whose chain was cut is only for the
-    /// file that asked for it, and a chain that comes to level 10 below a
-    /// value of another file makes it again (rule `depth`). `start_file` gives
-    /// the next file the values from before.
+    /// file that asked for it, and a chain that comes to level 10 in a value of
+    /// another file makes it again (rule `depth`). `start_file` gives the next
+    /// file the values from before.
     fn base_constraint_in_chain(&mut self, t: TypeId, chain: &mut ConstraintChain) -> TypeId {
         if !has_base_constraint(t) {
             return t;
@@ -948,8 +949,7 @@ impl Checker {
         let level = chain.stack.len();
         if known.is_some() {
             let deepest = level + usize::from(t.base_constraint_depth());
-            if level == 0
-                || deepest < TESTED_LEVEL
+            if deepest < TESTED_LEVEL
                 || known == self.circular_constraint_type
                 || self.is_of_this_file(t)
                 || self.constraints_of_file.contains_key(&t)
@@ -988,9 +988,6 @@ impl Checker {
         } else {
             // More than `CUT` at each level above.
             chain.deepest = level + CUT;
-            if self.shared_rules.depth {
-                self.import_decides(t);
-            }
         }
         if entered && !self.pop_type_resolution() {
             if t.flags().intersects(TypeFlags::TYPE_PARAMETER) {
@@ -1027,6 +1024,10 @@ impl Checker {
             constraint = self.no_constraint_type;
         }
         let depth = (chain.deepest - level).min(CUT);
+        if self.shared_rules.depth && level == 0 && depth >= TESTED_LEVEL {
+            // A longer chain in the import can have cut this one.
+            self.import_decides(t);
+        }
         chain.deepest = chain.deepest.max(deepest);
         if t.resolved_base_constraint() == known {
             if self.shared_rules.depth && (known.is_some() || depth == CUT) {

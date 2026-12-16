@@ -83,6 +83,16 @@ rules! {
     /// A file does not use a base constraint of another file where a cut could
     /// decide it (`Checker::base_constraint_in_chain`).
     depth,
+    /// The value of a declaration of another file does not have the order of
+    /// this file (`Checker::nesting_for_other_file`).
+    // PERF: +3% to +10% instructions of fast mode in the t3 projects: a second
+    // check there costs 3 G instructions, for the types.
+    values,
+    /// The types of an import can have the order of its own check
+    /// (`Checker::import_with`).
+    // PERF: +5% to +15% instructions in the t3 projects, as `values`, and
+    // t3-server needs 4.0 instead of 2.4 s: its second checks come last.
+    imports,
 }
 
 impl SharedRules {
@@ -345,6 +355,7 @@ impl Checker {
     pub fn start_file(&mut self, file: Node) {
         self.file_in_check = file;
         self.deciding_imports.borrow_mut().clear();
+        self.disturbed_files.borrow_mut().clear();
         if self.checks_again {
             // As Go: all files of this checker come in the order of Go.
             self.has_checked_file = true;
@@ -438,6 +449,8 @@ impl Checker {
             // The value of a declaration has the order of its own file.
             let mut imports = self.deciding_imports.borrow_mut();
             imports.extend(self.files_in_evaluation());
+            let mut disturbed = self.disturbed_files.borrow_mut();
+            disturbed.extend(self.files_in_evaluation());
         }
     }
 
@@ -492,7 +505,7 @@ impl Checker {
         let t = stack[stack.len() - 1];
         let nesting = match is_nested {
             true if !self.shared_rules.nesting => Nesting::Yes,
-            true if self.files_in_evaluation().next().is_some() => {
+            true if self.shared_rules.values && self.files_in_evaluation().next().is_some() => {
                 self.nesting_for_other_file(t, stack, max_depth)
             }
             true => self.nesting(t, stack, max_depth),
@@ -647,7 +660,7 @@ impl Checker {
     /// that comes after the declarations of all names in `t` can make `t`. So
     /// there is none when this file has one of them.
     fn last_import_of(&self, t: TypeId) -> Node {
-        if self.checks_again || t.number() <= self.start_type_count {
+        if !self.shared_rules.imports || self.checks_again || t.number() <= self.start_type_count {
             return Node::NIL;
         }
         let mut last = Node::NIL;
@@ -682,6 +695,10 @@ impl Checker {
     /// `first_decides` when an import can have given `t` another value or
     /// another place.
     pub fn import_decides(&self, t: TypeId) {
+        let import = self.last_import_of(t);
+        if import.is_some() {
+            self.disturbed_files.borrow_mut().push(import);
+        }
         if self.import_with(t).is_some() {
             self.order_decides(&[&[t]]);
         }

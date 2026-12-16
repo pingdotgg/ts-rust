@@ -175,7 +175,8 @@ struct State {
     has_errors: bool,
     /// The global diagnostics that the checkers found.
     globals: Vec<Diagnostic>,
-    /// The files in which each checker reported an error before their check.
+    /// The files in which each checker reported an error before their check, or
+    /// gave a declaration a value that their own check can give another one.
     asked: Vec<FxHashSet<usize>>,
     /// The pass ends without a result.
     stopped: bool,
@@ -246,6 +247,7 @@ impl Pass {
     /// The errors of a file must come from a checker that reported none in it
     /// before. A type of the file that another file asks for first can have
     /// other errors, and in Go they show only when one checker has both files.
+    /// So it is with a value that has the order of another file.
     fn next(&self, me: usize) -> Option<(usize, bool)> {
         let mut state = self.lock();
         if state.stopped {
@@ -287,40 +289,27 @@ impl Pass {
         let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             // True until the checker has checked a file.
             let mut is_new = true;
-            while let Some((i, renews)) = self.next(me) {
-                let mut needs_new_checker =
-                    renews || with_checker_at(me, |checker| checker.leaves_order.get());
-                let mut again = false;
-                let mut imports = Vec::new();
-                loop {
-                    if needs_new_checker && !is_new {
-                        renew_checker(me);
-                    }
-                    let ends = with_checker_at(me, |checker| {
-                        checker.checks_again = again;
-                        for import in std::mem::take(&mut imports) {
-                            check(checker, self.files[import]);
-                        }
-                        self.check_file(me, checker, i, check)
-                    });
+            let mut again = Vec::new();
+            loop {
+                if self.checks_again_now(me, &again) {
+                    renew_checker(me);
                     is_new = false;
-                    if ends {
-                        break;
-                    }
-                    imports = with_checker_at(me, |checker| {
-                        let imports = checker.deciding_imports.take().into_iter();
-                        let mut imports: Vec<usize> = imports
-                            .filter_map(|file| self.position[file.file_index()])
-                            .filter(|&import| import < i)
-                            .collect();
-                        imports.sort_unstable();
-                        imports.dedup();
-                        imports
-                    });
-                    needs_new_checker = true;
-                    again = true;
+                    self.check_again(me, std::mem::take(&mut again), check, &mut mine);
                 }
-                mine.push(self.files[i]);
+                let Some((i, renews)) = self.next(me) else {
+                    break;
+                };
+                if !is_new && (renews || with_checker_at(me, |checker| checker.leaves_order.get()))
+                {
+                    renew_checker(me);
+                }
+                is_new = false;
+                if with_checker_at(me, |checker| self.check_file(me, checker, i, check)) {
+                    mine.push(self.files[i]);
+                } else {
+                    let imports = with_checker_at(me, |checker| checker.deciding_imports.take());
+                    again.push((i, imports));
+                }
             }
             // PERF (sched): the declaration diagnostics of this checker's
             // files, while others still check. `get_declaration_diagnostics`
@@ -339,8 +328,53 @@ impl Pass {
         }
     }
 
-    /// Checks file `i`. False when it needs a new checker: an answer depends
-    /// on the files that this one checked before.
+    /// Is it time for the second checks of checker `me`?
+    ///
+    // PERF: they need a new checker, which makes the types again: 3 G
+    // instructions in t3-server. The files that only this checker takes need
+    // the same types (`Split::kept`), so their second checks wait for each
+    // other: t3-server 121 to 88 G instructions, 16.0 to 4.2 s.
+    fn checks_again_now(&self, me: usize, again: &[(usize, Vec<Node>)]) -> bool {
+        let state = self.lock();
+        !again.is_empty() && !state.stopped && state.kept[me] == 0
+    }
+
+    /// The second checks of files with a sign, by a new checker, in program
+    /// order. The imports that decide come first, as in Go. Another checker
+    /// has their results.
+    fn check_again(
+        &self,
+        me: usize,
+        again: Vec<(usize, Vec<Node>)>,
+        check: Check,
+        mine: &mut Vec<Node>,
+    ) {
+        // True for a file of `again`, false for an import.
+        let mut files = std::collections::BTreeMap::new();
+        for (i, imports) in again {
+            for import in imports {
+                if let Some(import) = self.position[import.file_index()].filter(|&at| at < i) {
+                    files.entry(import).or_insert(false);
+                }
+            }
+            files.insert(i, true);
+        }
+        with_checker_at(me, |checker| {
+            checker.checks_again = true;
+            for (i, is_again) in files {
+                if is_again {
+                    self.check_file(me, checker, i, check);
+                    mine.push(self.files[i]);
+                } else {
+                    check(checker, self.files[i]);
+                }
+            }
+            checker.checks_again = false;
+        });
+    }
+
+    /// Checks file `i`. False when it needs a second check: an answer depends
+    /// on the files that this checker checked before.
     fn check_file(&self, me: usize, checker: &mut Checker, i: usize, check: Check) -> bool {
         let file = self.files[i];
         let seen = checker.diagnostics.all().len();
@@ -348,6 +382,9 @@ impl Pass {
         checker.limit_decides = false;
         checker.first_file_decides.set(false);
         let diagnostics = check(checker, file);
+        let disturbed = checker.disturbed_files.take().into_iter();
+        let disturbed = disturbed.filter_map(|file| self.position[file.file_index()]);
+        self.lock().asked[me].extend(disturbed);
         if checker.first_file_decides.get() && !checker.checks_again {
             return false;
         }

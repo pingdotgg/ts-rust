@@ -1297,6 +1297,9 @@ pub struct Checker {
     /// The files that decide the first sign of this file. The second check of
     /// this file comes after the check of those that are before it.
     pub deciding_imports: std::cell::RefCell<Vec<Node>>,
+    /// The files with a declaration whose value has the order of this file now.
+    /// Another checker checks them.
+    pub disturbed_files: std::cell::RefCell<Vec<Node>>,
     /// The check of this file made a type that keeps an order of this file.
     /// The next file needs a new checker (`fast_check.rs`).
     pub leaves_order: std::cell::Cell<bool>,
@@ -1735,6 +1738,7 @@ impl Checker {
             file_in_check: Node::NIL,
             checks_again: false,
             deciding_imports: std::cell::RefCell::default(),
+            disturbed_files: std::cell::RefCell::default(),
             leaves_order: std::cell::Cell::new(false),
             relations_of_file: Vec::new(),
             counted_number: 0,
