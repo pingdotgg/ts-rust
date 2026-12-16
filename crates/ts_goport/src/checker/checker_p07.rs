@@ -1051,7 +1051,7 @@ impl Checker {
             if iteration_types.has_types() {
                 if !diags.is_empty() {
                     // The next file finds the types, and gets no error.
-                    self.first_decides();
+                    self.reach_limit();
                     for d in diags {
                         self.add_diagnostic(d);
                     }
@@ -1077,7 +1077,7 @@ impl Checker {
             if iteration_types.has_types() {
                 if !diags.is_empty() {
                     // The next file finds the types, and gets no error.
-                    self.first_decides();
+                    self.reach_limit();
                     for d in diags {
                         self.add_diagnostic(d);
                     }
