@@ -1259,9 +1259,17 @@ impl Checker {
     // finds the member again.
     #[inline]
     pub fn get_literal_type_of_name(&mut self, name: TableKey<'_>) -> TypeId {
-        // PERF: the first byte answers for almost each name.
-        if name.text().as_bytes().first() != INTERNAL_SYMBOL_NAME_PREFIX.as_bytes().first() {
-            return self.get_string_literal_type(name);
+        if is_internal_name(name.text()) {
+            return self.get_literal_type_of_internal_name(name);
+        }
+        self.get_string_literal_type(name)
+    }
+
+    /// The key of the index info for a name with the internal prefix (`get_applicable_index_info_for_name`).
+    #[inline(never)]
+    pub fn get_key_type_of_internal_name(&mut self, name: TableKey<'_>) -> TypeId {
+        if is_late_bound_name(name.text()) {
+            return self.es_symbol_type;
         }
         self.get_literal_type_of_internal_name(name)
     }

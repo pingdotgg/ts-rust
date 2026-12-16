@@ -140,6 +140,12 @@ impl Checker {
             widened_type = self.get_widened_type(left_type);
         }
         let apparent_type = self.get_apparent_type(widened_type);
+        // Go stops in `isConstEnumObjectType` below when this is a global type that is not made yet
+        // (`TypeId::go_read`). PERF: the first test is for the slow path only.
+        if apparent_type != widened_type && apparent_type.is_nil() && !is_private_identifier(right)
+        {
+            crate::core::go_nil_dereference_at(0x4);
+        }
         let is_any_like =
             self.is_type_any(apparent_type) || apparent_type == self.silent_never_type;
         let mut prop = SymbolId::NIL;
@@ -246,7 +252,7 @@ impl Checker {
                 return apparent_type;
             }
             let skip_object_function_property_augment =
-                self.is_const_enum_object_type(apparent_type.go_read(0x4));
+                self.is_const_enum_object_type(apparent_type);
             // PERF: The lookup by the identifier's `Name`
             // compares ids, with no text read.
             prop = self.get_property_of_type_ex(

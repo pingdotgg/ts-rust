@@ -929,11 +929,12 @@ impl Checker {
         t: TypeId,
         name: TableKey<'_>,
     ) -> IndexInfoId {
-        if is_late_bound_name(name.text()) {
-            let es_symbol_type = self.es_symbol_type;
-            return self.get_applicable_index_info(t, es_symbol_type);
-        }
-        let key_type = self.get_literal_type_of_name(name);
+        // PERF: one test of the first byte for a late bound name and for a private one.
+        let key_type = if is_internal_name(name.text()) {
+            self.get_key_type_of_internal_name(name)
+        } else {
+            self.get_string_literal_type(name)
+        };
         self.get_applicable_index_info(t, key_type)
     }
 
