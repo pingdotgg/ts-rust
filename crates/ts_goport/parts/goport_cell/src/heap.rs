@@ -1182,8 +1182,8 @@ impl Bump {
     pub fn alloc_bytes(&self, bytes: usize) -> u32 {
         let units = all_units(bytes);
         #[cfg(any(debug_assertions, feature = "stress"))]
-        if self.owner == 0
-            && let Some(h) = self.places.again(units as u32)
+        if !reuse::is_file(self.owner)
+            && let Some(h) = self.places.again(self.owner, units as u32)
         {
             write_all(h, h + units as u32, 0);
             return h;
@@ -1346,7 +1346,7 @@ impl Bump {
             for first in &self.old_blocks {
                 first.set(NIL);
             }
-            return self.places.free(mark.places, wipe);
+            return self.places.free(self.owner, mark.places, wipe);
         }
         // No current chunk and no old blocks until the end: after the panic
         // below, the freed memory must not be in use.
@@ -1536,7 +1536,7 @@ fn drop_pages(pages: &Pages) {
     while chunk != NIL {
         let (before, n) = (raw::load32(chunk, 0), raw::load32(chunk, 4));
         LIVE_PAGES.fetch_sub(n, Ordering::Relaxed);
-        if pages.owner != 0 && mode != Reuse::Never {
+        if reuse::is_file(pages.owner) && mode != Reuse::Never {
             set_owner((chunk + HEAD) / PAGE_UNITS, n, 0);
             wipe(chunk, chunk + n * PAGE_UNITS);
             if mode != Reuse::Fill {
@@ -1545,8 +1545,8 @@ fn drop_pages(pages: &Pages) {
         }
         chunk = before;
     }
-    if pages.owner == 0 {
-        pages.places.free(0, wipe);
+    if !reuse::is_file(pages.owner) {
+        pages.places.free(pages.owner, 0, wipe);
     }
 }
 

@@ -36,7 +36,7 @@ pub(crate) const fn mode() -> Reuse {
 }
 
 #[cfg(any(debug_assertions, feature = "stress"))]
-pub(crate) use on::{Places, chunk, give_chunk, mode};
+pub(crate) use on::{Places, chunk, give_chunk, is_file, mode};
 
 #[cfg(any(debug_assertions, feature = "stress"))]
 mod on {
@@ -97,8 +97,15 @@ mod on {
     #[derive(Default)]
     pub(crate) struct Places(Mutex<Vec<(u32, u32)>>);
 
-    /// The places that no object has, for each number of units.
-    static FREE: Mutex<BTreeMap<u32, Vec<u32>>> = Mutex::new(BTreeMap::new());
+    /// True for the number of a parsed file. A program and a checker have 0, and
+    /// the objects of one job `u32::MAX` (only a debug build knows them apart).
+    pub(crate) const fn is_file(owner: u32) -> bool {
+        owner != 0 && owner != u32::MAX
+    }
+
+    /// The places that no object has, for each owner that is no file and each
+    /// number of units.
+    static FREE: Mutex<BTreeMap<(u32, u32), Vec<u32>>> = Mutex::new(BTreeMap::new());
 
     /// The chunks of files that are gone: the first page and the pages.
     static CHUNKS: Mutex<Vec<(u32, u32)>> = Mutex::new(Vec::new());
@@ -117,11 +124,11 @@ mod on {
         }
 
         /// The place that an object of `units` units left.
-        pub(crate) fn again(&self, units: u32) -> Option<u32> {
+        pub(crate) fn again(&self, owner: u32, units: u32) -> Option<u32> {
             if !matches!(mode(), Reuse::Now | Reuse::Last) || units == 0 {
                 return None;
             }
-            let h = lock(&FREE).get_mut(&units)?.pop()?;
+            let h = lock(&FREE).get_mut(&(owner, units))?.pop()?;
             self.note(h, units);
             Some(h)
         }
@@ -139,7 +146,7 @@ mod on {
         }
 
         /// The objects after the first `n` are gone.
-        pub(crate) fn free(&self, n: usize, wipe: fn(u32, u32)) {
+        pub(crate) fn free(&self, owner: u32, n: usize, wipe: fn(u32, u32)) {
             let mut gone = lock(&self.0).split_off(n);
             if mode() == Reuse::Never {
                 return;
@@ -154,7 +161,7 @@ mod on {
             }
             let mut free = lock(&FREE);
             for (h, units) in gone {
-                free.entry(units).or_default().push(h);
+                free.entry((owner, units)).or_default().push(h);
             }
         }
 
@@ -166,7 +173,7 @@ mod on {
     /// For a new chunk of a file: the last chunk of a file that is gone with at
     /// least `pages` pages, and how many it has.
     pub(crate) fn chunk(owner: u32, pages: u32) -> Option<(u32, u32)> {
-        if owner == 0 {
+        if !is_file(owner) {
             return None;
         }
         let mut chunks = lock(&CHUNKS);
