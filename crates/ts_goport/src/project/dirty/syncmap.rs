@@ -414,7 +414,18 @@ impl<K: Eq + Hash + Clone, V: Cloneable + Clone> SyncMap<K, V> {
         (None, false)
     }
 
-    // Go: project/dirty/syncmap.go:226 LoadOrStore
+    // Go: project/dirty/syncmap.go:229 LoadClean (ts#64877)
+    // LoadClean returns the base value for key without allocating an entry,
+    // provided the key has not been touched in the dirty map. Callers must
+    // fall back to Load when it returns None.
+    pub fn load_clean(&self, key: &K) -> Option<&V> {
+        if self.dirty.borrow().contains_key(key) {
+            return None;
+        }
+        self.base.get(key)
+    }
+
+    // Go: project/dirty/syncmap.go:237 LoadOrStore
     pub fn load_or_store(&self, key: K, value: V) -> (Option<Rc<SyncMapEntry<K, V>>>, bool) {
         // Check for existence in the base map first so the sync map access is atomic.
         if let Some(base_value) = self.base.get(&key) {

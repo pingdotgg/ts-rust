@@ -51,7 +51,7 @@ pub struct FileChange {
 
 // Go: project/filechange.go:39 FileChangeSummary
 // PORT: an empty `DocumentUri` is Go's "" (no file). Go `Clone`
-// (filechange.go:58, ts#64204) copies the four sets; the derived `Clone`
+// (filechange.go:61, ts#64204) copies the five sets; the derived `Clone`
 // does the same.
 #[derive(Clone, Debug, Default)]
 pub struct FileChangeSummary {
@@ -65,6 +65,10 @@ pub struct FileChangeSummary {
     pub created: FxHashSet<lsproto::DocumentUri>,
     // Only set when file watching is enabled
     pub deleted: FxHashSet<lsproto::DocumentUri>,
+
+    // DiskChanged records disk changes, including those hidden by overlays, for consumers that read directly from disk.
+    // ts#65446
+    pub disk_changed: FxHashSet<lsproto::DocumentUri>,
 
     // IncludesWatchChangeOutsideNodeModules is true if the summary includes a create, change, or delete watch
     // event of a file outside a node_modules directory.
@@ -83,6 +87,7 @@ impl FileChangeSummary {
             && self.changed.is_empty()
             && self.created.is_empty()
             && self.deleted.is_empty()
+            && self.disk_changed.is_empty()
     }
 
     // Go: project/filechange.go:70 FileChangeSummary.HasExcessiveWatchEvents
@@ -117,6 +122,9 @@ pub fn merge_file_change_summary(dst: &mut FileChangeSummary, src: &FileChangeSu
     }
     for uri in &src.deleted {
         dst.deleted.insert(uri.clone());
+    }
+    for uri in &src.disk_changed {
+        dst.disk_changed.insert(uri.clone());
     }
     if src.includes_watch_change_outside_node_modules {
         dst.includes_watch_change_outside_node_modules = true;

@@ -308,8 +308,8 @@ pub struct SnapshotFS {
 pub type MemoizedCachedFile = Rc<dyn Fn() -> Option<Rc<dyn FileHandle>>>;
 
 impl SnapshotFS {
-    // Go: project/snapshotfs.go:589 SnapshotFS.expandRealpathAliases
-    // expandRealpathAliases adds synthetic URIs to the Changed and Deleted sets for
+    // Go: project/snapshotfs.go:620 SnapshotFS.expandRealpathAliases
+    // expandRealpathAliases adds synthetic URIs to the Changed, Created, Deleted, and DiskChanged sets for
     // files that were accessed through node_modules symlinks. When a watch event arrives
     // using a realpath, this expands it to include the symlink-based path so that
     // downstream consumers (markDirtyFiles, markFilesChanged) can find cached entries.
@@ -318,31 +318,49 @@ impl SnapshotFS {
             return change;
         }
 
-        let mut additional_changed: FxHashSet<lsproto::DocumentUri> = FxHashSet::default();
-        for uri in &change.changed {
-            let path = (self.to_path)(&uri.file_name());
-            if let Some(aliases) = self.node_modules_realpath_aliases.get(&path) {
-                // ts#64159: the URI of the alias's file name.
-                for alias_file_name in aliases.borrow().paths.values() {
-                    additional_changed.insert(lsconv::file_name_to_document_uri(alias_file_name));
+        // ts#64159: the URI of the alias's file name.
+        let add_aliases = |set: &mut FxHashSet<lsproto::DocumentUri>,
+                           aliases: &Rc<RefCell<RealpathAliasSet>>| {
+            for alias_file_name in aliases.borrow().paths.values() {
+                set.insert(lsconv::file_name_to_document_uri(alias_file_name));
+            }
+        };
+        let expand_set = |set: &mut FxHashSet<lsproto::DocumentUri>| {
+            let mut additional: FxHashSet<lsproto::DocumentUri> = FxHashSet::default();
+            for uri in &*set {
+                let path = (self.to_path)(&uri.file_name());
+                if let Some(aliases) = self.node_modules_realpath_aliases.get(&path) {
+                    add_aliases(&mut additional, aliases);
                 }
             }
-        }
-        for uri in additional_changed {
-            change.changed.insert(uri);
-        }
+            set.extend(additional);
+        };
 
-        let mut additional_deleted: FxHashSet<lsproto::DocumentUri> = FxHashSet::default();
-        for uri in &change.deleted {
-            let path = (self.to_path)(&uri.file_name());
-            if let Some(aliases) = self.node_modules_realpath_aliases.get(&path) {
-                for alias_file_name in aliases.borrow().paths.values() {
-                    additional_deleted.insert(lsconv::file_name_to_document_uri(alias_file_name));
+        expand_set(&mut change.changed);
+        expand_set(&mut change.created);
+        expand_set(&mut change.deleted);
+        expand_set(&mut change.disk_changed);
+
+        if !change.created.is_empty() {
+            let created_directories: FxHashSet<tspath::Path> = change
+                .created
+                .iter()
+                .map(|uri| (self.to_path)(&uri.file_name()))
+                .collect();
+            for (realpath, aliases) in &*self.node_modules_realpath_aliases {
+                let mut path = realpath.clone();
+                loop {
+                    if created_directories.contains(&path) {
+                        add_aliases(&mut change.created, aliases);
+                        break;
+                    }
+                    let parent = path.get_directory_path();
+                    if parent == path {
+                        break;
+                    }
+                    path = parent;
                 }
             }
-        }
-        for uri in additional_deleted {
-            change.deleted.insert(uri);
         }
 
         change
@@ -830,7 +848,16 @@ impl SnapshotFSBuilder {
         Some(value)
     }
 
-    // Go: project/snapshotfs.go:466 snapshotFSBuilder.watchChangesOverlapCache
+    /// The file of a `cache_files` entry that this builder did not touch and
+    /// that needs no reload.
+    // PORT: the first `if` of Go `FileExists` and `GetFileByPath` (ts#64877).
+    fn load_clean_file(&self, path: &tspath::Path) -> Option<&Rc<RefCell<CachedFile>>> {
+        self.cache_files
+            .load_clean(path)
+            .filter(|file| file.borrow().matches_disk_text())
+    }
+
+    // Go: project/snapshotfs.go:475 snapshotFSBuilder.watchChangesOverlapCache
     // PORT: Go passes the summary by value; here by reference.
     pub fn watch_changes_overlap_cache(
         &self,
@@ -838,34 +865,39 @@ impl SnapshotFSBuilder {
         previous_open_files: &IndexMap<tspath::Path, Rc<dyn FileHandle>>,
         open_files: &IndexMap<tspath::Path, Rc<dyn FileHandle>>,
     ) -> bool {
-        for uri in &change.changed {
-            let path = (self.to_path)(&uri.file_name());
-            if previous_open_files.contains_key(&path) || open_files.contains_key(&path) {
-                return true;
-            }
-            if let (_, true) = self.cache_files.load(&path) {
-                return true;
-            }
-            if let (_, true) = self.node_modules_realpath_aliases.load(&path) {
-                return true;
-            }
-        }
-        for uri in &change.deleted {
-            let path = (self.to_path)(&uri.file_name());
-            if previous_open_files.contains_key(&path) || open_files.contains_key(&path) {
-                return true;
-            }
-            if let (_, true) = self.cache_files.load(&path) {
-                return true;
-            }
-            if let (_, true) = self.node_modules_realpath_aliases.load(&path) {
-                return true;
+        for changes in [&change.changed, &change.created, &change.deleted] {
+            for uri in changes {
+                let path = (self.to_path)(&uri.file_name());
+                if previous_open_files.contains_key(&path) || open_files.contains_key(&path) {
+                    return true;
+                }
+                if let (_, true) = self.cache_files.load(&path) {
+                    return true;
+                }
+                if let (_, true) = self.node_modules_realpath_aliases.load(&path) {
+                    return true;
+                }
             }
         }
         false
     }
 
-    // Go: project/snapshotfs.go:494 snapshotFSBuilder.invalidateCache
+    // Go: project/snapshotfs.go:494 snapshotFSBuilder.expandCreatedCacheEntries (ts#64909)
+    pub fn expand_created_cache_entries(&self, mut change: FileChangeSummary) -> FileChangeSummary {
+        let created_directories: FxHashSet<tspath::Path> = change
+            .created
+            .iter()
+            .map(|uri| (self.to_path)(&uri.file_name()))
+            .filter(|path| self.cache_directories.get(path).1)
+            .collect();
+        let no_files = IndexMap::default();
+        for path in &created_directories {
+            self.collect_files_recursive(path, &mut change.created, &no_files, &no_files);
+        }
+        change
+    }
+
+    // Go: project/snapshotfs.go:510 snapshotFSBuilder.invalidateCache
     pub fn invalidate_cache(&self) {
         self.cache_files.range(&mut |entry: &Rc<
             dirty::SyncMapEntry<tspath::Path, Rc<RefCell<CachedFile>>>,
@@ -891,16 +923,24 @@ impl SnapshotFSBuilder {
         });
     }
 
-    // Go: project/snapshotfs.go:514 snapshotFSBuilder.markDirtyFiles
+    // Go: project/snapshotfs.go:530 snapshotFSBuilder.markDirtyFiles
     // PORT: Go reloads the changed disk files in a work group; the port
     // reloads them one after another (one thread). The result is a set, so
     // the order does not matter.
     pub fn mark_dirty_files(&self, mut change: FileChangeSummary) -> FileChangeSummary {
-        if !change.changed.is_empty() {
+        let filter_changes = |changes: &FxHashSet<lsproto::DocumentUri>, created: bool| {
             let mut filtered_changed: FxHashSet<lsproto::DocumentUri> = FxHashSet::default();
-            for uri in &change.changed {
+            for uri in changes {
                 let path = (self.to_path)(&uri.file_name());
-                if let Some(file) = self.fs.get_file_by_path(&uri.file_name(), &path)
+                if created {
+                    // Cached Created paths represent replacements of files we already knew about.
+                    // If the disk content is unchanged, registries already contain the path and
+                    // there is no filesystem change to propagate. Open overlays remain authoritative,
+                    // so a Created event cannot change their active contents either.
+                    if self.fs.overlays().contains_key(&path) {
+                        continue;
+                    }
+                } else if let Some(file) = self.fs.get_file_by_path(&uri.file_name(), &path)
                     && file.is_overlay()
                 {
                     filtered_changed.insert(uri.clone());
@@ -914,8 +954,12 @@ impl SnapshotFSBuilder {
                     filtered_changed.insert(uri.clone());
                 }
             }
-            change.changed = filtered_changed;
-        }
+            filtered_changed
+        };
+
+        change.changed = filter_changes(&change.changed, false);
+        change.created = filter_changes(&change.created, true);
+
         for uri in &change.deleted {
             let path = (self.to_path)(&uri.file_name());
             if let (Some(entry), true) = self.cache_files.load(&path) {
@@ -1164,8 +1208,11 @@ impl FileHandleSource for SnapshotFSBuilder {
         self.get_file_by_path(file_name, &path)
     }
 
-    // Go: project/snapshotfs.go:336 snapshotFSBuilder.GetFileByPath
+    // Go: project/snapshotfs.go:339 snapshotFSBuilder.GetFileByPath
     fn get_file_by_path(&self, file_name: &str, path: &tspath::Path) -> Option<Rc<dyn FileHandle>> {
+        if let Some(file) = self.load_clean_file(path) {
+            return Some(file.clone());
+        }
         if let (Some(entry), true) = self.cache_files.load(path) {
             return self.reload_entry_if_needed(&entry);
         }
@@ -1185,6 +1232,9 @@ impl FileSource for SnapshotFSBuilder {
 
     // Go: project/snapshotfs.go:323 snapshotFSBuilder.FileExists
     fn file_exists(&self, file_name: &str, path: &tspath::Path) -> bool {
+        if self.load_clean_file(path).is_some() {
+            return true;
+        }
         if let (Some(entry), true) = self.cache_files.load(path) {
             let val = entry.value();
             if val.is_none() {
@@ -1197,7 +1247,7 @@ impl FileSource for SnapshotFSBuilder {
         self.fs.file_exists(file_name)
     }
 
-    // Go: project/snapshotfs.go:347 snapshotFSBuilder.GetAccessibleEntries
+    // Go: project/snapshotfs.go:353 snapshotFSBuilder.GetAccessibleEntries
     fn get_accessible_entries(&self, path: &str) -> vfs::Entries {
         let lower_entries = self.fs.get_accessible_entries(path);
         let (directory, ok) = self.cache_directories.get(&(self.to_path)(path));
@@ -1212,8 +1262,11 @@ impl FileSource for SnapshotFSBuilder {
             lower_entries,
             &directory,
             &|key: &tspath::Path, child_name: &str| {
-                let (entry, cached) = self.cache_files.load(key);
-                cached && entry.is_some_and(|entry| entry.value().is_some())
+                self.cache_files.load_clean(key).is_some()
+                    || {
+                        let (entry, cached) = self.cache_files.load(key);
+                        cached && entry.is_some_and(|entry| entry.value().is_some())
+                    }
                     || self
                         .fs
                         .file_exists(&tspath::combine_paths(path, &[child_name]))
@@ -1430,7 +1483,7 @@ impl SourceFS {
         f()
     }
 
-    // Go: project/snapshotfs.go:802 sourceFS.Track
+    // Go: project/snapshotfs.go:853 sourceFS.Track
     pub fn track(&self, file_name: &str) {
         if !self.tracking.get() {
             return;
@@ -1482,14 +1535,31 @@ impl SourceFS {
         self.source().get_file(file_name)
     }
 
-    // Go: project/snapshotfs.go:844 sourceFS.GetFileByPath
+    // Go: project/snapshotfs.go:904 sourceFS.GetFileByPath
     pub fn get_file_by_path(
         &self,
         file_name: &str,
         path: &tspath::Path,
     ) -> Option<Rc<dyn FileHandle>> {
-        self.track(file_name);
+        self.track_path(file_name, path);
         self.source().get_file_by_path(file_name, path)
+    }
+
+    // Go: project/snapshotfs.go:860 sourceFS.track (ts#64877)
+    /// `track` of `file_name`, whose path is `path`. The first name that the
+    /// path was seen as stays.
+    pub fn track_path(&self, file_name: &str, path: &tspath::Path) {
+        if !self.tracking.get() {
+            return;
+        }
+        let seen_files = self.seen_files.borrow();
+        let mut seen_files = seen_files
+            .as_ref()
+            .unwrap_or_else(|| crate::core::go_nil_dereference())
+            .borrow_mut();
+        if !seen_files.contains_key(path) {
+            seen_files.insert(path.clone(), file_name.to_string());
+        }
     }
 
     /// Drops the file source and the tracked sets when the host of this file
@@ -1521,30 +1591,6 @@ impl SourceFS {
 // (project/compilerhost.rs): the side effects of `vfs::Fs::file_exists`
 // and `vfs::Fs::directory_exists` with the path made already.
 impl SourceFS {
-    /// `track` of `file_name`, whose path is `path`.
-    /// ts#64544: Go `seenFiles.Store(path, fileName)` keeps the last name
-    /// that the path was seen as.
-    pub fn track_path(&self, file_name: &str, path: &tspath::Path) {
-        if !self.tracking.get() {
-            return;
-        }
-        let seen_files = self.seen_files.borrow();
-        let mut seen_files = seen_files
-            .as_ref()
-            .unwrap_or_else(|| crate::core::go_nil_dereference())
-            .borrow_mut();
-        match seen_files.get_mut(path) {
-            Some(seen_name) => {
-                if seen_name != file_name {
-                    *seen_name = file_name.to_string();
-                }
-            }
-            None => {
-                seen_files.insert(path.clone(), file_name.to_string());
-            }
-        }
-    }
-
     /// What `directory_exists` notes when it gives false for a name whose
     /// path is `path`.
     pub fn note_missing_directory(&self, path: &tspath::Path) {
@@ -1616,11 +1662,9 @@ impl vfs::Fs for SourceFS {
         self.source().use_case_sensitive_file_names()
     }
 
-    // Go: project/snapshotfs.go:859 sourceFS.FileExists
+    // Go: project/snapshotfs.go:919 sourceFS.FileExists
     // FileExists implements vfs.FS.
     fn file_exists(&self, path: &str) -> bool {
-        // PORT: Go makes the path twice (`Track` and the source call); the
-        // port makes it once, with the same `to_path`.
         let file_path = (self.to_path)(path);
         self.track_path(path, &file_path);
         self.source().file_exists(path, &file_path)

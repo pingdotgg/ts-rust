@@ -668,18 +668,24 @@ impl ProjectCollectionBuilder {
         let deleted_files = to_paths(&summary.deleted);
         let created_files = to_paths(&summary.created);
         if self.content_mapper_host.is_some() {
-            let all_watch_changes: Vec<tspath::Path> = changed_files
-                .iter()
-                .chain(&deleted_files)
-                .chain(&created_files)
-                .cloned()
-                .collect();
+            // Mapper processes read from disk, so overlay-only changes cannot affect their configuration.
+            // ts#65446
+            let mut all_watch_changes = to_paths(&summary.disk_changed);
+            for (uri, path) in summary.changed.iter().zip(&changed_files) {
+                if !self.overlays.contains_key(path) && !summary.disk_changed.contains(uri) {
+                    all_watch_changes.push(path.clone());
+                }
+            }
+            all_watch_changes.extend_from_slice(&deleted_files);
+            let refresh_all = summary.invalidate_all
+                || all_watch_changes.len() as i32 > EXCESSIVE_CHANGE_THRESHOLD;
+            all_watch_changes.extend_from_slice(&created_files);
             self.for_each_project(
                 &mut |entry: &dyn dirty::Value<Rc<RefCell<Project>>>| -> bool {
                     self.refresh_content_mapper_project_for_changes(
                         entry,
                         &all_watch_changes,
-                        summary.has_excessive_non_create_watch_events(),
+                        refresh_all,
                         logger.clone(),
                     );
                     true
