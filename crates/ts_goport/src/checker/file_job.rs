@@ -63,6 +63,8 @@ pub struct FileJob {
     /// In a store: the types of `assertion_types` that come from the first
     /// pass over the arguments of a call. They count only when the call fails.
     pub early_assertion_types: FxHashMap<Node, TypeId>,
+    /// In a store: `Checker::link_property`.
+    last_properties: FxHashMap<Node, SymbolId>,
     /// The number of errors before each check.
     checked: FxIndexMap<(Once, u32), usize>,
     /// How many errors in other files the job has found that were not public at
@@ -158,6 +160,8 @@ enum Undo {
     Helpers(Node, ExternalEmitHelpers, ExternalEmitHelpers),
     /// A new relation error in the file.
     RelationError(Node),
+    /// What `FileJob::last_properties` had for the node.
+    Property(Node, Option<SymbolId>),
 }
 
 /// A check that runs once for each symbol or node.
@@ -289,6 +293,30 @@ impl FileJob {
         }
     }
 
+    /// The access `node` has named `property`, and its slot has `known`.
+    #[inline]
+    pub(super) fn keep_property(&mut self, node: Node, property: SymbolId, known: SymbolId) {
+        if property != known || !self.last_properties.is_empty() {
+            self.keep_other_property(node, (property != known).then_some(property));
+        }
+    }
+
+    #[cold]
+    fn keep_other_property(&mut self, node: Node, property: Option<SymbolId>) {
+        let old = match property {
+            Some(property) => self.last_properties.insert(node, property),
+            None => self.last_properties.remove(&node),
+        };
+        if old != property {
+            self.log.push(Undo::Property(node, old));
+        }
+    }
+
+    #[inline]
+    pub(super) fn last_property(&self, node: Node) -> Option<SymbolId> {
+        self.last_properties.get(&node).copied()
+    }
+
     /// The number of changes that `undo` can take back. Each computation keeps
     /// the one of its start. A memo that `undo` does not know keeps nothing of
     /// a call that has moved it.
@@ -336,6 +364,12 @@ impl FileJob {
                 }
                 Undo::RelationError(file) => {
                     self.relation_errors.entry(file).or_default().pop();
+                }
+                Undo::Property(node, Some(property)) => {
+                    self.last_properties.insert(node, property);
+                }
+                Undo::Property(node, None) => {
+                    self.last_properties.remove(&node);
                 }
             }
         }

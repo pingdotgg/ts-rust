@@ -2310,15 +2310,34 @@ impl Checker {
     }
 
     /// As `link_symbol`, for the property that an access names. In a loop that
-    /// is not complete it can be one of fewer types than at the end. In Go the
-    /// last one stays. Here only the running computation sees it, and the
-    /// check of the node after the loop links the right one.
+    /// is not complete it can be one of fewer types than at the end. Here only
+    /// the running computation sees it, and the check of the node after the
+    /// loop links the right one.
+    ///
+    /// Each check of an object literal makes new properties, and in Go the last
+    /// one stays. So a job keeps it when the slot has another one.
     #[inline]
     pub(crate) fn link_property(&mut self, node: Node, property: SymbolId) {
-        if self.shares() && self.frames.values.is_from_loop() {
+        let known = if self.shares() && self.frames.values.is_from_loop() {
             self.set_unfinished(NodeSymbol(node), property);
+            property
         } else {
-            let _ = self.link_symbol(node, property);
+            self.link_symbol(node, property)
+        };
+        if self.shares() {
+            self.job.keep_property(node, property, known);
         }
+    }
+
+    /// What the last `link_property` of this job has linked, as in Go, or what
+    /// the one who has computed the type of the node has.
+    #[inline]
+    pub(crate) fn linked_property(&self, node: Node) -> SymbolId {
+        if self.shares()
+            && let Some(property) = self.job.last_property(node)
+        {
+            return property;
+        }
+        self.get_own(NodeSymbol(node))
     }
 }
