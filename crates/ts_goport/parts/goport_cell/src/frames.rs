@@ -185,6 +185,9 @@ pub enum Ended<P> {
     Group(Group<P>),
     /// The errors of the statement can be wrong. It must run again.
     Lost,
+    /// As `Lost`, but the statement around it is lost, too. That one runs again,
+    /// and this one with it.
+    LostAround,
     /// The statement has used a value that a statement before it has made, and
     /// another thread has another one now. No private value is left, also none
     /// from before. So all statements must run again, in their order: what the
@@ -964,7 +967,7 @@ impl<P: Copy + PartialEq> Frames<P> {
                 self.mixed = self.mixed.min(mixed);
             }
             self.lose();
-            return Ended::Final;
+            return Ended::LostAround;
         }
         if mixed < older {
             self.drop_from(0);
