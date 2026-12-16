@@ -1085,7 +1085,7 @@ impl Checker {
     ) -> TypeId {
         let mut property_name_type = name_type;
         if property_name_type.is_nil() {
-            property_name_type = self.get_string_literal_type(name);
+            property_name_type = self.get_literal_type_of_name(name);
         }
         let constraint = self.get_constraint_type_from_mapped_type(t);
         // special case for conditional types pretending to be negated types
@@ -1173,7 +1173,7 @@ impl Checker {
             }
         }
         if name_type.is_nil() {
-            name_type = self.get_string_literal_type(name);
+            name_type = self.get_literal_type_of_name(name);
         }
         let infos = self.get_index_infos_of_structured_type(t);
         let index_info = self.find_applicable_index_info(infos, name_type);
