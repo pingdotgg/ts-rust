@@ -23,9 +23,9 @@ pub(crate) struct OpenVariances {
     /// marker types then. Here another job can have made them.
     asked: FxHashMap<SymbolId, Vec<Time>>,
     test: VarianceTest,
-    /// A computation of variances has asked if a type is a marker, and the
-    /// answer depends on what the checker did before.
-    reads_marker: bool,
+    /// The answers to the questions about marker types that matter
+    /// (`Checker::is_marker_in_store`).
+    marker_answers: MarkerAnswers,
     /// For the next comparison: it is one of `compute_variances`.
     pub(super) order: Option<OrderTest>,
     /// The questions about the order of the types in these comparisons.
@@ -127,6 +127,19 @@ enum VarianceTest {
     First,
     /// The checker has asked for all other variances before.
     Marked,
+    /// It has asked for none.
+    Unmarked,
+}
+
+/// For which generic types there was a question, and the answer.
+type MarkerAnswers = Vec<(SymbolId, bool)>;
+
+/// The tests that give the marker types the answers that they have not got.
+fn other_answers(answers: &[(SymbolId, bool)]) -> impl Iterator<Item = VarianceTest> {
+    let marked = answers.iter().any(|&(_, answer)| !answer);
+    let unmarked = answers.iter().any(|&(_, answer)| answer);
+    (marked.then_some(VarianceTest::Marked).into_iter())
+        .chain(unmarked.then_some(VarianceTest::Unmarked))
 }
 
 /// A property list with this many properties or more is a long list.
@@ -1092,8 +1105,10 @@ impl Checker {
             let mut frame = self.begin();
             let start = self.now();
             let mut computed = None;
+            let mut closed = Vec::new();
             let group_start = self.variance_group.len();
             let answers_start = self.open_variances.answers.len();
+            let marker_answers_start = self.open_variances.marker_answers.len();
             let markers = self.open_variances.markers.len();
             // Go defers the end of the event to the function return and adds
             // the final variances to its args first (see the end of this block).
@@ -1167,15 +1182,25 @@ impl Checker {
                         let _ = self.set(slot, variances);
                     }
                     let group = self.variance_group.split_off(group_start);
+                    closed.clone_from(&group);
                     let answers = self.open_variances.answers.split_off(answers_start);
                     let has_changed = self.change_answers(&group, &answers);
+                    let about_markers =
+                        (self.open_variances.marker_answers).split_off(marker_answers_start);
+                    let is_settled = !has_changed && about_markers.is_empty();
                     if self.open_variances.test != VarianceTest::None {
                         self.never_final();
                     } else if let Some((group, question)) =
-                        self.group_of_variances(symbol, group, has_changed)
+                        self.group_of_variances(symbol, group, is_settled)
                     {
-                        let settled =
-                            self.settle_variances(frame, symbol, &group, question, has_changed);
+                        let settled = self.settle_variances(
+                            frame,
+                            symbol,
+                            &group,
+                            question,
+                            has_changed,
+                            about_markers,
+                        );
                         frame = match settled {
                             Ok(frame) => frame,
                             Err(frame) => {
@@ -1192,6 +1217,7 @@ impl Checker {
                     self.variance_group.clear();
                     self.open_variances.questions.clear();
                     self.open_variances.answers.clear();
+                    self.open_variances.marker_answers.clear();
                 }
             }
             if let Some(variances) = computed {
@@ -1201,6 +1227,10 @@ impl Checker {
             }
             if slot.ready().is_some() {
                 self.open_variances.markers.truncate(markers);
+            } else if !self.variance_stack.is_empty() {
+                // They depend on a comparison that has asked for them. Go keeps
+                // them, so they are a part of the circle outside.
+                self.variance_group.extend(closed);
             }
             if let Some(args) = trace.as_mut().and_then(crate::tracing::Pop::args_mut) {
                 let variances = self.get(slot);
@@ -1447,13 +1477,14 @@ impl Checker {
     }
 
     /// The types of a computation of variances that go out together, when there
-    /// is a question about them. `first` was asked first, so it is the first.
-    /// With them, if there is one about the order of the types.
+    /// is a question about them (`is_settled`: only one about the order of the
+    /// types is possible). `first` was asked first, so it is the first. With them,
+    /// if there is one about the order of the types.
     fn group_of_variances(
         &mut self,
         first: SymbolId,
         mut group: Vec<VarianceStackEntry>,
-        has_changed: bool,
+        is_settled: bool,
     ) -> Option<(Vec<VarianceStackEntry>, bool)> {
         let questions = (self.open_variances.questions)
             .extract_if(.., |it| group.iter().any(|entry| entry.symbol == it.symbol));
@@ -1466,8 +1497,7 @@ impl Checker {
         // Another thread can have been faster.
         let at = group.iter().position(|it| it.symbol == first)?;
         group.swap(0, at);
-        (group.len() > 1 || self.open_variances.reads_marker || has_question || has_changed)
-            .then_some((group, has_question))
+        (group.len() > 1 || has_question || !is_settled).then_some((group, has_question))
     }
 
     /// Before the variances of a circle of types go out. `frame` has computed
@@ -1482,7 +1512,8 @@ impl Checker {
     ///
     /// `has_question`: the order of the types decides something in them. When
     /// they can be other ones in another order, this fails and gives `frame` back.
-    /// `has_changed`: see `change_answers`.
+    /// `has_changed`: see `change_answers`. `about_markers`: what this computation
+    /// has said about marker types.
     fn settle_variances(
         &mut self,
         frame: Frame,
@@ -1490,14 +1521,21 @@ impl Checker {
         group: &[VarianceStackEntry],
         has_question: bool,
         has_changed: bool,
+        mut about_markers: MarkerAnswers,
     ) -> Result<Frame, Frame> {
         let mut seen = FxHashSet::default();
-        let reads_marker = std::mem::take(&mut self.open_variances.reads_marker);
         let slot = |c: &Self, it: &VarianceStackEntry| c.find_variance_links(it.symbol).variances();
         let found: Vec<_> = group.iter().map(|it| self.get(slot(self, it))).collect();
         let mut markers = self.open_variances.markers.clone();
         let pairs = self.compared_markers(&markers);
+        let start = self.frames.values.start();
+        let asked: Vec<SymbolId> = (self.open_variances.asked.iter())
+            .filter(|(_, times)| times.last().is_some_and(|&last| last >= start))
+            .map(|(&symbol, _)| symbol)
+            .collect();
         self.forget(frame);
+        // Each test has given the results of `pairs`.
+        let has_same_pairs = std::cell::Cell::new(true);
         // True when Go gives these variances after it was asked for `first`.
         let is_same = |c: &mut Self, first: &VarianceStackEntry| {
             let outer = std::mem::replace(&mut c.open_variances.settles_each, true);
@@ -1506,6 +1544,10 @@ impl Checker {
                 c.get_variances_worker(it.symbol, &it.type_parameters)[..] == variances[..]
             });
             c.open_variances.settles_each = outer;
+            let mut pairs = pairs.iter();
+            if !pairs.all(|&(key, result)| c.related(RelationKind::Assignable, key) == result) {
+                has_same_pairs.set(false);
+            }
             is_same
         };
         let program = self.program.id;
@@ -1527,9 +1569,15 @@ impl Checker {
                 *is_right = self.try_variances(VarianceTest::First, |c| is_same(c, it));
             }
         }
-        if has_changed
-            || reads_marker && !self.try_variances(VarianceTest::Marked, |c| is_same(c, &group[0]))
-        {
+        // Has somebody asked for one of the group before? The test that begins with it
+        // has an answer to that, too. (When it is another one, a file has to know if
+        // it has asked before, and a comparison of another file can hide that.)
+        about_markers.retain(|&(symbol, _)| {
+            let mut members = group.iter().zip(&right_after);
+            !members.any(|(it, &is_right)| is_right && it.symbol == symbol)
+        });
+        let mut is_same_with = |kind| self.try_variances(kind, |c| is_same(c, &group[0]));
+        if has_changed || !is_proved && !other_answers(&about_markers).all(&mut is_same_with) {
             right_after.fill(false);
             // Nobody asks for its variances.
             first = self.unknown_symbol;
@@ -1542,10 +1590,19 @@ impl Checker {
         let new = markers.into_iter().filter(|it| seen.insert(it.t));
         let new = new.map(|it| OpenMarker { time, ..it });
         self.open_variances.markers.extend(new);
+        for symbol in asked {
+            self.note_ask(symbol, time);
+        }
         let is_right = right_after.iter().all(|&is_right| is_right);
         if !is_proved {
+            let has_same_pairs = is_right && has_same_pairs.get();
             for (key, result) in pairs {
-                self.set_for_job(Related(RelationKind::Assignable, key), result);
+                let pair = Related(RelationKind::Assignable, key);
+                if has_same_pairs {
+                    let _ = self.set(pair, result);
+                } else {
+                    self.set_for_job(pair, result);
+                }
             }
         }
         for ((it, &variances), right_after) in group.iter().zip(&found).zip(right_after) {
@@ -1600,18 +1657,33 @@ impl Checker {
         all_open: bool,
         order: Option<OrderTest>,
     ) -> bool {
-        self.try_variances(VarianceTest::None, |c| {
-            for (it, &variances) in group.iter().zip(found) {
-                let slot = c.find_variance_links(it.symbol).variances();
-                if all_open {
-                    c.set_unfinished(slot, c.list_non_nil(&[]));
-                } else {
-                    let _ = c.set(slot, variances);
+        let answers = std::cell::Cell::new(MarkerAnswers::new());
+        let is_right = |c: &mut Self, kind| {
+            c.try_variances(kind, |c| {
+                for (it, &variances) in group.iter().zip(found) {
+                    let slot = c.find_variance_links(it.symbol).variances();
+                    if all_open {
+                        c.set_unfinished(slot, c.list_non_nil(&[]));
+                    } else {
+                        let _ = c.set(slot, variances);
+                    }
                 }
-            }
-            let entry = &group[i];
-            let new = c.compute_variances(entry.symbol, &entry.type_parameters, order, |_| false);
-            new[..] == found[i][..]
+                let entry = &group[i];
+                let parameters = &entry.type_parameters;
+                let new = c.compute_variances(entry.symbol, parameters, order, |_| false);
+                answers.set(std::mem::take(&mut c.open_variances.marker_answers));
+                new[..] == found[i][..]
+            })
+        };
+        if !is_right(self, VarianceTest::None) {
+            return false;
+        }
+        other_answers(&answers.take()).all(|kind| {
+            // The results of the comparisons are only right for one answer.
+            self.open_variances.results.clear();
+            let is_right = is_right(self, kind);
+            self.open_variances.results.clear();
+            is_right
         })
     }
 
@@ -1619,7 +1691,7 @@ impl Checker {
     /// instantiations do not count.
     fn try_variances(&mut self, kind: VarianceTest, test: impl FnOnce(&mut Self) -> bool) -> bool {
         let outer = std::mem::replace(&mut self.open_variances.test, kind);
-        let reads_marker = std::mem::take(&mut self.open_variances.reads_marker);
+        let answers_of_markers = std::mem::take(&mut self.open_variances.marker_answers);
         let group_len = self.variance_group.len();
         let questions = self.open_variances.questions.len();
         let answers = self.open_variances.answers.len();
@@ -1634,7 +1706,7 @@ impl Checker {
         self.variance_group.truncate(group_len);
         self.open_variances.questions.truncate(questions);
         self.open_variances.answers.truncate(answers);
-        self.open_variances.reads_marker = reads_marker;
+        self.open_variances.marker_answers = answers_of_markers;
         self.open_variances.test = outer;
         result
     }
@@ -1687,12 +1759,9 @@ impl Checker {
 
     /// This job asks for the variances of `symbol` (`is_marker_in_store`).
     fn note_ask(&mut self, symbol: SymbolId, now: Time) {
-        // PERF: only a computation of variances compares marker types.
-        let Some(open) = self.variance_stack.last() else {
-            return;
-        };
+        let start = self.variance_stack.last().map_or(0, |open| open.time);
         let times = self.open_variances.asked.entry(symbol).or_default();
-        if times.last().is_none_or(|&last| last < open.time) {
+        if times.last().is_none_or(|&last| last < start) {
             times.push(now);
         }
     }
@@ -1702,9 +1771,6 @@ impl Checker {
     /// generic type.
     #[inline]
     pub(super) fn note_ask_of_known(&mut self, source: TypeId, target: TypeId) {
-        if self.variance_stack.is_empty() {
-            return;
-        }
         let (alias, other) = (source.alias(), target.alias());
         let is_reference = |t: TypeId| t.object_flags().intersects(ObjectFlags::REFERENCE);
         let symbol = if alias.is_some() && other.is_some() && alias.symbol() == other.symbol() {
@@ -1721,68 +1787,146 @@ impl Checker {
     }
 
     // Go: checker/relater.go:1462 isMarkerType
-    // `of_alias`: it is compared as an instantiation of its alias.
-    pub fn is_marker_type(&mut self, t: TypeId, of_alias: bool) -> bool {
-        self.tables.marker_types.get(t).is_some()
-            && (!self.has_frames() || self.is_marker_in_store(t, of_alias))
+    /// Is `source` or `target` a marker type? They are of one generic type, or with
+    /// `of_alias` of one alias.
+    #[inline]
+    pub fn is_marker_pair(&mut self, source: TypeId, target: TypeId, of_alias: bool) -> bool {
+        let is_marker = |c: &Self, t| c.tables.marker_types.get(t).is_some();
+        let has_marker = is_marker(self, source) || is_marker(self, target);
+        if !self.has_frames() {
+            return has_marker;
+        }
+        (has_marker || self.can_be_marker(source, of_alias) || self.can_be_marker(target, of_alias))
+            && self.is_marker_in_store(source, target, of_alias)
     }
 
-    /// `is_marker_type` in a store. Another thread can have made `t` a marker.
-    /// Go asks if this checker has asked for the variances before.
+    /// True for `S<T>` when `T` is a marker type. It becomes one itself when
+    /// somebody asks for the variances of `S`, but not when they are written there
+    /// (`interface S<out T>`).
+    #[inline]
+    fn can_be_marker(&mut self, t: TypeId, of_alias: bool) -> bool {
+        if self.variance_stack.is_empty() {
+            return false;
+        }
+        let arguments = if of_alias {
+            t.alias().type_arguments()
+        } else {
+            self.get(t.as_type_reference().resolved_type_arguments())
+        };
+        let [argument] = arguments[..] else {
+            return false;
+        };
+        let markers = [
+            self.marker_super_type,
+            self.marker_sub_type,
+            self.marker_other_type,
+        ];
+        if !markers.contains(&argument) {
+            return false;
+        }
+        let parameter = if of_alias {
+            let links = self.find_type_alias_links(t.alias().symbol());
+            self.get(links.type_parameters()).first().copied()
+        } else {
+            let parameters = t.target().as_interface_type().type_parameters();
+            parameters.first().copied()
+        };
+        let written = ModifierFlags::IN | ModifierFlags::OUT;
+        parameter.is_none_or(|it| !self.get_type_parameter_modifiers(it).intersects(written))
+    }
+
+    /// `is_marker_pair` in a store. There, another thread can have made the marker
+    /// type, or nobody yet. Go asks if this checker has asked for the variances
+    /// before.
     #[cold]
-    fn is_marker_in_store(&mut self, t: TypeId, of_alias: bool) -> bool {
-        let known = self.open_variances.markers.iter().rfind(|it| it.t == t);
+    fn is_marker_in_store(&mut self, source: TypeId, target: TypeId, of_alias: bool) -> bool {
+        let mut markers = self.open_variances.markers.iter();
+        let known = markers.rfind(|it| it.t == source || it.t == target);
         if let Some(&OpenMarker { symbol, time, .. }) = known {
             self.depends_on(time);
             let _ = self.get(self.find_variance_links(symbol).variances());
             return true;
         }
-        if self.open_variances.test == VarianceTest::Marked {
-            return true;
-        }
         let symbol = if of_alias {
-            t.alias().symbol()
+            source.alias().symbol()
         } else {
-            t.target().symbol()
+            source.target().symbol()
         };
         let asked = self.open_variances.asked.get(&symbol);
         let last = asked.and_then(|times| times.last().copied());
-        if let (Some(last), Some(open)) = (last, self.variance_stack.last())
-            && open.time <= last
+        let open = self.variance_stack.last().map(|open| open.time);
+        if let (Some(last), Some(open)) = (last, open)
+            && open <= last
         {
             // The computation that runs now has asked. Each job does it there.
             self.depends_on(last);
             return true;
         }
-        if self.marker_matters(symbol) {
-            if last.is_some() {
-                self.never_final();
-                return true;
+        let test = self.open_variances.test;
+        if matches!(test, VarianceTest::Marked | VarianceTest::Unmarked) {
+            // What follows from it is only right in the test.
+            match open {
+                Some(open) => self.depends_on(open),
+                None => self.never_final(),
             }
-            // Each answer can be right for Go. Say that nobody has asked.
-            if let Some(open) = self.variance_stack.last() {
-                self.depends_on(open.time);
-                self.open_variances.reads_marker = true;
+            return test == VarianceTest::Marked;
+        }
+        if let (None, Some(open)) = (last, open) {
+            // Go asks for them next.
+            let frame = self.begin();
+            if of_alias {
+                self.get_alias_variances(symbol);
             } else {
-                self.never_final();
+                self.get_variances(source.target());
+            }
+            let low = self.low();
+            self.end(frame);
+            if low <= open {
+                // Both are in one circle, so nobody has asked for one alone.
+                return false;
+            }
+        }
+        if !self.marker_matters(symbol) {
+            return false;
+        }
+        // Each answer can be right for Go. This job takes its own one, and the
+        // computation tries the other one, too (`is_right_variance`).
+        if let Some(open) = open {
+            self.depends_on(open);
+            self.open_variances
+                .marker_answers
+                .push((symbol, last.is_some()));
+        } else {
+            self.never_final();
+            if last.is_none() {
                 self.first_decides();
             }
         }
-        false
+        last.is_some()
     }
 
-    /// True when it makes a difference whether two marker types of `symbol`
-    /// are compared by their structure or by the variances, as for
+    /// True when it can make a difference whether two marker types of `symbol`
+    /// are compared by their structure or by the variances.
+    ///
+    /// The variances say `UNRELIABLE` also for a direction that is not, and so
+    /// say the ones that are computed with them. And some types are other ones
+    /// when their variances are known, as
     /// `interface Chain<T> { value: T; lift?: Chain<(x: T) => void> }`.
     fn marker_matters(&mut self, symbol: SymbolId) -> bool {
+        const NO: u32 = 1;
+        const YES: u32 = 2;
         let links = self.find_variance_links(symbol);
-        let variances = links.variances().published();
-        if variances.is_nil() {
-            // This checker has not asked for them.
+        let variances = self.get(links.variances());
+        if variances.is_empty() {
             return false;
         }
+        let has_fallback =
+            |v: &VarianceFlags| v.intersects(VarianceFlags::ALLOWS_STRUCTURAL_FALLBACK);
+        if variances.iter().any(has_fallback) {
+            return true;
+        }
         if let Some(known) = links.marker().ready() {
-            return known == 2;
+            return known == YES;
         }
         let type_parameters = if symbol.flags().intersects(SymbolFlags::TYPE_ALIAS) {
             self.get(self.find_type_alias_links(symbol).type_parameters())
@@ -1797,11 +1941,11 @@ impl Checker {
             let start = c.now();
             let new = c.compute_variances(symbol, &type_parameters, None, |_| false);
             is_final = c.low() == start;
-            new[..] == variances[..] && !c.open_variances.reads_marker
+            new[..] == variances[..] && c.open_variances.marker_answers.is_empty()
         });
         self.open_variances.again.pop();
         if is_final {
-            let _ = self.set_final(links.marker(), if is_same { 1 } else { 2 });
+            let _ = self.set_final(links.marker(), if is_same { NO } else { YES });
         }
         !is_same
     }

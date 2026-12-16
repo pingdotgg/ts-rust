@@ -287,6 +287,55 @@ impl Checker {
         symbol.exports()
     }
 
+    /// Not in Go. Some of the late members have the name of an early one, so
+    /// this has more declarations than before. Its errors depend on who has
+    /// asked for the table before the declarations are checked, and the check
+    /// backwards does not show it. Properties of an interface with one type and
+    /// the same modifiers have no such error.
+    // PERF: in tanstack-router, `[GLOBAL_TSR]` and `$_TSR` of `Window` have the
+    // same type. Without this test the program is checked two times.
+    fn note_merged_members(&mut self, early: SymbolTable, late: SymbolTable, merged: SymbolTable) {
+        if !self.is_fast() {
+            return;
+        }
+        let is_typed_property = |node: Node| {
+            is_property_signature_declaration(node)
+                && is_interface_declaration(node.parent())
+                && node.type_().is_some()
+        };
+        for (name, _) in late {
+            if early.get(name).is_nil() {
+                continue;
+            }
+            let member = merged.get(name);
+            let declarations = member.declarations();
+            let have_types = declarations.iter().all(|&node| is_typed_property(node));
+            if !have_types || self.job.is_in_callback() {
+                self.reach_limit();
+                continue;
+            }
+            self.add_deferred_diagnostic(Rc::new(move |c: &mut Checker| {
+                if !c.has_equal_declarations(member) {
+                    c.reach_limit();
+                }
+            }));
+        }
+    }
+
+    /// True when the declarations of a property have one type and the same
+    /// modifiers.
+    fn has_equal_declarations(&mut self, property: SymbolId) -> bool {
+        let declarations = property.declarations();
+        let first = declarations[0];
+        let t = self.get_widened_type_for_variable_like_declaration(first, false);
+        declarations.iter().skip(1).all(|&node| {
+            self.are_declaration_flags_identical(first, node) && {
+                let other = self.get_widened_type_for_variable_like_declaration(node, false);
+                self.is_type_identical_to(t, other)
+            }
+        })
+    }
+
     // Go: checker/checker.go:16338 getResolvedMembersOrExportsOfSymbol
     pub fn get_resolved_members_or_exports_of_symbol(
         &mut self,
@@ -358,11 +407,8 @@ impl Checker {
             }
             resolved = self.combine_symbol_tables(early_symbols, late_symbols);
             self.open_tables.pop();
-            // A merged member has more declarations than before. So its errors
-            // depend on who has asked for this table before the class is
-            // checked, and the check backwards does not show it.
             if late_symbols.is_some() && resolved.len() < early_symbols.len() + late_symbols.len() {
-                self.reach_limit();
+                self.note_merged_members(early_symbols, late_symbols, resolved);
             }
             resolved = self.settle_part(frame, table, resolved);
         } else if !self.open_tables.is_empty()

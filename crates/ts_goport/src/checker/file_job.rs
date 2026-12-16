@@ -517,6 +517,11 @@ impl FileJob {
         }
     }
 
+    /// A deferred callback runs. What it adds is dropped, as in Go.
+    pub(super) fn is_in_callback(&self) -> bool {
+        self.callback.is_some()
+    }
+
     /// Moves when the running computation finds something for the list of a file.
     pub(super) fn found(&self) -> (u32, u32) {
         (self.finds, self.only_for_job.get())
@@ -1512,23 +1517,15 @@ impl Checker {
             && found.nodes.insert(node)
             && found.has_ended
         {
-            self.come_late(node);
-        }
-        true
-    }
-
-    /// The job of the file of `node` has ended, and it did not check `node`.
-    // It has the same facts, so the running computation has another answer than
-    // that job: in a cycle, a call can be right for one and wrong for the other
-    // (`m0.f0(m3.c2)` in area8/programs/late-call). No fact that brings such a
-    // node may be public: then its file must have checked it.
-    #[cold]
-    fn come_late(&self, node: Node) {
-        // The job checks each type node where it is. Others leave the ones of
-        // another file to its job (`check_source_element`).
-        if !is_type_node(node) {
+            // The node comes late: the job of its file has ended, and it did
+            // not check the node. It has the same facts, so the running
+            // computation has another answer than that job: in a cycle, a call
+            // can be right for one and wrong for the other (`m0.f0(m3.c2)` in
+            // area8/programs/late-call). No fact that brings such a node may be
+            // public: then its file must have checked it.
             self.only_for_job();
         }
+        true
     }
 
     /// Leaves the use of the private `member` at `node` to the job of its class.
@@ -1603,7 +1600,7 @@ impl Checker {
     /// all of its nodes, and it gives them away.
     // A thread adds a node before it publishes the fact that needs the check.
     // So the job, which has all facts of its statements now, finds each node
-    // that it did not add itself. Another node comes late (`come_late`).
+    // that it did not add itself. Another node comes late (`leave_to_job`).
     pub(crate) fn take_foreign_nodes(&mut self, file: Node) -> bool {
         let Some(foreign) = self.foreign_nodes.get().cloned() else {
             return false;

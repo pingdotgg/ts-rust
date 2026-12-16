@@ -167,7 +167,10 @@ impl Checker {
         populate_symbols(self);
 
         symbols.delete(INTERNAL_SYMBOL_NAME_THIS); // Not a symbol, a keyword
-        self.symbols_to_array(symbols)
+        let result = self.symbols_to_array(symbols);
+        // A language server asks one checker many times.
+        symbols.clear(&self.heap);
+        result
     }
 
     // Go: checker/services.go:131 GetExportsOfModule
@@ -292,7 +295,9 @@ impl Checker {
                 }
             }
         }
-        props.values().collect()
+        let result = props.values().collect();
+        props.clear(&self.heap);
+        result
     }
 
     // Go: checker/services.go:231 IsUnknownSymbol
@@ -379,7 +384,9 @@ impl Checker {
                 }
             }
         }
-        self.get_named_members(props_by_name).to_vec()
+        let result = self.get_named_members_vec(props_by_name);
+        props_by_name.clear(&self.heap);
+        result
     }
 
     // Go: checker/services.go:295 TryGetMemberInModuleExportsAndProperties

@@ -427,6 +427,11 @@ impl SymbolTable {
         self.0.column()
     }
 
+    /// Go `clear(table)`: the end of a temporary table (`NameMap::clear`).
+    pub fn clear(self, heap: &Bump) {
+        self.0.clear(heap);
+    }
+
     /// Go `_, ok := table.Lookup(name)`.
     #[inline]
     #[must_use]

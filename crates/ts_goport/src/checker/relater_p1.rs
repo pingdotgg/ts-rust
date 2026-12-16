@@ -2425,7 +2425,7 @@ impl Checker {
                     f(m.target());
                 }
             }
-            MapperData::Array => {
+            MapperData::Array | MapperData::Defaults => {
                 for t in m.targets() {
                     if t.is_some() {
                         f(t);

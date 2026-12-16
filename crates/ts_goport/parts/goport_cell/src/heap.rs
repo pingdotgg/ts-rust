@@ -53,12 +53,12 @@
 //! - A place is in the object: `raw`, `Scalar::load` and `store`,
 //!   `lazy::load` and `store`, `Ids::give`. Of `Slots::get` and
 //!   `NameMap::entry_at` debug builds check it.
-//! - A map gets the `Bump` that made it: `NameMap::set`, `add` and `fill`,
-//!   `IndexTable::set`. Its blocks end with the `Bump` that gives them.
-//! - `NameMap::column` is read before the map gets a new name: another map can
-//!   have the memory after that.
-//! - A `NameMap` or a `Grow` that other threads read does not grow, and no
-//!   name of it is removed.
+//! - A map gets the `Bump` that made it: `NameMap::set`, `add`, `fill` and
+//!   `clear`, `IndexTable::set`. Its blocks end with the `Bump` that gives
+//!   them.
+//! - `NameMap::column` is read before the map gets a new name or a `clear`:
+//!   another map can have the memory after that.
+//! - A `NameMap` or a `Grow` that other threads read does not change.
 //! - The objects of `Ids::free` are gone: else two objects have one id.
 //!
 //! Handle 0 is Go `nil`. It reads as zeros: all flags 0, all handles nil.
