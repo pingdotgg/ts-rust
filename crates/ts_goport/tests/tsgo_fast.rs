@@ -126,14 +126,12 @@ fn fast_mode_is_off_by_default() {
     };
     assert_eq!(run("default", &[], &[]), 4);
 
-    // 7 (201 files / 32) with many cores, fewer with few cores: the unit test
-    // of `fast_mode` has the numbers.
+    // At most 7 (201 files / 32), fewer with few cores: the unit test of
+    // `fast_mode` has the numbers. A worker without a file writes no types.
     let fast = run("flag", &["--fast"], &[]);
     assert!((4..=7).contains(&fast), "{fast} checkers");
-    if std::thread::available_parallelism().is_ok_and(|cores| cores.get() >= 14) {
-        assert_eq!(fast, 7);
-    }
-    assert_eq!(run("env", &[], &[("GOPORT_FAST", "1")]), fast);
+    let env = [("GOPORT_FAST", "1"), ("GOPORT_STORE", "1")];
+    assert_eq!(run("env", &[], &env), fast);
     assert_eq!(run("flag-4", &["--fast", "--checkers", "4"], &[]), 4);
     fs::remove_dir_all(&dir).unwrap();
 }
