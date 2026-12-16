@@ -1921,7 +1921,8 @@ impl Checker {
 
     fn run_shared_statement(&mut self, run: &dyn Fn(&mut Self)) {
         if self.frames.values.is_lost() {
-            return;
+            // A fact around it does not have all errors. So nobody gets it.
+            return self.never_final();
         }
         if self.frames.values.is_idle() {
             self.job.keep_changes();
