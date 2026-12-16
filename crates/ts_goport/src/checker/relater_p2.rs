@@ -1442,12 +1442,9 @@ impl Checker {
     fn is_marker_in_store(&mut self, t: TypeId, of_alias: bool) -> bool {
         let known = self.open_variances.markers.iter().rfind(|it| it.t == t);
         if let Some(&OpenMarker { symbol, time, .. }) = known {
-            let variances = self.find_variance_links(symbol).variances();
-            if variances.ready().is_none() {
-                self.depends_on(time);
-                let _ = self.get(variances);
-                return true;
-            }
+            self.depends_on(time);
+            let _ = self.get(self.find_variance_links(symbol).variances());
+            return true;
         }
         if self.open_variances.test == VarianceTest::Marked {
             return true;
