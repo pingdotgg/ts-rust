@@ -719,7 +719,7 @@ fn the_order_of_the_files_changes_no_answer() {
         "tsconfig.json".into(),
         r#"{ "compilerOptions": { "noEmit": true, "strict": true, "skipLibCheck": true, "types": [], "module": "preserve", "target": "es2020" }, "include": ["*.ts"] }"#.into(),
     ));
-    let dir = scratch("order", &files);
+    let dir = scratch("file_order", &files);
     let expected = stdout(&tsgo(&dir, &[], &[]));
     assert_eq!(expected.matches(": error TS").count(), 13, "{expected}");
     for seed in 1..=8 {
@@ -729,4 +729,45 @@ fn the_order_of_the_files_changes_no_answer() {
         assert_eq!(stdout(&output), expected, "{split}");
     }
     fs::remove_dir_all(&dir).unwrap();
+}
+
+/// With `noUnusedLocals`, a private member that only another file uses is
+/// unused: Go checks the class before the file that imports it. When the class
+/// imports its user, Go checks the user first, and the member has a use if one
+/// checker has both files. With 2 checkers one has both.
+#[test]
+fn a_use_of_a_private_member_in_another_file_counts_as_in_go() {
+    let user = "import { Service } from './service';
+export const seen = () => new Service()['cache'];\n";
+    let config = r#"{ "compilerOptions": { "noEmit": true, "strict": true, "types": [], "module": "preserve", "lib": ["es2015"], "noUnusedLocals": true }, "include": ["*.ts"] }"#;
+    for (imports, go) in [
+        (
+            "",
+            "service.ts(1,32): error TS6133: 'cache' is declared but its value is never read.\n",
+        ),
+        (
+            "import './user'; import './z1'; import './z2'; import './z3';",
+            "",
+        ),
+    ] {
+        let service = format!("export class Service {{ private cache = 1; }}\n{imports}\n");
+        let files = [
+            ("z1.ts".into(), "export {};\n".into()),
+            ("z2.ts".into(), "export {};\n".into()),
+            ("z3.ts".into(), "export {};\n".into()),
+            ("service.ts".into(), service),
+            ("tsconfig.json".into(), config.into()),
+            ("user.ts".into(), user.into()),
+        ];
+        let dir = scratch("private", &files);
+        let output = tsgo(&dir, &["--checkers", "2"], &[]);
+        assert_eq!(stdout(&output), go, "no --fast");
+        for seed in 1..=8 {
+            let split = format!("random:{seed}");
+            let vars = [("GOPORT_FAST_SPLIT", split.as_str())];
+            let output = tsgo(&dir, &["--fast", "--checkers", "2"], &vars);
+            assert_eq!(stdout(&output), go, "{split}");
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }
