@@ -14,7 +14,7 @@ declare const l: Last<string, boolean>;
 const a: number = l.T;
 const b: number = l.own;
 const c: Last<string, boolean> = { last: true };
-// The property of the first base is an alias, not a value: the second wins.
+// The property of the first base is an alias, not a value. It stays.
 type Namespace = typeof namespace;
 interface Other { both: number; }
 interface Both<T> extends Namespace, Other { own: T; }

@@ -376,8 +376,6 @@ heap_struct! {
     /// from the type.
     // Go: checker/types.go:1115 StructuredType
     pub struct ResolvedMembers: (64) {
-        /// Go `t.symbol`.
-        symbol, set_symbol: SymbolId = 12;
         // 40 and 44: the members and the properties (`member_layout.rs`).
         /// Signatures (call + construct).
         signatures, set_signatures_list: List<SignatureId> = SIGNATURES;

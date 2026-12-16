@@ -801,20 +801,20 @@ impl DeclarationTransformer<'_> {
         result
     }
 
-    // Go: transformers/declarations/transform.go:2104 DeclarationTransformer.visitThisPropertyAssignments
+    // Go: transformers/declarations/transform.go:2168 DeclarationTransformer.visitThisPropertyAssignments
     pub(crate) fn visit_this_property_assignments(&mut self, node: Node) -> Node {
         let mut is_static = false;
         let this_container = get_this_container(node, false, false);
         let this_target = this_container.parent();
         if this_target.is_nil() {
-            return Node::NIL; // thisContainer was source file, can't have expando-this
+            return node; // thisContainer was source file, can't have expando-this
         }
         if has_static_modifier(this_container) || is_class_static_block_declaration(this_container)
         {
             is_static = true;
         }
         if this_target != self.enclosing_declaration {
-            return Node::NIL; // stop searching within new `this` contexts
+            return node; // stop searching within new `this` contexts
         }
         'case_block: {
             if get_assignment_declaration_kind(node) == JSDeclarationKind::THIS_PROPERTY {

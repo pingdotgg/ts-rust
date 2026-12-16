@@ -636,8 +636,6 @@ impl EmitResolver {
             let instance_index_symbol = c.get_index_symbol(sym);
             let mut instance_infos: Vec<IndexInfoId> = Vec::new();
             if instance_index_symbol.is_some() {
-                // PORT: Go collects `maps.Values` of a Go map, whose order is random. This
-                // uses the symbol table's own order.
                 let sibling_symbols: Vec<SymbolId> =
                     c.get_members_of_symbol(sym).values().collect();
                 instance_infos =

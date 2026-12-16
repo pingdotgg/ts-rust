@@ -452,7 +452,7 @@ impl Checker {
             || source.object_flags().intersects(ObjectFlags::MAPPED)
             || self.members_in_progress != 0
             || target_props.len() >= usize::from(u16::MAX)
-            || members.layout_members().slots() >= target_props.len()
+            || members.layout_members().len() >= target_props.len()
         {
             return None;
         }

@@ -122,6 +122,11 @@ impl TypeEraserTransformer<'_> {
             | SyntaxKind::IndexedAccessType
             | SyntaxKind::MappedType
             | SyntaxKind::LiteralType
+            | SyntaxKind::ImportType
+            | SyntaxKind::JsDocNullableType
+            | SyntaxKind::JsDocNonNullableType
+            | SyntaxKind::JsDocOptionalType
+            | SyntaxKind::JsDocVariadicType
             // TypeScript index signatures are elided.
             | SyntaxKind::IndexSignature => Node::NIL,
 
@@ -433,6 +438,8 @@ impl TypeEraserTransformer<'_> {
                 }
                 node
             }
+
+            SyntaxKind::ExportAssignment => self.visit_without_types(node),
 
             SyntaxKind::EnumDeclaration => {
                 if is_enum_const(node) {

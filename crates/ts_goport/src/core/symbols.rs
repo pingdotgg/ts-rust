@@ -229,8 +229,7 @@ name_eq_text!(str &str String);
 
 /// Go `ast.SymbolTable`: a map from names to symbols, in insert order. 4
 /// bytes; a copy is the same table, as for a Go map. `NIL` is Go's nil map:
-/// it reads as empty, and `set` panics. A table has no nil symbols: a nil
-/// symbol is the same as no entry.
+/// it reads as empty, and `set` panics. A table has no nil symbols.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 #[repr(transparent)]
 pub struct SymbolTable(NameMap<SymbolId>);
@@ -329,13 +328,13 @@ impl<'a> From<&'a std::borrow::Cow<'_, str>> for TableKey<'a> {
 impl SymbolTable {
     pub const NIL: Self = Self(NameMap::NIL);
 
-    /// Go `make(ast.SymbolTable)`.
+    /// Go `ast.NewSymbolTable()`.
     #[must_use]
     pub fn new(heap: &Bump) -> Self {
         Self(NameMap::new(heap, 0))
     }
 
-    /// Go `make(ast.SymbolTable, room)`.
+    /// Go `ast.NewSymbolTableWithCapacity(room)`.
     #[must_use]
     pub fn with_capacity(heap: &Bump, room: usize) -> Self {
         Self(NameMap::new(heap, room))
@@ -369,7 +368,7 @@ impl SymbolTable {
         self.0.bits()
     }
 
-    /// Go `table[name]`: the symbol, or nil.
+    /// Go `table.Get(name)`: the symbol, or nil.
     #[inline]
     #[must_use]
     pub fn get<'a>(self, name: impl Into<TableKey<'a>>) -> SymbolId {
@@ -400,51 +399,46 @@ impl SymbolTable {
         self.0.lacks(name.0)
     }
 
-    /// The place of the name in insert order, for `symbol_at`. Only for a
-    /// table from which nothing is deleted.
+    /// Go `table.Find(name)`: the place of the name in insert order.
     #[inline]
     #[must_use]
     pub fn position<'a>(self, name: impl Into<TableKey<'a>>) -> Option<usize> {
         self.0.position(name.into().name()?.0)
     }
 
-    /// The symbol that was inserted as number `i`, from 0.
+    /// Go `table.SymbolAt(i)`.
     #[inline]
     #[must_use]
     pub fn symbol_at(self, i: usize) -> SymbolId {
         self.0.entry_at(i).1
     }
 
-    /// The name of that symbol.
+    /// Go `table.KeyAt(i)`.
     #[inline]
     #[must_use]
     pub fn name_at(self, i: usize) -> Name {
         Name(self.0.entry_at(i).0)
     }
 
-    /// The symbols in insert order. As for `position`.
+    /// The symbols in insert order, only until the next `set` of a new name.
     #[inline(always)]
     #[must_use]
     pub fn column(self) -> Column<SymbolId> {
         self.0.column()
     }
 
-    /// The number of entries, with deleted ones. PERF: `len` counts them.
-    #[inline(always)]
-    #[must_use]
-    pub fn slots(self) -> usize {
-        self.0.slots()
-    }
-
-    /// Go `_, ok := table[name]`.
+    /// Go `_, ok := table.Lookup(name)`.
     #[inline]
     #[must_use]
     pub fn contains<'a>(self, name: impl Into<TableKey<'a>>) -> bool {
         self.get(name).is_some()
     }
 
-    /// Go `table[name] = symbol`. `heap` is the memory of the owner of the
+    /// Go `table.Set(name, symbol)`: a symbol that comes in the place of
+    /// another one keeps its place. `heap` is the memory of the owner of the
     /// table.
+    // PORT: the table has the names, so it needs no Go `SymbolFlagsNameProxy`
+    // for a symbol with another name.
     #[inline]
     pub fn set(self, heap: &Bump, name: impl Into<Name>, symbol: SymbolId) {
         self.0.set(heap, name.into().0, symbol);
@@ -456,40 +450,40 @@ impl SymbolTable {
         self.0.add(heap, name.0, symbol);
     }
 
-    /// Go `delete(table, name)`.
+    /// Go `table.Delete(name)`.
     pub fn delete<'a>(self, name: impl Into<TableKey<'a>>) {
         if let Some(name) = name.into().name() {
             self.0.remove(name.0);
         }
     }
 
-    /// Go `len(table)`.
+    /// Go `table.Len()`.
+    #[inline(always)]
     #[must_use]
     pub fn len(self) -> usize {
         self.0.len()
     }
 
-    #[inline]
+    #[inline(always)]
     #[must_use]
     pub fn is_empty(self) -> bool {
         self.0.is_empty()
     }
 
-    /// The entries in insert order. Entries that are added while it runs are
-    /// not seen.
+    /// Go `table.All()`. Entries that are added while it runs are not seen.
     #[inline]
     #[must_use]
     pub fn iter(self) -> SymbolTableIter {
         SymbolTableIter(self.0.iter())
     }
 
-    /// The symbols in insert order.
+    /// Go `table.Values()`.
     #[inline]
     pub fn values(self) -> impl Iterator<Item = SymbolId> + Clone {
         self.0.values()
     }
 
-    /// Go `maps.Clone(table)`.
+    /// Go `table.Clone()`.
     #[must_use]
     pub fn copy(self, heap: &Bump) -> Self {
         Self(self.0.copy(heap))

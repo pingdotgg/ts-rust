@@ -261,9 +261,7 @@ impl Checker {
     #[inline]
     pub(crate) fn new_members(&self, t: TypeId) -> ResolvedMembers {
         if self.has_frames() {
-            let members = ResolvedMembers::alloc(&self.heap);
-            members.set_symbol(t.symbol());
-            members
+            ResolvedMembers::alloc(&self.heap)
         } else {
             ResolvedMembers::of(t.bits())
         }
@@ -337,10 +335,10 @@ impl Checker {
             let column = members.column();
             List::build(&self.heap, column.len(), |i| column.get(i))
         } else {
-            self.get_named_members(members, resolved.symbol())
+            self.get_named_members(members)
         };
         debug_assert!(
-            !in_order || *properties == *self.get_named_members(members, resolved.symbol()),
+            !in_order || *properties == *self.get_named_members(members),
             "the members of a type are not in the order of its properties"
         );
         resolved.set_properties(properties);

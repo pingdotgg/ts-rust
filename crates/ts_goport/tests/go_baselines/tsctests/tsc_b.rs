@@ -2811,7 +2811,7 @@ fn type_acquisition() {
     );
 }
 
-// Go: tsc_test.go:4561 TestGenerateTrace
+// Go: tsc_test.go:5260 TestGenerateTrace
 fn generate_trace_inputs() -> Vec<TscInput> {
     vec![
         TscInput {

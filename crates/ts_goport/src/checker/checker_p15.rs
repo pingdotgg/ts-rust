@@ -1,5 +1,6 @@
 //! Port of typescript-go `internal/checker/checker.go` lines 13025-13928.
 
+use crate::checker::checker_p24::has_sorted_properties;
 use crate::diagnostics::Message;
 use crate::gostd::Context;
 use crate::prelude::*;
@@ -487,7 +488,7 @@ impl Checker {
         }
         // Each member has its own entry, in the order of the literal. In a JS
         // file a member can have another declaration.
-        let in_order = st.properties_table.slots() == st.properties_array.len()
+        let in_order = st.properties_table.len() == st.properties_array.len()
             && !st.not_in_order
             && !is_in_js_file(node);
         let result = self.new_anonymous_type_ex(
@@ -702,9 +703,9 @@ impl Checker {
             }
         }
 
-        let of_right = members.slots();
+        let of_right = members.len();
         if of_right != 0 {
-            in_order = self.has_plain_property_order(right);
+            in_order = has_sorted_properties(right);
         }
         for left_prop in self.get_properties_of_type(left) {
             let left_name = left_prop.name();
@@ -761,8 +762,8 @@ impl Checker {
             let info = self.get_index_info_with_readonly(info, readonly);
             spread_index_infos.push(info);
         }
-        if members.slots() != of_right {
-            in_order = of_right == 0 && self.has_plain_property_order(left);
+        if members.len() != of_right {
+            in_order = of_right == 0 && has_sorted_properties(left);
         }
         let spread =
             self.new_anonymous_type_ex(symbol, members, in_order, &[], &[], &spread_index_infos);

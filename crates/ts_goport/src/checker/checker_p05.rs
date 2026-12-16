@@ -644,7 +644,6 @@ impl Checker {
             } else {
                 let block_locals = node.block().locals();
                 if block_locals.is_some() {
-                    // PORT: Go ranges over a map (random order); we use insertion order.
                     for (caught_name, _) in node.locals().iter() {
                         let block_local = block_locals.get(caught_name);
                         if block_local.is_some() {

@@ -463,15 +463,25 @@ impl Checker {
     // `c.compareSymbolsWorker` ("closure optimization"), so this needs only
     // `&self`.
     pub fn sort_symbols(&self, symbols: &mut [SymbolId]) {
+        self.sort_symbols_with(symbols, &mut Vec::new());
+    }
+
+    /// `sort_symbols` with a buffer of the caller.
+    pub(crate) fn sort_symbols_with(
+        &self,
+        symbols: &mut [SymbolId],
+        keys: &mut Vec<SymbolSortKey>,
+    ) {
+        if symbols.len() < 2 {
+            return;
+        }
         // Consecutive symbols mostly come from one file, so the last file
         // index lookup is reused.
         let mut last_file = (Node::NIL, 0);
-        let mut keys: Vec<SymbolSortKey> = symbols
-            .iter()
-            .map(|&s| self.symbol_sort_key(s, &mut last_file))
-            .collect();
-        self.sort_symbol_sort_keys(&mut keys);
-        for (slot, key) in symbols.iter_mut().zip(&keys) {
+        keys.clear();
+        keys.extend((symbols.iter()).map(|&s| self.symbol_sort_key(s, &mut last_file)));
+        self.sort_symbol_sort_keys(keys);
+        for (slot, key) in symbols.iter_mut().zip(keys) {
             *slot = key.symbol;
         }
     }
@@ -546,7 +556,6 @@ impl Checker {
         let mut key = SymbolSortKey {
             order: NO_SORT_ORDER,
             symbol,
-            index: 0,
         };
         if symbol.is_nil() {
             return key;
@@ -729,8 +738,6 @@ pub(crate) struct SymbolSortKey {
     ///   that is not in `file_index_map`.
     pub(crate) order: u64,
     pub(crate) symbol: SymbolId,
-    /// The place in the input of `sort_named_members`.
-    pub(crate) index: u32,
 }
 
 /// `SymbolSortKey::order` of a symbol that only `compareSymbolsWorker` can

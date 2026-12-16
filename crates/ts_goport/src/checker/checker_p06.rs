@@ -1788,7 +1788,6 @@ impl Checker {
             }
             // Checks for export * conflicts
             let exports = self.get_exports_of_module(module_symbol);
-            // PORT: Go map iteration order is random; this uses table insertion order.
             for (id, symbol) in exports.iter() {
                 if id == INTERNAL_SYMBOL_NAME_EXPORT_STAR {
                     continue;

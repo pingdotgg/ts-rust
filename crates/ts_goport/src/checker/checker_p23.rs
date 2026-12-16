@@ -1,6 +1,7 @@
 //! Port of `checker/checker.go` lines 20351-21263 (reportErrorsFromWidening
 //! through appendIndexInfo).
 
+use crate::checker::checker_p24::has_sorted_properties;
 use crate::prelude::*;
 use goport_cell::small::SmallVec;
 
@@ -334,7 +335,7 @@ impl Checker {
         )
     }
 
-    // Go: checker/checker.go:21086 resolveAnonymousTypeMembers
+    // Go: checker/checker.go:21374 resolveAnonymousTypeMembers
     pub fn resolve_anonymous_type_members(&mut self, t: TypeId, resolved: ResolvedMembers) {
         let d = t.as_object_type();
         if d.target().is_some() {
@@ -380,7 +381,6 @@ impl Checker {
         }
         // Combinations of function, class, enum and module
         let mut members = self.get_exports_of_symbol(symbol);
-        let mut index_infos: Vec<IndexInfoId> = Vec::new();
         if symbol == self.global_this_symbol {
             let vars_only = SymbolTable::new(&self.heap);
             for p in members.values() {
@@ -395,7 +395,6 @@ impl Checker {
             members = vars_only;
         }
         let mut base_constructor_index_info = IndexInfoId::NIL;
-        self.start_type_members(t, resolved, members);
         if symbol.flags().intersects(SymbolFlags::CLASS) {
             let class_type = self.get_declared_type_of_class_or_interface(symbol);
             let base_constructor_type = self.get_base_constructor_type_of_class(class_type);
@@ -403,14 +402,23 @@ impl Checker {
                 .flags()
                 .intersects(TypeFlags::OBJECT | TypeFlags::INTERSECTION | TypeFlags::TYPE_VARIABLE)
             {
-                members = members.copy(&self.heap);
+                // Base static members are usually all shadowed (e.g. 'prototype'), in which case
+                // the exports table can be used as is.
                 let base_properties = self.get_properties_of_type(base_constructor_type);
-                self.add_inherited_members(members, &base_properties);
-                self.write_type_members(resolved, members, &[], &[], &[]);
+                let inherited = (base_properties.iter())
+                    .position(|&base| self.is_inherited_member(members, base));
+                if let Some(first) = inherited {
+                    members = members.copy(&self.heap);
+                    self.add_inherited_members(members, &base_properties[first..]);
+                }
             } else if base_constructor_type == self.any_type {
                 base_constructor_index_info = self.any_base_type_index_info;
             }
         }
+        // The code above can ask for the members of `t`. As in Go, that
+        // resolves them once more, and these ones come last and stay.
+        self.start_type_members(t, resolved, members);
+        let mut index_infos: Vec<IndexInfoId> = Vec::new();
         let index_symbol = members.get(INTERNAL_SYMBOL_NAME_INDEX);
         if index_symbol.is_some() {
             let sibling_symbols: Vec<SymbolId> = members.values().collect();
@@ -775,7 +783,7 @@ impl Checker {
         let keyof = self.is_mapped_type_with_keyof_constraint_declaration(t);
         // False when a member has not the name and the declarations of the
         // property that it is made for.
-        let mut in_order = keyof && self.has_plain_property_order(modifiers_type);
+        let mut in_order = keyof && has_sorted_properties(modifiers_type);
         {
             // PORT: Go closure `addMemberForKeyTypeWorker`. It writes `members` (a
             // table handle) and `indexInfos` (captured by `&mut`).

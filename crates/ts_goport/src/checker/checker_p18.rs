@@ -675,10 +675,19 @@ impl Checker {
                 }
             }
         }
-        for name in &state.non_type_only_names {
-            state.type_only_export_star_map.remove(name.0);
+        let mut type_only = state.type_only_export_star_map;
+        let is_type_only = |name| !state.non_type_only_names.contains(&Name(name));
+        if type_only.iter().any(|(name, _)| !is_type_only(name)) {
+            // PERF: `NameMap::remove` is slow for many names.
+            let all = type_only;
+            type_only = NameMap::new(&self.heap, 0);
+            for (name, star) in all {
+                if is_type_only(name) {
+                    type_only.set(&self.heap, name, star);
+                }
+            }
         }
-        (exports, state.type_only_export_star_map)
+        (exports, type_only)
     }
 
     // Go: checker/checker.go:16562 getExportsOfModuleWorker.visit
@@ -706,7 +715,7 @@ impl Checker {
         }
         state.visited_symbols.push(symbol);
         let symbol_exports = symbol.exports();
-        // Go: `symbols := maps.Clone(symbol.Exports)`. Exports is not nil here.
+        // Go: `symbols := symbol.Exports().Clone()`. Exports is not nil here.
         let symbols = symbol_exports.copy(&self.heap);
         // All export * declarations are collected in an __export symbol by the binder
         let export_stars = symbol_exports.get(INTERNAL_SYMBOL_NAME_EXPORT_STAR);

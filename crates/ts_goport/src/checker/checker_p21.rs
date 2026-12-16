@@ -1163,6 +1163,14 @@ impl Checker {
     /// The member resolution dispatch of `resolve_structured_type_members`.
     #[inline(never)]
     fn resolve_structured_type_members_slow(&mut self, t: TypeId) -> ResolvedMembers {
+        // In a store: the members that are in work. They come first: the start
+        // of that work can have asked for them, and has other ones then.
+        let open = self.open_members.len();
+        if let Some(&(_, so_far)) = self.open_members.iter().rfind(|members| members.0 == t) {
+            // Who asks after the end gets more members.
+            self.never_final();
+            return so_far;
+        }
         // The members are not final, or they are in work.
         let resolved = self.get(Members(t));
         if resolved.is_some() {
@@ -1174,12 +1182,6 @@ impl Checker {
         // more from the context. It has members.
         if object_flags.intersects(ObjectFlags::ANONYMOUS) && self.infer_memo.read(t.bits()) {
             return ResolvedMembers::of(t.bits());
-        }
-        let open = self.open_members.len();
-        if let Some(&(_, so_far)) = self.open_members.iter().rfind(|members| members.0 == t) {
-            // Who asks after the end gets more members.
-            self.never_final();
-            return so_far;
         }
         let frame = self.begin_fact(Members(t));
         let resolved = self.new_members(t);
@@ -1289,15 +1291,16 @@ impl Checker {
         if lazy.is_nil() {
             if base_types.is_empty() {
                 // The type shares the declared table.
-                self.write_type_members_ex(
+                let properties = self.named_members(declared_members, false /*sorted*/);
+                resolved.set_members(declared_members);
+                resolved.set_properties(properties);
+                self.set_last_members(
+                    t,
                     resolved,
-                    declared_members,
-                    false, /*in_order*/
-                    self.concat_lists(call_signatures, construct_signatures),
-                    call_signatures.len(),
+                    call_signatures,
+                    construct_signatures,
                     index_infos,
                 );
-                self.augment_members_set(t, resolved);
                 return;
             }
             named_members = self.declared_named_members(declared_members);
@@ -1334,6 +1337,24 @@ impl Checker {
             index_infos = self.append_to_list(index_infos, &new_index_infos);
         }
         self.set_lazy_members(resolved, source, lazy, named_members, &bases);
+        self.set_last_members(
+            t,
+            resolved,
+            call_signatures,
+            construct_signatures,
+            index_infos,
+        );
+    }
+
+    /// The end of `resolve_object_type_members`.
+    fn set_last_members(
+        &mut self,
+        t: TypeId,
+        resolved: ResolvedMembers,
+        call_signatures: List<SignatureId>,
+        construct_signatures: List<SignatureId>,
+        index_infos: List<IndexInfoId>,
+    ) {
         resolved.set_signatures(
             self.concat_lists(call_signatures, construct_signatures),
             call_signatures.len() as i32,

@@ -4,7 +4,7 @@
 use super::Subtests;
 use super::childprog::{in_child, install_map_fs, new_program, source_file};
 use super::emittestutil::check_emit;
-use super::parsetestutil::{check_diagnostics, parse_type_script};
+use super::parsetestutil::{check_diagnostics, parse_file, parse_type_script};
 use crate::support::vfstest::MapFs;
 use ts_goport::checker::emit_resolver_p1::new_emit_resolver_of_shared_checker;
 use ts_goport::gostd::context;
@@ -364,6 +364,64 @@ fn test_type_eraser() {
         });
     }
     t.finish();
+}
+
+// Go: typeeraser_test.go:17 TestTypeEraserJSDocExportAssignment
+#[test]
+fn test_type_eraser_js_doc_export_assignment() {
+    let mut t = Subtests::new("TestTypeEraserJSDocExportAssignment");
+    for type_text in ["import(\"./a\").Foo", "typeof import(\"./a\")"] {
+        t.run(type_text, || {
+            let text = format!("/** @type {{{type_text}}} */\nexport default foo;");
+            let file = parse_file("/main.js", &text).root;
+            check_diagnostics(file)?;
+            assert!(file.statements()[0].type_().is_some());
+            let transformed = erase_types(file);
+            assert!(transformed.statements()[0].type_().is_nil());
+            check_emit(None, transformed, &text)
+        });
+    }
+    t.finish();
+}
+
+// Go: typeeraser_test.go:39 TestTypeEraserJSDocWrappedTypes
+#[test]
+fn test_type_eraser_js_doc_wrapped_types() {
+    let mut t = Subtests::new("TestTypeEraserJSDocWrappedTypes");
+    for (name, input) in [
+        (
+            "nullable property",
+            "const obj = {\n    /** @type {?number} */\n    p: null\n};",
+        ),
+        (
+            "non-nullable shorthand",
+            "const p = 1;\nconst obj = {\n    /** @type {!number} */\n    p\n};",
+        ),
+        (
+            "optional assignment",
+            "const obj = {};\n/** @type {number=} */\nobj.p = null;",
+        ),
+        (
+            "variadic property",
+            "const obj = {\n    /** @type {...number} */\n    p: []\n};",
+        ),
+    ] {
+        t.run(name, || {
+            let file = parse_file("/main.js", input).root;
+            check_diagnostics(file)?;
+            check_emit(None, erase_types(file), input)
+        });
+    }
+    t.finish();
+}
+
+/// The file after the type eraser with the default options.
+fn erase_types(file: Node) -> Node {
+    let options: &'static CompilerOptions = Box::leak(Box::default());
+    let emit_context = new_emit_context();
+    let options = transform_options(options, &emit_context);
+    let mut tx = new_type_eraser_transformer(&options).expect("type eraser");
+    visit_source_file(&mut *tx, file)
 }
 
 /// Go TestImportElision rows: (title, input, output, other, jsx).
