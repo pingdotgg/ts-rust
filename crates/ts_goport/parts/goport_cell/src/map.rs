@@ -387,6 +387,26 @@ impl HashIndex {
         self.len += 1;
     }
 
+    /// Adds `handle`, in the place of the one for which `same` is true.
+    ///
+    /// # Panics
+    ///
+    /// When `handle` is 0.
+    pub fn set(&mut self, hash: u32, handle: u32, same: impl FnMut(u32) -> bool) {
+        let old = self.find(hash, same);
+        if old == 0 {
+            return self.add(hash, handle);
+        }
+        assert!(handle != 0, "an index entry is nil");
+        let entry = |handle| u64::from(hash) << 32 | u64::from(handle);
+        let mask = self.slots.len() - 1;
+        let mut i = self.home(hash);
+        while self.slots[i] != entry(old) {
+            i = (i + 1) & mask;
+        }
+        self.slots[i] = entry(handle);
+    }
+
     fn put(&mut self, entry: u64) {
         let mask = self.slots.len() - 1;
         let mut i = self.home((entry >> 32) as u32);
@@ -643,5 +663,11 @@ mod tests {
             15
         );
         assert_eq!(index.find(hash("x"), |h| texts[h as usize - 1] == "x"), 0);
+        index.set(hash("t7"), 16, |h| texts[h as usize - 1] == "t7");
+        assert_eq!(index.len(), 2500);
+        assert_eq!(
+            index.find(hash("t7"), |h| texts[h as usize - 1] == "t7"),
+            16
+        );
     }
 }

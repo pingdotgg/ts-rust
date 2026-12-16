@@ -203,14 +203,17 @@ impl MemberLayouts {
         }
     }
 
-    /// Adds a layout that is complete. Returns the one that then has its key.
+    /// Adds a layout. Returns the one that then has its key.
     fn add(&mut self, hash: u32, layout: MemberLayout) -> MemberLayout {
         let key = layout.key();
+        let same = |other: MemberLayout| other.key()[..] == key[..];
         if let Some(store) = self.store.get() {
-            let same = |other: MemberLayout| other.key()[..] == key[..];
             return store.by_key.insert(hash, same, layout);
         }
-        self.by_key.add(hash, layout.bits());
+        // The work for a layout can come to the same key again, when a base is
+        // not complete. As in Go, the last one to end has the key.
+        self.by_key
+            .set(hash, layout.bits(), |other| same(MemberLayout::of(other)));
         layout
     }
 }
@@ -884,6 +887,7 @@ mod tests {
             case!("declaredMemberThroughInterfaces"),
             case!("inheritedMemberOverOther", errors),
             case!("memberMadeTwice", errors),
+            case!("layoutOfUnfinishedBase", errors),
             case!("augmentationAfterLayout", errors),
             case!("mergeAfterResolve", errors),
             case!("lateBindingAfterResolve", errors),
