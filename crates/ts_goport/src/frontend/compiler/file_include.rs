@@ -88,12 +88,22 @@ pub fn new_file_include_reason(kind: FileIncludeKind, data: FileIncludeData) -> 
 }
 
 // Go: fileInclude.go:38 referencedFileData
-// PORT: `synthetic` is `Node::NIL` for the Go nil.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ReferencedFileData {
     pub file: Path,
     pub index: i32,
-    pub synthetic: Node,
+    pub synthetic: SyntheticImportKind,
+}
+
+/// SyntheticImportKind identifies a synthetic import by kind rather than by node, so that include
+/// reasons stay valid in programs that reuse them with a replaced file.
+// Go: fileInclude.go:46 syntheticImportKind (ts#65104)
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SyntheticImportKind {
+    #[default]
+    None,
+    Helpers,
+    JsxRuntime,
 }
 
 // Go: fileInclude.go:44 referenceFileLocation
@@ -199,7 +209,7 @@ impl FileIncludeReason {
         }
     }
 
-    // Go: fileInclude.go:97 (*FileIncludeReason).getReferencedLocation
+    // Go: fileInclude.go:119 (*FileIncludeReason).getReferencedLocation (ts#65104)
     // PORT: Go dereferences a nil file or resolution and panics; `expect`
     // does the same.
     #[must_use]
@@ -211,21 +221,26 @@ impl FileIncludeReason {
         match self.kind {
             FileIncludeKind::IMPORT => {
                 let mut specifier = Node::NIL;
-                let mut is_synthetic = false;
-                if !ref_.synthetic.is_nil() {
-                    specifier = ref_.synthetic;
-                    is_synthetic = true;
-                } else if (ref_.index as usize) < file.imports.len() {
-                    specifier = file.imports[ref_.index as usize];
-                } else {
-                    let mut aug_index = file.imports.len() as i32;
-                    for imp in file.module_augmentations {
-                        if imp.kind() == SyntaxKind::StringLiteral {
-                            if aug_index == ref_.index {
-                                specifier = imp;
-                                break;
+                match ref_.synthetic {
+                    SyntheticImportKind::Helpers => {
+                        specifier = program.get_import_helpers_import_specifier(&ref_.file);
+                    }
+                    SyntheticImportKind::JsxRuntime => {
+                        (_, specifier) = program.get_jsx_runtime_import_specifier(&ref_.file);
+                    }
+                    SyntheticImportKind::None if (ref_.index as usize) < file.imports.len() => {
+                        specifier = file.imports[ref_.index as usize];
+                    }
+                    SyntheticImportKind::None => {
+                        let mut aug_index = file.imports.len() as i32;
+                        for imp in file.module_augmentations {
+                            if imp.kind() == SyntaxKind::StringLiteral {
+                                if aug_index == ref_.index {
+                                    specifier = imp;
+                                    break;
+                                }
+                                aug_index += 1;
                             }
-                            aug_index += 1;
                         }
                     }
                 }
@@ -237,7 +252,7 @@ impl FileIncludeReason {
                     node: specifier,
                     ref_: None,
                     package_id: resolution.package_id.clone(),
-                    is_synthetic,
+                    is_synthetic: ref_.synthetic != SyntheticImportKind::None,
                 }
             }
             FileIncludeKind::REFERENCE_FILE => {
@@ -454,13 +469,7 @@ impl FileIncludeReason {
                             args![reference_text, file_name],
                         )
                     }
-                } else if program
-                    .processed_files
-                    .import_helpers_import_specifiers
-                    .as_ref()
-                    .and_then(|m| m.get(reference_location.file.path()))
-                    .is_some_and(|specifier| *specifier == reference_location.node)
-                {
+                } else if self.as_referenced_file_data().synthetic == SyntheticImportKind::Helpers {
                     if has_package_id {
                         new_compiler_diagnostic(
                             diag::Imported_via_0_from_file_1_with_packageId_2_to_import_importHelpers_as_specified_in_compilerOptions,

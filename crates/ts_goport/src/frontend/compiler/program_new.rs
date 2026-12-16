@@ -571,7 +571,7 @@ impl NewProgram {
     // file cannot be replaced in place. Unlike UpdateProgram, it never constructs a
     // full fallback program, so callers that build their own fallback (e.g. with a
     // different host) do not pay for a discarded program build.
-    // Go: program.go:360 (*Program).ReuseProgram
+    // Go: program.go:383 (*Program).ReuseProgram (ts#65104)
     // PORT: Go nil `*Program` is `None`. The `createCheckerPool` parameter is
     // `ls_program::update_program`'s. Since ts#64519 Go does not call
     // `createModuleResolver` here: a clone reuses the resolutions.
@@ -648,17 +648,7 @@ impl NewProgram {
             return (None, new_file, false);
         }
         let new_file = new_file.expect("checked by can_replace_file_in_program");
-        // Cloning does not recompute synthetic helper or JSX-runtime import bookkeeping. Fall back to a full
-        // build whenever either version requires those imports.
-        // tsgo#4712
-        if self.has_import_helpers_import_specifier(old_file.path())
-            || self.needs_import_helpers_import_specifier(&new_file)
-        {
-            return (None, Some(new_file), false);
-        }
-        if self.has_jsx_runtime_import_specifier(old_file.path())
-            || !self.jsx_runtime_import_specifier(&new_file).is_empty()
-        {
+        if !self.has_same_synthetic_imports(&old_file, &new_file) {
             return (None, Some(new_file), false);
         }
         if old_supplemental_files.len() != new_supplemental_files.len() {
@@ -669,18 +659,7 @@ impl NewProgram {
         {
             if old_supplemental.path() != new_supplemental.path()
                 || !self.can_replace_file_in_program(old_supplemental, Some(&**new_supplemental))
-            {
-                return (None, Some(new_file), false);
-            }
-            if self.has_import_helpers_import_specifier(old_supplemental.path())
-                || self.needs_import_helpers_import_specifier(new_supplemental)
-            {
-                return (None, Some(new_file), false);
-            }
-            if self.has_jsx_runtime_import_specifier(old_supplemental.path())
-                || !self
-                    .jsx_runtime_import_specifier(new_supplemental)
-                    .is_empty()
+                || !self.has_same_synthetic_imports(old_supplemental, new_supplemental)
             {
                 return (None, Some(new_file), false);
             }
@@ -732,6 +711,9 @@ impl NewProgram {
             files[supplemental_index] = new_supplemental.clone();
             files_by_path.insert(new_supplemental.path().clone(), new_supplemental.clone());
         }
+        for file in std::iter::once(&new_file).chain(&new_supplemental_files) {
+            result.replace_synthetic_imports(file);
+        }
         // Go: includeprocessor.go:28 updateFileIncludeProcessor (at
         // 673a5f17d713; removed by ts#64519: each program has its own
         // includeProcessor). The `IncludeProcessor` clone above starts its
@@ -766,7 +748,7 @@ impl NewProgram {
         options
     }
 
-    // Go: program.go:475 (*Program).canReplaceFileInProgram
+    // Go: program.go:491 (*Program).canReplaceFileInProgram (ts#65104)
     // #4792: a method, so each import also compares its resolution mode.
     pub fn can_replace_file_in_program(
         &self,
@@ -777,6 +759,7 @@ impl NewProgram {
             return false;
         };
         self.parse_options_of(file1) == *file2.parse_options()
+            && file1.virtual_file_name() == file2.virtual_file_name()
             // tsgo#4712
             && file1.script_kind == file2.script_kind
             && is_external_or_common_js_module(file1.root)
@@ -823,7 +806,47 @@ fn slices_equal_func<T>(s1: &[T], s2: &[T], eq: impl Fn(&T, &T) -> bool) -> bool
 }
 
 impl NewProgram {
-    // Go: program.go:494 (*Program).needsImportHelpersImportSpecifier
+    // Go: program.go:514 (*Program).hasSameSyntheticImports (ts#65104)
+    /// Reports whether `new_file` needs the same synthetic tslib and JSX runtime imports that
+    /// `old_file` was loaded with. Their resolutions do not depend on the text of the file, so
+    /// a program can be reused across the edit when they match.
+    fn has_same_synthetic_imports(&self, old_file: &SourceFile, new_file: &SourceFile) -> bool {
+        self.get_import_helpers_import_specifier(old_file.path())
+            .is_some()
+            == self.needs_import_helpers_import_specifier(new_file)
+            && self.get_jsx_runtime_import_specifier(old_file.path()).0
+                == self.jsx_runtime_import_specifier(new_file)
+    }
+
+    // Go: program.go:527 (*Program).replaceSyntheticImports (ts#65104)
+    /// Makes the synthetic imports of `file` again, which replaced another version of the file:
+    /// the parent of the existing ones is the old version.
+    fn replace_synthetic_imports(&mut self, file: &SourceFile) {
+        let path = file.path();
+        let files = &mut self.processed_files;
+        let factory = NodeFactory::with_memory(NodeMemory::default());
+        let mut replaced = false;
+        if let Some(helpers) = &mut files.import_helpers_import_specifiers
+            && helpers.contains_key(path)
+        {
+            let specifier = new_synthetic_import(&factory, EXTERNAL_HELPERS_MODULE_NAME_TEXT, file);
+            Arc::make_mut(helpers).insert(path.clone(), specifier);
+            replaced = true;
+        }
+        if let Some(jsx_imports) = &mut files.jsx_runtime_import_specifiers
+            && jsx_imports.contains_key(path)
+            && let Some(jsx_import) = Arc::make_mut(jsx_imports).get_mut(path)
+        {
+            jsx_import.specifier =
+                new_synthetic_import(&factory, &jsx_import.module_reference, file);
+            replaced = true;
+        }
+        if replaced {
+            files.synthetic_imports.replace(path, &factory);
+        }
+    }
+
+    // Go: program.go:553 (*Program).needsImportHelpersImportSpecifier
     pub fn needs_import_helpers_import_specifier(&self, file: &SourceFile) -> bool {
         let (redirect, _) = self.mapper().get_redirect_for_resolution(file);
         let options_for_file = get_compiler_options_with_redirect(
@@ -846,22 +869,7 @@ impl NewProgram {
         true
     }
 
-    /// Go `p.importHelpersImportSpecifiers[path] != nil`.
-    fn has_import_helpers_import_specifier(&self, path: &Path) -> bool {
-        self.import_helpers_import_specifiers
-            .as_ref()
-            .and_then(|specifiers| specifiers.get(path))
-            .is_some_and(|specifier| specifier.is_some())
-    }
-
-    /// Go `p.jsxRuntimeImportSpecifiers[path] != nil`.
-    fn has_jsx_runtime_import_specifier(&self, path: &Path) -> bool {
-        self.jsx_runtime_import_specifiers
-            .as_ref()
-            .is_some_and(|specifiers| specifiers.contains_key(path))
-    }
-
-    // Go: program.go:508 (*Program).jsxRuntimeImportSpecifier (tsgo#4712)
+    // Go: program.go:567 (*Program).jsxRuntimeImportSpecifier (tsgo#4712)
     pub fn jsx_runtime_import_specifier(&self, file: &SourceFile) -> String {
         if !file.is_js() && file.script_kind != ScriptKind::TSX {
             return String::new();

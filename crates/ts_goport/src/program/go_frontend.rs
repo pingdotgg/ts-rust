@@ -39,7 +39,7 @@ pub(super) struct GoSharedState {
     /// Go `processedFiles.importHelpersImportSpecifiers`.
     import_helpers_import_specifiers: Option<Arc<FxHashMap<Path, Node>>>,
     /// Keeps the nodes of the two maps above alive.
-    _synthetic_imports: Arc<Mutex<crate::ast::NodeMemory>>,
+    _synthetic_imports: crate::frontend::compiler::SyntheticImportMemory,
     /// Go `processedFiles.libFiles`.
     lib_files: Arc<FxHashMap<Path, Arc<LibFile>>>,
     /// Go `processedFiles.sourceFilesFoundSearchingNodeModules`.
@@ -1031,7 +1031,7 @@ impl GoSharedState {
             source_file_meta_datas: Arc::clone(&files.source_file_meta_datas),
             jsx_runtime_import_specifiers: files.jsx_runtime_import_specifiers.clone(),
             import_helpers_import_specifiers: files.import_helpers_import_specifiers.clone(),
-            _synthetic_imports: Arc::clone(&files.synthetic_imports),
+            _synthetic_imports: files.synthetic_imports.clone(),
             lib_files: Arc::clone(&files.lib_files),
             source_files_found_searching_node_modules: Arc::clone(
                 &files.source_files_found_searching_node_modules,

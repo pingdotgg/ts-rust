@@ -194,6 +194,36 @@ impl ImportGraph {
     }
 }
 
+/// The memory of the synthetic imports of a program.
+// PORT: not in Go, whose garbage collector owns them.
+#[derive(Clone)]
+pub struct SyntheticImportMemory {
+    loaded: Arc<Mutex<NodeMemory>>,
+    /// That of each file that `NewProgram::reuse_program` replaced. A later
+    /// program with a newer version of the file does not keep it.
+    replaced: FxHashMap<Path, Arc<Mutex<NodeMemory>>>,
+}
+
+impl SyntheticImportMemory {
+    /// The memory of the synthetic imports that the loader made.
+    pub(super) fn of(factory: &NodeFactory) -> Self {
+        Self {
+            loaded: Self::take(factory),
+            replaced: FxHashMap::default(),
+        }
+    }
+
+    /// `factory` made the synthetic imports of a new version of the file `path`.
+    pub(super) fn replace(&mut self, path: &Path, factory: &NodeFactory) {
+        self.replaced.insert(path.clone(), Self::take(factory));
+    }
+
+    fn take(factory: &NodeFactory) -> Arc<Mutex<NodeMemory>> {
+        let memory = factory.memory().map(NodeMemory::take);
+        Arc::new(Mutex::new(memory.unwrap_or_default()))
+    }
+}
+
 // Go: fileloader.go:117 processedFiles
 // PORT: Go nil maps that stay nil until first use are `Option`. Go
 // `*includeProcessor` is owned by value. Go `UpdateProgram` copies this
@@ -227,7 +257,7 @@ pub struct ProcessedFiles {
     pub jsx_runtime_import_specifiers: Option<Arc<FxHashMap<Path, JsxRuntimeImportSpecifier>>>,
     pub import_helpers_import_specifiers: Option<Arc<FxHashMap<Path, Node>>>,
     /// Keeps the nodes of the two maps above alive. Whoever shares the maps shares it too.
-    pub synthetic_imports: Arc<Mutex<NodeMemory>>,
+    pub synthetic_imports: SyntheticImportMemory,
     pub lib_files: Arc<FxHashMap<Path, Arc<LibFile>>>,
     /// Empty without fast mode.
     pub import_graph: Arc<ImportGraph>,
@@ -1609,7 +1639,7 @@ impl FileLoader {
             FileIncludeData::ReferencedFile(ReferencedFileData {
                 file: containing_path.clone(),
                 index,
-                synthetic: Node::NIL,
+                synthetic: SyntheticImportKind::None,
             }),
         );
 
@@ -1723,7 +1753,7 @@ impl FileLoader {
                 FileIncludeData::ReferencedFile(ReferencedFileData {
                     file: t.path.clone(),
                     index: index as i32,
-                    synthetic: Node::NIL,
+                    synthetic: SyntheticImportKind::None,
                 }),
             );
             type_resolutions_trace.extend(trace);
@@ -1918,7 +1948,7 @@ impl FileLoader {
                                 FileIncludeData::ReferencedFile(ReferencedFileData {
                                     file: t.path.clone(),
                                     index: import_index,
-                                    synthetic: if import_index < 0 { entry } else { Node::NIL },
+                                    synthetic: synthetic.kind_of(import_index),
                                 }),
                             ),
                         )
@@ -1995,19 +2025,9 @@ impl FileLoader {
             .set(self.lib_file_count.get() + i32::from(is_lib));
     }
 
-    // Go: fileloader.go:960 (*fileLoader).createSyntheticImport
+    // Go: fileloader.go:1013 (*fileLoader).createSyntheticImport (ts#65104)
     pub fn create_synthetic_import(&self, text: &str, file: &SourceFile) -> Node {
-        let external_helpers_module_reference =
-            self.factory.new_string_literal(text, TokenFlags::NONE);
-        let import_decl = self.factory.new_import_declaration(
-            ModifierList::NIL,
-            Node::NIL,
-            external_helpers_module_reference,
-            Node::NIL,
-        );
-        set_node_parent(external_helpers_module_reference, import_decl);
-        set_node_parent(import_decl, file.root);
-        external_helpers_module_reference
+        new_synthetic_import(&self.factory, text, file)
     }
 
     // Go: fileloader.go:970 (*fileLoader).pathForLibFile
@@ -2482,6 +2502,16 @@ fn sub_task_of_type_reference(
     }
 }
 
+// Go: fileloader.go:1019 newSyntheticImport (ts#65104)
+pub(crate) fn new_synthetic_import(factory: &NodeFactory, text: &str, file: &SourceFile) -> Node {
+    let module_reference = factory.new_string_literal(text, TokenFlags::NONE);
+    let import_decl =
+        factory.new_import_declaration(ModifierList::NIL, Node::NIL, module_reference, Node::NIL);
+    set_node_parent(module_reference, import_decl);
+    set_node_parent(import_decl, file.root);
+    module_reference
+}
+
 /// The synthetic imports of a file (Go `resolveImportsAndModuleAugmentations`,
 /// before its imports): `tslib` for `importHelpers`, then the JSX runtime
 /// import. The parse worker of the file resolves them too (`FileLoad`).
@@ -2513,6 +2543,18 @@ impl SyntheticImports {
             String::new()
         };
         SyntheticImports { helpers, jsx }
+    }
+
+    /// The kind of the import `index` of an include reason: those of the
+    /// synthetic imports are less than 0, in the order of `names`.
+    pub(crate) fn kind_of(&self, index: i32) -> SyntheticImportKind {
+        if index >= 0 {
+            SyntheticImportKind::None
+        } else if self.helpers && index == -(self.names().count() as i32) {
+            SyntheticImportKind::Helpers
+        } else {
+            SyntheticImportKind::JsxRuntime
+        }
     }
 
     /// The module names, in their order.
@@ -2754,7 +2796,7 @@ mod tests {
                         "{} #{} synthetic {}",
                         name(&data.file),
                         data.index,
-                        data.synthetic.is_some()
+                        data.synthetic != SyntheticImportKind::None
                     ),
                     other => format!("{other:?}"),
                 };
@@ -4637,6 +4679,65 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
             );
             assert_eq!(new_diagnostic.message_text(), old_diagnostic.message_text());
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ts#65104: an edit of a file with synthetic imports keeps the program,
+    // and the new imports have the new file as their parent. Go tests the
+    // reuse in project/project_test.go (TestProjectProgramUpdateKind).
+    #[test]
+    fn an_edit_keeps_a_program_with_synthetic_imports() {
+        let runtimes = ["react/jsx-runtime", "preact/jsx-runtime"];
+        let (dir, cwd, config) = ts64519_project(
+            "synthetic_imports",
+            r#"{"compilerOptions":{"noLib":true,"jsx":"react-jsx","importHelpers":true,"module":"esnext","moduleResolution":"bundler","types":[]},"files":["app.tsx"]}"#,
+            &[
+                ("app.tsx", "export const a = <div/>;"),
+                ("node_modules/react/jsx-runtime.d.ts", "export {};"),
+                ("node_modules/preact/jsx-runtime.d.ts", "export {};"),
+                ("node_modules/tslib/index.d.ts", "export {};"),
+            ],
+        );
+        let _scope = crate::core::enter_program(None);
+        let app = format!("{cwd}/app.tsx");
+        let path = to_path(&app, &cwd, true);
+        let check = |program: &NewProgram, runtime: &str| {
+            let file = program.get_source_file(&app).unwrap();
+            let helpers = program.get_import_helpers_import_specifier(&path);
+            let (jsx_name, jsx) = program.get_jsx_runtime_import_specifier(&path);
+            assert_eq!(jsx_name, runtime);
+            for (specifier, name, import_file) in [
+                (helpers, "tslib", "tslib/index.d.ts"),
+                (jsx, runtime, &*format!("{runtime}.d.ts")),
+            ] {
+                assert_eq!(specifier.text(), name);
+                assert_eq!(specifier.parent().parent(), file.root);
+                let import = format!("{cwd}/node_modules/{import_file}");
+                let reasons = &program.get_include_reasons()[&to_path(&import, &cwd, true)];
+                let location = reasons[0].get_referenced_location(program);
+                assert!(location.is_synthetic);
+                assert_eq!(location.node, specifier);
+                assert!(Arc::ptr_eq(&location.file, &file));
+            }
+        };
+        let first = new_program(ts64519_options(ts64519_host(&cwd), &config, None));
+        check(&first, runtimes[0]);
+
+        std::fs::write(dir.join("app.tsx"), "export const a = <div>2</div>;").unwrap();
+        let (second, _, reused) = first.update_program(&path, ts64519_host(&cwd), None);
+        assert!(reused);
+        check(&second, runtimes[0]);
+        check(&first, runtimes[0]);
+        let (third, _, reused) = second.update_program(&path, ts64519_host(&cwd), None);
+        assert!(reused);
+        drop(second);
+        check(&third, runtimes[0]);
+
+        let preact = "/** @jsxImportSource preact */ export const a = <div>2</div>;";
+        std::fs::write(dir.join("app.tsx"), preact).unwrap();
+        let (fourth, _, reused) = third.update_program(&path, ts64519_host(&cwd), None);
+        assert!(!reused);
+        check(&fourth, runtimes[1]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

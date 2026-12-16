@@ -305,7 +305,7 @@ impl ParseTask {
                     FileIncludeData::ReferencedFile(ReferencedFileData {
                         file: self.path.clone(),
                         index: index as i32,
-                        synthetic: Node::NIL,
+                        synthetic: SyntheticImportKind::None,
                     }),
                 );
                 let (name, ok) = get_lib_file_name(&lib.file_name);
@@ -383,18 +383,7 @@ impl ParseTask {
         self.sub_tasks = std::mem::take(&mut load.sub_tasks);
         self.resolutions_in_file = std::mem::take(&mut load.resolutions);
         self.noted = std::mem::take(&mut load.noted);
-        let synthetic = loader.make_synthetic_imports(self, &load.synthetic, &file);
-        for sub_task in self.sub_tasks.iter_mut().take(synthetic.len()) {
-            if let Some(FileIncludeReason {
-                data: FileIncludeData::ReferencedFile(data),
-                ..
-            }) = &mut sub_task.include_reason
-                && data.index < 0
-            {
-                let from_end = data.index.unsigned_abs() as usize;
-                data.synthetic = synthetic[synthetic.len() - from_end];
-            }
-        }
+        loader.make_synthetic_imports(self, &load.synthetic, &file);
     }
 }
 
@@ -1632,13 +1621,7 @@ impl FilesParser {
         }
 
         ProcessedFiles {
-            synthetic_imports: Arc::new(Mutex::new(
-                loader
-                    .factory
-                    .memory()
-                    .map(NodeMemory::take)
-                    .unwrap_or_default(),
-            )),
+            synthetic_imports: SyntheticImportMemory::of(&loader.factory),
             finished_processing: true,
             outside_root,
             load_stats: LoadStatCache(Cell::new(self.load_stats.take())),
@@ -2009,7 +1992,7 @@ impl FileLoad {
                         FileIncludeData::ReferencedFile(ReferencedFileData {
                             file: path.clone(),
                             index,
-                            synthetic: Node::NIL,
+                            synthetic: self.synthetic.kind_of(index),
                         }),
                     ),
                 ));
