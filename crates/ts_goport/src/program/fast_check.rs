@@ -177,8 +177,11 @@ const MOST_TYPES: u32 = 8_000;
 /// Each of them makes the types of the declaration files that it needs. When
 /// these are almost the whole program, one such check can take as long as all
 /// four checkers of Go. So only small ones fit then.
+///
+/// They also take the cores from the other projects of a build, and later ones
+/// wait for these.
 fn most_work(checked: u64, all: u64) -> u64 {
-    if checked * 8 < all {
+    if checked * 8 < all || prog().shares_cores.load(Ordering::Relaxed) {
         return all / 8;
     }
     500_000 + 2 * all

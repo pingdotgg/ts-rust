@@ -831,6 +831,7 @@ fn build_program(
         options: crate::program::intern_compiler_options(np.options()),
         state: OnceLock::new(),
         checks_as_go: Default::default(),
+        shares_cores: Default::default(),
         checks_again: Default::default(),
     }));
     FRONTENDS.with(|frontends| {

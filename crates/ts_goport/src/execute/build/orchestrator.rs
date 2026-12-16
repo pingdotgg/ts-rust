@@ -976,6 +976,15 @@ impl Orchestrator {
         let (ready, ready_calls) = goport_cell::channel::channel::<usize>();
         let mut signals = vec![0usize; tasks.len()];
         let mut compiled = Vec::new();
+        let wait_for = |task: &BuildTask, index, signals: &mut [usize], compiled: &mut Vec<_>| {
+            signals[index] = task.notify_when_compiled(|| ReadySignal {
+                index,
+                ready: ready.clone(),
+            });
+            if signals[index] == 0 {
+                compiled.push(index);
+            }
+        };
         fn signal_arrived(signals: &mut [usize], compiled: &mut Vec<usize>, index: usize) {
             signals[index] -= 1;
             if signals[index] == 0 {
@@ -1036,13 +1045,7 @@ impl Orchestrator {
                     if !testing {
                         task.state = TaskState::Compiling;
                         if THREADS {
-                            signals[index] = task.notify_when_compiled(|| ReadySignal {
-                                index,
-                                ready: ready.clone(),
-                            });
-                            if signals[index] == 0 {
-                                compiled.push(index);
-                            }
+                            wait_for(&task, index, &mut signals, &mut compiled);
                             drop(task);
                             if !overlap_checked && num_routines > 1 {
                                 overlap_checked = true;
@@ -1102,7 +1105,11 @@ impl Orchestrator {
                 }
             };
             let mut task = tasks[index].borrow_mut();
-            task.build_project_finish(self);
+            if !task.build_project_finish(self) {
+                // Its check runs again, and the other tasks go on.
+                wait_for(&task, index, &mut signals, &mut compiled);
+                continue;
+            }
             self.task_built(&mut task);
             in_flight -= 1;
         }

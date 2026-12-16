@@ -1109,6 +1109,7 @@ pub fn new_alias_resolver_program(
         options: intern_compiler_options(&options),
         state: OnceLock::new(),
         checks_as_go: Default::default(),
+        shares_cores: Default::default(),
         checks_again: Default::default(),
     }));
     let program_state = ProgramState {
@@ -3514,6 +3515,8 @@ fn for_each_checker_group_do(
 struct PendingCheckerGroup {
     /// Fast mode: the pass that checks the files, and its check of a file.
     pass: Option<(OfThreads<fast_check::Pass>, fast_check::Check)>,
+    /// What the pass has found (`end_pass`).
+    found: Option<Vec<Vec<Diagnostic>>>,
     files: Arc<Vec<Node>>,
     receivers: Vec<JobReceiver<Vec<(usize, Vec<Diagnostic>)>>>,
 }
@@ -3521,15 +3524,9 @@ struct PendingCheckerGroup {
 impl PendingCheckerGroup {
     /// Waits for every checker and returns the results of `cb` by file
     /// position (see `for_each_checker_group_do`).
-    fn wait(self) -> Vec<Vec<Diagnostic>> {
-        if let Some((pass, cb)) = self.pass {
-            let Some(diagnostics) = pass.wait(cb) else {
-                restart_checkers();
-                return for_each_checker_group_do(&self.files, cb);
-            };
-            if options().no_emit_on_error.is_true() {
-                keep_checked(&self.files, cb, &diagnostics);
-            }
+    fn wait(mut self) -> Vec<Vec<Diagnostic>> {
+        while self.end_pass() {}
+        if let Some(diagnostics) = self.found {
             return diagnostics;
         }
         let mut diagnostics = vec![Vec::new(); self.files.len()];
@@ -3537,6 +3534,25 @@ impl PendingCheckerGroup {
             diagnostics[i] = result;
         }
         diagnostics
+    }
+
+    /// Waits for the pass. True when it has no answer, because the order of the
+    /// files decides. Then this group is the check of the same files by the
+    /// checkers of Go, which has started.
+    fn end_pass(&mut self) -> bool {
+        let Some((pass, cb)) = self.pass.take() else {
+            return false;
+        };
+        let Some(diagnostics) = pass.wait(cb) else {
+            restart_checkers();
+            *self = start_checker_group_do(&self.files, cb);
+            return true;
+        };
+        if options().no_emit_on_error.is_true() {
+            keep_checked(&self.files, cb, &diagnostics);
+        }
+        self.found = Some(diagnostics);
+        false
     }
 }
 
@@ -3573,6 +3589,7 @@ fn start_checker_group_do(
         }
         return PendingCheckerGroup {
             pass: Some((pass, cb)),
+            found: None,
             files,
             receivers: Vec::new(),
         };
@@ -3604,6 +3621,7 @@ fn start_checker_group_do(
         .collect();
     PendingCheckerGroup {
         pass: None,
+        found: None,
         files,
         receivers,
     }
@@ -3864,6 +3882,11 @@ impl PendingSemanticDiagnostics {
     #[must_use]
     pub fn files(&self) -> &[Node] {
         &self.0.files
+    }
+
+    /// `PendingCheckerGroup::end_pass`.
+    pub fn check_again(&mut self) -> bool {
+        self.0.end_pass()
     }
 
     /// Waits for the check. Same result as
