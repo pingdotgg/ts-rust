@@ -112,6 +112,8 @@ pub struct FileJob {
     has_first_place: bool,
     /// `Checker::end_check` was called.
     has_ended: bool,
+    /// The next use of a name is in a text (`Checker::resolve_printed_name`).
+    pub(super) prints_name: bool,
     outputs: StoreOnly<Outputs>,
 }
 
@@ -768,10 +770,27 @@ impl Checker {
     /// (`report_to_reader`). The check of that file does not count the use.
     pub(crate) fn is_use_of_reader(&self, symbol: SymbolId) -> bool {
         self.job.special == Some(Reach::Later)
-            && symbol
-                .declarations()
-                .first()
-                .is_some_and(|&it| get_source_file_of_node(it) != self.checking_file)
+            && self.reference_kinds(symbol).is_empty()
+            && self.is_foreign_name(symbol)
+    }
+
+    pub(crate) fn is_foreign_name(&self, symbol: SymbolId) -> bool {
+        let declarations = symbol.declarations();
+        let first = declarations.first();
+        first.is_some_and(|&it| get_source_file_of_node(it) != self.checking_file)
+    }
+
+    /// `resolve` looks for a name of a node that a text or an output copies. When
+    /// it is a name of another file, the check of that file does not count the
+    /// use, because it does not make this text.
+    pub(crate) fn resolve_printed_name(
+        &mut self,
+        resolve: impl FnOnce(&mut Self) -> SymbolId,
+    ) -> SymbolId {
+        self.job.prints_name = self.has_frames();
+        let symbol = resolve(self);
+        self.job.prints_name = false;
+        symbol
     }
 
     /// Runs `check` for a parameter or a part of its pattern. Without a body the
@@ -1123,18 +1142,23 @@ impl Checker {
     }
 
     /// Leaves the use of the private `member` at `node` to the job of its class.
-    /// False when that is the file of `node`, or without a store.
+    /// False when that is this job or the file of `node`, or without a store.
     pub(crate) fn leave_use(&self, member: SymbolId, node: Node) -> bool {
         let Some(foreign) = self.foreign_nodes.get() else {
             return false;
         };
         let user = get_source_file_of_node(node);
         let file = get_source_file_of_node(member.value_declaration());
-        if user == file {
+        if user == file || self.checking_file == file {
             return false;
         }
-        if let Some(mut found) = foreign.of(file) {
+        if self.compiler_options.no_unused_locals.is_true()
+            && self.reference_kinds(member).is_empty()
+            && let Some(mut found) = foreign.of(file)
+        {
             found.uses.insert((member, user.file_index()));
+            // The check of the class counts a use that it finds itself.
+            self.only_for_job();
         }
         true
     }

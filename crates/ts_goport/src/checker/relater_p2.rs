@@ -69,6 +69,15 @@ pub(crate) struct OrderQuestion {
 }
 
 impl OpenVariances {
+    /// The markers from `start` on stay for the rest of the job: Go never
+    /// forgets one (`markerTypes`). So the check of a later variance annotation
+    /// compares them by their structure. What reads one is only for this job.
+    pub(super) fn keep_markers(&mut self, start: usize) {
+        for marker in &mut self.markers[start..] {
+            marker.time = 0;
+        }
+    }
+
     /// What was made since `start` is lost.
     #[inline]
     pub(super) fn lose(&mut self, start: Time) {

@@ -218,13 +218,22 @@ impl Checker {
         if !is_entity_name(expression) && !is_entity_name_expression(expression) {
             return SymbolId::NIL;
         }
-        let alias_like = self.resolve_entity_name(
-            expression,
-            SymbolFlags::VALUE | SymbolFlags::TYPE | SymbolFlags::NAMESPACE,
-            true,      /*ignoreErrors*/
-            true,      /*dontResolveAlias*/
-            Node::NIL, /*location*/
-        );
+        let resolve = |c: &mut Self| {
+            c.resolve_entity_name(
+                expression,
+                SymbolFlags::VALUE | SymbolFlags::TYPE | SymbolFlags::NAMESPACE,
+                true,      /*ignoreErrors*/
+                true,      /*dontResolveAlias*/
+                Node::NIL, /*location*/
+            )
+        };
+        // The check of `export default A.B` looks for a value `A`. The use of a
+        // type or namespace `A` counts only for who asks for the target.
+        let alias_like = if self.has_frames() && !is_identifier(expression) {
+            self.report_to_reader(resolve)
+        } else {
+            resolve(self)
+        };
         if alias_like.is_some() {
             return alias_like;
         }

@@ -660,9 +660,9 @@ impl<'a> ExistingNodeTreeVisitor<'a> {
                 SymbolId::NIL,
             );
         }
-        sym = self
-            .c
-            .resolve_entity_name(leftmost, meaning, true, true, Node::NIL);
+        sym = self.c.resolve_printed_name(|c| {
+            c.resolve_entity_name(leftmost, meaning, true, true, Node::NIL)
+        });
         if ctx_enclosing.is_some()
             && !(sym.is_some() && sym.flags().intersects(SymbolFlags::TYPE_PARAMETER))
         {
@@ -672,9 +672,9 @@ impl<'a> ExistingNodeTreeVisitor<'a> {
             // We also check for the unknownSymbol because when we create a fake scope some parameters may actually not be usable
             // either because they are the expanded rest parameter,
             // or because they are the newly added parameters from the tuple, which might have different meanings in the original context
-            let sym_at_location =
-                self.c
-                    .resolve_entity_name(leftmost, meaning, true, true, ctx_enclosing);
+            let sym_at_location = self.c.resolve_printed_name(|c| {
+                c.resolve_entity_name(leftmost, meaning, true, true, ctx_enclosing)
+            });
             let unknown_symbol = self.c.unknown_symbol;
             let mismatch = if sym_at_location.is_some() && sym.is_some() {
                 let exported = self
