@@ -1904,8 +1904,10 @@ impl Checker {
             if is_last {
                 self.reach_limit();
             }
+            let finds = self.job.finds;
             let statement = self.frames.values.begin_statement(is_last);
             run(self);
+            let low = self.low();
             #[cfg(feature = "stress")]
             if round == 0 && goport_cell::stress::loses_statement() {
                 self.frames.values.lose();
@@ -1916,6 +1918,11 @@ impl Checker {
                 || is_last
                 || self.is_canceled()
             {
+                // An error waits for what its statement has read. So the fact
+                // around it waits too: who needs that one must find the error.
+                if self.job.finds != finds && !self.frames.runs_only_statements() {
+                    self.depends_on(low);
+                }
                 Stats::add_rounds(round);
                 return;
             }

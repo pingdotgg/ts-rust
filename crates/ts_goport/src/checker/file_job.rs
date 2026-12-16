@@ -54,6 +54,9 @@ pub struct FileJob {
     reported: Vec<usize>,
     /// The number of `Report`s.
     reports: u32,
+    /// The public errors that a lost computation has left (`undo`), and that
+    /// were not found again.
+    kept: Vec<usize>,
     /// Who needs the errors of the code that runs, when their file does not
     /// find each of them (`Checker::report_to_reader`, `report_first`).
     special: Option<Reach>,
@@ -191,6 +194,8 @@ enum Undo {
     /// The error at this place in the list has more related information. It
     /// had this many before.
     MoreText(usize, usize),
+    /// The error at this place was found again (`FileJob::has_kept`).
+    Kept(usize),
     Callback,
     UnreachableNode,
     Check,
@@ -420,6 +425,7 @@ impl FileJob {
                     let nodes = &mut self.reported_unreachable_nodes;
                     nodes.truncate(nodes.len() - 1);
                 }
+                Undo::Kept(at) => self.kept.push(at),
                 Undo::Check => self.checked.truncate(self.checked.len() - 1),
                 Undo::MetLoop => self.met_loops.truncate(self.met_loops.len() - 1),
                 Undo::Helpers(file, requested, missing) => {
@@ -438,7 +444,9 @@ impl FileJob {
             .collect();
         self.diagnostics.truncate(kept);
         self.reach.truncate(kept);
+        self.kept.retain(|&at| at < kept);
         self.add_public_errors(public);
+        self.kept.extend(kept..self.diagnostics.all().len());
         for callback in self.deferred_diagnostic_callbacks.split_off(callbacks) {
             if callback.reach == Reach::All {
                 self.deferred_diagnostic_callbacks.push(callback);
@@ -447,6 +455,21 @@ impl FileJob {
         }
         self.suggestion_diagnostics.truncate(suggestions);
         errors - self.diagnostics.all().len()
+    }
+}
+
+impl FileJob {
+    /// True when a lost computation has found this error and left it here. So
+    /// it is not a second one, as when Go finds it twice.
+    pub(super) fn has_kept(&mut self, error: &Diagnostic) -> bool {
+        let errors = self.diagnostics.all();
+        let is_same = |&at: &usize| equal_diagnostics(&errors[at], error);
+        let Some(found) = self.kept.iter().position(is_same) else {
+            return false;
+        };
+        let at = self.kept.swap_remove(found);
+        self.log.push(Undo::Kept(at));
+        true
     }
 }
 
