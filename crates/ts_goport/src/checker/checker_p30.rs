@@ -3,6 +3,7 @@
 use crate::diagnostics::Message;
 use crate::jsnum::Number;
 use crate::prelude::*;
+use goport_cell::writers::allow;
 use smallvec::SmallVec;
 
 /// The flags of the types whose base constraint Go
@@ -1051,7 +1052,7 @@ impl Checker {
             }
             if known.is_nil() {
                 // Before the value: other threads read both.
-                t.set_base_constraint_depth(depth.min(TESTED_LEVEL) as u8);
+                allow(|| t.set_base_constraint_depth(depth.min(TESTED_LEVEL) as u8));
             }
         }
         if self.get(t.resolved_base_constraint()).is_nil() {

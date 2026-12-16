@@ -107,6 +107,7 @@ pub fn load<T: Word>(h: u32, offset: usize) -> T {
 
 /// The write of a lazy field of `heap_struct!`.
 #[inline(always)]
+#[cfg_attr(debug_assertions, track_caller)]
 pub fn store<T: Word>(h: u32, offset: usize, value: T) {
     replaces(T::from_bits(raw::load32(h, offset)), value);
     raw::store32(h, offset, value.to_bits());
