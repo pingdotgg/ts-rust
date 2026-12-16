@@ -643,7 +643,9 @@ impl Checker {
         if t.is_some() {
             return t;
         }
-        self.get_type_of_expression(node)
+        // It can report an error that the check of the variable does not have
+        // (`getQuickTypeOfExpression`), and only who comes before that check.
+        self.report_first(|c| c.get_type_of_expression(node))
     }
 
     // Go: checker/flow.go:2273 getInitialTypeOfBindingElement
