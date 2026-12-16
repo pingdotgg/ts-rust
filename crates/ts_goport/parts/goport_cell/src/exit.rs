@@ -20,7 +20,7 @@ pub fn unmap_after_exit() {
     /// Closes every file but `pipe`, so that who reads the output gets its
     /// end, and waits until the last thread of the process has ended.
     extern "C" fn child(pipe: *mut c_void) -> c_int {
-        let pipe = pipe as usize as c_uint;
+        let pipe = c_uint::try_from(pipe.addr()).unwrap_or_default();
         let mut byte = 0u8;
         // SAFETY: system calls on numbers and on a local byte.
         unsafe {
@@ -55,10 +55,17 @@ pub fn unmap_after_exit() {
                 child,
                 stack.as_mut_ptr_range().end.cast(),
                 libc::CLONE_VM,
-                pipe[0] as usize as *mut c_void,
+                std::ptr::without_provenance_mut(usize::try_from(pipe[0]).unwrap_or_default()),
             );
         }
     }
+}
+
+/// Whether the kernel has the calls that `unmap_after_exit` needs (Linux 5.9).
+#[must_use]
+pub fn can_unmap_after_exit() -> bool {
+    // SAFETY: a system call on numbers. No file has this number.
+    unsafe { libc::syscall(libc::SYS_close_range, c_uint::MAX, c_uint::MAX, 0) == 0 }
 }
 
 /// Whether process 1 reaps a process that outlives its parent. In a container

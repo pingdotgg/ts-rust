@@ -180,6 +180,8 @@ impl Checker {
         let _print = PrintScope::open(&node_builder);
         let _verbosity = VerbosityRestore::install(&node_builder, vc);
         self.serialization_level += 1;
+        // Fast mode, not in Go: errors are dropped from here on (`add_diagnostic`).
+        self.order_signs.silent |= self.serialization_level == MAX_SERIALIZATION_LEVEL;
         // PORT: Go does not restore serializationLevel when TypeToTypeNode
         // panics. Go recovers a panic per LSP request (`lsp/server.go:1513`
         // `recover`) and keeps the checker, so after two such panics a Go

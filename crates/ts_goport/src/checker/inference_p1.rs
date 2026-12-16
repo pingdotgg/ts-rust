@@ -1136,7 +1136,8 @@ impl Checker {
     // the Go code for the entry, so the modifiers type is made at the same
     // point as in Go. Type data does not change after the type is made, and
     // a modifiers type does not change once it is set, so the ids stay
-    // valid while the entry is on the stack.
+    // valid while the entry is on the stack. A walk with more than 100 mapped
+    // types is `Unknown` too.
     #[inline]
     pub fn inference_stack_ids(&self, t: TypeId, out: &mut Vec<RecursionKey>) -> StackIds {
         if !t.object_flags().contains(ObjectFlags::INSTANTIATED_MAPPED)
@@ -1153,7 +1154,7 @@ impl Checker {
             };
         }
         let first = out.len();
-        if !self.push_recursion_identities(t, out, &mut 0) {
+        if !self.push_recursion_identities(t, out, &mut 100) {
             return StackIds::Unknown;
         }
         if out.len() == first + 1 {
@@ -1164,10 +1165,10 @@ impl Checker {
 
     // PORT: perf. Not in Go. `inference_stack_ids` for any type: pushes the
     // ids that Go `hasMatchingRecursionIdentity(t, identity)` compares
-    // `identity` with, in Go order. False when they are unknown.
-    // A mapped type can be its own modifiers type (`type T<A> = { [K in keyof
-    // (A extends string ? A : T<A>)]: 1 }`). Go walks this ring only when its
-    // stack has 2 entries, so the walk ends here after some steps.
+    // `identity` with, in Go order. False when they are unknown, or after
+    // `steps` mapped types: the modifiers type of a circular mapped type can
+    // be the type itself. Go reads the ids of an entry only on a deeper
+    // stack, so it can come to an end where this walk does not.
     // Go: checker/relater.go:797 hasMatchingRecursionIdentity
     // Go: checker/relater.go:820 getRecursionIdentityTarget
     fn push_recursion_identities(
@@ -1178,10 +1179,6 @@ impl Checker {
     ) -> bool {
         let mut target = t;
         loop {
-            *steps += 1;
-            if *steps > 100 {
-                return false;
-            }
             if target.flags().intersects(TypeFlags::INDEXED_ACCESS) {
                 target = target.object_type();
                 continue;
@@ -1191,9 +1188,10 @@ impl Checker {
                 .contains(ObjectFlags::INSTANTIATED_MAPPED)
             {
                 let modifiers = target.modifiers_type();
-                if modifiers.is_nil() {
+                if modifiers.is_nil() || *steps == 0 {
                     return false;
                 }
+                *steps -= 1;
                 if modifiers.symbol().is_some()
                     || modifiers.flags().intersects(TypeFlags::INTERSECTION)
                         && modifiers.types().iter().any(|&t| t.symbol().is_some())

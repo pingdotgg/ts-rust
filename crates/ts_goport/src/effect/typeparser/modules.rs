@@ -8,11 +8,30 @@ use crate::effect::typeparser::{EffectKind, EffectMajorVersion, LinkKey, Topic, 
 use crate::prelude::*;
 use goport_cell::once::LazyLock;
 
+/// A package with modules that a rule asks about.
+#[derive(Clone, Copy)]
+enum Package {
+    Effect,
+    Sql,
+    Vitest,
+    VitestRunner,
+    EffectVitest,
+}
+
+/// The name of each `Package`.
+static PACKAGES: [&str; 5] = [
+    "effect",
+    "@effect/sql",
+    "vitest",
+    "@vitest/runner",
+    "@effect/vitest",
+];
+
 /// A module of a package. Its file is known by what it exports.
 pub struct Module {
     /// A part of the cache key.
     id: u8,
-    package: &'static str,
+    package: Package,
     /// The file exports one of the names in each list.
     exports: &'static [&'static [&'static str]],
     /// Another export: its name in version 4, and its name before.
@@ -21,11 +40,7 @@ pub struct Module {
     type_of_kind: Option<(&'static str, EffectKind)>,
 }
 
-const fn module(
-    id: u8,
-    package: &'static str,
-    exports: &'static [&'static [&'static str]],
-) -> Module {
+const fn module(id: u8, package: Package, exports: &'static [&'static [&'static str]]) -> Module {
     Module {
         id,
         package,
@@ -38,7 +53,7 @@ const fn module(
 const fn typed(id: u8, name: &'static str, kind: EffectKind) -> Module {
     Module {
         type_of_kind: Some((name, kind)),
-        ..module(id, "effect", &[])
+        ..module(id, Package::Effect, &[])
     }
 }
 
@@ -47,16 +62,16 @@ pub static LAYER: Module = typed(2, "Layer", EffectKind::Layer);
 pub static SCHEMA: Module = typed(3, "Schema", EffectKind::Schema);
 pub static CONTEXT: Module = Module {
     by_version: Some(["Service", "Tag"]),
-    ..module(4, "effect", &[&["Context"]])
+    ..module(4, Package::Effect, &[&["Context"]])
 };
 pub static DATA: Module = module(
     5,
-    "effect",
+    Package::Effect,
     &[&["TaggedError"], &["TaggedEnum", "taggedEnum"]],
 );
 pub static MODEL: Module = module(
     6,
-    "effect",
+    Package::Effect,
     &[
         &["Class"],
         &["Generated", "GeneratedByDb", "GeneratedByApp"],
@@ -65,30 +80,31 @@ pub static MODEL: Module = module(
 );
 pub static SQL_MODEL: Module = module(
     7,
-    "@effect/sql",
+    Package::Sql,
     &[&["Class"], &["makeRepository"], &["makeDataLoaders"]],
 );
 pub static CAUSE: Module = module(
     8,
-    "effect",
+    Package::Effect,
     &[&["Cause"], &["isCause"], &["NoSuchElementError"]],
 );
 pub static OPTION: Module = module(
     9,
-    "effect",
+    Package::Effect,
     &[&["Option"], &["some"], &["none"], &["isOption"]],
 );
 pub static PARSE_RESULT: Module = module(
     10,
-    "effect",
+    Package::Effect,
     &[&["ParseIssue"], &["decodeSync"], &["encodeSync"]],
 );
-pub static SCHEMA_PARSER: Module = module(11, "effect", &[&["decodeEffect"], &["encodeEffect"]]);
+pub static SCHEMA_PARSER: Module =
+    module(11, Package::Effect, &[&["decodeEffect"], &["encodeEffect"]]);
 /// Each file of a package.
-pub static EFFECT_PACKAGE: Module = module(12, "effect", &[]);
-pub static VITEST: Module = module(13, "vitest", &[]);
-pub static VITEST_RUNNER: Module = module(14, "@vitest/runner", &[]);
-pub static EFFECT_VITEST: Module = module(15, "@effect/vitest", &[]);
+pub static EFFECT_PACKAGE: Module = module(12, Package::Effect, &[]);
+pub static VITEST: Module = module(13, Package::Vitest, &[]);
+pub static VITEST_RUNNER: Module = module(14, Package::VitestRunner, &[]);
+pub static EFFECT_VITEST: Module = module(15, Package::EffectVitest, &[]);
 
 /// `is_effect_api(node, member!("map"))`: `node` is `Effect.map`, by any name.
 macro_rules! apis {
@@ -118,7 +134,7 @@ impl TypeParser<'_> {
     /// `node` refers to the export `member` of `module`, by any name.
     // Go: typeparser/module_export_reference.go IsNodeReferenceToModuleExport
     pub fn is_api(&mut self, node: Node, module: &Module, member: &ExportMember) -> bool {
-        let symbol = self.reference_symbol_at_node(node);
+        let symbol = self.symbol_in_package(node, module.package);
         if symbol.is_nil() {
             return false;
         }
@@ -144,10 +160,38 @@ impl TypeParser<'_> {
         is_api != 0
     }
 
+    /// The symbol that `node` refers to, when `package` declares it.
+    // PERF: nearly no symbol is of these packages. So the table has one entry
+    // for a symbol, and not one for each export that a rule asks for.
+    fn symbol_in_package(&mut self, node: Node, package: Package) -> SymbolId {
+        let symbol = self.reference_symbol_at_node(node);
+        if symbol.is_nil() {
+            return symbol;
+        }
+        // A bit for each package.
+        let packages = self.kept(LinkKey::new(Topic::Packages, symbol, 0), &mut |tp| {
+            let mut packages = 0;
+            for &declaration in symbol.declarations().iter() {
+                let file = get_source_file_of_node(declaration);
+                for (i, name) in PACKAGES.iter().enumerate() {
+                    if file.is_some() && tp.is_source_file_in_package(file, name) {
+                        packages |= 1 << i;
+                    }
+                }
+            }
+            packages
+        });
+        if packages & (1 << package as u32) == 0 {
+            return SymbolId::NIL;
+        }
+        symbol
+    }
+
     /// The file of `declaration` when it is the file of `module`.
     fn file_of_module(&mut self, declaration: Node, module: &Module) -> Node {
         let file = get_source_file_of_node(declaration);
-        if file.is_nil() || !self.is_source_file_in_package(file, module.package) {
+        let package = PACKAGES[module.package as usize];
+        if file.is_nil() || !self.is_source_file_in_package(file, package) {
             return Node::NIL;
         }
         let by_version = module.by_version.map(|[new, old]| {
@@ -187,7 +231,7 @@ impl TypeParser<'_> {
     /// `node` refers to something in the file of `module`.
     // Go: typeparser/module_export_reference.go IsNodeReferenceToModule
     pub fn is_in_module(&mut self, node: Node, module: &Module) -> bool {
-        let symbol = self.reference_symbol_at_node(node);
+        let symbol = self.symbol_in_package(node, module.package);
         symbol.is_some()
             && symbol
                 .declarations()

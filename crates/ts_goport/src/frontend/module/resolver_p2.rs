@@ -543,7 +543,8 @@ impl ResolutionState<'_> {
         if !self.esm_mode {
             // ts#64159: Go adds extensions to `candidate.path`, the name
             // without the trailing separator of a directory-only candidate.
-            return self.try_adding_extensions(candidate_path(candidate), extensions, "");
+            let path = candidate_path(candidate);
+            return self.try_adding_extensions(path, path, extensions, "");
         }
 
         continue_searching()
@@ -582,20 +583,23 @@ impl ResolutionState<'_> {
             candidate,
             extension
         );
-        self.try_adding_extensions(extensionless, extensions, extension)
+        self.try_adding_extensions(extensionless, path, extensions, extension)
     }
 
     // Go: module/resolver.go:1652 tryAddingExtensions
+    // `path` is the whole name of the candidate. The directory comes from it
+    // (Go `candidate.Directory()`) and not from `extensionless`: the stem of
+    // `@/.source` ends with the separator.
     pub fn try_adding_extensions(
         &mut self,
         extensionless: &str,
+        path: &str,
         extensions: Extensions,
         original_extension: &str,
     ) -> Option<Resolved> {
-        // PERF (modpath1): Go's caller passes the directory, a slice of the
-        // name (module/resolver.go tryAddingExtensions); the port copied it.
-        let extensionless_normal = normalize_slashes_cow(extensionless);
-        let directory = get_directory_path_from_normalized(&extensionless_normal);
+        // PERF (modpath1): a slice of the name, as in Go; the port copied it.
+        let path = normalize_slashes_cow(path);
+        let directory = get_directory_path_from_normalized(&path);
         if !directory.is_empty() && !self.resolver.host.fs().directory_exists(directory) {
             return continue_searching();
         }

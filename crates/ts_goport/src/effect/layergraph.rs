@@ -359,7 +359,7 @@ pub fn extract_outline_graph(tp: &mut TypeParser<'_>, layers: &LayerGraph) -> La
 // ---------------------------------------------------------------------------
 
 /// Puts texts in the place of some characters.
-fn escape(text: &str, table: &[(char, &str)]) -> String {
+pub fn replace_chars(text: &str, table: &[(char, &str)]) -> String {
     let mut out = String::new();
     for c in text.chars() {
         match table.iter().find(|(from, _)| *from == c) {
@@ -388,7 +388,7 @@ fn mermaid_entity_encode(text: &str) -> String {
         ('{', "#123;"),
         ('}', "#125;"),
     ];
-    escape(&text, &entities)
+    replace_chars(&text, &entities)
 }
 
 // Go: graph/mermaid.go escapeMermaidLabel
@@ -410,7 +410,7 @@ fn escape_mermaid_label(label: &str) -> String {
         ('\\', "#92;"),
         ('\n', "<br/>"),
     ];
-    escape(label, &entities)
+    replace_chars(label, &entities)
 }
 
 fn first_50_bytes(text: String) -> String {
@@ -425,7 +425,7 @@ fn first_50_bytes(text: String) -> String {
 /// mermaidSafe collapses newlines/whitespace, truncates to 50 chars, and encodes quotes/angle brackets.
 fn mermaid_safe(value: &str) -> String {
     let value = value.split_whitespace().collect::<Vec<_>>().join(" ");
-    escape(&first_50_bytes(value), &TAG_ENTITIES)
+    replace_chars(&first_50_bytes(value), &TAG_ENTITIES)
         .trim()
         .to_string()
 }

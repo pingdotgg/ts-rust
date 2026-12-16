@@ -230,7 +230,9 @@ at the top of each module has the details.
   the factory made it: an emit, a to-string call of the checker, a scope, a
   program version of the language server, or the thread (`ast/heaps.rs`).
   **A table that lives longer than such a memory must not keep one of its
-  nodes.** A freed handle does not panic: it reads zeros or another node.
+  nodes.** A freed handle does not panic: it reads zeros or another node. In
+  a debug build (`CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true` for the release
+  tests) `kind()` of a freed node panics until the memory is used again.
 - To-string calls: Go `getNodeBuilder` returns `release`, and its callers
   defer it. Here the entries of `checker/printer_impl.rs` open a print scope
   (`enter_print_scope`), and the end of the outermost scope frees the nodes
@@ -326,12 +328,10 @@ it is not accepted until Theo approves.
   indicator options while the parse did not read them
   (`SourceFileInfo::is_parse_with`). The parse workers skip the parses
   that the host keeps (`CompilerHost::cached_source_files`) and parse the
-  other files, as Go does on goroutines. The watch file system is not the
-  plain OS file system, so a changed lib is a live parse, not a
-  `lib_parse.bin` load. A diagnostic that a watch build copies from the
-  last build (Go `repopulateDiagnosticsOfFile`) points at the files of the
-  build that made it, and Go prints it from them: the new snapshot holds
-  them (`Snapshot::held_file_versions`).
+  other files, as Go does on goroutines. A diagnostic that a watch build
+  copies from the last build (Go `repopulateDiagnosticsOfFile`) points at
+  the files of the build that made it, and Go prints it from them: the new
+  snapshot holds them (`Snapshot::held_file_versions`).
   `tsc -b --watch`: Go parses every file of each project that it builds
   again in each cycle (`resetCaches`). Here a file keeps its parse while
   its modification time does not change, no watch event names it and no
@@ -1305,14 +1305,12 @@ each message and after each wake-up. Go `WaitForBackgroundTasks` runs
   more, and only when the client has not sent its next edit yet (no
   notification waits) and nothing from an earlier message waits
   (`gostd::local::drop_after_pause`). So only the releases of one message
-  wait, and the check after a pause holds the old checkers too (hono HWM
-  +31 to +39 MiB in paced typing and errfix rounds, up to about +71 MiB in
-  paced mix and long rounds). On an API connection they are the releases
-  of a pipelined burst, which wait until its inbox is empty
-  (`ApiConnProtocol`). Every other release frees them at once, because
-  the next check then reuses their memory (freecheck1, freecheck2). A
-  synthetic entry leaves its table at the release in both cases, so a read
-  of it panics at once. Other threads free at once.
+  wait, and the check after a pause holds the old checkers too. On an API
+  connection they are the releases of a pipelined burst, which wait until
+  its inbox is empty (`ApiConnProtocol`). Every other release frees them at
+  once, because the next check then reuses their memory (freecheck1,
+  freecheck2). Other threads free at once. Do not use a synthetic node of a
+  released version in either case.
 - Parse workers (`CompilerHost::prefetch_parses`, not in Go) run only for
   the first program load of a project. A later load gets its files from
   the parse cache.
@@ -1343,19 +1341,12 @@ each message and after each wake-up. Go `WaitForBackgroundTasks` runs
   and read the filled map back from `nb.impl_.borrow().id_to_symbol`. For
   a printer, move the map into `Printer.id_to_symbol`. Add a PORT note.
 - A file that the language server parses outside a program load (the
-  parse cache, `getOrParseSourceFile` in sourcedefinition.go) is recorded
-  with `program::note_parsed_source_file`, so the next publish gives it
-  its parser fields. To read it before a program includes it, publish it
-  with `program::publish_parsed_files` and bind it with
-  `program::bind_file_outside_program` (Go `BindSourceFile`).
+  parse cache, `getOrParseSourceFile` in sourcedefinition.go) can be read at
+  once. `program::bind_file_outside_program` binds it (Go `BindSourceFile`).
 - The autoimport `aliasResolver` (a checker over node_modules files that no
   program holds) makes its own program version
-  (`program::new_alias_resolver_program`). Before it makes the checker, it
-  reads every file that a string module name in its files can resolve to
-  (imports, exports, `require`, import types, JSDoc imports, relative names
-  inside `declare module "x" {}`), so the checker arena holds them. It can
-  read more files than Go; it never reads fewer. A file that this walk
-  misses reaches `unported!("aliasResolver.GetSourceFile after NewChecker")`.
+  (`program::new_alias_resolver_program`). As in Go, it reads and binds
+  another file only when its checker asks for it.
 
 ### Scanning
 
@@ -1603,9 +1594,6 @@ each message and after each wake-up. Go `WaitForBackgroundTasks` runs
   names, errors and log lines and valid empty profiles. `runtime.GC` is a
   no-op. `runtime/metrics` reads as `KindBad`, so the Go runtime fields of
   performance telemetry are 0.
-- API handles across checkers: a type, signature or checker-made symbol of
-  one project sent with another project of the same snapshot stays
-  `unported!` (a Rust id indexes one checker's arena).
 - Windows named pipes (`--api --pipe` on Windows) use miow's safe
   `NamedPipe` (D-W1), not winio's overlapped I/O: `Close` does not end an
   `Accept` that waits on another thread (see `ipc/transport.rs`).

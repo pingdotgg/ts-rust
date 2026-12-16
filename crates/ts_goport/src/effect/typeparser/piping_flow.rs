@@ -193,16 +193,16 @@ impl TypeParser<'_> {
         if node.kind() != SyntaxKind::CallExpression {
             return None;
         }
+        let callee = node.expression();
+        let is_method = callee.kind() == SyntaxKind::PropertyAccessExpression;
+        // PERF: Go resolves the callee of every call. Only a name can be an
+        // import with another name.
+        if is_method && callee.name().text() != "pipe"
+            || !is_method && callee.kind() != SyntaxKind::Identifier
+        {
+            return None;
+        }
         self.kept_some(LinkKey::new(Topic::PipeCall, node, 0), &mut |tp| {
-            let callee = node.expression();
-            let is_method = callee.kind() == SyntaxKind::PropertyAccessExpression;
-            // PERF: Go resolves the callee of every call. Only a name can be an
-            // import with another name.
-            if is_method && callee.name().text() != "pipe"
-                || !is_method && callee.kind() != SyntaxKind::Identifier
-            {
-                return None;
-            }
             let mut args = &node.arguments()[..];
             let mut subject = callee.expression();
             let mut kind = TransformationKind::Pipeable;
