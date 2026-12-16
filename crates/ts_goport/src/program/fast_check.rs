@@ -1107,14 +1107,17 @@ impl Pass {
                 return None;
             }
         }
-        for error in &mut errors {
-            error.is_public &= !results[error.file].is_as_go;
-        }
-        errors.retain(|error| error.is_public || self.goes_before(error.job, error.file));
+        // A second check has the errors and the uses of all files before it in its
+        // line. More of them give an answer that Go has with no number of checkers.
+        errors.retain(|error| {
+            !results[error.file].is_as_go
+                && (error.is_public || self.goes_before(error.job, error.file))
+        });
         let mut used = Vec::new();
         for (user, member) in foreign.iter().flat_map(|foreign| foreign.hidden_uses()) {
             let error = unused_member_error(member);
             if let (Some(user), Some(file)) = (self.position[user], self.place_of(&error))
+                && !results[file].is_as_go
                 && self.goes_before(user, file)
             {
                 used.push((file, error));
