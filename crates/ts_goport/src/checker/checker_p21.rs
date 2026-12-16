@@ -325,7 +325,7 @@ impl Checker {
                 .find_alias_symbol_links(as_symbol(r.target))
                 .alias_target()
                 .is_some(),
-            _ => crate::go_panic!("Unhandled case in typeResolutionHasProperty"),
+            _ => panic!("Unhandled case in typeResolutionHasProperty"),
         }
     }
 
@@ -1295,7 +1295,7 @@ impl Checker {
                     self.resolve_base_types_of_interface(t);
                 }
             } else {
-                crate::go_panic!("Unhandled case in getBaseTypes");
+                panic!("Unhandled case in getBaseTypes");
             }
             if !self.pop_type_resolution() {
                 for declaration in t_symbol.declarations() {

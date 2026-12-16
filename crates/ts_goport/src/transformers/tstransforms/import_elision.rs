@@ -20,7 +20,7 @@ pub fn new_import_elision_transformer<'a>(
     let compiler_options = opt.compiler_options;
     let emit_context = opt.context;
     if compiler_options.verbatim_module_syntax.is_true() {
-        crate::go_panic!("ImportElisionTransformer should not be used with VerbatimModuleSyntax");
+        panic!("ImportElisionTransformer should not be used with VerbatimModuleSyntax");
     }
     let tx = ImportElisionTransformer {
         emit_context,

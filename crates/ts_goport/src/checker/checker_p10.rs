@@ -626,7 +626,7 @@ impl Checker {
             SyntaxKind::MethodDeclaration | SyntaxKind::GetAccessor | SyntaxKind::SetAccessor => {
                 diag::Unable_to_resolve_signature_of_method_decorator_when_called_as_an_expression
             }
-            _ => crate::go_panic!("Unhandled case in getDiagnosticHeadMessageForDecoratorResolution"),
+            _ => panic!("Unhandled case in getDiagnosticHeadMessageForDecoratorResolution"),
         }
     }
 
@@ -1269,7 +1269,7 @@ impl Checker {
                 3
             }
             SyntaxKind::Parameter => 3,
-            _ => crate::go_panic!("Unhandled case in getLegacyDecoratorArgumentCount"),
+            _ => panic!("Unhandled case in getLegacyDecoratorArgumentCount"),
         }
     }
 

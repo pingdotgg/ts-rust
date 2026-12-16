@@ -422,7 +422,7 @@ pub(crate) fn get_literal_text(
             Cow::Borrowed(node.text())
         }
 
-        _ => crate::go_panic!("Unsupported LiteralLikeNode"),
+        _ => panic!("Unsupported LiteralLikeNode"),
     }
 }
 
@@ -650,7 +650,7 @@ pub(crate) fn get_containing_node_array(node: Node) -> NodeList {
             } else {
                 // Go `%#v` of a Kind (an int16 with no `GoString` method) is
                 // the number.
-                crate::go_panic!("Unexpected TypeParameter parent: {}", parent.kind().0);
+                panic!("Unexpected TypeParameter parent: {}", parent.kind().0);
             }
         }
 

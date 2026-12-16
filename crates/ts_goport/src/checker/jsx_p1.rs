@@ -734,7 +734,7 @@ impl Checker {
             }
             _ => {}
         }
-        crate::go_panic!("Unhandled case in getElaborationElementForJsxChild")
+        panic!("Unhandled case in getElaborationElementForJsxChild")
     }
 
     // Go: checker/jsx.go:420 elaborateIterableOrArrayLikeTargetElementwise

@@ -429,7 +429,7 @@ impl CommandLineParser {
                     }
                     CommandLineOptionKind::LIST_OR_ELEMENT => {
                         // If not a primitive, the possible types are specified in what is effectively a map of options.
-                        crate::go_panic!("listOrElement not supported here");
+                        panic!("listOrElement not supported here");
                     }
                     _ => {
                         let (val, err) = convert_json_option_of_enum_type(

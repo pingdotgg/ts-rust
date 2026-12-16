@@ -115,7 +115,7 @@ impl JSONValue {
     #[must_use]
     pub fn as_object(&self) -> &IndexMap<String, JSONValue> {
         if self.type_ != JSONValueType::OBJECT {
-            crate::go_panic!("expected object, got {}", self.type_.string());
+            panic!("expected object, got {}", self.type_.string());
         }
         match &self.value {
             JsonAny::Object(o) => o,
@@ -127,7 +127,7 @@ impl JSONValue {
     #[must_use]
     pub fn as_array(&self) -> &[JSONValue] {
         if self.type_ != JSONValueType::ARRAY {
-            crate::go_panic!("expected array, got {}", self.type_.string());
+            panic!("expected array, got {}", self.type_.string());
         }
         match &self.value {
             JsonAny::Array(a) => a,
@@ -139,7 +139,7 @@ impl JSONValue {
     #[must_use]
     pub fn as_string(&self) -> &str {
         if self.type_ != JSONValueType::STRING {
-            crate::go_panic!("expected string, got {}", self.type_.string());
+            panic!("expected string, got {}", self.type_.string());
         }
         match &self.value {
             JsonAny::String(s) => s,
@@ -458,7 +458,7 @@ impl ExportsOrImports {
     #[must_use]
     pub fn as_object(&self) -> &IndexMap<String, ExportsOrImports> {
         if self.json_value.type_ != JSONValueType::OBJECT {
-            crate::go_panic!("expected object");
+            panic!("expected object");
         }
         match &self.json_value.value {
             JsonAny::ExportsObject(o) => o,
@@ -470,7 +470,7 @@ impl ExportsOrImports {
     #[must_use]
     pub fn as_array(&self) -> &[ExportsOrImports] {
         if self.json_value.type_ != JSONValueType::ARRAY {
-            crate::go_panic!("expected array");
+            panic!("expected array");
         }
         match &self.json_value.value {
             JsonAny::ExportsArray(a) => a,

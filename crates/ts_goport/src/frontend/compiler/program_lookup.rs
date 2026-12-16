@@ -782,7 +782,7 @@ impl NewProgram {
         module_specifier: Node,
     ) -> Option<Arc<ResolvedModule>> {
         if !is_string_literal_like(module_specifier) {
-            crate::go_panic!("moduleSpecifier must be a StringLiteralLike");
+            panic!("moduleSpecifier must be a StringLiteralLike");
         }
         // ts#63915
         if is_source_phase_import(module_specifier.parent()) {
@@ -870,7 +870,7 @@ impl NewProgram {
                 index -= 1;
             }
         }
-        crate::go_panic!("resolution index out of range")
+        panic!("resolution index out of range")
     }
 
     // Go: program.go:1813 (*Program).GetDefaultResolutionModeForFile

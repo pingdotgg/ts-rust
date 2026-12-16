@@ -71,7 +71,7 @@ impl Checker {
                 }
                 _ => {}
             }
-            crate::go_panic!("Unhandled case in isDeferredTypeReferenceNode");
+            panic!("Unhandled case in isDeferredTypeReferenceNode");
         }
         false
     }
@@ -1382,7 +1382,7 @@ impl Checker {
                 }
                 new_result(None, false, false, false)
             }
-            _ => crate::go_panic!("Unhandled case in evaluateEntity"),
+            _ => panic!("Unhandled case in evaluateEntity"),
         }
     }
 

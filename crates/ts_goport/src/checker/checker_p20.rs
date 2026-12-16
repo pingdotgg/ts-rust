@@ -133,7 +133,7 @@ impl Checker {
                     t = element_type;
                 }
             }
-            _ => crate::go_panic!("Unhandled case in getBindingElementTypeFromParentType"),
+            _ => panic!("Unhandled case in getBindingElementTypeFromParentType"),
         }
         if declaration.initializer().is_nil() {
             return t;
@@ -553,13 +553,13 @@ impl Checker {
         match kind {
             ThisAssignmentDeclarationKind::THIS_ASSIGNMENT_DECLARATION_TYPED => {
                 if location.is_nil() {
-                    crate::go_panic!("location should not be nil when this assignment has a type.");
+                    panic!("location should not be nil when this assignment has a type.");
                 }
                 t = self.get_type_from_type_node(location);
             }
             ThisAssignmentDeclarationKind::THIS_ASSIGNMENT_DECLARATION_CONSTRUCTOR => {
                 if location.is_nil() {
-                    crate::go_panic!(
+                    panic!(
                         "constructor should not be nil when this assignment is in a constructor."
                     );
                 }
@@ -746,9 +746,7 @@ impl Checker {
         }
         if let Some(&kind) = self.this_expando_kinds.get(&symbol) {
             let Some(&location) = self.this_expando_locations.get(&symbol) else {
-                crate::go_panic!(
-                    "location should be cached whenever this expando symbol is cached"
-                );
+                panic!("location should be cached whenever this expando symbol is cached");
             };
             return (kind, location);
         }

@@ -605,7 +605,7 @@ pub fn get_property_name_for_property_name_node(name: Node) -> &'static str {
             }
             INTERNAL_SYMBOL_NAME_MISSING.as_str()
         }
-        _ => crate::go_panic!("Unhandled case in getPropertyNameForPropertyNameNode"),
+        _ => panic!("Unhandled case in getPropertyNameForPropertyNameNode"),
     }
 }
 
@@ -740,7 +740,7 @@ pub fn replace_modifiers(factory: &NodeFactory, node: Node, modifier_array: Modi
         | SyntaxKind::ImportDeclaration
         | SyntaxKind::ExportAssignment
         | SyntaxKind::ExportDeclaration => factory.update_modifiers(node, modifier_array),
-        kind => crate::go_panic!(
+        kind => panic!(
             "Node that does not have modifiers tried to have modifier replaced: {}",
             i32::from(kind.0)
         ),

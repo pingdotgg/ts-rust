@@ -449,9 +449,7 @@ impl GlobPattern {
                 }
                 ComponentKind::Literal => {
                     if comp.skip_package_folders && is_package_folder(path_part) {
-                        crate::go_panic!(
-                            "unreachable: literal components never have skipPackageFolders"
-                        );
+                        panic!("unreachable: literal components never have skipPackageFolders");
                     }
                     // PORT: Go compares bytes. The names are port forms, so
                     // this compares their Go bytes (see

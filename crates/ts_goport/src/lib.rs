@@ -36,7 +36,7 @@ mod flags_macros {
 }
 // Macros that goport_util exports. `crate::go_assert` and the others
 // keep working.
-pub use goport_util::{go_assert, go_panic, unported};
+pub use goport_util::{go_assert, unported};
 // Macros that goport_core exports (`#[macro_export]`), at their
 // `ts_goport::` paths from before crate split step 2.
 pub use goport_core::{args, effect_export_member};

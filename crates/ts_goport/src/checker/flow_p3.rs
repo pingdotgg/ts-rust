@@ -602,7 +602,7 @@ impl Checker {
             SyntaxKind::BindingElement => return self.get_initial_type_of_binding_element(node),
             _ => {}
         }
-        crate::go_panic!("Unhandled case in getInitialType")
+        panic!("Unhandled case in getInitialType")
     }
 
     // Go: checker/flow.go:2244 getInitialTypeOfVariableDeclaration

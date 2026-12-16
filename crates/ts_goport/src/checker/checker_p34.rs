@@ -1457,7 +1457,7 @@ impl Checker {
             SyntaxKind::ExportKeyword => {
                 if is_export_assignment(parent) {
                     if parent.symbol().is_nil() {
-                        crate::go_panic!("Symbol should be defined");
+                        panic!("Symbol should be defined");
                     }
                     return parent.symbol();
                 }

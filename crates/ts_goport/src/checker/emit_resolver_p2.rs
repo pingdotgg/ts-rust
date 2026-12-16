@@ -581,7 +581,7 @@ impl EmitResolver {
                 }
                 factory.new_keyword_expression(kind)
             }
-            None => crate::go_panic!("unhandled literal const value kind"),
+            None => panic!("unhandled literal const value kind"),
         }
     }
 

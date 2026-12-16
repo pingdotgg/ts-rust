@@ -549,7 +549,7 @@ impl Binder<'_> {
         if existing_parent.is_nil() {
             symbol.set_parent(parent);
         } else if existing_parent != parent {
-            crate::go_panic!("Existing symbol parent should match new one");
+            panic!("Existing symbol parent should match new one");
         }
         symbol
     }
@@ -610,9 +610,7 @@ impl Binder<'_> {
                             name_expression.operand().text()
                         ));
                     }
-                    crate::go_panic!(
-                        "Only computed properties with literal names have declaration names"
-                    );
+                    panic!("Only computed properties with literal names have declaration names");
                 }
                 _ => Name::from(INTERNAL_SYMBOL_NAME_MISSING),
             };
@@ -915,7 +913,7 @@ impl Binder<'_> {
             | SyntaxKind::TypeAliasDeclaration
             | SyntaxKind::JsTypeAliasDeclaration
             | SyntaxKind::MappedType => (self.get_locals(container), SymbolId::NIL),
-            _ => crate::go_panic!("Unhandled case in declareSymbolAndAddToSymbolTable"),
+            _ => panic!("Unhandled case in declareSymbolAndAddToSymbolTable"),
         };
         self.declare_symbol(table, parent, node, symbol_flags, symbol_excludes)
     }

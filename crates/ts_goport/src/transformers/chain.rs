@@ -16,7 +16,7 @@ impl ChainedTransformer<'_> {
     // Go: transformers/chain.go:16 chainedTransformer.visit
     fn visit(&mut self, node: Node) -> Node {
         if node.kind() != SyntaxKind::SourceFile {
-            crate::go_panic!("Chained transform passed non-sourcefile initial node");
+            panic!("Chained transform passed non-sourcefile initial node");
         }
         let mut result = node;
         for t in &mut self.components {
@@ -39,7 +39,7 @@ pub fn chain<'a>(
 ) -> Option<TransformerBox<'a>> {
     if transforms.len() < 2 {
         if transforms.is_empty() {
-            crate::go_panic!("Expected some number of transforms to chain, but got none");
+            panic!("Expected some number of transforms to chain, but got none");
         }
         return transforms[0](opt);
     }

@@ -496,7 +496,7 @@ impl Checker {
             SyntaxKind::JsxFragment => return self.check_jsx_fragment(node),
             SyntaxKind::JsxAttributes => return self.check_jsx_attributes(node, check_mode),
             SyntaxKind::JsxOpeningElement => {
-                crate::go_panic!("Should never directly check a JsxOpeningElement")
+                panic!("Should never directly check a JsxOpeningElement")
             }
             _ => {}
         }
@@ -1604,6 +1604,6 @@ impl Checker {
             }
             _ => {}
         }
-        crate::go_panic!("Unhandled case in resolveSignature")
+        panic!("Unhandled case in resolveSignature")
     }
 }

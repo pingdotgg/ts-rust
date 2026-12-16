@@ -702,7 +702,7 @@ impl Checker {
     // Go: checker/utilities.go:1795 checkNotCanceled
     pub fn check_not_canceled(&self) {
         if self.was_canceled {
-            crate::go_panic!("Checker was previously cancelled");
+            panic!("Checker was previously cancelled");
         }
     }
 

@@ -399,7 +399,7 @@ impl Checker {
                         f.new_literal_type_node(lit),
                     );
                 } else {
-                    crate::go_panic!("Unhandled type node kind returned from `symbolToTypeNode`.");
+                    panic!("Unhandled type node kind returned from `symbolToTypeNode`.");
                 }
             }
             if !t_flags.intersects(TypeFlags::UNION)
@@ -743,7 +743,7 @@ impl Checker {
             }
         }
 
-        crate::go_panic!("Should be unreachable.");
+        panic!("Should be unreachable.");
     }
 
     // Go: checker/nodebuilderimpl.go:3694 newStringLiteral
@@ -823,7 +823,7 @@ impl Checker {
         {
             f.deep_clone_node(node)
         } else {
-            crate::go_panic!("unexpected access node kind: Kind{:?}", node.kind())
+            panic!("unexpected access node kind: Kind{:?}", node.kind())
         }
     }
 

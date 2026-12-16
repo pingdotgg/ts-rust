@@ -628,7 +628,7 @@ pub fn get_element_or_property_access_name(node: Node) -> Node {
         }
         _ => {}
     }
-    crate::go_panic!("Unhandled case in GetElementOrPropertyAccessName")
+    panic!("Unhandled case in GetElementOrPropertyAccessName")
 }
 
 // Go: ast/utilities.go:1479 IsExpressionWithTypeArgumentsInClassExtendsClause
@@ -1118,7 +1118,7 @@ pub fn get_this_container(
     loop {
         node = node.parent();
         if node.is_nil() {
-            crate::go_panic!("nil parent in getThisContainer");
+            panic!("nil parent in getThisContainer");
         }
         match node.kind() {
             SyntaxKind::ComputedPropertyName => {

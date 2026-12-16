@@ -726,7 +726,7 @@ impl Checker {
             }
             return result;
         }
-        crate::go_panic!(
+        panic!(
             "Unhandled case in getDeclarationSpaces: Kind{:?}",
             node.kind()
         );
@@ -846,7 +846,7 @@ impl Checker {
                 SyntaxKind::InferType => {
                     self.check_unused_infer_type_parameter(node);
                 }
-                _ => crate::go_panic!("Unhandled case in checkUnusedIdentifiers"),
+                _ => panic!("Unhandled case in checkUnusedIdentifiers"),
             }
         }
     }
@@ -895,7 +895,7 @@ impl Checker {
         } else if kind == UnusedKind::PARAMETER {
             self.compiler_options.no_unused_parameters.is_true()
         } else {
-            crate::go_panic!("Unhandled case in unusedIsError")
+            panic!("Unhandled case in unusedIsError")
         }
     }
 
@@ -957,7 +957,7 @@ impl Checker {
                 | SyntaxKind::JsTypeAliasDeclaration => {
                     // Can't be private
                 }
-                _ => crate::go_panic!("Unhandled case in checkUnusedClassMembers"),
+                _ => panic!("Unhandled case in checkUnusedClassMembers"),
             }
         }
     }

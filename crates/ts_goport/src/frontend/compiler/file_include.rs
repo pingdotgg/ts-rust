@@ -270,7 +270,7 @@ impl FileIncludeReason {
                     is_synthetic: false,
                 }
             }
-            _ => crate::go_panic!("unknown reason: {}", self.kind.0),
+            _ => panic!("unknown reason: {}", self.kind.0),
         }
     }
 
@@ -418,7 +418,7 @@ impl FileIncludeReason {
                     args![to_file_name(canonical.file_name())],
                 )
             }
-            _ => crate::go_panic!("unknown reason: {}", self.kind.0),
+            _ => panic!("unknown reason: {}", self.kind.0),
         }
     }
 
@@ -509,7 +509,7 @@ impl FileIncludeReason {
                 diag::Library_referenced_via_0_from_file_1,
                 args![reference_text, file_name],
             ),
-            _ => crate::go_panic!("unknown reason: {}", self.kind.0),
+            _ => panic!("unknown reason: {}", self.kind.0),
         }
     }
 
@@ -632,7 +632,7 @@ impl FileIncludeReason {
             }
             // tsgo#4712
             FileIncludeKind::CONTENT_MAPPER_SUPPLEMENTAL => return None,
-            _ => crate::go_panic!("unknown reason: {}", self.kind.0),
+            _ => panic!("unknown reason: {}", self.kind.0),
         }
         None
     }
@@ -660,7 +660,7 @@ impl FileIncludeReason {
             ),
             FileIncludeKind::LIB_REFERENCE_DIRECTIVE => reference_location
                 .diagnostic_at(diag::File_is_included_via_library_reference_here, args![]),
-            _ => crate::go_panic!("unknown reason: {}", self.kind.0),
+            _ => panic!("unknown reason: {}", self.kind.0),
         })
     }
 }

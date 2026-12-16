@@ -160,7 +160,7 @@ impl Fs for WrappedFs {
     // Go: embed.go:106 WriteFile
     fn write_file(&self, path: &str, data: &str) -> Result<(), FsError> {
         if split_path(path).is_some() {
-            crate::go_panic!("cannot write to embedded file system");
+            panic!("cannot write to embedded file system");
         }
         self.fs.write_file(path, data)
     }
@@ -168,7 +168,7 @@ impl Fs for WrappedFs {
     // Go: embed.go:113 AppendFile
     fn append_file(&self, path: &str, data: &str) -> Result<(), FsError> {
         if split_path(path).is_some() {
-            crate::go_panic!("cannot write to embedded file system");
+            panic!("cannot write to embedded file system");
         }
         self.fs.append_file(path, data)
     }
@@ -176,7 +176,7 @@ impl Fs for WrappedFs {
     // Go: embed.go:120 Remove
     fn remove(&self, path: &str) -> Result<(), FsError> {
         if split_path(path).is_some() {
-            crate::go_panic!("cannot remove from embedded file system");
+            panic!("cannot remove from embedded file system");
         }
         self.fs.remove(path)
     }
@@ -189,7 +189,7 @@ impl Fs for WrappedFs {
         m_time: Option<SystemTime>,
     ) -> Result<(), FsError> {
         if split_path(path).is_some() {
-            crate::go_panic!("cannot change times on embedded file system");
+            panic!("cannot change times on embedded file system");
         }
         self.fs.chtimes(path, a_time, m_time)
     }

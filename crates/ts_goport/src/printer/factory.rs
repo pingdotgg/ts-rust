@@ -85,7 +85,7 @@ impl NodeFactory {
             };
             format_generated_name(private_name, &options.prefix, &base, &options.suffix)
         } else if private_name && !text.starts_with('#') {
-            crate::go_panic!("First character of private identifier must be #: {text}");
+            panic!("First character of private identifier must be #: {text}");
         } else {
             text.to_string()
         };
@@ -514,9 +514,7 @@ impl NodeFactory {
         arguments_list: &[Node],
     ) -> Node {
         if this_arg.is_nil() {
-            crate::go_panic!(
-                "Attempted to construct function call call without this argument expression"
-            );
+            panic!("Attempted to construct function call call without this argument expression");
         }
         let mut args = Nodes::of(self, &[this_arg]);
         args.extend(self, arguments_list);

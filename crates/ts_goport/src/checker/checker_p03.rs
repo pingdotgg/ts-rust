@@ -125,7 +125,7 @@ impl Checker {
             if target.is_nil() {
                 let node = self.get_declaration_of_alias_symbol(symbol);
                 if node.is_nil() {
-                    crate::go_panic!("Unexpected nil in getImmediateAliasedSymbol");
+                    panic!("Unexpected nil in getImmediateAliasedSymbol");
                 }
                 target = self.get_target_of_alias_declaration(node);
             }

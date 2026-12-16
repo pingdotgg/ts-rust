@@ -148,7 +148,7 @@ impl UsingDeclarationTransformer<'_> {
             }
 
             if pos >= rest.len() {
-                crate::go_panic!("Should have encountered at least one 'using' statement.");
+                panic!("Should have encountered at least one 'using' statement.");
             }
 
             // transform the rest of the body
@@ -750,7 +750,7 @@ impl UsingDeclarationTransformer<'_> {
     fn hoist_initialized_variable(&mut self, node: Node) -> Node {
         // NOTE: `node` has already been visited
         if node.initializer().is_nil() {
-            crate::go_panic!("Expected initializer");
+            panic!("Expected initializer");
         }
         let ec = self.emit_context;
         let f = ec.factory();

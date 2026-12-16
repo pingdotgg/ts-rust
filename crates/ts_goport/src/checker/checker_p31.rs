@@ -622,7 +622,7 @@ impl Checker {
 
                 self.mark_decorator_alias_referenced(location);
             }
-            _ => crate::go_panic!("Unhandled reference hint"),
+            _ => panic!("Unhandled reference hint"),
         }
     }
 }
@@ -1063,7 +1063,7 @@ impl Checker {
             ExternalEmitHelpers::REWRITE_RELATIVE_IMPORT_EXTENSION => {
                 &["__rewriteRelativeImportExtension"]
             }
-            _ => crate::go_panic!("Unrecognized helper"),
+            _ => panic!("Unrecognized helper"),
         };
         names.iter().map(|s| (*s).to_string()).collect()
     }
@@ -1292,7 +1292,7 @@ impl Checker {
             links.set_referenced(true);
             let node = self.get_declaration_of_alias_symbol(symbol);
             if node.is_nil() {
-                crate::go_panic!("Unexpected nil in markAliasSymbolAsReferenced");
+                panic!("Unexpected nil in markAliasSymbolAsReferenced");
             }
             // We defer checking of the reference of an `import =` until the import itself is referenced,
             // This way a chain of imports can be elided if ultimately the final input is only used in a type

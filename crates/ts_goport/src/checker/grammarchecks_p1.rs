@@ -414,7 +414,7 @@ impl Checker {
                 // if we've already seen leading decorators and leading modifiers, then trailing decorators are an invalid position
                 if has_leading_decorators && flags.intersects(ModifierFlags::MODIFIER) {
                     if first_decorator.is_nil() {
-                        crate::go_panic!("Expected firstDecorator to be set");
+                        panic!("Expected firstDecorator to be set");
                     }
                     let source_file = get_source_file_of_node(modifier);
                     if !self.has_parse_diagnostics(source_file) {
@@ -1191,7 +1191,7 @@ impl Checker {
                     SyntaxKind::EnumDeclaration => {
                         self.find_first_modifier_except(node, SyntaxKind::ConstKeyword)
                     }
-                    _ => crate::go_panic!("Unhandled case in findFirstIllegalModifier."),
+                    _ => panic!("Unhandled case in findFirstIllegalModifier."),
                 }
             }
         }
@@ -1693,7 +1693,7 @@ impl Checker {
                     seen_extends_clause = true;
                 } else {
                     if heritage_clause.token() != SyntaxKind::ImplementsKeyword {
-                        crate::go_panic!("Unexpected token \"Kind{:?}\"", heritage_clause.token());
+                        panic!("Unexpected token \"Kind{:?}\"", heritage_clause.token());
                     }
                     if seen_implements_clause {
                         return self.grammar_error_on_first_token(

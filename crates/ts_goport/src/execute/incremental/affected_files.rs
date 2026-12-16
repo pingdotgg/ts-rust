@@ -178,9 +178,7 @@ impl<'a> AffectedFilesHandler<'a> {
         let write_file: WriteFile = Arc::new(
             move |file_name: &str, text: &str, data: &mut WriteFileData| {
                 if !is_declaration_file_name(file_name) {
-                    crate::go_panic!(
-                        "File extension for signature expected to be dts, got : {file_name}"
-                    );
+                    panic!("File extension for signature expected to be dts, got : {file_name}");
                 }
                 *result_cell.lock().expect("signature lock") =
                     compute_signature_with_diagnostics(file, text, data, hash_with_text);

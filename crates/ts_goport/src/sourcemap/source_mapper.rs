@@ -568,7 +568,7 @@ fn compute_position_of_line_and_utf16_character(
                 line = line_starts.len() as i32 - 1;
             }
         } else {
-            crate::go_panic!(
+            panic!(
                 "Bad line number. Line: {}, lineStarts.length: {}.",
                 line,
                 line_starts.len()
@@ -598,9 +598,7 @@ fn compute_position_of_line_and_utf16_character(
         }
         if !allow_edits {
             if pos == line_end && utf16_count < character {
-                crate::go_panic!(
-                    "Bad UTF-16 character offset. Line: {line}, character: {character}."
-                );
+                panic!("Bad UTF-16 character offset. Line: {line}, character: {character}.");
             }
             go_assert!(pos as usize <= text.len());
             return pos;

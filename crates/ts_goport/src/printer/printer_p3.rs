@@ -567,7 +567,7 @@ impl Printer {
             }
             // Go `%v` of an `ast.OperatorPrecedence` (an int with no
             // `String` method) is the number.
-            _ => crate::go_panic!("unhandled precedence: {}", precedence.0),
+            _ => panic!("unhandled precedence: {}", precedence.0),
         }
         (left_prec, right_prec)
     }
@@ -1098,7 +1098,7 @@ impl Printer {
             SyntaxKind::SatisfiesExpression => self.emit_satisfies_expression(node),
             SyntaxKind::MetaProperty => self.emit_meta_property(node),
             SyntaxKind::SyntheticExpression => {
-                crate::go_panic!("SyntheticExpression should never be printed.")
+                panic!("SyntheticExpression should never be printed.")
             }
             SyntaxKind::MissingDeclaration => {
                 // Missing declarations do not emit an expression.
@@ -1110,13 +1110,13 @@ impl Printer {
             SyntaxKind::JsxFragment => self.emit_jsx_fragment(node),
 
             // Synthesized list
-            SyntaxKind::SyntaxList => crate::go_panic!("SyntaxList should not be printed"),
+            SyntaxKind::SyntaxList => panic!("SyntaxList should not be printed"),
 
             // Transformation nodes
             SyntaxKind::NotEmittedStatement => return,
             SyntaxKind::PartiallyEmittedExpression => self.emit_partially_emitted_expression(node),
             SyntaxKind::SyntheticReferenceExpression => {
-                crate::go_panic!("SyntheticReferenceExpression should not be printed")
+                panic!("SyntheticReferenceExpression should not be printed")
             }
 
             _ => unexpected_kind("unexpected Expression", node.kind()),

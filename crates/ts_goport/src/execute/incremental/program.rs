@@ -562,9 +562,7 @@ impl Program {
         let options = snapshot.options;
         let path = source_file_info(file).path().clone();
         let Some(cached_diagnostics) = snapshot.semantic_diagnostics_per_file.get_mut(&path) else {
-            crate::go_panic!(
-                "After handling all the affected files, there shouldnt be more changes"
-            );
+            panic!("After handling all the affected files, there shouldnt be more changes");
         };
         let diagnostics = cached_diagnostics.get_diagnostics(file);
         drop(snapshot);

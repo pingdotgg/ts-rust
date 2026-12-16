@@ -121,7 +121,7 @@ fn assignment_kind_of_target(target: Node) -> AssignmentKind {
         }
         _ => {}
     }
-    crate::go_panic!("Unhandled case in getAssignmentTargetKind")
+    panic!("Unhandled case in getAssignmentTargetKind")
 }
 
 // Go: checker/utilities.go:110 isDeleteTarget
@@ -1562,7 +1562,7 @@ impl Checker {
         if t.flags().intersects(TypeFlags::UNIQUE_ES_SYMBOL) {
             return t.as_unique_es_symbol_type().name().to_string();
         }
-        crate::go_panic!("Unhandled case in getPropertyNameFromType")
+        panic!("Unhandled case in getPropertyNameFromType")
     }
 }
 

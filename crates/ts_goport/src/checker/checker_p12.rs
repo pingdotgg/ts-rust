@@ -832,7 +832,7 @@ impl Checker {
             }
             _ => {}
         }
-        crate::go_panic!("Unhandled case in checkMetaProperty");
+        panic!("Unhandled case in checkMetaProperty");
     }
 
     // Go: checker/checker.go:11001 checkNewTargetMetaProperty

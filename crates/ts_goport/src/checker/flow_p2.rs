@@ -1509,7 +1509,7 @@ fn literal_type_text(t: TypeId) -> Cow<'static, str> {
     match t.as_literal_type().literal_value() {
         Some(LiteralValue::String(value)) => Cow::Borrowed(value.as_str()),
         Some(value) => Cow::Owned(any_to_string(&value)),
-        None => crate::go_panic!("Unhandled case in AnyToString"),
+        None => panic!("Unhandled case in AnyToString"),
     }
 }
 

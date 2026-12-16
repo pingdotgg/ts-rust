@@ -46,7 +46,7 @@ impl Checker {
         } else if object_flags.intersects(ObjectFlags::ANONYMOUS) {
             TypeKind::Object
         } else {
-            crate::go_panic!("Unhandled case in newObjectType")
+            panic!("Unhandled case in newObjectType")
         };
         let t = self.new_type(TypeFlags::OBJECT, object_flags, kind);
         t.set_symbol(symbol);
@@ -708,7 +708,7 @@ impl Checker {
                     return t;
                 }
             }
-            _ => crate::go_panic!("Unhandled case in getEnumLiteralType"),
+            _ => panic!("Unhandled case in getEnumLiteralType"),
         }
         let key = EnumLiteralKey {
             enum_symbol,

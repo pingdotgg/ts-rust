@@ -55,7 +55,7 @@ impl Checker {
             let import_equals_declaration =
                 find_ancestor_kind(name, SyntaxKind::ImportEqualsDeclaration);
             if import_equals_declaration.is_nil() {
-                crate::go_panic!("ImportEqualsDeclaration should be defined");
+                panic!("ImportEqualsDeclaration should be defined");
             }
             return self.get_symbol_of_part_of_right_hand_side_of_import_equals(name);
         }

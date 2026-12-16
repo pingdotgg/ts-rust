@@ -285,7 +285,7 @@ fn get_parent_of_property_assignment(node: Node) -> Node {
     match node.kind() {
         SyntaxKind::BinaryExpression => node.left().expression(),
         SyntaxKind::CallExpression => node.arguments().get(0),
-        _ => crate::go_panic!("Unhandled case in getParentOfPropertyAssignment"),
+        _ => panic!("Unhandled case in getParentOfPropertyAssignment"),
     }
 }
 
@@ -357,7 +357,7 @@ impl Binder<'_> {
             && self.this_container.kind() != SyntaxKind::FunctionExpression
         {
             // !!! constructor functions
-            crate::go_panic!(
+            panic!(
                 "Unhandled case in bindThisPropertyAssignment: Kind{:?}",
                 self.this_container.kind()
             );

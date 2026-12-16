@@ -291,7 +291,7 @@ fn get_token_at_position_unexported(
                         if is_js_doc_kind(current.kind()) {
                             return current;
                         }
-                        crate::go_panic!(
+                        panic!(
                             "did not expect Kind{:?} to have Kind{:?} in its trivia",
                             current.kind(),
                             token
@@ -553,7 +553,7 @@ pub fn find_preceding_token_ex(
     };
     let result = find(node, source_file, position, exclude_js_doc);
     if result.is_some() && is_whitespace_only_jsx_text(result) {
-        crate::go_panic!("Expected result to be a non-whitespace token.");
+        panic!("Expected result to be a non-whitespace token.");
     }
     result
 }
@@ -840,7 +840,7 @@ pub fn find_next_token(previous_token: Node, parent: Node, file: Node) -> Node {
                     flags,
                 );
             }
-            crate::go_panic!(
+            panic!(
                 "Expected to find next token at {}, got token Kind{:?} at {}",
                 previous_token.end(),
                 token,

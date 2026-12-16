@@ -193,7 +193,7 @@ pub fn convert_binding_pattern_to_assignment_pattern(
     let f = emit_context.factory();
     let is_array = element.kind() == SyntaxKind::ArrayBindingPattern;
     if !is_array && element.kind() != SyntaxKind::ObjectBindingPattern {
-        crate::go_panic!("Unknown binding pattern");
+        panic!("Unknown binding pattern");
     }
     let mut elements = Nodes::new();
     for e in element.elements() {

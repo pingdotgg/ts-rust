@@ -279,7 +279,7 @@ impl Checker {
             }
             _ => {}
         }
-        crate::go_panic!("Unhandled case in getModuleSpecifierForImportOrExport");
+        panic!("Unhandled case in getModuleSpecifierForImportOrExport");
     }
 }
 
@@ -292,7 +292,7 @@ pub fn get_module_specifier_from_node(node: Node) -> Node {
         SyntaxKind::ExportDeclaration => return node.module_specifier(),
         _ => {}
     }
-    crate::go_panic!(
+    panic!(
         "Unhandled case in getModuleSpecifierFromNode: Kind{:?}",
         node.kind()
     );
@@ -1595,7 +1595,7 @@ impl Checker {
             return false;
         }
         if !is_identifier(node.expression()) {
-            crate::go_panic!("Expected identifier for require call");
+            panic!("Expected identifier for require call");
         }
         // Make sure require is not a local function
         let resolved_require = self.resolve_name(
@@ -1724,7 +1724,7 @@ impl Checker {
             }
             _ => {}
         }
-        crate::go_panic!(
+        panic!(
             "Unhandled case in getTargetOfAliasDeclaration: Kind{:?}",
             node.kind()
         );
@@ -1828,7 +1828,7 @@ impl Checker {
                     location,
                 );
             }
-            _ => crate::go_panic!("Unknown entity name kind"),
+            _ => panic!("Unknown entity name kind"),
         }
         if symbol.is_some() && symbol != self.unknown_symbol {
             if !node_is_synthesized(name)

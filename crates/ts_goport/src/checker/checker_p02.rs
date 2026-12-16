@@ -209,7 +209,7 @@ impl Checker {
     // Go: checker/checker.go:1238 GetTypeAliasTypeParameters
     pub fn get_type_alias_type_parameters(&mut self, symbol: SymbolId) -> List<TypeId> {
         if !symbol.flags().intersects(SymbolFlags::TYPE_ALIAS) {
-            crate::go_panic!("Attempted to fetch type alias parameters for non-type-alias symbol");
+            panic!("Attempted to fetch type alias parameters for non-type-alias symbol");
         }
         self.get_declared_type_of_symbol(symbol);
         self.find_type_alias_links(symbol).type_parameters()
@@ -1679,9 +1679,7 @@ impl Checker {
             .find(|&d| is_block_or_catch_scoped(d) || is_class_like(d) || is_enum_declaration(d))
             .unwrap_or(Node::NIL);
         if declaration.is_nil() {
-            crate::go_panic!(
-                "checkResolvedBlockScopedVariable could not find block-scoped declaration"
-            );
+            panic!("checkResolvedBlockScopedVariable could not find block-scoped declaration");
         }
         if !declaration.flags().intersects(NodeFlags::AMBIENT)
             && !self.is_block_scoped_name_declared_before_use(declaration, error_location)

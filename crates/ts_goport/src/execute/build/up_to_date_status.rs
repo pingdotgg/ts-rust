@@ -151,7 +151,7 @@ impl UpToDateStatus {
     // (`inputOutputFileAndTime`, `inputOutputName` and the `string`).
     pub fn oldest_output_file_name(&self) -> &str {
         if !self.is_pseudo_build() && self.kind != UpToDateStatusType::UpToDate {
-            crate::go_panic!("only valid for up to date status of pseudo-build or up to date");
+            panic!("only valid for up to date status of pseudo-build or up to date");
         }
         assert!(
             self.data != StatusData::Nil,

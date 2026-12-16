@@ -57,7 +57,7 @@ impl<'a> WorkGroup<'a> for ParallelWorkGroup<'a> {
     // Go: core/workgroup.go:34 Queue
     fn queue(&self, fn_: Box<dyn FnOnce() + 'a>) {
         if self.done.get() {
-            crate::go_panic!("Queue called after RunAndWait returned");
+            panic!("Queue called after RunAndWait returned");
         }
 
         // Go: w.wg.Go(func() { fn() })
@@ -89,7 +89,7 @@ impl<'a> WorkGroup<'a> for SingleThreadedWorkGroup<'a> {
     // Go: core/workgroup.go:57 Queue
     fn queue(&self, fn_: Box<dyn FnOnce() + 'a>) {
         if self.done.get() {
-            crate::go_panic!("Queue called after RunAndWait returned");
+            panic!("Queue called after RunAndWait returned");
         }
 
         self.fns.borrow_mut().push(fn_);

@@ -135,7 +135,7 @@ fn declaration_is_write_access(decl: Node) -> bool {
         | SyntaxKind::JsDocPropertyTag
         | SyntaxKind::JsDocParameterTag => false,
         // Preserve TS behavior: crash on unexpected kinds.
-        _ => crate::go_panic!("Unhandled case in declarationIsWriteAccess"),
+        _ => panic!("Unhandled case in declarationIsWriteAccess"),
     }
 }
 
@@ -235,7 +235,7 @@ fn reverse_access_kind(a: AccessKind) -> AccessKind {
     } else if a == AccessKind::READ_WRITE {
         AccessKind::READ_WRITE
     } else {
-        crate::go_panic!("Unhandled case in reverseAccessKind")
+        panic!("Unhandled case in reverseAccessKind")
     }
 }
 

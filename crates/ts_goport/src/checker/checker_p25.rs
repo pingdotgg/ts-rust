@@ -1137,7 +1137,7 @@ impl Checker {
                     }
                 }
                 SyntaxKind::ReadonlyKeyword => self.get_type_from_type_node(arg_type),
-                _ => crate::go_panic!("Unhandled case in getTypeFromTypeOperatorNode"),
+                _ => panic!("Unhandled case in getTypeFromTypeOperatorNode"),
             };
             linked = resolved;
             self.link_type(node, linked);

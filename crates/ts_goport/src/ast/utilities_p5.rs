@@ -903,7 +903,7 @@ pub fn get_all_accessor_declarations_for_declaration(
     } else if accessor.kind() == SyntaxKind::GetAccessor {
         SyntaxKind::SetAccessor
     } else {
-        crate::go_panic!("Unexpected node kind \"Kind{:?}\"", accessor.kind());
+        panic!("Unexpected node kind \"Kind{:?}\"", accessor.kind());
     };
     // otherAccessor := GetDeclarationOfKind(c.getSymbolOfDeclaration(accessor), otherKind)
     let mut other_accessor = Node::NIL;
@@ -1023,7 +1023,7 @@ pub fn tag_names_are_equivalent(lhs: Node, rhs: Node) -> bool {
         }
         _ => {}
     }
-    crate::go_panic!("Unhandled case in TagNamesAreEquivalent");
+    panic!("Unhandled case in TagNamesAreEquivalent");
 }
 
 // Go: ast/utilities.go:4605 IsTagName

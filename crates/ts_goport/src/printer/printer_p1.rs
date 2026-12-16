@@ -830,7 +830,7 @@ impl Printer {
         // If 'preserveSourceNewlines' is disabled, we should never call this function
         // because it could be more expensive than alternative approximations.
         if !self.options.preserve_source_newlines {
-            crate::go_panic!("Should not be called when preserveSourceNewlines is false");
+            panic!("Should not be called when preserveSourceNewlines is false");
         }
         // We start by measuring the line difference from a position to its adjacent comments,
         // so that this is counted as a one-line difference, not two:
@@ -1632,7 +1632,7 @@ impl Printer {
     pub(crate) fn emit_snippet_node(&mut self, node: Node, snippet_element: &SnippetElement) {
         match snippet_element.kind {
             SnippetKind::TAB_STOP => self.emit_tab_stop(node, snippet_element),
-            kind => crate::go_panic!("Unhandled snippet element kind: {}", kind.0),
+            kind => panic!("Unhandled snippet element kind: {}", kind.0),
         }
     }
 

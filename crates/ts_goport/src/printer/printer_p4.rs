@@ -1189,7 +1189,7 @@ impl Printer {
     // Go: printer.go:4603 emitJSDocNode
     pub(crate) fn emit_js_doc_node(&mut self, _node: Node) {
         // !!!
-        crate::go_panic!("not implemented");
+        panic!("not implemented");
     }
 }
 

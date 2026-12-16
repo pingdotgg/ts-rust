@@ -769,7 +769,7 @@ impl Checker {
     // symbol. The function panics if the argument is not a symbol with an alias meaning.
     pub fn resolve_alias(&mut self, symbol: SymbolId) -> SymbolId {
         if !symbol.flags().intersects(SymbolFlags::ALIAS) {
-            crate::go_panic!("Should only get alias here");
+            panic!("Should only get alias here");
         }
         let links = self.alias_symbol_links(symbol);
         if links.alias_target().is_nil() {
@@ -781,7 +781,7 @@ impl Checker {
             }
             let node = self.get_declaration_of_alias_symbol(symbol);
             if node.is_nil() {
-                crate::go_panic!(
+                panic!(
                     "Unexpected nil in resolveAlias for symbol: {}",
                     self.symbol_to_string(symbol)
                 );
@@ -1241,7 +1241,7 @@ impl Checker {
         }
         let t = self.get_type_of_variable_or_parameter_or_property_worker(symbol);
         if t.is_nil() {
-            crate::go_panic!("Unexpected nil type");
+            panic!("Unexpected nil type");
         }
         // For a contextually typed parameter it is possible that a type has already
         // been assigned (in assignTypeToParameterAndFixTypeParameters), and we want
@@ -1354,7 +1354,7 @@ impl Checker {
             }
             SyntaxKind::JsxAttribute => self.check_jsx_attribute(declaration, CheckMode::NORMAL),
             SyntaxKind::EnumMember => self.get_type_of_enum_member(symbol),
-            kind => crate::go_panic!(
+            kind => panic!(
                 "Unhandled case in getTypeOfVariableOrParameterOrPropertyWorker: Kind{:?}",
                 kind
             ),

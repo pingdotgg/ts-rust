@@ -1599,7 +1599,7 @@ impl Checker {
                 Node::NIL, // equalsGreaterThanToken
                 f.new_block(f.new_node_list(&[]), false),
             ),
-            _ => crate::go_panic!("Unhandled kind in signatureToSignatureDeclarationHelper"),
+            _ => panic!("Unhandled kind in signatureToSignatureDeclarationHelper"),
         };
 
         // !!! TODO: Smuggle type arguments of signatures out for quickinfo

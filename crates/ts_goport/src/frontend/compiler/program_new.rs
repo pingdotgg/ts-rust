@@ -745,9 +745,7 @@ impl NewProgram {
     // check is kept.
     pub fn init_checker_pool(&mut self) {
         if !self.finished_processing {
-            crate::go_panic!(
-                "Program must finish processing files before initializing checker pool"
-            );
+            panic!("Program must finish processing files before initializing checker pool");
         }
     }
 

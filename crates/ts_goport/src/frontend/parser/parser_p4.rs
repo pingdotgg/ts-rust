@@ -987,7 +987,7 @@ impl<'a> Parser<'a> {
                 result = opening;
             }
             _ => {
-                crate::go_panic!("Unhandled case in parseJsxElementOrSelfClosingElementOrFragment")
+                panic!("Unhandled case in parseJsxElementOrSelfClosingElementOrFragment")
             }
         }
         // If the user writes the invalid code '<div></div><div></div>' in an expression context (i.e. not wrapped in
@@ -1111,7 +1111,7 @@ impl<'a> Parser<'a> {
                     opening_tag,
                     false,
                 ),
-            _ => crate::go_panic!("Unhandled case in parseJsxChild"),
+            _ => panic!("Unhandled case in parseJsxChild"),
         }
     }
 

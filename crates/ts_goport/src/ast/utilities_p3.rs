@@ -151,7 +151,7 @@ pub fn get_external_module_name(node: Node) -> Node {
         }
         _ => {}
     }
-    crate::go_panic!("Unhandled case in getExternalModuleName")
+    panic!("Unhandled case in getExternalModuleName")
 }
 
 // Go: ast/utilities.go:2013 HasImportAttributes (ts#63931)
@@ -179,7 +179,7 @@ pub fn get_import_attributes(node: Node) -> Node {
         }
         _ => {}
     }
-    crate::go_panic!(
+    panic!(
         "Unhandled case in getImportAttributes: Kind{:?}",
         node.kind()
     )
@@ -580,7 +580,7 @@ pub fn entity_name_to_string(
         }
         _ => {}
     }
-    crate::go_panic!("Unhandled case in EntityNameToString")
+    panic!("Unhandled case in EntityNameToString")
 }
 
 // Go: ast/utilities.go:2257 GetTextOfPropertyName
@@ -1118,7 +1118,7 @@ fn get_module_instance_state_worker(
                     }
                     _ => {}
                 }
-                crate::go_panic!("Unhandled case in getModuleInstanceStateWorker")
+                panic!("Unhandled case in getModuleInstanceStateWorker")
             });
             return state;
         }
@@ -1304,7 +1304,7 @@ pub fn get_namespace_declaration_node(node: Node) -> Node {
             }
         }
         _ => {
-            crate::go_panic!("Unhandled case in getNamespaceDeclarationNode");
+            panic!("Unhandled case in getNamespaceDeclarationNode");
         }
     }
     Node::NIL

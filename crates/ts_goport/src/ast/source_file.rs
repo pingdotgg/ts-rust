@@ -788,7 +788,7 @@ impl SourceFile {
             canonical: canonical.map_or_else(Weak::new, |file| Arc::downgrade(&file)),
         };
         if self.content_mapper_links.set(links).is_err() {
-            crate::go_panic!("content mapper source file info already set");
+            panic!("content mapper source file info already set");
         }
         self.content_mapper
             .get_or_init(|| Box::leak(Box::new(info)));
