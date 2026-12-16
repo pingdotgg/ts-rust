@@ -1041,8 +1041,8 @@ impl Checker {
 
     /// Go `relation.set(key, result)` for a result of a comparison. In a doubt
     /// only this run knows it. When another thread has found the other answer,
-    /// the caller has read values that do not fit to it: the statement runs
-    /// again.
+    /// the caller has read values that do not fit to it, or the order decides:
+    /// the statement runs again and finds that answer, and this is a sign.
     #[inline]
     pub fn keep_relation(
         &mut self,
@@ -1058,6 +1058,7 @@ impl Checker {
             let known = self.set(Related(kind, key), result);
             let answer = |it: RelationComparisonResult| it & RelationComparisonResult::SUCCEEDED;
             if answer(known) != answer(result) {
+                self.first_decides();
                 self.lose();
             }
         } else {
