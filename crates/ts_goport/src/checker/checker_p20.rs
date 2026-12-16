@@ -154,8 +154,11 @@ impl Checker {
             return t;
         }
         let non_undefined = self.get_non_undefined_type(t);
-        let init_type =
+        let mut init_type =
             self.check_declaration_initializer(declaration, CheckMode::NORMAL, TypeId::NIL);
+        if self.is_fast() {
+            init_type = self.type_of_first_check(non_undefined, init_type);
+        }
         let union = self.get_union_type_ex(
             &[non_undefined, init_type],
             UnionReduction::SUBTYPE,
@@ -163,6 +166,39 @@ impl Checker {
             TypeId::NIL,
         );
         self.widen_type_inferred_from_initializer(declaration, union)
+    }
+
+    /// The type of a pattern needs a check of each default value, before the
+    /// check that gives `init_type`. So the type of the pattern, and `t` with it,
+    /// can have the same type from the first check, but widened. A union keeps
+    /// the older one of two equal types. That is the one in `t`, and the order
+    /// of the types in `--fast` does not know it.
+    fn type_of_first_check(&mut self, t: TypeId, init_type: TypeId) -> TypeId {
+        let relation = self.strict_subtype_relation.clone();
+        for first in t.distributed() {
+            if first != init_type
+                && self.is_of_one_literal(first, init_type)
+                && self.is_type_related_to(init_type, first, &relation)
+            {
+                return first;
+            }
+        }
+        init_type
+    }
+
+    /// True when the two types come from one object literal, or are arrays of
+    /// such types.
+    fn is_of_one_literal(&mut self, t: TypeId, literal: TypeId) -> bool {
+        if t == literal {
+            return true;
+        }
+        if self.is_array_type(t) && self.is_array_type(literal) {
+            let element = self.get_type_arguments(t)[0];
+            let literal = self.get_type_arguments(literal)[0];
+            return self.is_of_one_literal(element, literal);
+        }
+        let flags = literal.object_flags();
+        flags.intersects(ObjectFlags::OBJECT_LITERAL) && t.symbol() == literal.symbol()
     }
 
     // Go: checker/checker.go:18224 getRestType
@@ -525,7 +561,14 @@ impl Checker {
         }
         if report_errors && !self.declaration_belongs_to_private_ambient_member(element) {
             let any_type = self.any_type;
-            self.report_implicit_any(element, any_type, WideningKind::NORMAL);
+            let report = |c: &mut Self| {
+                c.report_implicit_any(element, any_type, WideningKind::NORMAL);
+            };
+            if is_part_of_parameter_declaration(element) {
+                self.check_part_of_parameter(element, report);
+            } else {
+                report(self);
+            }
         }
         // When we're including the pattern in the type (an indication we're obtaining a contextual type), we
         // use a non-inferrable any type. Inference will never directly infer this type, but it is possible
