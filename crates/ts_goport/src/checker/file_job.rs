@@ -310,6 +310,10 @@ struct NodesOfFile {
     nodes: FxIndexSet<Node>,
     /// The job has ended, and `nodes` are all nodes that it has checked later.
     has_ended: bool,
+    /// The nodes for the check of unused names, and the renamed elements in
+    /// types. The job of the file finds the ones of its statements itself.
+    unused_names: Vec<Node>,
+    renamed_elements: Vec<Node>,
     /// The private members of the classes here that another file uses, with the
     /// index of that file.
     uses: FxHashSet<(SymbolId, usize)>,
@@ -1232,9 +1236,38 @@ impl Checker {
     // Go: checker/checker.go:7238 registerForUnusedIdentifiersCheck
     pub fn register_for_unused_identifiers_check(&mut self, node: Node) {
         let file = get_source_file_of_node(node);
-        self.source_file_links(file)
-            .identifier_check_nodes
-            .push(node);
+        if !self.is_for_other_job(file) {
+            self.source_file_links(file)
+                .identifier_check_nodes
+                .push(node);
+        } else if !is_function_expression_or_arrow_function(node)
+            && !is_object_literal_method(node)
+            && let Some(mut found) = self.nodes_of_other_job(file)
+        {
+            // A type in an assertion. The signature of a function is checked by
+            // the job of the file, too (`Once::Signature`).
+            found.unused_names.push(node);
+        }
+    }
+
+    /// Go `c.renamedBindingElementsInTypes = append(...)`.
+    pub(crate) fn add_renamed_element(&mut self, node: Node) {
+        let file = get_source_file_of_node(node);
+        if !self.is_for_other_job(file) {
+            self.job.renamed_binding_elements_in_types.push(node);
+        } else if let Some(mut found) = self.nodes_of_other_job(file) {
+            found.renamed_elements.push(node);
+        }
+    }
+
+    /// The nodes of `file` that this job finds are for another one: only a fact
+    /// has brought it there, and the job of the file finds only the fact.
+    fn is_for_other_job(&self, file: Node) -> bool {
+        self.foreign_nodes.is_some() && file != self.checking_file
+    }
+
+    fn nodes_of_other_job(&self, file: Node) -> Option<std::sync::MutexGuard<'_, NodesOfFile>> {
+        self.foreign_nodes.get()?.of(file)
     }
 
     /// The file has asked for these helpers. `are_missing`: with an error.
@@ -1259,7 +1292,7 @@ impl Checker {
         let Some(foreign) = self.foreign_nodes.get() else {
             return false;
         };
-        if file == self.checking_file {
+        if !self.is_for_other_job(file) {
             return false;
         }
         if (self.can_know_loop() || self.finds_alone()) && foreign.has_job(file) {
@@ -1344,6 +1377,11 @@ impl Checker {
         }
         found.nodes = std::mem::take(mine);
         found.has_ended = true;
+        // Some are there twice. Equal errors are dropped.
+        let names = &mut self.source_file_links(file).identifier_check_nodes;
+        names.extend_from_slice(&found.unused_names);
+        let elements = &mut self.job.renamed_binding_elements_in_types;
+        elements.extend_from_slice(&found.renamed_elements);
         false
     }
 }
