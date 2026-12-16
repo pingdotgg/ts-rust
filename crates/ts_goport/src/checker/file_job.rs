@@ -391,14 +391,17 @@ impl ForeignNodes {
     }
 
     /// The unused private members that another file uses: the index of that file,
-    /// and the member.
+    /// and each declaration of the member.
     pub fn hidden_uses(&self) -> Vec<(usize, Node)> {
         let mut hidden = Vec::new();
         for found in self.files.iter().flatten().filter_map(OnceLock::get) {
             let found = found.lock().unwrap_or_else(PoisonError::into_inner);
             let uses = found.uses.iter();
-            let uses = uses.filter(|(member, _)| found.unused.contains(member));
-            hidden.extend(uses.map(|&(member, user)| (user, member.value_declaration())));
+            for &(member, user) in uses.filter(|(member, _)| found.unused.contains(member)) {
+                // Go reports each declaration of a member.
+                let declarations = member.declarations().into_iter();
+                hidden.extend(declarations.map(|declaration| (user, declaration)));
+            }
         }
         hidden
     }
