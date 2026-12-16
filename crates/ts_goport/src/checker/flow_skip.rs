@@ -2143,7 +2143,7 @@ impl Checker {
         };
         if let Some(problem) = problem {
             let source_file = get_source_file_of_node(reference);
-            panic!(
+            std::panic!(
                 "flow skip: {} pos {} reference `{}` ({:?}): {problem}",
                 source_file_file_name(source_file),
                 reference.pos(),

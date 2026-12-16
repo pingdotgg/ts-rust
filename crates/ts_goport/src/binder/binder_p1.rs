@@ -576,7 +576,7 @@ impl Binder<'_> {
                 if pattern.is_valid() && pattern.star_index >= 0 && node.attributes().is_some() {
                     return Name::from(format!(
                         "{INTERNAL_SYMBOL_NAME_PREFIX}\"{module_name}\"pattern@{}",
-                        next_pattern_id()
+                        give_node_ids(1)
                     ));
                 }
                 return Name::from(format!("\"{module_name}\""));
@@ -947,7 +947,7 @@ impl Binder<'_> {
     pub(super) fn create_reduce_label(
         &self,
         target: FlowNodeId,
-        antecedents: List<FlowNodeId>,
+        antecedents: Grow<FlowNodeId>,
         antecedent: FlowNodeId,
     ) -> FlowNodeId {
         self.flow_count.set(self.flow_count.get() + 1);
@@ -1031,21 +1031,6 @@ impl Binder<'_> {
         self.new_flow_node_ex(FlowFlags::CALL, node, antecedent)
     }
 
-    // Go: binder/binder.go:527 combineFlowLists
-    pub(super) fn combine_flow_lists(
-        &self,
-        head: List<FlowNodeId>,
-        tail: List<FlowNodeId>,
-    ) -> List<FlowNodeId> {
-        if head.is_empty() {
-            return tail;
-        }
-        let n = head.len();
-        List::build(&self.heap, n + tail.len(), |i| {
-            if i < n { head[i] } else { tail[i - n] }
-        })
-    }
-
     // Go: binder/binder.go:547 addAntecedent
     pub(super) fn add_antecedent(&self, label: FlowNodeId, antecedent: FlowNodeId) {
         if antecedent.flags().intersects(FlowFlags::UNREACHABLE) {
@@ -1063,7 +1048,7 @@ impl Binder<'_> {
     // Go: binder/binder.go:567 finishFlowLabel
     //
     // PORT: a label with fewer than two antecedents is not in the flow graph.
-    // The next `create_branch_label` uses it and its list again.
+    // The next `create_branch_label` uses it again, with a new list.
     pub(super) fn finish_flow_label(&mut self, label: FlowNodeId) -> FlowNodeId {
         let antecedents = label.antecedents();
         let flow = match *antecedents {
@@ -1071,7 +1056,7 @@ impl Binder<'_> {
             [antecedent] => antecedent,
             _ => return label,
         };
-        antecedents.clear();
+        label.set_antecedents(List::NIL);
         self.free_labels.push(label);
         flow
     }
@@ -1562,6 +1547,10 @@ impl Binder<'_> {
     // Go: binder/binder.go:821 declareModuleSymbol
     pub(super) fn declare_module_symbol(&mut self, node: Node) -> ModuleInstanceState {
         let state = get_module_instance_state_in(node, &mut self.searched_blocks);
+        // PERF: only a trace shows the ids.
+        if crate::tracing::get().is_some() {
+            self.searched_blocks.count_node_ids();
+        }
         let (flags, excludes) = if state != ModuleInstanceState::NON_INSTANTIATED {
             (
                 SymbolFlags::VALUE_MODULE,

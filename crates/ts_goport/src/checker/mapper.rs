@@ -437,7 +437,8 @@ impl Checker {
         let (data, a, b) = if count == 1 {
             (MapperData::Simple, sources[0].bits(), targets[0].bits())
         } else {
-            let (sources, targets) = (self.list(&sources[..count]), self.list(&targets[..count]));
+            let sources: List<TypeId> = self.list(&sources[..count]);
+            let targets: List<TypeId> = self.list(&targets[..count]);
             (MapperData::Array, sources.bits(), targets.bits())
         };
         let set = |m: MapperId| {

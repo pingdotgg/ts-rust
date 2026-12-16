@@ -1693,7 +1693,7 @@ impl Checker {
                     seen_extends_clause = true;
                 } else {
                     if heritage_clause.token() != SyntaxKind::ImplementsKeyword {
-                        panic!("Unexpected token {:?}", heritage_clause.token());
+                        panic!("Unexpected token \"Kind{:?}\"", heritage_clause.token());
                     }
                     if seen_implements_clause {
                         return self.grammar_error_on_first_token(

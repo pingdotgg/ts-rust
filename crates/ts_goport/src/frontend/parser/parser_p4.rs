@@ -986,7 +986,9 @@ impl<'a> Parser<'a> {
                 // Nothing else to do for self-closing elements
                 result = opening;
             }
-            _ => panic!("Unhandled case in parseJsxElementOrSelfClosingElementOrFragment"),
+            _ => {
+                panic!("Unhandled case in parseJsxElementOrSelfClosingElementOrFragment")
+            }
         }
         // If the user writes the invalid code '<div></div><div></div>' in an expression context (i.e. not wrapped in
         // an enclosing tag), we'll naively try to parse   ^ this as a 'less than' operator and the remainder of the tag

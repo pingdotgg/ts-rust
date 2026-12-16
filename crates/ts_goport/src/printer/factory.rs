@@ -420,7 +420,12 @@ impl NodeFactory {
     /// CreateForOfBindingStatement creates a statement to bind the iteration value.
     pub fn create_for_of_binding_statement(&self, node: Node, bound_value: Node) -> Node {
         if is_variable_declaration_list(node) {
-            let first_declaration = node.declarations().nodes().get(0);
+            let Some(first_declaration) = node.declarations().nodes().first() else {
+                // `for (const of b)`: Go reads the first of no declarations.
+                crate::core::go_panic_fmt(format_args!(
+                    "runtime error: index out of range [0] with length 0"
+                ))
+            };
             let updated_declaration = self.update_variable_declaration(
                 first_declaration,
                 first_declaration.name(),
