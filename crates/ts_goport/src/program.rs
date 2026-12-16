@@ -1106,6 +1106,7 @@ pub fn new_alias_resolver_program(
         options: intern_compiler_options(&options),
         state: OnceLock::new(),
         checks_as_go: Default::default(),
+        checks_again: Default::default(),
     }));
     let program_state = ProgramState {
         cwd: intern_program_str(current_directory),
@@ -2946,6 +2947,7 @@ fn restart_checkers() {
     for_each_checker_parallel(|_, _| ());
     goport_cell::writers::stop();
     crate::fast_mode::check_as_go(prog());
+    prog().checks_again.store(true, Ordering::Relaxed);
     let id = prog().id;
     let pool = POOLS.with(|pools| pools.borrow_mut().remove(&id));
     // This waits, so the old checkers do not see the new state.
@@ -4073,9 +4075,7 @@ fn get_declaration_diagnostics_for_file(source_file: Node) -> Vec<Diagnostic> {
         return known;
     }
 
-    let host = new_emit_host(source_file);
-    let work =
-        || run_as_statement(|_| get_declaration_diagnostics_worker(host.clone(), source_file));
+    let work = || make_declaration_diagnostics(source_file);
     let (diagnostics, lookups) = with_lookups(|| {
         file_jobs::answer_in_job(source_file, work, |a, b| fast_check::is_equal(a, b))
     });
@@ -4085,6 +4085,12 @@ fn get_declaration_diagnostics_for_file(source_file: Node) -> Vec<Diagnostic> {
         let entry = cache.entry(source_file).or_insert((diagnostics, lookups));
         entry.0.clone()
     })
+}
+
+/// Go `getDeclarationDiagnostics` on the checker of this thread.
+fn make_declaration_diagnostics(file: Node) -> Vec<Diagnostic> {
+    let host = new_emit_host(file);
+    run_as_statement(|_| get_declaration_diagnostics_worker(host.clone(), file))
 }
 
 /// Runs `f` with Go `Program.declarationDiagnosticCache`, locked.

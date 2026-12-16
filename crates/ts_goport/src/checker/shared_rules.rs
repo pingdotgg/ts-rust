@@ -44,9 +44,8 @@ macro_rules! rules {
         #[derive(Clone, Copy, Debug, Default)]
         pub struct SharedRules {
             $($(#[$meta])* pub $name: bool,)*
-            /// For the second check of a file: the checker does what Go does,
-            /// and notes the imports that can decide an answer
-            /// (`Checker::of_one_file`).
+            /// For a second check (`Checker::of_one_file`): all types are of
+            /// this checker, so it knows their order.
             pub alone: bool,
             /// For tests, 0 is off: `place` is random.
             pub scramble: u32,
@@ -124,6 +123,13 @@ impl SharedRules {
         alone: true,
         ..SharedRules::NONE
     };
+    /// For the second check of a program: the first one has given ids to the
+    /// symbols, in another order in each run.
+    const AGAIN: SharedRules = SharedRules {
+        symbol_order: true,
+        alone: true,
+        ..SharedRules::NONE
+    };
 }
 
 impl SharedRules {
@@ -132,10 +138,9 @@ impl SharedRules {
     /// `GOPORT_SHARED_RULES` is for tests: names of rules, or `all`, with
     /// commas between them. With an empty value no rule is on.
     /// `scramble=<seed>` makes each order random that a rule calls arbitrary.
-    pub fn of_mode(is_fast: bool) -> RulesOfMode {
-        if !is_fast && crate::fast_mode::enabled() {
-            // `Checker::as_go`.
-            return RulesOfMode(SharedRules::default());
+    pub fn of_mode(program: &crate::core::GoProgram, is_fast: bool) -> RulesOfMode {
+        if program.checks_again.load(Ordering::Relaxed) {
+            return RulesOfMode(SharedRules::AGAIN);
         }
         let names = crate::switch::var("GOPORT_SHARED_RULES");
         let mode = if is_fast { "all" } else { "" };
@@ -249,14 +254,35 @@ impl ExpandingFlags {
 }
 
 impl InferencePriority {
-    /// Not in Go. `CIRCULARITY` or a greater priority: only the files that
-    /// were checked before decide (`ExpandingFlags::is_unsure`). A circularity
-    /// that is sure is less, so it wins.
-    pub const UNSURE: InferencePriority = InferencePriority(-2);
+    /// Not in Go. A bit beside the priority: in another order of the files
+    /// this is `CIRCULARITY` (`ExpandingFlags::is_unsure`).
+    pub const UNSURE: InferencePriority = InferencePriority(1 << 16);
 
     /// Not in Go. As `UNSURE`, but the order of this job says that it is no
     /// circularity (`ExpandingFlags::is_only_here`).
-    pub const ONLY_HERE: InferencePriority = InferencePriority(-1);
+    pub const ONLY_HERE: InferencePriority = InferencePriority(1 << 17);
+
+    const QUESTIONS: i32 = Self::UNSURE.0 | Self::ONLY_HERE.0;
+
+    /// The lower one, with the questions of both. A circularity that is sure
+    /// is one in each order.
+    #[inline]
+    #[must_use]
+    pub fn lower(self, other: InferencePriority) -> InferencePriority {
+        let both = self.0 | other.0;
+        if both < Self::UNSURE.0 {
+            return std::cmp::min(self, other);
+        }
+        let lower = std::cmp::min(self.0 & !Self::QUESTIONS, other.0 & !Self::QUESTIONS);
+        InferencePriority(lower | both & Self::QUESTIONS)
+    }
+
+    /// The priority of Go in the order of this job.
+    #[inline]
+    #[must_use]
+    pub fn without_questions(self) -> InferencePriority {
+        InferencePriority(self.0 & !Self::QUESTIONS)
+    }
 }
 
 /// The results that a comparison found in its two runs, when they are not the
@@ -281,6 +307,8 @@ pub struct Doubt {
     /// The results of this run since the first open question. They are no
     /// facts yet.
     results: FxHashMap<RelationKey, RelationComparisonResult>,
+    /// The ones of `results` that only this job can know.
+    for_job: FxHashSet<RelationKey>,
 }
 
 impl Relater {
@@ -314,6 +342,12 @@ impl Doubt {
     #[inline(never)]
     fn keep(&mut self, key: RelationKey, result: RelationComparisonResult) {
         self.results.insert(key, result);
+    }
+
+    /// `keep` for a comparison that reports errors.
+    pub fn keep_for_job(&mut self, key: RelationKey, result: RelationComparisonResult) {
+        self.keep(key, result);
+        self.for_job.insert(key);
     }
 }
 
@@ -603,7 +637,7 @@ impl Checker {
                 error_chain: r.error_chain.take(),
                 related_info: std::mem::take(&mut r.related_info),
             };
-            (doubt.results, error)
+            (doubt.results, doubt.for_job, error)
         };
         let flags = self.reliability_flags;
         // Without a doubt all results of the first run are known already, and
@@ -613,7 +647,7 @@ impl Checker {
         if !is_own && r.borrow().doubt.as_ref().is_some_and(|it| it.has_own) {
             self.never_final();
         }
-        let (first, error, reports) = {
+        let (first, for_job, error, reports) = {
             let rb = &mut *r.borrow_mut();
             self.reliability_flags = rb.flags_before;
             let size = self.relation_of(rb.kind).borrow().size();
@@ -624,8 +658,8 @@ impl Checker {
                 has_own: is_own,
                 ..Doubt::default()
             };
-            let (first, error) = take(rb, Some(Box::new(other)));
-            (first, error, rb.error_node.is_some())
+            let (first, for_job, error) = take(rb, Some(Box::new(other)));
+            (first, for_job, error, rb.error_node.is_some())
         };
         let other_answer = self.is_related_to_ex(
             r,
@@ -637,7 +671,7 @@ impl Checker {
             IntersectionState::NONE,
         );
         let rb = &mut *r.borrow_mut();
-        let (second, other_error) = take(rb, None);
+        let (second, also_for_job, other_error) = take(rb, None);
         if (answer == Ternary::FALSE) != (other_answer == Ternary::FALSE)
             || self.reliability_flags != flags
             || !is_same_error(&error, &other_error)
@@ -656,7 +690,7 @@ impl Checker {
         if is_own {
             for (key, result) in first {
                 let slot = Related(rb.kind, key);
-                if second.get(&key) == Some(&result) {
+                if second.get(&key) == Some(&result) && !for_job.contains(&key) {
                     let _ = self.set(slot, result);
                 } else {
                     self.set_for_job(slot, result);
@@ -671,7 +705,12 @@ impl Checker {
             fewest = first.get(&key).copied().unwrap_or(fewest);
             most = second.get(&key).copied().unwrap_or(most);
             if fewest == most {
-                let _ = self.set(Related(rb.kind, key), fewest);
+                let slot = Related(rb.kind, key);
+                if for_job.contains(&key) || also_for_job.contains(&key) {
+                    self.set_for_job(slot, fewest);
+                } else {
+                    let _ = self.set(slot, fewest);
+                }
             } else if (fewest | most).intersects(RelationComparisonResult::SUCCEEDED) {
                 unsettled.insert((rb.kind, key), [fewest, most]);
             }

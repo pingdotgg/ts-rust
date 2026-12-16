@@ -19,6 +19,7 @@ use crate::prelude::*;
 
 use crate::binder::reference_resolver::ReferenceResolver;
 use crate::checker::emit_resolver_p1::{EmitResolver, is_common_js_module_exports};
+use crate::checker::file_job::Question;
 use crate::printer::{
     SymbolAccessibility, SymbolAccessibilityResult, TypeReferenceSerializationKind,
 };
@@ -425,6 +426,7 @@ impl EmitResolver {
         }
 
         self.with_checker(|c| {
+            c.note_question(Question::ReturnType(original));
             let request_node_builder = self.node_builder(c);
             c.node_builder_serialize_return_type_for_signature(
                 &request_node_builder,
@@ -482,6 +484,7 @@ impl EmitResolver {
         }
 
         self.with_checker(|c| {
+            c.note_question(Question::Declaration(declaration));
             let request_node_builder = self.node_builder(c);
             // // Get type of the symbol if this is the valid symbol otherwise get type at location
             let symbol = c.get_symbol_of_declaration(declaration);
@@ -603,6 +606,7 @@ impl EmitResolver {
         }
 
         self.with_checker(|c| {
+            c.note_question(Question::Expression(expression));
             let request_node_builder = self.node_builder(c);
             c.node_builder_serialize_type_for_expression(
                 &request_node_builder,
@@ -685,14 +689,16 @@ impl EmitResolver {
 
                                 let first_identifier =
                                     get_first_identifier(comp.name().expression());
-                                let name = c.resolve_name(
-                                    first_identifier,
-                                    first_identifier.text_name(),
-                                    SymbolFlags::VALUE | SymbolFlags::EXPORT_VALUE,
-                                    None,  /*nameNotFoundMessage*/
-                                    true,  /*isUse*/
-                                    false, /*excludeGlobals*/
-                                );
+                                let name = c.resolve_printed_name(|c| {
+                                    c.resolve_name(
+                                        first_identifier,
+                                        first_identifier.text_name(),
+                                        SymbolFlags::VALUE | SymbolFlags::EXPORT_VALUE,
+                                        None,  /*nameNotFoundMessage*/
+                                        true,  /*isUse*/
+                                        false, /*excludeGlobals*/
+                                    )
+                                });
                                 if name.is_some() {
                                     // PORT: Go calls the interface directly, so a nil tracker panics.
                                     tracker.as_ref().expect("nil SymbolTracker").track_symbol(
@@ -798,13 +804,15 @@ impl EmitResolver {
             // Resolve the symbol as a value to ensure the type can be reached at runtime during emit.
             let mut is_type_only = false;
             if is_qualified_name(type_name) {
-                let root_value_symbol = c.resolve_entity_name(
-                    get_first_identifier(type_name),
-                    SymbolFlags::VALUE,
-                    true,
-                    true,
-                    location,
-                );
+                let root_value_symbol = c.resolve_printed_name(|c| {
+                    c.resolve_entity_name(
+                        get_first_identifier(type_name),
+                        SymbolFlags::VALUE,
+                        true,
+                        true,
+                        location,
+                    )
+                });
 
                 if root_value_symbol.is_some() && !root_value_symbol.declarations().is_empty() {
                     is_type_only = root_value_symbol
@@ -813,8 +821,9 @@ impl EmitResolver {
                         .all(|&d| is_type_only_import_or_export_declaration(d));
                 }
             }
-            let value_symbol =
-                c.resolve_entity_name(type_name, SymbolFlags::VALUE, true, true, location);
+            let value_symbol = c.resolve_printed_name(|c| {
+                c.resolve_entity_name(type_name, SymbolFlags::VALUE, true, true, location)
+            });
             let mut resolved_value_symbol = value_symbol;
             if value_symbol.is_some() && value_symbol.flags().intersects(SymbolFlags::ALIAS) {
                 resolved_value_symbol = c.resolve_alias(value_symbol);
@@ -826,8 +835,9 @@ impl EmitResolver {
                         .is_some());
 
             // Resolve the symbol as a type so that we can provide a more useful hint for the type serializer.
-            let type_symbol =
-                c.resolve_entity_name(type_name, SymbolFlags::TYPE, true, true, location);
+            let type_symbol = c.resolve_printed_name(|c| {
+                c.resolve_entity_name(type_name, SymbolFlags::TYPE, true, true, location)
+            });
             let mut resolved_type_symbol = type_symbol;
             if type_symbol.is_some() && type_symbol.flags().intersects(SymbolFlags::ALIAS) {
                 resolved_type_symbol = c.resolve_alias(type_symbol);

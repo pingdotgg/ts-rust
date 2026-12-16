@@ -746,7 +746,7 @@ impl Fixed {
             zero_big_int_type: TypeId::NIL,
             typeof_type: TypeId::NIL,
             fast: is_fast,
-            shared_rules: SharedRules::of_mode(is_fast),
+            shared_rules: SharedRules::of_mode(program, is_fast),
             start_type_count: 0,
             import_defaults: Arc::new(if store {
                 PairMap::shared()
@@ -1253,15 +1253,10 @@ impl Checker {
         Self::first(checker_index, store, crate::fast_mode::enabled())
     }
 
-    /// A checker that does what Go does, also in fast mode. It shares nothing.
-    pub fn as_go(checker_index: usize) -> Checker {
-        Self::first(checker_index, false, false)
-    }
-
-    /// `as_go` for the check of `file`. It notes the imports that Go can check
-    /// before `file` and that decide an answer then (`JobOrder::imports`).
+    /// A checker that does what Go does, also in fast mode, for the check of
+    /// `file` and of the files before it in its line. It shares nothing.
     pub(crate) fn of_one_file(checker_index: usize, file: Node) -> Checker {
-        let mut checker = Self::as_go(checker_index);
+        let mut checker = Self::first(checker_index, false, false);
         checker.fixed.shared_rules = SharedRules::alone();
         checker.begin_order(file);
         checker
