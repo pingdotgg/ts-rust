@@ -504,7 +504,7 @@ impl Pass {
                 );
         if has_doubt && !has_sign {
             // The outputs are of the types of one order.
-            has_sign = self.works_after_check()
+            has_sign = self.emit.is_some()
                 || !is_equal(
                     &check_in_other_order(checker, file, check),
                     &checked.diagnostics,
