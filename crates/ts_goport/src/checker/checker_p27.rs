@@ -1259,6 +1259,22 @@ impl Checker {
     /// The body of `is_generic_mapped_type` for a mapped type.
     #[inline(never)]
     fn is_generic_mapped_type_worker(&mut self, t: TypeId) -> bool {
+        self.generic_mapped_depth += 1;
+        // In a circle the first question decides which constraint is an error.
+        // Fast mode asks in more orders than Go. In some of them a mapped type
+        // is generic when it is generic, and there Go overflows its stack.
+        let is_endless = self.generic_mapped_depth > 1
+            && self.is_stopped.is_some()
+            && (self.generic_mapped_depth > 100 || self.is_canceled());
+        if is_endless {
+            self.reach_limit();
+        }
+        let is_generic = !is_endless && self.is_generic_mapped_type_slow(t);
+        self.generic_mapped_depth -= 1;
+        is_generic
+    }
+
+    fn is_generic_mapped_type_slow(&mut self, t: TypeId) -> bool {
         let constraint = self.get_constraint_type_from_mapped_type(t);
         if self.is_generic_index_type(constraint) {
             return true;

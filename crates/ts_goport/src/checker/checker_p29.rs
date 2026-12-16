@@ -722,6 +722,9 @@ impl Checker {
         if !object_flags.intersects(ObjectFlags::ANONYMOUS) {
             return false;
         }
+        if self.is_empty_so_far(t) {
+            return true;
+        }
         if self.shared_rules.empty {
             return self.has_no_members(t);
         }
@@ -736,6 +739,19 @@ impl Checker {
             self.managed_memo.note_other();
         }
         empty
+    }
+
+    /// In a store: are the members of `t` in work, and has it none so far? Go
+    /// calls such a type empty, but who asks after the end gets its members.
+    fn is_empty_so_far(&self, t: TypeId) -> bool {
+        let mut open = self.open_members.iter();
+        let is_empty = open
+            .rfind(|members| members.0 == t)
+            .is_some_and(|&(_, so_far)| self.is_empty_resolved_type(t, so_far));
+        if is_empty {
+            self.never_final();
+        }
+        is_empty
     }
 
     /// Rule `empty`: is the anonymous type `t` empty, resolved or not?
