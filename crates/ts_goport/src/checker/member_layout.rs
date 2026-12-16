@@ -799,6 +799,11 @@ impl Checker {
             }
         }
         for base_type in base_types {
+            if self.members_so_far(base_type).is_some() {
+                // Go keeps this type without the members that the base gets
+                // later. It has them when it is asked for before the base.
+                self.reach_limit();
+            }
             base_starts.push(symbols.len() as u32);
             let has_layout = base_type
                 .object_flags()
