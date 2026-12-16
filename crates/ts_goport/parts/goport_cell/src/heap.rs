@@ -461,23 +461,21 @@ impl Run {
     /// `n` pages, at most `RUN`.
     fn take(&self, n: u32) -> u32 {
         if self.end.get() - self.next.get() < n {
-            if let Some(page) = free_pages(n) {
-                region::fill(page_address(page), n as usize * PAGE);
-                return page;
-            }
             self.give_back();
-            let first = region_pages(RUN);
+            // PERF: a whole range, and not only `n` pages of it. The threads
+            // of a check start with the ranges that the load left, and they
+            // took their pages side by side.
+            let (first, pages) = free_pages(n, RUN).unwrap_or_else(|| (region_pages(RUN), RUN));
             self.next.set(first);
             self.fill.set(first);
-            self.end.set(first + RUN);
+            self.end.set(first + pages);
         }
         let page = self.next.get();
         let next = page + n;
         self.next.set(next);
         let fill = self.fill.get();
         if next > fill {
-            // `fill` and `end` are multiples of `FILL`.
-            let to = next.next_multiple_of(FILL);
+            let to = next.next_multiple_of(FILL).min(self.end.get());
             region::fill(page_address(fill), (to - fill) as usize * PAGE);
             self.fill.set(to);
         }
@@ -522,23 +520,25 @@ fn give_pages(page: u32, n: u32) {
     }
 }
 
-/// `n` pages of `FREE`.
+/// `n` pages of `FREE` that are side by side, and those after them, `most` in
+/// all: the first one and how many.
 #[cfg(target_pointer_width = "64")]
-fn free_pages(n: u32) -> Option<u32> {
+fn free_pages(n: u32, most: u32) -> Option<(u32, u32)> {
     let mut free = FREE.lock().ok()?;
     let i = free.iter().position(|&(_, pages)| pages >= n)?;
     let (page, pages) = free[i];
-    if pages == n {
+    let taken = pages.min(most);
+    if pages == taken {
         free.remove(i);
     } else {
-        free[i] = (page + n, pages - n);
+        free[i] = (page + taken, pages - taken);
     }
     // They can be pages without memory. So `KEPT` can be too small, by as
-    // much as the living owners have. Only the thread that has the lock makes
-    // it smaller.
+    // much as the living owners and the runs have. Only the thread that has
+    // the lock makes it smaller.
     let kept = KEPT.load(Ordering::Relaxed);
-    KEPT.fetch_sub(kept.min(n), Ordering::Relaxed);
-    Some(page)
+    KEPT.fetch_sub(kept.min(taken), Ordering::Relaxed);
+    Some((page, taken))
 }
 
 /// The pages of a chunk that nothing uses go to `FREE`, as zeros.
@@ -663,7 +663,7 @@ fn take_pages(n: u32) -> u32 {
             None
         };
         let page = page
-            .or_else(|| free_pages(n))
+            .or_else(|| free_pages(n, n).map(|(page, _)| page))
             .unwrap_or_else(|| region_pages(n));
         page * PAGE_UNITS
     }
