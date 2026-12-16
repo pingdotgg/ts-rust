@@ -50,8 +50,7 @@ reduction, both as one file in the format of TypeScript's test cases (// @option
 in the first line. `check` runs such files again, so a directory of them is a regression test.
 A difference is `new` when the main compiler gives Go's answer, `old` when main has the difference too.
 `one-thread`: ours is the answer of Go with --singleThreaded, but not that of Go's threads. Right only for the order in which
-files load. `none-of-go`: Go gives more than one answer, and none of 60 runs gives ours. (A symbol id in a text, `@name@12`,
-is a race of Go, not a difference.)
+files load. `none-of-go`: Go gives more than one answer, and none of 60 runs gives ours.
 Counted apart, not as a difference: programs for which Go gives two answers (up to 60 runs when no switch explains the
 difference), or stops with a panic, or needs more than 20 seconds, and in the fast modes those where the answer of Go itself
 depends on the number of checkers.
@@ -59,6 +58,7 @@ depends on the number of checkers.
 import argparse
 import bisect
 import collections
+import copy
 import hashlib
 import importlib.util
 import itertools
@@ -2811,6 +2811,14 @@ def crash_text(a):
     return re.sub(r"0x[0-9a-f]+|\d+", "0", m[0][:120]) if m else f"exit {a.code}"
 
 
+def no_ids(answer):
+    """The answer without the symbol ids in the texts of late bound names (`@name@12`): they come from a counter of all threads."""
+    answer = copy.copy(answer)
+    answer.out = re.sub(r"(@[^@\s'\"]+@)\d+", r"\1", answer.out)
+    answer.files = {n: re.sub(rb"(@[^@\s'\"]+@)\d+", rb"\1", t) for n, t in answer.files.items()}
+    return answer
+
+
 def compare(go, our):
     """The differences between two answers: [(key, file, detail)]. The same key means the same kind of difference."""
     if our.state != "ok":
@@ -3553,7 +3561,7 @@ class Fuzz:
             st["go unstable"] += 1
             # Ours must be one of the answers of Go. (The order in a trace and the counts have too many forms.)
             ask = our.state == "ok" and not all(k.startswith(("file .trace", "count", "trace")) for k, _, _ in found)
-            none = ask and self.count("asked " + found[0][0]) <= 60 and all(compare(lab.ask("go", program, mode), our) for _ in range(60))
+            none = ask and self.count("asked " + found[0][0]) <= 60 and all(compare(no_ids(lab.ask("go", program, mode)), no_ids(our)) for _ in range(60))
             self.save(program, mode, seed, found, "go-unstable" if not none else "one-thread" if self.one_thread(program, mode, our) else "none-of-go", go)
             return
         if mode == "build" and our.state == "ok":
