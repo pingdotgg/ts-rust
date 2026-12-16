@@ -1,7 +1,9 @@
 //! Port of Go `internal/project/projectcollectionbuilder_test.go` (`TestProjectCollectionBuilder`).
 
+use std::rc::Rc;
+
 use ts_goport::lsp::lsproto;
-use ts_goport::project::Kind;
+use ts_goport::project::{Kind, Session};
 
 use super::projecttestutil::{self, FileMap, files};
 use super::util::*;
@@ -25,6 +27,351 @@ fn close_and_open_dummy(session: &std::rc::Rc<ts_goport::project::Session>, u: &
     open(session, DUMMY_URI, "const x = 1;");
     assert_eq!(projects_len(session), 1);
     assert!(has_inferred_project(session));
+}
+
+/// The default project of the open file `u`: Go
+/// `session.Snapshot().GetDefaultProject(uri).ConfigFileName()`.
+fn default_config(session: &Rc<Session>, u: &str) -> String {
+    default_project_config_file_name(session, u)
+}
+
+/// A session on `files`; `open_file` opens a file with its text in `files`.
+struct Opened {
+    files: FileMap,
+    session: Rc<Session>,
+    utils: projecttestutil::SessionUtils,
+}
+
+impl Opened {
+    fn new(files: FileMap) -> Opened {
+        let (session, utils) = projecttestutil::setup(files.clone());
+        Opened {
+            files,
+            session,
+            utils,
+        }
+    }
+
+    /// Opens `name` and gives its URI.
+    fn open_file(&self, name: &str) -> String {
+        let u = format!("file://{name}");
+        open(&self.session, &u, &file_text(&self.files, name));
+        u
+    }
+
+    /// Writes `name` on disk and sends the change to the session.
+    fn change_file(&self, name: &str, content: &str) {
+        self.utils.fs().write_file(name, content).unwrap();
+        watch(&self.session, &[(CHANGED, &format!("file://{name}"))]);
+    }
+}
+
+child_test! {
+    // Go: projectcollectionbuilder_test.go:28 TestProjectCollectionBuilder/does not rebuild later references after loading the default project
+    // PORT: Go `synctest.Wait` is `wait_for_background_tasks`.
+    fn does_not_rebuild_later_references_after_loading_the_default_project() {
+        let t = Opened::new(files(&[
+            (
+                "/project/tsconfig.json",
+                r#"{"files": [], "references": [{"path": "./tsconfig.app.json"}, {"path": "./tsconfig.node.json"}, {"path": "./tsconfig.tools.json"}]}"#,
+            ),
+            ("/project/tsconfig.app.json", r#"{"include": ["src"]}"#),
+            ("/project/tsconfig.node.json", r#"{"files": ["vite.config.ts"]}"#),
+            ("/project/vite.config.ts", "export default {};"),
+            ("/project/tsconfig.tools.json", r#"{"files": ["tools.ts"]}"#),
+            ("/project/tools.ts", "export {};"),
+            ("/project/src/a.ts", "export const a = 1;"),
+            ("/project/src/b.ts", "export const b = 2;"),
+            ("/project/src/c.ts", "export const c = 3;"),
+        ]));
+        for (i, name) in ["a", "b", "c"].into_iter().enumerate() {
+            t.session.wait_for_background_tasks();
+            let log_start = t.utils.logs().len();
+            let u = t.open_file(&format!("/project/src/{name}.ts"));
+            let _ = language_service(&t.session, &u);
+            assert_eq!(default_config(&t.session, &u), "/project/tsconfig.app.json");
+            t.session.wait_for_background_tasks();
+            if i > 0 {
+                let logs = t.utils.logs();
+                let open_logs = &logs[log_start..];
+                assert!(!open_logs.contains("Program update for /project/tsconfig.node.json completed"));
+                assert!(!open_logs.contains("Program update for /project/tsconfig.tools.json completed"));
+            }
+            close(&t.session, &u);
+        }
+        t.session.close();
+    }
+}
+
+/// Go: projectcollectionbuilder_test.go:66 TestProjectCollectionBuilder/preserves reference order and breadth-first project selection (the body of the table)
+fn selects_project(first_config: &str, want: &str) {
+    let t = Opened::new(files(&[
+        (
+            "/project/tsconfig.json",
+            r#"{"files": [], "references": [{"path": "./first.json"}, {"path": "./second.json"}]}"#,
+        ),
+        ("/project/first.json", first_config),
+        ("/project/second.json", r#"{"files": ["src/main.ts"]}"#),
+        ("/project/deep.json", r#"{"files": ["src/main.ts"]}"#),
+        ("/project/entry.ts", r#"import "./src/main";"#),
+        ("/project/src/main.ts", "export const value = 1;"),
+    ]));
+    let u = t.open_file("/project/src/main.ts");
+    assert_eq!(default_config(&t.session, &u), want);
+    t.session.close();
+}
+
+child_test! {
+    // Go: projectcollectionbuilder_test.go:73 TestProjectCollectionBuilder/preserves reference order and breadth-first project selection/first direct match
+    fn selection_first_direct_match() {
+        selects_project(r#"{"files": ["src/main.ts"]}"#, "/project/first.json");
+    }
+}
+
+child_test! {
+    // Go: projectcollectionbuilder_test.go:74 TestProjectCollectionBuilder/preserves reference order and breadth-first project selection/first match through import
+    fn selection_first_match_through_import() {
+        selects_project(r#"{"files": ["entry.ts"]}"#, "/project/first.json");
+    }
+}
+
+child_test! {
+    // Go: projectcollectionbuilder_test.go:75 TestProjectCollectionBuilder/preserves reference order and breadth-first project selection/later direct match before deeper reference
+    fn selection_later_direct_match_before_deeper_reference() {
+        selects_project(
+            r#"{"files": [], "references": [{"path": "./deep.json"}]}"#,
+            "/project/second.json",
+        );
+    }
+}
+
+/// Go: projectcollectionbuilder_test.go:98 TestProjectCollectionBuilder/cached matches do not change project selection (the body of the table)
+fn selects_project_with_cached_match(
+    first_config: &str,
+    warm_file: &str,
+    change: Option<(&str, &str)>,
+    want: &str,
+) {
+    let t = Opened::new(files(&[
+        (
+            "/project/tsconfig.json",
+            r#"{"files": [], "references": [{"path": "./first.json"}, {"path": "./second.json"}]}"#,
+        ),
+        ("/project/first.json", first_config),
+        (
+            "/project/second.json",
+            r#"{"files": ["main.ts", "anchor.ts"]}"#,
+        ),
+        ("/project/main.ts", "export const value = 1;"),
+        ("/project/entry.ts", r#"import "./main";"#),
+        ("/project/anchor.ts", "export {};"),
+        ("/project/other.ts", "export {};"),
+    ]));
+    let warm_uri = t.open_file(warm_file);
+    close(&t.session, &warm_uri);
+    if let Some((changed_file, new_content)) = change {
+        t.change_file(changed_file, new_content);
+    }
+    let u = t.open_file("/project/main.ts");
+    assert_eq!(default_config(&t.session, &u), want);
+    t.session.close();
+}
+
+child_test! {
+    // Go: projectcollectionbuilder_test.go:109 TestProjectCollectionBuilder/cached matches do not change project selection/earlier candidate wins over cached later match
+    fn cached_match_earlier_candidate_wins_over_cached_later_match() {
+        selects_project_with_cached_match(
+            r#"{"files": ["main.ts"]}"#,
+            "/project/anchor.ts",
+            None,
+            "/project/first.json",
+        );
+    }
+}
+
+child_test! {
+    // Go: projectcollectionbuilder_test.go:115 TestProjectCollectionBuilder/cached matches do not change project selection/config change invalidates cached match
+    fn cached_match_config_change_invalidates_cached_match() {
+        selects_project_with_cached_match(
+            r#"{"files": ["entry.ts", "main.ts"]}"#,
+            "/project/entry.ts",
+            Some(("/project/first.json", r#"{"files": ["other.ts"]}"#)),
+            "/project/second.json",
+        );
+    }
+}
+
+child_test! {
+    // Go: projectcollectionbuilder_test.go:123 TestProjectCollectionBuilder/cached matches do not change project selection/source change invalidates cached match
+    fn cached_match_source_change_invalidates_cached_match() {
+        selects_project_with_cached_match(
+            r#"{"files": ["entry.ts"]}"#,
+            "/project/entry.ts",
+            Some(("/project/entry.ts", "export {};")),
+            "/project/second.json",
+        );
+    }
+}
+
+/// Go: projectcollectionbuilder_test.go:166 TestProjectCollectionBuilder/mixed find and create requests preserve project selection (the body of the table)
+fn selects_project_with_mixed_requests(loaded: bool, updated_b_config: Option<&str>, want: &str) {
+    let c_config = if loaded {
+        r#"{"files": ["main.ts", "c.ts"]}"#
+    } else {
+        r#"{"files": ["c.ts"]}"#
+    };
+    let t = Opened::new(files(&[
+        (
+            "/project/tsconfig.json",
+            r#"{"files": [], "references": [{"path": "./find.json"}, {"path": "./create.json"}]}"#,
+        ),
+        (
+            "/project/find.json",
+            r#"{"compilerOptions": {"disableReferencedProjectLoad": true}, "files": [], "references": [{"path": "./a.json"}, {"path": "./b.json"}]}"#,
+        ),
+        (
+            "/project/create.json",
+            r#"{"files": [], "references": [{"path": "./c.json"}, {"path": "./a.json"}, {"path": "./b.json"}]}"#,
+        ),
+        ("/project/a.json", r#"{"files": ["a.ts"]}"#),
+        ("/project/b.json", r#"{"files": ["main.ts", "b.ts"]}"#),
+        ("/project/c.json", c_config),
+        ("/project/a.ts", "export {};"),
+        ("/project/b.ts", "export {};"),
+        ("/project/c.ts", "export {};"),
+        ("/project/main.ts", "export {};"),
+    ]));
+    if loaded {
+        t.open_file("/project/b.ts");
+        t.open_file("/project/c.ts");
+        for config in ["/project/b.json", "/project/c.json"] {
+            let project = configured_project(&t.session, config).expect("loaded project");
+            let project = project.borrow();
+            assert!(!project.is_dirty());
+            assert!(project.has_file("/project/main.ts"));
+        }
+    } else {
+        assert!(!has_configured_project(&t.session, "/project/b.json"));
+    }
+
+    if let Some(updated_b_config) = updated_b_config {
+        t.change_file("/project/b.json", updated_b_config);
+    }
+    let u = t.open_file("/project/main.ts");
+    assert_eq!(default_config(&t.session, &u), want);
+    t.session.close();
+}
+
+child_test! {
+    // Go: projectcollectionbuilder_test.go:174 TestProjectCollectionBuilder/mixed find and create requests preserve project selection/loaded project keeps its earlier find position
+    fn mixed_requests_loaded_project_keeps_its_earlier_find_position() {
+        selects_project_with_mixed_requests(true, None, "/project/b.json");
+    }
+}
+
+child_test! {
+    // Go: projectcollectionbuilder_test.go:175 TestProjectCollectionBuilder/mixed find and create requests preserve project selection/unloaded project can still be created
+    fn mixed_requests_unloaded_project_can_still_be_created() {
+        selects_project_with_mixed_requests(false, None, "/project/b.json");
+    }
+}
+
+child_test! {
+    // Go: projectcollectionbuilder_test.go:176 TestProjectCollectionBuilder/mixed find and create requests preserve project selection/dirty project keeps its earlier position after refresh
+    fn mixed_requests_dirty_project_keeps_its_earlier_position_after_refresh() {
+        selects_project_with_mixed_requests(
+            true,
+            Some(r#"{"files": ["b.ts", "main.ts", "a.ts"]}"#),
+            "/project/b.json",
+        );
+    }
+}
+
+child_test! {
+    // Go: projectcollectionbuilder_test.go:177 TestProjectCollectionBuilder/mixed find and create requests preserve project selection/dirty project loses stale match
+    fn mixed_requests_dirty_project_loses_stale_match() {
+        selects_project_with_mixed_requests(true, Some(r#"{"files": ["b.ts"]}"#), "/project/c.json");
+    }
+}
+
+child_test! {
+    // Go: projectcollectionbuilder_test.go:233 TestProjectCollectionBuilder/registered but unbuilt project waits for its create position
+    fn registered_but_unbuilt_project_waits_for_its_create_position() {
+        let t = Opened::new(files(&[
+            (
+                "/project/tsconfig.json",
+                r#"{"files": [], "references": [{"path": "./find.json"}, {"path": "./create.json"}]}"#,
+            ),
+            (
+                "/project/find.json",
+                r#"{"compilerOptions": {"disableReferencedProjectLoad": true}, "files": [], "references": [{"path": "./b"}]}"#,
+            ),
+            (
+                "/project/create.json",
+                r#"{"files": [], "references": [{"path": "./c.json"}, {"path": "./b"}]}"#,
+            ),
+            ("/project/c.json", r#"{"files": ["main.ts"]}"#),
+            (
+                "/project/b/tsconfig.json",
+                r#"{"files": ["../main.ts"], "references": [{"path": "./child"}]}"#,
+            ),
+            (
+                "/project/b/child/tsconfig.json",
+                r#"{"compilerOptions": {"composite": true}, "files": ["child.ts"]}"#,
+            ),
+            ("/project/b/child/child.ts", "export {};"),
+            ("/project/main.ts", "export {};"),
+        ]));
+        t.open_file("/project/b/child/child.ts");
+        let registered_project =
+            configured_project(&t.session, "/project/b/tsconfig.json").expect("registered project");
+        assert!(registered_project.borrow().program.is_none());
+
+        let u = t.open_file("/project/main.ts");
+        assert_eq!(default_config(&t.session, &u), "/project/c.json");
+        t.session.close();
+    }
+}
+
+child_test! {
+    // Go: projectcollectionbuilder_test.go:262 TestProjectCollectionBuilder/cached source redirect does not prune a later direct match
+    fn cached_source_redirect_does_not_prune_a_later_direct_match() {
+        let t = Opened::new(files(&[
+            (
+                "/project/tsconfig.json",
+                r#"{"files": [], "references": [{"path": "./first.json"}, {"path": "./second.json"}]}"#,
+            ),
+            (
+                "/project/first.json",
+                r#"{"files": ["entry.ts"], "references": [{"path": "./redirect.json"}]}"#,
+            ),
+            ("/project/second.json", r#"{"files": ["main.ts"]}"#),
+            (
+                "/project/redirect.json",
+                r#"{"compilerOptions": {"composite": true}, "files": ["main.ts"]}"#,
+            ),
+            ("/project/entry.ts", r#"import "./main";"#),
+            ("/project/main.ts", "export const value = 1;"),
+        ]));
+
+        let entry_uri = t.open_file("/project/entry.ts");
+        let first = t
+            .session
+            .snapshot()
+            .get_default_project(&uri(&entry_uri))
+            .expect("default project");
+        {
+            let first = first.borrow();
+            assert_eq!(first.config_file_name(), "/project/first.json");
+            assert!(!first.is_dirty());
+            assert!(has_file(first.program.as_ref().expect("program"), "/project/main.ts"));
+            assert!(first.is_source_from_project_reference(&path("/project/main.ts")));
+        }
+
+        let u = t.open_file("/project/main.ts");
+        assert_eq!(default_config(&t.session, &u), "/project/second.json");
+        t.session.close();
+    }
 }
 
 child_test! {
