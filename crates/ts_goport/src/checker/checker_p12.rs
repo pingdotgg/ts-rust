@@ -404,9 +404,12 @@ impl Checker {
             && (need_collision_check_for_identifier(node, name, WEAK_MAP)
                 || need_collision_check_for_identifier(node, name, WEAK_SET))
         {
-            self.add_deferred_diagnostic(Rc::new(move |c: &mut Checker| {
-                c.check_weak_map_set_collision(node);
-            }));
+            self.add_deferred_diagnostic(
+                node,
+                Rc::new(move |c: &mut Checker| {
+                    c.check_weak_map_set_collision(node);
+                }),
+            );
         }
     }
 
@@ -472,9 +475,12 @@ impl Checker {
             && self.language_version <= ScriptTarget::ES2021
             && need_collision_check_for_identifier(node, name, REFLECT)
         {
-            self.add_deferred_diagnostic(Rc::new(move |c: &mut Checker| {
-                c.check_reflect_collision(node);
-            }));
+            self.add_deferred_diagnostic(
+                node,
+                Rc::new(move |c: &mut Checker| {
+                    c.check_reflect_collision(node);
+                }),
+            );
         }
     }
 

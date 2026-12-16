@@ -1337,6 +1337,7 @@ impl Checker {
         let light = self.begin_light();
         let (target, mapper) = (links.target(), links.mapper());
         let t = self.get_type_of_symbol(target);
+        self.read_type_in_text(target);
         let resolved_type = if self.has_variables_in_alias_only(t) {
             self.type_with_alias(t, mapper, target.value_declaration())
         } else {

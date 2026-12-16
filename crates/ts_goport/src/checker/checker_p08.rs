@@ -1568,6 +1568,7 @@ impl Checker {
         let mut t = self.linked_type(node);
         if t.is_nil() {
             let frame = self.begin_fact(NodeType(node));
+            let finds = self.job.finds;
             // When computing a type that we're going to cache, we need to ignore any ongoing control flow
             // analysis because variables may have transient types in indeterminable states. Moving flowLoopStart
             // to the top of the stack ensures all transient types are computed from a known point.
@@ -1580,7 +1581,12 @@ impl Checker {
             if is_object_literal_expression(node) {
                 self.note_literal_alone(node, t);
             }
+            if self.has_frames() && self.job.finds != finds {
+                let _ = self.set(Reported(node), NodeCheckFlags::TYPE_CHECKED);
+            }
             t = self.finish(frame, NodeType(node), t);
+        } else if self.has_frames() && self.get(Reported(node)) != NodeCheckFlags::NONE {
+            self.read_with_finds(NodeType(node));
         }
         t
     }

@@ -76,7 +76,7 @@ use std::sync::Condvar;
 use super::file_jobs::{FileJobs, as_worker, set_checker_of};
 use super::file_queue::FileQueue;
 use super::*;
-use crate::checker::file_job::{CYCLE_CODES, ForeignNodes, IMPLICIT_ANY_CODES, Others};
+use crate::checker::file_job::{CYCLE_CODES, Doubt, ForeignNodes, IMPLICIT_ANY_CODES, Others};
 use crate::checker::frames::JobEnds;
 use crate::checker::job_order::{Budget, First, Firsts};
 use crate::checker::store_stats::Stats;
@@ -346,8 +346,8 @@ struct State {
     later_errors: Vec<LaterError>,
     /// The files that have any (`Checker::note_first`).
     firsts: Vec<(usize, Firsts)>,
-    /// `FileJob::open_texts` of all jobs.
-    open_texts: Vec<usize>,
+    /// `FileJob::doubts` of all jobs.
+    doubts: Vec<Doubt>,
     /// How many values only one job knows, for all files that are done. When all
     /// files use a constant that needs itself (TS7022), each job computes all
     /// that depends on it again: 1,000 values for each file and more. Sentry
@@ -600,7 +600,7 @@ impl Pass {
             is_as_go: false,
             lookups,
         };
-        let open_texts = std::mem::take(&mut checker.job.open_texts);
+        let mut doubts = std::mem::take(&mut checker.job.doubts);
         // Also the errors of the start in this file.
         let found = checker.job.diagnostics.all().iter();
         let cycle_errors = found.filter(|error| CYCLE_CODES.contains(&error.code));
@@ -673,8 +673,7 @@ impl Pass {
             state.known_order.insert(i);
         }
         state.cycle_errors.extend(cycle_errors);
-        let open_texts = open_texts.into_iter();
-        (state.open_texts).extend(open_texts.filter_map(|file| self.position[file.file_index()]));
+        state.doubts.append(&mut doubts);
         state.results[i] = Some(checked);
         state.queue.done(i);
         state.open -= 1;
@@ -1050,7 +1049,17 @@ impl Pass {
         let hidden = |e: &&LaterError| e.is_public && results[e.file].hides_errors;
         again.extend(errors.iter().filter(hidden).map(|error| error.file));
         again.extend((0..results.len()).filter(|&i| results[i].drops_other_errors));
-        again.extend(std::mem::take(&mut state.open_texts));
+        // The line of these files has the whole answer, also where the default
+        // split of Go has another one.
+        let mut answered = FxHashSet::default();
+        for doubt in std::mem::take(&mut state.doubts) {
+            if let Some(file) = self.is_open(&doubt, &results) {
+                again.insert(file);
+                if matches!(doubt, Doubt::Dropped(..)) {
+                    answered.insert(file);
+                }
+            }
+        }
         // A check alone has found an error in a later file. In Go a file before
         // both can have asked for the fact first, in another way. Then one checker
         // checks all of them.
@@ -1110,12 +1119,16 @@ impl Pass {
         for error in &mut errors {
             error.is_public &= !results[error.file].is_as_go;
         }
-        errors.retain(|error| error.is_public || self.goes_before(error.job, error.file));
+        errors.retain(|error| {
+            !answered.contains(&error.file)
+                && (error.is_public || self.goes_before(error.job, error.file))
+        });
         let mut used = Vec::new();
         for (user, member) in foreign.iter().flat_map(|foreign| foreign.hidden_uses()) {
             let error = unused_member_error(member);
             if let (Some(user), Some(file)) = (self.position[user], self.place_of(&error))
                 && self.goes_before(user, file)
+                && !answered.contains(&file)
             {
                 used.push((file, error));
             }
@@ -1133,6 +1146,31 @@ impl Pass {
         let globals = globals.flat_map(|r| std::mem::take(&mut r.globals));
         self.lock().globals = globals.collect();
         Some(results.into_iter().map(|r| r.diagnostics).collect())
+    }
+
+    /// The file that must be checked again because of `doubt`.
+    fn is_open(&self, doubt: &Doubt, results: &[Checked]) -> Option<usize> {
+        let file = match doubt {
+            &Doubt::Text(file) | &Doubt::Dropped(file, _) => file,
+            Doubt::Error(error) => error.file(),
+            &Doubt::Use(declaration) => get_source_file_of_node(declaration),
+        };
+        let file = self.position[file.is_some().then(|| file.file_index())?]?;
+        let mut own = results[file].own.iter();
+        let is_open = match doubt {
+            Doubt::Text(_) => true,
+            Doubt::Error(error) => !own.any(|own| is_same(own, error)),
+            &Doubt::Dropped(file, reader) => {
+                reader.is_nil() || reader == file || goes_before(reader, file) || {
+                    let [(line, at), (other, end)] = [reader, file].map(place_in_line);
+                    line == other && at < end
+                }
+            }
+            Doubt::Use(declaration) => {
+                own.any(|own| own.reports_unnecessary() && own.loc().overlaps(declaration.loc()))
+            }
+        };
+        is_open.then_some(file)
     }
 
     /// An error without a file belongs to the first file of a checker of Go whose

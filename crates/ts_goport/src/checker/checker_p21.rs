@@ -311,6 +311,9 @@ impl Checker {
     #[cold]
     fn close_resolution_cycle(&mut self, start: usize) {
         self.note_cycle(start);
+        if self.asks_for_exports_in_fact() {
+            self.first_decides();
+        }
         let time = self.type_resolutions[start].time;
         if !self.is_circular_in_each_order(start) {
             self.close_cycle(time);
@@ -366,9 +369,12 @@ impl Checker {
     /// JS file. The first time Go leaves an entry on the stack
     /// (`drop_ended_resolutions`), and that hides the circle of
     /// `module.exports.b = module.exports.a`. So the entry has to be there also
-    /// when another job has found the type.
+    /// when another job has found the type. A job that takes a fact which has
+    /// asked for the type does not know that, so it has a doubt about each circle
+    /// (`Checker::close_resolution_cycle`).
     #[cold]
     pub(super) fn ask_module_exports(&mut self, symbol: SymbolId) {
+        self.note_exports_in_fact();
         if self.job.asks_for_exports(symbol) && self.known_type_of_symbol(symbol).is_some() {
             self.type_resolutions.push(TypeResolution {
                 time: self.now(),
