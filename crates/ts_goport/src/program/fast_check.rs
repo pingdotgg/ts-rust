@@ -283,6 +283,10 @@ struct State {
     cycle_errors: FxHashSet<(usize, usize, i32, i32)>,
     /// `check_backwards` has found other errors in a file.
     order_shows: bool,
+    /// The files whose answer is the same in each order of open types.
+    known_order: FxHashSet<usize>,
+    /// The files with an open order in the values of imports.
+    open_orders: Vec<(usize, Vec<usize>)>,
     /// The errors that jobs found in other files.
     later_errors: Vec<LaterError>,
     /// How many files have asked `check_alone`, and the imports that decide in
@@ -466,6 +470,22 @@ impl Pass {
         self.declarations || self.emit.is_some()
     }
 
+    /// The order of types is open in the values of `imports`. False when file
+    /// `i` has to find out itself if that shows.
+    fn know_order(&self, i: usize, imports: FxHashSet<Node>) -> bool {
+        let mut state = self.lock();
+        let imports = imports.into_iter();
+        let imports: Vec<usize> = imports.filter_map(|it| self.position[it.file_index()]).collect();
+        let is_known = |import| state.known_order.contains(import);
+        if imports.iter().any(|import| state.results[*import].is_some() && !is_known(import)) {
+            return false;
+        }
+        if !imports.iter().all(is_known) {
+            state.open_orders.push((i, imports));
+        }
+        true
+    }
+
     fn name(&self, i: usize) -> &'static str {
         source_file_file_name(self.files[i])
     }
@@ -478,7 +498,9 @@ impl Pass {
         checker.end_restrictive_forms();
         let has_limit = checker.limit_decides.take();
         let mut has_sign = checker.first_file_decides.take() || has_limit;
-        let mut has_doubt = checker.has_open_order.take() && !has_sign;
+        let open_imports = checker.job_order.open_imports.take();
+        let is_open = checker.has_open_order.take() || !self.know_order(i, open_imports);
+        let mut has_doubt = is_open && !has_sign;
         if self.is_stopped() {
             // The check of the file can have ended early.
             return;
@@ -518,6 +540,7 @@ impl Pass {
                 );
             has_sign = has_doubt;
         }
+        let first = is_open.then(|| checked.diagnostics.clone());
         // Before the file counts as checked (`State::open`).
         if has_sign {
             self.add_errors_for_others(i, checker.job.public_errors());
@@ -545,6 +568,7 @@ impl Pass {
         }
         #[cfg(debug_assertions)]
         self.recheck(checker, cause.is_some());
+        let is_known = first.is_some_and(|first| is_equal(&first, &checked.diagnostics));
         // The later work of the file is for the checker that has its types.
         with_tables(|tables| {
             let checkers = tables
@@ -559,6 +583,9 @@ impl Pass {
             state.cycles.push(i);
         }
         state.order_shows |= order_shows;
+        if is_known {
+            state.known_order.insert(i);
+        }
         state.cycle_errors.extend(cycle_errors);
         state.lookups.push(lookups);
         state.results[i] = Some(checked);
@@ -799,6 +826,11 @@ impl Pass {
             e.is_public && result.hides_errors && !own.any(|own| is_same(own, &e.error))
         };
         again.extend(errors.iter().filter(hidden).map(|error| error.file));
+        for (file, imports) in std::mem::take(&mut state.open_orders) {
+            if !(imports.iter()).all(|import| state.known_order.contains(import)) {
+                again.push(file);
+            }
+        }
         let imports = std::mem::take(&mut state.imports);
         drop(state);
         for (file, AsGo { checked, others }) in self.check_again(again, &imports, check) {

@@ -430,7 +430,10 @@ impl Checker {
 
     /// Does something else than the checked file decide a result?
     pub(crate) fn has_sign(&self) -> bool {
-        self.limit_decides.get() || self.first_file_decides.get() || self.has_open_order.get()
+        self.limit_decides.get()
+            || self.first_file_decides.get()
+            || self.has_open_order.get()
+            || !self.job_order.open_imports.borrow().is_empty()
     }
 
     /// A limit decides a result here. A checker that knows more or less than
@@ -490,7 +493,8 @@ impl Checker {
     /// The order of the types of other jobs decides a result here. It is now the
     /// one for types that are not nested. When the check of the file ends in the
     /// same way with nested types, that is no sign
-    /// (`fast_check::check_in_other_order`).
+    /// (`fast_check::check_in_other_order`). When the value of an import has the
+    /// question, too, the check of the import answers it.
     #[cold]
     #[inline(never)]
     #[track_caller]
@@ -498,7 +502,12 @@ impl Checker {
         if !self.has_frames() {
             self.first_decides();
         }
-        self.has_open_order.set(true);
+        let import = self.import_in_evaluation();
+        if import.is_some() {
+            self.job_order.open_imports.borrow_mut().insert(import);
+        } else {
+            self.has_open_order.set(true);
+        }
         Stats::add_sign_place(|| self.checked_file_index(), Location::caller());
         self.never_final();
     }

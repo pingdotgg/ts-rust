@@ -27,7 +27,6 @@ use std::sync::atomic::Ordering;
 
 use goport_cell::small::SmallVec;
 
-use super::costs::INSTANTIATION_LIMIT;
 use crate::prelude::*;
 use crate::program::goes_before;
 
@@ -53,6 +52,9 @@ pub struct JobOrder {
     /// Where the order of the types of other jobs decides, this check takes them
     /// as nested (`Checker::order_is_open`).
     pub in_other_order: bool,
+    /// The imports in whose values the order decides
+    /// (`Checker::order_is_open`).
+    pub open_imports: RefCell<FxHashSet<Node>>,
     /// The check ends after so many instantiations, when this is not 0
     /// (`Checker::is_too_long`).
     pub most_instantiations: u32,
@@ -255,7 +257,7 @@ impl Checker {
     /// The import with a declaration that is in evaluation now, such as the
     /// initializer of a variable without a type, or nil. Go has its type from
     /// the check of the import. So the order of this job does not count.
-    fn import_in_evaluation(&self) -> Node {
+    pub fn import_in_evaluation(&self) -> Node {
         let imports = self.type_resolutions.iter().map(|resolution| {
             let declaration = match resolution.target {
                 TypeSystemEntity::Node(node) => node,
@@ -313,8 +315,8 @@ impl Checker {
         if let Some(is_stopped) = &self.is_stopped {
             is_stopped.store(true, Ordering::Relaxed);
         }
-        // Each evaluation ends at its first instantiation.
-        self.instantiation_count = INSTANTIATION_LIMIT;
+        // Each instantiation from now on asks for the limit.
+        self.deepest_instantiation = 0;
         true
     }
 
