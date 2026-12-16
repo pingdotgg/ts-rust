@@ -626,7 +626,7 @@ impl Checker {
             .set(&self.heap, node.id(), signature.bits());
     }
 
-    /// The type of a string or numeric literal expression, or nil.
+    /// The type of a string, numeric or bigint literal expression, or nil.
     // PERF: a literal is checked about 4 times, and Go looks up its text each
     // time.
     #[inline]

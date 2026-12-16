@@ -47,7 +47,8 @@ impl Checker {
         alias: TypeAliasId,
     ) -> TypeId {
         let mut type_set = TypeSet::with_capacity(types.len());
-        let includes = self.add_types_to_intersection(&mut type_set, TypeFlags::NONE, types);
+        let includes =
+            self.add_types_to_intersection(&mut type_set, TypeFlags::NONE, types, usize::MAX);
         let mut object_flags = ObjectFlags::NONE;
         // An intersection type is considered empty if it contains
         // the type never, or
@@ -350,29 +351,35 @@ impl Checker {
     // Add the given types to the given type set. Order is preserved, freshness is removed from literal
     // types, duplicates are removed, and nested types of the given kind are flattened into the set.
     // Go: checker/checker.go:26852 addTypesToIntersection
-    pub fn add_types_to_intersection(
+    /// PORT: a duplicate can only be in the first `others` types of the set.
+    fn add_types_to_intersection(
         &mut self,
         type_set: &mut TypeSet,
         mut includes: TypeFlags,
         types: &[TypeId],
+        others: usize,
     ) -> TypeFlags {
         for &t in types {
             let regular = self.get_regular_type_of_literal_type(t);
-            includes = self.add_type_to_intersection(type_set, includes, regular);
+            includes = self.add_type_to_intersection(type_set, includes, regular, others);
         }
         includes
     }
 
     // Go: checker/checker.go:26859 addTypeToIntersection
-    pub fn add_type_to_intersection(
+    fn add_type_to_intersection(
         &mut self,
         type_set: &mut TypeSet,
         mut includes: TypeFlags,
         mut t: TypeId,
+        others: usize,
     ) -> TypeFlags {
         let flags = t.flags();
         if flags.intersects(TypeFlags::INTERSECTION) {
-            return self.add_types_to_intersection(type_set, includes, &t.types());
+            // PERF: the types of an intersection are distinct. A union of
+            // 3,000 functions makes 3,000 of them, each from the one before.
+            let others = type_set.len();
+            return self.add_types_to_intersection(type_set, includes, &t.types(), others);
         }
         if self.is_empty_anonymous_object_type(t) {
             if !includes.intersects(TypeFlags::INCLUDES_EMPTY_OBJECT) {
@@ -395,7 +402,8 @@ impl Checker {
                     includes |= TypeFlags::INCLUDES_MISSING_TYPE;
                     t = self.undefined_type;
                 }
-                if !type_set.contains(&t) {
+                let others = others.min(type_set.len());
+                if !type_set[..others].contains(&t) {
                     if t.flags().intersects(TypeFlags::UNIT) && includes.intersects(TypeFlags::UNIT)
                     {
                         // We have seen two distinct unit types which means we should reduce to an
