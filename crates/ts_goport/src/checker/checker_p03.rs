@@ -297,10 +297,13 @@ impl Checker {
         self.ctx = None;
     }
 
-    /// Fast mode: true when `node` is not in the file that this checker
-    /// checks now.
+    /// Fast mode: true when this checker checks a file now, and `node` is not
+    /// in it. The emitter asks for types without a check, and then the checks
+    /// of a node can decide a circle, as in Go.
     pub fn is_foreign_file_node(&self, node: Node) -> bool {
-        self.is_fast() && get_source_file_of_node(node) != self.checking_file
+        self.is_fast()
+            && self.checking_file.is_some()
+            && get_source_file_of_node(node) != self.checking_file
     }
 
     // Go: checker/checker.go:2299 checkSourceElements
