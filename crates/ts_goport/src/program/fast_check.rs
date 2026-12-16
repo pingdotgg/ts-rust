@@ -142,6 +142,8 @@ struct Checked {
     globals: Vec<Diagnostic>,
     /// `FileJob::hides_errors`.
     hides_errors: bool,
+    /// `FileJob::has_lost_hidden`.
+    has_lost_hidden: bool,
     /// The checker was no worker of the store. So it has each error of the
     /// file that Go has, also those of facts that others have.
     is_as_go: bool,
@@ -177,6 +179,7 @@ impl AsGo {
                 own: found.get_diagnostics_for_file(file),
                 globals: found.get_global_diagnostics(),
                 hides_errors: false,
+                has_lost_hidden: false,
                 is_as_go: true,
             },
         }
@@ -538,6 +541,7 @@ impl Pass {
             own: checker.job.diagnostics.get_diagnostics_for_file(file),
             globals: checker.get_global_diagnostics(),
             hides_errors: checker.job.hides_errors,
+            has_lost_hidden: checker.job.has_lost_hidden,
             is_as_go: false,
         };
         // Also the errors of the start in this file.
@@ -875,6 +879,7 @@ impl Pass {
             e.is_public && result.hides_errors && !own.any(|own| is_same(own, &e.error))
         };
         again.extend(errors.iter().filter(hidden).map(|error| error.file));
+        again.extend((0..results.len()).filter(|&i| results[i].has_lost_hidden));
         for (file, imports) in std::mem::take(&mut state.open_orders) {
             if !(imports.iter()).all(|import| state.known_order.contains(import)) {
                 again.push(file);
