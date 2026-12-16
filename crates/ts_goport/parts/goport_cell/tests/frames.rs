@@ -747,7 +747,7 @@ fn round(threads: u32, facts: usize, cycles: bool, seed: u64) -> Count {
 
 fn rounds(n: u64, threads: u32, facts: usize) {
     #[cfg(feature = "stress")]
-    goport_cell::stress::set_pauses(n);
+    goport_cell::stress::set_pauses(n, 0);
     let (mut lost, mut mixed, mut computations, mut errors) = (0, 0, 0, 0);
     for seed in 0..n {
         let size = 1 + Random(seed).below(facts);
@@ -839,7 +839,7 @@ fn a_value_does_not_go_out_inside_of_a_computation_of_the_same_place() {
 fn stress() {
     let seconds = std::env::var("STRESS_SECONDS").map_or(10, |s| s.parse().unwrap());
     #[cfg(feature = "stress")]
-    goport_cell::stress::set_pauses(1);
+    goport_cell::stress::set_pauses(1, 0);
     let end = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
     let mut all = Count::default();
     let mut seed = 1_000;
