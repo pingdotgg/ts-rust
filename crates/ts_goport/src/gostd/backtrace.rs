@@ -221,6 +221,8 @@ mod tests {
     /// std's real texts line up: with every name of the short text taken
     /// out (a stripped binary), each frame gets the address that the full
     /// text prints beside its name.
+    // The text must have the name of this function: it stays a frame.
+    #[inline(never)]
     #[test]
     fn std_texts_line_up() {
         let backtrace = Backtrace::force_capture();

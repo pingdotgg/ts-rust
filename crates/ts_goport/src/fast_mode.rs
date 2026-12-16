@@ -170,12 +170,12 @@ pub fn shares_files_among(checkers: usize) -> bool {
 /// (`checker/worker.rs`): with `GOPORT_STORE=1`, until it is a part of fast
 /// mode. `program::uses_store` says it for a program.
 pub fn store() -> bool {
-    shares_files() && std::env::var("GOPORT_STORE").as_deref() == Ok("1")
+    shares_files() && crate::switch::var("GOPORT_STORE").as_deref() == Some("1")
 }
 
-/// Tests of the store: the number of its threads.
+/// Tests of the store: the number of its threads, also with `--checkers`.
 pub fn store_threads() -> Option<usize> {
-    let threads = std::env::var("GOPORT_STORE_THREADS").ok()?;
+    let threads = crate::switch::var("GOPORT_STORE_THREADS")?;
     Some(threads.parse().expect("a number"))
 }
 
@@ -193,10 +193,17 @@ pub(crate) fn set_store_pauses() {
     }
 }
 
+/// Tests of the store: with `GOPORT_STORE_REDO=1` each check of a store is
+/// followed by a second one, as when a limit decides.
+#[cfg(feature = "stress")]
+pub(crate) fn store_checks_again() -> bool {
+    std::env::var("GOPORT_STORE_REDO").as_deref() == Ok("1")
+}
+
 /// Tests of the store: how many workers a thread has. They take its files in
 /// turn, so a value that depends on the worker shows without threads.
 pub fn store_workers() -> usize {
-    let workers = std::env::var("GOPORT_STORE_WORKERS");
+    let workers = crate::switch::var("GOPORT_STORE_WORKERS");
     workers.map_or(1, |workers| workers.parse().expect("a number"))
 }
 
@@ -204,7 +211,7 @@ pub fn store_workers() -> usize {
 /// the path of a list: the pass checks only the files with these names, in
 /// this order.
 pub fn store_order() -> Option<String> {
-    std::env::var("GOPORT_STORE_ORDER").ok()
+    crate::switch::var("GOPORT_STORE_ORDER")
 }
 
 /// Turns fast mode off for the checkers that this process makes from now on.
@@ -231,26 +238,30 @@ pub fn random_split() -> Option<u64> {
 // nodes for each declaration node), TypeORM (5) and Sentry (4) with 12. On 16
 // vCPUs that do not show such pairs, the T3 apps want 12 to 16. More than 16
 // was not measured. A program with 50 000 source nodes (trpc) wants 8 too.
+// With a store the checkers share their types. There 16 of 16 vCPUs took 3.4%
+// less time than 12 (8 projects). With two threads on a core it was not
+// measured.
 #[must_use]
 pub fn checker_count(size: Size) -> usize {
     if BUILD.load(Ordering::Relaxed) {
         return 4;
     }
-    if store()
-        && let Some(threads) = store_threads()
-    {
-        return threads;
-    }
-    static CORES: OnceLock<(usize, usize)> = OnceLock::new();
-    let (cores, for_repeated_work) = *CORES.get_or_init(|| {
+    static CORES: OnceLock<(usize, bool)> = OnceLock::new();
+    let (cores, shared) = *CORES.get_or_init(|| {
         let cores = std::thread::available_parallelism().map_or(4, Into::into);
-        let share = if threads_share_cores() {
-            cores / 2
-        } else {
-            cores * 3 / 4
-        };
-        (cores, share)
+        (cores, threads_share_cores())
     });
+    count_for(size, cores, shared, store())
+}
+
+/// `checker_count` on a machine with `cores` hardware threads. `shared`: two
+/// of them share a core. `store`: the checkers do not repeat work.
+fn count_for(size: Size, cores: usize, shared: bool, store: bool) -> usize {
+    let for_repeated_work = match (shared, store) {
+        (true, _) => cores / 2,
+        (false, false) => cores * 3 / 4,
+        (false, true) => cores,
+    };
     let useful = for_repeated_work + 4 * (size.source_nodes / size.declaration_nodes.max(1));
     let filled = (size.source_files.div_ceil(32)).max(size.source_nodes / 5000);
     cores.min(16).min(useful).min(filled).max(4)
@@ -267,7 +278,7 @@ fn threads_share_cores() -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::blank_flags;
+    use super::{Size, blank_flags, count_for};
 
     fn owned(args: &[&str]) -> Vec<String> {
         args.iter().map(|arg| (*arg).to_string()).collect()
@@ -279,6 +290,37 @@ mod tests {
         let mut args = owned(args);
         let taken = blank_flags(&mut args, build);
         (args, taken)
+    }
+
+    /// The count follows the cores, the files and the repeated work.
+    #[test]
+    fn checker_count_follows_the_machine_and_the_program() {
+        let size = |source_files, source_nodes, declaration_nodes| Size {
+            source_files,
+            source_nodes,
+            declaration_nodes,
+        };
+        // Many declarations for each source node: one checker for each core
+        // or for 3 of 4 vCPUs. 201 files fill 7 checkers.
+        let small = size(201, 2_000, 60_000);
+        for (cores, shared, count) in [
+            (2, true, 4),
+            (8, true, 4),
+            (8, false, 6),
+            (12, true, 6),
+            (16, true, 7),
+            (16, false, 7),
+        ] {
+            let checkers = count_for(small, cores, shared, false);
+            assert_eq!(checkers, count, "{cores} {shared}");
+        }
+        assert_eq!(count_for(small, 6, false, false), 4);
+        assert_eq!(count_for(small, 6, false, true), 6);
+        // Few declarations: one for each thread, at most 16.
+        let large = size(5_000, 10_000_000, 500_000);
+        assert_eq!(count_for(large, 12, true, false), 12);
+        assert_eq!(count_for(large, 64, false, false), 16);
+        assert_eq!(count_for(size(7, 100, 60_000), 64, false, false), 4);
     }
 
     /// `--fast` is taken where Go's parser reads an option name, and kept

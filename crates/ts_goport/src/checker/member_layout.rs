@@ -20,6 +20,7 @@ use goport_cell::fact::Fact;
 use goport_cell::list::{Column, Scalar, Slots, Word};
 use goport_cell::map::{HashIndex, PairMap, hash_words};
 use goport_cell::shared::{self, HandleSet, pair};
+use goport_cell::store_only::StoreOnly;
 use smallvec::SmallVec;
 
 /// The places of the two fields of `ResolvedMembers`. With `has_lazy_members` the
@@ -199,7 +200,7 @@ impl NewIds {
 pub struct MemberLayouts {
     by_key: HashIndex,
     /// In a store, instead of `by_key`.
-    store: Option<Arc<StoreLayouts>>,
+    store: StoreOnly<Arc<StoreLayouts>>,
     /// The place in `named_members`, by the declared table and its number of
     /// entries. Late binding can add entries.
     named: PairMap<SymbolTable, u32, u32>,
@@ -225,7 +226,7 @@ impl MemberLayouts {
             named: shared::PairMap::shared(),
         };
         Self {
-            store: shared.then(|| Arc::new(store())),
+            store: StoreOnly::new(shared, || Arc::new(store())),
             ..Self::default()
         }
     }
@@ -248,7 +249,7 @@ impl MemberLayouts {
     /// The layout with this key, or nil.
     fn find(&self, hash: u32, key: &[u32]) -> MemberLayout {
         let same = |layout: MemberLayout| layout.key()[..] == *key;
-        match &self.store {
+        match self.store.get() {
             Some(store) => store.by_key.find(hash, same),
             None => MemberLayout::of(self.by_key.find(hash, |h| same(MemberLayout::of(h)))),
         }
@@ -257,7 +258,7 @@ impl MemberLayouts {
     /// Adds a layout that is complete. Returns the one that then has its key.
     fn add(&mut self, hash: u32, layout: MemberLayout) -> MemberLayout {
         let key = layout.key();
-        if let Some(store) = &self.store {
+        if let Some(store) = self.store.get() {
             let same = |other: MemberLayout| other.key()[..] == key[..];
             return store.by_key.insert(hash, same, layout);
         }
@@ -586,7 +587,7 @@ impl Checker {
         }
         let key = pair(declared, count);
         let store = self.member_layouts.store.clone();
-        let symbols = store.as_ref().and_then(|store| store.named.get(key));
+        let symbols = store.get().and_then(|store| store.named.get(key));
         let symbols = symbols.unwrap_or_else(|| {
             let mut named = Vec::with_capacity(declared.slots());
             for (id, symbol) in declared {
@@ -595,7 +596,9 @@ impl Checker {
                 }
             }
             let symbols = List::new(&self.heap, &named);
-            store.map_or(symbols, |store| store.named.insert(key, symbols))
+            store
+                .get()
+                .map_or(symbols, |store| store.named.insert(key, symbols))
         });
         let layouts = &mut self.member_layouts;
         let named = NamedMembers {

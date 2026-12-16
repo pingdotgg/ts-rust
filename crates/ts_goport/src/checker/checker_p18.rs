@@ -254,7 +254,16 @@ impl Checker {
         let table = self
             .members_and_exports_links(symbol)
             .table(resolution_kind);
-        let mut resolved = self.get(table);
+        let mut resolved = self.get_final(table);
+        if resolved.is_some() {
+            return resolved;
+        }
+        resolved = self.get(table);
+        if resolved.is_some() && self.is_unfinished(table) {
+            // The type of a late name asks for the table that shall have it.
+            // Who starts with the type gets another answer.
+            self.reach_limit();
+        }
         if resolved.is_nil() {
             let frame = self.begin();
             let mut early_symbols = symbol.exports();
@@ -265,6 +274,7 @@ impl Checker {
             }
             // The early symbols can be seen while this runs.
             self.show_part(table, early_symbols);
+            self.open_tables.push((symbol, resolution_kind));
             // fill in any as-yet-unresolved late-bound members.
             let mut late_symbols = SymbolTable::NIL;
             for decl in symbol.declarations() {
@@ -294,7 +304,16 @@ impl Checker {
                 }
             }
             resolved = self.combine_symbol_tables(early_symbols, late_symbols);
+            self.open_tables.pop();
+            // A merged member has more declarations than before.
+            if late_symbols.is_some() && resolved.len() < early_symbols.len() + late_symbols.len() {
+                self.cycle_decides();
+            }
             resolved = self.settle_part(frame, table, resolved);
+        } else if !self.open_tables.is_empty()
+            && self.open_tables.contains(&(symbol, resolution_kind))
+        {
+            self.cycle_decides();
         }
         resolved
     }
@@ -788,7 +807,7 @@ impl Checker {
         let links = self.alias_symbol_links(symbol);
         let mut alias_target = self.get(links.alias_target());
         if alias_target.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(links.alias_target());
             if !self.push_type_resolution(
                 TypeSystemEntity::Symbol(symbol),
                 TypeSystemPropertyName::ALIAS_TARGET,
@@ -796,6 +815,7 @@ impl Checker {
                 self.end(frame);
                 return self.unknown_symbol;
             }
+            let start = self.now();
             let node = self.get_declaration_of_alias_symbol(symbol);
             if node.is_nil() {
                 panic!(
@@ -829,6 +849,12 @@ impl Checker {
                 if repeats && immediate_target.is_some() && self.names_are_final() {
                     let kept = links.kept_target();
                     let _ = kept.put(immediate_target, self.has_frames());
+                }
+                if self.waits_for_older(start) {
+                    // The members of a module are computed now, and they ask
+                    // for this alias. For who starts here the alias is in a
+                    // circle, and Go reports that.
+                    self.reach_limit();
                 }
                 alias_target = self.finish(frame, links.alias_target(), alias_target);
             } else {
@@ -1227,7 +1253,21 @@ impl Checker {
         let frame = self.begin_fact(links.resolved_type());
         let (target, mapper) = (links.target(), links.mapper());
         let t = self.get_type_of_symbol(target);
-        let resolved_type = self.instantiate_type(t, mapper);
+        // Fast mode: Go's `instantiateSymbol` keeps a symbol when its type is
+        // known and has no type variable. The checker of the file knows it,
+        // so another checker keeps the type here. It can have an alias with a
+        // type variable: `A<T>` of `type A<T> = 1`.
+        let declaration = target.value_declaration();
+        let is_kept = t.alias().is_some()
+            && declaration.is_some()
+            && self.is_foreign_file_node(declaration)
+            && !self.could_contain_type_variables(t)
+            && !crate::program::skip_type_checking(get_source_file_of_node(declaration), false);
+        let resolved_type = if is_kept {
+            t
+        } else {
+            self.instantiate_type(t, mapper)
+        };
         self.finish(frame, links.resolved_type(), resolved_type)
     }
 
@@ -1269,7 +1309,7 @@ impl Checker {
         {
             return self.finish(frame, links.resolved_type(), t);
         }
-        self.end(frame);
+        self.end_known(frame, links.resolved_type());
         if self.has_frames() {
             // Another thread was faster.
             let known = self.get_final(links.resolved_type());

@@ -7,6 +7,7 @@ use crate::checker::tables::Table;
 use crate::diagnostics::Message;
 use crate::prelude::*;
 use goport_cell::shared::{PairMap, pair};
+use goport_cell::store_only::StoreOnly;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 // PORT: the Go flag types `SignatureCheckMode`, `MinArgumentCountFlags`,
@@ -354,7 +355,7 @@ pub struct Relation {
     /// The number of `TemplateResults::failed` bits.
     failed_templates: usize,
     /// In a store, instead of `plain`, `plain_wide` and `templates`.
-    store: Option<Arc<StoreResults>>,
+    store: StoreOnly<Arc<StoreResults>>,
     /// The results that `Checker::managed_attributes` did not make again. In a
     /// store all results of this checker (`StoreResults::count`).
     counted: usize,
@@ -398,7 +399,7 @@ impl Relation {
         };
         Self {
             generic: Table::new(shared),
-            store: shared.then(|| Arc::new(store())),
+            store: StoreOnly::new(shared, || Arc::new(store())),
             ..Self::default()
         }
     }
@@ -474,7 +475,7 @@ impl Relation {
 
     #[inline]
     fn get_plain(&self, key: PlainRelationKey) -> RelationComparisonResult {
-        if let Some(store) = &self.store {
+        if let Some(store) = self.store.get() {
             return store.plain[key.intersection_state as usize]
                 .get(pair(key.source, key.target))
                 .unwrap_or_default();
@@ -505,7 +506,7 @@ impl Relation {
         let old = match key {
             RelationKey::Plain(key) => return self.set_plain(key, result),
             RelationKey::Generic(key) => {
-                if let Some(store) = &self.store {
+                if let Some(store) = self.store.get() {
                     store.count(&mut self.counted, 1);
                     return self.generic.insert(heap, key, result);
                 }
@@ -524,7 +525,7 @@ impl Relation {
         key: PlainRelationKey,
         result: RelationComparisonResult,
     ) -> RelationComparisonResult {
-        if let Some(store) = &self.store {
+        if let Some(store) = self.store.get() {
             store.count(&mut self.counted, 1);
             let map = &store.plain[key.intersection_state as usize];
             return map.insert(pair(key.source, key.target), result);
@@ -545,7 +546,7 @@ impl Relation {
     /// calls of the others (`StoreResults::count`).
     #[inline]
     pub fn size(&self) -> i32 {
-        if let Some(store) = &self.store {
+        if let Some(store) = self.store.get() {
             return store.size(self.counted);
         }
         let plain = self.plain.used + self.plain_wide.len();
@@ -563,7 +564,7 @@ impl Relation {
 
     /// Counts `n` results without a key.
     pub(super) fn add_skipped(&mut self, n: usize) {
-        match &self.store {
+        match self.store.get() {
             Some(store) => store.count(&mut self.counted, n),
             None => self.counted += n,
         }
@@ -2584,16 +2585,35 @@ impl Checker {
             return self.get_recursion_identity_target(object_type);
         }
         if t.object_flags().contains(ObjectFlags::INSTANTIATED_MAPPED) {
-            let target = self.get_modifiers_type_from_mapped_type(t);
-            if target.is_some()
-                && (target.symbol().is_some()
-                    || target.flags().intersects(TypeFlags::INTERSECTION)
-                        && target.types().into_iter().any(|t| t.symbol().is_some()))
-            {
-                return self.get_recursion_identity_target(target);
-            }
+            return self.get_recursion_identity_target_of_mapped_type(t);
         }
         t
+    }
+
+    // PORT: the second half of Go `getRecursionIdentityTarget`. Go calls
+    // itself. The modifiers type of a circular mapped type can be the type
+    // itself, and then the Go stack ends.
+    #[inline(never)]
+    fn get_recursion_identity_target_of_mapped_type(&mut self, mut t: TypeId) -> TypeId {
+        for _ in 0..1_000_000 {
+            if t.flags().intersects(TypeFlags::INDEXED_ACCESS) {
+                t = t.as_indexed_access_type().object_type();
+                continue;
+            }
+            if !t.object_flags().contains(ObjectFlags::INSTANTIATED_MAPPED) {
+                return t;
+            }
+            let target = self.get_modifiers_type_from_mapped_type(t);
+            if target.is_nil()
+                || target.symbol().is_nil()
+                    && !(target.flags().intersects(TypeFlags::INTERSECTION)
+                        && target.types().into_iter().any(|t| t.symbol().is_some()))
+            {
+                return t;
+            }
+            t = target;
+        }
+        crate::core::go_panic("stack overflow".to_string())
     }
 
     // Go: checker/relater.go:840 getRecursionIdentityFromTarget

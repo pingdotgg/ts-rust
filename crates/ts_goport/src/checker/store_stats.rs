@@ -1,6 +1,7 @@
 //! Counts of the store, for who looks for lost time or for a wrong fact. Not
 //! in Go. `GOPORT_STORE_STATS=1` turns them on and prints them at the end.
 
+use goport_cell::store_only::HAS_STORE;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{LazyLock, Mutex, PoisonError};
@@ -20,6 +21,11 @@ pub(crate) struct Stats {
     /// The largest number of times. More than 3 is a fault: the values of the
     /// other threads must fit together.
     most_rounds: AtomicU64,
+    /// The lost computations that had changed older state. Then the statement
+    /// is lost, too (`Checker::changes_older`).
+    pub older_changes: AtomicU64,
+    /// The comparisons that found another answer (`Checker::lose`).
+    pub other_answers: AtomicU64,
     /// Errors that were taken back.
     pub undone_errors: AtomicU64,
     /// Values that were private at the end of the check of a file.
@@ -32,8 +38,11 @@ pub(crate) static STATS: LazyLock<Stats> = LazyLock::new(Stats::default);
 
 /// True with `GOPORT_STORE_STATS=1`.
 fn is_on() -> bool {
+    if !HAS_STORE {
+        return false;
+    }
     static ON: LazyLock<bool> =
-        LazyLock::new(|| std::env::var("GOPORT_STORE_STATS").as_deref() == Ok("1"));
+        LazyLock::new(|| crate::switch::var("GOPORT_STORE_STATS").as_deref() == Some("1"));
     *ON
 }
 
@@ -98,6 +107,11 @@ impl Stats {
             n(&STATS.statements),
             n(&STATS.rounds),
             n(&STATS.most_rounds),
+        );
+        eprintln!(
+            "store: lost after a change of older state: {}, with another answer: {}",
+            n(&STATS.older_changes),
+            n(&STATS.other_answers),
         );
         eprintln!("store: errors taken back: {}", n(&STATS.undone_errors));
         eprintln!("store: private at the end of a file: {}", n(&STATS.left));

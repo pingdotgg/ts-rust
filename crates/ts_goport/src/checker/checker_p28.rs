@@ -274,7 +274,11 @@ impl Checker {
         resolved: ResolvedMembers,
         members: SymbolTable,
     ) {
-        self.set_unfinished(Members(t), resolved);
+        if self.has_frames() {
+            self.open_members.push((t, resolved));
+        } else {
+            self.set_unfinished(Members(t), resolved);
+        }
         self.write_type_members(resolved, members, &[], &[], &[]);
     }
 

@@ -1451,9 +1451,8 @@ impl Checker {
         if self.get(slot) == NodeCheckFlags::NONE {
             self.set_unfinished(slot, NodeCheckFlags::CONTEXT_CHECKED);
             self.assign_contextual_types(node, contextual_signature, check_mode);
-            let _ = self.set(slot, NodeCheckFlags::CONTEXT_CHECKED);
         }
-        self.end(frame);
+        let _ = self.finish(frame, slot, NodeCheckFlags::CONTEXT_CHECKED);
     }
 
     /// The part of Go `contextuallyCheckFunctionExpressionOrObjectLiteralMethod`
@@ -1562,20 +1561,16 @@ impl Checker {
                 let _ = self.set(signature.resolved_return_type(), return_type);
             }
         }
-        if self.is_foreign_file_node(node) {
-            self.add_node_check_flags(node, NodeCheckFlags::SIGNATURE_DEFERRED);
-        } else {
+        if !self.has_frames() || self.first_check(Once::Signature, node) {
             self.check_signature_declaration(node);
         }
     }
 
     // Go: checker/checker.go:10434 checkFunctionExpressionOrObjectLiteralMethodDeferred
     pub fn check_function_expression_or_object_literal_method_deferred(&mut self, node: Node) {
-        if self
-            .find_node_links(node)
-            .flags()
-            .intersects(NodeCheckFlags::SIGNATURE_DEFERRED)
-        {
+        // In a store the job of another file can have given the function its
+        // contextual types. The errors in the signature are for this job.
+        if self.has_frames() && self.first_check(Once::Signature, node) {
             self.check_signature_declaration(node);
         }
         let function_flags = get_function_flags(node);

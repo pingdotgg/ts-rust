@@ -35,6 +35,10 @@
 //! after that is final, and it runs again (`end_statement`). When a lost
 //! computation is around that place, the statement is good again.
 //!
+//! A computation can also change unfinished state that is older than itself,
+//! and the user cannot take that back. It says so with `changes_older`. When it
+//! is lost, the statement is lost, too: it makes that state again.
+//!
 //! # Caches
 //!
 //! A cache of the user can keep a value with the `low` of its computation
@@ -61,6 +65,14 @@
 //! A statement that is lost many times runs with `keep`: all its values stay
 //! private, so it comes to an end.
 //!
+//! # Loops
+//!
+//! The flow analysis of a loop reads the type that it has found so far
+//! (`read_loop`). A value that comes from it is another one than after the
+//! loop. So it says who has asked first: a thread that asks for the value, or
+//! one that asks for the loop. No other thread may have it, also not when the
+//! loop is complete. `is_from_loop` tells which values can be like that.
+//!
 //! # Without threads
 //!
 //! `Frames::new(false)` is for a thread that shares nothing. All its times are
@@ -71,7 +83,8 @@
 #![allow(clippy::inline_always, clippy::cast_possible_truncation)]
 
 use crate::shared::PairMap;
-use crate::stress;
+use crate::store_only::HAS_STORE;
+use crate::{lazy, stress};
 use std::cell::Cell;
 
 /// How many computations began before something was made. 0 is older than all.
@@ -162,6 +175,9 @@ pub struct Frames<P> {
     /// one, when it is older than they are.
     mixed: usize,
     low: Cell<Time>,
+    /// The start of the oldest loop that runs and was read (`read_loop`), or
+    /// `FINAL`.
+    read_loop: Cell<Time>,
     /// `low` of a computation that has read nothing.
     first_low: Time,
     /// See `reads`.
@@ -171,9 +187,12 @@ pub struct Frames<P> {
     /// `time` when a cache got its last value that is not final.
     cached: Cell<Time>,
     running: Vec<Running>,
+    /// See `changes_older`: when a change was, and when its state was made.
+    /// Both numbers grow. An older change of younger state says nothing more.
+    changes: Vec<(Time, Time)>,
     /// How many running computations have a code with this `place_mark`.
     // PERF: almost always there is none, and nothing looks at `running`.
-    marks: [u16; 256],
+    marks: [u16; MARKS],
     /// The private values, oldest first.
     privates: Vec<Private<P>>,
     /// The newest private value of each chain: its number from 1, or 0.
@@ -187,8 +206,16 @@ pub struct Frames<P> {
     own: Option<PairMap>,
 }
 
+const MARKS: usize = 1024;
+
+#[inline(always)]
 fn place_mark(code: u64) -> usize {
-    (code.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 56) as usize
+    (code.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 54) as usize % MARKS
+}
+
+#[inline(always)]
+fn chain_hash(code: u64) -> usize {
+    (code.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 32) as usize
 }
 
 impl<P: Copy + PartialEq> Frames<P> {
@@ -200,12 +227,14 @@ impl<P: Copy + PartialEq> Frames<P> {
             lost: FINAL,
             mixed: NONE,
             low: Cell::new(FINAL),
+            read_loop: Cell::new(FINAL),
             first_low: FINAL,
             reads: Cell::new(0),
             time: if on { 0 } else { FINAL },
             cached: Cell::new(0),
             running: Vec::new(),
-            marks: [0; 256],
+            changes: Vec::new(),
+            marks: [0; MARKS],
             privates: Vec::new(),
             heads: vec![0; CHAINS],
             filled: vec![false; CHAINS],
@@ -216,7 +245,7 @@ impl<P: Copy + PartialEq> Frames<P> {
     #[inline(always)]
     #[must_use]
     pub fn is_on(&self) -> bool {
-        self.on
+        HAS_STORE && self.on
     }
 
     /// The time for unfinished state that is made now.
@@ -263,6 +292,43 @@ impl<P: Copy + PartialEq> Frames<P> {
         }
     }
 
+    /// The running computation changes unfinished state that was made at `time`,
+    /// as an inference in the context of a call around it. When it is lost,
+    /// the change stays. So the statement is lost then, too.
+    pub fn changes_older(&mut self, time: Time) {
+        if time < self.running.last().map_or(0, |running| running.start) {
+            while self.changes.pop_if(|&mut (_, made)| made >= time).is_some() {}
+            self.changes.push((self.time, time));
+        }
+    }
+
+    /// The running computation has read what a loop has found so far. The path
+    /// that leads back to the loop is walked since `time`.
+    #[inline]
+    pub fn read_loop(&self, time: Time) {
+        self.read_loop.set(self.read_loop.get().min(time));
+        self.depends_on(time);
+    }
+
+    /// The path of a loop that is walked since `time` has ended.
+    #[inline]
+    pub fn end_loop(&self, time: Time) {
+        if self.read_loop.get() >= time {
+            self.read_loop.set(FINAL);
+        }
+    }
+
+    /// True when the running computation has begun inside of a loop that was
+    /// read, and depends on something older than itself. That can be the loop,
+    /// or a computation that has read it. So no other thread may have the
+    /// value.
+    #[inline]
+    #[must_use]
+    pub fn is_from_loop(&self) -> bool {
+        let running = self.running.last();
+        running.is_some_and(|running| self.read_loop.get().max(self.low()) < running.start)
+    }
+
     /// Moves when unfinished state is read.
     #[inline(always)]
     #[must_use]
@@ -276,12 +342,17 @@ impl<P: Copy + PartialEq> Frames<P> {
     /// # Panics
     ///
     /// At the 4 billionth one.
-    #[inline]
+    // PERF: this file has a path without a call for what happens a million
+    // times, so it saves no registers. What is rare is a call at the end.
+    #[inline(always)]
     pub fn begin(&mut self, mark: u32) {
+        if self.running.len() == self.running.capacity() {
+            return self.begin_with_room(0, mark);
+        }
         self.begin_with(0, mark);
     }
 
-    #[inline]
+    #[inline(always)]
     fn begin_with(&mut self, code: u64, mark: u32) {
         self.time += 1;
         assert!(self.time != FINAL, "too many computations");
@@ -295,6 +366,18 @@ impl<P: Copy + PartialEq> Frames<P> {
         stress::pause_at(stress::Place::Begin);
     }
 
+    /// `begin` or `begin_place`, after `running` has grown.
+    #[cold]
+    #[inline(never)]
+    fn begin_with_room(&mut self, code: u64, mark: u32) {
+        self.running.reserve(64);
+        if code == 0 {
+            self.begin(mark);
+        } else {
+            self.begin_place(code, mark);
+        }
+    }
+
     /// As `begin`, for a computation of the place with this code that can ask
     /// for the same place again. With one thread the outer computation is the
     /// last one that writes the value. So the inner one is a part of it: its
@@ -303,21 +386,35 @@ impl<P: Copy + PartialEq> Frames<P> {
     /// # Panics
     ///
     /// See `begin`.
+    #[inline(always)]
     pub fn begin_place(&mut self, code: u64, mark: u32) {
-        let count = place_mark(code);
-        let outer = if self.marks[count] == 0 {
-            None
-        } else {
-            self.running.iter().find(|outer| outer.code == code)
-        };
-        let start = outer.map_or(FINAL, |outer| outer.start);
-        self.marks[count] += 1;
+        if self.running.len() == self.running.capacity() {
+            return self.begin_with_room(code, mark);
+        }
+        let running = &mut self.marks[place_mark(code)];
+        *running += 1;
+        let may_run = *running > 1;
         self.begin_with(code, mark);
-        self.depends_on(start);
+        if may_run {
+            self.join_same_place(code);
+        }
+    }
+
+    /// The computation that has begun now is a part of an outer one of the
+    /// same place, when there is one.
+    #[cold]
+    #[inline(never)]
+    fn join_same_place(&mut self, code: u64) {
+        let outer = &self.running[..self.running.len() - 1];
+        if let Some(outer) = outer.iter().find(|outer| outer.code == code) {
+            // The memos must know it: later the slot has a value.
+            lazy::touch();
+            self.depends_on(outer.start);
+        }
     }
 
     /// Takes the running computation from the stack.
-    #[inline]
+    #[inline(always)]
     fn pop(&mut self) -> Running {
         let running = self.running.pop().expect("a computation runs");
         if running.code != 0 {
@@ -336,20 +433,35 @@ impl<P: Copy + PartialEq> Frames<P> {
         self.running.last().expect("a computation runs").start
     }
 
+    /// The running computation ends, and it has read nothing that is
+    /// unfinished (`low` is `FINAL`).
+    #[inline(always)]
+    pub fn end_unread(&mut self) {
+        let running = self.pop();
+        debug_assert!(self.low() == FINAL, "it has read unfinished state");
+        debug_assert!(
+            (self.privates[running.older as usize..].iter())
+                .all(|made| made.value == 0 || made.low != FINAL),
+            "a final value is in the list"
+        );
+        self.low.set(running.outer);
+    }
+
     /// The running computation ends. When it gives back a group, its values
     /// are final and in no list.
-    #[inline]
+    #[inline(always)]
     pub fn end(&mut self) -> Option<Group<P>> {
-        let running = self.pop();
-        let low = self.low.replace(running.outer);
-        if low == FINAL {
-            debug_assert!(
-                (self.privates[running.older as usize..].iter())
-                    .all(|made| made.value == 0 || made.low != FINAL),
-                "a final value is in the list"
-            );
+        if self.low() == FINAL {
+            self.end_unread();
             return None;
         }
+        self.end_read()
+    }
+
+    #[inline(never)]
+    fn end_read(&mut self) -> Option<Group<P>> {
+        let running = self.pop();
+        let low = self.low.replace(running.outer);
         if low < running.start {
             // It is a part of an outer computation, and so is its caller.
             self.depends_on(low);
@@ -378,30 +490,36 @@ impl<P: Copy + PartialEq> Frames<P> {
         self.take(running, low)
     }
 
-    /// True when the running computation depends on nothing but the place with
-    /// this code, which says "this is being computed", and nothing else waits
-    /// for its end. Its value is then final. After it is published comes
-    /// `end_alone`.
-    // PERF: half of the private values are like that. A group takes longer.
+    /// True when the running computation depends on nothing but itself, and no
+    /// value waits for its end, but for the place with this code, which can say
+    /// "this is being computed". Its value is then final. After it is published
+    /// comes `end_alone`.
+    // PERF: most values that are not final at once are like that. A group takes
+    // longer.
     ///
     /// # Panics
     ///
     /// See `start`.
-    #[inline]
+    #[inline(always)]
     #[must_use]
     pub fn is_alone(&self, code: u64) -> bool {
         let running = self.running.last().expect("a computation runs");
         self.low.get() >= running.start
-            && self.privates.len() == running.older as usize + 1
-            && (self.privates.last()).is_some_and(|made| made.code == code && made.unfinished)
+            && match self.privates.get(running.older as usize..) {
+                Some([]) => true,
+                Some([made]) => made.code == code && made.unfinished,
+                _ => false,
+            }
     }
 
     /// The running computation ends, after `is_alone`.
-    #[inline]
+    #[inline(always)]
     pub fn end_alone(&mut self) {
         let running = self.pop();
         self.low.set(running.outer);
-        self.pop_private();
+        if self.privates.len() > running.older as usize {
+            self.pop_private();
+        }
     }
 
     /// The running computation is lost: another thread has given its place a
@@ -440,6 +558,16 @@ impl<P: Copy + PartialEq> Frames<P> {
         if self.lost >= start {
             self.lost = FINAL;
         }
+        if self.has_changed_older(start) {
+            self.lose();
+        }
+    }
+
+    /// Since `start`, something has changed state that is older than that
+    /// (`changes_older`).
+    #[must_use]
+    pub fn has_changed_older(&self, start: Time) -> bool {
+        (self.changes.iter()).any(|&(time, made)| time >= start && made < start)
     }
 
     /// Drops all private values but the oldest `older` ones.
@@ -503,6 +631,9 @@ impl<P: Copy + PartialEq> Frames<P> {
     /// its values stay private, so it cannot be lost.
     #[inline]
     pub fn begin_statement(&mut self, keep: bool) -> Statement {
+        if self.running.is_empty() {
+            self.changes.clear();
+        }
         let first_low = if keep { 0 } else { self.first_low };
         let statement = Statement {
             outer_lost: std::mem::replace(&mut self.lost, FINAL),
@@ -544,6 +675,27 @@ impl<P: Copy + PartialEq> Frames<P> {
         found.unwrap_or(NONE)
     }
 
+    /// Ends the statement when it has read no unfinished state and has left
+    /// nothing. Else it changes nothing and gives back false.
+    // PERF: three of four statements are like that.
+    #[inline(always)]
+    #[must_use]
+    pub fn end_quiet_statement(&mut self, statement: &Statement) -> bool {
+        let running = self.running.last();
+        let is_quiet = self.low() == FINAL
+            && self.lost == FINAL
+            && self.mixed == NONE
+            && running.is_some_and(|running| running.older as usize == self.privates.len());
+        if is_quiet {
+            let running = self.pop();
+            self.low.set(running.outer);
+            self.first_low = statement.outer_first_low;
+            self.mixed = statement.outer_mixed;
+            self.lost = statement.outer_lost;
+        }
+        is_quiet
+    }
+
     /// The statement ends. What it has read says nothing about the code around
     /// it. `mixed` is the answer of `first_mixed`.
     ///
@@ -558,14 +710,18 @@ impl<P: Copy + PartialEq> Frames<P> {
         self.mixed = statement.outer_mixed;
         let lost = std::mem::replace(&mut self.lost, statement.outer_lost) != FINAL;
         let older = running.older as usize;
-        if mixed < older && !self.running.is_empty() {
+        let is_lost = lost || mixed != NONE;
+        let changes_stay = is_lost && self.has_changed_older(running.start);
+        if (mixed < older || changes_stay) && !self.running.is_empty() {
             // The statement around this one runs again, and this one with it.
             self.drop_from(older);
-            self.mixed = self.mixed.min(mixed);
+            if mixed < older {
+                self.mixed = self.mixed.min(mixed);
+            }
             self.lose();
             return Ended::Final;
         }
-        if lost || mixed != NONE {
+        if is_lost {
             // Before `older`: a statement before this one has made it.
             self.drop_from(if mixed < older { 0 } else { older });
             return Ended::Lost;
@@ -593,7 +749,9 @@ impl<P: Copy + PartialEq> Frames<P> {
         }
     }
 
-    fn lose(&mut self) {
+    /// The running statement is lost: it has read values that do not fit
+    /// together, or an answer that another thread does not have.
+    pub fn lose(&mut self) {
         self.lost = self.lost.min(self.time);
         self.depends_on(0);
     }
@@ -635,7 +793,8 @@ impl<P: Copy + PartialEq> Frames<P> {
     #[inline(always)]
     #[must_use]
     pub fn may_have(&self, code: u64) -> bool {
-        self.filled[self.chain(code)]
+        // As `chain`: `filled` and `heads` have one length.
+        self.filled[chain_hash(code) & (self.filled.len() - 1)]
     }
 
     /// True when the place with this code has a private value.
@@ -658,6 +817,16 @@ impl<P: Copy + PartialEq> Frames<P> {
             return private.value;
         }
         self.get_own(code)
+    }
+
+    /// As `get`, for the computation that has set the mark of the place. It
+    /// does not depend on the mark.
+    #[must_use]
+    pub fn get_result(&self, code: u64) -> u32 {
+        match self.find(code).map(|at| &self.privates[at]) {
+            Some(private) if private.unfinished => private.value,
+            _ => self.get(code),
+        }
     }
 
     /// The value of `keep_own`, or 0.
@@ -693,7 +862,7 @@ impl<P: Copy + PartialEq> Frames<P> {
     /// The chain of the place with this code.
     #[inline(always)]
     fn chain(&self, code: u64) -> usize {
-        (code.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 32) as usize & (self.heads.len() - 1)
+        chain_hash(code) & (self.heads.len() - 1)
     }
 
     #[inline(always)]
@@ -728,6 +897,12 @@ impl<P: Copy + PartialEq> Frames<P> {
         self.depends_on(self.time);
     }
 
+    /// True when the private value of the place says "this is being computed".
+    #[must_use]
+    pub fn is_unfinished(&self, code: u64) -> bool {
+        (self.find(code)).is_some_and(|at| self.privates[at].unfinished)
+    }
+
     /// The place has no private value any more, for the running computation.
     pub fn forget(&mut self, code: u64, place: P) {
         if self.find(code).is_some() {
@@ -736,6 +911,8 @@ impl<P: Copy + PartialEq> Frames<P> {
     }
 
     /// All threads see a value of the place now. The private ones say nothing.
+    #[cold]
+    #[inline(never)]
     pub fn drop_all(&mut self, code: u64) {
         let mut number = self.heads[self.chain(code)];
         while number != 0 {

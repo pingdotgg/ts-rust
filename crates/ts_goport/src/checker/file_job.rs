@@ -12,7 +12,9 @@
 //! - an error in another file is dropped. The job of that file finds it, too,
 //!   because a fact with an error is never final (`Checker::add_error`);
 //! - a computation can find work for the job of another file: a node to
-//!   check later (`ForeignNodes`).
+//!   check later (`ForeignNodes`);
+//! - a use of a private member in another file counts only when Go checks
+//!   that file first, with the same checker (`ForeignNodes::hidden_uses`).
 
 use crate::prelude::*;
 use goport_cell::index_map::Entry;
@@ -88,11 +90,25 @@ pub(crate) enum Once {
     /// Not in Go, and no check: the job has asked for the variances of the
     /// symbol before those of the other types of its group.
     Variances,
+    /// The signature of a function expression (checker.go:10430).
+    Signature,
 }
 
 /// The nodes that a thread found in the files of other jobs, by the index of
 /// the file. The job of the file checks them.
-pub(crate) struct ForeignNodes(Vec<Option<Mutex<FxIndexSet<Node>>>>);
+pub(crate) struct ForeignNodes(Vec<Option<Mutex<NodesOfFile>>>);
+
+#[derive(Default)]
+struct NodesOfFile {
+    nodes: FxIndexSet<Node>,
+    /// The job has ended, and `nodes` are all nodes that it has checked later.
+    has_ended: bool,
+    /// The private members of the classes here that another file uses, with the
+    /// index of that file.
+    uses: FxHashSet<(SymbolId, usize)>,
+    /// The private members that are not used here. Each has an error.
+    unused: FxHashSet<SymbolId>,
+}
 
 impl ForeignNodes {
     /// With the nodes that the start found. A file that is not checked has
@@ -109,14 +125,31 @@ impl ForeignNodes {
             }
             let found = start.files.get(&file);
             let found = found.map(|links| links.deferred_nodes.clone());
-            nodes[index] = Some(Mutex::new(found.unwrap_or_default()));
+            nodes[index] = Some(Mutex::new(NodesOfFile {
+                nodes: found.unwrap_or_default(),
+                ..NodesOfFile::default()
+            }));
         }
         Self(nodes)
     }
 
-    fn of(&self, file: Node) -> Option<std::sync::MutexGuard<'_, FxIndexSet<Node>>> {
+    fn of(&self, file: Node) -> Option<std::sync::MutexGuard<'_, NodesOfFile>> {
         let nodes = self.0.get(file.file_index())?.as_ref()?;
         Some(nodes.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// The files with an unused private member that another file uses: the
+    /// index of the other file, then the one of the class.
+    pub fn hidden_uses(&self) -> Vec<(usize, usize)> {
+        let mut hidden = Vec::new();
+        for (file, found) in self.0.iter().enumerate() {
+            let Some(found) = found else { continue };
+            let found = found.lock().unwrap_or_else(PoisonError::into_inner);
+            let uses = found.uses.iter();
+            let uses = uses.filter(|(member, _)| found.unused.contains(member));
+            hidden.extend(uses.map(|&(_, user)| (user, file)));
+        }
+        hidden
     }
 }
 
@@ -343,34 +376,87 @@ impl Checker {
 
     /// Leaves `node` to the job of `file`. False when this checker does it.
     pub(crate) fn leave_to_job(&self, file: Node, node: Node) -> bool {
-        let Some(foreign) = &self.foreign_nodes else {
+        let Some(foreign) = self.foreign_nodes.get() else {
             return false;
         };
         if file == self.checking_file {
             return false;
         }
-        if let Some(mut nodes) = foreign.of(file) {
-            nodes.insert(node);
+        if let Some(mut found) = foreign.of(file)
+            && found.nodes.insert(node)
+            && found.has_ended
+        {
+            self.come_late(node);
         }
         true
     }
 
+    /// The job of the file of `node` has ended, and it did not check `node`.
+    // `take_foreign_nodes` says why this cannot be. The program is checked
+    // again then, because an error can be lost.
+    #[cold]
+    fn come_late(&self, node: Node) {
+        // The job checks each type node where it is. Others leave the ones of
+        // another file to its job (`check_source_element`).
+        if !is_type_node(node) {
+            debug_assert!(self.is_canceled(), "a node came after the end of its file");
+            self.stop_workers("a node came after the end of its file");
+        }
+    }
+
+    /// Leaves the use of the private `member` at `node` to the job of its class.
+    /// False when that is the file of `node`, or without a store.
+    pub(crate) fn leave_use(&self, member: SymbolId, node: Node) -> bool {
+        let Some(foreign) = self.foreign_nodes.get() else {
+            return false;
+        };
+        let user = if node.is_some() {
+            get_source_file_of_node(node)
+        } else {
+            self.checking_file
+        };
+        let file = get_source_file_of_node(member.value_declaration());
+        if user == file {
+            return false;
+        }
+        if let Some(mut found) = foreign.of(file) {
+            found.uses.insert((member, user.file_index()));
+        }
+        true
+    }
+
+    /// The job gives an error for the private `member`: its file does not use it.
+    pub(crate) fn note_unused(&self, member: SymbolId) {
+        if self.compiler_options.no_unused_locals.is_true()
+            && let Some(foreign) = self.foreign_nodes.get()
+            && let Some(mut found) = foreign.of(self.checking_file)
+        {
+            found.unused.insert(member);
+        }
+    }
+
     /// Adds the nodes that other threads have left to the job of `file` since
-    /// the last call. False when there is no new one.
+    /// the last call. False when there is no new one: then the job has checked
+    /// all of its nodes, and it gives them away.
     // A thread adds a node before it publishes the fact that needs the check.
     // So the job, which has all facts of its statements now, finds each node
     // that it did not add itself.
     pub(crate) fn take_foreign_nodes(&mut self, file: Node) -> bool {
-        let Some(foreign) = self.foreign_nodes.clone() else {
+        let Some(foreign) = self.foreign_nodes.get().cloned() else {
             return false;
         };
-        let Some(nodes) = foreign.of(file) else {
+        let Some(mut found) = foreign.of(file) else {
             return false;
         };
-        let taken = std::mem::replace(&mut self.job.taken, nodes.len());
+        let taken = std::mem::replace(&mut self.job.taken, found.nodes.len());
         let mine = &mut self.source_file_links(file).deferred_nodes;
         let old = mine.len();
-        mine.extend(nodes.iter().skip(taken).copied());
-        mine.len() > old
+        mine.extend(found.nodes.iter().skip(taken).copied());
+        if mine.len() > old {
+            return true;
+        }
+        found.nodes = std::mem::take(mine);
+        found.has_ended = true;
+        false
     }
 }

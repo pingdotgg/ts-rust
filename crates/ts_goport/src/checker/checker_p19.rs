@@ -247,20 +247,18 @@ impl Checker {
      */
     // Go: checker/checker.go:17366 getBaseConstructorTypeOfClass
     pub fn get_base_constructor_type_of_class(&mut self, t: TypeId) -> TypeId {
-        let base_constructor_type = t.as_interface_type().resolved_base_constructor_type();
-        if self.get(base_constructor_type).is_nil() {
-            let frame = self.begin_fact(base_constructor_type);
-            let resolved = self.get_base_constructor_type_of_class_worker(t);
-            // The worker can set it.
-            if resolved.is_some() && self.get(base_constructor_type).is_nil() {
-                return self.finish(frame, base_constructor_type, resolved);
-            }
-            self.end(frame);
-            if resolved.is_nil() {
-                return self.error_type;
-            }
+        let slot = t.as_interface_type().resolved_base_constructor_type();
+        let known = self.get(slot);
+        if known.is_some() {
+            return known;
         }
-        self.get(base_constructor_type)
+        let frame = self.begin_fact(slot);
+        let resolved = self.get_base_constructor_type_of_class_worker(t);
+        if resolved.is_nil() {
+            self.end(frame);
+            return self.error_type;
+        }
+        self.finish_first(frame, slot, resolved)
     }
 
     /// Nil when the resolution of `t` runs already.
@@ -853,8 +851,12 @@ impl Checker {
             let frame = self.begin();
             t = self.new_object_type(kind, symbol);
             self.set_unfinished(declared_type, t);
+            let reads = self.unfinished_reads();
             let outer_type_parameters =
                 self.get_outer_type_parameters_of_class_or_interface(symbol);
+            // A function around the class can get type parameters from its
+            // context. Then the type comes with the context.
+            let is_final = reads == self.unfinished_reads();
             let outer_type_parameter_count = outer_type_parameters.len();
             let type_parameters = self
                 .append_local_type_parameters_of_class_or_interface_or_type_alias(
@@ -884,11 +886,15 @@ impl Checker {
                 let type_parameters = t.type_parameters();
                 t.resolved_type_arguments()
                     .init(self.list(&type_parameters));
+                t.set_target(t);
                 let key = instantiation_key(t.bits(), get_type_list_key(&type_parameters));
                 let _ = self.set_final(Instantiation(key, 0), t);
-                t.set_target(t);
             }
-            t = self.finish_final(frame, declared_type, t);
+            t = if is_final {
+                self.finish_final(frame, declared_type, t)
+            } else {
+                self.finish(frame, declared_type, t)
+            };
         }
         t
     }
@@ -901,7 +907,7 @@ impl Checker {
      * and if none of the base interfaces have a "this" type.
      */
     // Go: checker/checker.go:17765 isThislessInterface
-    pub fn is_thisless_interface(&mut self, symbol: SymbolId) -> bool {
+    fn is_thisless_interface(&mut self, symbol: SymbolId) -> bool {
         for declaration in symbol.declarations() {
             if is_interface_declaration(declaration) {
                 if declaration.flags().intersects(NodeFlags::CONTAINS_THIS) {
@@ -924,6 +930,15 @@ impl Checker {
                             return false;
                         }
                         let declared = self.get_declared_type_of_class_or_interface(base_symbol);
+                        if self.has_frames()
+                            && self.is_unfinished(
+                                self.declared_type_links(base_symbol).declared_type(),
+                            )
+                        {
+                            // A circle of interfaces (TS2310): the one that is
+                            // asked for first decides which get a `this` type.
+                            self.reach_limit();
+                        }
                         if declared.as_interface_type().this_type().is_some() {
                             return false;
                         }
@@ -2010,8 +2025,18 @@ impl Checker {
         // does not give. Go reads it when somebody asked for it before. The
         // rule reads it only for a parameter that has its type by contextual
         // typing. For each other parameter the declaration gives the type.
+        //
+        // In a store the check of a signature can run after the call around it
+        // (`Once::Signature`). Go has the context of the first candidate there,
+        // and only the type of the symbol still comes from it.
+        let is_after_call = check_mode != CheckMode::NORMAL
+            && self.has_frames()
+            && is_parameter_typed_by_context(node)
+            && self.get(ContextChecked(node.parent())) != NodeCheckFlags::NONE
+            && !self.is_unfinished(ContextChecked(node.parent()));
         if check_mode == CheckMode::NORMAL
             && (!self.shared_rules.binding || is_parameter_typed_by_context(node))
+            || is_after_call
         {
             // We can use a cached resolved type if no optionality was included in that type.
             let symbol = self.get_symbol_of_declaration(node);

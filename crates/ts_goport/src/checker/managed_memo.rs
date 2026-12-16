@@ -79,7 +79,7 @@ impl Checker {
     }
 
     /// What is not in `work`.
-    fn other_effects(&self) -> (usize, i32, u32, u32) {
+    pub(super) fn other_effects(&self) -> (usize, i32, u32, u32) {
         (
             self.job.deferred_diagnostic_callbacks.len(),
             self.flow_invocation_count,

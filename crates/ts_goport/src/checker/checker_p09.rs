@@ -470,7 +470,10 @@ impl Checker {
         let mut linked = self.linked_symbol(node);
         if linked.is_nil() {
             let resolved = self.lookup_symbol_for_private_identifier_declaration(node.text(), node);
-            linked = self.link_symbol(node, resolved);
+            if resolved.is_some() {
+                // It reads only what the binder made.
+                linked = self.set_final(NodeSymbol(node), resolved);
+            }
         }
         linked
     }
@@ -1476,7 +1479,7 @@ impl Checker {
         if candidates_out_array.is_none() {
             let open = self.open_iifes.iter().find(|&&(iife, _)| iife == node);
             if let Some(&(_, time)) = open {
-                self.depends_on(time);
+                self.sees_unfinished(time);
                 return self.any_signature;
             }
             let cached = self.linked_signature(node);
@@ -1516,7 +1519,9 @@ impl Checker {
             // If signature resolution originated in control flow type analysis (for example to compute the
             // assigned type in a flow assignment) we don't cache the result as it may be based on temporary
             // types from the control flow analysis.
-            if self.flow_loop_stack.is_empty() {
+            // The result of another thread is not temporary.
+            let is_known = self.has_frames() && self.get_final(slot).is_some();
+            if self.flow_loop_stack.is_empty() || is_known {
                 return self.finish(frame, slot, result);
             }
             if cached.is_nil() {

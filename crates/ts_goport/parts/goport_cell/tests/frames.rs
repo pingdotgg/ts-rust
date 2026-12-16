@@ -53,6 +53,9 @@ enum Step {
     Ask(u32),
     /// It reads unfinished state of a computation around it.
     Context,
+    /// It changes the state of a statement around it, as an inference in the
+    /// context of an outer call. 0 is the innermost one.
+    Change(usize),
     /// It runs a statement that asks for one fact.
     Statement(u32),
     /// It reports an error.
@@ -67,6 +70,9 @@ struct Definition {
     /// The object says which fact it is, and nothing about the facts that its
     /// computation has read. So it goes out at once.
     identity: bool,
+    /// When another thread is faster, the computation takes that value for its
+    /// own result, as the one of a call.
+    takes_known: bool,
 }
 
 struct World {
@@ -98,7 +104,8 @@ impl World {
     fn new(heap: &Bump, random: &mut Random, facts: usize, cycles: bool) -> Self {
         let definition = |i: usize, random: &mut Random| Definition {
             steps: (0..random.below(5))
-                .map(|_| match random.below(14) {
+                .map(|_| match random.below(15) {
+                    14 => Step::Change(random.below(3)),
                     13 if cycles && i % 4 == 0 => Step::Report,
                     12 => Step::Statement(random.below(facts) as u32),
                     0 => Step::Context,
@@ -109,6 +116,7 @@ impl World {
                 .collect(),
             early: !cycles || random.below(4) != 0,
             identity: false,
+            takes_known: random.below(4) == 0,
         };
         let mut definitions: Vec<_> = (0..facts).map(|i| definition(i, random)).collect();
         for definition in &mut definitions {
@@ -199,6 +207,7 @@ impl Slot {
 }
 
 const MIXED: u32 = u32::MAX;
+const LATE: u32 = MIXED - 1;
 
 /// How often a rule was needed.
 #[derive(Clone, Copy, Debug, Default)]
@@ -212,14 +221,24 @@ struct Count {
     statements: u32,
 }
 
+/// The state of a statement that the facts inside of it can change.
+struct Context {
+    time: Time,
+    /// The times of the changes.
+    changes: Vec<Time>,
+    /// A computation has changed it and is lost.
+    is_broken: bool,
+}
+
 struct Thread<'a> {
     world: &'a World,
     heap: &'a Bump,
     number: u32,
     random: Random,
     frames: Frames<Place>,
-    /// The facts that have reported an error, and `MIXED` for each statement
-    /// that has seen two values of a fact.
+    /// The facts that have reported an error, `MIXED` for each statement that
+    /// has seen two values of a fact, and `LATE` for each computation that
+    /// ended after the one of another thread.
     errors: Vec<u32>,
     /// The values that are computed now and are not `early`: their times, and
     /// whether another one has asked for them.
@@ -228,6 +247,11 @@ struct Thread<'a> {
     memo: HashMap<u32, (Thing, Time)>,
     /// The start of the statement.
     context: Time,
+    /// Of the statement and those around it.
+    contexts: Vec<Context>,
+    /// The start of a statement that has ended well with a broken context, or
+    /// `FINAL`. Then something around it must be lost.
+    broken: Time,
     /// It runs with `keep`, and so does each statement inside of it.
     keep: bool,
     depth: u32,
@@ -333,9 +357,21 @@ impl Thread<'_> {
 
     /// The running computation is lost: another thread has the value `known`.
     fn lose_running(&mut self, known: Thing) -> Thing {
+        self.break_contexts(self.frames.start());
         let errors = self.frames.lose_running();
         self.undo(errors);
         known
+    }
+
+    /// The computation that began at `start` is lost.
+    fn break_contexts(&mut self, start: Time) {
+        for context in &mut self.contexts {
+            let was_changed = context.changes.iter().any(|&time| time >= start);
+            context.is_broken |= context.time < start && was_changed;
+        }
+        if self.broken >= start {
+            self.broken = FINAL;
+        }
     }
 
     fn undo(&mut self, errors: u32) {
@@ -354,6 +390,7 @@ impl Thread<'_> {
         }
         let head = head.map_or(Thing::NIL, |i| self.load(self.world.slots[i as usize]));
         if head.is_some() {
+            self.break_contexts(group.start);
             let errors = self.frames.lose_group(&group);
             self.undo(errors);
             return Some(head);
@@ -469,6 +506,14 @@ impl Thread<'_> {
             match step {
                 Step::Ask(other) => parts.push(self.ask(other)),
                 Step::Context => self.frames.depends_on(self.context),
+                Step::Change(around) => {
+                    let at = self.contexts.len().saturating_sub(1 + around);
+                    let now = self.frames.now();
+                    let context = &mut self.contexts[at];
+                    context.changes.push(now);
+                    self.frames.depends_on(context.time);
+                    self.frames.changes_older(context.time);
+                }
                 Step::Statement(other) => {
                     self.statement(&[other]);
                 }
@@ -482,6 +527,22 @@ impl Thread<'_> {
             parts.clear();
         }
         thing.set_parts(List::new(self.heap, &parts));
+        let mut result = thing;
+        if let place @ (Place::Word(_) | Place::Wide(_)) = world.slots[i as usize]
+            && let known = self.load(place)
+            && known.is_some()
+        {
+            if self.random.below(2) == 0 {
+                // It can have read what the other one has left, as the types
+                // of the parameters of a lambda. The errors that come from
+                // that are none.
+                self.errors.push(LATE);
+                self.frames.depends_on(0);
+            }
+            if definition.takes_known {
+                result = known;
+            }
+        }
         self.depth -= 1;
         if self.open.remove(&i).is_some_and(|(_, asked)| asked) {
             self.frames.depends_on(0);
@@ -495,7 +556,7 @@ impl Thread<'_> {
             self.memo.insert(i, (thing, low));
             return thing;
         }
-        self.finish(i, thing)
+        self.finish(i, result)
     }
 
     /// Asks for some facts, as a statement of a program does. Gives back what
@@ -509,22 +570,37 @@ impl Thread<'_> {
             self.keep = kept || self.world.cycles && round == 3;
             let statement = self.frames.begin_statement(self.keep);
             self.context = self.frames.now();
+            self.contexts.push(Context {
+                time: self.context,
+                changes: Vec::new(),
+                is_broken: false,
+            });
+            let start = self.context;
             let seen: Vec<_> = asks.iter().map(|&i| self.ask(i)).collect();
-            let mixed = (self.frames).first_mixed(|place| self.world.settled(place).bits());
-            self.count.mixed += u32::from(mixed != usize::MAX);
-            let good = match self.frames.end_statement(statement, mixed) {
-                Ended::Final => true,
-                Ended::Group(group) => {
-                    let won = self.publish(&group.values);
-                    if !won {
-                        self.frames.lose_group(&group);
+            let good = self.frames.end_quiet_statement(&statement) || {
+                let mixed = (self.frames).first_mixed(|place| self.world.settled(place).bits());
+                self.count.mixed += u32::from(mixed != usize::MAX);
+                match self.frames.end_statement(statement, mixed) {
+                    Ended::Final => true,
+                    Ended::Group(group) => {
+                        let won = self.publish(&group.values);
+                        if !won {
+                            self.frames.lose_group(&group);
+                        }
+                        won
                     }
-                    won
+                    Ended::Lost => false,
                 }
-                Ended::Lost => false,
             };
             // A time means nothing after the statement.
             self.lose_memos();
+            let is_broken = self.contexts.pop().unwrap().is_broken;
+            if !good {
+                self.break_contexts(start);
+            }
+            if good && !self.keep && is_broken {
+                self.broken = self.broken.min(start);
+            }
             if good {
                 if !self.keep && self.is_mixed(&seen) {
                     self.errors.push(MIXED);
@@ -583,6 +659,8 @@ impl Thread<'_> {
             !self.errors.contains(&MIXED),
             "a statement has seen two values of a fact"
         );
+        assert!(!self.errors.contains(&LATE), "a wrong error stays");
+        assert!(self.broken == FINAL, "a change of a lost computation stays");
         self.check_errors();
     }
 
@@ -622,6 +700,8 @@ fn round(threads: u32, facts: usize, cycles: bool, seed: u64) -> Count {
             open: HashMap::new(),
             memo: HashMap::new(),
             context: 0,
+            contexts: Vec::new(),
+            broken: FINAL,
             keep: false,
             depth: 0,
             count: Count::default(),

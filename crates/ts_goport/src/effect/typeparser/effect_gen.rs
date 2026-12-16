@@ -71,11 +71,15 @@ impl TypeParser<'_> {
         if node.kind() != SyntaxKind::CallExpression {
             return None;
         }
+        // Only a call with a generator is worth an entry.
+        let arguments = node.arguments();
+        let place = place_of_function(&arguments)?;
+        if !is_generator(arguments[place]) {
+            return None;
+        }
         self.kept_some(LinkKey::new(Topic::EffectGen, node, 0), &mut |tp| {
-            let arguments = node.arguments();
-            let place = place_of_function(&arguments)?;
             let callee = node.expression();
-            if !is_generator(arguments[place]) || !tp.is_effect_api(callee, member!("gen")) {
+            if !tp.is_effect_api(callee, member!("gen")) {
                 return None;
             }
             let heap = &tp.checker.heap;
@@ -95,9 +99,9 @@ impl TypeParser<'_> {
         if node.kind() != SyntaxKind::CallExpression {
             return None;
         }
+        let arguments = node.arguments();
+        let place = place_of_function(&arguments)?;
         self.kept_some(LinkKey::new(Topic::EffectFn, node, 0), &mut |tp| {
-            let arguments = node.arguments();
-            let place = place_of_function(&arguments)?;
             let mut callee = node.expression();
             let mut trace = Node::NIL;
             if callee.kind() == SyntaxKind::CallExpression {

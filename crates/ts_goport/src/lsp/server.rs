@@ -65,10 +65,11 @@
 //! registerCapability) must go out before the answer of the next request,
 //! as Go's does.
 //!
-//! The one exception is idle work (`gostd::local::go_idle`): the clone of
-//! the auto-import warm, which sends nothing to the client. It starts only
-//! with an empty request queue (`queued_requests`). Go runs it on a
-//! goroutine, at the same time, from before the answer of the request that
+//! The one exception is idle work (`gostd::local::go_idle`), which sends
+//! nothing to the client: `alloc::trim` after the idle cache clean, and the
+//! clone of the auto-import warm. It starts only with an empty request
+//! queue (`queued_requests`). Go runs the warm on a goroutine, at the same
+//! time, from before the answer of the request that
 //! made the snapshot. So the first attempt of a warm starts at once, and a
 //! message that comes during it waits only up to Go's head start (a few
 //! ms). Then a didOpen, didChange, didClose or didChangeWatchedFiles

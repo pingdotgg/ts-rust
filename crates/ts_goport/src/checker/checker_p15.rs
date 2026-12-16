@@ -1350,12 +1350,13 @@ impl Checker {
                             .intersects(NodeFlags::CONSTANT)
                         || is_parameter_declaration(root_declaration)
                     {
-                        let is_in_check = self.in_check_identifier.contains(&parent);
-                        // Another check can narrow here.
-                        if is_in_check {
-                            lazy::touch();
+                        let in_check = self.in_check_identifier.iter();
+                        let in_check = in_check.rev().find(|entry| entry.0 == parent);
+                        if let Some(&(_, time)) = in_check {
+                            // Another check can narrow here.
+                            self.sees_unfinished(time);
                         } else {
-                            self.in_check_identifier.push(parent);
+                            self.in_check_identifier.push((parent, self.now()));
                             let parent_type =
                                 self.get_type_for_binding_element_parent(parent, CheckMode::NORMAL);
                             let mut parent_type_constraint = TypeId::NIL;
@@ -1761,8 +1762,13 @@ impl Checker {
     // Go: checker/checker.go:14247 produceDeferredDiagnostics
     pub fn produce_deferred_diagnostics(&mut self) {
         let callbacks = self.job.deferred_diagnostic_callbacks.clone();
+        let known = callbacks.len();
         for cb in callbacks {
             self.run_statement(|c| cb(c));
+        }
+        // The errors that these callbacks added are lost, as in Go.
+        if self.job.deferred_diagnostic_callbacks.len() > known {
+            self.cycle_decides();
         }
         self.job.deferred_diagnostic_callbacks = Vec::new();
     }
@@ -1774,7 +1780,12 @@ impl Checker {
     pub(crate) fn keeps_errors(&self) -> bool {
         lazy::touch();
         self.managed_memo.note_other();
-        self.serialization_level < MAX_SERIALIZATION_LEVEL
+        let keeps = self.serialization_level < MAX_SERIALIZATION_LEVEL;
+        if !keeps {
+            // Each job must have the chance to report it.
+            self.only_for_job();
+        }
+        keeps
     }
 
     // Go: checker/checker.go:14254 addDiagnostic

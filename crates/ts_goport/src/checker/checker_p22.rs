@@ -150,8 +150,17 @@ impl Checker {
     // Go: checker/checker.go:20048 resolveDeclaredMembers
     pub fn resolve_declared_members(&mut self, t: TypeId) -> DeclaredMembers {
         let slot = t.as_interface_type().resolved_declared_members();
-        let known = self.get(slot);
+        let mut known = self.get_final(slot);
         if known.is_some() {
+            return known;
+        }
+        known = self.get(slot);
+        if known.is_some() {
+            if self.is_unfinished(slot) {
+                // The type of an index signature asks for the members that
+                // shall have it. Who starts with the type gets another answer.
+                self.reach_limit();
+            }
             return known;
         }
         let frame = self.begin_fact(slot);
@@ -732,7 +741,7 @@ impl Checker {
         if resolved.is_some() {
             return resolved;
         }
-        let frame = self.begin();
+        let frame = self.begin_fact(sig.resolved_return_type());
         if !self.push_type_resolution(
             TypeSystemEntity::Signature(sig),
             TypeSystemPropertyName::RESOLVED_RETURN_TYPE,
@@ -803,12 +812,7 @@ impl Checker {
             }
             t = self.any_type;
         }
-        let resolved = self.get(sig.resolved_return_type());
-        if resolved.is_nil() {
-            return self.finish(frame, sig.resolved_return_type(), t);
-        }
-        self.end(frame);
-        resolved
+        self.finish_first(frame, sig.resolved_return_type(), t)
     }
 
     // Go: checker/checker.go:20487 getNonCircularReturnTypeOfSignature

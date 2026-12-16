@@ -9,19 +9,22 @@
 //! `crate::flags` and are not repeated here.
 
 use crate::checker::member_layout::MemberLayouts;
-use crate::checker::shared_rules::SharedRules;
+use crate::checker::shared_rules::{RulesOfMode, SharedRules};
 use crate::checker::tables::ObjectIds;
 use crate::checker::worker::{Start, Tables};
 use crate::diagnostics::Message;
 use crate::gostd::Context;
 use crate::jsnum::{Number, PseudoBigInt};
 use crate::prelude::*;
+use crate::switch::OfThreads;
 use goport_cell::heap::Bump;
 use goport_cell::list::List;
 use goport_cell::map::HMap;
 use goport_cell::once::LazyLock;
 use goport_cell::shared::PairMap;
+use goport_cell::store_only::StoreOnly;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 // Go: checker/checker.go:53 TypeSystemEntity
 // PORT: Go `TypeSystemEntity any`. The Go callers of `pushTypeResolution`
@@ -596,7 +599,7 @@ pub struct Fixed {
     pub zero_big_int_type: TypeId,
     pub typeof_type: TypeId,
     /// What takes the place of answers that depend on time (`shared_rules`).
-    pub shared_rules: SharedRules,
+    pub shared_rules: RulesOfMode,
     /// nevfast1: `GOPORT_FAST_NEVER_ORDER=1` (`fast_never_order_from_env`).
     /// Not in Go. Set once at creation; on, `some_property_reduces_to_never`
     /// tests the names in the port's faster order.
@@ -808,6 +811,15 @@ pub struct Checker {
     /// As `limit_decides`: the first file that asked for a value decided a
     /// result (`Checker::first_decides`).
     pub first_file_decides: bool,
+    /// As `limit_decides`: a value needed itself, so its type depends on
+    /// where the cycle started (`Checker::cycle_decides`).
+    pub cycle_decides: bool,
+    /// As `cycle_decides`: the tables that
+    /// `get_resolved_members_or_exports_of_symbol` makes now.
+    pub open_tables: Vec<(SymbolId, MembersOrExportsResolutionKind)>,
+    /// Not in Go. True when nobody needs the result of the running check of
+    /// all files any more (`fast_check::Pass`).
+    pub(crate) is_stopped: Option<OfThreads<AtomicBool>>,
     /// Not in Go: the last file that asked for the type of an `import()`, and
     /// whether it names `default` (`Checker::ask_import_default`).
     pub names_default: (Node, bool),
@@ -850,6 +862,9 @@ pub struct Checker {
     /// `get_base_types` that run now. A member table can be incomplete, or the
     /// end of the call can replace it.
     pub members_in_progress: u32,
+    /// Not in Go: in a store, the types whose members are in work, and what
+    /// gets their members (`start_type_members`). The innermost is last.
+    pub open_members: Vec<(TypeId, ResolvedMembers)>,
     pub resolving_explicit_type_of_symbol: FxHashMap<SymbolId, Time>,
     pub symbol_table_alias_cache: FxHashMap<SymbolTableID, Vec<SymbolId>>,
     pub class_expression_name_tables: FxHashMap<Node, SymbolTable>,
@@ -867,13 +882,13 @@ pub struct Checker {
     /// What the start of this checker found, for the jobs of the files.
     pub(crate) start_errors: Arc<Vec<Diagnostic>>,
     /// Not nil when other checkers check the other files with the same types.
-    pub(crate) foreign_nodes: Option<Arc<ForeignNodes>>,
+    pub(crate) foreign_nodes: StoreOnly<Arc<ForeignNodes>>,
     pub factory: NodeFactory,
     /// All link stores of Go (`links.rs`).
     pub links: crate::checker::links::Links,
     /// Go `NodeCheckFlagsInCheckIdentifier`: the nodes that have it now. It
     /// tells what this checker does, so it is not in the links of the node.
-    pub in_check_identifier: Vec<Node>,
+    pub in_check_identifier: Vec<(Node, Time)>,
     // ts#64469, Go N' checker.go:701. Go nil is `None`.
     pub external_module_containers:
         Option<Box<crate::checker::symbol_accessibility::ExternalModuleContainerIndex>>,
@@ -930,7 +945,7 @@ pub struct Checker {
     /// `contextual_infos` popped, or the zero value.
     pub popped_contextual_info: ContextualInfo,
     pub inference_context_infos: Vec<InferenceContextInfo>,
-    pub awaited_type_stack: Vec<(TypeId, Time)>,
+    pub awaited_type_stack: Vec<TypeId>,
     pub reverse_mapped_source_stack: Vec<TypeId>,
     pub reverse_mapped_target_stack: Vec<TypeId>,
     /// The start of the first computation on these stacks.
@@ -980,6 +995,7 @@ pub struct Checker {
     pub flow_skip: crate::checker::flow_skip::FlowSkip,
     pub infer_memo: crate::checker::infer_memo::InferMemo,
     pub managed_memo: crate::checker::managed_memo::ManagedMemo,
+    pub tag_memo: crate::checker::tag_memo::TagMemo,
     /// PERF: not in Go. Counts the merges (`merge_symbol` and
     /// `record_merged_symbol`), so a memo of a merged symbol or of the flags
     /// a merge adds knows when to read them again (`MatchingReferenceMemo`,
@@ -1088,6 +1104,9 @@ impl Checker {
             total_instantiation_count: 0,
             limit_decides: false,
             first_file_decides: false,
+            cycle_decides: false,
+            open_tables: Vec::new(),
+            is_stopped: None,
             names_default: (Node::NIL, false),
             empty_anonymous_resolves: 0,
             instantiation_count: 0,
@@ -1108,6 +1127,7 @@ impl Checker {
             resolved_specifiers: FxHashMap::default(),
             applicable_index_infos: FlatMap::default(),
             members_in_progress: 0,
+            open_members: Vec::new(),
             resolving_explicit_type_of_symbol: FxHashMap::default(),
             symbol_table_alias_cache: FxHashMap::default(),
             class_expression_name_tables: FxHashMap::default(),
@@ -1189,6 +1209,7 @@ impl Checker {
             flow_skip: Default::default(),
             infer_memo: Default::default(),
             managed_memo: Default::default(),
+            tag_memo: Default::default(),
             merge_version: 0,
             merges_at_start,
             weak_bits_off,

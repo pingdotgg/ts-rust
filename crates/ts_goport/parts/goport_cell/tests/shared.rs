@@ -159,9 +159,12 @@ fn set_round(threads: u32, n: u32, seed: u64, hash: fn(u32) -> u32) {
                 thing = find(number);
             }
             if thing.is_nil() {
-                let mine = make(&heap, number, t);
                 let same = |thing: Thing| thing.number() == number;
-                thing = set.insert(hash(number), same, mine);
+                thing = if random.below(2) == 0 {
+                    set.insert(hash(number), same, make(&heap, number, t))
+                } else {
+                    set.find_or_make(hash(number), same, || make(&heap, number, t))
+                };
             }
             check(thing, number);
             winners[number as usize] = thing;
@@ -578,7 +581,11 @@ fn the_tables_match_std_on_one_thread() {
                 assert_eq!(found, *std.get(&number).unwrap_or(&Thing::NIL));
                 if random.below(3) != 0 {
                     let mine = make(&heap, number, 0);
-                    let winner = set.insert(hash(number), same, mine);
+                    let winner = if random.below(2) == 0 {
+                        set.insert(hash(number), same, mine)
+                    } else {
+                        set.find_or_make(hash(number), same, || mine)
+                    };
                     assert_eq!(winner, *std.entry(number).or_insert(mine));
                 }
             }

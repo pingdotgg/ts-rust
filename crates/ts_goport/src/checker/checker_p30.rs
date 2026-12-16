@@ -109,7 +109,7 @@ impl Checker {
                         return TypeId::NIL;
                     }
                     if access_flags.intersects(AccessFlags::CACHE_SYMBOL) {
-                        let _ = self.link_symbol(access_node, prop);
+                        self.link_property(access_node, prop);
                     }
                     if self.is_this_property_access_in_constructor(access_expression, prop) {
                         return self.auto_type;
@@ -969,7 +969,7 @@ impl Checker {
         // A known value is made again only for its stack: it is in no cycle.
         let entered = known.is_nil();
         let entry = self.type_resolutions.len();
-        let frame = self.begin();
+        let frame = self.begin_fact(t.resolved_base_constraint());
         if entered
             && !self.push_type_resolution(
                 TypeSystemEntity::Type(t),
@@ -1057,7 +1057,7 @@ impl Checker {
         if self.get(t.resolved_base_constraint()).is_nil() {
             return self.finish(frame, t.resolved_base_constraint(), constraint);
         }
-        self.end(frame);
+        self.end_known(frame, t.resolved_base_constraint());
         constraint
     }
 
@@ -1450,6 +1450,9 @@ impl Checker {
         let mut target = prop;
         if prop.check_flags().intersects(CheckFlags::INSTANTIATED) {
             target = self.value_symbol_links(prop).target();
+        }
+        if self.leave_use(target, node_for_check_write_only) {
+            return;
         }
         self.add_reference_kinds(target, SymbolFlags::ALL);
     }

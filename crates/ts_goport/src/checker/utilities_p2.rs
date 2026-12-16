@@ -2,7 +2,9 @@
 
 use crate::jsnum::PseudoBigInt;
 use crate::prelude::*;
+use crate::switch::OfThreads;
 use std::cell::Cell;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 // Go: checker/utilities.go:1049 isValidNumberString
 pub fn is_valid_number_string(s: &str, round_trip_only: bool) -> bool {
@@ -804,8 +806,11 @@ impl Checker {
     }
 
     // Go: checker/utilities.go:1791 isCanceled
+    // PORT: also when the pass of fast mode has ended (`is_stopped`).
     pub fn is_canceled(&self) -> bool {
-        self.ctx.as_ref().is_some_and(|ctx| ctx.err().is_some())
+        let is_stopped = |stopped: &OfThreads<AtomicBool>| stopped.load(Ordering::Relaxed);
+        self.is_stopped.as_ref().is_some_and(is_stopped)
+            || self.ctx.as_ref().is_some_and(|ctx| ctx.err().is_some())
     }
 
     // Go: checker/utilities.go:1795 checkNotCanceled
