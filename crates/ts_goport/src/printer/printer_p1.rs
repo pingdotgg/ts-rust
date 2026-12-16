@@ -1424,6 +1424,7 @@ impl Printer {
     //
 
     // Go: printer/printer.go:923 writeTokenText
+    #[inline]
     pub(crate) fn write_token_text(
         &mut self,
         token: SyntaxKind,
