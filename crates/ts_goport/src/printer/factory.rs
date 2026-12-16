@@ -12,6 +12,21 @@ use super::types::{EmitFlags, GeneratedIdentifierFlags};
 use super::utilities::format_generated_name;
 use std::rc::Weak;
 
+// Go: printer/factory.go:284 CreateEntityNameFromExpression
+/// The entity name with the text of `node`, an identifier or a chain of
+/// property accesses with identifier names.
+#[must_use]
+pub fn create_entity_name_from_expression(f: &crate::ast::NodeFactory, node: Node) -> Node {
+    if is_identifier(node) {
+        return f.deep_clone_node(node);
+    }
+    go_assert!(is_property_access_expression(node) && is_identifier(node.name()));
+    f.new_qualified_name(
+        create_entity_name_from_expression(f, node.expression()),
+        f.deep_clone_node(node.name()),
+    )
+}
+
 // Go: printer/factory.go:14 NodeFactory
 /// Go `printer.NodeFactory`. It derefs to `ast::NodeFactory`, as Go embeds it.
 // PORT: Go `EmitContext.Factory` points back to this factory, and this factory

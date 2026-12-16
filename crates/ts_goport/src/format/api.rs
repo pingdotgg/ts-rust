@@ -92,7 +92,9 @@ pub fn format_span(
     )
 }
 
-// Go: format/api.go:81 FormatNodeGivenIndentation
+// Go: format/api.go:83 FormatNodeGivenIndentation
+/// Formats a printed fragment. `node` is the root of the walk, and `file` has
+/// the text, with the comments outside the range of the node.
 pub fn format_node_given_indentation(
     ctx: &Context,
     node: Node,
@@ -101,7 +103,7 @@ pub fn format_node_given_indentation(
     initial_indentation: i32,
     delta: i32,
 ) -> Vec<TextChange> {
-    let text_range = TextRange::new(node.pos(), node.end());
+    let text_range = TextRange::new(0, source_file_text(file).len() as i32);
     new_formatting_scanner(
         &source_file_text(file),
         language_variant,

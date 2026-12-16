@@ -197,11 +197,9 @@ impl<'a> NodeVisitor<'a> for AssignPositions<'a> {
         if visited == node {
             new_node = self.factory.clone_node(visited);
         }
-        // Go returns true from this callback, which stops ForEachChild after
-        // the first child. Kept as Go.
         new_node.for_each_child(|child| {
             set_node_parent(child, new_node);
-            true
+            false
         });
         set_node_loc(
             new_node,

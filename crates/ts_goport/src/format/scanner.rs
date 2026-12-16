@@ -195,7 +195,13 @@ impl<'t> FormattingScanner<'t> {
     }
 }
 
-// Go: format/scanner.go:155 shouldRescanSlashToken
+// Go: format/scanner.go:155 shouldRescanLessThanSlashToken
+pub fn should_rescan_less_than_slash_token(container: Node) -> bool {
+    container.kind() == SyntaxKind::JsxClosingElement
+        || container.kind() == SyntaxKind::JsxClosingFragment
+}
+
+// Go: format/scanner.go:159 shouldRescanSlashToken
 pub fn should_rescan_slash_token(container: Node) -> bool {
     container.kind() == SyntaxKind::RegularExpressionLiteral
 }
@@ -226,6 +232,7 @@ go_enum!(ScanAction, i32 {
     ACTION_RESCAN_JSX_IDENTIFIER = 4; // actionRescanJsxIdentifier
     ACTION_RESCAN_JSX_TEXT = 5; // actionRescanJsxText
     ACTION_RESCAN_JSX_ATTRIBUTE_VALUE = 6; // actionRescanJsxAttributeValue
+    ACTION_RESCAN_LESS_THAN_SLASH_TOKEN = 7; // actionRescanLessThanSlashToken
 });
 
 // Go: format/scanner.go:184 fixTokenKind
@@ -237,7 +244,7 @@ pub fn fix_token_kind(mut token_info: TokenInfo, container: Node) -> TokenInfo {
 }
 
 impl<'t> FormattingScanner<'t> {
-    // Go: format/scanner.go:191 readTokenInfo
+    // Go: format/scanner.go:196 readTokenInfo
     // PORT: Go returns the struct by value (the trivia slices are shared);
     // this returns a clone.
     pub fn read_token_info(&mut self, n: Node) -> TokenInfo {
@@ -258,6 +265,8 @@ impl<'t> FormattingScanner<'t> {
             ScanAction::ACTION_RESCAN_JSX_TEXT
         } else if should_rescan_jsx_attribute_value(n) {
             ScanAction::ACTION_RESCAN_JSX_ATTRIBUTE_VALUE
+        } else if should_rescan_less_than_slash_token(n) {
+            ScanAction::ACTION_RESCAN_LESS_THAN_SLASH_TOKEN
         } else {
             ScanAction::ACTION_SCAN
         };
@@ -317,7 +326,7 @@ impl<'t> FormattingScanner<'t> {
         self.last_token_info.clone()
     }
 
-    // Go: format/scanner.go:272 getNextToken
+    // Go: format/scanner.go:279 getNextToken
     pub fn get_next_token(&mut self, n: Node, expected_scan_action: ScanAction) -> SyntaxKind {
         let token = self.s.token();
         self.last_scan_action = ScanAction::ACTION_SCAN;
@@ -356,6 +365,13 @@ impl<'t> FormattingScanner<'t> {
             ScanAction::ACTION_RESCAN_JSX_ATTRIBUTE_VALUE => {
                 self.last_scan_action = ScanAction::ACTION_RESCAN_JSX_ATTRIBUTE_VALUE;
                 return self.s.re_scan_jsx_attribute_value();
+            }
+            ScanAction::ACTION_RESCAN_LESS_THAN_SLASH_TOKEN => {
+                if token == SyntaxKind::LessThanToken {
+                    // The parser scans `</` of a closing tag as one token, so a `/*` right after `<` isn't a comment
+                    self.last_scan_action = ScanAction::ACTION_RESCAN_LESS_THAN_SLASH_TOKEN;
+                    return self.s.re_scan_jsx_token(false /*allowMultilineJsxText*/);
+                }
             }
             ScanAction::ACTION_SCAN => {
                 // no rescan needed; the token was already produced by the normal scan

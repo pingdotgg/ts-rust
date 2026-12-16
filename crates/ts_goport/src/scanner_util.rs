@@ -136,6 +136,11 @@ pub fn is_line_break(ch: char) -> bool {
     )
 }
 
+// Go: stringutil/util.go:69 ContainsLineBreak
+pub fn contains_line_break(s: &str) -> bool {
+    s.contains(is_line_break)
+}
+
 // Go: stringutil/util.go:71 IsDigit
 pub fn is_digit(ch: char) -> bool {
     ('0'..='9').contains(&ch)

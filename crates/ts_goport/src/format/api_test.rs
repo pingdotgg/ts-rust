@@ -4,8 +4,9 @@
 //! `t.Run` subtest is one `#[test]` named `<test>_<subtest>`. Go
 //! `t.Context()` is `gostd::context::background()`. The Go file is the
 //! external test package `format_test`; the port reaches the same items
-//! through the format prelude. `BenchmarkFormat` is not ported (no
-//! benchmarks in this crate).
+//! through the format prelude. `BenchmarkFormat` and
+//! `BenchmarkFormatPrintedFragmentBranches` are not ported (no benchmarks in
+//! this crate).
 
 use crate::format::prelude::*;
 
@@ -92,5 +93,137 @@ fn test_format_format_checker_ts() {
     assert!(text != new_text);
 }
 
-// Go: format/api_test.go:67 BenchmarkFormat
+// Go: format/api_test.go:71 TestFormatPrintedFragment (ts#65491)
+fn check_format_printed_fragment(
+    text: &str,
+    kind: SyntaxKind,
+    want: &str,
+    semicolons: lsutil::SemicolonPreference,
+) {
+    let source = parse_source_file(
+        &SourceFileParseOptions {
+            file_name: "/main.ts".to_string(),
+            path: Path::from("/main.ts"),
+            ..Default::default()
+        },
+        FileText::new(text.to_string(), /*freeable*/ false),
+        ScriptKind::TS,
+    );
+    let source = source.root;
+    assert!(source_file_diagnostics(source).is_empty());
+    fn find(node: Node, kind: SyntaxKind, fragment: &mut Node) -> bool {
+        if node.kind() == kind {
+            *fragment = node;
+            return true;
+        }
+        node.for_each_child(|child| find(child, kind, fragment))
+    }
+    let mut fragment = Node::NIL;
+    source.for_each_child(|child| find(child, kind, &mut fragment));
+    assert!(fragment.is_some());
+    let factory = NodeFactory::default();
+    let (text, positioned) = print_and_position_node(&factory, fragment, source, "\n", 4, None);
+    let file =
+        create_synthetic_source_file(&factory, &text, source_file_info(source).parse_options());
+    // A source-file context must remain a valid AST for ordinary consumers.
+    file.for_each_child(|child| {
+        assert!(
+            is_statement(child) || child.kind() == SyntaxKind::EndOfFile,
+            "invalid source-file child: {:?}",
+            child.kind()
+        );
+        false
+    });
+    let mut options = lsutil::get_default_format_code_settings();
+    options.semicolons = semicolons;
+    let ctx = with_format_code_settings(&gostd::context::background(), &options, "\n");
+    let edits =
+        format_node_given_indentation(&ctx, positioned, file, LanguageVariant::STANDARD, 0, 0);
+    assert_eq!(apply_bulk_edits(&text, &edits), want);
+}
+
+#[test]
+fn test_format_printed_fragment_class_member() {
+    check_format_printed_fragment(
+        "class C { method(x:number){return x;} }",
+        SyntaxKind::MethodDeclaration,
+        "method(x: number) { return x; }",
+        lsutil::SemicolonPreference::IGNORE,
+    );
+}
+
+#[test]
+fn test_format_printed_fragment_case_clause() {
+    check_format_printed_fragment(
+        "switch (x) { case 1: break; }",
+        SyntaxKind::CaseClause,
+        "case 1: break;",
+        lsutil::SemicolonPreference::IGNORE,
+    );
+}
+
+#[test]
+fn test_format_printed_fragment_type() {
+    check_format_printed_fragment(
+        "type T = {x:number};",
+        SyntaxKind::TypeLiteral,
+        "{\n    x: number;\n}",
+        lsutil::SemicolonPreference::IGNORE,
+    );
+}
+
+#[test]
+fn test_format_printed_fragment_import_specifier() {
+    check_format_printed_fragment(
+        "import {x as y} from \"m\";",
+        SyntaxKind::ImportSpecifier,
+        "x as y",
+        lsutil::SemicolonPreference::IGNORE,
+    );
+}
+
+#[test]
+fn test_format_printed_fragment_trailing_line_comment() {
+    check_format_printed_fragment(
+        "import { x } from \"m\"; // comment",
+        SyntaxKind::ImportDeclaration,
+        "import { x } from \"m\" // comment",
+        lsutil::SemicolonPreference::REMOVE,
+    );
+}
+
+#[test]
+fn test_format_printed_fragment_trailing_block_comment() {
+    check_format_printed_fragment(
+        "import { x } from \"m\"; /* comment */",
+        SyntaxKind::ImportDeclaration,
+        "import { x } from \"m\" /* comment */",
+        lsutil::SemicolonPreference::REMOVE,
+    );
+}
+
+#[test]
+fn test_format_printed_fragment_multiline_else_branches() {
+    check_format_printed_fragment(
+        "function f() {\nif (a)\none();\nelse if (b)\ntwo();\nelse // comment\nthree();\n}",
+        SyntaxKind::FunctionDeclaration,
+        "function f() {\n    if (a) one();\n    else if (b) two();\n    else // comment\n        three();\n}",
+        lsutil::SemicolonPreference::IGNORE,
+    );
+}
+
+#[test]
+fn test_format_printed_fragment_else_block_trivia() {
+    check_format_printed_fragment(
+        "class C { method() {\nif (a) {\none();\n} else /* comment */ {\ntwo();\n}\n} }",
+        SyntaxKind::MethodDeclaration,
+        "method() {\n    if (a) {\n        one();\n    } else /* comment */ {\n        two();\n    }\n}",
+        lsutil::SemicolonPreference::IGNORE,
+    );
+}
+
+// Go: format/api_test.go:138 BenchmarkFormatPrintedFragmentBranches
+// PORT: not ported (benchmark).
+
+// Go: format/api_test.go:157 BenchmarkFormat
 // PORT: not ported (benchmark).

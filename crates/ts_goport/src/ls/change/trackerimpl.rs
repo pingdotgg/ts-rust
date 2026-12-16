@@ -318,7 +318,12 @@ impl Tracker {
         pos: i32,
         options: &NodeOptions,
     ) -> String {
-        let (text, source_file_like) = self.get_nonformatted_text(node_in, target_source_file);
+        let (text, node_out) = self.get_nonformatted_text(node_in, target_source_file);
+        let format_file = create_synthetic_source_file(
+            self.node_factory(),
+            &text,
+            source_file_info(target_source_file).parse_options(),
+        );
         // !!! if (validate) validate(node, text);
         let format_options =
             get_format_code_settings_for_writing(self.format_settings.clone(), target_source_file);
@@ -350,8 +355,8 @@ impl Tracker {
 
         let changes = format::format_node_given_indentation(
             &self.ctx,
-            source_file_like,
-            source_file_like,
+            node_out,
+            format_file,
             source_file_info(target_source_file).language_variant,
             initial_indentation,
             delta,
@@ -379,23 +384,16 @@ pub fn get_format_code_settings_for_writing(
 }
 
 impl Tracker {
-    // Go: ls/change/trackerimpl.go:263 getNonformattedText
+    // Go: ls/change/trackerimpl.go:265 getNonformattedText
     fn get_nonformatted_text(&self, node: Node, source_file: Node) -> (String, Node) {
-        let (text, node_out) = print_and_position_node(
+        print_and_position_node(
             self.node_factory(),
             node,
             source_file,
             &self.new_line,
             self.format_settings.editor_settings.indent_size,
             Some(Rc::clone(&self.emit_context)),
-        );
-        let source_file_like = create_synthetic_source_file(
-            self.node_factory(),
-            node_out,
-            &text,
-            source_file_info(source_file).parse_options(),
-        );
-        (text, source_file_like)
+        )
     }
 
     // Go: ls/change/trackerimpl.go:276 GetAdjustedRange

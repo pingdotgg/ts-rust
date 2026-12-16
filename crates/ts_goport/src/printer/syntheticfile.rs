@@ -50,19 +50,17 @@ pub fn print_and_position_node(
 }
 
 // Go: printer/syntheticfile.go:39 CreateSyntheticSourceFile
-// CreateSyntheticSourceFile wraps a positioned node in a synthetic source file
-// suitable for use with the formatter. The node must already have valid source
-// positions assigned (e.g. via PrintAndPositionNode or AssignPositionsToNode).
+// CreateSyntheticSourceFile provides text and line maps for formatting a printed
+// fragment. The fragment is formatted separately: it need not be a statement and
+// must not be added to the source file's statement list.
 pub fn create_synthetic_source_file(
     factory: &NodeFactory,
-    node: Node,
     text: &str,
     parse_options: &SourceFileParseOptions,
 ) -> Node {
     let eof = factory.new_token(SyntaxKind::EndOfFile);
     set_node_loc(eof, TextRange::new(text.len() as i32, text.len() as i32));
-    let statements =
-        factory.new_node_list_with_loc(&[node], TextRange::new(node.pos(), node.end()));
+    let statements = factory.new_node_list_with_loc(&[], TextRange::new(0, 0));
     // The text goes with the memory of the node.
     let file_text = FileText::new(text.to_string(), true);
     let synthetic_file = factory.new_source_file(parse_options, file_text, statements, eof);
