@@ -1162,8 +1162,7 @@ impl<P: Copy + PartialEq> Frames<P> {
         let start = running.map_or(self.time, |running| running.start);
         let low = if is_cycle { start } else { self.time };
         self.put_with(code, place, value, low, true);
-        if is_cycle {
-            let at = self.find(code).expect("the mark is there");
+        if is_cycle && let Some(at) = self.find(code) {
             self.privates[at].is_cycle = true;
         }
         // So the value of the computation is private too, and `end` takes this
