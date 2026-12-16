@@ -8,13 +8,13 @@ use crate::prelude::*;
 
 use goport_cell::channel::{Receiver, sync_channel};
 use goport_cell::once::OnceLock;
-use std::any::Any;
+
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use super::emitter::{EmitOnly, Emitter, js_emit_needs_checker};
+use super::emitter::{EmitOnly, Emitter, Transformed, js_emit_needs_checker};
 use crate::frontend::outputpaths::ForceEmitPaths;
 use crate::frontend::tspath::{Path, has_extension, path_is_relative, to_path};
 use crate::printer::emit_context::{ParseEmitNodes, PrintTables};
@@ -148,11 +148,11 @@ pub struct SourceMapEmitResult {
     pub generated_file: String,
 }
 
-// Go: compiler/program.go:2062 Program.Emit (ts#64922)
+// Go: compiler/program.go:2062 Program.Emit
 // PORT: the transforms of a file run on the thread of its checker, and the
 // prints on the emit pool when it is on (`start_emit_files_with_pool`). The
-// results combine in file order. Go `ctx.Err()` checks are not ported: the
-// port has no context here.
+// results combine in file order. Go `ctx.Err()` checks are not ported: the port
+// has no context here.
 pub fn emit(options: EmitOptions) -> EmitResult {
     emit_with(options, |emit_file| emit_file())
 }
@@ -200,17 +200,16 @@ fn emit_results_with(
             return results;
         }
     }
-    // Go transforms the files of a checker in reverse program order, with one
-    // thread too: its work group runs the task that came last first
-    // (core/workgroup.go:86). The order decides which types a checker makes
-    // first, and so the text of some declarations.
-    let mut queued = source_files;
-    queued.reverse();
-    let pooled =
-        start_emit_files_with_pool(&queued, |_| target.clone(), wrap).map(PendingPoolEmit::wait);
+    // ts#64922: a checker transforms its files in reverse program order: the
+    // order in which the single-threaded work group of Go runs the files, last
+    // queued first (core/workgroup.go:67). So one checker gives the same output
+    // with and without `--singleThreaded`.
+    let mut files = source_files;
+    files.reverse();
+    let pooled = start_emit_files_with_pool(&files, |_| target.clone(), wrap);
     let mut results = match pooled {
-        Some(results) => results,
-        None => run_emit_jobs(&queued, move |source_file| {
+        Some(pool) => pool.wait(),
+        None => run_emit_jobs(&files, move |source_file| {
             wrap(&|| emit_source_file(&new_emit_host(source_file), source_file, &target))
         }),
     };
@@ -563,9 +562,10 @@ fn run_emit_jobs(
     files: &[Node],
     job: impl Fn(Node) -> EmitResult + Send + Sync + 'static,
 ) -> Vec<EmitResult> {
-    // With one thread a Go panic ends the process, so the files after it write
-    // nothing. On the parallel group it depends on the run what they write.
-    let one_thread = single_threaded();
+    // On the single-threaded work group a Go panic ends the process, so the
+    // files that are queued after it write nothing. On the parallel group it
+    // depends on the run what they write.
+    let ends_process = single_threaded();
     let panicked = AtomicBool::new(false);
     let job = move |file| {
         if panicked.load(Ordering::Relaxed) {
@@ -573,7 +573,7 @@ fn run_emit_jobs(
         }
         catch_unwind(AssertUnwindSafe(|| job(file))).unwrap_or_else(|payload| {
             panicked.store(
-                one_thread && payload.is::<crate::core::GoPanic>(),
+                ends_process && payload.is::<crate::core::GoPanic>(),
                 Ordering::Relaxed,
             );
             resume_unwind(payload)
@@ -584,7 +584,8 @@ fn run_emit_jobs(
 
 /// Runs `wait`, a wait for emit jobs, and returns its result. Go
 /// `Program.Emit` queues each file's emit on
-/// `core.NewWorkGroup` (compiler/program.go:2088). On a parallel group the emit is a `sync.WaitGroup.Go`
+/// `core.NewWorkGroup(p.SingleThreaded())` (compiler/program.go:1926,
+/// :1929). On a parallel group the emit is a `sync.WaitGroup.Go`
 /// goroutine, so a Go panic in it ends the process with
 /// ` [recovered, repanicked]`, and no `recover` of the caller sees it (Go
 /// N' fed0bf24149f: the d.ts signature after a failed write,
@@ -670,8 +671,9 @@ struct JsPart {
 /// waits for it. The d.ts transforms of a split file wait for its JS
 /// transforms, and the d.ts print for the JS part.
 ///
-/// One case is different from Go: the JS part of a split file is written also
-/// when its d.ts transforms panic.
+/// One case is different from Go: when the d.ts transforms of a split file
+/// panic, its JS part can be written already. In Go (and for a file that is not
+/// split) the file then writes nothing.
 #[cfg(not(target_family = "wasm"))]
 fn start_emit_files_with_pool(
     files: &[Node],
@@ -787,23 +789,14 @@ impl PendingPoolEmit {
 /// A file after its transforms (`transform_file`). Any thread can print it.
 struct FilePrint {
     emitter: Emitter,
-    /// In Go's order: JS first.
-    outputs: Vec<Transformed>,
+    /// In Go's order: JS first. `Err` holds the panic of the transforms: the
+    /// file then writes nothing, and the panic goes on in the print.
+    outputs: std::thread::Result<Vec<Transformed>>,
     tables: PrintTables,
 }
 
-/// What the transforms of one output of a file gave.
-enum Transformed {
-    Js(Node),
-    /// `Emitter::run_declaration_transformers`
-    Declarations(Node, Vec<Diagnostic>),
-    /// The transforms panicked. The panic goes on in the print job, and the
-    /// file prints no output, as in Go.
-    Panicked(Box<dyn Any + Send>),
-}
-
-/// The transforms of a file, on its checker thread: Go `emitter.transform`.
-/// For a split file, `target` is that of its d.ts part.
+/// The transforms of a file, on its checker thread (`Emitter::transform`). For
+/// a split file, `target` is that of its d.ts part.
 fn transform_file(
     source_file: Node,
     target: &EmitterOptions,
@@ -819,21 +812,9 @@ fn transform_file(
             emit_context.import_parse_emit_nodes(emit_nodes);
         }
     }
-    let mut outputs = Vec::new();
-    let transforms = catch_unwind(AssertUnwindSafe(|| {
-        let emit_resolver = host.new_emit_resolver(emit_context.clone());
-        if emitter.emits_js() {
-            let source_file = emitter.run_script_transformers(&host, &emit_resolver);
-            outputs.push(Transformed::Js(source_file));
-        }
-        if emitter.emits_declarations() {
-            let (source_file, diags) = emitter.run_declaration_transformers(&host, &emit_resolver);
-            outputs.push(Transformed::Declarations(source_file, diags));
-        }
+    let outputs = catch_unwind(AssertUnwindSafe(|| {
+        emitter.transform(&host, &emit_context, |_| {})
     }));
-    if let Err(payload) = transforms {
-        outputs.push(Transformed::Panicked(payload));
-    }
     FilePrint {
         emitter,
         outputs,
@@ -851,28 +832,26 @@ impl FilePrint {
     fn print(self) -> Emitter {
         let Self {
             mut emitter,
-            mut outputs,
+            outputs,
             tables,
         } = self;
-        let panic = |output: &mut Transformed| matches!(output, Transformed::Panicked(_));
-        if let Some(Transformed::Panicked(payload)) = outputs.pop_if(panic) {
-            let _js = emitter.finish();
-            resume_unwind(payload);
-        }
         let emit_context = EmitContext::from_print_tables(tables);
-        for output in outputs {
-            match output {
-                Transformed::Js(source_file) => {
-                    count_emit(|counts| counts.js_prints += 1);
-                    emitter.print_js_file(source_file, &emit_context);
-                }
-                Transformed::Declarations(source_file, diags) => {
-                    count_emit(|counts| counts.declaration_prints += 1);
-                    emitter.print_declaration_file(source_file, diags, &emit_context);
-                }
-                Transformed::Panicked(_) => unreachable!("a panic is the last output"),
+        let outputs = match outputs {
+            Ok(outputs) => outputs,
+            Err(payload) => {
+                let _js = emitter.finish();
+                resume_unwind(payload);
             }
-        }
+        };
+        count_emit(|counts| {
+            for output in &outputs {
+                match output {
+                    Transformed::Js(_) => counts.js_prints += 1,
+                    Transformed::Declarations(_) => counts.declaration_prints += 1,
+                }
+            }
+        });
+        emitter.print(outputs, &emit_context);
         emitter.spare_memory.end_emit_context(&emit_context);
         emitter
     }
@@ -891,12 +870,11 @@ impl PrintedFile {
                 let memory = &target.spare_memory;
                 memory.end_emit_context(&EmitContext::from_print_tables(lost.tables));
             }
-            let mut print = transform_file(source_file, target, None);
-            let panic = |output: &mut Transformed| matches!(output, Transformed::Panicked(_));
-            if let Some(Transformed::Panicked(payload)) = print.outputs.pop_if(panic) {
-                resume_unwind(payload);
+            let print = transform_file(source_file, target, None);
+            match print.outputs {
+                Ok(_) => print,
+                Err(payload) => resume_unwind(payload),
             }
-            print
         });
         print.emitter.keep_outputs();
         Self(print.print())
