@@ -537,6 +537,14 @@ impl Pass {
                 }
             }
         }
+        // Go keeps what a value inside of the cycle had when the cycle closed,
+        // and no error tells it. This job or another one can have made that
+        // value again, without the cycle.
+        if self.workers && has_cycle && cycles.is_empty() {
+            depends_on_order = true;
+            let name = source_file_file_name(file);
+            Stats::add_redo(|| format!("{name}: a cycle without an error"));
+        }
         let has_cycle = has_cycle || cycles.iter().any(|&(_, place, ..)| place == i);
         if !depends_on_order && has_cycle && self.workers {
             depends_on_order = !self.is_same_backwards(checker, i, check, &checked);
