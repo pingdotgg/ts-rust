@@ -107,8 +107,8 @@ int __wrap_clock_nanosleep(clockid_t id, int flags, const struct timespec *t, st
 }
 
 // The signal that stops the watch run ends the process (ts#64085). Such a process runs no exit handlers, and LLVM writes the
-// counts in one. This takes the place of musl's.
-int raise(int sig) { exit(128 + sig); }
+// counts in one.
+int __wrap_raise(int sig) { exit(128 + sig); }
 
 #ifdef CONTEXT_SENSITIVE
 // The header of a raw profile: version 10 (LLVM 22), the counters are in the IR (bit 56), after the inliner (bit 57).
