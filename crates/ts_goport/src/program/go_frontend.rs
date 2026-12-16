@@ -782,7 +782,7 @@ pub(super) fn install_new_program(
     Ok(program.expect("nothing cancels the load"))
 }
 
-/// `install_new_program_with_context` (program.rs).
+/// `install_new_program` (program.rs).
 pub(super) fn install_new_program_with_context(
     ctx: &Context,
     opts: ProgramOptions,

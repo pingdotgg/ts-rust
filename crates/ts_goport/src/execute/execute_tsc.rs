@@ -49,7 +49,7 @@ use crate::execute::tsc::{
 use crate::execute::watcher::create_watcher;
 use crate::frontend::json::json_marshal_indent_write;
 use crate::frontend::tsoptions::convert_to_ts_config;
-use crate::gostd::Context;
+use crate::gostd::{Context, GoError};
 // PORT: testing
 use crate::execute::tsc::CommandLineTesting;
 
@@ -588,27 +588,28 @@ fn install_program(
     host: Rc<dyn CompilerHost>,
     config: Rc<ParsedCommandLine>,
 ) -> bool {
-    if let Err(message) = crate::program::install_new_program(program_options(host, config)) {
-        std::panic!("cannot load program: {message}");
+    let options = program_options(host, config);
+    match crate::program::install_new_program(ctx, options) {
+        Ok(program) => program.is_some(),
+        Err(message) => std::panic!("cannot load program: {message}"),
     }
-    prog().set_run_context(ctx);
-    ctx.err().is_none()
 }
 
 /// Go `compiler.NewProgram(compiler.ProgramOptions{Config, Host})` in a
 /// process that makes a new program for each build (watch mode, `tsc -b`):
 /// the frontend program. The caller makes its program version
 /// (`program::new_program_version`), which is not current, and which the
-/// caller releases (`program::release_program`).
+/// caller releases (`program::release_program`). When the run is cancelled, it
+/// gives the error of the context.
 pub(crate) fn new_frontend_program(
+    ctx: &Context,
     host: Rc<dyn CompilerHost>,
     config: Rc<ParsedCommandLine>,
-) -> Rc<NewProgram> {
+) -> Result<Rc<NewProgram>, GoError> {
     // The frontend parses with no current program, like the first load.
     let _scope = crate::core::enter_program(None);
-    Rc::new(crate::frontend::compiler::new_program(program_options(
-        host, config,
-    )))
+    let options = program_options(host, config);
+    crate::frontend::compiler::new_program_with_context(ctx, options).map(Rc::new)
 }
 
 /// The Go `compiler.ProgramOptions` of a tsc program.

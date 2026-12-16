@@ -754,6 +754,8 @@ impl Session {
                     .get_config(&self.to_path(config_path))
             {
                 options.extra_extensions = config.content_mapper_extensions();
+                options.content_mapper_file_matcher =
+                    Some(config.content_mapper_file_matcher().clone());
             }
             resolver = Rc::new(module::new_resolver(options));
         } else {

@@ -1906,22 +1906,14 @@ struct ExtensionOptions {
 impl ExtensionOptions {
     // Go: ls/string_completions.go:1338 shouldIncludeFile
     fn should_include_file(&self, file_name: &str, program: &compiler::NewProgram) -> bool {
-        let has_extension = |extensions: &[String]| {
-            !tspath::get_longest_extension_from_path(
+        let matcher = program.command_line().content_mapper_file_matcher();
+        !matcher.is_unclaimed(file_name)
+            || !tspath::get_longest_extension_from_path(
                 file_name,
-                extensions,
+                &self.ambient_extensions,
                 !program.use_case_sensitive_file_names(),
             )
             .is_empty()
-        };
-        // Go: `ContentMapperFileMatcher().IsUnclaimed(fileName)`
-        // (contentmapper/filematcher.go:76)
-        let command_line = program.command_line();
-        let is_unclaimed = has_extension(&command_line.content_mapper_extensions())
-            && command_line
-                .get_content_mapper_for_file_name(file_name)
-                .is_none();
-        !is_unclaimed || has_extension(&self.ambient_extensions)
     }
 }
 

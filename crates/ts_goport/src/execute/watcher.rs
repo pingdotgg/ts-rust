@@ -943,15 +943,17 @@ impl Watcher {
         // PORT: a new program version, current for the rest of the build.
         // Its new parses of files that an earlier build published are
         // freeable file versions (see `start`).
-        let np = new_frontend_program(host.clone(), self.config.clone());
+        let np = new_frontend_program(ctx, host.clone(), self.config.clone());
         // The old parses that the program did not take go now, as Go's GC
         // frees them after the new program is made.
         drop(watch_host.config_parses.take());
-        // Go: NewProgram returns the error of the context.
-        if let Some(err) = ctx.err() {
-            cached.disable_and_clear_cache();
-            return Err(err);
-        }
+        let np = match np {
+            Ok(np) => np,
+            Err(err) => {
+                cached.disable_and_clear_cache();
+                return Err(err);
+            }
+        };
         let version = crate::program::new_program_version(&np, None);
         version.set_run_context(ctx);
         drop(np);

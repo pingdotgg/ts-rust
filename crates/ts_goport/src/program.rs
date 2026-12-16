@@ -2070,17 +2070,10 @@ pub fn get_source_of_project_reference_if_output_included(file: Node) -> String 
 /// one-program process (`tsc`, `goport`). It installs the program for the
 /// process, so call it once. `opts.host` carries the trace writer. The
 /// files start to bind when the load ends (`start_early_bind`): the caller
-/// must not read their bind data before `bind_all`.
+/// must not read their bind data before `bind_all`. A cancelled load
+/// (ts#64085) gives `None` and installs no program. The checks and the emit
+/// of the program stop when `ctx` is done (`GoProgram::run_context`).
 pub fn install_new_program(
-    opts: crate::frontend::compiler::ProgramOptions,
-) -> Result<&'static GoProgram, String> {
-    go_frontend::install_new_program(opts, true)
-}
-
-/// `install_new_program` for a run that can be cancelled (ts#64085). A
-/// cancelled load gives `None` and installs no program. The checks and the
-/// emit of the program stop when `ctx` is done (`GoProgram::run_context`).
-pub fn install_new_program_with_context(
     ctx: &Context,
     opts: crate::frontend::compiler::ProgramOptions,
 ) -> Result<Option<&'static GoProgram>, String> {

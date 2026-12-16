@@ -1025,10 +1025,11 @@ impl BuildTask {
         // PORT: in `tsc -b --watch` the new parses of files that an earlier
         // build parsed are freeable file versions (watchfree1,
         // `ast::set_watch_process`).
-        let np = crate::execute::execute_tsc::new_frontend_program(compiler_host, resolved);
+        let np = crate::execute::execute_tsc::new_frontend_program(ctx, compiler_host, resolved);
         if self.ends_cancelled(ctx) {
             return false;
         }
+        let np = np.expect("only a cancelled run has no program");
         let program = crate::program::new_program_version(&np, None);
         program.set_run_context(ctx);
         drop(np);
