@@ -1,33 +1,39 @@
 #!/usr/bin/env bash
-# Builds the data of the Boat snapshot `goal-lsp` on a fresh xlarge Boat box, from public sources only.
-# usage (on the box): setup-box.sh all | <stage>...
-# Before it: push the repo to /home/theo/Code/sandbox/ts-rust (`sudo mkdir -p /home/theo && sudo chown $USER /home/theo`,
-# then `boat push <id> <worktree of main> --to /home/theo/Code/sandbox/ts-rust` and one local commit there).
-# Each stage can run again. About 3 h 30 min in all; golden and the baselines are most of it.
-# Set MAIN_COMMIT to the commit of main, and MAIN_TSC to its shipped tsc.
+# Builds the data of the Boat snapshot `goal-lsp72` on an xlarge Boat box, from public sources only.
+# usage (on the box): setup-box.sh all | next | <stage>...
+#   all    on a fresh box, about 3 h 30 min. Before it: push the repo to /home/theo/Code/sandbox/ts-rust (`sudo mkdir -p
+#          /home/theo && sudo chown $USER /home/theo`, then `boat push <id> <worktree> --to /home/theo/Code/sandbox/ts-rust`)
+#   next   on a box from the snapshot of the last Go version, about 2 h 30 min. Before it: copy UPSTREAM.json, scripts/upstream,
+#          scripts/goport and scripts/goal/lsp-api of the new version over those in /home/theo/Code/sandbox/ts-rust
+# The Go version is the `target` of UPSTREAM.json there. Each stage can run again.
 #   env        env.sh of the box: HOME=/home/theo, cargo, node 24
 #   rust       toolchain 1.95.0
 #   go         microsoft/TypeScript at the pin, and the two Go oracles:
-#              embed  built from its tsc/ (go1.27.1), libs embedded (bundled:/// URIs), as a normal tsgo build
-#              files  the linux-x64 tsc of npm typescript@7.1.0-beta, libs in files beside it, as the shipped tsc
+#              embed  built from its tsc/, libs embedded (bundled:/// URIs), as a normal tsgo build
+#              files  the linux-x64 tsc of npm, libs in files beside it, as the shipped tsc
 #   repos      Query, Hono, Effect, ts-pattern and Zod at the pins of docs/project-inputs
 #   node       node 24.13.0 and typescript 6.0.3 (the config reader of the prepare scripts)
 #   npm        npm ci in the TypeScript checkout (np-suite)
 #   inputs     the prepare-*-input(s) scripts, then project-inputs.sh lock
+#   unpack     (next) the inputs from the images of the snapshot, in the place of repos, node and inputs
+#   old        (next) saves the differences of main at the last version (known.py), then deletes its answers and runs
 #   pin        box-only edit of UPSTREAM.json: the pin is `current` with this oracle's sha256 (Go puts absolute paths
 #              in the binary, so its sha256 differs from the recorded one); links for the default oracle and Go paths
 #   lsp        LSP traces: b1 and b2 (lsp-battery/ here), b4 and b5 (scripts/goport), fourslash (fourslash_import.py),
 #              recover (recover_traces.py)
 #   api        API traces: the 13 batteries of candidate.sh
+#   known      (next) the old differences whose request is still in the traces: baseline/known.json
 #   golden     answers of both Go oracles to every trace, then selfchecks (they mark the requests that Go varies on).
 #              golden-embed and golden-files do one oracle
-#   baseline   builds main's tsgo in /home/theo/cand (the warm tree of --tree) and runs run.py baseline 3 times, 7 to
-#              11 min each. It replaces the old baseline of the box
-#   baseline-files   the same for main's shipped tsc: set MAIN_TSC to that binary (cargo feature noembed)
+#   baseline   runs run.py baseline 2 times with the source build of Go. So each request that Go answers the same way
+#              each time is protected. It replaces the old baseline of the box
+#   baseline-files   the same for the npm binary of Go
+#   baseline-ours    a build of ours in the place of Go: set OURS_TSC to the binary and OURS_COMMIT to its commit. The checks
+#              then protect only what this build gets right, and compare every other answer with its answers
 #   pack       makes the box small. Run it last, before `boat snapshot`: Boat restores a new box file by file, which
 #              took 170 s before and 30 s after it. It moves the inputs (only */source: the runs use nothing else) and
 #              the TypeScript checkout into images, which run.py unpacks on a new box (26 s for all), and deletes the
-#              caches, the source repos of the inputs, and the raw answers of base runs 2 and 3 (their hashes stay)
+#              caches, the source repos of the inputs, and the raw answers of the base runs after the first (their hashes stay)
 set -euo pipefail
 [[ $# -gt 0 && $1 != help && $1 != -h && $1 != --help ]] || { sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0; }
 # The stages delete folders that have the same paths on Theo's machines.
@@ -35,8 +41,8 @@ set -euo pipefail
 H=/home/theo
 R=$H/Code/sandbox/ts-rust
 D=$H/lsp-api
-PIN=3e9236361fa9
-COMMIT=3e9236361fa97a9e6c685f4833ac457ae2d8c50a
+read -r PIN COMMIT NPM < <(python3 "$R/scripts/upstream/pin.py" show target | jq -r '"\(.key) \(.commit) \(.npm)"')
+export GOTOOLCHAIN=go1.27.4 CGO_ENABLED=0 GOAMD64=v1 # the Go that built the npm package
 TS=$H/.explore/repos/microsoft__TypeScript@$PIN
 ORACLE=$H/.local/bin/tsgo-oracle-$PIN
 FILES=$D/files/lib # every binary that reads libs from files runs from here, so the lib URIs are equal
@@ -68,11 +74,11 @@ ENV
 s_rust() { rustup toolchain install 1.95.0 --profile minimal; }
 s_go() {
   checkout "$TS" https://github.com/microsoft/TypeScript.git $COMMIT
-  (cd "$TS/tsc" && GOTOOLCHAIN=go1.27.1 CGO_ENABLED=0 GOAMD64=v1 go build -o "$ORACLE" ./cmd/tsc)
+  (cd "$TS/tsc" && go build -o "$ORACLE" ./cmd/tsc)
   "$ORACLE" --version
   local t
   t=$(mktemp -d)
-  (cd "$t" && npm pack @typescript/typescript-linux-x64@7.1.0-beta --silent && tar -xzf ./*.tgz)
+  (cd "$t" && npm pack @typescript/typescript-linux-x64@$NPM --silent && tar -xzf ./*.tgz)
   rm -rf "$FILES"
   mkdir -p "$FILES"
   cp "$t"/package/lib/* "$FILES/"
@@ -125,6 +131,20 @@ s_inputs() {
   done
   bash scripts/project-inputs.sh lock
 }
+s_unpack() {
+  local n
+  for n in query hono effect zod ts-pattern; do
+    [[ -z $(ls -A "$R/target/project-inputs/$n/source" 2> /dev/null) ]] || continue
+    mkdir -p "$R/target/project-inputs/$n"
+    unsquashfs -quiet -no-progress -force -dest "$R/target/project-inputs/$n/source" "$D/images/$n.sqfs"
+  done
+}
+s_old() {
+  [[ -f $D/old-known.json.gz ]] || python3 "$HERE/known.py" save
+  rm -rf "$D/runs" "$D/baseline" "$D/bins" "$ROOT/compat-backlog/np-suite" "$ROOT/ls-oracle/battery"/{golden,results} "$ROOT/tests2/api"/{golden,results}
+  mkdir -p "$D"/{runs,baseline,bins}
+}
+s_known() { python3 "$HERE/known.py" match; }
 s_pin() {
   python3 - "$R/UPSTREAM.json" $PIN "$ORACLE" <<'PY'
 import hashlib, json, sys
@@ -156,7 +176,7 @@ PY
   for b in b1 b2; do python3 "$g/lsp_battery.py" build --battery $b --out "$ROOT/ls-oracle/battery"; done
   python3 "$g/lsp_battery_edits.py" build --out "$t"
   python3 "$g/lsp_battery_fixes.py" build --out "$t"
-  GOTOOLCHAIN=go1.27.1 CGO_ENABLED=0 python3 "$HERE/fourslash_import.py" record --go "$TS/tsc" --out "$rec" --jobs 12
+  python3 "$HERE/fourslash_import.py" record --go "$TS/tsc" --out "$rec" --jobs 12
   python3 "$HERE/fourslash_import.py" convert --rec "$rec" --out "$t/fourslash"
   python3 "$HERE/recover_traces.py" "$t"
 }
@@ -196,32 +216,23 @@ go_answers() {
 s_golden-embed() { go_answers "$ORACLE"; }
 s_golden-files() { go_answers "$FILES/tsc"; }
 s_golden() { s_golden-embed && s_golden-files; }
-# baseline_runs BIN LABEL: replaces the baseline with 3 runs of BIN.
+# baseline_runs BIN LABEL NAME COMMIT: replaces the baseline of this kind of binary with 2 runs of BIN.
 baseline_runs() {
-  : "${MAIN_COMMIT:?set MAIN_COMMIT to the commit of main that the binary is built from}"
   local n l
   for n in 1 2 3; do
     l=$2$n
     rm -rf "$D/runs/$l" "$ROOT/ls-oracle/battery/results/$l" "$ROOT/tests2/api/results/$l" "$ROOT/compat-backlog/np-suite/$l"
   done
-  for n in 1 2 3; do python3 "$HERE/run.py" baseline --bin "$1" --label "$2$n" --commit "$MAIN_COMMIT"; done
+  mkdir -p "$D/baseline"
+  python3 "$HERE/run.py" baseline --bin "$1" --label "${2}1" --name "$3" --commit "$4" --new
+  python3 "$HERE/run.py" baseline --bin "$1" --label "${2}2" --name "$3" --commit "$4"
   rm -f "$FILES/cand-$2"*
 }
-s_baseline() {
-  # The build tree of `lsp-api.sh --tree`, with a warm target. On a new box: a clean clone of main.
-  local c=$H/cand
-  [[ -d $c ]] || git clone -q "$R" "$c"
-  (cd "$c" && RUSTUP_TOOLCHAIN=1.95.0 TS_CARGO_NIGHTLY=0 TS_CARGO_INCREMENTAL=0 \
-    scripts/run-cargo-capped.sh build --release --locked -p ts_goport --bin tsgo)
-  rm -f "$D/baseline/embedded.json"
-  mkdir -p "$D/baseline"
-  baseline_runs "$c/target/release/tsgo" main-r
-}
-s_baseline-files() {
-  : "${MAIN_TSC:?set MAIN_TSC to the shipped tsc of main}"
-  rm -f "$D/baseline/files.json"
-  mkdir -p "$D/baseline"
-  baseline_runs "$MAIN_TSC" main-files-r
+s_baseline() { baseline_runs "$ORACLE" go-r Go "$COMMIT"; }
+s_baseline-files() { baseline_runs "$FILES/tsc" go-files-r Go "$COMMIT"; }
+s_baseline-ours() {
+  : "${OURS_TSC:?set OURS_TSC to a build of ours}" "${OURS_COMMIT:?set OURS_COMMIT to its commit}"
+  baseline_runs "$OURS_TSC" ours-r ours "$OURS_COMMIT"
 }
 s_pack() {
   local i=$R/target/project-inputs m=$D/images n
@@ -236,13 +247,14 @@ s_pack() {
   [[ ! -d $H/go ]] || chmod -R u+w "$H/go"
   rm -rf "$i" "$TS" "$H/go" "$H/.cache" "$H/.npm" "$H/.bun" "$D/fourslash-rec" \
     "$H/.explore/repos"/{TanStack__query,honojs__hono,Effect-TS__effect,gvergnaud__ts-pattern,colinhacks__zod} \
-    "$ROOT/ls-oracle/battery/results"/main*-r[23]/responses "$ROOT/tests2/api/results"/main*-r[23]/responses
+    "$ROOT/ls-oracle/battery/results"/*-r[23]/responses "$ROOT/tests2/api/results"/*-r[23]/responses
   mkdir -p "$i" "$TS"
   ls -la "$m"
 }
 
 ALL=(env rust go repos node npm inputs pin lsp api golden baseline baseline-files pack)
-[[ $1 != all ]] || set -- "${ALL[@]}"
+NEXT=(unpack go npm old pin lsp api known golden baseline baseline-files pack)
+case $1 in all) set -- "${ALL[@]}" ;; next) set -- "${NEXT[@]}" ;; esac
 for s in "$@"; do
   declare -F "s_$s" > /dev/null || { echo "unknown stage $s" >&2; exit 2; }
   t=$SECONDS

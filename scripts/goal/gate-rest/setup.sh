@@ -38,7 +38,8 @@ s_go() {
     git -C "${TS%/tsc}" fetch -q --depth 1 --no-tags https://github.com/microsoft/TypeScript.git $COMMIT
     git -C "${TS%/tsc}" checkout -q --detach FETCH_HEAD
   fi
-  (cd "$TS" && go build -o "$G/go/embed/tsc" ./cmd/tsc)
+  # The version of the npm build, as our tsc has it: it is in the text of tsc -b and in the build info.
+  (cd "$TS" && go build -ldflags "-X $(go list ./internal/core).version=$NPM" -o "$G/go/embed/tsc" ./cmd/tsc)
   npm=$(mktemp -d)
   (cd "$npm" && npm pack @typescript/typescript-linux-x64@$NPM --silent > /dev/null && tar -xzf ./*.tgz)
   rm -rf "$G/go/files"

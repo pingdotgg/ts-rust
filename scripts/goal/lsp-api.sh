@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# LSP, API, np-suite and editor checks of one tsgo build against Go (typescript@7.1.0-beta, pin 3e9236361fa9) and
-# against main, on a Boat box made from the snapshot `goal-lsp`. Everything on the box comes from public sources.
+# LSP, API, np-suite and editor checks of one tsgo build against Go, on a Boat box made from the snapshot `goal-lsp72`. The Go
+# version is the `target` of UPSTREAM.json (typescript@7.2.0-dev.20261208.1). Everything on the box comes from public sources.
 #
 # usage: scripts/goal/lsp-api.sh --bin TSGO  [options]   check a linux-x64 binary: a tsgo build, or the shipped tsc
 #        scripts/goal/lsp-api.sh --tree DIR  [options]   push the worktree DIR, build tsgo on the box, check it
@@ -16,38 +16,43 @@
 # hosts differs by a factor of 2. --tree adds 1 to 2 min for the build
 #
 # What runs (box side: scripts/goal/lsp-api/run.py, which has the exact rules):
-#   LSP     lsp_oracle.py: 6 batteries, 248,498 requests. Quick: 43,310 (b1, b4 and b5 on Query core, all fourslash,
+#   LSP     lsp_oracle.py: 6 batteries, 248,873 requests. Quick: 43,685 (b1, b4 and b5 on Query core, all fourslash,
 #           all small cases)
-#   API     api_oracle.py: the 13 batteries of candidate.sh, 699,213 requests. 519,616 of them are skipped, for Go
-#           too: they need an earlier answer that is empty or of another kind. So about 179,600 are compared.
-#           Quick: the 9 small ones, 61,840 requests, 17,720 compared
-#   np      np-suite.sh: the 966 TypeScript API client tests of the pin
+#   API     api_oracle.py: the 13 batteries of candidate.sh, 706,204 requests. 517,068 of them are skipped, for Go
+#           too: they need an earlier answer that is empty or of another kind. So about 189,100 are compared.
+#           Quick: the 9 small ones, 66,646 requests, 22,037 compared
+#   np      np-suite.sh: the 1,267 TypeScript API client tests of the pin (`test:only` without wasm and browser)
 #   editor  ls_edit_bench.py as gate.sh runs it: memory and answers of 8 editor sessions. Quick: the long one on Query
-# The script sees which kind of binary it gets. A binary with embedded libs is compared with Go built from source and
-# with main's tsgo. The shipped tsc (libs in files beside it) is compared with the tsc of npm typescript@7.1.0-beta and
-# with main's shipped tsc.
+# The script sees which kind of binary it gets. A binary with embedded libs is compared with Go built from source, the
+# shipped tsc (libs in files beside it) with the tsc of npm.
 #
 # Verdict, printed last and saved as verdict.txt and verdict.json:
-#   PASS (exit 0)   no request or test that main gets right is lost, and the editor memory is within its limits
-#   FAIL (exit 1)   a loss that repeats, or a binary that does not start
-#   CHECK (exit 3)  only losses that did not repeat or that main has too in a repeat, and answers that are new where
-#                   main is not equal to Go. Read the listed rows
+#   PASS (exit 0)   every request that Go answers the same way each time has Go's answer, every np test passes, and the
+#                   editor memory is within its limits. Differences that main had at the last version too (`known`) and
+#                   answers that Go varies on (`Go varies`) are listed, but not judged
+#   FAIL (exit 1)   a difference that repeats, or a binary that does not start
+#   CHECK (exit 3)  only differences that did not repeat. Read the listed rows
 #   exit 2          a tool, the build or the box failed: no verdict
+# lost-lsp.json and lost-api.json in the results list every lost request with its battery, trace, event and method.
 # Look at one lost request on the box (use --keep), in /home/theo/Code/sandbox/ts-rust after . /home/theo/lsp-api/env.sh:
 #   python3 scripts/goport/lsp_oracle.py show --out-root target/continuation-r97-goport/ls-oracle/battery \
 #     --label LABEL --battery B --trace T --event N        (API: api_oracle.py show, without --out-root)
 #
-# New baseline (main moved), about 1 h 30 min. MAIN is a worktree of main, TSC its shipped tsc:
-#   scripts/goal/lsp-api.sh --tree MAIN --keep --label new-main     (it shows what main itself changed)
-#   boat scp TSC ID:/home/theo/lsp-api/main-tsc
-#   boat extend ID --hours 3
-#   boat exec ID --timeout 0 -- '. /home/theo/lsp-api/env.sh; MAIN_COMMIT=SHA MAIN_TSC=/home/theo/lsp-api/main-tsc
-#     bash /home/theo/Code/sandbox/ts-rust/scripts/goal/lsp-api/setup-box.sh baseline baseline-files pack'
-#   boat snapshot ID goal-lsp
+# The base is Go itself. When a build of ours is good enough, it can be the base: then each request that this build gets right
+# is protected, and all its other answers are compared too. About 40 min for one kind of binary (TSC: a tsgo with embedded libs,
+# or a shipped tsc):
+#   scripts/goal/lsp-api.sh --bin TSC --keep --label new-base     (it shows what this build does not get right)
+#   boat scp TSC ID:/home/theo/lsp-api/ours && boat extend ID --hours 3
+#   boat exec ID --timeout 0 -- '. /home/theo/lsp-api/env.sh; OURS_COMMIT=SHA OURS_TSC=/home/theo/lsp-api/ours
+#     bash /home/theo/Code/sandbox/ts-rust/scripts/goal/lsp-api/setup-box.sh baseline-ours pack'
+#   boat snapshot ID goal-lsp72
+# The next Go version: scripts/goal/lsp-api/setup-box.sh next (help text there), on a box from this snapshot.
 # The snapshot from nothing: scripts/goal/lsp-api/setup-box.sh (help text there).
 set -euo pipefail
 export PATH="$HOME/.local/bin:$HOME/.ascii/bin:$PATH"
 repo=$(cd "$(dirname "$0")/../.." && pwd)
+main=$(dirname "$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir)") # results go to the main checkout
+snap=goal-lsp$(python3 "$repo/scripts/upstream/pin.py" show target | jq -er .boat) || { echo "lsp-api.sh: no snapshots for this Go version" >&2; exit 2; }
 bin='' tree='' quick='' label='' box='' keep=0 out='' profile=release
 usage() { sed -n '2,/^set -euo/p' "$repo/scripts/goal/lsp-api.sh" | sed '$d; s/^# \{0,1\}//'; }
 die() { echo "lsp-api.sh: $*" >&2; exit 2; }
@@ -70,7 +75,7 @@ done
 [[ $profile == release || $profile == goport ]] || die "--profile is release or goport"
 if [[ -z $label ]]; then label=$(basename "$(realpath "${tree:-$bin}")")-$(date +%m%d-%H%M%S); fi
 [[ $label =~ ^[A-Za-z0-9._-]+$ ]] || die "a label has letters, digits, '.', '_' and '-' only"
-out=${out:-$repo/target/goal/evidence/lsp-api/$label}
+out=${out:-$main/target/goal/evidence/lsp-api/$label}
 [[ ! -e $out ]] || die "$out exists"
 
 start=$SECONDS made=''
@@ -90,7 +95,7 @@ on_box() {
 }
 
 if [[ -z $box ]]; then
-  box=$(boat new --name "goal-lsp-$label" --type xlarge --from goal-lsp --ttl 10800 --json | jq -r 'select(.event == "ready").id')
+  box=$(boat new --name "goal-lsp-$label" --type xlarge --from "$snap" --ttl 10800 --json | jq -r 'select(.event == "ready").id')
   [[ $box == bx_* ]] || die "no box"
   made=1
   say "box $box ready"
@@ -109,7 +114,7 @@ boat scp "$stage/up.tgz" "$box:/tmp/lsp-api-$label.tgz" --json > /dev/null
 on_box "set -e; d=/home/theo/lsp-api/bins/$label; mkdir -p \$d; tar -C \$d -xzf /tmp/lsp-api-$label.tgz; rm /tmp/lsp-api-$label.tgz
   rm -rf /home/theo/Code/sandbox/ts-rust/scripts/goal/lsp-api; mv \$d/goal/lsp-api /home/theo/Code/sandbox/ts-rust/scripts/goal/lsp-api; rmdir \$d/goal" || die "upload failed"
 if [[ -n $tree ]]; then
-  # The box has a warm build of main in /home/theo/cand. The old sources go first (a push does not delete), and every
+  # The box has a warm build of this repo in /home/theo/cand. The old sources go first (a push does not delete), and every
   # pushed file gets a new time, so cargo cannot take an old build for a file with an older time.
   on_box 'cd /home/theo/cand && find . -mindepth 1 -maxdepth 1 ! -name target ! -name .git -exec rm -rf {} +' || die "cannot clear the box tree"
   boat push "$box" "$tree" --to /home/theo/cand --json > /dev/null || die "push failed"

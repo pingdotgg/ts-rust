@@ -779,6 +779,11 @@ def error_class(err) -> str:
     return "other"
 
 
+def error_text(resp):
+    # Go json v2 picks "cannot" or "unable to" at random for each process (go-json-experiment errors.go:318).
+    return canon(resp).replace("json: unable to ", "json: cannot ")
+
+
 def classify(golden_rec, run_rec, flaky_ev):
     """Returns (class, sub, pointer) for one request."""
     rs = run_rec.get("status")
@@ -790,7 +795,7 @@ def classify(golden_rec, run_rec, flaky_ev):
     if sub is not None and sub.startswith("unported:"):
         return "goport_error", sub, None
     if gs == "error":
-        if rs == "error" and canon(g_resp) == canon(r_resp):
+        if rs == "error" and error_text(g_resp) == error_text(r_resp):
             return "oracle_error_same", None, None
         return "oracle_error_diff", sub, None
     if rs == "error":

@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""Box side of scripts/goal/lsp-api.sh (Boat snapshot `goal-lsp`): checks one tsgo binary against Go and main.
+"""Box side of scripts/goal/lsp-api.sh (Boat snapshot `goal-lsp72`): checks one tsgo binary against Go.
 
 usage: run.py check    --bin TSGO --label L [--quick]
-       run.py baseline --bin TSGO --label L [--commit SHA]   run everything and add L to the baseline (3 runs of main)
+       run.py baseline --bin TSGO --label L --name NAME [--commit SHA] [--new]
+                       run everything and add L to the runs of the base. --new: remove the old base of this kind first
+       run.py varies   --label L     L is a run of Go itself (`check` with Go's binary): add what it varied on to the list
 
-Two kinds of binaries, each with its own Go binary, Go answers and baseline, because the lib URIs in the answers differ:
+Two kinds of binaries, each with its own Go binary, Go answers and base, because the lib URIs in the answers differ:
   embedded  a normal tsgo build: libs in the binary (bundled:///libs/...). Go: built from source at the pin
   files     the shipped tsc (cargo feature noembed): it reads lib.*.d.ts from its own folder. Go: the linux-x64 tsc of
-            npm typescript@7.1.0-beta. All of them run from one folder, so their lib URIs are equal
+            npm. All of them run from one folder, so their lib URIs are equal
 
 Parts, each with the repo's own unchanged tool:
   LSP     lsp_oracle.py check on b1, b2, b4, b5, fourslash and recover (requests that make Go panic, recover_traces.py):
@@ -17,22 +19,27 @@ Parts, each with the repo's own unchanged tool:
   editor  ls_edit_bench.py as gate.sh runs it (typing-paced, errfix-paced, imports, long on Query core and Hono):
           memory and answers of an editor session against Go. Latency is printed, not judged
 
-Verdict. Base: the baseline runs of main. A request is protected when any base run gives Go's answer
-(oracle-compare.py: `same` or `oracle_error_same`). Requests that Go itself varies on are not protected.
-A lost request runs again twice, with the candidate and with main:
-  LOST         the loss repeats, and main keeps the answer in both of its runs
-  not steady   the candidate gives the answer in both repeats, or main loses it too
-Every answer is also compared with main's own answers. A request that is not protected is `changed` when the candidate
-gives none of main's answers (base runs and two more) in any of its three runs. Go varies there or main is not equal
-to Go, so a person must look at it.
-Known: requests where the base runs of main do not agree with each other. They are listed and not judged.
+Verdict. The base is some runs of one binary. With the name `Go` it is Go itself: then the binary must give Go's answer to each
+request that Go answers the same way each time. A request is protected when a base run gives the recorded Go answer
+(oracle-compare.py: `same` or `oracle_error_same`). Requests that Go varies on are not protected.
+A lost request runs again twice, with the candidate and with the base binary (not when many traces have one):
+  LOST         the loss repeats, and the base keeps the answer in both of its runs
+  not steady   the candidate gives the answer in both repeats, or the base (ours) loses it too
+  Go varies    with the base Go: the request is in baseline/varies.json (a run of Go, of any kind of binary, gave another answer than
+               the recorded one), or a repeat of Go gives another answer. Listed, not judged. On Hono Go varies on about 30 new
+               completions in each run: names from a file with `declare module "../.."` come from `..` or from their own file
+Known: the request is in baseline/known.json (known.py): a difference that main had at the last version too. Not judged.
+With a base of our own the known ones are the requests where its runs do not agree, and every answer is also compared with its
+answers. A request that is not protected is `changed` when the candidate gives none of the base's answers (base runs and two
+more) in any of its three runs. Go varies there or the base is not equal to Go, so a person must look at it.
 np: a test that passed in a base run must pass (one repeat).
 Editor: rss, growth and answers (no error, crash or timeout) must be within the limits of the bench (one repeat).
-Where main itself is over a limit, the candidate must stay within main's worst run plus 10%. More answers unlike Go
-than in any base run is `changed`, if a repeat with main beside it, against the same Go session, shows an answer that
-main does not give. (Go varies: in hono/long its auto-import completions at edits 60 and 160 are `.` in some runs.)
+Where a base of our own is over a limit, the candidate must stay within its worst run plus 10%. More answers unlike Go
+than in any base run is `changed`, if a repeat with the base beside it, against the same Go session, shows an answer that
+the base does not give. (Go varies: in hono/long its auto-import completions at edits 60 and 160 are `.` in some runs.)
 Exit: 0 PASS, 1 FAIL, 3 CHECK (only not steady losses and changed answers: read them), 2 a tool failed.
-Output: /home/theo/lsp-api/runs/<label>/ verdict.txt, verdict.json, compare-*.json, editor/, np results, logs.
+Output: /home/theo/lsp-api/runs/<label>/ verdict.txt, verdict.json, lost-lsp.json and lost-api.json (all lost requests),
+compare-*.json, editor/, np results, logs.
 """
 import argparse
 import collections
@@ -53,10 +60,12 @@ import traceback
 REPO = "/home/theo/Code/sandbox/ts-rust"
 ROOT = f"{REPO}/target/continuation-r97-goport"
 DATA = "/home/theo/lsp-api"
-PIN = "3e9236361fa9"
+VARIES = f"{DATA}/baseline/varies.json"
+with open(f"{REPO}/UPSTREAM.json", encoding="utf-8") as pins:
+    PIN = json.load(pins)["current"]
 TS_DIR = f"/home/theo/.explore/repos/microsoft__TypeScript@{PIN}"
 FILES = f"{DATA}/files/lib"
-# go: the Go binary, main: the baseline binary, base: the record of its runs
+# go: the Go binary, main: the binary of the base, base: the record of its runs
 KINDS = {
     "embedded": {"go": f"/home/theo/.local/bin/tsgo-oracle-{PIN}", "main": f"{DATA}/baseline/tsgo", "base": f"{DATA}/baseline/embedded.json"},
     "files": {"go": f"{FILES}/tsc", "main": f"{FILES}/main", "base": f"{DATA}/baseline/files.json"},
@@ -86,6 +95,7 @@ EDITOR = ["query-core", "hono"], ["typing-paced", "errfix-paced", "imports", "lo
 EDITOR_QUICK = ["query-core"], ["long"]
 JUDGED = ("rss", "growth", "answers")  # as gate.sh EDITOR_LIMITS
 PROTECTED = ("same", "oracle_error_same")
+DIVERGENT = ("diff", "id_only", "oracle_error_diff", "goport_error", "crash", "timeout", "oracle_crash")
 MAX_REPEAT_TRACES = 25
 
 
@@ -303,6 +313,8 @@ def changed_answers(run, kind, base):
     the base runs already have different answers."""
     new, mains = answers(kind, run.label), [answers(kind, x) for x in base["labels"]]
     rows = []
+    if base["name"] == "Go":  # another run of Go gives other answers there
+        return rows
     for name, events in new.items():
         old = [m.get(name, {}) for m in mains]
         odd = [e for e, h in events.items() if {m.get(e) for m in old} != {h} and len({m.get(e) for m in old}) == 1]
@@ -316,27 +328,67 @@ def changed_answers(run, kind, base):
     return rows
 
 
+def add_varies(label):
+    """Adds the requests that this run of Go answered in another way than the recorded answer to the list."""
+    found = read_json(VARIES) if os.path.exists(VARIES) else {"runs": [], "lsp": {}, "api": {}}
+    for kind in ("lsp", "api"):
+        root, before = f"{results(kind, label)}/traces", sum(map(len, found[kind].values()))
+        for d, _, files in os.walk(root):
+            for f in files:
+                name = os.path.relpath(os.path.join(d, f), root)[:-len(".json")]
+                if bad := {str(e.get("i", e.get("event"))) for e in read_json(f"{d}/{f}")["events"] if e["class"] in DIVERGENT}:
+                    found[kind][name] = sorted(bad | set(found[kind].get(name, [])))
+        print(f"{label}: Go varies on {sum(map(len, found[kind].values()))} {kind} requests, {sum(map(len, found[kind].values())) - before} of them new")
+    found["runs"] = sorted({*found["runs"], label})
+    write_json(VARIES, found)
+
+
+def lost_in(kind, labels, label, name):
+    """The requests of one trace that a base run gets right and the new run does not."""
+    bases, new = ([classes(kind, x, *name.split("/", 1)) for x in xs] for xs in (labels, [label]))
+    lost = [e for e in dict.fromkeys(e for b in bases for e in b) if any(b.get(e) in PROTECTED for b in bases) and new[0].get(e) not in PROTECTED]
+    if not lost:
+        return []
+    path = f"{results(kind, labels[0])}/traces/{name}.json"
+    methods = {str(e.get("i", e.get("event"))): e.get("method") for e in read_json(path)["events"]} if os.path.exists(path) else {}
+    battery, trace = name.split("/", 1)
+    return [{"battery": battery, "trace": trace, "event": e, "method": methods.get(e), "base": next(b[e] for b in bases if b.get(e) in PROTECTED),
+             "new": new[0].get(e, "absent"), "bases": [b.get(e, "absent") for b in bases]} for e in lost]
+
+
+def lost_rows(run, kind, base):
+    names = set()
+    for label in base["labels"]:
+        for battery in (QUICK if run.quick else BATTERIES)[kind]:
+            root = f"{results(kind, label)}/traces"
+            names |= {os.path.relpath(os.path.join(d, f), root)[:-len(".json")] for d, _, files in os.walk(f"{root}/{battery}") for f in files}
+    names = sorted(names)
+    with concurrent.futures.ProcessPoolExecutor() as pool:
+        return [r for rows in pool.map(lost_in, *zip(*((kind, base["labels"], run.label, n) for n in names)), chunksize=16) for r in rows]
+
+
 def compare_oracle(run, kind, base):
-    """The compare with the base, then two repeats of each lost trace with the candidate and with main."""
+    """The compare with the base, then two repeats of each lost trace with the candidate and with the base."""
     out = f"{run.dir}/compare-{kind}.json"
     call([sys.executable, "scripts/goport/oracle-compare.py", *base_dirs(kind, base["labels"], run),
           results(kind, run.label), "--kind", kind, "--out", out], f"{run.dir}/logs/compare.log", ok=(0, 1))
     doc = read_json(out)
-    total, rows = doc["total"], doc["lostFirst"]
+    rows, changed = lost_rows(run, kind, base), changed_answers(run, kind, base)
     summary = read_json(f"{results(kind, run.label)}/summary.json")
-    changed = changed_answers(run, kind, base)
-    found = {"total": total, "requests": doc["new"]["requests"], "lost": [], "unsteady": [], "changed": [], "known": [], "more": 0,
+    found = {"total": doc["total"], "requests": doc["new"]["requests"], "lost": [], "unsteady": [], "changed": [], "known": [], "varies": [],
              "crashExits": sum(b.get("crashExits", 0) for b in summary["batteries"].values())}
-    count = total["lost"] + total["unrun"] + total["absent"]
-    for r in rows:
-        r["bases"] = [classes(kind, x, r["battery"], r["trace"]).get(r["event"], "absent") for x in base["labels"]]
-    if count <= len(rows):
+    if base["name"] == "Go":
+        known = read_json(f"{DATA}/baseline/known.json")[run.kind][kind] if os.path.exists(f"{DATA}/baseline/known.json") else {}
+        found["known"] = [r for r in rows if r["event"] in known.get(f"{r['battery']}/{r['trace']}", {})]
+        varies = read_json(VARIES)[kind]
+        found["varies"] = [r for r in rows if r not in found["known"] and r["event"] in varies.get(f"{r['battery']}/{r['trace']}", ())]
+    else:
         found["known"] = [r for r in rows if any(c not in PROTECTED for c in r["bases"])]
-        rows = [r for r in rows if r not in found["known"]]
-        count = len(rows)
+    rows = [r for r in rows if r not in found["known"] and r not in found["varies"]]
+    write_json(f"{run.dir}/lost-{kind}.json", rows)
     traces = sorted({(r["battery"], r["trace"]) for r in rows + changed})
-    if count > len(rows) or len(traces) > MAX_REPEAT_TRACES:
-        found.update(lost=rows, more=count - len(rows), changed=changed)  # a broad change: no repeat needed
+    if len(traces) > MAX_REPEAT_TRACES:
+        found.update(lost=rows, changed=changed)  # a broad change: no repeat needed
         return found
     # A label holds one trace: lsp_oracle.py never adds to the results of a battery.
     label = {(t, side, n): f"{run.label}-{side}{n}-{i}" for i, t in enumerate(traces) for side in ("again", "main") for n in (1, 2)}
@@ -346,8 +398,9 @@ def compare_oracle(run, kind, base):
         t = (r["battery"], r["trace"])
         again, main = ([classes(kind, label[t, side, n], *t).get(r["event"], "absent") for n in (1, 2)] for side in ("again", "main"))
         r.update(again=again, main=main)
-        steady = all(c in PROTECTED for c in main) and any(c not in PROTECTED for c in again)
-        found["lost" if steady else "unsteady"].append(r)
+        steady = all(c in PROTECTED for c in main)
+        lost = steady and any(c not in PROTECTED for c in again)
+        found["lost" if lost else "varies" if base["name"] == "Go" and not steady else "unsteady"].append(r)
     for r in changed:
         t, name = (r["battery"], r["trace"]), f"{r['battery']}/{r['trace']}"
         ours, mains = ({answers(kind, x).get(name, {}).get(r["event"]) for x in [*first, *(label[t, side, n] for n in (1, 2))]}
@@ -408,7 +461,7 @@ FIELD = {"rss": "rssAdded", "growth": "growthMiBPerEdit"}
 
 
 def over(found, key, base):
-    """The judged limits that a session breaks, with main's allowance."""
+    """The judged limits that a session breaks, with the allowance of a base of our own."""
     bad = []
     for name in JUDGED:
         ok, text = found["limits"].get(name, (True, ""))
@@ -419,7 +472,7 @@ def over(found, key, base):
         value = found["rust"].get(FIELD.get(name)) if name in FIELD else None
         if worst is not None and value is not None and value <= worst * 1.1:
             continue
-        bad.append(f"{name} {text}" + (f", main {worst:.2f}" if worst is not None else ""))
+        bad.append(f"{name} {text}" + (f", base {worst:.2f}" if worst is not None else ""))
     return bad
 
 
@@ -429,19 +482,20 @@ def compare_editor(run, _, base):
     projects, scenarios = EDITOR_QUICK if run.quick else EDITOR
     if missing := {(p, s) for p in projects for s in scenarios} - new.keys():  # the bench ends with 1 for a limit and for a crash
         raise ToolFailed(f"editor: no result of {sorted(missing)} (log {run.dir}/logs/editor.log)")
+    ours = [] if base["name"] == "Go" else old
     for key, s in new.items():
         name, mains = "/".join(key), [b[key] for b in old if key in b]
         differ = max(m["differ"] for m in mains)
-        bad = over(s, key, old)
+        bad = over(s, key, ours)
         if bad or s["differ"] > differ:
             out = f"{run.dir}/editor-again-{'-'.join(key)}"
             run.editor([key[0]], [key[1]], out, "--rust", f"main={run.main}")
             again, beside = sessions(out)[key], sessions(out, "main")[key]
-            worse = over(again, key, old)
+            worse = over(again, key, ours)
             if bad:
                 found["lost" if worse else "unsteady"].append(f"{name}: {'; '.join(bad)} | again: {'; '.join(worse) or 'within limits'}")
             elif again["differ"] > beside["differ"] or again["unlike"] - beside["unlike"]:
-                found["changed"].append(f"{name}: {s['differ']} answers unlike Go, again {again['differ']}, main beside it {beside['differ']} "
+                found["changed"].append(f"{name}: {s['differ']} answers unlike Go, again {again['differ']}, the base beside it {beside['differ']} "
                                         f"and at most {differ} before (editor/report.md)")
         found["sessions"][name] = {
             "rssAdded": s["rust"]["rssAdded"], "mainRssAdded": [m["rust"]["rssAdded"] for m in mains], "goRssAdded": s["go"]["rssAdded"],
@@ -462,25 +516,29 @@ def num(values, digits=0):
 def verdict_text(run, base, parts, status):
     libs, go = ("embedded", "source build") if run.kind == "embedded" else ("in files", "npm binary")
     lines = [f"lsp-api {'quick' if run.quick else 'full'} {run.label}: {sha(run.bin)[:12]} ({os.path.getsize(run.bin):,} bytes, libs {libs}) "
-             f"against main {base['commit'][:12]} ({len(base['labels'])} runs) and Go {PIN} ({go})"]
+             f"against Go {PIN} ({go}). Base: {len(base['labels'])} runs of {base['name']} {base['commit'][:12]}"]
     for kind in ("lsp", "api"):
         p, t = parts[kind], parts[kind]["total"]
+        methods = collections.Counter(r["method"] for r in p["lost"])
         lines.append(f"{kind.upper():6} {p['requests']:,} requests: retained {t['retained']:,}, recovered {t['recovered']}, lost {t['lost']}, "
-                     f"unrun {t['unrun']}, absent {t['absent']}; changed {len(p['changed'])}, known {len(p['known'])}; crash exits {p['crashExits']}")
+                     f"unrun {t['unrun']}, absent {t['absent']}; of these known {len(p['known'])}; changed {len(p['changed'])}; crash exits {p['crashExits']}")
+        if methods:
+            lines.append(f"       lost and not known: {len(p['lost'])}, in {len({(r['battery'], r['trace']) for r in p['lost']})} traces: "
+                         + ", ".join(f"{m} {n}" for m, n in methods.most_common(12)) + f" (all: lost-{kind}.json)")
     p = parts["np"]
-    lines.append(f"np     {p['tests']} tests: {p['pass']} pass, main {p['base']} pass, lost {len(p['lost'])}")
+    lines.append(f"np     {p['tests']} tests: {p['pass']} pass, base {p['base']} pass, lost {len(p['lost'])}")
     lines.append(f"editor {len(parts['editor']['sessions'])} sessions, over limits {len(parts['editor']['lost'])}")
     for name, s in parts["editor"]["sessions"].items():
-        lines.append(f"       {name}: added {num(s['rssAdded'])} MiB (main {num(s['mainRssAdded'])}, Go {num(s['goRssAdded'])}), "
-                     f"growth {num(s['growth'], 2)} MiB/edit (main {num(s['mainGrowth'], 2)}, Go {num(s['goGrowth'], 2)}), "
-                     f"edit {num(s['editMedianMs'], 1)} ms (Go {num(s['goEditMedianMs'], 1)}), answers unlike Go {s['differ']} (main {num(s['mainDiffer'])})")
+        lines.append(f"       {name}: added {num(s['rssAdded'])} MiB (base {num(s['mainRssAdded'])}, Go {num(s['goRssAdded'])}), "
+                     f"growth {num(s['growth'], 2)} MiB/edit (base {num(s['mainGrowth'], 2)}, Go {num(s['goGrowth'], 2)}), "
+                     f"edit {num(s['editMedianMs'], 1)} ms (Go {num(s['goEditMedianMs'], 1)}), answers unlike Go {s['differ']} (base {num(s['mainDiffer'])})")
     for kind, p in parts.items():
-        for name, title in (("lost", "LOST"), ("unsteady", "not steady"), ("changed", "changed"), ("known", "known (main varies)")):
-            for r in p[name][:15]:
+        for name, title in (("lost", "LOST"), ("unsteady", "not steady"), ("changed", "changed"), ("known", "known"), ("varies", "Go varies")):
+            for r in p.get(name, [])[:15]:
                 text = r if isinstance(r, str) else (f"{r['battery']}/{r['trace']}#{r['event']} {r['method']}: {r['base']} -> {r['new']}"
-                                                     + (f"; again {r['again']}, main {r['main']}" if "again" in r else ""))
+                                                     + (f"; again {r['again']}, base {r['main']}" if "again" in r else ""))
                 lines.append(f"  {title} {kind} {text}")
-            more = len(p[name]) - 15 + (p.get("more", 0) if name == "lost" else 0)
+            more = len(p.get(name, [])) - 15
             if more > 0:
                 lines.append(f"  {title} {kind} ... {more} more")
     lines.append(f"VERDICT: {status} ({round(time.time() - run.started)}s on the box)")
@@ -512,9 +570,10 @@ def cmd_check(args):
 
 def cmd_baseline(args):
     run = Run(args.bin, args.label, False)
-    base = read_json(run.base) if os.path.exists(run.base) else {"libs": run.kind, "labels": [], "sha256": sha(run.bin)}
+    new = args.new or not os.path.exists(run.base)
+    base = {"name": args.name, "libs": run.kind, "labels": [], "sha256": sha(run.bin)} if new else read_json(run.base)
     if base["sha256"] != sha(run.bin):
-        raise ToolFailed(f"{run.base} is of another binary ({base['sha256'][:12]}): remove it first")
+        raise ToolFailed(f"{run.base} is of another binary ({base['sha256'][:12]}): use --new")
     if not base["labels"]:
         shutil.copy2(run.bin, run.main)
     run.all()
@@ -532,7 +591,14 @@ def cmd_baseline(args):
                 count[kind].update(f"{trace['battery']} {e['class']}" for e in trace["events"])
     base.setdefault("classes", {})[run.label] = {k: dict(sorted(v.items())) for k, v in count.items()}
     write_json(run.base, base)
+    if args.name == "Go":
+        add_varies(run.label)
     print(json.dumps({k: base[k] for k in ("libs", "commit", "sha256", "labels", "crashExits")}, indent=1))
+    return 0
+
+
+def cmd_varies(args):
+    add_varies(args.label)
     return 0
 
 
@@ -546,14 +612,17 @@ def main():
         if name == "check":
             p.add_argument("--quick", action="store_true")
         else:
-            p.add_argument("--commit", help="the main commit of the binary")
+            p.add_argument("--name", required=True, help="Go, or a name for a build of ours")
+            p.add_argument("--commit", help="the commit of the binary")
+            p.add_argument("--new", action="store_true")
+    sub.add_parser("varies").add_argument("--label", required=True)
     args = ap.parse_args()
     if not os.path.isdir("/opt/ascii-agent"):
         print("run.py runs on a Boat box only: it writes to the paths of the main checkout", file=sys.stderr)
         return 2
     try:
         with box():
-            return {"check": cmd_check, "baseline": cmd_baseline}[args.cmd](args)
+            return {"check": cmd_check, "baseline": cmd_baseline, "varies": cmd_varies}[args.cmd](args)
     except Dead as e:
         text = f"VERDICT: FAIL ({e})\n"
         with open(f"{DATA}/runs/{args.label}/verdict.txt", "w", encoding="utf-8") as f:
