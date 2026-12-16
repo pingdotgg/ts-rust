@@ -1146,142 +1146,93 @@ const NO_EMIT_LARGE_IMPORTERS: usize = 40;
 const NO_EMIT_LARGE_OPTIONS: &str =
     r#"{"incremental":true,"noEmit":true,"strict":true,"skipLibCheck":true,"types":[]}"#;
 
-/// t3inc1, t3inc3: `tsc -p` with `incremental` and `noEmit` on a project of
-/// 85 files, more than the d.ts walk limit (`affected_files.rs`
-/// `skips_dts_walk`), where 81 files import `src/a.ts` (40 directly). The
-/// steps are in `no_emit_large_steps`. After each step the incremental
-/// output must equal a fresh run of the same files, and a second project
-/// that runs Go's walk (`GOPORT_DTS_WALK_FALLBACK=0`) must report the same.
-/// The two build infos may differ only in `fileInfos`, where the closures
-/// store their versions, until a global change makes every file compute its
-/// d.ts signature.
-// PORT: no Go counterpart; Go always runs the walk.
+/// `tsc -p` with `incremental` and `noEmit` on a project of 85 files, where
+/// 81 files import `src/a.ts` (40 directly). The steps are in
+/// `no_emit_large_steps`. After each step the incremental output must equal
+/// a fresh run of the same files. With threads the d.ts signatures of the
+/// affected files are made in batches (`affected_files.rs`), so the build
+/// info must equal that of `--singleThreaded`, which makes one at a time.
+// PORT: no Go counterpart.
 #[test]
 fn no_emit_large_project_reports_like_fresh_runs() {
     let root = scratch_dir("no-emit-large");
-    let fallback = root.join("fallback");
-    let walk = root.join("walk");
-    for project in [&fallback, &walk] {
+    let threads = root.join("threads");
+    let single = root.join("single");
+    for project in [&threads, &single] {
         write_large_project(project, NO_EMIT_LARGE_OPTIONS);
     }
-    for (step, file, text, errors, fallback_signatures) in no_emit_large_steps() {
-        for project in [&fallback, &walk] {
+    for (step, file, text, errors) in no_emit_large_steps() {
+        for project in [&threads, &single] {
             write(&project.join(file), &text);
         }
-        let incremental = tsgo_no_emit(&fallback, &[], false);
-        let _ = fs::remove_file(fallback.join("fresh.tsbuildinfo"));
-        let fresh = tsgo_no_emit(
-            &fallback,
-            &["--tsBuildInfoFile", "fresh.tsbuildinfo"],
-            false,
-        );
-        let walked = tsgo_no_emit(&walk, &[], true);
+        let incremental = tsgo_no_emit(&threads, &[]);
+        let _ = fs::remove_file(threads.join("fresh.tsbuildinfo"));
+        let fresh = tsgo_no_emit(&threads, &["--tsBuildInfoFile", "fresh.tsbuildinfo"]);
+        let one_thread = tsgo_no_emit(&single, &["--singleThreaded"]);
         let at = root.display();
         assert_eq!(
             incremental, fresh,
             "{step}: incremental and fresh runs in {at}"
         );
-        assert_eq!(
-            walked, incremental,
-            "{step}: Go's walk and the fallback in {at}"
-        );
+        assert_eq!(one_thread, incremental, "{step}: one thread in {at}");
         assert_eq!(
             error_lines(&incremental.stdout).len(),
             errors,
             "{step}: errors\n{}",
             incremental.stdout
         );
-        let fallback_info = read(&fallback.join("tsconfig.tsbuildinfo"));
-        let walk_info = read(&walk.join("tsconfig.tsbuildinfo"));
         assert_eq!(
-            without_file_infos(&fallback_info),
-            without_file_infos(&walk_info),
-            "{step}: build info outside fileInfos in {at}"
+            read(&threads.join("tsconfig.tsbuildinfo")),
+            read(&single.join("tsconfig.tsbuildinfo")),
+            "{step}: build info in {at}"
         );
-        // The build info writes a signature only where it is not the
-        // version. Until the global change, only `a.ts` gets one in the
-        // fallback (`b0.ts` has one importer, so it uses its version); Go's
-        // walk gives one to at least each importer of `a.ts`.
-        let signatures = |info: &str| info.matches("\"signature\":").count();
-        let Some(fallback_signatures) = fallback_signatures else {
-            assert_eq!(fallback_info, walk_info, "{step}: build info in {at}");
-            continue;
-        };
-        assert_eq!(
-            signatures(&fallback_info),
-            fallback_signatures,
-            "{step}: {fallback_info}"
-        );
-        if fallback_signatures > 0 {
-            assert!(
-                signatures(&walk_info) > NO_EMIT_LARGE_IMPORTERS,
-                "{step}: {walk_info}"
-            );
-        }
     }
     let _ = fs::remove_dir_all(&root);
 }
 
 /// The steps of `no_emit_large_project_reports_like_fresh_runs`: (step, file,
-/// its text, error lines, signatures in the fallback's build info). `None`:
-/// the whole build info is Go's, the signatures too.
+/// its text, error lines).
 ///
 /// A change of `Shape` that gives the 40 indirect importers an error, its
 /// revert, an error in `a.ts` that keeps its d.ts, its fix, a second change
 /// of `Shape`, a change of `b0.ts` (only `c0.ts` imports it) that gives
-/// `c0.ts` an error, its revert and a run with no change. Then (t3inc3) a
-/// change of `g.ts`, which affects the global scope, so every file is checked
-/// again and computes its d.ts signature, as in Go; its revert; and an edit
-/// of `a.ts` that keeps its d.ts, which then checks only `a.ts`, as in Go (a
-/// walk skip would store the versions of its closure).
-fn no_emit_large_steps() -> Vec<(&'static str, &'static str, String, usize, Option<usize>)> {
+/// `c0.ts` an error, its revert and a run with no change. Then a change of
+/// `g.ts`, which affects the global scope, so every file is checked again and
+/// computes its d.ts signature; its revert; and an edit of `a.ts` that keeps
+/// its d.ts, which then checks only `a.ts`.
+fn no_emit_large_steps() -> Vec<(&'static str, &'static str, String, usize)> {
     let a = no_emit_large_a;
     let (a_ts, b0_ts, g_ts) = ("src/a.ts", "src/b0.ts", "src/g.ts");
     let wide = 1 + NO_EMIT_LARGE_IMPORTERS;
+    let narrow = "export const v0 = { x: \"0\" };\n";
     vec![
-        ("cold", a_ts, a("x: number", "1"), 1, Some(0)),
-        ("wide change", a_ts, a("x: string", "\"1\""), wide, Some(1)),
-        ("revert", a_ts, a("x: number", "1"), 1, Some(1)),
-        ("error in a.ts", a_ts, a("x: number", "\"1\""), 2, Some(1)),
-        ("fix", a_ts, a("x: number", "1"), 1, Some(1)),
-        (
-            "second wide change",
-            a_ts,
-            a("x: number; y?: number", "1"),
-            1,
-            Some(1),
-        ),
-        (
-            "narrow change",
-            b0_ts,
-            "export const v0 = { x: \"0\" };\n".into(),
-            2,
-            Some(1),
-        ),
-        ("narrow revert", b0_ts, no_emit_large_b(0), 1, Some(1)),
-        ("no change", b0_ts, no_emit_large_b(0), 1, Some(1)),
-        ("global change", g_ts, no_emit_large_g("string"), 2, None),
-        ("global revert", g_ts, no_emit_large_g("number"), 1, None),
-        ("same d.ts", a_ts, a("x: number; y?: number", "2"), 1, None),
+        ("cold", a_ts, a("x: number", "1"), 1),
+        ("wide change", a_ts, a("x: string", "\"1\""), wide),
+        ("revert", a_ts, a("x: number", "1"), 1),
+        ("error in a.ts", a_ts, a("x: number", "\"1\""), 2),
+        ("fix", a_ts, a("x: number", "1"), 1),
+        ("second change", a_ts, a("x: number; y?: number", "1"), 1),
+        ("narrow change", b0_ts, narrow.into(), 2),
+        ("narrow revert", b0_ts, no_emit_large_b(0), 1),
+        ("no change", b0_ts, no_emit_large_b(0), 1),
+        ("global change", g_ts, no_emit_large_g("string"), 2),
+        ("global revert", g_ts, no_emit_large_g("number"), 1),
+        ("same d.ts", a_ts, a("x: number; y?: number", "2"), 1),
     ]
 }
 
-/// t3inc3: an emitting build, `--noEmit` runs, then emitting builds again, on
-/// the project of `no_emit_large_project_reports_like_fresh_runs` with
-/// `declaration` and `outDir` in place of `noEmit`. An emitting build leaves
-/// no file pending, so the `--noEmit` runs must take Go's walk and Go's own
-/// signature of `b0.ts`: else the next build writes more files than Go's
-/// (`c<i>.js` after the change of `Shape`, `c0.js` after the edit of
-/// `b0.ts`). Each run must print what a project that runs Go's walk
-/// (`GOPORT_DTS_WALK_FALLBACK=0`) prints, `--listEmittedFiles` too, and
+/// An emitting build, `--noEmit` runs, then emitting builds again, on the
+/// project of `no_emit_large_project_reports_like_fresh_runs` with
+/// `declaration` and `outDir` in place of `noEmit`. Each run must print what
+/// a project with `--singleThreaded` prints, `--listEmittedFiles` too, and
 /// write the same build info.
-// PORT: no Go counterpart; Go always runs the walk.
+// PORT: no Go counterpart.
 #[test]
 fn no_emit_runs_between_builds_keep_go_emits() {
     let root = scratch_dir("no-emit-between-builds");
-    let fallback = root.join("fallback");
-    let walk = root.join("walk");
-    for project in [&fallback, &walk] {
+    let threads = root.join("threads");
+    let single = root.join("single");
+    for project in [&threads, &single] {
         write_large_project(
             project,
             r#"{"incremental":true,"declaration":true,"outDir":"out","strict":true,"skipLibCheck":true,"types":[]}"#,
@@ -1306,22 +1257,20 @@ fn no_emit_runs_between_builds_keep_go_emits() {
         ("build after both", b0_ts, b0_body, false),
     ];
     for (step, file, text, no_emit) in steps {
-        let args: &[&str] = if no_emit {
-            &["--listEmittedFiles", "--noEmit"]
-        } else {
-            &["--listEmittedFiles"]
-        };
-        let [ours, go] = [(&fallback, false), (&walk, true)].map(|(project, walk)| {
+        let [ours, one_thread] = [&threads, &single].map(|project| {
+            let mut args = vec!["--listEmittedFiles"];
+            args.extend(no_emit.then_some("--noEmit"));
+            args.extend((project == &single).then_some("--singleThreaded"));
             write(&project.join(file), &text);
-            let report = tsgo_no_emit(project, args, walk);
+            let report = tsgo_no_emit(project, &args);
             let stdout = report.stdout.replace(&norm(project), "<project>");
             let info = read(&project.join("out/tsconfig.tsbuildinfo"));
             (stdout, report.status, info)
         });
         let at = root.display();
-        assert_eq!(ours.0, go.0, "{step}: stdout in {at}");
-        assert_eq!(ours.1, go.1, "{step}: exit code in {at}");
-        assert_eq!(ours.2, go.2, "{step}: build info in {at}");
+        assert_eq!(ours.0, one_thread.0, "{step}: stdout in {at}");
+        assert_eq!(ours.1, one_thread.1, "{step}: exit code in {at}");
+        assert_eq!(ours.2, one_thread.2, "{step}: build info in {at}");
     }
     let _ = fs::remove_dir_all(&root);
 }
@@ -1331,7 +1280,7 @@ fn no_emit_runs_between_builds_keep_go_emits() {
 /// `a.ts`, `c<i>.ts` imports `b<i>.ts`, `u.ts` has an error, `g.ts` declares
 /// the global `gv` and `ug.ts` reads it. `d.d.ts` imports `b0.ts`: a file of
 /// the closure of `a.ts` that cannot be emitted, so the build info has no
-/// pending emit for it (t3inc3).
+/// pending emit for it.
 fn write_large_project(project: &Path, options: &str) {
     fs::create_dir_all(project.join("src")).expect("create src");
     write(
@@ -1379,48 +1328,18 @@ fn no_emit_large_g(gv: &str) -> String {
     format!("export const g = 1;\ndeclare global {{\n    var gv: {gv};\n}}\n")
 }
 
-/// Runs `tsgo -p tsconfig.json --pretty false <args>` in `project`, with
-/// `GOPORT_DTS_WALK_FALLBACK=0` when `walk` is true.
-fn tsgo_no_emit(project: &Path, args: &[&str], walk: bool) -> Report {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_tsgo"));
-    command
+/// Runs `tsgo -p tsconfig.json --pretty false <args>` in `project`.
+fn tsgo_no_emit(project: &Path, args: &[&str]) -> Report {
+    let run = Command::new(env!("CARGO_BIN_EXE_tsgo"))
         .args(["-p", "tsconfig.json", "--pretty", "false"])
         .args(args)
-        .current_dir(project);
-    if walk {
-        command.env("GOPORT_DTS_WALK_FALLBACK", "0");
-    }
-    let run = command.output().expect("run tsgo");
+        .current_dir(project)
+        .output()
+        .expect("run tsgo");
     Report {
         stdout: String::from_utf8(run.stdout).expect("tsgo stdout is UTF-8"),
         status: run.status.code().expect("tsgo exited with a code"),
     }
-}
-
-/// `build_info` without the value of its `fileInfos` key, a JSON array.
-fn without_file_infos(build_info: &str) -> String {
-    let key = "\"fileInfos\":";
-    let start = build_info.find(key).expect("build info has fileInfos") + key.len();
-    let bytes = build_info.as_bytes();
-    let mut depth = 0usize;
-    let mut in_string = false;
-    let mut i = start;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'\\' if in_string => i += 1,
-            b'"' => in_string = !in_string,
-            b'[' | b'{' if !in_string => depth += 1,
-            b']' | b'}' if !in_string => {
-                depth -= 1;
-                if depth == 0 {
-                    return format!("{}{}", &build_info[..start], &build_info[i + 1..]);
-                }
-            }
-            _ => {}
-        }
-        i += 1;
-    }
-    panic!("the fileInfos array of the build info does not end");
 }
 
 /// The diagnostic lines of a tsc report.
@@ -1787,9 +1706,9 @@ fn many_references_report_like_fresh_runs() {
     ];
     for (step, file, text, errors) in steps {
         write(&root.join(format!("src/f{file}.ts")), &text);
-        let incremental = tsgo_no_emit(&root, &[], false);
+        let incremental = tsgo_no_emit(&root, &[]);
         let _ = fs::remove_file(root.join("fresh.tsbuildinfo"));
-        let fresh = tsgo_no_emit(&root, &["--tsBuildInfoFile", "fresh.tsbuildinfo"], false);
+        let fresh = tsgo_no_emit(&root, &["--tsBuildInfoFile", "fresh.tsbuildinfo"]);
         let at = root.display();
         assert_eq!(
             incremental, fresh,

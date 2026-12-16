@@ -13,9 +13,8 @@
 #                 contracts-brand   packages/contracts/src/baseSchemas.ts: ThreadId brand "ThreadId" -> "ThreadIdX"
 #                 contracts-field   packages/contracts/src/orchestrationV2.ts: optional field in OrchestrationV2AppThread
 #                 web-global        apps/web/src/browser/HostedBrowserWebview.tsx: a local const in a module
-#                                   with `declare global`, so every file of apps/web is affected (t3inc3).
-#                                   About 2x a cold run: every file makes its d.ts emit, one at a time
-#                                   (PORTING.md, after the noEmit d.ts walk fallback)
+#                                   with `declare global`, so every file of apps/web is affected and
+#                                   makes its d.ts emit
 #   -p PROJECTS project dirs to check, comma separated (default: apps/server for server-config,
 #               packages/contracts for the contracts-* edits, apps/web for web-global). The contracts files
 #               are external library files (found through node_modules) in every other project, so only
@@ -40,9 +39,6 @@
 # emits) and whether incr printed the same diagnostics as a cold run with the edit.
 # The edited files are restored at exit (also on error or Ctrl-C).
 #
-# Go's d.ts walk against the tsc-rs noEmit fallback (affected_files.rs skips_dts_walk)
-# on one tsgo build: GOPORT_DTS_WALK_FALLBACK=0 turns the fallback off. Pass a wrapper script as one
-# <tsc>, e.g. walk=/path/walk.sh with `GOPORT_DTS_WALK_FALLBACK=0 exec /path/tsgo "$@"`.
 # Run it on a quiet machine (a boat sandbox or dbook-lan), not on zbook; compare only cells of one run.
 set -euo pipefail
 

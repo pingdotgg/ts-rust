@@ -319,14 +319,19 @@ impl PendingEmitBatch {
 ///
 /// Each target must name one source file, and no file can be in the batch
 /// twice. With `noEmitOnError` or `noEmit` (#4407) each target runs through
-/// `emit_with`, one at a time, before this returns.
+/// `emit_with`, one at a time, before this returns, but not the emits for
+/// the signatures of the builder: these options do not stop them.
 pub fn start_emit_batch_with(
     targets: Vec<EmitOptions>,
     wrap: fn(&dyn Fn() -> EmitResult) -> EmitResult,
 ) -> PendingEmitBatch {
     // #4407: with `noEmit`, `handle_no_emit_options` returns a result for
     // a target too.
-    if options().no_emit_on_error.is_true() || options().no_emit.is_true() {
+    let can_stop =
+        |target: &EmitOptions| !target.force_emit && target.emit_only != EmitOnly::BuilderSignature;
+    if (options().no_emit_on_error.is_true() || options().no_emit.is_true())
+        && targets.iter().any(can_stop)
+    {
         return PendingEmitBatch(PendingBatch::Done(
             targets
                 .into_iter()
@@ -335,9 +340,8 @@ pub fn start_emit_batch_with(
         ));
     }
 
-    // Without `noEmit` and `noEmitOnError`, `handle_no_emit_options`
-    // returns None, so `emit_with` of one target is only the emit of its 0
-    // or 1 file.
+    // Here `handle_no_emit_options` returns None, so `emit_with` of one
+    // target is only the emit of its 0 or 1 file.
     let mut files = Vec::new();
     let mut has_file = Vec::with_capacity(targets.len());
     let mut file_targets: FxHashMap<Node, EmitterOptions> = FxHashMap::default();
