@@ -15,8 +15,8 @@ const BASE_CONSTRAINT_FLAGS: TypeFlags = TypeFlags::INSTANTIABLE_NON_PRIMITIVE
     .union(TypeFlags::STRING_MAPPING)
     .union(TypeFlags::INDEX);
 
-/// The first level at which Go `getResolvedBaseConstraint` tests if the
-/// identity of the type is on the stack.
+/// The first level at which Go `getResolvedBaseConstraint` tests if the type
+/// repeats one on the stack.
 const TESTED_LEVEL: usize = 10;
 
 /// The depth of a base constraint whose chain was cut.
@@ -35,11 +35,12 @@ fn has_base_constraint(t: TypeId) -> bool {
     )
 }
 
-/// A chain of base constraints: Go `stack []RecursionId`.
+/// A chain of base constraints: Go `stack []baseConstraintFrame`.
 #[derive(Default)]
 struct ConstraintChain {
+    /// The recursion identity and the type of each level.
     // PERF: at most 50 deep and usually short, so it lives on the call stack.
-    stack: SmallVec<[RecursionId; 16]>,
+    stack: SmallVec<[(RecursionId, TypeId); 16]>,
     /// The deepest level below the open step, or `CUT` and more when the
     /// chain was cut there.
     deepest: usize,
@@ -784,10 +785,13 @@ impl Checker {
         Name::from(INTERNAL_SYMBOL_NAME_MISSING)
     }
 
-    // Go: checker/checker.go:27970 isStringIndexSignatureOnlyTypeWorker
+    // Go: checker/checker.go:28416 isStringIndexSignatureOnlyTypeWorker
     pub fn is_string_index_signature_only_type_worker(&mut self, t: TypeId) -> bool {
         let flags = t.flags();
         (flags.intersects(TypeFlags::OBJECT)
+            && !t
+                .object_flags()
+                .intersects(ObjectFlags::CLASS_OR_INTERFACE | ObjectFlags::REFERENCE)
             && !self.is_generic_mapped_type(t)
             && self.lazy_properties_of_type(t).is_empty()
             && self.get_index_infos_of_type(t).len() == 1
@@ -937,7 +941,29 @@ impl Checker {
         TypeId::NIL
     }
 
-    // Go: checker/checker.go:28052 getResolvedBaseConstraint
+    // repeatsInBaseConstraintWalk reports whether the candidate type shares a
+    // recursion identity with a frame on stack and has an equal or higher type ID.
+    // Type IDs are assigned in creation order: expanding instantiations
+    // (Foo<T> -> Foo<Foo<T>>) create types with higher IDs, while walking into
+    // component types with the same identity, such as the object type of an
+    // indexed access (T["a"]["a"] -> T["a"]), moves to lower IDs and terminates.
+    // Go: checker/checker.go:28511 repeatsInBaseConstraintWalk
+    #[cold]
+    #[inline(never)]
+    fn repeats_in_base_constraint_walk(
+        &self,
+        identity: RecursionId,
+        t: TypeId,
+        chain: &ConstraintChain,
+    ) -> bool {
+        let same: SmallVec<[TypeId; 16]> = (chain.stack.iter())
+            .filter(|level| level.0 == identity)
+            .map(|level| level.1)
+            .collect();
+        self.is_newer_than_one_of(t, &same)
+    }
+
+    // Go: checker/checker.go:28520 getResolvedBaseConstraint
     // The call with a nil stack: `t` is the start of a chain.
     pub fn get_resolved_base_constraint(&mut self, t: TypeId) -> TypeId {
         // PERF: most calls end here, before a chain is made.
@@ -1182,13 +1208,15 @@ impl Checker {
         // nesting, so it is effectively just a safety stop.
         let identity = self.get_recursion_identity(t);
         let level = chain.stack.len();
-        if level >= TESTED_LEVEL && (level >= 50 || chain.stack.contains(&identity)) {
+        if level >= TESTED_LEVEL
+            && (level >= 50 || self.repeats_in_base_constraint_walk(identity, t, chain))
+        {
             // More than `CUT` at each level above.
             chain.deepest = level + CUT;
             return self.no_constraint_type;
         }
         let simplified = self.get_simplified_type(t, false /*writing*/);
-        chain.stack.push(identity);
+        chain.stack.push((identity, t));
         let constraint = self.compute_base_constraint(simplified, chain);
         chain.stack.pop();
         if constraint.is_nil() {

@@ -417,6 +417,44 @@ impl Checker {
         }
     }
 
+    /// Is `t` newer than one of `types`, or the same type (checker.go:28511)?
+    #[inline(never)]
+    pub fn is_newer_than_one_of(&self, t: TypeId, types: &[TypeId]) -> bool {
+        let by_number = || types.iter().any(|last| t.number() >= last.number());
+        if !self.shared_rules.nesting {
+            return by_number();
+        }
+        // `None` when none is known to be older, but one can be.
+        let answer = |order| {
+            let mut answer = Some(false);
+            for &last in types {
+                match self.is_newer(t, last, order) {
+                    Some(true) => return Some(true),
+                    Some(false) => {}
+                    None => answer = None,
+                }
+            }
+            answer
+        };
+        if let Some(is_newer) = answer(Order::Any) {
+            return is_newer;
+        }
+        if (!self.shared_rules.values || self.import_in_evaluation().is_nil())
+            && let Some(is_newer) = answer(Order::OfJob)
+        {
+            self.never_final();
+            return is_newer;
+        }
+        if self.shared_rules.alone {
+            // All types are of this checker.
+            let all: SmallVec<[TypeId; 16]> = types.iter().copied().chain([t]).collect();
+            self.note_imports_of(&all);
+            return by_number();
+        }
+        self.order_is_open();
+        self.job_order.in_other_order
+    }
+
     /// False when `t` is older than `last` in each order.
     pub fn can_be_newer(&self, t: TypeId, last: TypeId) -> bool {
         self.is_newer(t, last, Order::Any) != Some(false)
