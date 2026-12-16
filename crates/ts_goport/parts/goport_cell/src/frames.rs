@@ -1014,6 +1014,10 @@ impl<P: Copy + PartialEq> Frames<P> {
                 self.mixed = self.mixed.min(mixed);
             }
             self.lose();
+            // The caller still knows that this one has run, and does not run
+            // it again before the one around it. So what comes now can miss a
+            // part of it, and must stay private.
+            self.first_low = 0;
             return Ended::LostAround;
         }
         if mixed < older {
