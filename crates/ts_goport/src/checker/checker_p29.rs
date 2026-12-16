@@ -722,7 +722,7 @@ impl Checker {
         if !object_flags.intersects(ObjectFlags::ANONYMOUS) {
             return false;
         }
-        if self.is_empty_so_far(t) {
+        if !self.open_members.is_empty() && self.is_empty_so_far(t) {
             return true;
         }
         if self.shared_rules.empty {
