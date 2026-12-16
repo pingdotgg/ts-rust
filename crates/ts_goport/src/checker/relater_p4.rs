@@ -660,6 +660,15 @@ impl Checker {
                 // The failure stays: Go answers with it when the comparison
                 // asks for the same types without a report.
             } else {
+                // Another thread can have compared them. Go counts what it
+                // compares itself.
+                if self.has_frames() {
+                    let mut rb = r.borrow_mut();
+                    if rb.relation_count <= 0 {
+                        self.reach_limit();
+                    }
+                    rb.relation_count -= 1;
+                }
                 self.reliability_flags |= entry
                     & (RelationComparisonResult::REPORTS_UNMEASURABLE
                         | RelationComparisonResult::REPORTS_UNRELIABLE);

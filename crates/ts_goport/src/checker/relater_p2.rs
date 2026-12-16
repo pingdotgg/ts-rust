@@ -645,9 +645,22 @@ impl Checker {
         if known.is_some() {
             return known.name();
         }
+        if !self.can_have_key_property(t) {
+            return self.set_final(slot, KeyProperty::NONE).name();
+        }
         let frame = self.begin_fact(slot);
         let property = self.compute_key_property_name_and_map(t);
         self.finish(frame, slot, property).name()
+    }
+
+    /// Has the union `t` enough objects for `get_key_property_name`? Most have
+    /// not, and this needs no type of a property.
+    fn can_have_key_property(&self, t: TypeId) -> bool {
+        let types = t.types();
+        let is_object = |&&t: &&TypeId| self.is_object_or_instantiable_non_primitive(t);
+        types.len() >= 10
+            && !t.object_flags().intersects(ObjectFlags::PRIMITIVE_UNION)
+            && types.iter().filter(is_object).count() >= 10
     }
 
     // Given a union type for which getKeyPropertyName returned a non-empty string, return the constituent
@@ -673,16 +686,6 @@ impl Checker {
     // Go: checker/relater.go:1132 computeKeyPropertyNameAndMap
     pub fn compute_key_property_name_and_map(&mut self, t: TypeId) -> KeyProperty {
         let types = t.types();
-        if types.len() < 10
-            || t.object_flags().intersects(ObjectFlags::PRIMITIVE_UNION)
-            || types
-                .iter()
-                .filter(|&&t| self.is_object_or_instantiable_non_primitive(t))
-                .count()
-                < 10
-        {
-            return KeyProperty::NONE;
-        }
         let name = self.get_key_property_candidate_name(&types);
         if name.is_empty() {
             return KeyProperty::NONE;
@@ -2014,12 +2017,12 @@ impl Checker {
                 return resolved as i32 - 1;
             }
         }
-        let frame = self.begin();
+        let light = self.begin_light();
         let (mut count, is_resolved) = self.compute_min_argument_count(signature, flags);
         if is_resolved {
             count = self.set(slot, count as u32 + 1) as i32 - 1;
         }
-        self.end(frame);
+        self.end_light(light);
         count
     }
 
