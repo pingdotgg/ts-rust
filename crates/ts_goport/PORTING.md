@@ -1025,8 +1025,8 @@ process (bin/tsgo.rs `unblock_go_signals`, `go_runtime_start`).
 
 ### Panic frames of a stripped tsc
 
-release.yml strips the Linux and macOS tsc and keeps the unstripped tsc as
-the `unstripped-tsc-<platform>` artifact (90 days). The tsc has no DWARF, so
+release.yml strips the tsc and keeps the unstripped tsc as the
+`unstripped-tsc-<platform>` artifact (90 days). The tsc has no DWARF, so
 its frame names come only from the symbol table.
 
 The API and IPC panic answers (`panic: <value>`, then the stack), the LSP log
@@ -1065,14 +1065,15 @@ grep -oE '0x[0-9a-f]+ - <unknown>' trace.txt | while read -r a _; do printf '%#x
 functions, but LLVM does not demangle the legacy Rust names of a stable
 build (`$u7b$`, `::h<hash>`). `addr2line` (binutils) does.
 
+On Windows use the unstripped tsc.exe of the same release: the trace has no id.
+`llvm-nm -C tsc.exe` gives the address in the file, and
+`llvm-symbolizer --obj=tsc.exe` names each address minus the offset minus 1.
+
 Not tested:
 
 - macOS: check the id with `dwarfdump --uuid tsc`. Then use the same lookup
   with `llvm-nm -C` and `llvm-symbolizer`, or `atos -o tsc -l <0x100000000 +
   offset>`.
-- Windows: the names are in `tsc.pdb`, and release.yml does not keep it. To
-  name Windows frames, the release must keep the PDB, and the trace must
-  print its id (the CodeView GUID and age), which the port does not read.
 
 ## Style
 
