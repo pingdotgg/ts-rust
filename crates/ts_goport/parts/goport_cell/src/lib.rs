@@ -18,6 +18,7 @@ pub mod channel;
 #[cfg(target_os = "linux")]
 mod exit;
 pub mod fact;
+pub mod frees;
 pub mod heap;
 pub mod ids;
 pub mod index;
@@ -29,6 +30,7 @@ pub mod once;
 pub mod record;
 pub mod shape;
 pub mod shared;
+pub mod small;
 pub mod sorted_map;
 #[cfg(all(target_pointer_width = "64", not(miri)))]
 mod sys;

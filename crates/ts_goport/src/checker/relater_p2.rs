@@ -3,7 +3,7 @@
 
 use crate::prelude::*;
 use goport_cell::map::HMap;
-use smallvec::{SmallVec, smallvec};
+use goport_cell::small::{SmallVec, smallvec};
 
 use super::checker_p21::{augment_filter_bits, augment_filter_has};
 use super::member_layout::Properties;
@@ -219,8 +219,8 @@ impl Checker {
         target: TypeId,
         require_optional_properties: bool,
         match_discriminant_properties: bool,
-    ) -> Vec<SymbolId> {
-        let mut props: Vec<SymbolId> = Vec::new();
+    ) -> Frees<Vec<SymbolId>> {
+        let mut props: Frees<Vec<SymbolId>> = frees(Vec::new());
         self.get_unmatched_properties_worker(
             source,
             target,

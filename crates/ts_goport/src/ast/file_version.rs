@@ -530,7 +530,9 @@ impl<T: ?Sized + 'static> FileRef<T> {
 impl<T: ?Sized + 'static> Deref for FileRef<T> {
     type Target = T;
 
-    #[inline]
+    // SIZE: a call in the module, where about 100 places read a file.
+    #[cfg_attr(not(target_family = "wasm"), inline)]
+    #[cfg_attr(target_family = "wasm", inline(never))]
     fn deref(&self) -> &T {
         match self {
             FileRef::Static(data) => data,

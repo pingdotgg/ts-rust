@@ -8,7 +8,7 @@ use super::checker_p32::as_strs;
 use crate::jsnum::Number;
 use crate::prelude::*;
 use goport_cell::list::Scalar;
-use smallvec::SmallVec;
+use goport_cell::small::SmallVec;
 
 impl Checker {
     // Go: checker/checker.go:24716 isVariadicTupleElement
