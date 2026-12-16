@@ -1404,7 +1404,7 @@ pub struct Relater {
     /// Not in Go: the texts of `Checker::relation_text` in this run.
     pub texts: FxHashMap<(u32, u32), (u64, [String; 2])>,
     /// Not in Go, for `Checker::settle_doubt`: the flags of the checker before
-    /// this comparison.
+    /// this comparison. Set in a store (`Checker::related_in_run`).
     pub flags_before: RelationComparisonResult,
     /// Not in Go: only the first creator of a type decides what this
     /// comparison finds (`Checker::settle_doubt`).
@@ -1422,6 +1422,7 @@ const MAYBE_KEYS_SET_KEEP_CAPACITY: usize = 256;
 
 // Empties the maybe keys set. Drops a large allocation instead of keeping it,
 // so an empty set never holds more than the keep capacity.
+#[inline(always)]
 fn clear_maybe_keys_set(set: &mut RelationKeySet) {
     // Clearing an empty set still costs time in its capacity.
     if set.is_empty() {
@@ -1435,6 +1436,13 @@ fn clear_maybe_keys_set(set: &mut RelationKeySet) {
 }
 
 impl Relater {
+    /// True when the outermost comparison has nothing to report or to settle.
+    // PERF: one test for the most common end.
+    #[inline(always)]
+    pub fn ends_plain(&self) -> bool {
+        !self.overflow && self.error_chain.is_none() && self.doubt.is_none()
+    }
+
     /// Go `r.isRelatedToWorker` as a func value.
     pub fn comparer(&self, intersection_state: IntersectionState) -> TypeComparer {
         TypeComparer::Related {

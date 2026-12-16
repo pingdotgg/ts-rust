@@ -650,9 +650,8 @@ impl Checker {
             relation.compare_template(source, target);
         }
         let mut entry = self.related(kind, id);
-        if entry == RelationComparisonResult::NONE && self.has_frames() && self.unsettled.is_some()
-        {
-            entry = self.related_in_doubt(r, id);
+        if entry == RelationComparisonResult::NONE && self.has_frames() {
+            entry = self.related_in_run(&mut r.borrow_mut(), id);
         }
         if entry != RelationComparisonResult::NONE {
             if report_errors

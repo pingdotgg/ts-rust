@@ -383,16 +383,15 @@ impl Checker {
         self.cycle_decides = true;
     }
 
-    /// The end of the outermost comparison with the relater `r`. It has met an
-    /// open question: only the first creator of a type decides if that type is
-    /// nested too deep (`ExpandingFlags::is_unsure`).
+    /// The end of the outermost comparison with the relater `r`. When it has a
+    /// doubt it has met an open question: only the first creator of a type
+    /// decides if that type is nested too deep (`ExpandingFlags::is_unsure`).
     ///
     /// Go takes types that are nested too deep as related and does not look
     /// at them. So the more of them there are, the more types are related. The
-    /// first run took "no" as the answer of each question. A second one,
-    /// `compare`, takes "yes". When both end with the same answer, flags and
-    /// error, the comparison ends so for each creator. Else the first file
-    /// decides.
+    /// first run took "no" as the answer of each question. A second one takes
+    /// "yes". When both end with the same answer, flags and error, the
+    /// comparison ends so for each creator. Else the first file decides.
     ///
     /// A result inside of them that is not the same stays open
     /// (`Checker::unsettled`): who asks for it has an open question, too. A
@@ -403,9 +402,14 @@ impl Checker {
     pub fn settle_doubt(
         &mut self,
         r: &Rc<RefCell<Relater>>,
+        source: TypeId,
+        target: TypeId,
+        head_message: Option<&'static Message>,
         answer: Ternary,
-        compare: impl FnOnce(&mut Checker) -> Ternary,
     ) {
+        if r.borrow().doubt.is_none() {
+            return;
+        }
         let take = |r: &mut Relater, next| {
             let doubt = std::mem::replace(&mut r.doubt, next).unwrap_or_default();
             let error = ErrorState {
@@ -415,7 +419,7 @@ impl Checker {
             (doubt.results, error)
         };
         let flags = self.reliability_flags;
-        let (first, error) = {
+        let (first, error, reports) = {
             let rb = &mut *r.borrow_mut();
             self.reliability_flags = rb.flags_before;
             let size = self.relation_of(rb.kind).borrow().size();
@@ -424,9 +428,18 @@ impl Checker {
                 is_nested: true,
                 ..Doubt::default()
             };
-            take(rb, Some(Box::new(nested)))
+            let (first, error) = take(rb, Some(Box::new(nested)));
+            (first, error, rb.error_node.is_some())
         };
-        let other_answer = compare(self);
+        let other_answer = self.is_related_to_ex(
+            r,
+            source,
+            target,
+            RecursionFlags::BOTH,
+            reports,
+            head_message,
+            IntersectionState::NONE,
+        );
         let rb = &mut *r.borrow_mut();
         let (second, other_error) = take(rb, None);
         if (answer == Ternary::FALSE) != (other_answer == Ternary::FALSE)
@@ -468,24 +481,34 @@ impl Checker {
 
     /// The result for `key` in this run of the relater `r`, when
     /// `Checker::related` has none.
-    #[cold]
-    #[inline(never)]
-    pub fn related_in_doubt(
+    #[inline]
+    pub fn related_in_run(
         &mut self,
-        r: &Rc<RefCell<Relater>>,
+        r: &mut Relater,
         key: RelationKey,
     ) -> RelationComparisonResult {
-        let rb = &mut *r.borrow_mut();
-        let own = rb.doubt.as_ref().and_then(|doubt| doubt.results.get(&key));
+        if r.doubt.is_none() && r.source_stack.is_empty() && r.target_stack.is_empty() {
+            r.flags_before = self.reliability_flags;
+        }
+        if self.unsettled.is_none() {
+            return RelationComparisonResult::NONE;
+        }
+        self.related_in_doubt(r, key)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn related_in_doubt(&mut self, r: &mut Relater, key: RelationKey) -> RelationComparisonResult {
+        let own = r.doubt.as_ref().and_then(|doubt| doubt.results.get(&key));
         if let Some(&result) = own {
             return result;
         }
         let unsettled = self.unsettled.as_ref();
-        let Some(&[fewest, most]) = unsettled.and_then(|results| results.get(&(rb.kind, key)))
+        let Some(&[fewest, most]) = unsettled.and_then(|results| results.get(&(r.kind, key)))
         else {
             return RelationComparisonResult::NONE;
         };
-        if rb.doubt.get_or_insert_default().is_nested {
+        if r.doubt.get_or_insert_default().is_nested {
             most
         } else {
             fewest

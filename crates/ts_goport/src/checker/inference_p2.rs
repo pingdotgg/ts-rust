@@ -685,7 +685,6 @@ impl Checker {
             rb.kind = RelationKind::Identity;
             rb.error_node = Node::NIL;
             rb.relation_count = (16_000_000 - relation_size) / 8;
-            rb.flags_before = self.reliability_flags;
         }
         self.trace_unions_or_intersections_too_large(&r, normalized_source, normalized_target);
         let result = self.recursive_type_related_to(
@@ -696,19 +695,15 @@ impl Checker {
             IntersectionState::NONE,
             RecursionFlags::BOTH,
         );
-        let mut rb = r.borrow();
-        if rb.doubt.is_some() {
-            drop(rb);
-            self.settle_doubt(&r, result, |c| {
-                let (source, target) = (normalized_source, normalized_target);
-                let both = RecursionFlags::BOTH;
-                let state = IntersectionState::NONE;
-                c.recursive_type_related_to(&r, source, target, false, state, both)
-            });
-            rb = r.borrow();
+        if r.borrow().ends_plain() {
+            self.put_relater(r);
+            return result != Ternary::FALSE;
         }
-        let (overflow, has_error_chain) = (rb.overflow, rb.error_chain.is_some());
-        drop(rb);
+        self.settle_doubt(&r, source, target, None, result);
+        let (overflow, has_error_chain) = {
+            let rb = r.borrow();
+            (rb.overflow, rb.error_chain.is_some())
+        };
         if overflow {
             // Record this relation as having failed such that we don't attempt the overflowing operation again.
             let (id, _) = self.get_relation_key(
