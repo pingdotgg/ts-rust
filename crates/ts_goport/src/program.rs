@@ -848,14 +848,11 @@ impl GoProgram {
         (0..tables.source_files.len()).map(move |i| source_file(tables.source_files[i]))
     }
 
-    // Go: compiler/program.go:596 (*Program).SingleThreaded
-    // PORT: Go reads `opts.SingleThreaded` first, then the compiler option.
-    // Only test code sets the port's `ProgramConfig::single_threaded`, and
-    // a version keeps only the options, so this reads the option.
+    // Go: compiler/program.go:657 (*Program).SingleThreaded
     #[must_use]
     #[inline]
     pub fn single_threaded(&self) -> bool {
-        self.options.single_threaded.is_true()
+        self.single_threaded
     }
 }
 
@@ -1088,6 +1085,7 @@ pub fn new_alias_resolver_program(
     let program: &'static GoProgram = Box::leak(Box::new(GoProgram {
         id: next_program_id(),
         options: intern_compiler_options(&options),
+        single_threaded: options.single_threaded.is_true(),
         state: OnceLock::new(),
         checks_as_go: Default::default(),
         run_context: Default::default(),

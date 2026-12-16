@@ -843,6 +843,7 @@ fn build_program(
     let program: &'static GoProgram = Box::leak(Box::new(GoProgram {
         id: next_program_id(),
         options: crate::program::intern_compiler_options(np.options()),
+        single_threaded: np.single_threaded(),
         state: OnceLock::new(),
         checks_as_go: Default::default(),
         run_context: Default::default(),

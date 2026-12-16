@@ -422,6 +422,7 @@ mod tests {
         Box::leak(Box::new(GoProgram {
             id: next_program_id(),
             options: Box::leak(Box::default()),
+            single_threaded: false,
             state: goport_cell::once::OnceLock::new(),
             checks_as_go: Default::default(),
             run_context: Default::default(),

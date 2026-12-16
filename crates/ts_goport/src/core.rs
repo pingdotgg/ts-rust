@@ -187,6 +187,8 @@ pub struct GoProgram {
     /// (`program::intern_compiler_options`), so program versions with the
     /// same options share it.
     pub options: &'static crate::options::CompilerOptions,
+    /// Go `Program.SingleThreaded` (`NewProgram::single_threaded`).
+    pub single_threaded: bool,
     /// Program state (`program::state()`). Set once, when the program is
     /// loaded. It has the tables of the version, which a release frees.
     // PORT: the shell (this struct with its state) stays leaked, because
