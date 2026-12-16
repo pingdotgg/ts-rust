@@ -6,6 +6,7 @@
 #include <linux/futex.h>
 #include <stdarg.h>
 #include <stdatomic.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sched.h>
 #include <sys/syscall.h>
@@ -104,6 +105,10 @@ int __wrap_clock_nanosleep(clockid_t id, int flags, const struct timespec *t, st
   __wrap_syscall(SYS_futex, &word, FUTEX_WAIT_BITSET | FUTEX_PRIVATE_FLAG, 0, &until, 0, -1);
   return 0;
 }
+
+// The signal that stops the watch run ends the process (ts#64085). Such a process runs no exit handlers, and LLVM writes the
+// counts in one. This takes the place of musl's.
+int raise(int sig) { exit(128 + sig); }
 
 #ifdef CONTEXT_SENSITIVE
 // The header of a raw profile: version 10 (LLVM 22), the counters are in the IR (bit 56), after the inliner (bit 57).

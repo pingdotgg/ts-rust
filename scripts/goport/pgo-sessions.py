@@ -6,8 +6,8 @@ usage: pgo-sessions.py <train-dir> <tsc>
   tsc        the tsc to train, with its lib files next to it
 PGO_PROFILE_DIR: each process writes its profile to a file of its own there.
 
-watch: `tsc --watch` on a copy of the hono sources. After the first build it gets three file changes, one at a time. Not on
-       Windows: Ctrl+Break ends the tsc there before it writes its profile.
+watch: `tsc --watch` on a copy of the hono sources. After the first build it gets three file changes, one at a time. Only on
+       Linux: a signal ends the tsc before it writes its profile, but not with pgo-train-rt.c.
 lsp:   `tsc --lsp --stdio` on query-core and hono, two sessions for each. The long session of ls_edit_bench.py: typing, errors
        with a quick fix, imports in two files, and the request burst of VS Code after each edit. Then `look`: the user
        reads two files and asks for what a name is and where it is. Each run sends the same messages.
@@ -105,7 +105,7 @@ def lsp(train, out, tsc):
 
 def main():
     train, tsc = (os.path.abspath(a).replace("\\", "/") for a in sys.argv[1:])
-    for name, run in (("lsp", lsp),) if WINDOWS else (("watch", watch), ("lsp", lsp)):
+    for name, run in (("watch", watch), ("lsp", lsp)) if sys.platform == "linux" else (("lsp", lsp),):
         start = time.monotonic()
         run(train, f"{train}/out", tsc)
         print(f"train {name} {time.monotonic() - start:.0f}s", flush=True)
