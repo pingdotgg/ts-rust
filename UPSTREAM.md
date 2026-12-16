@@ -168,10 +168,12 @@ when the condition no longer holds.
   `member_layout.rs`. The head of each file tells on which Go code it rests. Check: when Go changes one of the
   functions that the head names, read the head again.
 - `--fast` (`checker/shared_rules.rs`, `program/fast_check.rs`) has a rule for each place where an answer of Go depends
-  on what was checked before. A new place needs a rule, or the output of `--fast` changes from run to run. Check in
-  the diff of `internal/checker`: a new read of the id of a type or symbol; a new question if a value is known
-  already (`MembersResolved`, `links.x != nil`); a new limit (a counter that is compared with a constant); a new
-  mark for a circle. Then compare random programs with `--fast` against Go.
+  on what was checked before. A new place needs a rule, or the output of `--fast` changes from run to run. Look in
+  the diff of `internal/checker` for these new places. Then compare random programs with `--fast` against Go.
+  - A read of the id of a type or symbol.
+  - A question if a value is known already (`MembersResolved`, `links.x != nil`).
+  - A limit: a counter that is compared with a constant.
+  - A mark for a circle.
 
 ## Pins in microsoft/TypeScript
 
@@ -191,7 +193,7 @@ the module path `github.com/microsoft/TypeScript/tsc`. Pin B (`16c25522e123`) is
   `record.py corpus` maps the old sample paths. `cmd/tsgo` is now `cmd/tsc`.
 - `record.py typesyms` rewrites the module path in its overlay main. `drift.py` reads the new repo
   with `--repo <clone> --subdir tsc`.
-- Not adapted yet: the fourslash trace recorder (goport-ls `scripts/goport/fourslash-record`),
+- Not adapted yet: the fourslash trace recorder (`fourslash-record`, not in git),
   `np-suite.sh` (the client moved to `packages/typescript` at the repo root) and the
   `tests/go_baselines` submodule runner. Bump C ports them (see
   `target/continuation-r97-goport/upstream/bumpC/plan.md`).

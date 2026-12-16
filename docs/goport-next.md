@@ -4,23 +4,35 @@ Root keeps this queue. In goal mode, when a workflow ends, root starts the top i
 
 Each item: one line of goal, the files or worktree it owns, and what it waits for.
 
+Paths that begin with `target/`, and the names of reports such as `perf11/decisions.md`, are work files on the development machine. They are not in git.
+
 ## New core (2026-12-15)
 
-Nodes, symbols, types, links and names are now objects in one heap with 4-byte handles, with an allocator of our own and one copy of the table code. `--fast` has one store of types for all threads. The rules for code are in [PORTING.md](../crates/ts_goport/PORTING.md#the-heap), and the numbers in the [README](../README.md#status). The sections below are older. Their items name code that can be gone: read the code before you start one.
+Nodes, symbols, types, links and names are now objects in one heap with 4-byte handles. The port has its own allocator, and one copy of the table code. `--fast` has one store of types for all threads. The rules for code are in [PORTING.md](../crates/ts_goport/PORTING.md#the-heap), and the numbers are in the [README](../README.md#status). The sections below are older. Their items name code that can be gone: read the code before you start one.
 
-**Closed by the new core, and removed from this list:** AST node records, own symbol ids in the checker arena, noderef1 (the read path of a node), parsefast1 with the AST memory work, arenabind1 and jemlayout1 (jemalloc is gone, and a child gives the memory back after the exit), infmemo2 (`checker/infer_memo.rs` and the store), the one-hash sharded map and the flat arena (`goport_cell`), the synthetic nodes of the dispatch thread, the editor growth (0.03 MiB or less for each edit in sessions of 1,000 edits). The defect `editor-long-growth` is still open in the saved state: root closes it with the evidence of the accepted revision.
+**Closed by the new core, and removed from this list:**
+
+- AST node records, own symbol ids in the checker arena, and noderef1 (the read path of a node).
+- parsefast1 with the AST memory work.
+- arenabind1 and jemlayout1: jemalloc is gone, and a child process gives the memory back after the exit.
+- infmemo2: see `checker/infer_memo.rs` and the store.
+- The one-hash sharded map and the flat arena: see `goport_cell`.
+- The synthetic nodes of the dispatch thread.
+- The editor growth: 0.03 MiB or less for each edit, in sessions of 1,000 edits. The defect `editor-long-growth` is still open in the saved state. Root closes it with the evidence of the accepted revision.
 
 **Follow-ups, `--fast`:**
 
-- Is `--fast` the default? A question for Theo. It needs some weeks of use first, and the random programs with 0 wrong.
+- Is `--fast` the default? A question for Theo. It needs some weeks of use first, and random programs with 0 wrong answers.
+- Wrong errors. The [README](../README.md#known-problems) has the counts. Each wrong program shows a place that breaks a rule of [the store](../crates/ts_goport/PORTING.md#the-store-of---fast). The small programs that were hard for `--fast` are not in git yet (`target/goal/lanes/docs/tools/programs.tzst`). A CI job must run them.
+- Slow projects. The README has the counts. The usual reason is a file with a sign: a new checker that shares nothing checks it again, and it needs most of the program.
 - zod and other projects with errors at a limit are checked two times. A limit that stops only one file and not the program would help.
-- A small project gains little. On trpc-server the store was 8 to 10 ms slower than the old `--fast`. The weights of the files and the idle time between load, check and exit are the next steps.
-- `tsc -b --fast` takes longer than the default mode in two builds of many projects (2026-12-16, 9422afea8, 16 vCPUs, 7 runs): TanStack Query 0.646 against 0.544 s, Effect 3.19 against 2.66 s, with 21% and 32% more CPU time. The five T3 Code projects take 0.990 against 1.89 s. With `--checkers 4`, Query is back at 0.548 s, but Effect stays at 3.07 s, so the number of threads is not the only cause. The old `--fast` did not have this cost (0.522 and 2.64 s). First idea: no store for a small program in a build.
+- A small project gains little. On trpc-server the store was 8 to 10 ms slower than the old `--fast`. `core2-stgaps` (2026-12-16) took 5 ms off. The next steps are the weights of the files, and the idle time between load, check and exit.
+- `tsc -b --fast` takes longer than the default mode in two builds of many projects. With 9422afea8 (16 vCPUs, 7 runs) TanStack Query took 0.646 against 0.544 s, and Effect 3.19 against 2.66 s, with 21% and 32% more CPU time. The five T3 Code projects took 0.990 against 1.89 s. With `--checkers 4`, Query was back at 0.548 s, but Effect stayed at 3.07 s. So the number of threads is not the only cause. The old `--fast` did not have this cost (0.522 and 2.64 s). First idea: no store for a small program in a build.
 - Few files on many threads repeat work: one edit of T3 Code mobile needs 8.3 G instructions with 1 thread and 24.7 G with 16. Most lost computations are the members of types.
 - t3-server, incremental, first run: an error that Go does not print came in about 1 of 100 to 200 runs (`target/goal/lanes/store/s6emit.md`). Find the cause, or show that the last rules closed it.
+- `core2-relate` and `core2-relate-store`: a memo of the texts of errors. Excalidraw takes 5% less time with it in the default mode. It did not land before the release.
 - The language server and the API do not use the store. Its owners (`checker/worker.rs`) end with the program. A design is needed first.
 - The default mode pays for the store in `recursive_type_related_to`: 0.3 to 0.4% of its instructions. `target/goal/lanes/store/area6/exact-copy.patch` makes two functions from it, one of them without the tests of the store. It waits for the end of the order rules, because they change the same lines.
-- Small programs that were still wrong on 2026-12-15 at 21:40 PST: `late2386` and `late2502` (`target/goal/lanes/store/area3/programs`), `count1` (`area7/programs`), `root-st4-10442-7` (`target/goal/lanes/fuzz/repros-store`). See in `target/goal/lanes/store/STORE.md` if a later landing closed them.
 
 **Follow-ups, size and memory:**
 

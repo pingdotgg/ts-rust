@@ -16,8 +16,8 @@ what you chose and why.
 
 - Start each file with `use crate::prelude::*;`. The prelude has everything in the crate.
 - Port the whole Go function, in the order of the Go file, with its logic. Keep the comments of Go that explain
-  behavior. Do not simplify, merge or "improve". The behavior must be Go's, also the order of the diagnostics and
-  the order in which types are made (the ids of types decide the order of a union).
+  behavior. Do not simplify, merge or "improve". The behavior must be Go's. This includes the order of the
+  diagnostics. It also includes the order in which types are made: their ids decide the order of a union.
 - If you cannot port something, call `unported!("goFunctionName")` at that point. Never return a guessed value.
 - Three comments have a fixed start:
   - `// Go: file.go:LINE funcName` stands above each ported function.
@@ -185,7 +185,8 @@ counts bytes.
   - A `Drop` that does more than free memory must not be inside of one of these types.
   - `Rc::get_mut`, `make_mut`, `try_unwrap` and `strong_count` say "shared" after the first clone, and
     `Weak::upgrade` gives the value also after the last owner is gone. `RefMut::map_split` is not there.
-- `unsafe` is only in `goport_cell`. `Cargo.toml` forbids it in `ts_goport` and in the other parts crates.
+- `unsafe` is only in `goport_cell`. The other crates of the port (`ts_goport` and `parts`) forbid it in
+  `Cargo.toml`. Outside of the port, `crates/ts_wasm` and `crates/vendor/hashbrown` have some, too.
 
 ## Checker data (`checker/type_objects.rs`)
 
@@ -724,23 +725,23 @@ recovered a nil dereference keeps the line (`core::go_after_recover`).
 In that panic case Go's other emit goroutines go on until the process
 ends, so which of their outputs exist varies by timing (a file can also be
 cut to 0 bytes). The port's written files are one of the sets that Go N'
-gave in repeated runs (gopanicout1 `go-model.md`): in the CLI modes, and
-in the API build without the `writeFile` callback or single-threaded,
-every other file in full (the flush leaves out only the panicking d.ts).
+gave in repeated runs. In the CLI modes, and in the API build without the
+`writeFile` callback or single-threaded, this is every other file in full.
+Only the panicking d.ts is not there: the flush leaves it out.
 In the API build with the callback each write waits for a client answer,
 so the panic mostly wins. Both the client's calls and the written files
-are one of Go's results (gopanicout2 `go-model.md`). After the failed
-write, `flush_client_writes` makes the other outputs before the
-declarations and, for a failed declaration output, the rest of its round,
-and no other declaration (`--async`). With sync msgpack, whose calls go
+are one of Go's results. After the failed write, `flush_client_writes`
+makes the other outputs before the declarations and, for a failed
+declaration output, the rest of its round, and no other declaration
+(`--async`). With sync msgpack, whose calls go
 one at a time, every file's first output is called; a failure there
 writes the next file's first output too, and a later failure calls and
 writes the next file's output of its round, and the round's earlier
 writes are lost (`flush_serialized_client_writes`). A failed OS write
 after a `useOS` answer dooms its file one round later, because Go tries
-that write again after it makes the directory: in the next round the
-file's output is called and written, and the next file's output is called
-without its write (gopanicout3 `go-model.md`).
+that write again after it makes the directory. In the next round the
+file's output is called and written. The next file's output is called
+without its write.
 
 The LSP request recover (`Server::recover_guard`) and the API session
 recover are `core::go_recover`: a Go `recover()` sees only its own
@@ -816,8 +817,8 @@ process (bin/tsgo.rs `unblock_go_signals`, `go_runtime_start`).
 - PORT: `GOTRACEBACK` does nothing. With `GOTRACEBACK=crash`, Go ends a
   thrown signal or a fatal panic with SIGABRT (`crash`, a core dump) after
   the goroutines; the port exits 2 as with the default setting.
-- The launcher (`launch`) runs the work in a second process and exits when
-  the output is written, so nobody waits until the kernel has unmapped the
+- The launcher (`launch`) runs the work in a second process. It exits when
+  the output is written. So nobody waits until the kernel has unmapped the
   memory. By default it starts only on Linux before 5.9. On a newer kernel
   `goport_cell::exit` does the same with a child that shares the memory.
 - The launcher drops the same signals and sends SIGINT,
@@ -1086,14 +1087,18 @@ the mode, ask `self.is_fast()`, not `fast_mode::enabled()`: a second check runs 
 
 Four words:
 
-- A **fact** is a value that the checker computes at the first read and then keeps: the type of a symbol, the
-  members of a type, the result of a comparison. Its place is a **slot**.
-- **Unfinished state** is a thing that is still being computed: a mark "in work", a type on the resolution stack,
-  the contextual type of an outer expression, a comparison that is assumed to be true.
+- A **fact** is a value that the checker computes at the first read and then keeps. Examples are the type of a
+  symbol, the members of a type and the result of a comparison. Its place is a **slot**.
+- **Unfinished state** is a thing that is still being computed. It can be a mark "in work", or a type on the
+  resolution stack. It can also be the contextual type of an outer expression, or a comparison that is assumed to
+  be true.
 - A fact is **final** when it does not depend on unfinished state. Only final facts go to the other workers. The
   others stay **private** until the outer computation ends.
 - A computation is **lost** when another worker was faster. It leaves nothing, and its caller goes on with the
   value of the other worker.
+
+So a worker waits for no other worker, with one exception: the variances of types that refer to each other
+(`checker/variances_in_work.rs`). They can take 100 ms, so a second worker waits for them and helps.
 
 `checker/frames.rs` and `goport_cell/src/frames.rs` have the details in their heads.
 
@@ -1142,8 +1147,8 @@ if t.is_nil() {
 
 ### When the answer can depend on other files
 
-First try to settle the question where it is: when both answers end in the same result, there is no question
-(`settle_doubt`, and `try_out` runs a computation and takes it back). If not:
+First try to settle the question where it is. When both answers end in the same result, there is no question.
+`settle_doubt` does this, and `try_out` runs a computation and takes it back. When the results differ:
 
 | Case | Call | What happens |
 |---|---|---|
@@ -1264,28 +1269,12 @@ Not tested:
 These rules add to the rules above for the language-service port: Go
 `internal/{ls,lsp,project,format,astnav,api,fswatch,jsonrpc}`,
 `cmd/tsc` (`cmd/tsgo` before pin N), and the small parts of other packages
-they need. The wave plan is `target/continuation-r97-goport/ls-port/plan.md`
-in the main checkout. Where this section and a rule above differ, this
-section wins for these files.
+they need. Where this section and a rule above differ, this section wins
+for these files. The work plans of this part of the port are not in git.
 
-The shared-shape sections of the area maps in the same directory are also
-binding, except where this section says otherwise: `map-lsproto.md` section
-3, `map-ls-completions.md` section 2, `map-ls-navigation.md` section 2,
-`map-ls-edits.md` section 3, `map-project.md` section 4 and the U1 contract
-in `map-watch-api.md`.
-
-### Ownership
-
-- A unit owns the files the plan lists for it. Some units own several new
-  files. A few also own one existing file for one wave. Write nothing else.
-- Root (the integrator) owns `lib.rs`, every `mod.rs`, the `mod` lines of
-  the module-root file `program.rs`, `Cargo.toml` and `Cargo.lock`. Root
-  also writes each package `prelude` (inside that package `mod.rs`).
-- Nobody edits `src/prelude.rs` or `src/frontend/prelude.rs` for this
-  port. Language-service packages are never glob-exported into them.
-- Do not run cargo.
-- The rule "skip language-service-only exported APIs" above no longer
-  applies. `checker/exports.go` and `checker/services.go` are ported now.
+- Never glob-export a language-service package into `src/prelude.rs` or
+  `src/frontend/prelude.rs`.
+- `checker/exports.go` and `checker/services.go` are ported: use them.
 
 ### Modules, files and imports
 
@@ -1297,7 +1286,7 @@ in `map-watch-api.md`.
 - A Go file becomes one Rust file with the Go base name in snake case
   (`importTracker.go` -> `import_tracker.rs`, `box.go` -> `box_.rs`). A Go
   file split by line ranges uses `_p1`, `_p2`, ... in Go order.
-- Small parts of other Go packages go in the files the plan names:
+- Small parts of other Go packages are in these files:
   `src/frontend/core_*.rs` (Go `internal/core`),
   `src/frontend/stringutil_ls.rs`, `src/frontend/scanner/scanner_ls.rs`,
   `src/ast/source_file_ls.rs`, `src/program/ls_program.rs`.
@@ -1502,10 +1491,10 @@ each message and after each wake-up. Go `WaitForBackgroundTasks` runs
   the parse cache.
 - Go `*ast.SourceFile` is `Node` (the file root). An `Rc<ParsedSourceFile>`
   from a `NewProgram` method becomes `file.root`.
-- Go `p.X(..)` on a program: call `NewProgram::x` when it exists; else
-  `ls_program::x(p, ..)` when the plan lists it (checker and diagnostics
-  methods); else the `program::x` free function (it reads the current
-  program); else `unported!("Program.X")`.
+- Go `p.X(..)` on a program is the first of these that exists:
+  `NewProgram::x`, `ls_program::x(p, ..)` (checker and diagnostics methods),
+  the free function `program::x` (it reads the current program). When none
+  exists, it is `unported!("Program.X")`.
 - `c, done := p.GetTypeCheckerForFile(ctx, file); defer done()` becomes
   `let (checker, done) = ls_program::get_type_checker_for_file(p, ctx, file);`
   and `let c = &mut *checker.borrow_mut();`. Keep `done` (a `Release`
@@ -1550,27 +1539,23 @@ each message and after each wake-up. Go `WaitForBackgroundTasks` runs
   `src/lsp/lsproto/_generate/generate.mts` (a port of Go's generator) from
   the pinned `metaModel.json`. Never edit the output by hand. Change the
   generator, then run `node --experimental-strip-types generate.mts`.
-- Names and shapes follow `map-lsproto.md` section 3. Short form: type
-  names keep the Go spelling (`HoverParams`, `URI`, `DocumentUri`); fields
-  are snake case (`text_document`, `type_`); `*T` is `Option<T>`
-  (`Option<Box<T>>` only on a type cycle); `*[]T` is `Option<Vec<T>>`;
-  `[]T` and `[]*T` are `Vec<T>`, except that `[]*T` (also as a map value,
-  `WorkspaceEdit.changes`) is `Vec<Option<T>>`
-  in a type that the server decodes (client-to-server params,
-  server-to-client results, and the types they hold), so a JSON null
-  element is Go's nil element and a nil element encodes as null (the
-  generator's `decodedTypes`). Code that builds such a list wraps each
-  element in `Some`; `map[K]V` is `IndexMap<K, V>`, and in such a type a
-  `map[K]*V` is `IndexMap<K, Option<V>>` (`WorkspaceEdit.changeAnnotations`:
-  a null value is Go's nil); LSPAny is
-  `LspAny`; a string enum is `pub struct MarkupKind(pub Cow<'static, str>)`
-  with consts such as `MarkupKind::PLAIN_TEXT`; an int enum is
-  `pub struct CompletionItemKind(pub i32)` with consts; method consts are
-  `Method::TEXT_DOCUMENT_HOVER`; `TextDocumentHoverInfo` is
-  `TEXT_DOCUMENT_HOVER_INFO: RequestInfo<HoverParams, TextDocumentHoverResponse>`;
-  a union is a struct of `Option` fields (all `None` is null); a literal is
-  a unit struct; `*Response` aliases are `pub type`; `(v *X) resolve()` is
-  `X::resolve(v: Option<&X>)`.
+- Names and shapes:
+  - Type names keep the Go spelling (`HoverParams`, `URI`, `DocumentUri`). Fields are snake case
+    (`text_document`, `type_`).
+  - `*T` is `Option<T>`, and `Option<Box<T>>` only on a type cycle. `*[]T` is `Option<Vec<T>>`.
+  - `[]T` and `[]*T` are `Vec<T>`. `map[K]V` is `IndexMap<K, V>`.
+  - Another rule holds in a type that the server decodes. These are the params and the results from the client, and
+    the types that they hold (`decodedTypes` of the generator). There `[]*T` is `Vec<Option<T>>`, also as the
+    value of a map (`WorkspaceEdit.changes`), and `map[K]*V` is `IndexMap<K, Option<V>>`
+    (`WorkspaceEdit.changeAnnotations`). A JSON null is Go's nil there, and nil encodes as null. Code that builds
+    such a list wraps each element in `Some`.
+  - LSPAny is `LspAny`.
+  - A string enum is `pub struct MarkupKind(pub Cow<'static, str>)` with consts such as `MarkupKind::PLAIN_TEXT`. An
+    int enum is `pub struct CompletionItemKind(pub i32)` with consts.
+  - Method consts are `Method::TEXT_DOCUMENT_HOVER`. `TextDocumentHoverInfo` is
+    `TEXT_DOCUMENT_HOVER_INFO: RequestInfo<HoverParams, TextDocumentHoverResponse>`.
+  - A union is a struct of `Option` fields (all `None` is null). A literal is a unit struct. `*Response` aliases are
+    `pub type`. `(v *X) resolve()` is `X::resolve(v: Option<&X>)`.
 - Go `any` in `RequestMessage.Params` and `ResponseMessage.Result` is
   `AnyValue`: a box that knows the shape of its type. Make it with
   `AnyValue::new(v)`, read it with `downcast_ref::<HoverParams>()`.
@@ -1618,7 +1603,7 @@ each message and after each wake-up. Go `WaitForBackgroundTasks` runs
   unless unported code ran; then it prints the unported report on stderr
   and exits 70 (`EXIT_UNPORTED`).
 
-### Not ported (plan level)
+### Not ported
 
 - Go's FSEvents FFI (macOS). The file watchers are ported with safe crates
   (D-W1, no `libc`, no `unsafe`): inotify and fanotify
@@ -1756,8 +1741,8 @@ each message and after each wake-up. Go `WaitForBackgroundTasks` runs
       workers, but the port's held worker hands over its writes one at a
       time after the hold, and the Go clock adds that work, so the later
       writes come after the end (Phase B). Runs outside Go's outcomes of
-      10 per cell (the apisig4 skeptics' `heldbuild.py` and
-      `heldwin.py`): SIGINT and EOF: 0.5 ms: 10 on alvin, 10 on cup2, 4
+      10 per cell (measured with two scripts that are not in git): SIGINT
+      and EOF: 0.5 ms: 10 on alvin, 10 on cup2, 4
       to 5 on mini-743d; 0.75 ms: 10 on alvin, 5 on cup2, 0 on
       mini-743d; 1 ms: 2 to 3 on alvin, 0 on mini-743d; 1.5 ms: 1 on
       cup2. SIGINT and a read error (mini-743d): 0.25 ms: 10; 0.5 ms: 3.

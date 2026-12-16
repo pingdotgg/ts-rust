@@ -7,7 +7,7 @@ directory is the lib source: the TypeScript submodule is gone, and the files
 are edited in place.
 
 This is the only lib dir. `src/frontend/bundled/embed.rs` embeds every file
-here (`bundled_lib!`), and `scripts/copy-libs.sh` copies them next to the
+here (`bundled_lib!`), and `crates/ts_goport/scripts/copy-libs.sh` copies them next to the
 binaries for a noembed build.
 
 The upstream contents are licensed under Apache-2.0 and retain Microsoft's
