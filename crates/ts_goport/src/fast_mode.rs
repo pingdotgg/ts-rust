@@ -249,6 +249,9 @@ pub fn random_split() -> Option<u64> {
 // nodes for each declaration node), TypeORM (5) and Sentry (4) with 12. On 16
 // vCPUs that do not show such pairs, the T3 apps want 12 to 16. More than 16
 // was not measured. A program with 50 000 source nodes (trpc) wants 8 too.
+// With a store the checkers share their types. There 16 of 16 vCPUs took 3.4%
+// less time than 12 (8 projects). With two threads on a core it was not
+// measured.
 #[must_use]
 pub fn checker_count(size: Size) -> usize {
     if BUILD.load(Ordering::Relaxed) && !store() {
@@ -259,13 +262,17 @@ pub fn checker_count(size: Size) -> usize {
         let cores = std::thread::available_parallelism().map_or(4, Into::into);
         (cores, threads_share_cores())
     });
-    count_for(size, cores, shared)
+    count_for(size, cores, shared, store())
 }
 
 /// `checker_count` on a machine with `cores` hardware threads. `shared`: two
-/// of them share a core.
-fn count_for(size: Size, cores: usize, shared: bool) -> usize {
-    let for_repeated_work = if shared { cores / 2 } else { cores * 3 / 4 };
+/// of them share a core. `store`: the checkers do not repeat work.
+fn count_for(size: Size, cores: usize, shared: bool, store: bool) -> usize {
+    let for_repeated_work = match (shared, store) {
+        (true, _) => cores / 2,
+        (false, false) => cores * 3 / 4,
+        (false, true) => cores,
+    };
     let useful = for_repeated_work + 4 * (size.source_nodes / size.declaration_nodes.max(1));
     let filled = (size.source_files.div_ceil(32)).max(size.source_nodes / 5000);
     cores.min(16).min(useful).min(filled).max(4)
@@ -315,13 +322,16 @@ mod tests {
             (16, true, 7),
             (16, false, 7),
         ] {
-            assert_eq!(count_for(small, cores, shared), count, "{cores} {shared}");
+            let checkers = count_for(small, cores, shared, false);
+            assert_eq!(checkers, count, "{cores} {shared}");
         }
+        assert_eq!(count_for(small, 6, false, false), 4);
+        assert_eq!(count_for(small, 6, false, true), 6);
         // Few declarations: one for each thread, at most 16.
         let large = size(5_000, 10_000_000, 500_000);
-        assert_eq!(count_for(large, 12, true), 12);
-        assert_eq!(count_for(large, 64, false), 16);
-        assert_eq!(count_for(size(7, 100, 60_000), 64, false), 4);
+        assert_eq!(count_for(large, 12, true, false), 12);
+        assert_eq!(count_for(large, 64, false, false), 16);
+        assert_eq!(count_for(size(7, 100, 60_000), 64, false, false), 4);
     }
 
     /// `--fast` is taken where Go's parser reads an option name, and kept

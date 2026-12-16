@@ -5,6 +5,7 @@
 
 use crate::checker::member_layout::{LayoutBase, LazyMembers, NamedMembers};
 use crate::prelude::*;
+use goport_cell::writers::allow;
 use smallvec::SmallVec;
 use std::borrow::Cow;
 
@@ -269,6 +270,7 @@ impl Checker {
     fn close_resolution_cycle(&mut self, start: usize) {
         self.note_cycle(start);
         self.never_final();
+        self.changes_older(self.type_resolutions[start].time);
         for resolution in &mut self.type_resolutions[start..] {
             resolution.result = false;
         }
@@ -303,27 +305,9 @@ impl Checker {
             }
             i -= 1;
         }
-        if self.has_frames() {
-            self.depends_on_hidden_resolution(target, property_name, i);
-        }
+        // An older entry can be the one that this looks for. In a store the
+        // `begin_fact` of the caller finds that.
         -1
-    }
-
-    /// The search above did not reach the entries up to `last`. When one of
-    /// them is the one that it looked for, a computation that starts now
-    /// would find another answer than one that starts later.
-    fn depends_on_hidden_resolution(
-        &self,
-        target: TypeSystemEntity,
-        property_name: TypeSystemPropertyName,
-        last: i32,
-    ) {
-        let hidden = self.type_resolutions[..(last + 1) as usize]
-            .iter()
-            .rfind(|entry| entry.target == target && entry.property_name == property_name);
-        if let Some(hidden) = hidden {
-            self.depends_on(hidden.time);
-        }
     }
 
     // Go: checker/checker.go:19232 typeResolutionHasProperty
@@ -482,7 +466,8 @@ impl Checker {
                     // they get it only when a later lookup could give another
                     // answer: a table can still change, or the name can be a
                     // member of `Object` or `Function`, which a lookup without
-                    // `skip_object_function_property_augment` adds.
+                    // `skip_object_function_property_augment` adds. In a store
+                    // each table that is seen here is complete.
                     if has_tables
                         && !types.into_iter().enumerate().any(|(j, u)| {
                             let members = u.known_members().layout_members();
@@ -492,10 +477,10 @@ impl Checker {
                         && d.property_cache_without_function_property_augment()
                             .get(prop_name)
                             .is_nil()
-                        && (!self.has_frames() || self.get(cached(prop_name)).is_nil())
+                        && self.get_private(cached(prop_name)).is_nil()
                     {
                         let mut prop = self.property_at(current_props, k, declared);
-                        if self.shows_part()
+                        if (self.shows_part() && !self.has_frames())
                             || self.augment_filters.all.as_ref().is_none_or(|all| {
                                 augment_filter_has(all, augment_filter_bits(&prop_name))
                             })
@@ -835,10 +820,8 @@ impl Checker {
     /// and :14414), and a type with no late bound members has that map as
     /// its members (`combineSymbolTables` returns it, :14331-14336).
     /// `initialize_checker` calls this after each module augmentation
-    /// merge. No Go counterpart. The layouts read the same maps, so they
-    /// are made again too.
+    /// merge. No Go counterpart.
     pub fn rebuild_augment_filters(&mut self) {
-        self.member_layouts.clear();
         self.long_lists.clear();
         let of = self.augment_filters.of;
         self.augment_filters = AugmentFilters::default();
@@ -1144,6 +1127,12 @@ impl Checker {
         if object_flags.intersects(ObjectFlags::ANONYMOUS) && self.infer_memo.read(t.bits()) {
             return ResolvedMembers::of(t.bits());
         }
+        let open = self.open_members.len();
+        if let Some(&(_, so_far)) = self.open_members.iter().rfind(|members| members.0 == t) {
+            // Who asks after the end gets more members.
+            self.never_final();
+            return so_far;
+        }
         let frame = self.begin_fact(Members(t));
         let resolved = self.new_members(t);
         self.members_in_progress += 1;
@@ -1173,6 +1162,7 @@ impl Checker {
             panic!("Unhandled case in resolveStructuredTypeMembers");
         }
         self.members_in_progress -= 1;
+        self.open_members.truncate(open);
         if shows_part {
             self.close_part();
         }
@@ -1233,7 +1223,7 @@ impl Checker {
         if *type_parameters != *type_arguments {
             mapper = self.new_type_mapper_shared(type_parameters, type_arguments);
             named_members = self.declared_named_members(declared_members);
-            lazy = self.new_lazy_members(named_members, mapper);
+            lazy = self.new_lazy_members(source.symbol(), &mut named_members, mapper);
             call_signatures = self.instantiate_shared_list(
                 call_signatures,
                 mapper,
@@ -1361,7 +1351,7 @@ impl Checker {
         if known.is_some() {
             return known;
         }
-        let frame = self.begin();
+        let frame = self.begin_fact(slot);
         if !self.push_type_resolution(
             TypeSystemEntity::Type(t),
             TypeSystemPropertyName::RESOLVED_BASE_TYPES,
@@ -1602,9 +1592,12 @@ impl Checker {
                 new_return_signature.set_type_parameters(inferred_type_parameters);
                 let new_return_type = self.get_or_create_type_from_signature(new_return_signature);
                 let instantiated_mapper = instantiated_signature.mapper();
-                new_return_type
-                    .as_object_type()
-                    .set_mapper(instantiated_mapper);
+                // No other thread has the signature, so none has its type.
+                allow(|| {
+                    new_return_type
+                        .as_object_type()
+                        .set_mapper(instantiated_mapper);
+                });
                 let new_instantiated_signature = self.clone_signature(instantiated_signature);
                 new_instantiated_signature
                     .resolved_return_type()

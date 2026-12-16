@@ -851,8 +851,12 @@ impl Checker {
             let frame = self.begin();
             t = self.new_object_type(kind, symbol);
             self.set_unfinished(declared_type, t);
+            let reads = self.unfinished_reads();
             let outer_type_parameters =
                 self.get_outer_type_parameters_of_class_or_interface(symbol);
+            // A function around the class can get type parameters from its
+            // context. Then the type comes with the context.
+            let is_final = reads == self.unfinished_reads();
             let outer_type_parameter_count = outer_type_parameters.len();
             let type_parameters = self
                 .append_local_type_parameters_of_class_or_interface_or_type_alias(
@@ -866,10 +870,9 @@ impl Checker {
             // "this" references.
             // PORT: Go `typeParameters != nil`. The Go helpers only return a
             // non-nil slice when it has elements, so this checks for elements.
-            let mut is_final = true;
             if !type_parameters.is_empty()
                 || kind == ObjectFlags::CLASS
-                || !self.is_thisless_interface(symbol, &mut is_final)
+                || !self.is_thisless_interface(symbol)
             {
                 t.set_object_flags(t.object_flags() | ObjectFlags::REFERENCE);
                 let this_type = self.new_type_parameter(symbol);
@@ -887,11 +890,11 @@ impl Checker {
                 let key = instantiation_key(t.bits(), get_type_list_key(&type_parameters));
                 let _ = self.set_final(Instantiation(key, 0), t);
             }
-            if !is_final {
-                self.never_final();
-                return self.finish(frame, declared_type, t);
-            }
-            t = self.finish_final(frame, declared_type, t);
+            t = if is_final {
+                self.finish_final(frame, declared_type, t)
+            } else {
+                self.finish(frame, declared_type, t)
+            };
         }
         t
     }
@@ -904,9 +907,7 @@ impl Checker {
      * and if none of the base interfaces have a "this" type.
      */
     // Go: checker/checker.go:17765 isThislessInterface
-    // In a circle of interfaces (TS2310) the one that is asked for first
-    // decides which of them get a "this" type. Then `is_final` gets false.
-    fn is_thisless_interface(&mut self, symbol: SymbolId, is_final: &mut bool) -> bool {
+    fn is_thisless_interface(&mut self, symbol: SymbolId) -> bool {
         for declaration in symbol.declarations() {
             if is_interface_declaration(declaration) {
                 if declaration.flags().intersects(NodeFlags::CONTAINS_THIS) {
@@ -929,9 +930,14 @@ impl Checker {
                             return false;
                         }
                         let declared = self.get_declared_type_of_class_or_interface(base_symbol);
-                        if self.has_frames() {
-                            let slot = self.declared_type_links(base_symbol).declared_type();
-                            *is_final &= self.get_final(slot).is_some();
+                        if self.has_frames()
+                            && self.is_unfinished(
+                                self.declared_type_links(base_symbol).declared_type(),
+                            )
+                        {
+                            // A circle of interfaces (TS2310): the one that is
+                            // asked for first decides which get a `this` type.
+                            self.reach_limit();
                         }
                         if declared.as_interface_type().this_type().is_some() {
                             return false;

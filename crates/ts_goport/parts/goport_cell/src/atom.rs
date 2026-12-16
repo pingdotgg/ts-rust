@@ -237,6 +237,7 @@ fn add(hash: u32, text: &str) -> Atom {
 fn add_as(hash: u32, text: &str, mut atom: u32) -> Atom {
     let lock = &LOCKS[shard(hash).0];
     let mut state = lock.0.lock().unwrap_or_else(PoisonError::into_inner);
+    let _all = crate::writers::Shared::new();
     // Another thread can have added it before this one got the lock.
     let (shard, mut table) = shard(hash);
     if let Some(found) = find(table, hash, text) {

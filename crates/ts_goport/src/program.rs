@@ -2780,7 +2780,12 @@ fn checker_count_of(
         // PORT: not in Go (fastmode1): fast mode's count.
         checker_count = crate::fast_mode::checker_count(size()) as i64;
     }
-    checker_count.min(files as i64).min(256).max(1) as usize
+    limit_checkers(checker_count, files)
+}
+
+/// The count of Go for a program that wants `count` checkers.
+fn limit_checkers(count: i64, files: usize) -> usize {
+    count.min(files as i64).min(256).max(1) as usize
 }
 
 // Go: compiler/checkerpool.go:367 createCheckers
@@ -2832,7 +2837,7 @@ fn create_checkers() -> CheckerPool {
 /// the file, so each later question about a file is a job of its own, and the
 /// jobs of the check make the outputs (`file_jobs`).
 pub(crate) fn uses_store() -> bool {
-    crate::fast_mode::store() && crate::effect::rulerunner::enabled_options(options()).is_none()
+    crate::fast_mode::store()
 }
 
 /// PORT: not in Go. Ends the checkers of the current program and makes new
@@ -2841,6 +2846,7 @@ fn restart_checkers() {
     // The workers of a store use the objects of each other, so none can go
     // while one still checks a file.
     for_each_checker_parallel(|_, _| ());
+    goport_cell::writers::stop();
     crate::fast_mode::check_as_go(prog());
     let id = prog().id;
     let pool = POOLS.with(|pools| pools.borrow_mut().remove(&id));
@@ -3213,6 +3219,7 @@ fn send_question<R: Send + 'static>(
     send_job(index, move |checker| {
         checker.begin_file(file);
         let answer = f(checker);
+        checker.keep_errors();
         checker.end_file();
         answer
     })
@@ -3334,7 +3341,7 @@ impl PendingCheckerGroup {
     /// position (see `for_each_checker_group_do`).
     fn wait(self) -> Vec<Vec<Diagnostic>> {
         if let Some((pass, cb)) = self.pass {
-            let Some(diagnostics) = pass.wait() else {
+            let Some(diagnostics) = pass.wait(cb) else {
                 restart_checkers();
                 return for_each_checker_group_do(&self.files, cb);
             };
@@ -3454,9 +3461,12 @@ pub fn collect_checker_diagnostics_with(
         if skip_type_checking(file, false) {
             return Vec::new();
         }
-        let known = known_diagnostics(&[file], collect).and_then(|mut known| known.pop());
-        let result =
-            known.unwrap_or_else(|| with_type_checker_for_file(file, move |c| collect(c, file)));
+        let result = match known_diagnostics(&[file], collect) {
+            Some(known) => known.concat(),
+            // Each check of files is a pass there.
+            None if pool_has_store() => for_each_checker_group_do(&[file], collect).concat(),
+            None => with_type_checker_for_file(file, move |c| collect(c, file)),
+        };
         // #4712
         return filter_and_sort_diagnostics(result);
     }

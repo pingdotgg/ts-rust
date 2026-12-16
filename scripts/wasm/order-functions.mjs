@@ -1,96 +1,236 @@
 #!/usr/bin/env node
 // Orders the functions of the wasm module so that gzip and brotli compress
 // it better. scripts/wasm/build.sh runs it around wasm-opt:
-//   hide, wasm-opt -g, key, wasm-opt --reorder-functions-by-name --strip-debug
+//   strip, wasm-opt, order, wasm-opt --reorder-functions-by-name --strip-debug
 //
-// usage: node scripts/wasm/order-functions.mjs hide <linked.wasm> <out.wasm>
-//        node scripts/wasm/order-functions.mjs key <opt.wasm> <linked.wasm> <out.wasm>
+// usage: node scripts/wasm/order-functions.mjs strip <linked.wasm> <out.wasm>
+//        node scripts/wasm/order-functions.mjs order <opt.wasm> <out.wasm>
 //
-// hide  Names each defined function with its index in the code section
-//       ("0", "1", ...) and drops all other custom sections. wasm-opt's
-//       choices depend on function names, and these are the names that it
-//       gives a module with no names. So wasm-opt makes the same code as for
-//       the stripped module, and -g keeps the index names through the passes.
-// key   Names each function of opt.wasm (the wasm-opt -g output of hide)
-//       with its position in the new order. The real names come from the
-//       name section of linked.wasm (the input of hide).
-// Both fail when the input has no function names.
+// strip  Drops the custom sections. wasm-opt's choices depend on the names of
+//        the functions, so it must not see them.
+// order  Names each function with its position in the new order.
 //
-// Why the order matters: lld spreads the near-identical copies of a generic
-// function (drop glue, RawVec methods, Vec::extend, ...) across the module.
-// gzip only sees 32 KB back, and brotli pays more bits for a far match. The
-// new order:
+// Why the order matters: gzip only sees 32 KB back, and brotli pays more bits
+// for a far match. lld spreads similar functions (the copies of a generic
+// function, the checks of similar nodes) across the module. The new order:
 // 1. The 128 - <imports> functions that are used most (call, ref.func, table
 //    entries, exports) get the indexes below 128, so each use is a 1-byte
 //    LEB128 instead of 2 bytes.
-// 2. Then all others, grouped by the first path in the demangled name, cut
-//    to 3 segments (`core::ptr::drop_glue`, `alloc::vec::Vec`,
-//    `ts_goport::checker::checker_p01`), and in each group sorted by body
-//    bytes, so that similar bodies are neighbors.
-// At 107d120d this saves 40 KB raw, 96 KB gzip and 22 KB brotli. Grouping by
-// the full name or by the name without generic arguments saved 81 and 82 KB
-// gzip, and sorting by body bytes only saved 47 KB gzip.
+// 2. Then always the function that gains most from the 32 KB before it.
+// At 938f21432 this saves 67 KB gzip and 21 KB brotli against lld's order, and
+// 29 KB gzip and 5 KB brotli against an order by the path in the name.
 import fs from 'node:fs';
 
-const [mode, ...files] = process.argv.slice(2);
-if (mode === 'hide' && files.length === 2) {
-  hide(...files);
-} else if (mode === 'key' && files.length === 3) {
-  key(...files);
-} else {
-  console.error(fs.readFileSync(new URL(import.meta.url), 'utf8').split('\nimport ')[0]);
-  process.exit(2);
-}
-
-function hide(linkedPath, outPath) {
-  const m = parseModule(fs.readFileSync(linkedPath));
-  functionNames(m, linkedPath);
-  const names = new Map(m.bodies.map((_, i) => [m.imports + i, String(i)]));
-  fs.writeFileSync(outPath, writeModule(m, names));
-}
-
-function key(optPath, linkedPath, outPath) {
-  const m = parseModule(fs.readFileSync(optPath));
-  const linked = parseModule(fs.readFileSync(linkedPath));
-  const optNames = functionNames(m, optPath);
-  const realNames = functionNames(linked, linkedPath);
-  const uses = countUses(m);
-
-  const funcs = m.bodies.map((body, i) => {
-    const index = m.imports + i;
-    // A function that wasm-opt adds has no name or a name of its own.
-    const name = optNames.get(index) ?? '';
-    const real = /^\d+$/.test(name) ? realNames.get(linked.imports + Number(name)) : name;
-    return { index, body, uses: uses[index], group: groupOf(real ?? '') };
+// The position of each function in the new order, as a name. Zero-padded
+// positions sort as strings in the same order. Imports keep theirs: wasm-opt
+// writes them first anyway.
+function positions(m) {
+  const uses = countUses(m).slice(m.imports);
+  const byUse = uses.map((_, f) => f).sort((a, b) => uses[b] - uses[a] || a - b);
+  const names = Array.from({ length: m.imports }, (_, i) => i);
+  similarOrder(m.bodies, byUse.slice(0, Math.max(0, 128 - m.imports))).forEach((f, position) => {
+    names[m.imports + f] = m.imports + position;
   });
-  const hot = [...funcs]
-    .sort((a, b) => b.uses - a.uses || a.index - b.index)
-    .slice(0, Math.max(0, 128 - m.imports));
-  const hotSet = new Set(hot);
-  const rest = funcs
-    .filter((f) => !hotSet.has(f))
-    .sort((a, b) => cmp(a.group, b.group) || Buffer.compare(a.body, b.body) || a.index - b.index);
-
-  // Zero-padded positions sort as strings in the same order. Imports keep
-  // theirs: wasm-opt writes them first anyway.
-  const width = String(m.imports + funcs.length).length;
-  const pad = (pos) => String(pos).padStart(width, '0');
-  const names = new Map();
-  for (let i = 0; i < m.imports; i++) names.set(i, pad(i));
-  [...hot, ...rest].forEach((f, pos) => names.set(f.index, pad(m.imports + pos)));
-  fs.writeFileSync(outPath, writeModule(m, names));
+  const width = String(names.length).length;
+  return names.map((position) => String(position).padStart(width, '0'));
 }
 
-function cmp(a, b) {
-  return a < b ? -1 : a > b ? 1 : 0;
+// --- the order ---
+
+// How far gzip looks back.
+const WINDOW = 32768;
+// Two functions are similar when they have equal sequences of this many bytes.
+const SEQUENCE = 5;
+// So many of the functions with the most sequences in the window are compared
+// by `Window.bits`. With 1 the module is 5 KB larger, with 200 it is the same.
+const TRIES = 60;
+
+// `first`, then all other functions of `bodies`. Each one is the function that
+// gains most from its place: the bits that it needs after an average window
+// less the bits that it needs here, divided by a root of its length.
+function similarOrder(bodies, first) {
+  const total = bodies.reduce((sum, body) => sum + body.length, 0);
+  const ids = new Map(); // sequence -> its number
+  const sequences = bodies.map((body) => {
+    const own = new Set();
+    for (let i = 0; i + SEQUENCE <= body.length; i++) {
+      const sequence = body.readUIntBE(i, SEQUENCE);
+      if (!ids.has(sequence)) ids.set(sequence, ids.size);
+      own.add(ids.get(sequence));
+    }
+    return Int32Array.from(own);
+  });
+  // The functions with sequence s: users[start[s]] to users[start[s + 1] - 1].
+  const start = new Int32Array(ids.size + 1);
+  for (const own of sequences) for (const s of own) start[s + 1]++;
+  for (let s = 0; s < ids.size; s++) start[s + 1] += start[s];
+  const users = new Int32Array(start[ids.size]);
+  const next = start.slice();
+  sequences.forEach((own, f) => {
+    for (const s of own) users[next[s]++] = f;
+  });
+  // How many sequences of each function an average window has.
+  const usual = sequences.map((own) =>
+    own.reduce((sum, s) => sum + 1 - Math.exp((-(start[s + 1] - start[s]) * WINDOW) / total), 0),
+  );
+
+  const window = new Window(total + Math.max(...bodies.map((body) => body.length)));
+  const average = averageBits(bodies, window, total);
+  const order = [];
+  const inWindow = new Int32Array(ids.size); // functions of the window that have the sequence
+  const score = new Int32Array(bodies.length); // sequences of the function that the window has
+  let oldest = 0; // position of the first function of the window
+  let size = 0;
+  const count = (f, by) => {
+    for (const s of sequences[f]) {
+      const before = inWindow[s];
+      inWindow[s] += by;
+      if (before === 0 || inWindow[s] === 0) for (let i = start[s]; i < start[s + 1]; i++) score[users[i]] += by;
+    }
+  };
+  const append = (f) => {
+    order.push(f);
+    window.push(bodies[f]);
+    size += bodies[f].length;
+    count(f, 1);
+    for (; size > WINDOW && oldest < order.length - 1; oldest++) {
+      size -= bodies[order[oldest]].length;
+      count(order[oldest], -1);
+    }
+  };
+  first.forEach(append);
+
+  const left = new Set(bodies.keys());
+  for (const f of first) left.delete(f);
+  const tries = new Int32Array(TRIES);
+  const share = new Float64Array(TRIES);
+  while (left.size > 0) {
+    let n = 0;
+    for (const f of left) {
+      const value = (score[f] - usual[f]) / (sequences[f].length + 1) ** 0.6;
+      if (n === TRIES && value <= share[n - 1]) continue;
+      let i = n < TRIES ? n++ : n - 1;
+      for (; i > 0 && share[i - 1] < value; i--) {
+        share[i] = share[i - 1];
+        tries[i] = tries[i - 1];
+      }
+      share[i] = value;
+      tries[i] = f;
+    }
+    let best = tries[0];
+    let most = -Infinity;
+    for (const f of tries.subarray(0, n)) {
+      const gain = (average[f] - window.bits(bodies[f])) / Math.sqrt(bodies[f].length);
+      if (gain > most) {
+        most = gain;
+        best = f;
+      }
+    }
+    append(best);
+    left.delete(best);
+  }
+  return order;
 }
 
-// The sort group of a function from its symbol name: the first path in the
-// demangled name (the self type of a method), cut to 3 segments.
-function groupOf(symbol) {
-  const name = demangle(symbol);
-  const m = /^<*&?(?:mut )?(?:dyn )?([A-Za-z_]\w*(?:::[A-Za-z_]\w*)*)/.exec(name);
-  return (m ? m[1] : name).split('::').slice(0, 3).join('::');
+// The bits of each function after an average window: the mean of 6 places in
+// the module. Leaves the window empty.
+function averageBits(bodies, window, total) {
+  const sum = new Float64Array(bodies.length);
+  const places = new Int32Array(bodies.length);
+  const ends = []; // of the functions so far
+  let end = 0;
+  let place = WINDOW;
+  for (const body of bodies) {
+    window.push(body);
+    end += body.length;
+    ends.push(end);
+    if (end <= place) continue;
+    place += total / 6;
+    for (let f = 0; f < bodies.length; f++) {
+      if (ends[f] > end - WINDOW) continue; // it is in this window
+      sum[f] += window.bits(bodies[f]);
+      places[f]++;
+    }
+  }
+  window.clear();
+  return sum.map((bits, f) => bits / Math.max(1, places[f]));
+}
+
+// The end of the module so far, and what a function costs after it. It finds
+// matches as gzip does: `head` has the last place of each 3 bytes (by a hash),
+// `before` the place before that one. Not zlib itself: Node's zlib has other
+// matches on other CPUs, and the module must be the same everywhere.
+class Window {
+  constructor(size) {
+    this.data = new Uint8Array(size);
+    this.before = new Int32Array(size);
+    this.head = new Int32Array(1 << 15);
+    this.clear();
+  }
+
+  clear() {
+    this.end = 0;
+    this.head.fill(-1);
+  }
+
+  hash(i) {
+    return ((this.data[i] << 10) ^ (this.data[i + 1] << 5) ^ this.data[i + 2]) & 0x7fff;
+  }
+
+  add(i) {
+    const h = this.hash(i);
+    this.before[i] = this.head[h];
+    this.head[h] = i;
+  }
+
+  push(body) {
+    this.data.set(body, this.end);
+    const from = Math.max(0, this.end - 2);
+    this.end += body.length;
+    for (let i = from; i < this.end - 2; i++) this.add(i);
+  }
+
+  // About the bits of `body` here. The price of a byte without a match is
+  // higher than in a real gzip file (about 6.5 bits): the order came out
+  // better with it.
+  bits(body) {
+    const { data, before, head, end } = this;
+    data.set(body, end);
+    const stop = end + body.length;
+    const added = [];
+    const add = (i) => {
+      if (i + 2 >= stop) return;
+      added.push(this.hash(i));
+      this.add(i);
+    };
+    let bits = 0;
+    for (let i = end; i < stop; ) {
+      let length = 2;
+      let distance = 0;
+      const max = Math.min(258, stop - i);
+      let tries = 32;
+      for (let j = max > 2 ? head[this.hash(i)] : -1; j >= 0 && i - j <= WINDOW && tries > 0; j = before[j], tries--) {
+        if (data[j + length] !== data[i + length]) continue;
+        let n = 0;
+        while (n < max && data[j + n] === data[i + n]) n++;
+        if (n <= length) continue;
+        length = n;
+        distance = i - j;
+        if (n === max) break;
+      }
+      const price = 8.5 + (length > 10 ? log2(length - 3) - 2 : 0) + Math.max(0, log2(distance) - 1);
+      const match = distance > 0 && price < 10 * length;
+      bits += match ? price : 10;
+      for (const next = i + (match ? length : 1); i < next; i++) add(i);
+    }
+    // Take the places of `body` out again, the last one first.
+    for (let i = end + added.length - 1; i >= end; i--) head[added.pop()] = before[i];
+    return bits;
+  }
+}
+
+function log2(x) {
+  return 31 - Math.clz32(x);
 }
 
 // --- wasm reading and writing ---
@@ -142,33 +282,13 @@ function parseModule(b) {
   return { b, sections, imports, bodies };
 }
 
-// The function names (subsection 1) of the "name" custom section.
-function functionNames(m, path) {
-  const names = new Map();
-  const sec = m.sections.find((s) => s.id === 0 && s.name === 'name');
-  if (sec) {
-    const r = reader(m.b, sec.body);
-    r.name();
-    while (r.p < sec.end) {
-      const sub = m.b[r.p++];
-      const end = r.u() + r.p;
-      if (sub === 1) for (let n = r.u(); n > 0; n--) names.set(r.u(), r.name());
-      r.p = end;
-    }
-  }
-  if (names.size === 0) {
-    throw new Error(`${path} has no function names: link with -C strip=debuginfo, and pass -g to wasm-opt`);
-  }
-  return names;
-}
-
-// The module with its custom sections replaced by a name section that holds
-// `names` (function index -> name).
+// The module without its custom sections. With `names` (one for each function,
+// by index) it gets a name section.
 function writeModule(m, names) {
   const parts = [m.b.subarray(0, 8)];
   for (const s of m.sections) if (s.id !== 0) parts.push(m.b.subarray(s.start, s.end));
-  const entries = [...names].sort((a, b) => a[0] - b[0]);
-  const sub = Buffer.concat([leb(entries.length), ...entries.flatMap(([i, name]) => [leb(i), str(name)])]);
+  if (!names) return Buffer.concat(parts);
+  const sub = Buffer.concat([leb(names.length), ...names.flatMap((name, i) => [leb(i), str(name)])]);
   const body = Buffer.concat([str('name'), Buffer.from([1]), leb(sub.length), sub]);
   parts.push(Buffer.from([0]), leb(body.length), body);
   return Buffer.concat(parts);
@@ -300,180 +420,12 @@ function str(s) {
   return Buffer.concat([leb(Buffer.byteLength(s)), Buffer.from(s)]);
 }
 
-// --- symbol names ---
+// --- the command ---
 
-// Demangles a Rust symbol without its generic arguments, for example
-// `<alloc::vec::Vec as core::ops::drop::Drop>::drop`. A C symbol, or a name
-// that does not parse, stays as it is.
-function demangle(symbol) {
-  const s = symbol.replace(/\.\d+$/, ''); // LLVM's suffix for a local copy
-  try {
-    if (s.startsWith('_R')) return demangleV0(s.slice(2));
-    if (s.startsWith('_ZN')) return demangleLegacy(s);
-  } catch {
-    // The raw name is the group.
-  }
-  return s;
+const [mode, input, output] = process.argv.slice(2);
+if (!output || (mode !== 'strip' && mode !== 'order')) {
+  console.error(fs.readFileSync(new URL(import.meta.url), 'utf8').split('\nimport ')[0]);
+  process.exit(2);
 }
-
-// Legacy mangling: _ZN, then <length><identifier> for each segment, then
-// 17h<hash>E.
-function demangleLegacy(s) {
-  const parts = [];
-  let p = 3;
-  while (s[p] !== 'E') {
-    const len = /^\d+/.exec(s.slice(p))[0];
-    p += len.length + Number(len);
-    parts.push(s.slice(p - Number(len), p));
-  }
-  if (/^h[0-9a-f]{16}$/.test(parts.at(-1))) parts.pop();
-  return parts.join('::');
-}
-
-// v0 mangling after the _R prefix:
-// https://doc.rust-lang.org/rustc/symbol-mangling/v0.html
-function demangleV0(s) {
-  let p = 0;
-  const next = () => {
-    if (p >= s.length) throw new Error('v0: unexpected end');
-    return s[p++];
-  };
-  const eat = (c) => s[p] === c && ++p;
-  const base62 = () => {
-    if (eat('_')) return 0;
-    let x = 0;
-    for (let c = next(); c !== '_'; c = next()) {
-      const d = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ'.indexOf(c);
-      if (d < 0) throw new Error('v0: bad base-62 digit');
-      x = x * 62 + d;
-    }
-    return x + 1;
-  };
-  const skipTagged = (tag) => eat(tag) && base62(); // disambiguator, binder
-  const ident = () => {
-    eat('u'); // punycode, kept as is
-    const len = /^(0|[1-9]\d*)/.exec(s.slice(p))?.[0];
-    if (!len) throw new Error('v0: bad identifier');
-    p += len.length;
-    eat('_');
-    p += Number(len);
-    return s.slice(p - Number(len), p);
-  };
-  const backref = (parse) => {
-    const target = base62();
-    const saved = p;
-    p = target;
-    const out = parse();
-    p = saved;
-    return out;
-  };
-  const list = (parse, sep) => {
-    const out = [];
-    while (!eat('E')) out.push(parse());
-    return out.join(sep);
-  };
-
-  const path = () => {
-    const tag = next();
-    if (tag === 'C') {
-      skipTagged('s');
-      return ident();
-    }
-    if (tag === 'N') {
-      const ns = next();
-      const parent = path();
-      skipTagged('s');
-      const name = ident();
-      if (ns === 'C') return `${parent}::{closure}`;
-      if (ns >= 'A' && ns <= 'Z') return `${parent}::{shim${name ? `:${name}` : ''}}`;
-      return `${parent}::${name}`;
-    }
-    if (tag === 'M' || tag === 'X') {
-      skipTagged('s');
-      path(); // the module of the impl
-      const self = type();
-      return tag === 'M' ? `<${self}>` : `<${self} as ${path()}>`;
-    }
-    if (tag === 'Y') return `<${type()} as ${path()}>`;
-    if (tag === 'I') {
-      const base = path();
-      list(genericArg, ''); // dropped
-      return base;
-    }
-    if (tag === 'B') return backref(path);
-    throw new Error(`v0: bad path tag ${tag}`);
-  };
-  const genericArg = () => {
-    if (eat('L')) return base62();
-    if (eat('K')) return constant();
-    return type();
-  };
-  const basic = {
-    a: 'i8', b: 'bool', c: 'char', d: 'f64', e: 'str', f: 'f32', h: 'u8', i: 'isize', j: 'usize',
-    l: 'i32', m: 'u32', n: 'i128', o: 'u128', s: 'i16', t: 'u16', u: '()', v: '...', x: 'i64',
-    y: 'u64', z: '!', p: '_',
-  };
-  const type = () => {
-    const tag = next();
-    if (basic[tag]) return basic[tag];
-    if (tag === 'R' || tag === 'Q') {
-      skipTagged('L');
-      return (tag === 'R' ? '&' : '&mut ') + type();
-    }
-    if (tag === 'P') return `*const ${type()}`;
-    if (tag === 'O') return `*mut ${type()}`;
-    if (tag === 'A') return `[${type()}; ${constant()}]`;
-    if (tag === 'S') return `[${type()}]`;
-    if (tag === 'T') return `(${list(type, ', ')})`;
-    if (tag === 'F') {
-      skipTagged('G');
-      eat('U');
-      if (eat('K') && !eat('C')) ident(); // ABI
-      const params = list(type, ', ');
-      return `fn(${params}) -> ${type()}`;
-    }
-    if (tag === 'D') {
-      skipTagged('G');
-      const traits = list(dynTrait, ' + ');
-      if (!eat('L')) throw new Error('v0: dyn without a lifetime');
-      base62();
-      return `dyn ${traits}`;
-    }
-    if (tag === 'B') return backref(type);
-    p--;
-    return path();
-  };
-  const dynTrait = () => {
-    const trait = path();
-    // Associated type bindings, dropped.
-    while (eat('p')) {
-      ident();
-      type();
-    }
-    return trait;
-  };
-  // A const generic argument; only its syntax is read.
-  const constant = () => {
-    const tag = next();
-    if (tag === 'B') return backref(constant);
-    if (tag === 'p') return '_';
-    if ('hmtyojasxnilbce'.includes(tag)) {
-      eat('n');
-      while (next() !== '_');
-    } else if (tag === 'R' || tag === 'Q') {
-      constant();
-    } else if (tag === 'A' || tag === 'T') {
-      list(constant, '');
-    } else if (tag === 'V') {
-      path();
-      if (eat('T')) list(constant, '');
-      else if (eat('S')) list(() => (skipTagged('s'), ident(), constant()), '');
-      else if (!eat('U')) throw new Error('v0: bad const variant');
-    } else {
-      throw new Error(`v0: bad const tag ${tag}`);
-    }
-    return '_';
-  };
-
-  return path();
-}
+const wasm = parseModule(fs.readFileSync(input));
+fs.writeFileSync(output, writeModule(wasm, mode === 'order' ? positions(wasm) : undefined));

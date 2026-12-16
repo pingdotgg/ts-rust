@@ -8,6 +8,7 @@
 //! pages of its own, which go back to the heap.
 
 use crate::heap::{self, Bump, NIL, raw, units};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// An array of this many bytes is large. Miri has only small tables.
@@ -28,7 +29,7 @@ pub(crate) struct Arrays {
     large: Vec<Bump>,
 }
 
-/// The small arrays that no table has.
+/// The small arrays that no table has. A thread uses its own place in `SPARE`.
 struct Spare {
     /// A size in bytes, and the list of the arrays of that size.
     lists: Vec<(u32, u32)>,
@@ -36,13 +37,27 @@ struct Spare {
     heap: Bump,
 }
 
-static SPARE: Mutex<Spare> = Mutex::new(Spare {
-    lists: Vec::new(),
-    heap: Bump::new(),
-});
+// PERF: the threads of a check start with hundreds of tables, whose arrays all
+// grow in the first milliseconds. With one place for all threads, and 16 of
+// them, a check of TypeORM waited 15,000 times. Now it is 1,800.
+static SPARE: [Mutex<Spare>; PLACES] = [const {
+    Mutex::new(Spare {
+        lists: Vec::new(),
+        heap: Bump::new(),
+    })
+}; PLACES];
+/// wasm has one thread.
+const PLACES: usize = if cfg!(target_family = "wasm") { 1 } else { 32 };
 
 fn spare() -> MutexGuard<'static, Spare> {
-    SPARE.lock().unwrap_or_else(PoisonError::into_inner)
+    static THREADS: AtomicUsize = AtomicUsize::new(0);
+    thread_local! {
+        static THREAD: usize = THREADS.fetch_add(1, Relaxed);
+    }
+    // A thread that ends has no number.
+    let thread = THREAD.try_with(|thread| *thread).unwrap_or(0);
+    let spare = &SPARE[thread % PLACES];
+    spare.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Spare {
@@ -113,6 +128,8 @@ impl Drop for Arrays {
         if self.small == NIL {
             return;
         }
+        // Another thread can have made these arrays.
+        let _all = crate::writers::Shared::new();
         let mut spare = spare();
         while self.small != NIL {
             let array = self.small;

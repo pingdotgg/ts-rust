@@ -79,7 +79,7 @@ impl<R> FileJobs<R> {
         };
         let result = (!skip).then(|| with_lookups(|| (self.work)(file)));
         let (failed, globals) = with_worker_checker(|checker| {
-            let failed = checker.limit_decides || checker.first_file_decides;
+            let failed = checker.limit_decides.get() || checker.first_file_decides;
             (failed && !skip, checker.get_global_diagnostics())
         });
         let mut state = self.lock();
@@ -163,7 +163,7 @@ impl<R: Send + 'static> FileJobs<R> {
 fn in_job_of<T>(me: usize, file: Node, work: impl FnOnce() -> T) -> T {
     with_checker_at(me, |checker| {
         checker.begin_file(file);
-        checker.limit_decides = false;
+        checker.limit_decides.set(false);
         checker.first_file_decides = false;
         checker.cycle_decides = false;
     });
@@ -174,7 +174,10 @@ fn in_job_of<T>(me: usize, file: Node, work: impl FnOnce() -> T) -> T {
         checkers[file.file_index()].store(me, Ordering::Relaxed);
     });
     let result = work();
-    with_checker_at(me, Checker::end_file);
+    with_checker_at(me, |checker| {
+        checker.keep_errors();
+        checker.end_file();
+    });
     result
 }
 
@@ -234,7 +237,7 @@ pub(crate) fn answer_in_job<R>(
         let (again, _) = with_lookups(work);
         swap(&mut other);
         with_worker_checker(|checker| {
-            if !is_same(&answer, &again) || other.limit_decides || other.first_file_decides {
+            if !is_same(&answer, &again) || other.limit_decides.get() || other.first_file_decides {
                 checker.first_decides();
             }
             checker.job.outputs().other_order = Some(other);

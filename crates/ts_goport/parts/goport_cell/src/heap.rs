@@ -47,7 +47,7 @@ const UNIT_SHIFT: u32 = 3;
 const UNIT_SHIFT: u32 = 0;
 /// The smallest chunk that a `Bump` takes from the region.
 const PAGE: usize = 4096;
-const PAGE_UNITS: u32 = units(PAGE);
+pub(crate) const PAGE_UNITS: u32 = units(PAGE);
 /// The largest chunk that a `Bump` takes when it does not need more.
 const MAX_CHUNK_PAGES: u32 = 32;
 /// The pages that a thread takes from the region in one step: 2 MiB, the
@@ -109,7 +109,7 @@ pub(crate) fn handle<T>(at: *const T) -> u32 {
 }
 
 #[cfg(all(target_pointer_width = "64", not(miri)))]
-mod region {
+pub(crate) mod region {
     use crate::sys;
     use std::ops::Range;
 
@@ -211,7 +211,7 @@ mod region {
 // 0: nil would be a null pointer, and LLVM removes code that reads one
 // (`List::NIL.all()`).
 #[cfg(not(target_pointer_width = "64"))]
-mod region {
+pub(crate) mod region {
     #[inline(always)]
     pub fn base() -> usize {
         super::ALIGN
@@ -220,7 +220,7 @@ mod region {
 
 // Miri: the region is one block of the global allocator.
 #[cfg(all(target_pointer_width = "64", miri))]
-mod region {
+pub(crate) mod region {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     static BLOCK: AtomicUsize = AtomicUsize::new(0);
@@ -595,7 +595,9 @@ fn region_pages(n: u32) -> u32 {
 impl Region {
     /// Maps at least `n` more pages.
     fn grow(&mut self, n: u32) {
-        if n > region::PAGES - self.mapped {
+        // The largest handles are numbers of costs.
+        let pages = region::PAGES.min(crate::cost::FIRST / units(PAGE));
+        if n > pages - self.mapped {
             fail(&"the program needs more than 32 GiB of compiler heap");
         }
         // Near a memory limit, and when something else is in the way, only
@@ -724,8 +726,10 @@ pub mod raw {
                 $at(h, offset).load(Ordering::Relaxed)
             }
             #[inline(always)]
+            #[cfg_attr(debug_assertions, track_caller)]
             pub fn $store(h: u32, offset: usize, value: $int) {
                 debug_assert!(h > EMPTY, "write to a nil object");
+                crate::writers::check(h);
                 $at(h, offset).store(value, Ordering::Relaxed);
             }
         };
@@ -896,6 +900,8 @@ fn chunk_end(chunk: u32) -> u32 {
 
 /// Writes `word` to the units from `from` to `to`.
 fn write_all(from: u32, to: u32, word: u64) {
+    // Also the objects that were public.
+    let _all = crate::writers::Shared::new();
     for h in (from..to).step_by(units(ALIGN) as usize) {
         raw::store64(h, 0, word);
     }
@@ -1027,6 +1033,7 @@ impl Bump {
             if self.owner != 0 {
                 set_owner((chunk + HEAD) / PAGE_UNITS, pages, self.owner);
             }
+            crate::writers::take(chunk / PAGE_UNITS, pages);
             raw::store32(chunk, 4, pages);
             self.pages.set(self.pages.get() + pages);
             chunk
@@ -1034,6 +1041,15 @@ impl Bump {
         raw::store32(chunk, 0, self.chunks.get());
         self.chunks.set(chunk);
         (chunk + HEAD, chunk_end(chunk))
+    }
+
+    /// Other threads can find each object from now on (`writers`).
+    pub fn give_to_all(&self) {
+        let mut chunk = self.chunks.get();
+        while chunk != NIL {
+            crate::writers::give(chunk / PAGE_UNITS, raw::load32(chunk, 4));
+            chunk = raw::load32(chunk, 0);
+        }
     }
 
     /// Removes a chunk of at least `need` pages from `spare`.
