@@ -1893,6 +1893,7 @@ impl Checker {
     /// Also true when it has changed older state, as a cycle does.
     #[cold]
     pub(super) fn try_out<R>(&mut self, run: impl FnOnce(&mut Self) -> R) -> (R, bool) {
+        let last_type = self.last_type_id();
         let older = self.older_state();
         let changes = self.frames.values.begin_trial(self.job.changes());
         let result = self.find_alone(run);
@@ -1902,6 +1903,7 @@ impl Checker {
         self.undo_changes(mark);
         self.lose_memos(start);
         self.set_back(older);
+        self.note_tried(last_type);
         (result, has_changed)
     }
 

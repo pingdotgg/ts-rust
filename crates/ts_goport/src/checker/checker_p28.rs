@@ -641,14 +641,14 @@ impl Checker {
         if let Some(t) = self.tables.string_literal_types.get(value) {
             return t;
         }
+        let new = |c: &mut Self| {
+            let value = Some(LiteralValue::String(value));
+            c.new_literal_type(TypeFlags::STRING_LITERAL, value, TypeId::NIL)
+        };
         let t = if value.len() > LONG_TEXT {
-            self.get_long_string_literal_type(value.as_str())
+            self.get_long_string_literal_type(value.as_str(), new)
         } else {
-            self.new_literal_type(
-                TypeFlags::STRING_LITERAL,
-                Some(LiteralValue::String(value)),
-                TypeId::NIL,
-            )
+            new(self)
         };
         self.tables
             .string_literal_types
@@ -661,19 +661,25 @@ impl Checker {
     /// type (`TypeId::literal_text`). A name is never freed, and in an editor
     /// each key gives another text.
     #[inline]
-    pub fn get_type_of_literal_text(&mut self, text: &str) -> TypeId {
+    pub fn get_type_of_literal_text(&mut self, text: Str) -> TypeId {
         if text.len() > LONG_TEXT {
-            return self.get_long_string_literal_type(text);
+            return self.get_long_string_literal_type(&text, |c| {
+                c.new_long_string_literal_type(text, TypeId::NIL)
+            });
         }
-        self.get_string_literal_type(text)
+        self.get_string_literal_type(text.as_str())
     }
 
-    fn get_long_string_literal_type(&mut self, text: &str) -> TypeId {
+    fn get_long_string_literal_type(
+        &mut self,
+        text: &str,
+        new: impl FnOnce(&mut Self) -> TypeId,
+    ) -> TypeId {
         let key = text_key(text);
         if let Some(t) = self.tables.long_string_literal_types.get(key) {
             return t;
         }
-        let t = self.new_long_string_literal_type(self.heap.str(text), TypeId::NIL);
+        let t = new(self);
         self.tables
             .long_string_literal_types
             .insert(&self.heap, key, t)
@@ -1802,6 +1808,9 @@ impl Checker {
                                     .intersects(ObjectFlags::CLASS)
                                 || self.is_type_derived_from(source, target))
                         {
+                            if self.is_older_form(source, target) {
+                                types[j - 1] = source;
+                            }
                             types.remove(i);
                             break;
                         }
