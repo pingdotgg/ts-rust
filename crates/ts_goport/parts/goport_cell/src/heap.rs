@@ -1409,7 +1409,7 @@ pub fn live_bytes() -> usize {
     LIVE_PAGES.load(Ordering::Relaxed) as usize * PAGE
 }
 
-/// A test that looks at freed memory runs alone: another one could use it.
+/// For the tests that take many MiB of the region: one at a time.
 #[cfg(test)]
 pub(crate) static ONE_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
 

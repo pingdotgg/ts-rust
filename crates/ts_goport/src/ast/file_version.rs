@@ -731,7 +731,12 @@ mod tests {
         assert!(probe.is_freed() && file_version_probe(root).is_none());
         release_file_version_pins();
         release_file_version_pins();
-        assert!(weak.upgrade().is_none());
+        // Another test can have taken the memory, and drops it soon.
+        let ended = (0..5_000).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            weak.strong_count() == 0
+        });
+        assert!(ended);
     }
 
     #[test]

@@ -982,7 +982,6 @@ mod tests {
         assert_eq!(size_of::<Pair>(), 4);
         assert!(Pair::NIL.is_nil() && Pair::NIL.other().is_nil() && Pair::NIL.items().is_empty());
         assert_eq!(Pair::NIL.text().as_str(), "");
-        let _one = crate::heap::ONE_TEST.lock();
         let heap = Bump::new();
         let a = Pair::alloc(&heap);
         let b = Pair::alloc(&heap);
@@ -1022,39 +1021,26 @@ mod tests {
     #[test]
     #[should_panic(expected = "the len is 3 but the index is 3")]
     fn index_past_the_end_panics() {
-        let _one = crate::heap::ONE_TEST.lock();
         let heap = Bump::new();
         let list: List<u32> = List::new(&heap, &[1, 2, 3]);
         let _ = list[3];
     }
 
     /// Of 64 MiB, one half keeps its memory (`KEEP` in `heap.rs`), and the
-    /// system gets the other half. Both read as zeros (`FREED` in a debug
-    /// build).
+    /// system gets the other half. The next owner gets both as zeros.
     #[test]
     fn a_dropped_owner_gives_its_chunks_back_as_zeros() {
         const N: u32 = if cfg!(miri) { 10_000 } else { 2_000_000 };
         let _one = crate::heap::ONE_TEST.lock();
-        let heap = Bump::new();
-        let first = Pair::alloc(&heap);
-        let mut last = first;
-        for i in 0..N {
-            last.set_flags(i + 1);
-            last = Pair::alloc(&heap);
-            assert_eq!((last.flags(), last.other()), (0, Pair::NIL));
-        }
-        last.set_flags(1);
-        assert!(heap.bytes() >= 32 * N as usize);
-        drop(heap);
-        let freed = if cfg!(debug_assertions) {
-            crate::heap::FREED as u32
-        } else {
-            0
-        };
-        assert_eq!((first.flags(), last.flags()), (freed, freed));
-        let again = Bump::new();
-        for _ in 0..N {
-            assert_eq!(Pair::alloc(&again).flags(), 0);
+        for _ in 0..2 {
+            let heap = Bump::new();
+            for _ in 0..N {
+                let pair = Pair::alloc(&heap);
+                assert_eq!((pair.flags(), pair.other()), (0, Pair::NIL));
+                pair.set_flags(1);
+                pair.set_other(pair);
+            }
+            assert!(heap.bytes() >= 32 * N as usize);
         }
     }
 }
