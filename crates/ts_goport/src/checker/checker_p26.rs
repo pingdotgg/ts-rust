@@ -1385,7 +1385,16 @@ impl Checker {
                             return new_result(None, false, false, false);
                         }
                         self.constant_depth += 1;
-                        let result = self.evaluate(declaration.initializer(), declaration);
+                        let initializer = declaration.initializer();
+                        let is_foreign =
+                            get_source_file_of_node(expr) != get_source_file_of_node(declaration);
+                        let result = if is_foreign {
+                            // The check of the other file does not evaluate the
+                            // constant, so it does not find these errors.
+                            self.report_to_reader(|c| c.evaluate(initializer, declaration))
+                        } else {
+                            self.evaluate(initializer, declaration)
+                        };
                         self.constant_depth -= 1;
                         if location.is_some()
                             && get_source_file_of_node(location)
