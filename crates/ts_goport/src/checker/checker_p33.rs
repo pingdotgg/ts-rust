@@ -478,7 +478,10 @@ impl Checker {
                 }
                 _ => {}
             }
-            decorator_signature = self.finish(frame, slot, decorator_signature);
+            decorator_signature = self.settle(frame, slot, decorator_signature);
+        } else if decorator_signature == self.any_signature {
+            // It can be the mark of a computation that is open.
+            goport_cell::lazy::touch();
         }
         if decorator_signature == self.any_signature {
             return SignatureId::NIL;
@@ -687,7 +690,10 @@ impl Checker {
                 }
                 _ => {}
             }
-            decorator_signature = self.finish(frame, slot, decorator_signature);
+            decorator_signature = self.settle(frame, slot, decorator_signature);
+        } else if decorator_signature == self.any_signature {
+            // It can be the mark of a computation that is open.
+            goport_cell::lazy::touch();
         }
         if decorator_signature == self.any_signature {
             return SignatureId::NIL;
