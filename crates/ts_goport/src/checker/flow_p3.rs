@@ -462,6 +462,12 @@ impl Checker {
         let symbol = self.resolve_symbol(symbol);
         if let Some(&time) = self.resolving_explicit_type_of_symbol.get(&symbol) {
             self.depends_on(time);
+            // As for a mark (`get_shared`): when the type that is resolved now is
+            // first, it asks for `symbol`, meets itself, and that is an error.
+            // So each job has to find out itself.
+            if self.has_frames() && self.type_resolutions.last().is_some_and(|r| r.time > time) {
+                self.never_final();
+            }
             return TypeId::NIL;
         }
         let now = self.now();

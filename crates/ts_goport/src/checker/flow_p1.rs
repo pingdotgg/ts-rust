@@ -191,6 +191,8 @@ impl Checker {
     /// The walk of `get_flow_type_of_reference_ex` (flow.go:87-99 without
     /// the count): a flow state, `getTypeAtFlowNode`, and the release of
     /// the state and of the shared flow entries of the walk.
+    // PERF: exact mode pays 0.1% for a call.
+    #[inline(always)]
     pub(crate) fn flow_walk(
         &mut self,
         reference: Node,
