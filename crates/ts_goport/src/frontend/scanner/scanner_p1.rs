@@ -227,7 +227,6 @@ pub(crate) static TEXT_TO_KEYWORD: &[(&str, SyntaxKind)] = &[
     ("function", SyntaxKind::FunctionKeyword),
     ("get", SyntaxKind::GetKeyword),
     ("if", SyntaxKind::IfKeyword),
-    ("immediate", SyntaxKind::ImmediateKeyword),
     ("implements", SyntaxKind::ImplementsKeyword),
     ("import", SyntaxKind::ImportKeyword),
     ("in", SyntaxKind::InKeyword),

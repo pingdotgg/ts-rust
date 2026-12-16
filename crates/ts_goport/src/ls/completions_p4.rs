@@ -1513,13 +1513,7 @@ impl LanguageService {
 
             let new_clauses: Vec<Node> = elements
                 .iter()
-                .map(|&element| {
-                    factory.new_case_or_default_clause(
-                        SyntaxKind::CaseClause,
-                        element,
-                        factory.new_node_list(&[]),
-                    )
-                })
+                .map(|&element| factory.new_case_clause(element, factory.new_node_list(&[])))
                 .collect();
             let new_line_char = self.format_options().editor_settings.new_line_character;
             let mut printer = create_snippet_printer(

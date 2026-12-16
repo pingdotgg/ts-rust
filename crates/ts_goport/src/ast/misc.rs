@@ -1318,8 +1318,7 @@ pub fn get_operator_precedence(
         | SyntaxKind::OmittedExpression
         | SyntaxKind::JsxElement
         | SyntaxKind::JsxSelfClosingElement
-        | SyntaxKind::JsxFragment
-        | SyntaxKind::MissingDeclaration => OperatorPrecedence::PRIMARY,
+        | SyntaxKind::JsxFragment => OperatorPrecedence::PRIMARY,
 
         // !!! By necessity, this differs from the old compiler to support emit. consider backporting
         SyntaxKind::ParenthesizedExpression => OperatorPrecedence::PARENTHESES,
@@ -1408,7 +1407,7 @@ pub fn get_leftmost_expression(mut node: Node, stop_at_call_expressions: bool) -
     }
 }
 
-// Go: ast/precedence.go:655 GetTypeNodePrecedence
+// Go: ast/precedence.go:654 GetTypeNodePrecedence
 // Gets the precedence of a TypeNode
 #[must_use]
 pub fn get_type_node_precedence(n: Node) -> TypePrecedence {
@@ -1427,7 +1426,9 @@ pub fn get_type_node_precedence(n: Node) -> TypePrecedence {
             }
             TypePrecedence::TYPE_OPERATOR
         }
-        SyntaxKind::IndexedAccessType | SyntaxKind::ArrayType | SyntaxKind::OptionalType => TypePrecedence::POSTFIX,
+        SyntaxKind::IndexedAccessType | SyntaxKind::ArrayType | SyntaxKind::OptionalType => {
+            TypePrecedence::POSTFIX
+        }
         SyntaxKind::TypeQuery => {
             // TypeQueryNode is actually a NonArrayType, but we treat it as TypeOperatorNode
             // precedence so that it is parenthesized when used in a PostfixType
@@ -1460,10 +1461,7 @@ pub fn get_type_node_precedence(n: Node) -> TypePrecedence {
         | SyntaxKind::MappedType
         | SyntaxKind::NamedTupleMember
         | SyntaxKind::TemplateLiteralType
-        | SyntaxKind::ImportType
-        // These occur in pseudo-types like `f<T>.C`, where `f` is a generic function and `C` is a local type
-        | SyntaxKind::PropertyAccessExpression
-        | SyntaxKind::ExpressionWithTypeArguments => TypePrecedence::NON_ARRAY,
+        | SyntaxKind::ImportType => TypePrecedence::NON_ARRAY,
         kind => crate::gostd::debug::unexpected_kind("unhandled TypeNode", kind),
     }
 }
@@ -1693,7 +1691,6 @@ pub fn go_data_name(kind: SyntaxKind) -> String {
         SyntaxKind::JsDocParameterTag | SyntaxKind::JsDocPropertyTag => {
             "JSDocParameterOrPropertyTag"
         }
-        SyntaxKind::CaseClause | SyntaxKind::DefaultClause => "CaseOrDefaultClause",
         SyntaxKind::ObjectBindingPattern | SyntaxKind::ArrayBindingPattern => "BindingPattern",
         SyntaxKind::TypeAssertionExpression => "TypeAssertion",
         SyntaxKind::NamedTupleMember | SyntaxKind::TemplateLiteralTypeSpan => name,

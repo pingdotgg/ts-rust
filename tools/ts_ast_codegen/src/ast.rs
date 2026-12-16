@@ -152,8 +152,10 @@ const SETTERS: [&str; 23] = [
     "PhaseModifier",
 ];
 
-/// Fields that Go inherits from a base but never sets: no slot.
-const UNUSED: [(&str, &str); 16] = [
+/// Fields that Go inherits from a base but never sets: no slot. The
+/// `TokenFlags` of a `JsxText` are not here: with that slot, in the padding,
+/// it has the layout of a numeric literal.
+const UNUSED: [(&str, &str); 15] = [
     ("ArrowFunction", "AsteriskToken"),
     ("ConstructorDeclaration", "AsteriskToken"),
     ("EnumMember", "PostfixToken"),
@@ -161,7 +163,6 @@ const UNUSED: [(&str, &str); 16] = [
     ("FunctionTypeNode", "modifiers"),
     ("GetAccessorDeclaration", "AsteriskToken"),
     ("GetAccessorDeclaration", "PostfixToken"),
-    ("JsxText", "TokenFlags"),
     ("ModuleDeclaration", "AsteriskToken"),
     ("NoSubstitutionTemplateLiteral", "RawText"),
     ("NoSubstitutionTemplateLiteral", "TokenFlags"),
@@ -181,9 +182,11 @@ struct RawField {
 }
 
 /// Definitions that have the layout of another one, with a slot that stays
-/// empty in the padding of the node. This one keeps the number of classes at
-/// 128.
-const SAME_LAYOUT: [(&str, &str); 1] = [("PrivateIdentifier", "Identifier")];
+/// empty in the padding of the node. They keep the number of classes at 128.
+const SAME_LAYOUT: [(&str, &str); 2] = [
+    ("PrivateIdentifier", "Identifier"),
+    ("JSDocText", "NumericLiteral"),
+];
 
 /// The layouts of all definitions of an `ast.json`.
 pub struct Layouts<'a> {
