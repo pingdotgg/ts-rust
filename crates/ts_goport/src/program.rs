@@ -3813,12 +3813,16 @@ pub fn get_declaration_diagnostics(source_file: Node) -> Vec<Diagnostic> {
     } else {
         source_files()
     };
-    // PERF: in fast mode the check has found them (`fast_check`). No job for
-    // each file: it took 9 ms for the 3,300 files of TypeORM.
-    let known = files.iter().map(|&file| known_declaration_diagnostics(file));
-    if let Some(known) = known.collect::<Option<Vec<_>>>() {
-        return sort_and_deduplicate_diagnostics(known.concat());
-    }
+    // PERF: in fast mode the check has found most of them (`fast_check`). A job
+    // for each file took 9 ms for the 3,300 files of TypeORM.
+    let known: Vec<_> = files
+        .iter()
+        .map(|&file| known_declaration_diagnostics(file))
+        .collect();
+    let files = files.into_iter().zip(&known);
+    let files: Vec<_> = files
+        .filter_map(|(file, known)| known.is_none().then_some(file))
+        .collect();
     // Go `collectDiagnosticsFromFiles` (program.go:702 at N') queues one job
     // per file. With --singleThreaded its `core.singleThreadedWorkGroup` runs
     // them last-queued-first (core/workgroup.go:67, pop :78), so the files
@@ -3851,7 +3855,11 @@ pub fn get_declaration_diagnostics(source_file: Node) -> Vec<Diagnostic> {
     if last_queued_first {
         results.reverse();
     }
-    sort_and_deduplicate_diagnostics(results.into_iter().flatten().collect())
+    let mut results = results.into_iter();
+    let all = known
+        .into_iter()
+        .filter_map(|known| known.or_else(|| results.next()));
+    sort_and_deduplicate_diagnostics(all.flatten().collect())
 }
 
 /// `get_declaration_diagnostics` for one file without the wait: the job runs
