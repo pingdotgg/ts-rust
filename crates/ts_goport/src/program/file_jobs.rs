@@ -205,7 +205,8 @@ pub(crate) fn run_file_jobs<R: Send + 'static>(
 /// The answer of `work` about `file`, the file of the job of this thread.
 // A value that needs itself has the type that it gets where the cycle starts.
 // So an answer with such a value can depend on the order of the checks. A
-// second worker then gives the answer after a check in another order. When the
+// second worker then gives the answer after a check in another order, or, for a
+// file without a check, after its questions in another order. When the
 // check of the file was not sure (`Pass::check_alone`), a checker of Go that
 // knows only this file gives it, too. When one is not the same, Go's order
 // decides.
@@ -220,10 +221,7 @@ pub(crate) fn answer_in_job<R>(
     }
     let mut others = with_worker_checker(|checker| {
         if std::mem::take(&mut checker.cycle_decides) && checker.job.outputs().others.0.is_empty() {
-            // Also with `noCheck`: it enters the cycles at other places.
-            fast_check::check_backwards(checker, file, |checker, file| {
-                checker.get_diagnostics_exported(&context::background(), file)
-            });
+            fast_check::ask_backwards(checker, file);
         }
         std::mem::take(&mut checker.job.outputs().others)
     });
@@ -306,8 +304,17 @@ fn with_planned_emit<R>(f: impl FnOnce(&mut PlannedEmit) -> R) -> R {
 pub(crate) fn plan_emit(files: Vec<(Node, EmitterOptions)>) {
     let targets: FxHashMap<Node, EmitterOptions> = files.iter().cloned().collect();
     let files = files.into_iter().map(|(file, _)| file).collect();
+    let options = options();
+    // Go then looks for the errors of the declarations before the emit, and that
+    // also marks some declarations as visible.
+    let marks_first = options.no_emit_on_error.is_true() && options.get_emit_declarations();
     let jobs = FileJobs::new(files, move |file| {
-        let print = || PrintedFile::new(file, &targets[&file]);
+        let print = || {
+            if marks_first && !with_worker_checker(Checker::has_visible_marks) {
+                make_declaration_diagnostics(file);
+            }
+            PrintedFile::new(file, &targets[&file])
+        };
         answer_in_job(file, print, PrintedFile::is_same)
     });
     with_planned_emit(|planned| {

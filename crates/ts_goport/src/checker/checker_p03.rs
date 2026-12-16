@@ -949,7 +949,7 @@ impl Checker {
                         node,
                         Some(diag::Type_0_is_not_assignable_to_type_1_as_implied_by_variance_annotation),
                     );
-                    self.open_variances.markers.truncate(markers);
+                    self.open_variances.keep_markers(markers);
                     self.variance_type_parameter = type_parameter;
                 }
             }

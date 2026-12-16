@@ -915,11 +915,14 @@ impl Checker {
             if !(report_errors && self.has_frames()) {
                 let doubt = rb.doubt_since(questions);
                 self.keep_relation(doubt, kind, id, failed);
-            } else if entry == RelationComparisonResult::NONE && rb.doubt.is_none() {
+            } else if entry == RelationComparisonResult::NONE {
                 // A comparison that reports errors can look at more and get
                 // more flags. In a store they must not depend on who was the
                 // first, so only this job knows the failure.
-                self.set_for_job(Related(kind, id), failed);
+                match rb.doubt_since(questions) {
+                    Some(doubt) => doubt.keep_for_job(id, failed),
+                    None => self.set_for_job(Related(kind, id), failed),
+                }
             }
             rb.relation_count -= 1;
             drop(rb);
@@ -2176,14 +2179,13 @@ impl Checker {
                 && !self.is_marker_type(target, false)
             {
                 // Rule `known`: an identity has one result for both directions
-                // (`get_relation_key`), but only `source` is asked here. So the
-                // file that compares first decides it.
+                // (`get_relation_key`), but only `source` is asked here.
                 if self.shared_rules.known
                     && relation_is(r, RelationKind::Identity)
                     && (self.is_empty_array_literal_type(source)
                         || self.is_empty_array_literal_type(target))
                 {
-                    self.never_final();
+                    self.asks_one_direction(source, target);
                 }
                 // When strictNullChecks is disabled, the element type of the empty array literal is undefinedWideningType,
                 // and an empty array literal wouldn't be assignable to a `never[]` without this check.

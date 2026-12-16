@@ -548,6 +548,9 @@ impl Checker {
 
     // Go: checker/checker.go:1566 symbolReferenced
     pub fn symbol_referenced(&mut self, symbol: SymbolId, meaning: SymbolFlags) {
+        if std::mem::take(&mut self.job.prints_name) && self.is_foreign_name(symbol) {
+            return;
+        }
         if self.is_use_of_reader(symbol) {
             return self.only_for_job();
         }
