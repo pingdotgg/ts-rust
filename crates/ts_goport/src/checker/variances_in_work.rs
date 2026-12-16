@@ -70,6 +70,9 @@ fn tell(all: &InWork) {
 /// The proof that a circle of types has these variances in each order: two rounds
 /// of `Checker::is_right_variance`. Each thread can make each part of it.
 pub(super) struct CircleTests {
+    /// `tsc -b` has some programs at a time. A checker of another one has other
+    /// types for these symbols, so it can not help.
+    program: usize,
     group: Vec<VarianceStackEntry>,
     found: Vec<List<VarianceFlags>>,
     /// The marker types that the job of the circle knows from before
@@ -104,11 +107,13 @@ impl Drop for Helper<'_> {
 
 impl CircleTests {
     pub fn new(
+        program: &'static crate::core::GoProgram,
         group: &[VarianceStackEntry],
         found: &[List<VarianceFlags>],
         markers: &[OpenMarker],
     ) -> Self {
         Self {
+            program: std::ptr::from_ref(program).addr(),
             group: group.to_vec(),
             found: found.to_vec(),
             markers: markers.to_vec(),
@@ -161,7 +166,9 @@ impl Checker {
                 if !is_in_work || left.is_zero() || self.is_canceled() {
                     break;
                 }
-                let tests = all.tests.iter().find(|tests| tests.has_next());
+                let program = std::ptr::from_ref(self.program).addr();
+                let mut tests = all.tests.iter();
+                let tests = tests.find(|it| it.program == program && it.has_next());
                 all = match tests.filter(|_| self.variance_stack.is_empty()).cloned() {
                     Some(tests) => self.help_with_variances(&tests, all),
                     None => wait(all, left.min(LOOK)),
