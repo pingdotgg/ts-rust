@@ -1279,6 +1279,9 @@ impl Checker {
             && (self.generic_mapped_depth > 100 || self.generic_mapped_depth > 1 && is_over(self));
         if is_endless {
             self.reach_limit();
+            if self.is_stopped.is_some() {
+                self.leave_job();
+            }
         }
         let is_generic = !is_endless && self.has_generic_keys(t);
         self.generic_mapped_depth -= 1;
