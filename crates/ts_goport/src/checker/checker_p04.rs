@@ -67,17 +67,25 @@ impl Checker {
                 }
             }
             let symbol = self.get_resolved_symbol_or_nil(node);
-            if symbol.is_some() {
-                let declarations = symbol.declarations();
-                if declarations
-                    .iter()
-                    .any(|&d| is_type_declaration(d) && self.is_deprecated_declaration(d))
-                {
-                    let suggestion_node = self.get_deprecated_suggestion_node(node);
-                    self.add_deprecated_suggestion(suggestion_node, &declarations, &symbol.name());
-                }
+            if symbol.is_some() && self.has_deprecated_type_declaration(symbol) {
+                let suggestion_node = self.get_deprecated_suggestion_node(node);
+                self.add_deprecated_suggestion(
+                    suggestion_node,
+                    &symbol.declarations(),
+                    &symbol.name(),
+                );
             }
         }
+    }
+
+    fn has_deprecated_type_declaration(&mut self, symbol: SymbolId) -> bool {
+        // PERF: nearly all symbols end here. A merged symbol can have a
+        // declaration in each file and a reference in each file.
+        !symbol.check_flags().intersects(CheckFlags::NO_DEPRECATION)
+            && symbol
+                .declarations()
+                .iter()
+                .any(|&d| is_type_declaration(d) && self.is_deprecated_declaration(d))
     }
 
     // Go: checker/checker.go:3090 checkTypeArgumentConstraints

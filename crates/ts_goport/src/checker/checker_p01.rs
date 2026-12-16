@@ -1012,6 +1012,7 @@ pub struct Checker {
     /// a merge adds knows when to read them again (`MatchingReferenceMemo`,
     /// `global_spelling_suggestions`, `aliases_in_exports`).
     pub(crate) merge_version: u64,
+    pub(crate) own_declarations: OwnDeclarations,
     /// PERF: not in Go. `merge_version` when the globals were complete, or
     /// `u64::MAX` before that (`names_are_final`).
     pub(crate) merges_at_start: u64,
@@ -1226,6 +1227,7 @@ impl Checker {
             managed_memo: Default::default(),
             tag_memo: Default::default(),
             merge_version: 0,
+            own_declarations: OwnDeclarations::default(),
             merges_at_start,
             weak_bits_off,
             union_subset_answers: FxHashMap::default(),

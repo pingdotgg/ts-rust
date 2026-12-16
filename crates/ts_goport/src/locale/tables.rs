@@ -624,9 +624,9 @@ pub const FROM_M49: &[u16] = &[
     0xbf56, 0xc157, 0xc358, 0xc559, 0xc75a, 0xc95b, 0xcb5c, 0xcd5d, 0xcf66,
 ];
 
-/// Go `variantIndex` (a map), sorted by key.
 pub const M49_INDEX: &[u16] = &[0, 59, 108, 143, 181, 220, 259, 291, 333];
 
+/// Go `variantIndex` (a map), sorted by key.
 pub const VARIANT_INDEX: &[(&str, u8)] = &[
     ("1606nict", 0x0),
     ("1694acad", 0x1),
