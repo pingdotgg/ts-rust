@@ -67,9 +67,9 @@ To try the example, run `python3 -m http.server -d npm/wasm` and open
 
 - `crates/ts_wasm` is the module: `tsc` from `ts_goport` for `wasm32-wasip1`. The `wasm` cargo
   profile (opt-level z, fat LTO), the settings of `scripts/wasm/build.sh` and wasm-opt make it
-  2.2 MB (1.03 MB gzip, 0.9 MB brotli). `scripts/wasm/order-functions.mjs` puts similar functions
+  2.1 MB (0.95 MB gzip, 0.82 MB brotli). `scripts/wasm/order-functions.mjs` puts similar functions
   next to each other and numbers their locals in one way, so gzip and brotli find more matches. With
-  `CARGO_PROFILE_WASM_OPT_LEVEL=s` a run takes 10% to 12% fewer instructions, at 2.5 MB.
+  `CARGO_PROFILE_WASM_OPT_LEVEL=s` a run takes 10% fewer instructions, at 2.4 MB.
 - The module has no code that only frees memory (`scripts/wasm/std.patch` takes it out of the
   standard library): it was 8% of the module. Only large lists and tables go back during a run. One
   project takes up to 14% more memory this way.
@@ -95,11 +95,11 @@ To try the example, run `python3 -m http.server -d npm/wasm` and open
   such a chain with `noEmit`. Other shapes still recurse, as in Go. In a worker with
   `stackSizeMb: 1`, the stack ends at about (the lowest result of Node 22, 24 and 26):
   - 590 calls of a method chain, as in `a.f().f().f()`
-  - 620 functions inside each other
+  - 600 functions inside each other
   - 760 levels of arrays with emit on
   - 770 levels of parentheses, as in `((a + b) + c) + d`
-  - 1,000 levels of blocks or `else if`, with emit on
-  - 1,100 levels of type arguments, as in `A<A<A<number>>>`
+  - 940 levels of blocks or `else if`, with emit on
+  - 980 levels of type arguments, as in `A<A<A<number>>>`
   - 1,100 terms of any chain with emit on
   - 1,200 terms of a destructuring chain, as in `[a] = [b] = [c]`
   - 1,400 terms of a chain in unreachable code, or after `false &&`
@@ -121,4 +121,4 @@ To try the example, run `python3 -m http.server -d npm/wasm` and open
   message catalogs, to keep it small. With `--generateTrace`, a panic in the trace's type display
   ends the run (native recovers from it).
 - `tsc -b` keeps about 40 MB of each finished project until the run ends (native frees it), so a
-  very large build uses more memory: 40 projects with 180 files each take 2.2 GB.
+  very large build uses more memory: 40 projects with 180 files each take 2.1 GB.
