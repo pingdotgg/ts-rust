@@ -18,8 +18,9 @@ pub(crate) struct OpenVariances {
     /// The places in the variance stack of the types whose known variances
     /// are computed again (`Checker::marker_matters`).
     again: Vec<usize>,
-    /// For whose variances this job has made marker types, and when.
-    asked: FxHashMap<SymbolId, Time>,
+    /// For whose variances this job has asked, and when. Go makes the marker
+    /// types then. Here another job can have made them.
+    asked: FxHashMap<SymbolId, Asked>,
     test: VarianceTest,
     /// A computation of variances has asked if a type is a marker, and the
     /// answer depends on what the checker did before.
@@ -86,9 +87,23 @@ impl OpenVariances {
     #[inline]
     pub(super) fn lose(&mut self, start: Time) {
         self.markers.retain(|it| it.time < start);
-        self.asked.retain(|_, time| *time < start);
+        self.asked.retain(|_, asked| {
+            if asked.in_work >= start {
+                asked.in_work = asked.first;
+            }
+            asked.first < start
+        });
         self.questions.retain(|it| it.time < start);
     }
+}
+
+/// When a job has asked for the variances of a type.
+#[derive(Clone, Copy)]
+struct Asked {
+    first: Time,
+    /// The first time since the computation of variances began that is the
+    /// outermost one now.
+    in_work: Time,
 }
 
 /// A marker type for the variances of `symbol`.
@@ -1175,6 +1190,7 @@ impl Checker {
                 self.sees_open_variances(symbol);
             }
         } else if self.has_frames() {
+            self.note_ask(symbol, self.now());
             let first = self.find_variance_links(symbol).first();
             // The note of a group that is not final yet is in this thread. The
             // variances can be public some time before their note: this waits
@@ -1595,9 +1611,48 @@ impl Checker {
                 time,
             };
             self.open_variances.markers.push(marker);
-            self.open_variances.asked.entry(symbol).or_insert(time);
+            self.note_ask(symbol, time);
         }
         result
+    }
+
+    /// This job asks for the variances of `symbol` (`is_marker_in_store`).
+    fn note_ask(&mut self, symbol: SymbolId, now: Time) {
+        // PERF: only a computation of variances compares marker types.
+        let Some(outermost) = self.variance_stack.first() else {
+            return;
+        };
+        let asked = self.open_variances.asked.entry(symbol);
+        let asked = asked.or_insert(Asked {
+            first: now,
+            in_work: now,
+        });
+        if asked.in_work < outermost.time {
+            asked.in_work = now;
+        }
+    }
+
+    /// This job reads the result for two types, which another job can have made.
+    /// Go compares them itself, and asks for the variances when they are of one
+    /// generic type.
+    #[inline]
+    pub(super) fn note_ask_of_known(&mut self, source: TypeId, target: TypeId) {
+        if self.variance_stack.is_empty() {
+            return;
+        }
+        let (alias, other) = (source.alias(), target.alias());
+        let is_reference = |t: TypeId| t.object_flags().intersects(ObjectFlags::REFERENCE);
+        let symbol = if alias.is_some() && other.is_some() && alias.symbol() == other.symbol() {
+            alias.symbol()
+        } else if is_reference(source) && is_reference(target) && source.target() == target.target()
+        {
+            source.target().symbol()
+        } else {
+            return;
+        };
+        if symbol.is_some() {
+            self.note_ask(symbol, self.now());
+        }
     }
 
     // Go: checker/relater.go:1462 isMarkerType
@@ -1625,15 +1680,17 @@ impl Checker {
         } else {
             t.target().symbol()
         };
+        let asked = self.open_variances.asked.get(&symbol).copied();
+        if let (Some(asked), Some(outermost)) = (asked, self.variance_stack.first())
+            && outermost.time <= asked.in_work
+        {
+            // The computation that runs now has asked. Each job does it there.
+            self.depends_on(asked.in_work);
+            return true;
+        }
         if self.marker_matters(symbol) {
-            if let Some(&time) = self.open_variances.asked.get(&symbol) {
-                // This job has asked. When the running computation has, each
-                // job does it there.
-                if (self.variance_stack.last()).is_some_and(|open| open.time < time) {
-                    self.depends_on(time);
-                } else {
-                    self.never_final();
-                }
+            if asked.is_some() {
+                self.never_final();
                 return true;
             }
             // Each answer can be right for Go. Say that nobody has asked.
