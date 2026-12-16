@@ -20,7 +20,7 @@ use ts_goport::prelude::*;
 fn config_with_mappers(mappers: Vec<Rc<Mapper>>) -> ParsedCommandLine {
     ParsedCommandLine {
         parsed_config: ParsedOptions {
-            compiler_options: Rc::new(CompilerOptions::default()),
+            compiler_options: Arc::new(CompilerOptions::default()),
             content_mappers: mappers,
             ..Default::default()
         },

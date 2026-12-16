@@ -252,7 +252,7 @@ impl NewProgram {
     pub fn verify_compiler_options(&mut self) {
         // PORT: Go holds a `*core.CompilerOptions`. The `Rc` is cloned so
         // `self` can be borrowed mutably.
-        let options: Rc<CompilerOptions> = self.opts.config.compiler_options().clone();
+        let options: Arc<CompilerOptions> = self.opts.config.compiler_options().clone();
         let syntax = OptionsSyntax::new(self);
         let syntax = &syntax;
 
