@@ -124,14 +124,12 @@ fi
 # --flatten --rereloop builds the control flow of each function again from
 # its basic blocks, and -O1 -Oz then shrink it.
 # No local-cse: a value in a local in place of a second load makes the module
-# 27 KB smaller, but 7 KB larger with brotli and 8 KB with gzip. The same for
-# simplify-locals (a value moves to its only use): 10 KB smaller, but 1 KB and
-# 2 KB larger.
+# 17 KB smaller, but 6 KB larger with gzip and with brotli.
 # --generate-global-effects: the next passes know what a function changes.
 # -ocimfs 20: a function with one caller stays a function, unless it is very
 # small. gzip and brotli then find more matches.
 opt="${WASM_OPT:--lmu --generate-global-effects -Oz --flatten --rereloop -O1 --generate-global-effects -Oz
-  -ocimfs 20 --skip-pass=local-cse --skip-pass=simplify-locals}"
+  -ocimfs 20 --skip-pass=local-cse}"
 if [[ "$opt" != none && "$(wasm-opt --version 2>/dev/null)" != "wasm-opt version 134"* ]]; then
   binaryen=version_134.a
   case "$(uname -sm)" in
@@ -179,19 +177,13 @@ fi
 if [[ "$opt" == none ]]; then
   cp "$built" "$out"
 else
-  # The order of the functions changes the compressed size a lot (see
-  # order-functions.mjs). wasm-opt --reorder-functions made it worse.
-  # 1. strip: wasm-opt's choices depend on the function names.
-  # 2. wasm-opt: optimize.
-  # 3. order: name each function with its position in the new order.
-  # 4. Reorder, and strip the names. -s 2 runs no pass, but lets the writer
-  #    optimize the stack IR as the -Oz run did (else about 8 KB larger).
+  # The order of the functions and the numbers of their locals change the
+  # compressed size a lot (see order-functions.mjs). wasm-opt
+  # --reorder-functions made it worse.
   node "$repo/scripts/wasm/order-functions.mjs" strip "$built" "$tmp/stripped.wasm"
   # shellcheck disable=SC2086
   wasm-opt $opt "${features[@]}" "$tmp/stripped.wasm" -o "$tmp/opt.wasm"
-  node "$repo/scripts/wasm/order-functions.mjs" order "$tmp/opt.wasm" "$tmp/ordered.wasm"
-  wasm-opt -s 2 --reorder-functions-by-name "${features[@]}" --strip-debug --strip-producers \
-    "$tmp/ordered.wasm" -o "$out"
+  node "$repo/scripts/wasm/order-functions.mjs" order "$tmp/opt.wasm" "$out"
 fi
 
 # The module must not hold a mapped build path (see remaps above).
