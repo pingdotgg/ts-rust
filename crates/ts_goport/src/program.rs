@@ -3654,7 +3654,7 @@ pub(crate) fn last_to_front<T>(jobs: &mut [T]) {
 }
 
 /// `last_to_front` back: the results in file order.
-pub(crate) fn front_to_last<T>(results: &mut [T]) {
+fn front_to_last<T>(results: &mut [T]) {
     if !single_threaded() {
         results.rotate_left(results.len().min(1));
     }

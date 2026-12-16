@@ -195,14 +195,65 @@ fn emit_results_with(
         target.force_dts_emit(),
         target.force_js_emit(),
     );
-    let pooled = start_emit_files_with_pool(&source_files, |_| target.clone(), wrap)
-        .map(PendingPoolEmit::wait);
-    match pooled {
+    let mut order = emit_order(&source_files, |_| &target);
+    if single_threaded() {
+        // Go `core.singleThreadedWorkGroup` runs the queued emits
+        // last-queued-first (core/workgroup.go:67).
+        order.reverse();
+    }
+    let queued = in_emit_order(&source_files, &order);
+    let pooled =
+        start_emit_files_with_pool(&queued, |_| target.clone(), wrap).map(PendingPoolEmit::wait);
+    let results = match pooled {
         Some(results) => results,
-        None => run_emit_jobs(source_files, move |source_file| {
+        None => run_emit_jobs(&queued, move |source_file| {
             wrap(&|| emit_source_file(&new_emit_host(source_file), source_file, &target))
         }),
+    };
+    in_file_order(results, &order)
+}
+
+/// The order in which the emits of `files` (each with its `target`) go to
+/// their checkers, as indices. Go starts a goroutine for each file, and each
+/// writes its JS before its declarations ask the checker for types. So the
+/// order is that of `last_to_front`, but of the files that run at about the
+/// same time the long ones come last. The order decides which file first
+/// resolves a shared type, and so the ids of types and the count of symbols.
+/// With `--singleThreaded` it is the file order.
+fn emit_order<'a>(files: &[Node], target: impl Fn(Node) -> &'a EmitterOptions) -> Vec<usize> {
+    /// Go writes the JS of this much text in about the time in which all
+    /// goroutines start. Measured on 16 cores, as the next one.
+    const LONG_FILE: usize = 8 * 1024;
+    /// Of more files the next ones start mostly when others end.
+    const FILES_AT_ONCE: usize = 64;
+
+    let mut order: Vec<usize> = (0..files.len()).collect();
+    if !single_threaded() {
+        last_to_front(&mut order);
+        for files_at_once in order.chunks_mut(FILES_AT_ONCE) {
+            files_at_once.sort_by_cached_key(|&index| {
+                let file = files[index];
+                if emits_js(file, target(file)) {
+                    source_file_text(file).len() / LONG_FILE
+                } else {
+                    0
+                }
+            });
+        }
     }
+    order
+}
+
+/// `files` in the order `order` (`emit_order`).
+fn in_emit_order(files: &[Node], order: &[usize]) -> Vec<Node> {
+    order.iter().map(|&index| files[index]).collect()
+}
+
+/// `in_emit_order` back: the results in file order.
+fn in_file_order(results: Vec<EmitResult>, order: &[usize]) -> Vec<EmitResult> {
+    let mut results: Vec<_> = order.iter().zip(results).collect();
+    results.sort_unstable_by_key(|&(index, _)| index);
+    results.into_iter().map(|(_, result)| result).collect()
 }
 
 /// PORT: not in Go. The API emit (`handle_emit`) writes the outputs after
@@ -268,11 +319,13 @@ enum PendingBatch {
     /// The jobs of the files, and for each target whether it has a file.
     Sent {
         has_file: Vec<bool>,
+        order: Vec<usize>,
         files: PendingFiles,
     },
 }
 
-/// The jobs of the files of a batch, one result per file in file order.
+/// The jobs of the files of a batch, one result per file in the order of
+/// `emit_order`.
 enum PendingFiles {
     Pool(PendingPoolEmit),
     Checkers(PendingCheckerJobs<EmitResult>),
@@ -283,15 +336,19 @@ impl PendingEmitBatch {
     /// order.
     #[must_use]
     pub fn wait(self) -> Vec<EmitResult> {
-        let (has_file, files) = match self.0 {
+        let (has_file, order, files) = match self.0 {
             PendingBatch::Done(results) => return results,
-            PendingBatch::Sent { has_file, files } => (has_file, files),
+            PendingBatch::Sent {
+                has_file,
+                order,
+                files,
+            } => (has_file, order, files),
         };
-        let mut results = match files {
+        let results = match files {
             PendingFiles::Pool(pool) => pool.wait(),
             PendingFiles::Checkers(jobs) => wait_emit_jobs(|| jobs.wait()),
-        }
-        .into_iter();
+        };
+        let mut results = in_file_order(results, &order).into_iter();
 
         // `combine_emit_results` of one result is that result.
         has_file
@@ -314,9 +371,8 @@ impl PendingEmitBatch {
 /// Go `emitFilesIncremental` calls `Program.Emit` for each pending file
 /// inside a work group, so the files emit in parallel. The port builds one
 /// `EmitOptions` per pending file and calls this once. Each checker thread
-/// runs its files in `targets` order, also with `--singleThreaded`, after the
-/// jobs sent to it before (the early emit:
-/// `execute::incremental::Program::start_emit`).
+/// runs its files in the order of `emit_order`, after the jobs sent to it
+/// before (the early emit: `execute::incremental::Program::start_emit`).
 ///
 /// Each target must name one source file, and no file can be in the batch
 /// twice. With `noEmitOnError` or `noEmit` (#4407) each target runs through
@@ -372,12 +428,14 @@ pub fn start_emit_batch_with(
         }
     }
 
-    // PORT: the batch runs in `targets` order on each checker thread, also with
-    // `--singleThreaded`, or with the pool in that of `last_to_front`. Go
-    // `emitFilesIncremental` queues the files in SyncMap Range order, which is
-    // random, so each order is one of Go's.
+    // PORT: Go `emitFilesIncremental` queues the files in SyncMap Range order,
+    // which is random. With goroutines the lengths of the files still give
+    // them an order (`emit_order`). With `--singleThreaded` each order is one
+    // of Go's, here that of `targets`.
     // With the pool, no trace is written (`emit_pool_enabled`), so there is
     // no trace event per target.
+    let order = emit_order(&files, |file| &file_targets[&file]);
+    let files = in_emit_order(&files, &order);
     let pooled = start_emit_files_with_pool(&files, |file| file_targets[&file].clone(), wrap);
     let jobs = match pooled {
         Some(pool) => PendingFiles::Pool(pool),
@@ -397,6 +455,7 @@ pub fn start_emit_batch_with(
     };
     PendingEmitBatch(PendingBatch::Sent {
         has_file,
+        order,
         files: jobs,
     })
 }
@@ -540,24 +599,16 @@ fn trace_emit() -> Option<crate::tracing::Pop> {
 }
 
 /// Runs `job(file)` for each file on the file's checker thread and returns
-/// the results in file order. Each checker thread runs its jobs in the
-/// order they are sent (FIFO), here that of `last_to_front`.
+/// the results in the order of `files`. Each checker thread runs its jobs in
+/// the order they are sent (FIFO).
 fn run_emit_jobs(
-    files: Vec<Node>,
+    files: &[Node],
     job: impl Fn(Node) -> EmitResult + Send + Sync + 'static,
 ) -> Vec<EmitResult> {
-    // Go `core.singleThreadedWorkGroup` runs the queued emits
-    // last-queued-first (core/workgroup.go:67). With one checker thread the
-    // jobs run in the order they are sent, so send them reversed.
-    let last_queued_first = single_threaded();
-    let mut queued = files;
-    last_to_front(&mut queued);
-    if last_queued_first {
-        queued.reverse();
-    }
-    // There a Go panic ends the process, so the files that are queued after it
-    // write nothing. On the parallel group it depends on the run what they
-    // write.
+    // With `--singleThreaded` a Go panic ends the process, so the files that
+    // are queued after it write nothing. On the parallel group it depends on
+    // the run what they write.
+    let one_goroutine = single_threaded();
     let panicked = AtomicBool::new(false);
     let job = move |file| {
         if panicked.load(Ordering::Relaxed) {
@@ -565,18 +616,13 @@ fn run_emit_jobs(
         }
         catch_unwind(AssertUnwindSafe(|| job(file))).unwrap_or_else(|payload| {
             panicked.store(
-                last_queued_first && payload.is::<crate::core::GoPanic>(),
+                one_goroutine && payload.is::<crate::core::GoPanic>(),
                 Ordering::Relaxed,
             );
             resume_unwind(payload)
         })
     };
-    let mut results = wait_emit_jobs(|| run_on_checker_threads_for_files(&queued, job));
-    if last_queued_first {
-        results.reverse();
-    }
-    front_to_last(&mut results);
-    results
+    wait_emit_jobs(|| run_on_checker_threads_for_files(files, job))
 }
 
 /// Runs `wait`, a wait for emit jobs, and returns its result. Go
@@ -622,28 +668,31 @@ fn file_emit(source_file: Node, target: &EmitterOptions) -> FileEmit {
     if target.force_emit {
         return FileEmit::OnChecker;
     }
-    let emit_only = target.emit_only;
-    let options = options();
-    // With `noEmit` the JS part only sets `emit_skipped`: not worth a job.
-    // #4712: a content-mapped file has no JS output path
-    // (`get_output_paths_for_file`).
-    let has_js = matches!(emit_only, EmitOnly::All | EmitOnly::Js)
-        && !options.emit_declaration_only.is_true()
-        && !options.no_emit.is_true()
-        && source_file_content_mapper(source_file).is_empty();
-    if !has_js || js_emit_needs_checker(source_file) {
+    if !emits_js(source_file, target) || js_emit_needs_checker(source_file) {
         return FileEmit::OnChecker;
     }
     // `get_output_paths_for_file` gives a d.ts path only with declarations
     // on, and never to a JSON file.
-    let has_dts = emit_only == EmitOnly::All
-        && options.get_emit_declarations()
+    let has_dts = target.emit_only == EmitOnly::All
+        && options().get_emit_declarations()
         && !is_json_source_file(source_file);
     if has_dts {
         FileEmit::Split
     } else {
         FileEmit::OnPool
     }
+}
+
+/// Whether the emit of `source_file` with `target` has a JS part that writes.
+fn emits_js(source_file: Node, target: &EmitterOptions) -> bool {
+    let options = options();
+    // With `noEmit` the JS part only sets `emit_skipped`: not worth a job.
+    // #4712: a content-mapped file has no JS output path
+    // (`get_output_paths_for_file`).
+    matches!(target.emit_only, EmitOnly::All | EmitOnly::Js)
+        && !options.emit_declaration_only.is_true()
+        && !options.no_emit.is_true()
+        && source_file_content_mapper(source_file).is_empty()
 }
 
 /// The JS part of a split file, as its d.ts part sees it.
@@ -659,10 +708,10 @@ struct JsPart {
 /// None, before any work, when the pool is off (`emit_pool_enabled`) or
 /// brings nothing: the caller then runs every file on its checker thread.
 ///
-/// Each checker thread gets its files in the order of `last_to_front` and
-/// runs the transforms of a file, JS first, so each checker gets the same
-/// calls in the same order with and without the pool. Then a pool job prints
-/// and writes the outputs in Go's order (`FilePrint`).
+/// Each checker thread gets its files in the order of `files` and runs the
+/// transforms of a file, JS first, so each checker gets the same calls in the
+/// same order with and without the pool. Then a pool job prints and writes the
+/// outputs in Go's order (`FilePrint`).
 ///
 /// It always ends: a JS part waits for nothing, and it runs when another job
 /// waits for it. The d.ts transforms of a split file wait for its JS
@@ -692,9 +741,7 @@ fn start_emit_files_with_pool(
     let mut jobs = Vec::with_capacity(files.len());
     let mut checker_files = Vec::new();
     let mut checker_parts = FxHashMap::default();
-    let mut files = files.to_vec();
-    last_to_front(&mut files);
-    for file in files {
+    for &file in files {
         let mut target = target(file);
         let mut js_part = None;
         match file_emit(file, &target) {
@@ -767,21 +814,20 @@ fn start_emit_files_with_pool(
 
 /// The jobs that `start_emit_files_with_pool` sent.
 struct PendingPoolEmit {
-    /// The job of each file, in the order of `last_to_front`. `None`: its
-    /// checker thread makes the job.
+    /// The job of each file. `None`: its checker thread makes the job.
     jobs: Vec<Option<EmitPoolJob<EmitResult>>>,
     checker: PendingCheckerJobs<EmitPoolJob<EmitResult>>,
     threads: Threads,
 }
 
 impl PendingPoolEmit {
-    /// Waits for every job and returns one result per file, in file order. A
-    /// Go panic of the transforms goes on at once (`wait_jobs`), and any other
-    /// panic when every job ended.
+    /// Waits for every job and returns one result per file, in the order they
+    /// were sent. A Go panic of the transforms goes on at once (`wait_jobs`),
+    /// and any other panic when every job ended.
     fn wait(self) -> Vec<EmitResult> {
         wait_emit_jobs(|| {
             let mut checker_jobs = self.checker.wait().into_iter();
-            let mut results: Vec<_> = self
+            let results: Vec<_> = self
                 .jobs
                 .into_iter()
                 .map(|job| {
@@ -789,7 +835,6 @@ impl PendingPoolEmit {
                         .join()
                 })
                 .collect();
-            front_to_last(&mut results);
             results
                 .into_iter()
                 .map(|result| result.unwrap_or_else(|payload| resume_unwind(payload)))
