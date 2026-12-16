@@ -704,7 +704,7 @@ impl Checker {
 
     /// Runs `run` as a check with another order of types would. That is only a
     /// guess, so it leaves nothing. None when it takes more than `most` units of
-    /// work, or would leave a sign.
+    /// work, or would leave a sign, or the error of a cycle.
     pub fn guess<T>(&mut self, most: u32, run: impl FnOnce(&mut Self) -> T) -> Option<T> {
         if !self.has_frames() {
             return Some(run(self));
@@ -717,9 +717,12 @@ impl Checker {
         let most = outer.map_or(most, |outer| most.min(outer));
         self.job_order.guess.set(Some(most));
         let has_cycle = self.cycle_decides;
+        let outer_closes_cycle = std::mem::take(&mut self.job_order.closes_cycle);
         let (result, _) = self.try_out(run);
         self.cycle_decides = has_cycle;
-        (self.job_order.guess.replace(outer) != Some(0)).then_some(result)
+        let closes_cycle = std::mem::replace(&mut self.job_order.closes_cycle, outer_closes_cycle);
+        let has_answer = self.job_order.guess.replace(outer) != Some(0) && !closes_cycle;
+        has_answer.then_some(result)
     }
 
     /// The answer to a question that Go does not ask here: how is it in a checker

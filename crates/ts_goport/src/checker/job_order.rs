@@ -84,6 +84,9 @@ pub struct JobOrder {
     /// `Checker::guess` runs until the job has done so much work. 0: it has no
     /// answer.
     pub guess: Cell<Option<u32>>,
+    /// A trial has found that a value needs itself which was in evaluation before
+    /// it (`Checker::try_out`).
+    pub closes_cycle: bool,
     /// Where the order of the types of other jobs decides an inference, this check
     /// takes them as nested (`Checker::order_is_open`).
     pub in_other_order: bool,
