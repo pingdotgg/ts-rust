@@ -235,18 +235,10 @@ impl<'a> AffectedFilesHandler<'a> {
         let changed = self.update_shape_signatures(&files, false);
 
         let snapshot = self.snapshot;
-        let mut changed_files = changed.iter().copied();
-        let global_file = changed_files.find(|&file| self.affects_global_scope(&path_of(file)));
-        if let Some(file) = global_file {
-            self.has_all_files_excluding_default_library_file = true;
-            let files = snapshot.get_all_files_excluding_default_library_file(file);
-            result.extend(files.iter().copied());
-            return result;
-        }
-
-        if snapshot.options.isolated_modules.is_true() {
-            return result;
-        }
+        // A changed file that affects the global scope has no walk: it adds all files (below).
+        let (global_files, changed): (Vec<Node>, Vec<Node>) = changed
+            .into_iter()
+            .partition(|&file| self.affects_global_scope(&path_of(file)));
 
         // Now we need to if each file in the referencedBy list has a shape change as well.
         // Because if so, its own referencedBy files need to be saved as well to make the
@@ -259,7 +251,11 @@ impl<'a> AffectedFilesHandler<'a> {
                 .collect()
         };
         let single_threaded = self.program.program().single_threaded();
-        let mut queue = referenced_by(changed);
+        let mut queue = if snapshot.options.isolated_modules.is_true() {
+            Vec::new()
+        } else {
+            referenced_by(changed)
+        };
         while !queue.is_empty() {
             // PORT: Go takes the last file of the queue. With more threads
             // here all files of the queue go at the same time: the files that
@@ -272,6 +268,13 @@ impl<'a> AffectedFilesHandler<'a> {
                 .collect();
             // If the current file is not nil and has a shape change, we need to queue it for processing
             queue.extend(referenced_by(self.update_shape_signatures(&files, false)));
+        }
+
+        // After the walk: it can reach a default library file, which is not in this list.
+        if let Some(&file) = global_files.first() {
+            self.has_all_files_excluding_default_library_file = true;
+            let files = snapshot.get_all_files_excluding_default_library_file(file);
+            result.extend(files.iter().copied());
         }
         result
     }
