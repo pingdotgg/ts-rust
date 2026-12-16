@@ -1614,16 +1614,13 @@ impl Checker {
         target: TypeId,
     ) {
         if source.flags().intersects(TypeFlags::CONDITIONAL) {
-            let s_check = self.get_non_distributed_type_parameter(source.check_type());
-            self.infer_from_types(n, s_check, target.check_type());
-            let s_extends = self.get_non_distributed_type_parameter(source.extends_type());
-            self.infer_from_types(n, s_extends, target.extends_type());
+            let source = self.get_non_distributed_conditional_type(source);
+            self.infer_from_types(n, source.check_type(), target.check_type());
+            self.infer_from_types(n, source.extends_type(), target.extends_type());
             let s_true = self.get_true_type_from_conditional_type(source);
-            let s_true = self.get_non_distributed_type_parameter(s_true);
             let t_true = self.get_true_type_from_conditional_type(target);
             self.infer_from_types(n, s_true, t_true);
             let s_false = self.get_false_type_from_conditional_type(source);
-            let s_false = self.get_non_distributed_type_parameter(s_false);
             let t_false = self.get_false_type_from_conditional_type(target);
             self.infer_from_types(n, s_false, t_false);
         } else {

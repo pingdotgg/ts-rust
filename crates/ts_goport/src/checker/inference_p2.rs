@@ -239,7 +239,7 @@ impl Checker {
         self.get_widened_type(t)
     }
 
-    // Go: checker/inference.go:1110 resolveReverseMappedTypeMembers
+    // Go: checker/inference.go:1111 resolveReverseMappedTypeMembers
     pub fn resolve_reverse_mapped_type_members(&mut self, t: TypeId, resolved: ResolvedMembers) {
         let r = t.as_reverse_mapped_type();
         let string_type = self.string_type;
@@ -274,6 +274,14 @@ impl Checker {
         let members = SymbolTable::new(&self.heap);
         let limited_constraint = self.get_limited_constraint(t);
         for prop in self.get_properties_of_type(r.source()) {
+            // Private and protected properties are never produced by keyof, so they have no counterpart in a
+            // reverse mapped type. Copying them would surface them as public properties of the inferred type.
+            if self
+                .get_accessibility_from_symbol(prop)
+                .intersects(ModifierFlags::NON_PUBLIC_ACCESSIBILITY_MODIFIER)
+            {
+                continue;
+            }
             // In case of a reverse mapped type with an intersection constraint, if we were able to
             // extract the filtering type literals we skip those properties that are not assignable to them,
             // because the extra properties wouldn't get through the application of the mapped type anyway
