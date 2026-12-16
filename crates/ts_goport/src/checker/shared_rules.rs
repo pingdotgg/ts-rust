@@ -715,16 +715,26 @@ impl Checker {
         if self.is_checked_again() {
             return None;
         }
+        let has_cycle = self.cycle_decides;
+        let outer_closes_cycle = std::mem::take(&mut self.job_order.closes_cycle);
+        let result = self.with_most_work(most, |c| c.try_out(run).0);
+        self.cycle_decides = has_cycle;
+        let closes_cycle = std::mem::replace(&mut self.job_order.closes_cycle, outer_closes_cycle);
+        result.filter(|_| !closes_cycle)
+    }
+
+    /// None when `run` takes more than `most` units of work, or would leave a sign.
+    pub(super) fn with_most_work<T>(
+        &mut self,
+        most: u32,
+        run: impl FnOnce(&mut Self) -> T,
+    ) -> Option<T> {
         let most = self.job_order.work.saturating_add(most);
         let outer = self.job_order.guess.get();
         let most = outer.map_or(most, |outer| most.min(outer));
         self.job_order.guess.set(Some(most));
-        let has_cycle = self.cycle_decides;
-        let outer_closes_cycle = std::mem::take(&mut self.job_order.closes_cycle);
-        let (result, _) = self.try_out(run);
-        self.cycle_decides = has_cycle;
-        let closes_cycle = std::mem::replace(&mut self.job_order.closes_cycle, outer_closes_cycle);
-        let has_answer = self.job_order.guess.replace(outer) != Some(0) && !closes_cycle;
+        let result = run(self);
+        let has_answer = self.job_order.guess.replace(outer) != Some(0);
         has_answer.then_some(result)
     }
 

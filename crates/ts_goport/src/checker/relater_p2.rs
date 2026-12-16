@@ -1477,12 +1477,7 @@ impl Checker {
     /// Go keeps what this decides, a conditional type for example. A checker that
     /// asks when the variances are known can get another answer.
     #[cold]
-    pub(super) fn note_open_answer(
-        &mut self,
-        kind: RelationKind,
-        source: TypeId,
-        target: TypeId,
-    ) {
+    pub(super) fn note_open_answer(&mut self, kind: RelationKind, source: TypeId, target: TypeId) {
         let open = &self.open_variances;
         if !open.is_round && open.test == VarianceTest::None {
             let time = self.now();
@@ -1513,8 +1508,8 @@ impl Checker {
                 let _ = c.set(slot(c, it), variances);
             }
             let outer = std::mem::replace(&mut c.open_variances.is_round, true);
-            let is_other =
-                (answers.iter()).any(|it| !c.is_type_related_to_kind(it.source, it.target, it.kind));
+            let is_other = (answers.iter())
+                .any(|it| !c.is_type_related_to_kind(it.source, it.target, it.kind));
             c.open_variances.is_round = outer;
             is_other
         })
@@ -1689,9 +1684,13 @@ impl Checker {
             }
             let entry = &group[i];
             let outer = std::mem::replace(&mut c.open_variances.is_round, true);
-            let new = c.compute_variances(entry.symbol, &entry.type_parameters, order, |_| false);
+            // A round goes deeper into nested types, and can make types without end.
+            let most = c.job_order.test_size.cast_unsigned();
+            let new = c.with_most_work(most, |c| {
+                c.compute_variances(entry.symbol, &entry.type_parameters, order, |_| false)
+            });
             c.open_variances.is_round = outer;
-            new[..] == found[i][..]
+            new.is_some_and(|new| new[..] == found[i][..])
         })
     }
 
