@@ -443,10 +443,11 @@ impl ForeignNodes {
 }
 
 impl FileJob {
-    /// True when Go can report an error that the job has dropped, because it
-    /// does the same work in another order.
+    /// True when Go can report another error than the job, because it does the
+    /// same work in another order: one that the job has dropped, or one of
+    /// `report_first` at another place.
     pub(crate) fn drops_other_errors(&self) -> bool {
-        self.has_lost_hidden || self.drops_errors && self.has_late_nodes
+        self.has_lost_hidden || self.has_first_place || self.drops_errors && self.has_late_nodes
     }
 
     pub(crate) fn outputs(&mut self) -> &mut Outputs {
