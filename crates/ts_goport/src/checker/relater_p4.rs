@@ -743,6 +743,10 @@ impl Checker {
         // The variances of a type inside of it can compare the same types with
         // a new stack.
         let frame = self.begin_fact(Related(kind, id));
+        if self.has_frames() {
+            self.read_single_base(source);
+            self.read_single_base(target);
+        }
         // PORT: one borrow for the stack pushes. The borrow is held across
         // isDeeplyNestedType, which cannot reach `r` (it is not in the
         // relater pool while in use).
@@ -927,6 +931,29 @@ impl Checker {
         }
         self.end(frame);
         result
+    }
+
+    /// Go asks for the base types of both types before it compares them
+    /// (`get_single_base_for_non_augmenting_subtype`), and not when it knows the
+    /// result (`is_type_related_to`). So a circle in them is lost for who knows
+    /// the result, and then the result is only for this job. See also
+    /// `is_weak_target`.
+    #[inline]
+    fn read_single_base(&mut self, t: TypeId) {
+        if t.object_flags().intersects(ObjectFlags::REFERENCE)
+            && t.target()
+                .object_flags()
+                .intersects(ObjectFlags::CLASS_OR_INTERFACE)
+            && self
+                .get(t.target().as_interface_type().resolved_base_types())
+                .is_nil()
+        {
+            // They are in work. A value that all can see says nothing.
+            let _ = self.get(CachedType(CachedTypeKey {
+                kind: CachedTypeKind::EQUIVALENT_BASE_TYPE,
+                type_id: t,
+            }));
+        }
     }
 
     /// In a store: the types on top of the stacks of `rb` are not related, and
