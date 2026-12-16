@@ -697,6 +697,7 @@ impl Checker {
                 "within_unreachable_code",
                 usize::from(self.within_unreachable_code),
             ),
+            ("was_canceled", usize::from(self.was_canceled)),
             (
                 "flow_analysis_disabled",
                 usize::from(self.flow_analysis_disabled),
@@ -835,6 +836,7 @@ impl Checker {
         Stats::add(|stats| &stats.lost_files, 1);
         let mut old = std::mem::take(&mut self.job);
         self.end_file();
+        self.was_canceled = false;
         self.begin_file_again(file, &old);
         self.job.backwards = old.backwards;
         self.job.special = old.special;
@@ -851,7 +853,6 @@ impl Checker {
         let mine = self.source_file_links(file);
         mine.deferred_nodes = deferred_nodes;
         mine.identifier_check_nodes = identifier_check_nodes;
-        self.was_canceled = false;
         self.forget_signs();
     }
 
