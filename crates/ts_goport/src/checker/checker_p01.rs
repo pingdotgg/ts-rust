@@ -23,6 +23,7 @@ use goport_cell::map::HMap;
 use goport_cell::once::LazyLock;
 use goport_cell::shared::PairMap;
 use goport_cell::store_only::StoreOnly;
+use std::cell::Cell;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -807,7 +808,7 @@ pub struct Checker {
     /// Fast mode (`program/fast_check.rs`), not in Go. True when a limit
     /// decided a result since the check of the current file started, or would
     /// in a checker that knew less (`Checker::reach_limit`).
-    pub limit_decides: bool,
+    pub limit_decides: Cell<bool>,
     /// As `limit_decides`: the first file that asked for a value decided a
     /// result (`Checker::first_decides`).
     pub first_file_decides: bool,
@@ -839,6 +840,9 @@ pub struct Checker {
     /// most 100, Go's limit, and always 100 without that rule.
     pub deepest_instantiation: usize,
     pub conditional_constraint_depth: u32,
+    /// Not in Go: how many constants `evaluate_entity` evaluates now, each one
+    /// for the one before.
+    pub constant_depth: u32,
     /// PERF (constvar1, not in Go): see `ConstTypeVariableMemo`.
     pub(crate) const_type_variable_memo: crate::checker::checker_p15::ConstTypeVariableMemo,
     pub inline_level: i32,
@@ -1093,7 +1097,7 @@ impl Checker {
             found_base_types: Vec::new(),
             open_iifes: Vec::new(),
             total_instantiation_count: 0,
-            limit_decides: false,
+            limit_decides: Cell::new(false),
             first_file_decides: false,
             cycle_decides: false,
             open_tables: Vec::new(),
@@ -1104,6 +1108,7 @@ impl Checker {
             instantiation_stack: Vec::new(),
             deepest_instantiation: 100,
             conditional_constraint_depth: 0,
+            constant_depth: 0,
             const_type_variable_memo: Default::default(),
             inline_level: 0,
             serialization_level: 0,
