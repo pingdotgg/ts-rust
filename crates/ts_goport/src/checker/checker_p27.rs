@@ -5,6 +5,7 @@
 //! `newLiteralType`).
 
 use super::checker_p32::as_strs;
+use crate::checker::tag_memo::Compared;
 use crate::jsnum::Number;
 use crate::prelude::*;
 use smallvec::SmallVec;
@@ -362,9 +363,18 @@ impl Checker {
                     .intersects(TypeFlags::ANY_OR_UNKNOWN)
                     && (check_type.flags().intersects(TypeFlags::ANY) || {
                         let permissive_check = self.get_permissive_instantiation(check_type);
+                        let work = self.tag_work();
                         let permissive_extends =
                             self.get_permissive_instantiation(inferred_extends_type);
-                        !self.is_type_assignable_to(permissive_check, permissive_extends)
+                        let is_false =
+                            !self.is_type_assignable_to(permissive_check, permissive_extends);
+                        if is_false {
+                            self.tag_memo.compared = Compared {
+                                extends_type: inferred_extends_type,
+                                work: self.tag_work() - work,
+                            };
+                        }
+                        is_false
                     });
                 if definitely_false {
                     // Return union of trueType and falseType for 'any' since it matches anything. Furthermore, for a

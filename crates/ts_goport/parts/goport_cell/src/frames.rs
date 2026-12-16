@@ -91,7 +91,7 @@
 
 use crate::shared::PairMap;
 use crate::store_only::HAS_STORE;
-use crate::stress;
+use crate::{lazy, stress};
 use std::cell::{Cell, RefCell};
 
 /// How many computations began before something was made. 0 is older than all.
@@ -472,6 +472,8 @@ impl<P: Copy + PartialEq> Frames<P> {
     fn join_same_place(&mut self, code: u64) {
         let outer = &self.running[..self.running.len() - 1];
         if let Some(outer) = outer.iter().find(|outer| outer.code == code) {
+            // The memos must know it: later the slot has a value.
+            lazy::touch();
             self.depends_on(outer.start);
         }
     }

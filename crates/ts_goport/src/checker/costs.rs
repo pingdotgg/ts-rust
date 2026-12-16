@@ -104,6 +104,22 @@ impl Checker {
         }
     }
 
+    /// A memo has the result of `n` instantiations that Go does here.
+    #[inline]
+    pub(super) fn add_instantiations(&mut self, n: u32) {
+        let first = self.instantiation_count;
+        self.instantiation_count += n;
+        self.total_instantiation_count += n;
+        if self.has_frames() {
+            // The numbers below `count` where it was time to count.
+            let times = |count| (count + PERIOD - 1 - INSTANTIATION_LIMIT % PERIOD) / PERIOD;
+            for _ in times(first)..times(first + n) {
+                self.note(TICK);
+                self.test_count();
+            }
+        }
+    }
+
     /// After `note`.
     fn test_count(&self) {
         let paid = self.frames.costs.borrow().paid;

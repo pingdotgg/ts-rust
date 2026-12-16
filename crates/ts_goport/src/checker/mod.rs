@@ -1,5 +1,7 @@
 //! Go package `checker`. One file per ported Go range.
 
+#[cfg(debug_assertions)]
+pub mod ask;
 pub mod checker_p01;
 pub mod checker_p02;
 pub mod checker_p03;
@@ -88,6 +90,7 @@ pub(crate) mod store_stats;
 pub mod symbol_accessibility;
 pub mod symbol_tracker;
 pub mod tables;
+pub mod tag_memo;
 pub mod type_objects;
 pub mod types;
 pub(crate) mod union_runs;

@@ -79,7 +79,7 @@ impl Checker {
     }
 
     /// What is not in `work`.
-    fn other_effects(&self) -> (usize, i32, u32, u32) {
+    pub(super) fn other_effects(&self) -> (usize, i32, u32, u32) {
         (
             self.job.deferred_diagnostic_callbacks.len(),
             self.flow_invocation_count,
@@ -102,8 +102,7 @@ impl Checker {
         self.type_count += work[0];
         self.symbol_count += work[1];
         self.signature_count += work[2];
-        self.total_instantiation_count += work[3];
-        self.instantiation_count += work[3];
+        self.add_instantiations(work[3]);
         for (kind, &n) in results() {
             self.relation_of(kind).borrow_mut().add_skipped(n as usize);
         }
