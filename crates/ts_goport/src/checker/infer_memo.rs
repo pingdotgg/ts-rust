@@ -42,6 +42,9 @@
 //! not in its key (`ask`), outside of its calls of `invoke_once`. So these
 //! calls are all of its result. They run as in Go: `visited`, the stacks and
 //! the priorities are those of the current walk.
+//!
+//! In a store the work stays for the next file, but not when it read a value
+//! with a cost (`costs`): each file must pay for that.
 
 use crate::checker::inference_p1::InferenceKey;
 use crate::prelude::*;
@@ -71,14 +74,17 @@ impl FlatKey for ActionKey {
 /// `Checker::infer_memo`.
 #[derive(Default)]
 pub struct InferMemo {
-    /// The key of a walk to the inferences after it (`push_inferences`). An
-    /// empty list: it changed nothing.
-    walks: FxHashMap<Box<[u32]>, Box<[u32]>>,
+    /// The key of a walk to its file and the inferences after it
+    /// (`push_inferences`). An empty list: it changed nothing.
+    walks: FxHashMap<Box<[u32]>, (u32, Box<[u32]>)>,
     /// The buffer of the last key of `walks`.
     key: Vec<u32>,
-    /// A call to the calls that its action made: a range of `calls`.
-    actions: ClearMap<ActionKey, (u32, u32)>,
+    /// A call to its file and the calls that its action made: a range of
+    /// `calls`.
+    actions: ClearMap<ActionKey, (u32, u32, u32)>,
     calls: Vec<InferenceCall>,
+    /// How many files this checker has checked before.
+    files: u32,
     /// The runs of `calls` that are open.
     replays: u32,
     /// The `lazy::changes` of `walks` and `actions`.
@@ -95,7 +101,21 @@ pub struct InferMemo {
     asked: std::cell::Cell<u32>,
 }
 
+/// The number of a file for work that each file can use. The first file has 1.
+const ALL_FILES: u32 = 0;
+
 impl InferMemo {
+    /// The check of a file ends.
+    pub fn end_file(&mut self) {
+        self.files += 1;
+    }
+
+    /// True when the file that is checked now can use the work of `file`.
+    #[inline]
+    fn is_for(&self, file: u32) -> bool {
+        file == ALL_FILES || file == self.files + 1
+    }
+
     /// Notes that an action reads the inferences or changes the state of the
     /// walk.
     #[inline]
@@ -158,6 +178,16 @@ impl Checker {
             + self.lasting_effects()
             + u64::from(self.infer_memo.checked_expressions)
             + lazy::changes()
+    }
+
+    /// The file of work that began with this number of `cost_reads`.
+    #[inline]
+    fn file_of_work(&self, cost_reads: u64) -> u32 {
+        if cost_reads == self.cost_reads() {
+            ALL_FILES
+        } else {
+            self.infer_memo.files + 1
+        }
     }
 
     /// Appends all that a walk reads and writes of `inferences`.
@@ -231,7 +261,12 @@ impl Checker {
         ]);
         let inferences = key.len();
         Self::push_inferences(s.inferences, &mut key);
-        if let Some(after) = self.infer_memo.walks.get(&key[..]) {
+        if let Some((file, after)) = self.infer_memo.walks.get(&key[..])
+            && self.infer_memo.is_for(*file)
+        {
+            if *file != ALL_FILES {
+                self.repeat_cost_read();
+            }
             if !after.is_empty() {
                 self.set_inferences(s.inferences, &mut after.iter().copied());
                 self.clear_cached_inferences(s.inferences);
@@ -239,7 +274,7 @@ impl Checker {
             self.infer_memo.key = key;
             return;
         }
-        let mark = self.infer_memo_mark();
+        let (mark, costs) = (self.infer_memo_mark(), self.cost_reads());
         let steps = self.infer_memo.steps;
         let flags = std::mem::take(&mut self.reliability_flags);
         self.infer_from_types(s, source, target);
@@ -252,7 +287,8 @@ impl Checker {
             if after[..] == key[inferences..] {
                 after.clear();
             }
-            self.infer_memo.walks.insert(key[..].into(), after.into());
+            let file = self.file_of_work(costs);
+            (self.infer_memo.walks).insert(key[..].into(), (file, after.into()));
         }
         self.reliability_flags |= flags;
         self.infer_memo.key = key;
@@ -283,7 +319,12 @@ impl Checker {
         let caller = n.open_action.take();
         self.infer_memo.forget_changed();
         let action_key = ActionKey(key, action as usize);
-        if let Some((start, end)) = self.infer_memo.actions.get(&action_key) {
+        if let Some((file, start, end)) = self.infer_memo.actions.get(&action_key)
+            && self.infer_memo.is_for(file)
+        {
+            if file != ALL_FILES {
+                self.repeat_cost_read();
+            }
             self.infer_memo.replays += 1;
             // What the kept action read does not change before the last call:
             // only a computation that was open then can replace it, and that
@@ -300,14 +341,16 @@ impl Checker {
         } else {
             let start = n.calls.len();
             n.open_action = Some(self.action_mark());
+            let costs = self.cost_reads();
             action(self, n, key.source, key.target);
             if n.open_action == Some(self.action_mark())
                 && self.reliability_flags == RelationComparisonResult::NONE
             {
+                let file = self.file_of_work(costs);
                 let memo = &mut self.infer_memo;
                 let first = memo.calls.len() as u32;
                 memo.calls.extend_from_slice(&n.calls[start..]);
-                let calls = (first, memo.calls.len() as u32);
+                let calls = (file, first, memo.calls.len() as u32);
                 memo.actions.insert(action_key, calls);
             }
             n.calls.truncate(start);

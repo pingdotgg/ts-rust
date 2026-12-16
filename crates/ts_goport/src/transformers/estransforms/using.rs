@@ -368,7 +368,7 @@ impl UsingDeclarationTransformer<'_> {
                 node,
                 node.await_modifier(),
                 f.new_variable_declaration_list(
-                    f.new_node_list(&[f.new_plain_variable(temp /*type*/, Node::NIL)]),
+                    f.new_node_list(&[f.new_plain_variable(temp, Node::NIL)]),
                     NodeFlags::CONST,
                 ),
                 node.expression(),
@@ -869,18 +869,15 @@ impl UsingDeclarationTransformer<'_> {
         let env_object = f.new_object_literal_expression(
             f.new_node_list(&[
                 f.new_named_property(
-                    "stack", /*typeNode*/
+                    "stack",
                     f.new_array_literal_expression(NodeList::NIL, false /*multiLine*/),
                 ),
-                f.new_named_property("error" /*typeNode*/, f.new_void_zero_expression()),
-                f.new_named_property(
-                    "hasError", /*typeNode*/
-                    f.new_boolean_expression(false),
-                ),
+                f.new_named_property("error", f.new_void_zero_expression()),
+                f.new_named_property("hasError", f.new_boolean_expression(false)),
             ]),
             false, /*multiLine*/
         );
-        let env_var = f.new_plain_variable(env_binding /*typeNode*/, env_object);
+        let env_var = f.new_plain_variable(env_binding, env_object);
         let env_var_list =
             f.new_variable_declaration_list(f.new_node_list(&[env_var]), NodeFlags::CONST);
         let env_var_statement =

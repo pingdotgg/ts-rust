@@ -70,6 +70,7 @@ pub fn new_emit_context() -> Rc<EmitContext> {
 /// compiler/emitter.go:331).
 #[must_use]
 pub fn new_emit_context_with_memory(memory: NodeMemory) -> Rc<EmitContext> {
+    memory.give_to_thread();
     new_emit_context_in(Some(memory))
 }
 

@@ -773,10 +773,6 @@ impl Node {
         self.one(79, 28)
     }
     #[inline]
-    pub fn known_facts(self) -> SubtreeFacts {
-        self.row(&KNOWN_FACTS)
-    }
-    #[inline]
     pub fn label(self) -> Node {
         self.row(&LABEL)
     }
@@ -1093,9 +1089,6 @@ impl Node {
     }
     pub fn set_initializer(self, value: Node) {
         self.set_row(&INITIALIZER, value);
-    }
-    pub fn set_known_facts(self, value: SubtreeFacts) {
-        self.set_row(&KNOWN_FACTS, value);
     }
     pub fn set_local_symbol(self, value: SymbolId) {
         self.set_row(&LOCAL_SYMBOL, value);
