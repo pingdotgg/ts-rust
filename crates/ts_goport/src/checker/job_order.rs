@@ -236,8 +236,8 @@ impl Checker {
         }
     }
 
-    /// The last import with a declaration of a name in `t`, or nil. Only a file
-    /// that comes after the declarations of all names in `t` can make `t`. So
+    /// The last import with a declaration of a name in `t`, or with its type
+    /// node, or nil. Only a file that comes after all of these can make `t`. So
     /// there is none when this file has one of them.
     fn last_import_of(&self, t: TypeId) -> Node {
         if !self.shared_rules.imports || self.is_of_start(t) {
@@ -250,16 +250,14 @@ impl Checker {
         if is_before { last } else { Node::NIL }
     }
 
-    /// Sets `last` to the last checked file with a declaration of a name in `t`.
+    /// Sets `last` to the last checked file that `t` needs (`last_import_of`).
     fn last_file_of(&self, t: TypeId, last: &mut Node, budget: &mut u32) {
         if *budget == 0 {
             return;
         }
         *budget -= 1;
         let symbol = t.symbol();
-        if symbol.is_some()
-            && let Some(&declaration) = symbol.declarations().first()
-        {
+        let mut add = |declaration: Node| {
             let file = get_source_file_of_node(declaration);
             if file != *last
                 && (last.is_nil() || self.compare_nodes(*last, file) < 0)
@@ -267,6 +265,20 @@ impl Checker {
             {
                 *last = file;
             }
+        };
+        if symbol.is_some()
+            && let Some(&declaration) = symbol.declarations().first()
+        {
+            add(declaration);
+        }
+        // Some types are found by their type node, not only by names.
+        if t.object_flags().intersects(ObjectFlags::REFERENCE) {
+            let node = t.as_type_reference().node();
+            if node.is_some() {
+                add(node);
+            }
+        } else if t.flags().intersects(TypeFlags::CONDITIONAL) {
+            add(t.as_conditional_type().root().node());
         }
         self.for_each_part(t, &mut |part| self.last_file_of(part, last, budget));
     }
