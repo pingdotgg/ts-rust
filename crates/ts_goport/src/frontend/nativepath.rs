@@ -18,7 +18,9 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 
 // Go: realpath_linux.go:32 _procSelfFD
-const PROC_SELF_FD: &str = "/proc/self/fd/";
+// PORT: Go has "/proc/self/fd/", the files of the first thread. A parse worker
+// has files of its own (`goport_cell::files::own_table`).
+const PROC_SELF_FD: &str = "/proc/thread-self/fd/";
 
 // PORT: Linux `O_PATH`, the value of the target (rustix).
 #[cfg(target_os = "linux")]
