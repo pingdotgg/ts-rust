@@ -1774,20 +1774,20 @@ DTS_TYPES = """
 1e3
 .5
 -0b11n
-( «t» | («t») )
-| «t» | «t»
-& «t»
+⟨ «t» | («t») ⟩
+⟨| «t» | «t»⟩
+⟨& «t»⟩
 { a: «t», b: «t»; c: «t» }
-{ "a-b": «t»; 'c d'?: «t»; 1: «t»; [«u»]: «t» }
+{ "a-b": «t»; 'c d'?: «t»; 1: «t»; [«us»]: «t» }
 { /* c */ a: /* d */ «t» /* e */; // f¶ /** doc */ b?: «t»¶}
 { a: { b: { c: «t»; d(): «t» } }[]; e: (typeof «v»)[] }
 [first: «t», second?: «t», ...rest: («t»)[]]
 readonly [a: «t», «t»?, ...(«t»)[]]
-((a: «t», { b, c: d }: { b: «t», c: «t» }, [e, , f]: any[], ...g: («t»)[]) => «t»)
-((this: «t», a?: «t») => asserts a is «t»)
-(new <const A extends readonly («t»)[]>(...a: A) => A[0])
-(abstract new (...args: any) => «t»)
-(<A extends «t» = «t»>(x: A, y?: typeof x) => typeof x)
+⟨(a: «t», { b, c: d }: { b: «t», c: «t» }, [e, , f]: any[], ...g: («t»)[]) => «t»⟩
+⟨(this: «t», a?: «t») => asserts a is «t»⟩
+⟨new <const A extends readonly («t»)[]>(...a: A) => A[0]⟩
+⟨abstract new (...args: any) => «t»⟩
+⟨<A extends «t» = «t»>(x: A, y?: typeof x) => typeof x⟩
 typeof «v».«k»
 typeof «v»<«t»>
 typeof import("«x»")
@@ -1809,8 +1809,8 @@ globalThis.Partial<«q»>
 { [x: string]: «t»; [y: number]: any; [z: symbol]: «t»; [w: `a${string}`]: any }
 { <A>(x: A): A; new <A>(x: A): A; (): void; m?<B>(x: B): «t:B» }
 { get a(): «t»; set a(v: any) }
-(«t» extends infer U extends string ? `${U}-${«ks»}` : never)
-(«t» extends { a: infer U, b: infer U } ? «t:U» : «t»)
+⟨«t» extends infer U extends string ? `${U}-${«ks»}` : never⟩
+⟨«t» extends { a: infer U, b: infer U } ? «t:U» : «t»⟩
 undefined | «t»
 Promise<readonly «q»[]>
 Record<`${«ks»}_${number}`, «t»>
@@ -1820,8 +1820,8 @@ DTS_MEMBERS = """
 "a-b"?: «t»
 readonly 'c d': «t»
 1: «t»
-[«u»]: «t»
-[«u»]?(x: «t»): «t»
+[«us»]: «t»
+[«us»]?(x: «t»): «t»
 readonly [Symbol.toStringTag]: «s»
 ["«k»"]: «t»
 [«en».b]: «t»
@@ -1834,48 +1834,48 @@ new <A>(x: A): «t:A»
 // a line¶ «k»(): «t»
 """.strip().split("\n")
 DTS_VALUES = """
-{ «k»: «e», "a-b": «e», 1: «e», [«u»]: «e», «k»() { return «v»; }, get z() { return «e»; }, set z(x) { } }
-{ [«en».a]: «e», [`t`]: «e», [-1]: «e», ["x y"]: «e», [Symbol.iterator]() { return null!; } }
-{ /** doc */ «k»: «v», /* c */ «k»: «e», "__proto__": «e», "é": 1, constructor: «v» }
-{ async «k»(a: «t») { return «v»; }, *«k»() { yield «v»; }, async *g() { yield «e»; } }
-{ «k»: «v», get "q-r"(): «t» { return «e»; }, "s t"(x?: «t») { return x; } }
+⟨{ «k»: «e», "a-b": «e», 1: «e», [«us»]: «e», «k»() { return «v»; }, get z() { return «e»; }, set z(x) { } }⟩
+⟨{ [«en».a]: «e», [`t`]: «e», [-1]: «e», ["x y"]: «e», [Symbol.iterator]() { return null!; } }⟩
+⟨{ /** doc */ «k»: «v», /* c */ «k»: «e», "__proto__": «e», "é": 1, constructor: «v» }⟩
+⟨{ async «k»(a: «t») { return «v»; }, *«k»() { yield «v»; }, async *g() { yield «e»; } }⟩
+⟨{ «k»: «v», get "q-r"(): «t» { return «e»; }, "s t"(x?: «t») { return x; } }⟩
 «v»
-() => «v»
-(a = «e», b?: «t», ...c: («t»)[]) => ({ a, b, c })
-({ «k»: a, «k»: b = «e», ...c }: «t») => [a, b, c]
-<A,>(a: A) => <B,>(b: B) => ({ a, b, c: «v» })
-<A extends «t»>(a: A, b = a) => { type L = A | B1; interface B1 { x: A } return null! as L; }
-(x: unknown) => typeof x === "string"
-(x: «t» | null) => x !== null
-(x: «q»): x is «q» & {} => true
-async (x: «t») => «v»
-function* (a: «t») { const z: «t» = yield «v»; return z; }
-class { «k» = «e»; private p = «v»; static s: «t» = «e» }
-class extends «c» { «k» = «v»; #q = 1; get r() { return «v»; } }
+⟨() => «v»⟩
+⟨(a = «e», b?: «t», ...c: («t»)[]) => ({ a, b, c })⟩
+⟨({ «k»: a, «k»: b = «e», ...c }: «t») => [a, b, c]⟩
+⟨<A,>(a: A) => <B,>(b: B) => ({ a, b, c: «v» })⟩
+⟨<A extends «t»>(a: A, b = a) => { type L = A | B1; interface B1 { x: A } return null! as L; }⟩
+⟨(x: unknown) => typeof x === "string"⟩
+⟨(x: «t» | null) => x !== null⟩
+⟨(x: «q»): x is «q» & {} => true⟩
+⟨async (x: «t») => «v»⟩
+⟨function* (a: «t») { const z: «t» = yield «v»; return z; }⟩
+⟨class { «k» = «e»; private p = «v»; static s: «t» = «e» }⟩
+⟨class extends «c» { «k» = «v»; #q = 1; get r() { return «v»; } }⟩
 [«v», «e», { «k»: «v» }]
-[«v», ...«v»] as const
-{ «k»: [«s», 1n, -1, null, undefined, `a`], «k»: { «k»: true } } as const
+⟨[«v», ...«v»] as const⟩
+⟨{ «k»: [«s», 1n, -1, null, undefined, `a`], «k»: { «k»: true } } as const⟩
 «v».«k»
 «v»<«t»>
 «v»(«e»)
 new «c»(«e»)
 «en».a
 «en»
-{ ...«en», ...«v» }
+⟨{ ...«en», ...«v» }⟩
 Symbol()
 Symbol.for("x")
-«u»
+«us»
 null
 undefined
--1
-- 1n
+⟨-1⟩
+⟨- 1n⟩
 `a${1}`
 "é\\n\\u{1F600}\\"'"
 («e» satisfies «t»)
 («e» as const)
 («e» as «t»)
 («e» as «q»)
-<«t»>«e»
+⟨<«t»>«e»⟩
 «v»!
 import("«x»")
 import.meta
@@ -1905,7 +1905,7 @@ DTS_STATEMENTS = """
 2 «x!»function «f»<T>(x: T) { interface Local<U> { a: T; b: U } return null! as Local<«t:T»>; }
 2 «x!»function «f»<T extends new (...args: any[]) => {}>(Base: T) { return class M extends Base { «k» = «e»; static s = «v»; }; } «x!»class «C» extends «f1»(«c») { z = «v» }
 5 «x!»class «C» { constructor(public a = «e», private b?: «t», protected readonly c: «t» = «e», readonly d = «v», ...f: («t»)[]) { } «k» = «e»; private «k» = «v»; static readonly s = «s»; readonly t = -1; }
-4 «x!»class «C»<A> extends «c» implements «h» { [«u»] = «e»; ["a-x"]: «t»; 12 = «v»; static [«u»]: «t»; [«en».a]() { return this; } get «k»() { return «e»; } set «k»(v) { } accessor h = «e»; static accessor q = «v»; declare r: «t:A»; t!: «t»; u?(): «t»; }
+4 «x!»class «C»<A> extends «c» implements «h» { [«us»] = «e»; ["a-x"]: «t»; 12 = «v»; static [«us»]: «t»; [«en».a]() { return this; } get «k»() { return «e»; } set «k»(v) { } accessor h = «e»; static accessor q = «v»; declare r: «t:A»; t!: «t»; u?(): «t»; }
 3 «x!»abstract class «C» { abstract «k»: «t»; protected abstract get x(): «t»; abstract set x(v); m(a: «t»): «t»; m(a: any, b?: «t») { return «e»; } private n<T>(x: T) { return x; } #p = 1; static { } }
 2 «x!»class «C» { private constructor(a: «t»); private constructor(a: any, public b: «t») { } private static p = «v»; protected static get q() { return «v»; } private set w(x: «t») { } }
 2 «x!»class «C» extends («v» as new () => «t») { «k» = «v»; }
@@ -1943,6 +1943,9 @@ export { «v» as default };
 """.strip().split("\n")
 DTS_HIDING = ["interface Array<T> { mine: T }", "type Promise<T> = T;", "class Map { a = 1 }", "namespace React { export interface Node { } }", "type Record = 1;",
               "interface Partial<T> { p: T }", "type string2 = string;", "const Symbol = globalThis.Symbol;", "type Iterable = 1;", "class Generator { }"]
+BARE = re.compile(r"(?<=[=:,] )«([et])((?::[\w,]+)?)»(?=[,;)\]}]| [=}]|$)")  # places of a value or a type that need no parentheses
+for table in (DTS_TYPES, DTS_MEMBERS, DTS_VALUES, DTS_STATEMENTS, DTS_DEFAULTS):
+    table[:] = [(BARE.sub(r"«\1i\2»", x[0]), x[1]) if isinstance(x, tuple) else BARE.sub(r"«\1i\2»", x) for x in table]
 DTS_NOISE = ["/** doc */ ", "/** @internal */ ", "/* c */ ", "// line\n", "/** a\n * b\n */\n", "/*! keep */ ", "/** @deprecated */ ", "/**\n * @internal\n * x */\n",
              "// @ts-ignore\n", "/** one */ /** two */ ", "\n\n", "/* @internal */ "]
 
@@ -1967,7 +1970,25 @@ class DtsGen(Gen):
     def g_e(self, d, scope):
         if d > 0 and self.rng.random() < 0.6:
             return self.fill(choose(self.rng, DTS_VALUES), d, scope)
-        return super().g_e(d, scope)
+        text = super().g_e(d, scope)
+        return f"⟨{text}⟩" if re.match(r"[-\d.!{<]|(?:async|function|class|await|yield|typeof|void|x|a)\b|\((?:.*)\)(?:: [^=]*)? =>", text) or "=>" in text else text
+
+    def bare(self, text):
+        """The text without its outer parentheses, mostly. The marks ⟨ and ⟩ are parentheses that a value or a type needs only
+        as a part of another one."""
+        if text[:1] == "⟨" and self.rng.random() < 0.8:
+            depth = 0
+            for i, c in enumerate(text):
+                depth += (c == "⟨") - (c == "⟩")
+                if not depth:
+                    return text[1:-1] if i == len(text) - 1 else text
+        return text
+
+    def g_ei(self, d, scope):
+        return self.bare(self.g_e(d, scope))
+
+    def g_ti(self, d, scope):
+        return self.bare(self.g_t(d, scope))
 
     def last(self, prefix, lists):
         return next((n for n in reversed(lists) if re.fullmatch(prefix + r"\d+", n)), "E0")
@@ -1982,7 +2003,7 @@ class DtsGen(Gen):
     def g_U(self, d, scope):
         return self.new("u", self.values, self.uniques)
 
-    def g_u(self, d, scope):
+    def g_us(self, d, scope):
         return choose(self.rng, self.uniques) if self.uniques and self.rng.random() < 0.8 else choose(self.rng, ["Symbol.iterator", "Symbol.asyncIterator", "u0"])
 
     def g_en(self, d, scope):
@@ -2062,7 +2083,8 @@ class DtsGen(Gen):
             out.append(self.fill(choose(self.rng, DTS_DEFAULTS), 2))
             self.exported.add("default")
         self.rng.random() < 0.1 and self.rng.shuffle(out)
-        return "\n".join(out) + ("\nexport {};\n" if self.rng.random() < 0.8 else "\n")
+        return "\n".join(out).replace("⟨", "(").replace("⟩", ")") + ("\nexport {};\n" if self.rng.random() < 0.8 else "\n")
+
 
 # ---------------------------------------------------------------------------------------------------------------
 # Random projects: files in some directories, packages with exports and imports, links, and options for them.
