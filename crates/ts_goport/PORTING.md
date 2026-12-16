@@ -141,8 +141,17 @@ counts bytes.
 
   The number after the name is the size in bytes, and the number after a field is its offset. The compiler
   checks that a field is inside of the object and on its alignment. It does not check that two fields are apart.
-  A field in brackets before the braces (`[ name, publish_name: Type = 16; ]`) is a *fact*: it is nil until a
-  thread publishes a value, and other threads read it at that time (`fact.rs`).
+- **Who can write a field, and when.** An object is complete before another thread can find it. After that only
+  these fields change:
+  - a *fact*: a field in brackets before the braces (`[ name, publish_name: Type = 16; ]`). It is nil until a
+    thread publishes a value (`fact.rs`);
+  - a word of bits: the word `bits` after the offset, or `heap_bits!`;
+  - a field with the word `shared` after its offset (`depth, set_depth: u32 = 12, shared;`): each thread can write
+    it, and each value is right. It gives no order, so it cannot say that another field is ready.
+
+  All other fields are plain numbers for the compiler. Two threads that write one of them are a data race, also
+  when both write the same value. A debug build stops at such a write when the checkers share a store. The
+  default mode has no such check: use the thread sanitizer there (the head of `heap.rs` tells how).
 - **Fields of some kinds.** All kinds of a type share `TypeId`, and the size of the object depends on the kind.
   `kind_fields!` and `kind_facts!` (`checker/type_objects.rs`) make such fields. The last part says which kinds
   have the field: `long_text, set_long_text: Str = 36, |k| k == K::Literal;`. Two kinds can use one offset.
@@ -1115,8 +1124,7 @@ if t.is_nil() {
 6. A change of open state that is older than the computation (an inference in the context of an outer call) needs
    `changes_older(time)` before it.
 7. Where Go writes a field in several steps, a run inside of the computation changes the same field. Keep that.
-8. Nothing is ordered by `id()` or by a handle, and no text shows one. Where Go does this, see `job_order.rs` and
-   `shared_rules.rs`.
+8. Nothing is ordered by `id()` or by a handle, and no text shows one. Where Go does this, see `shared_rules.rs`.
 9. A cache that is not a fact is one of two kinds:
    - It ends with the computation: it keeps `low_for_cache()` with its value, gives it to `depends_on` at each
      hit, and is in `clear_unfinished_caches`.
@@ -1140,8 +1148,8 @@ First try to settle the question where it is: when both answers end in the same 
 ### Find a wrong fact
 
 All switches are for tests. Use the small program that fails, `--fast`, and a build with debug assertions
-(`CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true`). Such a build stops at a frame that nobody ends, at a write to an
-object that others can see, and at two equal objects with other fields.
+(`CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true`). Such a build stops at a frame that nobody ends, and at a write to
+an object that others can see.
 
 1. `GOPORT_STORE_THREADS=1`, then also `GOPORT_STORE_ORDER=rev` or `=<seed>` (another order of the files). A fault
    here is a missing call, not a race.
