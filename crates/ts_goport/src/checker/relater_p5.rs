@@ -1179,11 +1179,18 @@ impl Checker {
             // method). Simply do a pairwise comparison of the signatures in the two signature lists instead
             // of the much more expensive N * M comparison matrix we explore below. We erase type parameters
             // as they are known to always be the same.
-            for i in 0..target_signatures.len() {
+            for (i, &target_signature) in target_signatures.iter().enumerate() {
+                let Some(&source_signature) = source_signatures.get(i) else {
+                    // Members of a circular type that are not resolved yet.
+                    crate::go_panic!(
+                        "runtime error: index out of range [{i}] with length {}",
+                        source_signatures.len()
+                    );
+                };
                 let related = self.signature_related_to(
                     r,
-                    source_signatures[i],
-                    target_signatures[i],
+                    source_signature,
+                    target_signature,
                     true, /*erase*/
                     report_errors,
                     intersection_state,
