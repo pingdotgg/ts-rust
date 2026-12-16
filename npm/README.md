@@ -89,10 +89,10 @@ The release workflow (`.github/workflows/release.yml`) makes a release:
    version is the tag without the `v`.
 2. It builds the tsc on Linux x64 and Linux arm64 (static musl, non-PIE: it starts on any Linux of
    its arch; each builds natively on a Blacksmith runner of that arch), on an arm64 Mac (both
-   macOS tscs), and on Windows x64 and arm64 (MSVC, the C runtime linked in), from the same source. Each is a PGO build trained on its own platform (see
-   below), except darwin-x64 and win32-arm64: these ship a plain fat-LTO build, about 10 to 13%
-   slower on a check, because their PGO builds took 76 and 48 minutes. Blacksmith has no arm64
-   Windows runner, so win32-arm64 builds on GitHub's `windows-11-arm`.
+   macOS tscs), and on Windows x64 and arm64 (Rust's `gnullvm` target: the tsc.exe needs only DLLs
+   of Windows 10), from the same source. Each is a PGO build trained on its own platform (see
+   below). Blacksmith has no arm64 Windows runner, so win32-arm64 builds on GitHub's
+   `windows-11-arm`.
 3. It packs the set with `npm-pack.sh --name tsc-rs --package-version <v> --also linux-arm64=<tsc> --also darwin-arm64=<tsc> --also darwin-x64=<tsc> --also win32-x64=<tsc.exe> --also win32-arm64=<tsc.exe>`,
    and `@tsc-rs/typescript` with the same line and `--name @tsc-rs/typescript` (its platform
    packages must be the same bytes), makes one archive per platform (the tsc, the lib files,
@@ -112,10 +112,11 @@ To make a prerelease the default after a check of `npx tsc-rs@next` on each plat
 package.
 
 The CI builds are PGO builds of `crates/ts_goport/scripts/build-release.sh`, which trains each platform's tsc on the
-set of `scripts/goport/pgo-train.sh`. The job fails unless this tsc gives the same output as a plain build on that set. The
-Linux x64 tsc links `crates/ts_goport/scripts/memfast.c` in place of musl's memcpy, memmove, memcmp, bcmp and memchr
-(`memfast.sh`); the plain build keeps musl's. To make the Linux x64 tsc by hand, use
-`crates/ts_goport/scripts/build-release.sh <out>/linux-x64` and pack and test it:
+set of `scripts/goport/pgo-train.sh` and builds the standard library from source in the same step. The job fails unless this
+tsc gives the same output as a plain build on that set. The Linux x64 tsc links `crates/ts_goport/scripts/memfast.c` in
+place of musl's memcpy, memmove, memcmp, bcmp and memchr (`memfast.sh`); the plain build keeps musl's. To make the Linux x64
+tsc by hand, use `crates/ts_goport/scripts/build-release.sh <out>/linux-x64` (its header says what it needs: Linux needs
+`sudo` with no password), and pack and test it:
 
 ```sh
 GOPORT_PIN=<pin> scripts/goport/npm-pack.sh --name tsc-rs --package-version <v> \
@@ -153,8 +154,7 @@ repo. To add a package (a platform, or `@tsc-rs/typescript` before its first rel
 `npm/trust-setup.sh` shortly before the next tag: it publishes the new package's placeholder, adds
 its trust and leaves the other packages as they are.
 
-While the repo is private, npm publishes with no provenance. From a public repo it adds
-provenance by itself.
+The repo is public, so npm adds provenance to each publish by itself.
 
-The packages carry the port's MIT LICENSE and a NOTICE.txt with the licenses of TypeScript
-(Apache-2.0) and Go (BSD-3-Clause), from `NOTICE.md` and `licenses/` at the repo root.
+The packages carry the port's MIT LICENSE and a NOTICE.txt with the notices of all code that the port
+has from others, from `NOTICE.md` and `licenses/` at the repo root.

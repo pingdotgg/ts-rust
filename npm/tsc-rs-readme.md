@@ -3,7 +3,8 @@
 A Rust port of the TypeScript 7 compiler (`tsc`).
 
 It is a direct port of Microsoft's native TypeScript compiler, which is written in Go. On the
-projects we test, it gives the same diagnostics and output as that compiler, and it is faster.
+projects we test, it gives the same diagnostics and output as that compiler, and it is faster. The
+[repository](https://github.com/pingdotgg/ts-rust#status) has the numbers.
 
 This is an early release. Report problems at https://github.com/pingdotgg/ts-rust/issues.
 
@@ -16,6 +17,19 @@ npx tsc-rs -p tsconfig.json
 
 `tsc-rs` takes the same options as `tsc`. `tsc-rs --version` prints the TypeScript version that it
 ports (7.1.0-beta), not the npm version.
+
+## Faster with `--fast`
+
+```sh
+npx tsc-rs -p tsconfig.json --fast
+```
+
+`--fast` checks with one thread for each CPU, at most 16, and all threads use one store of types. It
+is an option of `tsc-rs` only, and it is off by default. It prints the errors of a run without it in
+each program where TypeScript has one answer. The counts of `--extendedDiagnostics` are different. With
+`tsc -b`, put `-b` first: `tsc-rs -b --fast`. The language server does not have it. How it works, and
+what we know about its limits:
+[How `--fast` works](https://github.com/pingdotgg/ts-rust#how---fast-works).
 
 ## Effect diagnostics
 
@@ -47,8 +61,7 @@ effect-tsgo 0.51.1. See [the Effect diagnostics doc](https://github.com/pingdotg
 
 The TypeScript 7 extension looks for the `typescript` package, so it does not find `tsc-rs` by
 itself. Install tsc-rs as the `typescript` package with
-[@tsc-rs/typescript](https://www.npmjs.com/package/@tsc-rs/typescript) (from the first release
-after 0.7.0):
+[@tsc-rs/typescript](https://www.npmjs.com/package/@tsc-rs/typescript):
 
 ```json
 { "devDependencies": { "typescript": "npm:@tsc-rs/typescript@<version>" } }
@@ -92,8 +105,10 @@ On Linux arm64, use `@tsc-rs/linux-arm64`. On macOS, use `@tsc-rs/darwin-arm64` 
 - In `tsc -b`, when one project imports the output of another project without a project reference,
   `tsc-rs` can report TS2307 (cannot find module) where `tsc` happens to build the other project
   first. Add the reference to fix it.
-- `tsc -b --watch` can stop with an internal error (exit code 70) after some edits.
-- In the editor, memory grows slowly during long edit sessions.
+- `--fast` with one store of types is new. If it prints other errors than a run without it, please
+  report it.
+
+The [repository](https://github.com/pingdotgg/ts-rust#known-problems) has the full list.
 
 ## License
 
