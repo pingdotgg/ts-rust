@@ -1915,7 +1915,6 @@ impl Checker {
             if round == 0 && goport_cell::stress::loses_statement() {
                 self.frames.values.lose();
             }
-            let low = self.low();
             if self.end_quiet_statement(&statement)
                 || !self.end_statement(statement)
                 // Nobody asks for its errors any more.
