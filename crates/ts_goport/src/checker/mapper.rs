@@ -5,7 +5,6 @@
 //! `self.mapper_map(m, t)`.
 
 use crate::prelude::*;
-use goport_cell::frames::{FINAL, Time};
 use goport_cell::list::{List, Word};
 use goport_cell::small::SmallVec;
 
@@ -136,19 +135,6 @@ impl MapperId {
             | MapperData::Restrictive
             | MapperData::Permissive
             | MapperData::Inference => {}
-        }
-    }
-
-    /// The start of the oldest computation that makes inferences in a context
-    /// of this mapper, or `FINAL`. Until its end the mapper can give other
-    /// types.
-    pub(crate) fn open_since(self) -> Time {
-        match self.data() {
-            MapperData::Merged | MapperData::Composite => {
-                self.m1().open_since().min(self.m2().open_since())
-            }
-            MapperData::Inference => InferenceContextId::of(self.a()).time(),
-            _ => FINAL,
         }
     }
 
