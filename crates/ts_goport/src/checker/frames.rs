@@ -1082,10 +1082,8 @@ impl Frames {
     pub(super) fn drop_private_values(&mut self) {
         let left = self.values.take_all();
         self.costs.get_mut().forget();
-        Stats::add(
-            |stats| &stats.left,
-            left.map_or(0, |left| left.values.len()),
-        );
+        let left = left.iter().flat_map(|left| &left.values);
+        Stats::add_left(left.map(|it| it.place.kind_name()));
         if self.has_own_kinds {
             self.values.drop_own();
         }
