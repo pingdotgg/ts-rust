@@ -16,6 +16,7 @@
 //! checker pool of each version, by program id.
 
 use crate::execute::tsc::compile::CompileTimes;
+use crate::frontend::compiler::json_file_may_be_emitted;
 use crate::frontend::parser::ExternalModuleIndicatorOptions;
 use crate::frontend::tspath::{self, Path};
 use crate::gostd::{Context, context};
@@ -2406,65 +2407,6 @@ fn source_file_may_be_emitted_worker(
     )
 }
 
-// Go: compiler/emitter.go:518-537 sourceFileMayBeEmitted: the JSON file part
-// PORT: its own function, so the tests below can run it without a loaded
-// program. Like `frontend::compiler::source_file_may_be_emitted`, it uses the
-// Go ports in `frontend::outputpaths` and `frontend::tspath`. ts#64159
-// (emitter.go:523-535): `GetSourceFileNameInNewDir` takes the path below the
-// common directory with `RelativeFilePathFromDirectory`, so a file that is
-// not under it keeps its name and is not emitted, and a file under it is
-// not emitted when outDir is the common directory.
-fn json_file_may_be_emitted(
-    file_name: &str,
-    options: &CompilerOptions,
-    current_directory: &str,
-    use_case_sensitive_file_names: bool,
-) -> bool {
-    use crate::frontend::outputpaths;
-    use crate::frontend::tspath::{
-        ComparePathsOptions, compare_paths, get_normalized_absolute_path,
-    };
-
-    // Json file is not emitted if outDir is not specified
-    if options.out_dir.is_empty() {
-        return false;
-    }
-
-    // Otherwise, if rootDir is specified or a config file exists, we know the common source directory and can check if the file would be emitted in the same location
-    if !options.root_dir.is_empty() || !options.config_file_path.is_empty() {
-        let common_dir = get_normalized_absolute_path(
-            &outputpaths::get_common_source_directory(
-                options,
-                Vec::new,
-                current_directory,
-                use_case_sensitive_file_names,
-                None,
-            ),
-            current_directory,
-        );
-        let output_path = outputpaths::get_source_file_path_in_new_dir_worker(
-            file_name,
-            &options.out_dir,
-            current_directory,
-            &common_dir,
-            use_case_sensitive_file_names,
-        );
-        if compare_paths(
-            file_name,
-            &output_path,
-            &ComparePathsOptions {
-                use_case_sensitive_file_names,
-                current_directory: current_directory.to_string(),
-            },
-        ) == 0
-        {
-            return false;
-        }
-    }
-
-    true
-}
-
 // Go: compiler/program.go:2107 GetSourceFile
 pub fn get_source_file(file_name: &str) -> Node {
     // Go: ls/autoimport/aliasresolver.go:79 GetSourceFile
@@ -2601,6 +2543,10 @@ thread_local! {
     /// holds the first value of each thread local and every thread copies it
     /// (9 KB for a `Checker`).
     static WORKER_CHECKER: RefCell<Option<Box<Checker>>> = const { RefCell::new(None) };
+    /// The panic of `Checker::new` on a worker thread. Each job that needs the
+    /// checker ends with it.
+    static NEW_CHECKER_PANIC: std::cell::OnceCell<go_frontend::PanicCopy> =
+        const { std::cell::OnceCell::new() };
     /// The pool index of the checker of a worker thread.
     static WORKER_INDEX: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
     /// Set on a worker thread when `CheckerPool::stop` freed its checker and
@@ -2809,47 +2755,75 @@ fn renew_checker(index: usize) {
     std::mem::forget(WORKER_CHECKER.with(|slot| slot.borrow_mut().replace(checker)));
 }
 
+/// What the first checker of a store gives to the others.
+#[cfg(not(target_family = "wasm"))]
+type FirstStart = Result<crate::checker::worker::Start, go_frontend::PanicCopy>;
+
+/// The checker of worker `index`, or the panic that ended its start. The
+/// first one of a store also gives its start to the others.
+#[cfg(not(target_family = "wasm"))]
+fn new_worker_checker(
+    index: usize,
+    store: bool,
+    start: Option<goport_cell::channel::Receiver<FirstStart>>,
+    give: Vec<goport_cell::channel::Sender<FirstStart>>,
+) -> Result<Box<Checker>, go_frontend::PanicCopy> {
+    let start = match start {
+        Some(start) => Some(start.recv().expect("the start of the first checker")?),
+        None => None,
+    };
+    let is_first = store && index == 0;
+    let new = std::panic::AssertUnwindSafe(|| match start {
+        Some(start) => Box::new(Checker::with_start(index, start)),
+        None => {
+            let mut checker = Box::new(Checker::new(index));
+            if is_first {
+                checker.end_start();
+            }
+            checker
+        }
+    });
+    let checker =
+        std::panic::catch_unwind(new).map_err(|payload| go_frontend::PanicCopy::of(&*payload));
+    for give in give {
+        let _ = give.send(match &checker {
+            Ok(checker) => Ok(checker.start()),
+            Err(panic) => Err(panic.copy()),
+        });
+    }
+    Ok(if is_first {
+        checker?.into_worker()
+    } else {
+        checker?
+    })
+}
+
 /// Starts `count` checker workers, each on its own thread with its own
 /// checker, and returns the pool.
 #[cfg(not(target_family = "wasm"))]
 fn start_checkers(count: usize) -> CheckerPool {
     let store = uses_store();
     // The checkers of a store go on after one start, which the first makes.
-    let (mut give, take): (Vec<_>, Vec<_>) = (1..count)
-        .map(|_| goport_cell::channel::channel::<crate::checker::worker::Start>())
+    let others = if store { count - 1 } else { 0 };
+    let (mut give, take): (Vec<_>, Vec<_>) = (0..others)
+        .map(|_| goport_cell::channel::channel::<FirstStart>())
         .unzip();
     let mut take = take.into_iter();
     let (workers, threads): (Vec<_>, Vec<_>) = (0..count)
         .map(|index| {
             let (sender, receiver) = goport_cell::channel::channel::<Job>();
             let seed = WorkerSeed::take();
-            let start = if store && index > 0 {
-                take.next()
-            } else {
-                None
-            };
+            let start = if index > 0 { take.next() } else { None };
             let give = std::mem::take(&mut give);
             let thread = crate::core::GoThread::new()
                 .name(format!("checker-{index}"))
                 .stack_size(crate::gostd::stack::max_stack_size())
                 .spawn(move || {
                     seed.install();
-                    let mut checker = Box::new(match start {
-                        // Else the first thread has a panic.
-                        Some(start) => match start.recv() {
-                            Ok(start) => Checker::with_start(index, start),
-                            Err(_) => return,
-                        },
-                        None => Checker::new(index),
-                    });
-                    if store && index == 0 {
-                        checker.end_start();
-                        for give in give {
-                            let _ = give.send(checker.start());
-                        }
-                        checker = checker.into_worker();
+                    match new_worker_checker(index, store, start, give) {
+                        Ok(checker) => WORKER_CHECKER.set(Some(checker)),
+                        Err(panic) => NEW_CHECKER_PANIC.with(|slot| drop(slot.set(panic))),
                     }
-                    WORKER_CHECKER.with(|slot| *slot.borrow_mut() = Some(checker));
                     WORKER_INDEX.with(|slot| slot.set(Some(index)));
                     for job in receiver {
                         job();
@@ -3083,13 +3057,24 @@ fn wait_job<R: 'static>(receiver: JobReceiver<R>) -> R {
 }
 
 /// Waits for every job, then returns the results in order. The first
-/// panic, in job order, continues on this thread after all jobs end.
+/// panic, in job order, continues on this thread after all jobs end. The
+/// jobs are the tasks of one Go work group.
 fn wait_jobs<R: 'static>(receivers: Vec<JobReceiver<R>>) -> Vec<R> {
     let results: Vec<JobResult<R>> = receivers.into_iter().map(job_result).collect();
     results
         .into_iter()
-        .map(|result| result.unwrap_or_else(|payload| std::panic::resume_unwind(payload)))
+        .map(|result| result.unwrap_or_else(|payload| resume_work_group_panic(payload)))
         .collect()
+}
+
+/// Continues the panic of a task of Go `core.NewWorkGroup(p.SingleThreaded())`
+/// on the thread that waits for the group.
+#[cold]
+fn resume_work_group_panic(payload: Box<dyn std::any::Any + Send>) -> ! {
+    if single_threaded() {
+        std::panic::resume_unwind(payload)
+    }
+    crate::core::go_work_group_task(|| std::panic::resume_unwind(payload))
 }
 
 /// True once the checker pool of the current program exists.
@@ -3185,7 +3170,18 @@ pub fn with_checker_at<R>(index: usize, f: impl FnOnce(&mut Checker) -> R) -> R 
         worker == index,
         "checker {index} used on the thread of checker {worker}"
     );
-    WORKER_CHECKER.with(|slot| f(slot.borrow_mut().as_deref_mut().expect("worker checker")))
+    WORKER_CHECKER.with(|slot| match slot.borrow_mut().as_deref_mut() {
+        Some(checker) => f(checker),
+        None => resume_new_checker_panic(),
+    })
+}
+
+/// Continues the panic of this thread's `Checker::new` in a job. Go makes the
+/// checkers on a work group (compiler/checkerpool.go:370).
+#[cold]
+fn resume_new_checker_panic() -> ! {
+    let panic = NEW_CHECKER_PANIC.with(|slot| slot.get().map(go_frontend::PanicCopy::copy));
+    resume_work_group_panic(panic.expect("worker checker").into_payload())
 }
 
 // Go: compiler/checkerpool.go:451 forEachCheckerParallel
@@ -3788,8 +3784,8 @@ fn get_declaration_diagnostics_worker(host: Rc<EmitHost>, file: Node) -> Vec<Dia
     let emit_context = new_emit_context_with_memory(NodeMemory::default());
     let emit_resolver = host.new_emit_resolver(emit_context);
     let mut transform =
-        crate::declarations::new_declaration_transformer(host, emit_resolver, options, "");
-    transform.transform_source_file_root(file);
+        crate::declarations::new_declaration_transformer(host, &emit_resolver, options, "");
+    visit_source_file(&mut transform, file);
     transform.get_diagnostics()
 }
 
@@ -5216,7 +5212,7 @@ mod tests {
                 bind.private_name_classes
                     .iter()
                     .map(|class| {
-                        let id = crate::ast::get_symbol_id(class.symbol());
+                        let id = crate::ast::symbol_number(class.symbol());
                         let name = class.name();
                         let name = if name.is_nil() { "" } else { name.text() };
                         (name.to_string(), id)

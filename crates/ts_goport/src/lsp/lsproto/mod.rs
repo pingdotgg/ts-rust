@@ -32,11 +32,10 @@ pub mod prelude {
         json_unmarshal_decode, json_unmarshal_dyn,
     };
     pub use crate::frontend::json_ext::{self, *};
-    pub use crate::frontend::json_shape::{
-        self, Case, Custom, Json, Keys, NO_NULL, OMIT_ZERO, REQUIRED, Rules, SKIP, Tag, Union,
-        go_map,
+    pub use crate::frontend::json_shape::{self, Custom, Json, OMIT_ZERO, SKIP};
+    pub use crate::frontend::json_union::{
+        Case, Keys, NO_NULL, REQUIRED, Tag, Union, err_missing, err_not_object, go_map,
     };
-    pub use crate::frontend::json_union::{err_missing, err_not_object};
     pub use crate::frontend::tspath;
     pub use crate::gostd::{self, Context, GoError};
     pub use crate::unported;

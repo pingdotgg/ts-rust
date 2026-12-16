@@ -1,3 +1,4 @@
+use super::content_mappers::parse_content_mappers;
 use crate::contentmapper::{Mapper, OptionPathSegment};
 use crate::frontend::prelude::*;
 use rustc_hash::FxBuildHasher;
@@ -57,7 +58,9 @@ fn convert_type_acquisition_from_json_worker(
 ) -> (TypeAcquisition, Vec<Diagnostic>) {
     let mut options = get_default_type_acquisition(config_file_name);
     let (_, errors) = convert_options_from_json(
-        &TYPE_ACQUISITION_DECLARATION.element_options,
+        TYPE_ACQUISITION_DECLARATION
+            .element_options
+            .expect("typeAcquisition is an object"),
         json_options,
         base_path,
         TypeAcquisitionParser {
@@ -102,7 +105,7 @@ fn parse_own_config_of_json(
     errors.extend(err2);
     if let Some(compile_on_save) = json.get("compileOnSave").cloned() {
         let (converted, compile_on_save_errors) = convert_json_option(
-            *COMPILE_ON_SAVE_COMMAND_LINE_OPTION,
+            &COMPILE_ON_SAVE_COMMAND_LINE_OPTION,
             compile_on_save,
             base_path,
             Node::NIL,
@@ -154,7 +157,7 @@ fn read_json_config_file(
     let source_file = if !text.is_empty() {
         parse_source_file(&parse_options, FileText::new(text, false), ScriptKind::JSON)
     } else {
-        let mut factory = NodeFactory::for_file(new_file_id());
+        let mut factory = NodeFactory::for_file(new_file_id(), false);
         let source_file = factory.new_parsed_source_file(
             factory.new_node_list(&[]),
             factory.new_token(SyntaxKind::EndOfFile),
@@ -164,7 +167,7 @@ fn read_json_config_file(
             diagnostics: diagnostic.clone(),
             ..Default::default()
         };
-        register_source_file(source_file, info, factory.take_file_heap().freeze(), false)
+        register_source_file(source_file, info, factory.take_file_nodes(), false)
     };
     let file = TsConfigSourceFile {
         source_file: source_file.root,
@@ -469,34 +472,36 @@ pub fn parse_config(
                 );
             }
         }
-        if let Some(include) = result.include.take() {
-            raw_as_map_mut(&mut own_config.raw)
-                .insert("include".to_string(), CompilerOptionsValue::List(include));
-        }
-        if let Some(exclude) = result.exclude.take() {
-            raw_as_map_mut(&mut own_config.raw)
-                .insert("exclude".to_string(), CompilerOptionsValue::List(exclude));
-        }
-        if let Some(files) = result.files.take() {
-            raw_as_map_mut(&mut own_config.raw)
-                .insert("files".to_string(), CompilerOptionsValue::List(files));
-        }
-        // tsgo#4712
-        if let Some(content_mappers) = result.content_mappers.take()
-            && !raw_as_map_mut(&mut own_config.raw).contains_key("contentMappers")
-        {
-            raw_as_map_mut(&mut own_config.raw).insert(
-                "contentMappers".to_string(),
-                CompilerOptionsValue::List(content_mappers),
-            );
-        }
-        if result.compile_on_save
-            && !raw_as_map_mut(&mut own_config.raw).contains_key("compileOnSave")
-        {
-            raw_as_map_mut(&mut own_config.raw).insert(
-                "compileOnSave".to_string(),
-                CompilerOptionsValue::Bool(result.compile_on_save),
-            );
+        // A list is set only when the config itself does not have the property.
+        let compile_on_save = result
+            .compile_on_save
+            .then_some(CompilerOptionsValue::Bool(true));
+        for (name, value) in [
+            (
+                "include",
+                result.include.take().map(CompilerOptionsValue::List),
+            ),
+            (
+                "exclude",
+                result.exclude.take().map(CompilerOptionsValue::List),
+            ),
+            ("files", result.files.take().map(CompilerOptionsValue::List)),
+            // tsgo#4712
+            (
+                "contentMappers",
+                result
+                    .content_mappers
+                    .take()
+                    .map(CompilerOptionsValue::List),
+            ),
+            ("compileOnSave", compile_on_save),
+        ] {
+            if let Some(value) = value {
+                let raw = raw_as_map_mut(&mut own_config.raw);
+                if !raw.contains_key(name) {
+                    raw.insert(name.to_string(), value);
+                }
+            }
         }
         if let Some(source_file) = source_file.as_deref_mut() {
             // PERF: Go grows the slice in `slices.Insert`. One reserve keeps
@@ -778,19 +783,14 @@ pub fn parse_json_config_file_content_worker(
         is_string_value,
         "string",
     );
-    if file_specs.slice_value.is_some() || file_specs.wrong_value.is_empty() {
-        let mut has_zero_or_no_references = false;
-        if references_of_raw.wrong_value == "no-prop"
-            || references_of_raw.wrong_value == "not-array"
-            || references_of_raw.slice_value.as_ref().map_or(0, Vec::len) == 0
-        {
-            has_zero_or_no_references = true;
-        }
+    if file_specs.slice_value.as_ref().is_some_and(Vec::is_empty) {
+        // Go also asks for a `wrongValue` of "no-prop" or "not-array". The list is then nil.
+        let has_zero_or_no_references = references_of_raw
+            .slice_value
+            .as_ref()
+            .is_none_or(Vec::is_empty);
         let has_extends = raw_config.get("extends").is_some_and(|v| !v.is_nil());
-        if file_specs.slice_value.as_ref().is_some_and(Vec::is_empty)
-            && has_zero_or_no_references
-            && !has_extends
-        {
+        if has_zero_or_no_references && !has_extends {
             if let Some(source_file) = &source_file {
                 let file_name = if !config_file_name.is_empty() {
                     config_file_name
@@ -802,12 +802,10 @@ pub fn parse_json_config_file_content_worker(
                 // level is not an object (`[{"files": []}]`), and
                 // CreateDiagnosticForNodeInSourceFile (errors.go:93) then
                 // dereferences it.
-                let node_value =
-                    for_each_tsconfig_prop_array(source_file.source_file, "files", |property| {
-                        Some(property.initializer())
-                    })
+                let node_value = find_tsconfig_prop(source_file.source_file, "files")
                     // Go loads `node.Loc.Pos()` (offset 8): addr=0x8 (errors.go:93).
-                    .unwrap_or_else(|| crate::core::go_nil_dereference_at(0x8));
+                    .unwrap_or_else(|| crate::core::go_nil_dereference_at(0x8))
+                    .initializer();
                 errors.push(create_diagnostic_for_node_in_source_file(
                     source_file.source_file,
                     node_value,
@@ -842,101 +840,68 @@ pub fn parse_json_config_file_content_worker(
     if exclude_specs.wrong_value == "no-prop"
         && let Some(options) = &parsed_config.options
     {
-        let out_dir = &options.out_dir;
-        let declaration_dir = &options.declaration_dir;
-        if !out_dir.is_empty() || !declaration_dir.is_empty() {
-            let mut values: Vec<CompilerOptionsValue> = Vec::new();
-            if !out_dir.is_empty() {
-                values.push(CompilerOptionsValue::String(out_dir.clone()));
+        let mut values: Vec<CompilerOptionsValue> = Vec::new();
+        for dir in [&options.out_dir, &options.declaration_dir] {
+            if !dir.is_empty() {
+                values.push(CompilerOptionsValue::String(dir.clone()));
             }
-            if !declaration_dir.is_empty() {
-                values.push(CompilerOptionsValue::String(declaration_dir.clone()));
-            }
-            exclude_specs = PropOfRaw {
-                slice_value: Some(values),
-                wrong_value: "",
-            };
+        }
+        if !values.is_empty() {
+            exclude_specs.slice_value = Some(values);
         }
     }
     if file_specs.slice_value.is_none() && include_specs.slice_value.is_none() {
-        include_specs = PropOfRaw {
-            slice_value: Some(vec![CompilerOptionsValue::String(
-                DEFAULT_INCLUDE_SPEC.to_string(),
-            )]),
-            wrong_value: "",
-        };
+        include_specs.slice_value = Some(vec![CompilerOptionsValue::String(
+            DEFAULT_INCLUDE_SPEC.to_string(),
+        )]);
         is_default_include_spec = true;
     }
-    let mut validated_include_specs: Vec<String> = Vec::new();
-    let mut validated_include_specs_before_substitution: Vec<String> = Vec::new();
-    let mut validated_exclude_specs: Vec<String> = Vec::new();
-    let mut validated_files_spec: Vec<String> = Vec::new();
-    let mut validated_files_spec_before_substitution: Vec<String> = Vec::new();
     let tsconfig_node = tsconfig_to_source_file(source_file.as_ref());
     // The exclude spec list is converted into a regular expression, which allows us to quickly
     // test whether a file or directory should be excluded before recursively traversing the
     // file system.
-    if let Some(specs) = &include_specs.slice_value {
-        let err;
-        (validated_include_specs_before_substitution, err) = validate_specs(
-            specs,
-            true, /*disallowTrailingRecursion*/
-            &base_path_for_file_names,
-            tsconfig_node,
-            "include",
-        );
-        errors.extend(err);
-        validated_include_specs = match get_substituted_string_array_with_config_dir_template(
-            &validated_include_specs_before_substitution,
-            &base_path_for_file_names,
-        ) {
-            Some(substituted) => substituted,
-            None => validated_include_specs_before_substitution.clone(),
-        };
-    }
-    if let Some(specs) = &exclude_specs.slice_value {
-        let err;
-        (validated_exclude_specs, err) = validate_specs(
-            specs,
-            false, /*disallowTrailingRecursion*/
-            &base_path_for_file_names,
-            tsconfig_node,
-            "exclude",
-        );
-        errors.extend(err);
-        if let Some(validated_exclude_specs_with_substitution) =
-            get_substituted_string_array_with_config_dir_template(
-                &validated_exclude_specs,
-                &base_path_for_file_names,
-            )
-        {
-            validated_exclude_specs = validated_exclude_specs_with_substitution;
-        }
-    }
-    if let Some(specs) = &file_specs.slice_value {
-        for spec in specs {
-            if let CompilerOptionsValue::String(spec) = spec {
-                // ts#64832
-                if is_network_path_value(spec, &base_path_for_file_names) {
-                    errors.push(create_diagnostic_for_spec(
-                        tsconfig_node,
-                        "files",
-                        diag::Network_path_0_is_not_supported,
-                        spec,
-                    ));
-                    continue;
-                }
-                validated_files_spec_before_substitution.push(spec.clone());
+    let (validated_include_specs_before_substitution, err) = validate_specs(
+        &include_specs,
+        true, /*disallowTrailingRecursion*/
+        &base_path_for_file_names,
+        tsconfig_node,
+        "include",
+    );
+    errors.extend(err);
+    let validated_include_specs = substitute_config_dir_templates(
+        &validated_include_specs_before_substitution,
+        &base_path_for_file_names,
+    );
+    let (validated_exclude_specs, err) = validate_specs(
+        &exclude_specs,
+        false, /*disallowTrailingRecursion*/
+        &base_path_for_file_names,
+        tsconfig_node,
+        "exclude",
+    );
+    errors.extend(err);
+    let validated_exclude_specs =
+        substitute_config_dir_templates(&validated_exclude_specs, &base_path_for_file_names);
+    let mut validated_files_spec_before_substitution: Vec<String> = Vec::new();
+    for spec in file_specs.slice_value.iter().flatten() {
+        if let CompilerOptionsValue::String(spec) = spec {
+            // ts#64832
+            if is_network_path_value(spec, &base_path_for_file_names) {
+                errors.push(create_diagnostic_for_spec(
+                    tsconfig_node,
+                    "files",
+                    diag::Network_path_0_is_not_supported,
+                    spec,
+                ));
+                continue;
             }
+            validated_files_spec_before_substitution.push(spec.clone());
         }
-        validated_files_spec = match get_substituted_string_array_with_config_dir_template(
-            &validated_files_spec_before_substitution,
-            &base_path_for_file_names,
-        ) {
-            Some(substituted) => substituted,
-            None => validated_files_spec_before_substitution.clone(),
-        };
     }
+    let validated_files_spec = substitute_config_dir_templates(
+        &validated_files_spec_before_substitution,
+        &base_path_for_file_names,
+    );
     let config_file_specs = ConfigFileSpecs {
         files_specs: spec_list_value(&file_specs.slice_value),
         include_specs: spec_list_value(&include_specs.slice_value),
@@ -955,9 +920,6 @@ pub fn parse_json_config_file_content_worker(
     }
 
     // tsgo#4712
-    let content_mapper_source_file = tsconfig_node;
-    let mut content_mappers: Vec<Mapper> = Vec::new();
-    let mut content_mapper_indices: Vec<i32> = Vec::new();
     let content_mappers_of_raw = get_prop_from_raw(
         &raw_config,
         is_json,
@@ -966,252 +928,26 @@ pub fn parse_json_config_file_content_worker(
         is_map_element,
         "object",
     );
-    for (i, element) in content_mappers_of_raw
-        .slice_value
-        .iter()
-        .flatten()
-        .enumerate()
-    {
-        let (mapper, mapper_errors) = parse_content_mapper(element);
-        for mapper_error in mapper_errors {
-            errors.push(set_content_mapper_diagnostic_location(
-                mapper_error,
-                content_mapper_source_file,
-                get_content_mapper_syntax(content_mapper_source_file, i as i32, ""),
-            ));
-        }
-        if let Some(mapper) = mapper {
-            content_mappers.push(mapper);
-            content_mapper_indices.push(i as i32);
-        }
-    }
-    let total_content_mapper_extensions: usize = content_mappers
-        .iter()
-        .map(|mapper| mapper.definition.extensions.len())
-        .sum();
-    let mut seen_content_mapper_extensions: FxHashSet<String> =
-        FxHashSet::with_capacity_and_hasher(total_content_mapper_extensions, Default::default());
-    let mut content_mapper_extensions: Vec<String> =
-        Vec::with_capacity(total_content_mapper_extensions);
-    let canonical_extension = |extension: &str| -> String {
-        get_canonical_file_name(extension, host.fs().use_case_sensitive_file_names())
+    let containing_file = if config_file_name.is_empty() {
+        combine_paths(&base_path_for_file_names, &["tsconfig.json"])
+    } else {
+        config_file_name.to_string()
     };
-    for (j, mapper) in content_mappers.iter_mut().enumerate() {
-        let mut valid_extensions: Vec<String> =
-            Vec::with_capacity(mapper.definition.extensions.len());
-        for ext in &mapper.definition.extensions {
-            let ext_node = get_content_mapper_extension_syntax(
-                content_mapper_source_file,
-                content_mapper_indices[j],
-                ext,
-            );
-            let canonical_ext = canonical_extension(ext);
-            if !ext.starts_with('.') {
-                errors.push(set_content_mapper_diagnostic_location(
-                    new_compiler_diagnostic(
-                        diag::Content_mapper_file_extension_0_must_begin_with_a,
-                        args![ext],
-                    ),
-                    content_mapper_source_file,
-                    ext_node,
-                ));
-            } else if ext.contains(['/', '\\']) {
-                errors.push(set_content_mapper_diagnostic_location(
-                    new_compiler_diagnostic(
-                        diag::Content_mapper_extension_0_must_not_contain_path_separators,
-                        args![ext],
-                    ),
-                    content_mapper_source_file,
-                    ext_node,
-                ));
-            } else if crate::contentmapper::has_reserved_source_extension(ext) {
-                errors.push(set_content_mapper_diagnostic_location(
-                    new_compiler_diagnostic(
-                        diag::Content_mapper_file_extension_0_is_a_built_in_extension_and_cannot_be_registered_by_a_content_mapper,
-                        args![ext],
-                    ),
-                    content_mapper_source_file,
-                    ext_node,
-                ));
-            } else if seen_content_mapper_extensions.contains(&canonical_ext) {
-                errors.push(set_content_mapper_diagnostic_location(
-                    new_compiler_diagnostic(
-                        diag::Content_mapper_file_extension_0_is_registered_by_more_than_one_content_mapper,
-                        args![ext],
-                    ),
-                    content_mapper_source_file,
-                    ext_node,
-                ));
-            } else {
-                seen_content_mapper_extensions.insert(canonical_ext);
-                content_mapper_extensions.push(ext.clone());
-                valid_extensions.push(ext.clone());
-            }
-        }
-        mapper.definition.extensions = valid_extensions;
-        // PORT: the `SortedMap` iterates in Go's `slices.Sorted(maps.Keys(...))` order.
-        for (source_extension, output_extension) in
-            mapper.definition.output_extensions.iter().flatten()
-        {
-            let output_extensions_node = get_content_mapper_syntax(
-                content_mapper_source_file,
-                content_mapper_indices[j],
-                "outputExtensions",
-            );
-            if source_extension.contains(['/', '\\']) {
-                errors.push(set_content_mapper_diagnostic_location(
-                    new_compiler_diagnostic(
-                        diag::Content_mapper_extension_0_must_not_contain_path_separators,
-                        args![source_extension],
-                    ),
-                    content_mapper_source_file,
-                    output_extensions_node,
-                ));
-            } else if !crate::contentmapper::is_valid_extension(source_extension) {
-                errors.push(set_content_mapper_diagnostic_location(
-                    new_compiler_diagnostic(
-                        diag::Content_mapper_output_extension_0_must_be_non_empty_and_begin_with_a,
-                        args![source_extension],
-                    ),
-                    content_mapper_source_file,
-                    output_extensions_node,
-                ));
-            }
-            if output_extension.contains(['/', '\\']) {
-                errors.push(set_content_mapper_diagnostic_location(
-                    new_compiler_diagnostic(
-                        diag::Content_mapper_extension_0_must_not_contain_path_separators,
-                        args![output_extension],
-                    ),
-                    content_mapper_source_file,
-                    output_extensions_node,
-                ));
-            } else if !crate::contentmapper::is_valid_extension(output_extension) {
-                errors.push(set_content_mapper_diagnostic_location(
-                    new_compiler_diagnostic(
-                        diag::Content_mapper_output_extension_0_must_be_non_empty_and_begin_with_a,
-                        args![output_extension],
-                    ),
-                    content_mapper_source_file,
-                    output_extensions_node,
-                ));
-            }
-            if !mapper.definition.extensions.iter().any(|extension| {
-                canonical_extension(extension) == canonical_extension(source_extension)
-            }) {
-                errors.push(set_content_mapper_diagnostic_location(
-                    new_compiler_diagnostic(
-                        diag::Content_mapper_output_extension_mapping_source_0_is_not_registered_by_this_content_mapper,
-                        args![source_extension],
-                    ),
-                    content_mapper_source_file,
-                    output_extensions_node,
-                ));
-            }
-        }
-    }
-    if !content_mappers.is_empty()
-        && !parsed_config
-            .options
-            .as_ref()
-            .is_some_and(|options| options.run_external_code.is_true())
-    {
-        errors.push(set_content_mapper_diagnostic_location(
-            new_compiler_diagnostic(
-                diag::Content_mappers_require_the_runExternalCode_command_line_flag_to_be_enabled,
-                args![],
-            ),
-            content_mapper_source_file,
-            get_content_mappers_key_syntax(content_mapper_source_file),
-        ));
-        // Without the flag the mappers are not trusted to run, so drop them entirely: their extensions are
-        // not registered and their files are not intercepted (they are treated as unknown foreign files).
-        content_mappers = Vec::new();
-        content_mapper_extensions = Vec::new();
-    } else if !content_mappers.is_empty() {
-        // Resolve each mapper's package.json now so its name, version, and run command are available to
-        // everything downstream (diagnostics, build-info staleness) without executing anything.
-        let containing_file = if config_file_name.is_empty() {
-            combine_paths(&base_path_for_file_names, &["tsconfig.json"])
-        } else {
-            config_file_name.to_string()
-        };
-        let mut resolved_content_mappers: Vec<Mapper> = Vec::with_capacity(content_mappers.len());
-        for (j, mut mapper) in content_mappers.into_iter().enumerate() {
-            let (manifest, package_directory, diagnostic) =
-                resolve_content_mapper_manifest(host, &containing_file, &mapper.definition.package);
-            mapper.package_directory = package_directory;
-            if let Some(diagnostic) = diagnostic {
-                errors.push(set_content_mapper_diagnostic_location(
-                    diagnostic,
-                    content_mapper_source_file,
-                    get_content_mapper_syntax(
-                        content_mapper_source_file,
-                        content_mapper_indices[j],
-                        "package",
-                    ),
-                ));
-                continue;
-            }
-            mapper.manifest = manifest;
-            // ts#64581: a mapper without its own `outputExtensions` member
-            // (a null one counts as present) takes the manifest default.
-            let raw_has_output_extensions = matches!(
-                content_mappers_of_raw
-                    .slice_value
-                    .as_ref()
-                    .and_then(|values| values.get(content_mapper_indices[j] as usize)),
-                Some(CompilerOptionsValue::Map(raw_mapper)) if raw_mapper.contains_key("outputExtensions")
-            );
-            if !raw_has_output_extensions {
-                mapper.definition.output_extensions =
-                    mapper.manifest.default_output_extensions.clone();
-            }
-            let ignore_case = !host.fs().use_case_sensitive_file_names();
-            for source_extension in &mapper.definition.extensions {
-                let output_extension =
-                    super::parsed_command_line::get_content_mapper_output_extension(
-                        mapper.definition.output_extensions.as_ref(),
-                        source_extension,
-                        ignore_case,
-                    );
-                let Some(output_extension) = output_extension else {
-                    continue;
-                };
-                let identity = source_extension == output_extension
-                    || ignore_case
-                        && crate::frontend::stringutil_ls::equate_string_case_insensitive(
-                            source_extension,
-                            output_extension,
-                        );
-                if !identity
-                    && !parsed_config
-                        .options
-                        .as_ref()
-                        .is_some_and(|options| options.rewrite_relative_import_extensions.is_true())
-                {
-                    errors.push(set_content_mapper_diagnostic_location(
-                        new_compiler_diagnostic(
-                            diag::Content_mapper_output_extension_mapping_from_0_to_1_requires_rewriteRelativeImportExtensions_to_be_enabled,
-                            args![source_extension, output_extension],
-                        ),
-                        content_mapper_source_file,
-                        get_content_mapper_syntax(
-                            content_mapper_source_file,
-                            content_mapper_indices[j],
-                            "",
-                        ),
-                    ));
-                }
-            }
-            resolved_content_mappers.push(mapper);
-        }
-        content_mappers = resolved_content_mappers;
-        content_mapper_extensions = content_mappers
-            .iter()
-            .flat_map(|mapper| mapper.definition.extensions.iter().cloned())
-            .collect();
-    }
+    let content_mappers = parse_content_mappers(
+        content_mappers_of_raw
+            .slice_value
+            .as_deref()
+            .unwrap_or_default(),
+        host,
+        &containing_file,
+        parsed_config.options.as_ref(),
+        tsconfig_node,
+        &mut errors,
+    );
+    let content_mapper_extensions: Vec<String> = content_mappers
+        .iter()
+        .flat_map(|mapper| mapper.definition.extensions.iter().cloned())
+        .collect();
 
     // Effect-TS/tsgo patch 030: validate the final Effect plugin options.
     if let Some(options) = parsed_config.options.as_ref() {
@@ -1268,45 +1004,42 @@ pub fn parse_json_config_file_content_worker(
             let Some(r) = parse_project_reference(reference) else {
                 continue;
             };
-            if !r.has_path || !r.path_valid {
+            let mut report = |property_name, message, args| {
                 errors.push(create_diagnostic_at_project_reference_property(
-                    source_file.as_ref(),
+                    tsconfig_node,
                     index,
-                    "path",
+                    property_name,
+                    message,
+                    args,
+                ));
+            };
+            let path = &r.reference.path;
+            let path_error = if !r.has_path || !r.path_valid {
+                Some((
                     diag::Compiler_option_0_requires_a_value_of_type_1,
                     args!["reference.path", "string"],
-                ));
-                continue;
-            }
-            if r.reference.path.is_empty() {
-                errors.push(create_diagnostic_at_project_reference_property(
-                    source_file.as_ref(),
-                    index,
-                    "path",
+                ))
+            } else if path.is_empty() {
+                Some((
                     diag::Compiler_option_0_cannot_be_given_an_empty_string,
                     args!["reference.path"],
-                ));
-                continue;
-            }
-            // ts#64832
-            if is_network_path_value(&r.reference.path, &base_path_for_file_names) {
-                errors.push(create_diagnostic_at_project_reference_property(
-                    source_file.as_ref(),
-                    index,
-                    "path",
-                    diag::Network_path_0_is_not_supported,
-                    args![r.reference.path],
-                ));
+                ))
+            } else if is_network_path_value(path, &base_path_for_file_names) {
+                // ts#64832
+                Some((diag::Network_path_0_is_not_supported, args![path]))
+            } else {
+                None
+            };
+            if let Some((message, args)) = path_error {
+                report("path", message, args);
                 continue;
             }
             if r.has_circular && !r.circular_valid {
-                errors.push(create_diagnostic_at_project_reference_property(
-                    source_file.as_ref(),
-                    index,
+                report(
                     "circular",
                     diag::Compiler_option_0_requires_a_value_of_type_1,
                     args!["reference.circular", "boolean"],
-                ));
+                );
             }
             project_references.push(ProjectReference {
                 path: get_normalized_absolute_path(&r.reference.path, &base_path_for_file_names),
@@ -1372,9 +1105,9 @@ fn create_diagnostic_for_spec(
 }
 
 // Go: tsoptions/tsconfigparsing.go:1512 validateSpecs (ts#64832)
-// PORT: Go `specs any` always holds a `[]any`, so it is a slice here.
+// PORT: Go calls this only for a list that is not nil. No list gives no spec.
 fn validate_specs(
-    specs: &[CompilerOptionsValue],
+    specs: &PropOfRaw,
     disallow_trailing_recursion: bool,
     base_path: &str,
     json_source_file: Node,
@@ -1382,7 +1115,7 @@ fn validate_specs(
 ) -> (Vec<String>, Vec<Diagnostic>) {
     let mut errors: Vec<Diagnostic> = Vec::new();
     let mut final_specs: Vec<String> = Vec::new();
-    for value in specs {
+    for value in specs.slice_value.iter().flatten() {
         let CompilerOptionsValue::String(spec) = value else {
             continue;
         };
@@ -1462,29 +1195,21 @@ pub fn get_tsconfig_prop_array_element_value(
     prop_key: &str,
     element_value: &str,
 ) -> Node {
-    let callback = get_callback_for_finding_property_assignment_by_value(element_value);
-    for_each_tsconfig_prop_array(tsconfig_source_file, prop_key, |property| {
-        callback(property)
-    })
-    .unwrap_or(Node::NIL)
+    get_options_syntax_by_array_element_value(
+        get_tsconfig_object_literal_expression(tsconfig_source_file),
+        prop_key,
+        element_value,
+    )
 }
 
 // Go: tsoptions/tsconfigparsing.go:1586 ForEachTsConfigPropArray
-// PORT: Go `*T` results are `Option<T>`.
-pub fn for_each_tsconfig_prop_array<T>(
-    tsconfig_source_file: Node,
-    prop_key: &str,
-    callback: impl FnMut(Node) -> Option<T>,
-) -> Option<T> {
-    if tsconfig_source_file.is_some() {
-        return for_each_property_assignment(
-            get_tsconfig_object_literal_expression(tsconfig_source_file),
-            prop_key,
-            callback,
-            &[],
-        );
-    }
-    None
+/// The first property `prop_key` of the top level object of a config file.
+// PORT: as `find_property_assignment`, for the Go function with a callback.
+pub fn find_tsconfig_prop(tsconfig_source_file: Node, prop_key: &str) -> Option<Node> {
+    find_property_assignment(
+        get_tsconfig_object_literal_expression(tsconfig_source_file),
+        &[prop_key],
+    )
 }
 
 // Go: tsoptions/tsconfigparsing.go:1593 CreateDiagnosticAtReferenceSyntax
@@ -1497,89 +1222,76 @@ pub fn create_diagnostic_at_reference_syntax(
     args: Vec<String>,
 ) -> Option<Diagnostic> {
     let source_file = config.config_file.as_ref()?.source_file;
-    for_each_tsconfig_prop_array(source_file, "references", |property| {
-        if is_array_literal_expression(property.initializer()) {
-            let value = property.initializer().elements();
-            if value.len() > index {
-                return Some(create_diagnostic_for_node_in_source_file(
-                    source_file,
-                    value[index],
-                    message,
-                    args.clone(),
-                ));
-            }
-        }
-        None
-    })
+    let references = find_tsconfig_prop(source_file, "references")?.initializer();
+    if !is_array_literal_expression(references) || references.elements().len() <= index {
+        return None;
+    }
+    Some(create_diagnostic_for_node_in_source_file(
+        source_file,
+        references.elements()[index],
+        message,
+        args,
+    ))
 }
 
 // Go: tsoptions/tsconfigparsing.go:1608 createDiagnosticAtProjectReferenceProperty
-// PORT: Go `*TsConfigSourceFile` is `Option<&TsConfigSourceFile>`; the Go
-// variadic `args` is a `Vec`.
+// PORT: Go `*TsConfigSourceFile` is its source file node (`Node::NIL` for
+// nil); the Go variadic `args` is a `Vec`.
 fn create_diagnostic_at_project_reference_property(
-    source_file: Option<&TsConfigSourceFile>,
+    source_file: Node,
     index: usize,
     property_name: &str,
     message: &'static Message,
     args: Vec<String>,
 ) -> Diagnostic {
     let mut node = Node::NIL;
-    if let Some(source_file) = source_file {
-        node = for_each_tsconfig_prop_array(source_file.source_file, "references", |property| {
-            if is_array_literal_expression(property.initializer()) {
-                let elements = property.initializer().elements();
-                if elements.len() > index && is_object_literal_expression(elements[index]) {
-                    let property_node = for_each_property_assignment(
-                        elements[index],
-                        property_name,
-                        |property| property.initializer().get(),
-                        &[],
-                    );
-                    return property_node.or(Some(elements[index]));
-                }
-            }
-            None
-        })
-        .unwrap_or(Node::NIL);
+    if let Some(property) = find_tsconfig_prop(source_file, "references")
+        && is_array_literal_expression(property.initializer())
+        && property.initializer().elements().len() > index
+        && is_object_literal_expression(property.initializer().elements()[index])
+    {
+        let reference = property.initializer().elements()[index];
+        node = property_value_or_object(reference, property_name);
     }
     create_diagnostic_for_node_in_source_file_or_compiler_diagnostic(
-        tsconfig_to_source_file(source_file),
+        source_file,
         node,
         message,
         args,
     )
 }
 
-// Go: tsoptions/tsconfigparsing.go:1629 GetCallbackForFindingPropertyAssignmentByValue
-pub fn get_callback_for_finding_property_assignment_by_value(
-    value: &str,
-) -> impl Fn(Node) -> Option<Node> + use<> {
-    let value = value.to_string();
-    move |property: Node| -> Option<Node> {
-        if is_array_literal_expression(property.initializer()) {
-            return property
-                .initializer()
-                .elements()
-                .iter()
-                .find(|element| is_string_literal(*element) && element.text() == value);
-        }
-        None
-    }
+/// The value of the property `key` of `object`, or `object` when it has none.
+fn property_value_or_object(object: Node, key: &str) -> Node {
+    find_property_assignment(object, &[key])
+        .and_then(|property| property.initializer().get())
+        .unwrap_or(object)
 }
 
 // Go: tsoptions/tsconfigparsing.go:1640 GetOptionsSyntaxByArrayElementValue
+// Go: tsoptions/tsconfigparsing.go:1629 GetCallbackForFindingPropertyAssignmentByValue
+/// The string `element_value` in the array of the property `prop_key`.
 pub fn get_options_syntax_by_array_element_value(
     object_literal: Node,
     prop_key: &str,
     element_value: &str,
 ) -> Node {
-    for_each_property_assignment(
-        object_literal,
-        prop_key,
-        get_callback_for_finding_property_assignment_by_value(element_value),
-        &[],
-    )
-    .unwrap_or(Node::NIL)
+    find_property_assignment(object_literal, &[prop_key]).map_or(Node::NIL, |property| {
+        string_element(property.initializer(), element_value)
+    })
+}
+
+/// The first string `text` in the array `node`. It is nil when `node` is not
+/// an array.
+fn string_element(node: Node, text: &str) -> Node {
+    if is_array_literal_expression(node) {
+        for element in node.elements() {
+            if is_string_literal(element) && element.text() == text {
+                return element;
+            }
+        }
+    }
+    Node::NIL
 }
 
 // Go: tsoptions/tsconfigparsing.go:1648 getContentMapperSyntax (tsgo#4712)
@@ -1588,33 +1300,22 @@ pub fn get_options_syntax_by_array_element_value(
 // falling back to the mapper element, then to the "contentMappers" array. An index outside the array
 // (e.g. -1) yields the array itself. Returns nil when there is no source file (JSON API).
 // PORT: Go nil `*ast.Node` is `Node::NIL`.
-fn get_content_mapper_syntax(source_file: Node, index: i32, sub_key: &str) -> Node {
-    if source_file.is_nil() {
+pub(super) fn get_content_mapper_syntax(source_file: Node, index: i32, sub_key: &str) -> Node {
+    let Some(property) = find_tsconfig_prop(source_file, "contentMappers") else {
         return Node::NIL;
+    };
+    let mappers = property.initializer();
+    if !is_array_literal_expression(mappers)
+        || index < 0
+        || index as usize >= mappers.elements().len()
+    {
+        return mappers;
     }
-    for_each_tsconfig_prop_array(source_file, "contentMappers", |property| {
-        if !is_array_literal_expression(property.initializer()) {
-            return Some(property.initializer());
-        }
-        let elements = property.initializer().elements();
-        if index < 0 || index as usize >= elements.len() {
-            return Some(property.initializer());
-        }
-        let element = elements[index as usize];
-        if !sub_key.is_empty()
-            && is_object_literal_expression(element)
-            && let Some(node) = for_each_property_assignment(
-                element,
-                sub_key,
-                |property| property.initializer().get(),
-                &[],
-            )
-        {
-            return Some(node);
-        }
-        Some(element)
-    })
-    .unwrap_or(Node::NIL)
+    let mapper = mappers.elements()[index as usize];
+    if sub_key.is_empty() || !is_object_literal_expression(mapper) {
+        return mapper;
+    }
+    property_value_or_object(mapper, sub_key)
 }
 
 // Go: tsoptions/tsconfigparsing.go:1672 GetContentMapperOptionDiagnosticLocation (tsgo#4712)
@@ -1653,13 +1354,8 @@ pub fn get_content_mapper_option_diagnostic_location(
                 next = elements[i];
             }
         } else if !segment.is_index && is_object_literal_expression(node) {
-            next = for_each_property_assignment(
-                node,
-                &segment.property,
-                |property| Some(property.initializer()),
-                &[],
-            )
-            .unwrap_or(Node::NIL);
+            next = find_property_assignment(node, &[&segment.property])
+                .map_or(Node::NIL, Node::initializer);
         }
         if next.is_nil() {
             break;
@@ -1679,66 +1375,34 @@ pub fn get_content_mapper_option_diagnostic_location(
 // Go: tsoptions/tsconfigparsing.go:1709 getContentMappersKeySyntax (tsgo#4712)
 // getContentMappersKeySyntax returns the "contentMappers" property key node, used to attribute a
 // diagnostic about the setting as a whole rather than a specific mapper.
-fn get_content_mappers_key_syntax(source_file: Node) -> Node {
-    if source_file.is_nil() {
-        return Node::NIL;
-    }
-    for_each_tsconfig_prop_array(source_file, "contentMappers", |property| {
-        Some(property.name())
-    })
-    .unwrap_or(Node::NIL)
+pub(super) fn get_content_mappers_key_syntax(source_file: Node) -> Node {
+    find_tsconfig_prop(source_file, "contentMappers").map_or(Node::NIL, Node::name)
 }
 
 // Go: tsoptions/tsconfigparsing.go:1720 getContentMapperExtensionSyntax (tsgo#4712)
 // getContentMapperExtensionSyntax returns the node for a specific extension string within the content
 // mapper at index, falling back to the "extensions" array or the mapper element.
-fn get_content_mapper_extension_syntax(source_file: Node, index: i32, ext: &str) -> Node {
-    let node = get_content_mapper_syntax(source_file, index, "extensions");
-    if is_array_literal_expression(node)
-        && let Some(element) = node
-            .elements()
-            .iter()
-            .find(|element| is_string_literal(*element) && element.text() == ext)
-    {
-        return element;
-    }
-    node
-}
-
-// Go: tsoptions/tsconfigparsing.go:1735 setContentMapperDiagnosticLocation (tsgo#4712)
-// setContentMapperDiagnosticLocation attaches a source location to a content mapper diagnostic when a
-// tsconfig source file and node are available (the jsonSourceFile API), leaving it as a location-less
-// compiler diagnostic otherwise (the JSON API).
-fn set_content_mapper_diagnostic_location(
-    mut diagnostic: Diagnostic,
+pub(super) fn get_content_mapper_extension_syntax(
     source_file: Node,
-    node: Node,
-) -> Diagnostic {
-    if source_file.is_some() && node.is_some() {
-        diagnostic.set_file(source_file, source_file_file_name(source_file));
-        diagnostic.set_location(TextRange::new(
-            skip_trivia(&source_file_text(source_file), node.pos()),
-            node.end(),
-        ));
-    }
-    diagnostic
+    index: i32,
+    ext: &str,
+) -> Node {
+    let node = get_content_mapper_syntax(source_file, index, "extensions");
+    string_element(node, ext).get().unwrap_or(node)
 }
 
 // Go: tsoptions/tsconfigparsing.go:1743 ForEachPropertyAssignment
-// PORT: Go `*T` results are `Option<T>`. The Go variadic `key2` is a slice.
-pub fn for_each_property_assignment<T>(
-    object_literal: Node,
-    key: &str,
-    callback: impl FnOnce(Node) -> Option<T>,
-    key2: &[&str],
-) -> Option<T> {
+/// The first property of `object_literal` that has one of the names `keys`.
+// PORT: Go calls a callback for this property only and returns its result.
+// Here the caller takes the property.
+pub fn find_property_assignment(object_literal: Node, keys: &[&str]) -> Option<Node> {
     for property in object_literal.properties() {
         if !is_property_assignment(property) {
             continue;
         }
         let (prop_name, ok) = try_get_text_of_property_name(property.name());
-        if ok && (prop_name == key || key2.first().is_some_and(|key2| prop_name == *key2)) {
-            return callback(property);
+        if ok && keys.contains(&prop_name) {
+            return Some(property);
         }
     }
     None
@@ -1777,6 +1441,12 @@ fn get_substituted_string_array_with_config_dir_template(
         }
     }
     result
+}
+
+/// `specs` with the `${configDir}` templates replaced.
+fn substitute_config_dir_templates(specs: &[String], base_path: &str) -> Vec<String> {
+    get_substituted_string_array_with_config_dir_template(specs, base_path)
+        .unwrap_or_else(|| specs.to_vec())
 }
 
 /// The part of Go `mergeParsedCompilerOptions` after `mergeCompilerOptions`
@@ -2405,10 +2075,11 @@ mod go_lower_tests {
 mod property_assignment_tests {
     use super::*;
 
-    /// The initializer text of the property that `for_each_property_assignment`
+    /// The initializer text of the property that `find_property_assignment`
     /// finds in `object_literal`.
     fn find(object_literal: Node, key: &str, key2: &[&str]) -> Option<&'static str> {
-        for_each_property_assignment(object_literal, key, |p| Some(p.initializer().text()), key2)
+        let keys = [&[key], key2].concat();
+        find_property_assignment(object_literal, &keys).map(|p| p.initializer().text())
     }
 
     /// The `compilerOptions` object literal of a new tsconfig file.
@@ -2418,8 +2089,9 @@ mod property_assignment_tests {
             new_tsconfig_source_file_from_file_path(file_name, to_path(file_name, "", true), text)
                 .source_file;
         let root = get_tsconfig_object_literal_expression(source_file);
-        for_each_property_assignment(root, "compilerOptions", |p| Some(p.initializer()), &[])
+        find_property_assignment(root, &["compilerOptions"])
             .expect("compilerOptions")
+            .initializer()
     }
 
     // The first property assignment with one of the two names. A computed

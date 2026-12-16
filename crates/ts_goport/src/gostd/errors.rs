@@ -129,7 +129,7 @@ impl GoError {
     }
 
     /// Go type assertion `err.(T)` for a value type made with `from_value`.
-    fn downcast<T: Any + Clone>(&self) -> Option<T> {
+    pub fn downcast<T: Any + Clone>(&self) -> Option<T> {
         match &*self.0 {
             ErrorRepr::Value(e) => e.value.as_any().downcast_ref::<T>().cloned(),
             _ => None,

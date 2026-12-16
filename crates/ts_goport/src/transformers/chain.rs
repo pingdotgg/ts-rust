@@ -2,15 +2,17 @@
 
 use crate::prelude::*;
 
-use super::transformer::{TransformOptions, Transformer, TransformerBox, TransformerFactory};
+use super::transformer::{TransformOptions, TransformerBox, TransformerFactory, impl_transformer};
 
 // Go: transformers/chain.go:11 chainedTransformer
-pub struct ChainedTransformer {
-    emit_context: Rc<EmitContext>,
-    components: Vec<TransformerBox>,
+pub struct ChainedTransformer<'a> {
+    emit_context: &'a EmitContext,
+    components: Vec<TransformerBox<'a>>,
 }
 
-impl ChainedTransformer {
+impl_transformer!(ChainedTransformer);
+
+impl ChainedTransformer<'_> {
     // Go: transformers/chain.go:16 chainedTransformer.visit
     fn visit(&mut self, node: Node) -> Node {
         if node.kind() != SyntaxKind::SourceFile {
@@ -18,27 +20,9 @@ impl ChainedTransformer {
         }
         let mut result = node;
         for t in &mut self.components {
-            result = t.transform_source_file(result);
+            result = visit_source_file(&mut **t, result);
         }
         result
-    }
-}
-
-impl Transformer for ChainedTransformer {
-    fn emit_context(&self) -> &Rc<EmitContext> {
-        &self.emit_context
-    }
-
-    // Go: transformers/transformer.go:39 TransformSourceFile
-    // PORT: Go `tx.visitor.VisitSourceFile(file)` calls `visit` once on the
-    // source file and checks that the result is a source file.
-    fn transform_source_file(&mut self, file: Node) -> Node {
-        let visited = self.visit(file);
-        assert!(
-            visited.is_some() && visited.kind() == SyntaxKind::SourceFile,
-            "VisitSourceFile: the result is not a SourceFile"
-        );
-        visited
     }
 }
 
@@ -49,14 +33,17 @@ impl Transformer for ChainedTransformer {
 // `const`, so this applies the chained factories to `opt` directly. A caller
 // writes the Go factory as a named fn:
 // `fn new_es2021_transformer(o: &TransformOptions) -> Option<TransformerBox> { chain(o, &[..]) }`.
-pub fn chain(opt: &TransformOptions, transforms: &[&TransformerFactory]) -> Option<TransformerBox> {
+pub fn chain<'a>(
+    opt: &TransformOptions<'a>,
+    transforms: &[TransformerFactory],
+) -> Option<TransformerBox<'a>> {
     if transforms.len() < 2 {
         if transforms.is_empty() {
             panic!("Expected some number of transforms to chain, but got none");
         }
         return transforms[0](opt);
     }
-    let mut constructed: Vec<TransformerBox> = Vec::with_capacity(transforms.len());
+    let mut constructed = Vec::with_capacity(transforms.len());
     for t in transforms {
         // TODO: flatten nested chains?
         if let Some(result) = t(opt) {
@@ -69,7 +56,7 @@ pub fn chain(opt: &TransformOptions, transforms: &[&TransformerFactory]) -> Opti
         _ => {}
     }
     Some(Box::new(ChainedTransformer {
-        emit_context: opt.context.clone(),
+        emit_context: opt.context,
         components: constructed,
     }))
 }

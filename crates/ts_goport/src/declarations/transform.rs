@@ -4,11 +4,10 @@
 //! `setupDiagnosticContext`, `visitDeclarationSubtree`, `checkName`,
 //! `transformMappedTypeNode` and `transformHeritageClause`.
 //!
-//! PORT: Go `tx.Visitor()` is the root visitor. Its `Visit` field is
-//! `tx.visit`, so Go `tx.Visitor().Visit(n)` is `self.visit(n)` here. The
-//! other root visitor methods go through `with_visitor` (transform_p2.rs).
-//! The other Go visitor fields (`cjsExportAssignmentVisitor`,
-//! `expressionVisitor`, ...) are not fields; see `transform_source_file`.
+//! PORT: Go keeps the root visitor `tx.Visitor()` and six other
+//! `*ast.NodeVisitor` fields. Here Go `tx.Visitor().VisitNode(n)` is
+//! `self.visit_node(n)`, and Go `tx.bindingNameVisitor.VisitNode(n)` is
+//! `self.with(Self::visit_binding_name).visit_node(n)`.
 
 use super::DeclarationEmitHost;
 use super::diagnostics::{
@@ -26,6 +25,7 @@ use crate::frontend::scanner::{get_leading_comment_ranges, get_trailing_comment_
 use crate::frontend::tspath;
 use crate::prelude::*;
 use crate::printer::{EmitContext, EmitResolver, SymbolAccessibilityResult};
+use crate::transformers::transformer::impl_transformer;
 use crate::transformers::utilities::is_original_node_single_line;
 
 // Go: transformers/declarations/transform.go:23 ReferencedFilePair
@@ -71,17 +71,9 @@ pub(crate) fn get_this_property_assignment_key(
 }
 
 // Go: transformers/declarations/transform.go:61 DeclarationTransformer
-// PORT: Go embeds `transformers.Transformer` (emit context, factory and root
-// visitor). The emit context is the `emit_context` field; the factory is
-// `emit_context.factory()`; the root visitor is built by `with_visitor`
-// (transform_p2.rs). Go also builds six `*ast.NodeVisitor` fields in the
-// constructor (bindingNameVisitor, expressionVisitor,
-// cjsExportAssignmentVisitor, exportStrippingVisitor, thisPropertyVisitor,
-// declareStrippingVisitor). They are not fields: each visitor holds its
-// callback's receiver, so the methods that use them build them on demand.
-// Go maps keyed by `ast.NodeId` are keyed by `Node`.
-pub struct DeclarationTransformer {
-    pub(crate) emit_context: Rc<EmitContext>,
+// PORT: Go maps keyed by `ast.NodeId` are keyed by `Node`.
+pub struct DeclarationTransformer<'a> {
+    pub(crate) emit_context: &'a EmitContext,
     pub(crate) host: Rc<dyn DeclarationEmitHost>,
     pub(crate) compiler_options: &'static CompilerOptions,
     pub(crate) tracker: Rc<SymbolTrackerImpl>,
@@ -100,17 +92,17 @@ pub struct DeclarationTransformer {
     // store the result of transforming expando hosts so they can be inserted later if the host is actually referenced
     pub(crate) expando_hosts: FxHashMap<Node, Node>,
     // store any found expando _members_ after transforming them so *if* the host is referenced, they can be emitted alongside it
-    pub(crate) expando_members: FxHashMap<Node, Vec<Node>>,
+    pub(crate) expando_members: FxHashMap<Node, Nodes>,
     // expando assignments whose host wasn't visible when collected, processed if the host is late-marked visible
-    pub(crate) deferred_expando_assignments: FxHashMap<Node, Vec<Node>>,
+    pub(crate) deferred_expando_assignments: FxHashMap<Node, Nodes>,
     pub(crate) seen_properties: FxHashSet<ThisPropertyAssignmentKey>,
-    pub(crate) this_property_assignments_collected: Vec<Node>,
+    pub(crate) this_property_assignments_collected: Nodes,
     pub(crate) raw_referenced_files: Vec<ReferencedFilePair>,
     pub(crate) raw_type_reference_directives: Vec<FileReference>,
     pub(crate) raw_lib_reference_directives: Vec<FileReference>,
 
     pub(crate) cjs_export_assignment: Node,
-    pub(crate) cjs_export_members: Vec<Node>,
+    pub(crate) cjs_export_members: Nodes,
     // tracks the name node used for `export =` in CJS module.exports assignments
     pub(crate) cjs_export_assignment_name: Node,
     // true when serializing members of a class expression kept as a class declaration
@@ -122,15 +114,13 @@ pub struct DeclarationTransformer {
 // ts#64649: takes the emit resolver, and the emit context is the resolver's.
 // Go panics when the resolver or its context is nil; neither is nil here.
 // PORT: Go stores `reportExpandoFunctionErrors` as a closure on the state;
-// it is `SymbolTrackerSharedState::report_expando_function_errors`. The Go
-// visitor fields are built on demand (see the struct comment).
-pub fn new_declaration_transformer(
+// it is `SymbolTrackerSharedState::report_expando_function_errors`.
+pub fn new_declaration_transformer<'a>(
     host: Rc<dyn DeclarationEmitHost>,
-    resolver: Rc<dyn EmitResolver>,
+    resolver: &'a Rc<dyn EmitResolver>,
     compiler_options: &'static CompilerOptions,
     declaration_file_path: &str,
-) -> DeclarationTransformer {
-    let emit_context = resolver.emit_context().clone();
+) -> DeclarationTransformer<'a> {
     let state = Rc::new(RefCell::new(SymbolTrackerSharedState {
         late_marked_statements: Vec::new(),
         diagnostics: Vec::new(),
@@ -143,12 +133,12 @@ pub fn new_declaration_transformer(
     let tracker = Rc::new(new_symbol_tracker(resolver.clone(), state.clone()));
     // TODO: Use new host GetOutputPathsFor method instead of passing in entrypoint paths (which will also better support bundled emit)
     DeclarationTransformer {
-        emit_context,
+        emit_context: resolver.emit_context(),
         host,
         compiler_options,
         tracker,
         state,
-        resolver,
+        resolver: resolver.clone(),
         declaration_file_path: declaration_file_path.to_string(),
         needs_declare: false,
         needs_scope_fix_marker: false,
@@ -162,12 +152,12 @@ pub fn new_declaration_transformer(
         expando_members: FxHashMap::default(),
         deferred_expando_assignments: FxHashMap::default(),
         seen_properties: FxHashSet::default(),
-        this_property_assignments_collected: Vec::new(),
+        this_property_assignments_collected: Nodes::new(),
         raw_referenced_files: Vec::new(),
         raw_type_reference_directives: Vec::new(),
         raw_lib_reference_directives: Vec::new(),
         cjs_export_assignment: Node::NIL,
-        cjs_export_members: Vec::new(),
+        cjs_export_members: Nodes::new(),
         cjs_export_assignment_name: Node::NIL,
         in_class_expression_declaration: false,
     }
@@ -212,12 +202,9 @@ impl CleanupDiagnosticContext {
     }
 }
 
-impl DeclarationTransformer {
-    // Go: transformers/transformer.go:39 Transformer.TransformSourceFile
-    pub fn transform_source_file_root(&mut self, file: Node) -> Node {
-        self.with_visitor(|v| v.visit_source_file(file))
-    }
+impl_transformer!(DeclarationTransformer);
 
+impl DeclarationTransformer<'_> {
     // Go: transformers/declarations/transform.go:141 DeclarationTransformer.GetDiagnostics
     pub fn get_diagnostics(&self) -> Vec<Diagnostic> {
         self.state.borrow().diagnostics.clone()
@@ -408,24 +395,26 @@ impl DeclarationTransformer {
 
     // Go: transformers/declarations/transform.go:326 DeclarationTransformer.appendCjsExports
     fn append_cjs_exports(&self, combined_statements: NodeList) -> NodeList {
-        let mut result: Vec<Node> = Vec::new();
+        let f = self.emit_context.factory();
+        let mut result = Nodes::new();
         if self.cjs_export_assignment.is_some() {
-            result.push(self.cjs_export_assignment);
+            result.push(f, self.cjs_export_assignment);
         }
-        result.extend(self.cjs_export_members.iter().copied());
-        result.extend(combined_statements.nodes().iter());
-        let statement_nodes = flatten_syntax_lists(&result);
+        result.extend(f, &self.cjs_export_members);
+        result.extend(f, &combined_statements.nodes());
+        let statement_nodes = flatten_syntax_lists(f, &result);
         if statement_nodes.len() != combined_statements.nodes().len() {
-            return self.emit_context.factory().new_node_list(&statement_nodes);
+            return f.new_node_list(&statement_nodes);
         }
         combined_statements
     }
 
     // Go: transformers/declarations/transform.go:340 DeclarationTransformer.transformSourceFile
     fn transform_source_file(&mut self, node: Node) -> Node {
+        let f = self.emit_context.factory();
         self.cjs_export_assignment = Node::NIL;
         self.cjs_export_assignment_name = Node::NIL;
-        self.cjs_export_members = Vec::new();
+        self.cjs_export_members = Nodes::new();
         // PORT: Go resets the three cjs fields again in a `defer`. The body
         // has one exit; the reset is at the end. A panic does not need it.
         //
@@ -456,7 +445,7 @@ impl DeclarationTransformer {
             self.visit_nested_expression(node); // collect expando members (requires any export assignment be located in advance)
         }
         let source_statements = node.statement_list();
-        let statements = self.with_visitor(|v| v.visit_nodes(source_statements));
+        let statements = self.visit_nodes(source_statements);
         let mut combined_statements =
             self.transform_and_replace_late_painted_statements(statements);
         combined_statements = self.append_cjs_exports(combined_statements);
@@ -483,9 +472,9 @@ impl DeclarationTransformer {
             if !self.result_has_external_module_indicator
                 || (self.needs_scope_fix_marker && !self.result_has_scope_marker)
             {
-                let marker = create_empty_exports(self.emit_context.factory().as_node_factory());
-                let mut new_list = combined_statements.nodes().to_vec();
-                new_list.push(marker);
+                let marker = create_empty_exports(f.as_node_factory());
+                let mut new_list = Nodes::of(f, &combined_statements.nodes());
+                new_list.push(f, marker);
                 combined_statements = self
                     .emit_context
                     .factory()
@@ -494,11 +483,7 @@ impl DeclarationTransformer {
         }
         // ts#64159 (transform.go:375): Go `tx.declarationFilePath.Directory()`.
         let output_file_path = tspath::get_directory_path(&self.declaration_file_path);
-        let result = self.emit_context.factory().update_source_file(
-            node,
-            combined_statements,
-            node.end_of_file_token(),
-        );
+        let result = f.update_source_file(node, combined_statements, node.end_of_file_token());
         let lib_reference_directives = self.get_lib_references();
         let type_reference_directives = self.get_type_references();
         let referenced_files = self.get_referenced_files(&output_file_path);
@@ -511,7 +496,7 @@ impl DeclarationTransformer {
         // Go: defer
         self.cjs_export_assignment = Node::NIL;
         self.cjs_export_assignment_name = Node::NIL;
-        self.cjs_export_members = Vec::new();
+        self.cjs_export_members = Nodes::new();
         result
     }
 
@@ -520,6 +505,7 @@ impl DeclarationTransformer {
         &mut self,
         statements: NodeList,
     ) -> NodeList {
+        let f = self.emit_context.factory();
         // This is a `while` loop because `handleSymbolAccessibilityError` can see additional import aliases marked as visible during
         // error handling which must now be included in the output and themselves checked for errors.
         // For example:
@@ -555,15 +541,15 @@ impl DeclarationTransformer {
 
         // And lastly, we need to get the final form of all those indetermine import declarations from before and add them to the output list
         // (and remove them from the set to examine for outter declarations)
-        let mut results: Vec<Node> = Vec::with_capacity(statements.nodes().len());
+        let mut results = Nodes::new();
         for statement in statements.nodes().iter() {
             if !is_late_visibility_painted_statement(statement) {
-                results.push(statement);
+                results.push(f, statement);
                 continue;
             }
             let original = self.emit_context.most_original(statement);
             let Some(&replacement) = self.late_statement_replacement_map.get(&original) else {
-                results.push(statement);
+                results.push(f, statement);
                 continue; // not replaced
             };
             if replacement.is_nil() {
@@ -582,7 +568,7 @@ impl DeclarationTransformer {
                         }
                     }
                 }
-                results.extend(children);
+                results.extend(f, &children);
             } else {
                 if needs_scope_marker(replacement) {
                     self.needs_scope_fix_marker = true;
@@ -590,11 +576,11 @@ impl DeclarationTransformer {
                 if is_source_file(statement.parent()) && is_external_module_indicator(replacement) {
                     self.result_has_external_module_indicator = true;
                 }
-                results.push(replacement);
+                results.push(f, replacement);
             }
         }
 
-        self.emit_context.factory().new_node_list(&results)
+        f.new_node_list(&results)
     }
 
     // Go: transformers/declarations/transform.go:462 DeclarationTransformer.getReferencedFiles
@@ -714,7 +700,7 @@ impl DeclarationTransformer {
             return Node::NIL;
         }
         if is_declaration(input) {
-            if is_declaration_and_not_visible(&self.emit_context, &*self.resolver, input) {
+            if is_declaration_and_not_visible(self.emit_context, &*self.resolver, input) {
                 return Node::NIL;
             }
             if has_dynamic_name(input) {
@@ -808,7 +794,7 @@ impl DeclarationTransformer {
             SyntaxKind::TypeQuery => {
                 let enclosing_declaration = self.enclosing_declaration;
                 self.check_entity_name_visibility(input.expr_name(), enclosing_declaration);
-                self.with_visitor(|v| v.visit_each_child(input))
+                self.visit_each_child(input)
             }
             SyntaxKind::QualifiedName => {
                 if input.right().kind() == SyntaxKind::PrivateIdentifier {
@@ -818,11 +804,11 @@ impl DeclarationTransformer {
                         args![input.right().text()],
                     ));
                 }
-                self.with_visitor(|v| v.visit_each_child(input))
+                self.visit_each_child(input)
             }
             SyntaxKind::TupleType => {
-                let result = self.with_visitor(|v| v.visit_each_child(input));
-                if result.is_some() && is_original_node_single_line(&self.emit_context, input) {
+                let result = self.visit_each_child(input);
+                if result.is_some() && is_original_node_single_line(self.emit_context, input) {
                     self.emit_context
                         .add_emit_flags(result, EmitFlags::SINGLE_LINE);
                 }
@@ -836,7 +822,7 @@ impl DeclarationTransformer {
             SyntaxKind::JsDocNonNullableType => self.transform_js_doc_non_nullable_type(input),
             SyntaxKind::JsDocOptionalType => self.transform_js_doc_optional_type(input),
             SyntaxKind::JsDocVariadicType => self.transform_js_doc_variadic_type(input),
-            _ => self.with_visitor(|v| v.visit_each_child(input)),
+            _ => self.visit_each_child(input),
         };
 
         if result.is_some() && can_produce_diagnostic && has_dynamic_name(input) {
@@ -898,29 +884,24 @@ impl DeclarationTransformer {
     // Go: transformers/declarations/transform.go:737 DeclarationTransformer.transformHeritageClause
     fn transform_heritage_clause(&mut self, clause: Node) -> Node {
         let types = clause.types().nodes();
-        let retained_clauses: Vec<Node> = types
-            .iter()
-            .filter(|&t| {
-                // Go: the element is an ExpressionWithTypeArguments or a TypeReference (tsgo#4797).
-                let name = get_heritage_clause_element_name(t);
-                is_entity_name(name)
-                    || is_entity_name_expression(name)
-                    || (clause.token() == SyntaxKind::ExtendsKeyword
-                        && is_expression_with_type_arguments(t)
-                        && t.expression().kind() == SyntaxKind::NullKeyword)
-            })
-            .collect();
+        let f = self.emit_context.factory();
+        let retained_clauses = Nodes::filter(f, &types, &mut |t| {
+            // Go: the element is an ExpressionWithTypeArguments or a TypeReference (tsgo#4797).
+            let name = get_heritage_clause_element_name(t);
+            is_entity_name(name)
+                || is_entity_name_expression(name)
+                || (clause.token() == SyntaxKind::ExtendsKeyword
+                    && is_expression_with_type_arguments(t)
+                    && t.expression().kind() == SyntaxKind::NullKeyword)
+        });
         if retained_clauses.is_empty() {
             return Node::NIL; // elide empty clause
         }
         if retained_clauses.len() == types.len() {
-            return self.with_visitor(|v| v.visit_each_child(clause));
+            return self.visit_each_child(clause);
         }
-        let retained = self.emit_context.factory().new_node_list(&retained_clauses);
-        let types = self.with_visitor(|v| v.visit_nodes(retained));
-        self.emit_context
-            .factory()
-            .update_heritage_clause(clause, clause.token(), types)
+        let types = self.visit_nodes(f.new_node_list(&retained_clauses));
+        f.update_heritage_clause(clause, clause.token(), types)
     }
 }
 
@@ -935,25 +916,20 @@ fn has_internal_annotation(comment_range: &CommentRange, source_file: Node) -> b
 fn throw_diagnostic() -> GetSymbolAccessibilityDiagnostic {
     Rc::new(
         |_result: &SymbolAccessibilityResult| -> Option<SymbolAccessibilityDiagnostic> {
-            panic!("Diagnostic emitted without context")
+            go_panic("Diagnostic emitted without context".to_string())
         },
     )
 }
 
 // Go: transformers/declarations/transform.go:315 nodeOrSyntaxListChildren
-pub(crate) fn node_or_syntax_list_children(node: Node) -> Vec<Node> {
-    if is_syntax_list(node) {
-        return node.syntax_children().to_vec();
-    }
-    vec![node]
-}
-
 // Go: transformers/declarations/transform.go:322 flattenSyntaxLists
-pub(crate) fn flatten_syntax_lists(nodes: &[Node]) -> Vec<Node> {
-    nodes
-        .iter()
-        .flat_map(|&n| node_or_syntax_list_children(n))
-        .collect()
+/// The nodes, with the children of a SyntaxList in its place.
+pub(crate) fn flatten_syntax_lists(f: &NodeFactory, nodes: &[Node]) -> Nodes {
+    let mut flat = Nodes::new();
+    for &node in nodes {
+        flat.push_visited(f, node);
+    }
+    flat
 }
 
 // Go: transformers/declarations/transform.go:380 createEmptyExports
@@ -971,11 +947,11 @@ pub(crate) fn create_empty_exports(factory: &NodeFactory) -> Node {
 // PORT: `getLibReferences` and `getTypeReferences` have the same loop over a
 // different field; it is shared here.
 fn retained_references(refs: &[FileReference]) -> Vec<FileReference> {
-    let preserved = refs.iter().filter(|r#ref| r#ref.preserve);
-    preserved
-        .map(|r#ref| FileReference {
-            range: TextRange::new(-1, -1),
-            ..r#ref.clone()
-        })
-        .collect()
+    let mut retained = Vec::new();
+    for reference in refs.iter().filter(|reference| reference.preserve) {
+        let mut reference = reference.clone();
+        reference.range = TextRange::new(-1, -1);
+        retained.push(reference);
+    }
+    retained
 }

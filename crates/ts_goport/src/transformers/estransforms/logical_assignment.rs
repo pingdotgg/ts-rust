@@ -1,19 +1,18 @@
 //! Port of Go `transformers/estransforms/logicalassignment.go`.
 
-use super::contract::{TransformOptions, TransformerBox};
-use super::utilities::{TxVisitors, impl_es_transformer};
+use super::contract::{TransformOptions, TransformerBox, impl_transformer};
 use crate::prelude::*;
 use crate::printer::EmitContext;
 use crate::transformers::utilities::is_simple_copiable_expression;
 
 // Go: transformers/estransforms/logicalassignment.go:8 logicalAssignmentTransformer
-pub struct LogicalAssignmentTransformer {
-    emit_context: Rc<EmitContext>,
+pub struct LogicalAssignmentTransformer<'a> {
+    emit_context: &'a EmitContext,
 }
 
-impl_es_transformer!(LogicalAssignmentTransformer);
+impl_transformer!(LogicalAssignmentTransformer);
 
-impl LogicalAssignmentTransformer {
+impl LogicalAssignmentTransformer<'_> {
     // Go: transformers/estransforms/logicalassignment.go:12 logicalAssignmentTransformer.visit
     fn visit(&mut self, node: Node) -> Node {
         if !node
@@ -41,7 +40,7 @@ impl LogicalAssignmentTransformer {
         let mut assignment_target = left;
         let right = skip_parentheses(self.visit_node(node.right()));
 
-        let ec = self.ec();
+        let ec = self.emit_context;
         let f = ec.factory();
         if is_access_expression(left) {
             let property_access_target_simple_copiable =
@@ -97,19 +96,19 @@ impl LogicalAssignmentTransformer {
             }
         }
 
-        f.new_binary_expression(
-            ModifierList::NIL,
+        f.new_operation(
             left,
-            Node::NIL,
-            f.new_token(non_assignment_operator),
+            non_assignment_operator,
             f.new_parenthesized_expression(f.new_assignment_expression(assignment_target, right)),
         )
     }
 }
 
 // Go: transformers/estransforms/logicalassignment.go:110 newLogicalAssignmentTransformer
-pub fn new_logical_assignment_transformer(opts: &TransformOptions) -> Option<TransformerBox> {
+pub fn new_logical_assignment_transformer<'a>(
+    opts: &TransformOptions<'a>,
+) -> Option<TransformerBox<'a>> {
     Some(Box::new(LogicalAssignmentTransformer {
-        emit_context: opts.context.clone(),
+        emit_context: opts.context,
     }))
 }

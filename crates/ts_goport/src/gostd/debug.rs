@@ -47,7 +47,7 @@ pub fn assert_never(detail: &str, message: Option<&str>) -> ! {
     fail(&format!("{} {detail}", message.unwrap_or("Illegal value:")))
 }
 
-/// The panic of a Go `switch node.Kind` that has no case for `kind`, with the
+/// The Go panic of a `switch node.Kind` that has no case for `kind`, with the
 /// text `what: kind`. Go reads the kind of a nil node (`Unknown` here) first
 /// and fails there.
 #[cold]
@@ -57,7 +57,7 @@ pub fn unexpected_kind(what: &str, kind: SyntaxKind) -> ! {
     if kind == SyntaxKind::Unknown {
         crate::core::go_nil_dereference();
     }
-    panic!("{what}: {}", kind_string(kind))
+    go_panic(format!("{what}: {}", kind_string(kind)))
 }
 
 // Go: debug/debug.go:17 FailBadSyntaxKind

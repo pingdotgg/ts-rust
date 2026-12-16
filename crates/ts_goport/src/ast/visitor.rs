@@ -2,492 +2,419 @@
 //! `VisitEachChild` methods. Go has one for each node type. Here one loop over
 //! the child table (`Node::child_slots`) does the work of all of them.
 //!
-//! PORT: Go visitor callbacks are closures that capture the visitor and any
-//! state they need. Here:
-//! - `NodeVisitor` owns a context value `ctx: C` (for example
-//!   `&mut Checker`), so a callback can reach mutable state through the
-//!   visitor it gets. `C` defaults to `()`.
-//! - The `visit` callback and every hook get `(node, &mut NodeVisitor)`. Go
-//!   `Visit(node)` gets only the node; the visitor argument replaces the Go
-//!   closure capture of the visitor.
-//! - `visit` is an `Rc<dyn Fn>` or a borrowed `&dyn Fn` ([`VisitFn::Ref`]);
-//!   hooks are `Rc<dyn Fn>`. A callback can call back into the visitor (Go
-//!   recursion through `v.VisitEachChild`). Keep callback state in
-//!   `Cell`/`RefCell` or in `ctx`.
-//! - Go has exported and unexported methods with the same name (`VisitNode`
-//!   and `visitNode`). The unexported ones, which call the hooks, get a
-//!   `_hooked` suffix here.
+//! PORT: a Go visitor is a struct with a func `Visit` and hooks, and its
+//! closures capture their state. Here a visitor is any type with the trait
+//! [`NodeVisitor`]: the state is its own fields. So a transformer is the
+//! visitor of its transform. The walks (`visit_node`, `visit_each_child`, ...)
+//! are plain functions over `&mut dyn NodeVisitor`, and the trait has a method
+//! for each of them, so Go `tx.Visitor().VisitNode(n)` is
+//! `self.visit_node(n)`.
 
+use super::ast_generated::NAME;
 use super::factory::NodeSlots;
-use super::node::hook;
+use super::node::{HEADER, hook};
+use crate::core::go_panic;
 use crate::prelude::*;
-
-/// Go `NodeVisitor.Visit`.
-// PORT: Go stores a func value. `Ref` borrows a callback from the caller's
-// frame, so a per-call transformer visitor does not allocate
-// (`TransformerVisit::with_visitor`). `Rc` is for a visitor that owns its callback.
-pub enum VisitFn<'a, C> {
-    Rc(Rc<dyn Fn(Node, &mut NodeVisitor<'a, C>) -> Node + 'a>),
-    Ref(&'a (dyn Fn(Node, &mut NodeVisitor<'a, C>) -> Node + 'a)),
-}
-
-/// A Go hook over one node.
-pub type VisitNodeHook<'a, C> = Rc<dyn Fn(Node, &mut NodeVisitor<'a, C>) -> Node + 'a>;
-/// A Go hook over a `NodeList`.
-pub type VisitNodesHook<'a, C> = Rc<dyn Fn(NodeList, &mut NodeVisitor<'a, C>) -> NodeList + 'a>;
-/// A Go hook over a `ModifierList`.
-pub type VisitModifiersHook<'a, C> =
-    Rc<dyn Fn(ModifierList, &mut NodeVisitor<'a, C>) -> ModifierList + 'a>;
-
-// Go: ast/visitor.go:16 NodeVisitorHooks
-/// These hooks are used to intercept the default behavior of the visitor.
-pub struct NodeVisitorHooks<'a, C> {
-    /// Overrides visiting a Node. Only invoked by the VisitEachChild method on a given Node subtype.
-    pub visit_node: Option<VisitNodeHook<'a, C>>,
-    /// Overrides visiting a TokenNode. Only invoked by the VisitEachChild method on a given Node subtype.
-    pub visit_token: Option<VisitNodeHook<'a, C>>,
-    /// Overrides visiting a NodeList. Only invoked by the VisitEachChild method on a given Node subtype.
-    pub visit_nodes: Option<VisitNodesHook<'a, C>>,
-    /// Overrides visiting a ModifierList. Only invoked by the VisitEachChild method on a given Node subtype.
-    pub visit_modifiers: Option<VisitModifiersHook<'a, C>>,
-    /// Overrides visiting a Node when it is the embedded statement body of an iteration statement, `if` statement, or `with` statement. Only invoked by the VisitEachChild method on a given Node subtype.
-    pub visit_embedded_statement: Option<VisitNodeHook<'a, C>>,
-    /// Overrides visiting a Node when it is the embedded statement body of an iteration statement. Only invoked by the VisitEachChild method on a given Node subtype.
-    pub visit_iteration_body: Option<VisitNodeHook<'a, C>>,
-    /// Overrides visiting a ParameterList. Only invoked by the VisitEachChild method on a given Node subtype.
-    pub visit_parameters: Option<VisitNodesHook<'a, C>>,
-    /// Overrides visiting a function body. Only invoked by the VisitEachChild method on a given Node subtype.
-    pub visit_function_body: Option<VisitNodeHook<'a, C>>,
-    /// Overrides visiting a variable environment. Only invoked by the VisitEachChild method on a given Node subtype.
-    pub visit_top_level_statements: Option<VisitNodesHook<'a, C>>,
-}
-
-impl<C> Default for NodeVisitorHooks<'_, C> {
-    fn default() -> Self {
-        Self {
-            visit_node: None,
-            visit_token: None,
-            visit_nodes: None,
-            visit_modifiers: None,
-            visit_embedded_statement: None,
-            visit_iteration_body: None,
-            visit_parameters: None,
-            visit_function_body: None,
-            visit_top_level_statements: None,
-        }
-    }
-}
-
-impl<C> Clone for NodeVisitorHooks<'_, C> {
-    fn clone(&self) -> Self {
-        Self {
-            visit_node: self.visit_node.clone(),
-            visit_token: self.visit_token.clone(),
-            visit_nodes: self.visit_nodes.clone(),
-            visit_modifiers: self.visit_modifiers.clone(),
-            visit_embedded_statement: self.visit_embedded_statement.clone(),
-            visit_iteration_body: self.visit_iteration_body.clone(),
-            visit_parameters: self.visit_parameters.clone(),
-            visit_function_body: self.visit_function_body.clone(),
-            visit_top_level_statements: self.visit_top_level_statements.clone(),
-        }
-    }
-}
+use crate::printer::EmitContext;
 
 // Go: ast/visitor.go:9 NodeVisitor
-/// Go `ast.NodeVisitor`.
-pub struct NodeVisitor<'a, C = ()> {
-    /// Required. The callback used to visit a node. `None` is Go `nil`.
-    pub visit: Option<VisitFn<'a, C>>,
-    /// Required. The NodeFactory used to produce new nodes when passed to VisitEachChild.
-    // PORT: Go stores `*NodeFactory`; `None` means the visitor's own default
-    // factory (Go `&NodeFactory{}` in `NewNodeVisitor`). Read it with `factory()`.
-    pub factory: Option<&'a NodeFactory>,
-    default_factory: NodeFactory,
-    /// Hooks to be invoked when visiting a node.
-    pub hooks: NodeVisitorHooks<'a, C>,
-    /// The emit context whose visit methods stand in for the parameters,
-    /// function body, iteration body, top-level statements and embedded
-    /// statement hooks when those hooks are unset. It replaces five `Rc`
-    /// closures that `EmitContext::new_node_visitor` allocated per visitor.
-    pub emit_context: Option<&'a crate::printer::EmitContext>,
-    /// PORT: state that Go callbacks capture. See the module comment.
-    pub ctx: C,
-}
+/// Go `*ast.NodeVisitor`.
+// PORT: no visitor has a nil `Visit`.
+pub trait NodeVisitor<'a> {
+    /// Go `v.Visit`: what the walk puts in the place of `node`. Nil: nothing.
+    /// A SyntaxList: its nodes.
+    fn visit(&mut self, node: Node) -> Node;
 
-// Go: ast/visitor.go:28 NewNodeVisitor
-// PORT: Go takes a nilable func; set `visit` to `None` after creation for a
-// nil callback. `ctx` is the callback state (see the module comment).
-pub fn new_node_visitor<'a, C>(
-    visit: impl Fn(Node, &mut NodeVisitor<'a, C>) -> Node + 'a,
-    factory: Option<&'a NodeFactory>,
-    hooks: NodeVisitorHooks<'a, C>,
-    ctx: C,
-) -> NodeVisitor<'a, C> {
-    NodeVisitor {
-        visit: Some(VisitFn::Rc(Rc::new(visit))),
-        factory,
-        default_factory: NodeFactory::default(),
-        hooks,
-        emit_context: None,
-        ctx,
+    /// Go `v.Factory`: it makes the changed nodes.
+    fn factory(&self) -> &'a NodeFactory;
+
+    /// The emit context of a visitor of Go `EmitContext.NewNodeVisitor`. Its
+    /// methods are the Go hooks for parameters, function bodies, loop bodies,
+    /// embedded statements and top-level statements.
+    fn emit_context(&self) -> Option<&'a EmitContext> {
+        None
+    }
+
+    // Go: ast/visitor.go:16 NodeVisitorHooks
+    // What `visit_each_child` does with a child in place of the default.
+    // `None`: the hook is nil.
+
+    /// Go `Hooks.VisitNode`.
+    fn hook_node(&mut self, _node: Node) -> Option<Node> {
+        None
+    }
+    /// Go `Hooks.VisitToken`.
+    fn hook_token(&mut self, _node: Node) -> Option<Node> {
+        None
+    }
+    /// Go `Hooks.VisitNodes`.
+    fn hook_nodes(&mut self, _nodes: NodeList) -> Option<NodeList> {
+        None
+    }
+    /// Go `Hooks.VisitModifiers`.
+    fn hook_modifiers(&mut self, _nodes: ModifierList) -> Option<ModifierList> {
+        None
+    }
+
+    // The walks, for a visitor of a known type.
+
+    /// The function `visit_node`.
+    fn visit_node(&mut self, node: Node) -> Node
+    where
+        Self: Sized,
+    {
+        visit_node(self, node)
+    }
+    /// The function `visit_embedded_statement`.
+    fn visit_embedded_statement(&mut self, node: Node) -> Node
+    where
+        Self: Sized,
+    {
+        visit_embedded_statement(self, node)
+    }
+    /// The function `visit_nodes`.
+    fn visit_nodes(&mut self, nodes: NodeList) -> NodeList
+    where
+        Self: Sized,
+    {
+        visit_nodes(self, nodes)
+    }
+    /// The function `visit_modifiers`.
+    fn visit_modifiers(&mut self, nodes: ModifierList) -> ModifierList
+    where
+        Self: Sized,
+    {
+        visit_modifiers(self, nodes)
+    }
+    /// The function `visit_slice`.
+    fn visit_slice(&mut self, nodes: &[Node]) -> Nodes
+    where
+        Self: Sized,
+    {
+        visit_slice(self, nodes)
+    }
+    /// The function `visit_each_child`.
+    fn visit_each_child(&mut self, node: Node) -> Node
+    where
+        Self: Sized,
+    {
+        visit_each_child(self, node)
+    }
+    /// The function `visit_fields`.
+    fn visit_fields(
+        &mut self,
+        node: Node,
+        modifiers: Option<ModifierList>,
+        name: Option<Node>,
+        types: bool,
+    ) -> Node
+    where
+        Self: Sized,
+    {
+        visit_fields(self, node, modifiers, name, types)
+    }
+    /// Go `v.visitFunctionBody(node)`, for a transformer
+    /// `tx.EmitContext().VisitFunctionBody(node, tx.Visitor())`.
+    fn visit_function_body(&mut self, node: Node) -> Node
+    where
+        Self: Sized,
+    {
+        Node::of(visit_child(self, hook::FUNCTION_BODY, node.bits()))
+    }
+    /// The same for Go `VisitIterationBody`.
+    fn visit_iteration_body(&mut self, node: Node) -> Node
+    where
+        Self: Sized,
+    {
+        Node::of(visit_child(self, hook::ITERATION_BODY, node.bits()))
+    }
+    /// The same for Go `VisitParameters`.
+    fn visit_parameters(&mut self, nodes: NodeList) -> NodeList
+    where
+        Self: Sized,
+    {
+        NodeList::of(visit_child(self, hook::PARAMETERS, nodes.bits()))
+    }
+
+    /// The same visitor with another function as Go `Visit`, and no hooks. Go
+    /// makes a second visitor: `tx.EmitContext().NewNodeVisitor(visit)`.
+    fn with(&mut self, visit: fn(&mut Self, Node) -> Node) -> With<'_, Self>
+    where
+        Self: Sized,
+    {
+        With { state: self, visit }
     }
 }
 
-/// As `new_node_visitor`, with a borrowed callback (no allocation).
-pub fn new_node_visitor_ref<'a, C>(
-    visit: &'a (dyn Fn(Node, &mut NodeVisitor<'a, C>) -> Node + 'a),
-    factory: Option<&'a NodeFactory>,
-    hooks: NodeVisitorHooks<'a, C>,
-    ctx: C,
-) -> NodeVisitor<'a, C> {
-    NodeVisitor {
-        visit: Some(VisitFn::Ref(visit)),
-        factory,
-        default_factory: NodeFactory::default(),
-        hooks,
-        emit_context: None,
-        ctx,
+/// See `NodeVisitor::with`.
+pub struct With<'v, V> {
+    state: &'v mut V,
+    visit: fn(&mut V, Node) -> Node,
+}
+
+impl<'a, V: NodeVisitor<'a>> NodeVisitor<'a> for With<'_, V> {
+    fn visit(&mut self, node: Node) -> Node {
+        (self.visit)(self.state, node)
+    }
+    fn factory(&self) -> &'a NodeFactory {
+        self.state.factory()
+    }
+    fn emit_context(&self) -> Option<&'a EmitContext> {
+        self.state.emit_context()
     }
 }
 
-impl<'a, C> NodeVisitor<'a, C> {
-    /// Go `v.Factory`.
-    #[must_use]
-    pub fn factory(&self) -> &NodeFactory {
-        self.factory.unwrap_or(&self.default_factory)
+/// A visitor that is a closure: Go `NewNodeVisitor(visit, factory, hooks)` with
+/// no hooks. The closure gets the visitor, so that it can visit the children.
+pub struct VisitWith<'c, 'a> {
+    pub factory: &'a NodeFactory,
+    pub visit: &'c dyn Fn(&mut dyn NodeVisitor<'a>, Node) -> Node,
+}
+
+impl<'a> NodeVisitor<'a> for VisitWith<'_, 'a> {
+    fn visit(&mut self, node: Node) -> Node {
+        let visit = self.visit;
+        visit(self, node)
     }
-
-    /// Calls `v.Visit(node)`. The caller checks that `visit` is set.
-    pub fn call_visit(&mut self, node: Node) -> Node {
-        if let Some(VisitFn::Ref(visit)) = self.visit {
-            return visit(node, self);
-        }
-        let Some(VisitFn::Rc(visit)) = &self.visit else {
-            panic!("NodeVisitor.Visit is nil");
-        };
-        let visit = visit.clone();
-        visit(node, self)
+    fn factory(&self) -> &'a NodeFactory {
+        self.factory
     }
+}
 
-    // Go: ast/visitor.go:35 VisitSourceFile
-    pub fn visit_source_file(&mut self, node: Node) -> Node {
-        let visited = self.visit_node(node);
-        // PORT: Go `.AsSourceFile()` is a type assertion that panics on nil or another kind.
-        assert!(
-            visited.is_some() && visited.kind() == SyntaxKind::SourceFile,
-            "VisitSourceFile: the result is not a SourceFile"
-        );
-        visited
+// Go: ast/visitor.go:35 VisitSourceFile
+pub fn visit_source_file(v: &mut dyn NodeVisitor<'_>, node: Node) -> Node {
+    let visited = visit_node(v, node);
+    // PORT: Go `.AsSourceFile()` is a type assertion that panics on nil or another kind.
+    assert!(
+        visited.is_some() && visited.kind() == SyntaxKind::SourceFile,
+        "VisitSourceFile: the result is not a SourceFile"
+    );
+    visited
+}
+
+// Go: ast/visitor.go:45 VisitNode
+/// Visits a Node, possibly returning a new Node in its place.
+///
+///   - If the input node is nil, then the output is nil.
+///   - If v.Visit returns nil, then the output is nil.
+///   - If v.Visit returns a SyntaxList Node, then the output is the only child of the SyntaxList Node.
+pub fn visit_node(v: &mut dyn NodeVisitor<'_>, node: Node) -> Node {
+    if node.is_nil() {
+        return node;
     }
-
-    // Go: ast/visitor.go:45 VisitNode
-    /// Visits a Node, possibly returning a new Node in its place.
-    ///
-    ///   - If the input node is nil, then the output is nil.
-    ///   - If v.Visit is nil, then the output is the input.
-    ///   - If v.Visit returns nil, then the output is nil.
-    ///   - If v.Visit returns a SyntaxList Node, then the output is the only child of the SyntaxList Node.
-    pub fn visit_node(&mut self, node: Node) -> Node {
-        if node.is_nil() || self.visit.is_none() {
-            return node;
+    let mut visited = v.visit(node);
+    if visited.kind() == SyntaxKind::SyntaxList {
+        let nodes = visited.syntax_children();
+        if nodes.len() != 1 {
+            go_panic("Expected only a single node to be written to output".to_string());
         }
-
-        let mut visited = self.call_visit(node);
-        if visited.is_some() && visited.kind() == SyntaxKind::SyntaxList {
-            let nodes = visited.syntax_children();
-            if nodes.len() != 1 {
-                panic!("Expected only a single node to be written to output");
-            }
-            visited = nodes.get(0);
-            if visited.is_some() && visited.kind() == SyntaxKind::SyntaxList {
-                panic!("The result of visiting and lifting a Node may not be SyntaxList");
-            }
-        }
-        visited
-    }
-
-    // Go: ast/visitor.go:74 VisitEmbeddedStatement
-    /// Visits an embedded Statement (i.e., the single statement body of a loop, `if..else` branch, etc.), possibly returning a new Statement in its place.
-    ///
-    ///   - If the input node is nil, then the output is nil.
-    ///   - If v.Visit is nil, then the output is the input.
-    ///   - If v.Visit returns nil, then the output is nil.
-    ///   - If v.Visit returns a SyntaxList Node, then the output is either the only child of the SyntaxList Node, or a Block containing the nodes in the list.
-    pub fn visit_embedded_statement(&mut self, node: Node) -> Node {
-        if node.is_nil() || self.visit.is_none() {
-            return node;
-        }
-
-        let visited = self.call_visit(node);
-        if visited.is_nil() {
-            return Node::NIL;
-        }
-        self.lift_to_block(visited)
-    }
-
-    // Go: ast/visitor.go:94 VisitNodes
-    /// Visits a NodeList, possibly returning a new NodeList in its place.
-    ///
-    ///   - If the input NodeList is nil, the output is nil.
-    ///   - If v.Visit is nil, then the output is the input.
-    ///   - If v.Visit returns nil, the visited Node will be absent in the output.
-    ///   - If v.Visit returns a different Node than the input, a new NodeList will be generated and returned.
-    ///   - If v.Visit returns a SyntaxList Node, then the children of that node will be merged into the output and a new NodeList will be returned.
-    ///   - If this method returns a new NodeList for any reason, it will have the same Loc as the input NodeList.
-    pub fn visit_nodes(&mut self, nodes: NodeList) -> NodeList {
-        if nodes.is_nil() || self.visit.is_none() {
-            return nodes;
-        }
-
-        if let Some(result) = self.visit_slice_changed(&nodes.nodes()) {
-            return self.factory().new_node_list_with_loc(&result, nodes.loc());
-        }
-
-        nodes
-    }
-
-    // Go: ast/visitor.go:116 VisitModifiers
-    /// Visits a ModifierList, possibly returning a new ModifierList in its place.
-    ///
-    ///   - If the input ModifierList is nil, the output is nil.
-    ///   - If v.Visit is nil, then the output is the input.
-    ///   - If v.Visit returns nil, the visited Node will be absent in the output.
-    ///   - If v.Visit returns a different Node than the input, a new ModifierList will be generated and returned.
-    ///   - If v.Visit returns a SyntaxList Node, then the children of that node will be merged into the output and a new NodeList will be returned.
-    ///   - If this method returns a new NodeList for any reason, it will have the same Loc as the input NodeList.
-    pub fn visit_modifiers(&mut self, nodes: ModifierList) -> ModifierList {
-        if nodes.is_nil() || self.visit.is_none() {
-            return nodes;
-        }
-
-        if let Some(result) = self.visit_slice_changed(&nodes.nodes()) {
-            return self
-                .factory()
-                .new_modifier_list_with_loc(&result, nodes.loc());
-        }
-
-        nodes
-    }
-
-    // Go: ast/visitor.go:137 VisitSlice
-    /// Visits a slice of Nodes, returning the resulting slice and a value indicating whether the slice was changed.
-    ///
-    ///   - If the input slice is nil, the output is nil.
-    ///   - If v.Visit is nil, then the output is the input.
-    ///   - If v.Visit returns nil, the visited Node will be absent in the output.
-    ///   - If v.Visit returns a different Node than the input, a new slice will be generated and returned.
-    ///   - If v.Visit returns a SyntaxList Node, then the children of that node will be merged into the output and a new slice will be returned.
-    // PORT: an unchanged result is a copy of the input, not the same slice.
-    pub fn visit_slice(&mut self, nodes: &[Node]) -> (Vec<Node>, bool) {
-        match self.visit_slice_changed(nodes) {
-            Some(updated) => (updated, true),
-            None => (nodes.to_vec(), false),
+        visited = nodes.get(0);
+        if visited.kind() == SyntaxKind::SyntaxList {
+            go_panic("The result of visiting and lifting a Node may not be SyntaxList".to_string());
         }
     }
+    visited
+}
 
-    /// The body of `visit_slice`. `None` means "not changed".
-    fn visit_slice_changed(&mut self, nodes: &[Node]) -> Option<Vec<Node>> {
-        let mut updated: Option<Vec<Node>> = None;
-        for (i, &node) in nodes.iter().enumerate() {
-            // A callback can set `visit` to nil.
-            if self.visit.is_none() {
-                if let Some(updated) = &mut updated {
-                    updated.extend_from_slice(&nodes[i..]);
-                }
-                break;
-            }
-            let visited = self.call_visit(node);
-            if updated.is_none() && visited == node && visited.is_some() {
-                continue;
-            }
-            let updated = updated.get_or_insert_with(|| {
-                let mut updated = Vec::with_capacity(nodes.len());
-                updated.extend_from_slice(&nodes[..i]);
-                updated
-            });
-            if visited.kind() == SyntaxKind::SyntaxList {
-                updated.extend(visited.syntax_children());
-            } else if visited.is_some() {
-                updated.push(visited);
-            }
+// Go: ast/visitor.go:74 VisitEmbeddedStatement
+/// Visits an embedded Statement (i.e., the single statement body of a loop, `if..else` branch, etc.), possibly returning a new Statement in its place.
+///
+///   - If the input node is nil, then the output is nil.
+///   - If v.Visit returns nil, then the output is nil.
+///   - If v.Visit returns a SyntaxList Node, then the output is either the only child of the SyntaxList Node, or a Block containing the nodes in the list.
+pub fn visit_embedded_statement(v: &mut dyn NodeVisitor<'_>, node: Node) -> Node {
+    if node.is_nil() {
+        return node;
+    }
+    let visited = v.visit(node);
+    if visited.is_nil() {
+        return visited;
+    }
+    lift_to_block(v, visited)
+}
+
+// Go: ast/visitor.go:94 VisitNodes
+/// Visits a NodeList, possibly returning a new NodeList in its place.
+///
+///   - If the input NodeList is nil, the output is nil.
+///   - If v.Visit returns nil, the visited Node will be absent in the output.
+///   - If v.Visit returns a different Node than the input, a new NodeList will be generated and returned.
+///   - If v.Visit returns a SyntaxList Node, then the children of that node will be merged into the output and a new NodeList will be returned.
+///   - If this method returns a new NodeList for any reason, it will have the same Loc as the input NodeList.
+pub fn visit_nodes(v: &mut dyn NodeVisitor<'_>, nodes: NodeList) -> NodeList {
+    match visit_slice_changed(v, &nodes.nodes()) {
+        Some(result) => v.factory().new_node_list_with_loc(&result, nodes.loc()),
+        None => nodes,
+    }
+}
+
+// Go: ast/visitor.go:116 VisitModifiers
+/// `visit_nodes` for a ModifierList.
+pub fn visit_modifiers(v: &mut dyn NodeVisitor<'_>, nodes: ModifierList) -> ModifierList {
+    match visit_slice_changed(v, &nodes.nodes()) {
+        Some(result) => v.factory().new_modifier_list_with_loc(&result, nodes.loc()),
+        None => nodes,
+    }
+}
+
+// Go: ast/visitor.go:137 VisitSlice
+/// Visits a slice of Nodes, returning the resulting slice.
+// PORT: an unchanged result is a copy of the input, not the same slice. Go
+// also returns whether the slice was changed.
+pub fn visit_slice(v: &mut dyn NodeVisitor<'_>, nodes: &[Node]) -> Nodes {
+    match visit_slice_changed(v, nodes) {
+        Some(updated) => updated,
+        None => Nodes::of(v.factory(), nodes),
+    }
+}
+
+/// The body of `visit_slice`. `None` means "not changed".
+fn visit_slice_changed(v: &mut dyn NodeVisitor<'_>, nodes: &[Node]) -> Option<Nodes> {
+    let mut updated: Option<Nodes> = None;
+    for (i, &node) in nodes.iter().enumerate() {
+        let visited = v.visit(node);
+        if updated.is_none() && visited == node && visited.is_some() {
+            continue;
         }
+        let f = v.factory();
         updated
+            .get_or_insert_with(|| Nodes::of(f, &nodes[..i]))
+            .push_visited(f, visited);
     }
+    updated
+}
 
-    // Go: ast/visitor.go:186 VisitEachChild
-    /// Visits each child of a Node, possibly returning a new Node of the same kind in its place.
-    pub fn visit_each_child(&mut self, node: Node) -> Node {
-        if node.is_nil() || self.visit.is_none() {
-            return node;
-        }
-
-        visit_each_child(node, self)
-    }
-
-    // Go: ast/visitor.go:260 liftToBlock
-    fn lift_to_block(&mut self, node: Node) -> Node {
-        let node = if node.is_some() && node.kind() != SyntaxKind::SyntaxList {
-            node
+// Go: ast/visitor.go:260 liftToBlock
+fn lift_to_block(v: &dyn NodeVisitor<'_>, mut node: Node) -> Node {
+    if node.is_nil() || node.kind() == SyntaxKind::SyntaxList {
+        let nodes = node.syntax_children();
+        node = if nodes.len() == 1 {
+            nodes.get(0)
         } else {
-            let nodes = node.syntax_children();
-            if nodes.len() == 1 {
-                nodes.get(0)
-            } else {
-                let list = self.factory().new_node_list(&nodes);
-                self.factory().new_block(list, true /*multiLine*/)
-            }
+            let f = v.factory();
+            f.new_block(f.new_node_list(&nodes), true /*multiLine*/)
         };
-        if node.kind() == SyntaxKind::SyntaxList {
-            panic!("The result of visiting and lifting a Node may not be SyntaxList");
-        }
-        node
     }
-
-    // Go: ast/visitor.go:194 visitNode
-    fn visit_node_hooked(&mut self, node: Node) -> Node {
-        if let Some(hook) = self.hooks.visit_node.clone() {
-            return hook(node, self);
-        }
-        self.visit_node(node)
+    if node.kind() == SyntaxKind::SyntaxList {
+        go_panic("The result of visiting and lifting a Node may not be SyntaxList".to_string());
     }
+    node
+}
 
-    // Go: ast/visitor.go:201 visitEmbeddedStatement
-    fn visit_embedded_statement_hooked(&mut self, node: Node) -> Node {
-        if let Some(hook) = self.hooks.visit_embedded_statement.clone() {
-            return hook(node, self);
-        }
-        if let Some(ec) = self.emit_context {
-            return ec.visit_embedded_statement(node, self);
-        }
-        if let Some(hook) = self.hooks.visit_node.clone() {
-            let visited = hook(node, self);
-            return self.lift_to_block(visited);
-        }
-        self.visit_embedded_statement(node)
-    }
+// The unexported visit methods of Go, which call the hooks.
 
-    // Go: ast/visitor.go:211 visitIterationBody
-    fn visit_iteration_body(&mut self, node: Node) -> Node {
-        if let Some(hook) = self.hooks.visit_iteration_body.clone() {
-            return hook(node, self);
-        }
-        if let Some(ec) = self.emit_context {
-            return ec.visit_iteration_body(node, self);
-        }
-        self.visit_embedded_statement_hooked(node)
-    }
-
-    // Go: ast/visitor.go:218 visitFunctionBody
-    fn visit_function_body(&mut self, node: Node) -> Node {
-        if let Some(hook) = self.hooks.visit_function_body.clone() {
-            return hook(node, self);
-        }
-        if let Some(ec) = self.emit_context {
-            return ec.visit_function_body(node, self);
-        }
-        self.visit_node_hooked(node)
-    }
-
-    // Go: ast/visitor.go:225 visitToken
-    fn visit_token(&mut self, node: Node) -> Node {
-        if let Some(hook) = self.hooks.visit_token.clone() {
-            return hook(node, self);
-        }
-        self.visit_node(node)
-    }
-
-    // Go: ast/visitor.go:232 visitNodes
-    fn visit_nodes_hooked(&mut self, nodes: NodeList) -> NodeList {
-        if let Some(hook) = self.hooks.visit_nodes.clone() {
-            return hook(nodes, self);
-        }
-        self.visit_nodes(nodes)
-    }
-
-    // Go: ast/visitor.go:239 visitModifiers
-    fn visit_modifiers_hooked(&mut self, nodes: ModifierList) -> ModifierList {
-        if let Some(hook) = self.hooks.visit_modifiers.clone() {
-            return hook(nodes, self);
-        }
-        self.visit_modifiers(nodes)
-    }
-
-    // Go: ast/visitor.go:246 visitParameters
-    fn visit_parameters(&mut self, nodes: NodeList) -> NodeList {
-        if let Some(hook) = self.hooks.visit_parameters.clone() {
-            return hook(nodes, self);
-        }
-        if let Some(ec) = self.emit_context {
-            return ec.visit_parameters(nodes, self);
-        }
-        self.visit_nodes_hooked(nodes)
-    }
-
-    // Go: ast/visitor.go:253 visitTopLevelStatements
-    fn visit_top_level_statements(&mut self, nodes: NodeList) -> NodeList {
-        if let Some(hook) = self.hooks.visit_top_level_statements.clone() {
-            return hook(nodes, self);
-        }
-        if let Some(ec) = self.emit_context {
-            return ec.visit_variable_environment(nodes, self);
-        }
-        self.visit_nodes_hooked(nodes)
+// Go: ast/visitor.go:194 visitNode
+fn visit_child_node(v: &mut dyn NodeVisitor<'_>, node: Node) -> Node {
+    match v.hook_node(node) {
+        Some(visited) => visited,
+        None => visit_node(v, node),
     }
 }
 
-/// A `NodeVisitor` of any context type, for `visit_each_child`.
-// SIZE: one copy of the loop, not one for each context type.
-trait ChildVisitor {
-    fn factory(&self) -> &NodeFactory;
-    /// The word of the visited field `word`. `hook` is its code in the child
-    /// table: Go has one of the `visit*` methods for it.
-    fn visit_child(&mut self, hook: u32, word: u32) -> u32;
-    fn visit_token(&mut self, node: Node) -> Node;
+// Go: ast/visitor.go:201 visitEmbeddedStatement
+fn visit_child_statement(v: &mut dyn NodeVisitor<'_>, node: Node) -> Node {
+    if let Some(ec) = v.emit_context() {
+        return ec.visit_embedded_statement(node, v);
+    }
+    if let Some(visited) = v.hook_node(node) {
+        return lift_to_block(v, visited);
+    }
+    visit_embedded_statement(v, node)
 }
 
-impl<C> ChildVisitor for NodeVisitor<'_, C> {
-    fn factory(&self) -> &NodeFactory {
-        NodeVisitor::factory(self)
+// Go: ast/visitor.go:225 visitToken
+fn visit_child_token(v: &mut dyn NodeVisitor<'_>, node: Node) -> Node {
+    match v.hook_token(node) {
+        Some(visited) => visited,
+        None => visit_node(v, node),
     }
+}
 
-    fn visit_child(&mut self, hook: u32, word: u32) -> u32 {
-        let (node, list) = (Node::of(word), NodeList::of(word));
-        match hook {
-            hook::NODE => self.visit_node_hooked(node).bits(),
-            hook::EMBEDDED_STATEMENT => self.visit_embedded_statement_hooked(node).bits(),
-            hook::ITERATION_BODY => self.visit_iteration_body(node).bits(),
-            hook::FUNCTION_BODY => self.visit_function_body(node).bits(),
-            hook::MODIFIERS => self.visit_modifiers_hooked(ModifierList::of(word)).bits(),
-            hook::PARAMETERS => self.visit_parameters(list).bits(),
-            hook::TOP_LEVEL_STATEMENTS => self.visit_top_level_statements(list).bits(),
-            hook::SLICE => {
-                // Go `core.SameMap(nodes, v.visitNode)`: nil results stay.
-                let old = list.nodes();
-                let new: Vec<Node> = old.iter().map(|n| self.visit_node_hooked(n)).collect();
-                if old.iter().eq(new.iter().copied()) {
-                    word
-                } else {
-                    NodeVisitor::factory(self).raw_list(&new)
-                }
+// Go: ast/visitor.go:232 visitNodes
+fn visit_child_nodes(v: &mut dyn NodeVisitor<'_>, nodes: NodeList) -> NodeList {
+    match v.hook_nodes(nodes) {
+        Some(visited) => visited,
+        None => visit_nodes(v, nodes),
+    }
+}
+
+/// The word of the visited field `word`. `hook` is its code in the child
+/// table: Go has one of the unexported `visit*` methods for it.
+// Go: ast/visitor.go:211 visitIterationBody, :218 visitFunctionBody, :239
+// visitModifiers, :246 visitParameters, :253 visitTopLevelStatements
+fn visit_child(v: &mut dyn NodeVisitor<'_>, hook: u32, word: u32) -> u32 {
+    let (node, list) = (Node::of(word), NodeList::of(word));
+    match (hook, v.emit_context()) {
+        (hook::NODE, _) => visit_child_node(v, node).bits(),
+        (hook::ITERATION_BODY, Some(ec)) => ec.visit_iteration_body(node, v).bits(),
+        (hook::FUNCTION_BODY, Some(ec)) => ec.visit_function_body(node, v).bits(),
+        (hook::PARAMETERS, Some(ec)) => ec.visit_parameters(list, v).bits(),
+        (hook::TOP_LEVEL_STATEMENTS, Some(ec)) => ec.visit_variable_environment(list, v).bits(),
+        (hook::EMBEDDED_STATEMENT | hook::ITERATION_BODY, _) => {
+            visit_child_statement(v, node).bits()
+        }
+        (hook::FUNCTION_BODY, _) => visit_child_node(v, node).bits(),
+        (hook::MODIFIERS, _) => {
+            let modifiers = ModifierList::of(word);
+            match v.hook_modifiers(modifiers) {
+                Some(visited) => visited.bits(),
+                None => visit_modifiers(v, modifiers).bits(),
             }
-            _ => self.visit_nodes_hooked(list).bits(),
         }
-    }
-
-    fn visit_token(&mut self, node: Node) -> Node {
-        NodeVisitor::visit_token(self, node)
+        (hook::SLICE, _) => {
+            // Go `core.SameMap(nodes, v.visitNode)`: nil results stay.
+            let old = list.nodes();
+            let new: Vec<Node> = old.iter().map(|n| visit_child_node(v, n)).collect();
+            if old.iter().eq(new.iter().copied()) {
+                word
+            } else {
+                v.factory().raw_list(&new)
+            }
+        }
+        _ => visit_child_nodes(v, list).bits(),
     }
 }
 
-// Go: ast/ast_generated.go:9114 (n *Node) VisitEachChild
-/// Go `node.VisitEachChild(v)`: visits each child field, nil fields too, and
-/// updates the node.
-fn visit_each_child(node: Node, v: &mut dyn ChildVisitor) -> Node {
+/// `node` with its fields visited, as Go `f.UpdateX(node,
+/// v.VisitModifiers(node.Modifiers()), v.VisitNode(node.Name()), ..)`. With
+/// `Some`, the modifiers or the name are the new ones, and are not visited.
+/// Without `types`, these fields go away: the type parameters, the type
+/// arguments, the type, the full signature and the `?` or `!` after a name.
+// PORT: the visits are the exported methods of Go: no hook and no variable
+// environment.
+pub fn visit_fields(
+    v: &mut dyn NodeVisitor<'_>,
+    node: Node,
+    modifiers: Option<ModifierList>,
+    name: Option<Node>,
+    types: bool,
+) -> Node {
+    let mut slots = NodeSlots::of(node);
+    if !types {
+        slots.remove_types(node);
+    }
+    let name_offset = usize::from(NAME[node.class()]);
+    for (i, (hook, _)) in node.visit_slots() {
+        let word = slots.words()[i];
+        slots.words()[i] = match (hook, modifiers, name) {
+            (hook::MODIFIERS, Some(modifiers), _) => modifiers.bits(),
+            (hook::MODIFIERS, None, _) => visit_modifiers(v, ModifierList::of(word)).bits(),
+            (hook::LIST.., ..) => visit_nodes(v, NodeList::of(word)).bits(),
+            (_, _, Some(name)) if HEADER + 4 * i == name_offset => name.bits(),
+            _ => visit_node(v, Node::of(word)).bits(),
+        };
+    }
+    v.factory().update(node, slots.words())
+}
+
+// Go: ast/visitor.go:186 VisitEachChild, ast/ast_generated.go:9114 (n *Node) VisitEachChild
+/// Visits each child field of a Node, nil fields too, possibly returning a new
+/// Node of the same kind in its place.
+pub fn visit_each_child(v: &mut dyn NodeVisitor<'_>, node: Node) -> Node {
     if is_source_file(node) {
         // Go: ast/ast.go:2519 (*SourceFile) VisitEachChild
-        let statements = v.visit_child(hook::TOP_LEVEL_STATEMENTS, node.statement_list().bits());
-        let end = v.visit_token(node.end_of_file_token());
+        let statements = visit_child(v, hook::TOP_LEVEL_STATEMENTS, node.statement_list().bits());
+        let end = visit_child_token(v, node.end_of_file_token());
         return v
             .factory()
             .update_source_file(node, NodeList::of(statements), end);
@@ -495,7 +422,7 @@ fn visit_each_child(node: Node, v: &mut dyn ChildVisitor) -> Node {
     let mut slots = NodeSlots::of(node);
     let mut changed = false;
     for (i, (hook, word)) in node.visit_slots() {
-        let visited = v.visit_child(hook, word);
+        let visited = visit_child(v, hook, word);
         slots.words()[i] = visited;
         changed |= visited != word;
     }
@@ -503,11 +430,4 @@ fn visit_each_child(node: Node, v: &mut dyn ChildVisitor) -> Node {
         return node;
     }
     v.factory().copy_with(node, slots.words())
-}
-
-impl Node {
-    /// `NodeVisitor::visit_each_child` for a visitor that has a callback.
-    pub fn visit_each_child<C>(self, v: &mut NodeVisitor<'_, C>) -> Node {
-        visit_each_child(self, v)
-    }
 }

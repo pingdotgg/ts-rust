@@ -73,6 +73,9 @@ fn wrap_fallback_error_diagnostic_selector(
 }
 
 // Go: transformers/declarations/diagnostics.go:64 selectDiagnosticBasedOnModuleName
+// PERF: this and the next function have about 40 calls with constant messages.
+// Inlined, each call has its own copy.
+#[inline(never)]
 fn select_diagnostic_based_on_module_name(
     symbol_accessibility_result: &SymbolAccessibilityResult,
     module_not_nameable: &'static Message,
@@ -89,6 +92,7 @@ fn select_diagnostic_based_on_module_name(
 }
 
 // Go: transformers/declarations/diagnostics.go:74 selectDiagnosticBasedOnModuleNameNoNameCheck
+#[inline(never)]
 fn select_diagnostic_based_on_module_name_no_name_check(
     symbol_accessibility_result: &SymbolAccessibilityResult,
     private_module: &'static Message,

@@ -585,11 +585,11 @@ fn get_option_value(
         CommandLineOptionKind::ENUM => {
             let enum_map = option.enum_map().expect("enum option has a map");
             match enum_map.get(&value.to_lowercase()) {
-                Some(enum_val) => enum_val.clone(),
+                Some(enum_val) => enum_val,
                 None => fatal(format!(
                     "Value for option '{}' must be one of {}, got: {value}",
                     option.name,
-                    enum_map.keys().cloned().collect::<Vec<_>>().join(",")
+                    enum_map.keys().collect::<Vec<_>>().join(",")
                 )),
             }
         }
@@ -1479,8 +1479,7 @@ fn try_get_value_of_option_string(option: &str, value: &str) -> Option<CompilerO
     match option_decl.kind {
         CommandLineOptionKind::ENUM => option_decl
             .enum_map()
-            .and_then(|enum_map| enum_map.get(&value.to_lowercase()))
-            .cloned(),
+            .and_then(|enum_map| enum_map.get(&value.to_lowercase())),
         CommandLineOptionKind::BOOLEAN => match value.to_lowercase().as_str() {
             "true" => Some(CompilerOptionsValue::Bool(true)),
             "false" => Some(CompilerOptionsValue::Bool(false)),
@@ -1506,7 +1505,7 @@ fn get_all_values_for_option(option: &str) -> Vec<String> {
     match option_decl.kind {
         CommandLineOptionKind::ENUM => option_decl
             .enum_map()
-            .map(|enum_map| enum_map.keys().cloned().collect())
+            .map(|enum_map| enum_map.keys().map(str::to_string).collect())
             .unwrap_or_default(),
         CommandLineOptionKind::BOOLEAN => vec!["true".to_string(), "false".to_string()],
         _ => Vec::new(),
