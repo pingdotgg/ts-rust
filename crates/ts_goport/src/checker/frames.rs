@@ -2211,6 +2211,13 @@ impl Checker {
         self.set_mark(slot, value, false);
     }
 
+    /// As `set`, for a value that is right for this job only. Others compute
+    /// the fact again. Only for a store.
+    pub(crate) fn set_for_job<S: Slot>(&mut self, slot: S, value: S::Value) {
+        let values = &mut self.frames.values;
+        values.put_for_job(slot.code(), slot.place(), value.to_bits());
+    }
+
     /// As `set_unfinished`, when Go gives another answer to who reads the
     /// value: a cycle. So what depends on this read is never final.
     #[inline]

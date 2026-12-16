@@ -1237,12 +1237,21 @@ impl Checker {
         if self.open_variances.test != VarianceTest::None {
             return;
         }
-        if first != symbol {
+        let is_known = |it: &VarianceStackEntry| {
+            let variances = self.find_variance_links(it.symbol).variances();
+            variances.ready().is_some()
+        };
+        if self.variance_stack.iter().any(is_known) {
+            // Another thread was faster. This computation has begun without
+            // its variances, so now it would read old and new ones.
+            self.never_final();
+            self.lose();
+        } else if first != symbol {
             self.never_final();
             if !self.has_checked(Once::Variances, first) {
                 self.first_decides();
             }
-        } else if self.variance_stack.is_empty() && !self.has_checked(Once::Variances, first) {
+        } else if !self.has_checked(Once::Variances, first) {
             let _ = self.first_check(Once::Variances, first);
         }
     }

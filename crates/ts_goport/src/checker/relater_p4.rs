@@ -849,19 +849,37 @@ impl Checker {
             }
             // A false result goes straight into global cache (when something is false under
             // assumptions it will also be false without assumptions)
-            // In a store the flags must not depend on who was the first, and a
-            // comparison that reports errors can look at more and get more flags.
+            let failed = RelationComparisonResult::FAILED | propagating_variance_flags;
             if !(report_errors && self.has_frames()) {
-                let _ = self.set(
-                    Related(kind, id),
-                    RelationComparisonResult::FAILED | propagating_variance_flags,
-                );
+                self.keep_related(kind, id, failed);
+            } else if entry == RelationComparisonResult::NONE {
+                // A comparison that reports errors can look at more and get
+                // more flags. In a store they must not depend on who was the
+                // first, so only this job knows the failure.
+                self.set_for_job(Related(kind, id), failed);
             }
             r.borrow_mut().relation_count -= 1;
             self.reset_maybe_stack(r, maybe_start, propagating_variance_flags, false);
         }
         self.end(frame);
         result
+    }
+
+    /// Go `relation.set(key, result)`. When another thread has found the other
+    /// answer, the caller has read values that do not fit to it, so the
+    /// statement runs again.
+    #[inline]
+    fn keep_related(
+        &mut self,
+        kind: RelationKind,
+        key: RelationKey,
+        result: RelationComparisonResult,
+    ) {
+        let known = self.set(Related(kind, key), result);
+        let answer = |it: RelationComparisonResult| it & RelationComparisonResult::SUCCEEDED;
+        if self.has_frames() && answer(known) != answer(result) {
+            self.lose();
+        }
     }
 
     // Go: checker/relater.go:3202 resetMaybeStack
@@ -878,10 +896,8 @@ impl Checker {
         let maybe_start = maybe_start as usize;
         if mark_all_as_succeeded {
             for &(key, _) in &rb.maybe_keys[maybe_start..] {
-                let _ = self.set(
-                    Related(rb.kind, key),
-                    RelationComparisonResult::SUCCEEDED | propagating_variance_flags,
-                );
+                let succeeded = RelationComparisonResult::SUCCEEDED | propagating_variance_flags;
+                self.keep_related(rb.kind, key, succeeded);
                 rb.relation_count -= 1;
             }
         } else if rb.maybe_keys.len() > maybe_start + 1 {
