@@ -1323,7 +1323,7 @@ impl Checker {
     pub fn get_type_of_accessors(&mut self, symbol: SymbolId) -> TypeId {
         let links = self.value_symbol_links(symbol);
         if self.get(links.resolved_type()).is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(links.resolved_type());
             if !self.push_type_resolution(
                 TypeSystemEntity::Symbol(symbol),
                 TypeSystemPropertyName::TYPE,
@@ -1430,7 +1430,7 @@ impl Checker {
     pub fn get_write_type_of_accessors(&mut self, symbol: SymbolId) -> TypeId {
         let links = self.value_symbol_links(symbol);
         if self.get(links.write_type()).is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(links.write_type());
             if !self.push_type_resolution(
                 TypeSystemEntity::Symbol(symbol),
                 TypeSystemPropertyName::WRITE_TYPE,
@@ -1476,7 +1476,7 @@ impl Checker {
     pub fn get_type_of_alias(&mut self, symbol: SymbolId) -> TypeId {
         let links = self.value_symbol_links(symbol);
         if self.get(links.resolved_type()).is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(links.resolved_type());
             if !self.push_type_resolution(
                 TypeSystemEntity::Symbol(symbol),
                 TypeSystemPropertyName::TYPE,

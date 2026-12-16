@@ -1362,7 +1362,7 @@ impl Checker {
         let slot = d.resolved_type_arguments();
         let target = d.target().as_interface_type();
         let type_parameter_count = target.type_parameters().len();
-        let frame = self.begin();
+        let frame = self.begin_fact(slot);
         if !self.push_type_resolution(
             TypeSystemEntity::Type(t),
             TypeSystemPropertyName::RESOLVED_TYPE_ARGUMENTS,
@@ -1664,9 +1664,9 @@ impl Checker {
             && container
                 .flags()
                 .intersects(SymbolFlags::CLASS | SymbolFlags::INTERFACE);
-        // `is_declaration_contained_by` reads the container's declaration
-        // ranges for each member. They do not change during the loop, so they
-        // are read once here and each member range is tested against them.
+        // Go `isDeclarationContainedBy` reads the ranges of the container's
+        // declarations for each member. They do not change during the loop, so
+        // they are read once here.
         if is_class_or_interface_container {
             container_ranges.extend(container.declarations().iter().map(|d| d.loc()));
         }
@@ -1702,8 +1702,8 @@ impl Checker {
                     .intersects(SymbolFlags::CLASS | SymbolFlags::INTERFACE))
     }
 
-    /// `is_declaration_contained_by` with the container's declaration ranges
-    /// already read (`get_named_members`).
+    /// Go `isDeclarationContainedBy`, with the ranges of the container's
+    /// declarations (`get_named_members`).
     fn is_declaration_contained_in(
         &self,
         symbol: SymbolId,
