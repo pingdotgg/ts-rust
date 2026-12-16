@@ -123,8 +123,8 @@ pub struct JobOrder {
     open_levels: Cell<u32>,
     /// PERF: what `Checker::last_import_of` has found.
     last_files: RefCell<FxHashMap<TypeId, Node>>,
-    /// PERF: what `Checker::contains_part` has found.
-    contained: RefCell<FxHashMap<(TypeId, TypeId), bool>>,
+    /// PERF: `Checker::parts_of` of the types on the stacks.
+    parts: RefCell<FxHashMap<TypeId, Box<[u32]>>>,
     /// PERF: what `Checker::size_of_type` has counted.
     sizes: RefCell<FxHashMap<TypeId, u32>>,
 }
@@ -825,34 +825,31 @@ impl Checker {
         self.is_newer(t, last, Order::Any) != Some(false)
     }
 
-    /// `is_made_from` for a pair of types on a stack.
+    /// Is `part` in `t` (`for_each_part`)? Then it is older in each order. No type
+    /// of the start.
     fn contains_part(&self, t: TypeId, part: TypeId) -> bool {
-        if let Some(&found) = self.job_order.contained.borrow().get(&(t, part)) {
-            return found;
-        }
-        let found = self.is_made_from(t, part, &mut BUDGET.clone());
-        let mut contained = self.job_order.contained.borrow_mut();
-        contained.insert((t, part), found);
-        found
+        let mut parts = self.job_order.parts.borrow_mut();
+        let parts = parts.entry(t).or_insert_with(|| self.parts_of(t));
+        parts.binary_search(&part.number()).is_ok()
     }
 
-    /// Is `part` in `t` (`for_each_part`)? Then it is older in each order.
-    /// `budget` is how many types this looks at.
-    fn is_made_from(&self, t: TypeId, part: TypeId, budget: &mut u32) -> bool {
-        // A type of the start has only such parts, and an older type of this
-        // thread cannot have a newer part.
-        if self.is_of_start(t)
-            || *budget == 0
-            || t.number() <= part.number() && self.is_of_this_job(t) && self.is_of_this_job(part)
-        {
-            return false;
+    /// The numbers of the parts of `t` and of their parts, sorted. At most
+    /// `BUDGET`, and none of the start: these have only parts of the start.
+    fn parts_of(&self, t: TypeId) -> Box<[u32]> {
+        let mut parts: Vec<TypeId> = vec![t];
+        let mut seen: FxHashSet<TypeId> = FxHashSet::default();
+        let mut next = 0;
+        while let Some(&t) = parts.get(next) {
+            next += 1;
+            self.for_each_part(t, &mut |part| {
+                if parts.len() <= BUDGET as usize && !self.is_of_start(part) && seen.insert(part) {
+                    parts.push(part);
+                }
+            });
         }
-        *budget -= 1;
-        let mut found = false;
-        self.for_each_part(t, &mut |p| {
-            found = found || p == part || self.is_made_from(p, part, budget);
-        });
-        found
+        let mut numbers: Box<[u32]> = parts[1..].iter().map(|t| t.number()).collect();
+        numbers.sort_unstable();
+        numbers
     }
 
     /// Can an inference that goes into `t` find one of the type parameters of
@@ -1090,12 +1087,13 @@ impl Checker {
             if (counted..i).any(|j| self.is_newer(same[i], same[j], order) == Some(true)) {
                 lowest += 1;
                 counted = i;
+                if lowest >= max_depth {
+                    return Nesting::Yes;
+                }
             }
         }
         if highest < max_depth {
             Nesting::No
-        } else if lowest >= max_depth {
-            Nesting::Yes
         } else if highest < max_depth + MORE_LEVELS {
             Nesting::Unsure
         } else if self.is_growing(same) {
