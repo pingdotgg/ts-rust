@@ -311,7 +311,10 @@ fn api_emit_to_string_matches_go() {
             )),
         );
         let snapshot_id = snapshot.get("snapshot").number().to_string();
-        let handle = snapshot.get("projects").array()[0].get("handle").number();
+        let handle = snapshot.get("projects").array()[0]
+            .get("handle")
+            .number()
+            .to_string();
         for (emit_only, kind) in [("", Kind::All), (r#","emitOnly":2"#, Kind::Dts)] {
             let what = format!("{}: emitToString{emit_only}", project.name);
             let result = api.call(
