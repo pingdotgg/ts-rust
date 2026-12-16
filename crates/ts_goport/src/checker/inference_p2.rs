@@ -695,11 +695,9 @@ impl Checker {
             IntersectionState::NONE,
             RecursionFlags::BOTH,
         );
-        if r.borrow().ends_plain() {
-            self.put_relater(r);
-            return result != Ternary::FALSE;
+        if r.borrow().doubt.is_some() {
+            self.settle_doubt(&r, source, target, None, result);
         }
-        self.settle_doubt(&r, source, target, None, result);
         let (overflow, has_error_chain) = {
             let rb = r.borrow();
             (rb.overflow, rb.error_chain.is_some())

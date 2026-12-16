@@ -1436,13 +1436,6 @@ fn clear_maybe_keys_set(set: &mut RelationKeySet) {
 }
 
 impl Relater {
-    /// True when the outermost comparison has nothing to report or to settle.
-    // PERF: one test for the most common end.
-    #[inline(always)]
-    pub fn ends_plain(&self) -> bool {
-        !self.overflow && self.error_chain.is_none() && self.doubt.is_none()
-    }
-
     /// Go `r.isRelatedToWorker` as a func value.
     pub fn comparer(&self, intersection_state: IntersectionState) -> TypeComparer {
         TypeComparer::Related {

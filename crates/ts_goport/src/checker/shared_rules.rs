@@ -416,9 +416,6 @@ impl Checker {
         head_message: Option<&'static Message>,
         answer: Ternary,
     ) {
-        if r.borrow().doubt.is_none() {
-            return;
-        }
         let take = |r: &mut Relater, next| {
             let doubt = std::mem::replace(&mut r.doubt, next).unwrap_or_default();
             let error = ErrorState {
