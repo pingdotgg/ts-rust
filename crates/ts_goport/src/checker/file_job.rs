@@ -121,6 +121,10 @@ pub struct FileJob {
     /// The files that get an error from a callback of this job with a text that
     /// only this job knows. The text in Go is the one of their own check.
     pub(crate) open_texts: Vec<Node>,
+    /// A callback of a public fact has read what only this job knows. In Go who
+    /// needs the fact makes that text itself. So it also finds there what only a
+    /// reader finds (`report_to_reader`).
+    pub(crate) has_private_text: bool,
     /// For `Checker::ask_module_exports`.
     pub(super) asked_exports: Vec<SymbolId>,
     /// `Checker::report_first` has reported an error.
@@ -1390,9 +1394,11 @@ impl Checker {
         let mut callbacks = public.into_iter().chain(others);
         while let Some(callback) = callbacks.next() {
             self.job.callback = Some(callback.reach);
+            let is_private = Cell::new(false);
             self.run_statement(|c| {
                 c.job.reported.clear();
                 (callback.run)(c);
+                is_private.set(c.has_read_unfinished());
             });
             if self.job.is_lost {
                 // The next round needs them (`begin_lost_job`).
@@ -1403,6 +1409,7 @@ impl Checker {
             for at in std::mem::take(&mut self.job.reported) {
                 self.job.reach[at] = Reach::All;
             }
+            self.job.has_private_text |= is_private.get() && callback.reach == Reach::All;
         }
         self.job.callback = None;
         if self.job.is_lost {
