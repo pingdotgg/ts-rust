@@ -8,9 +8,13 @@ use crate::checker::recheck::Call;
 use crate::jsnum::Number;
 use crate::prelude::*;
 use goport_cell::atom::Known;
+use goport_cell::writers::allow;
 
 const ZERO: Known = Known::new("0");
 const LENGTH: Known = Known::new("length");
+
+/// More constants that refer to each other are taken for a circle.
+const MOST_CONSTANTS: u32 = 1_000;
 
 impl Checker {
     // Go: checker/checker.go:23778 getTypeArgumentsFromNode
@@ -1015,7 +1019,7 @@ impl Checker {
     pub fn get_declared_type_of_type_alias(&mut self, symbol: SymbolId) -> TypeId {
         let links = self.type_alias_links(symbol);
         if self.get(links.declared_type()).is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(links.declared_type());
             // Note that we use the links object as the target here because the symbol object is used as the unique
             // identity for resolution of the 'type' property in SymbolLinks.
             if !self.push_type_resolution(
@@ -1060,10 +1064,7 @@ impl Checker {
                 );
                 t = self.error_type;
             }
-            if self.get(links.declared_type()).is_nil() {
-                return self.finish(frame, links.declared_type(), t);
-            }
-            self.end_known(frame, links.declared_type());
+            return self.finish_first(frame, links.declared_type(), t);
         }
         self.get(links.declared_type())
     }
@@ -1118,8 +1119,11 @@ impl Checker {
                 self.create_computed_enum_type(symbol)
             };
             if enum_type.flags().intersects(TypeFlags::UNION) {
-                enum_type.set_flags(enum_type.flags() | TypeFlags::ENUM_LITERAL);
-                enum_type.set_symbol(symbol);
+                // Another thread can have made the union, for the same symbol.
+                allow(|| {
+                    enum_type.set_flags(enum_type.flags() | TypeFlags::ENUM_LITERAL);
+                    enum_type.set_symbol(symbol);
+                });
             }
             enum_type = self.finish(frame, declared_type, enum_type);
         }
@@ -1372,7 +1376,17 @@ impl Checker {
                                     location,
                                 ))
                     {
+                        // Go has no test for a circle of constants, and its stack
+                        // overflows. In a store the statements of a file can come
+                        // in an order that Go does not have, and then an import
+                        // that Go finds circular leads into such a circle.
+                        if self.has_frames() && self.constant_depth >= MOST_CONSTANTS {
+                            self.reach_limit();
+                            return new_result(None, false, false, false);
+                        }
+                        self.constant_depth += 1;
                         let result = self.evaluate(declaration.initializer(), declaration);
+                        self.constant_depth -= 1;
                         if location.is_some()
                             && get_source_file_of_node(location)
                                 != get_source_file_of_node(declaration)

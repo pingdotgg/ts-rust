@@ -31,6 +31,7 @@ use crate::prelude::*;
 use goport_cell::fact::Fact;
 use goport_cell::index::IndexTable;
 use goport_cell::list::Word;
+use goport_cell::writers::allow;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 // ── Records ───────────────────────────────────────────────────────────
@@ -599,6 +600,44 @@ node_records! {
     enum_member_links, find_enum_member_links: EnumMemberLinks;
 }
 
+// Fast paths for the facts that are read most. `None`: look again with the
+// full read. PERF: they have no call, so a function that is only such a read
+// and a call of its slow part needs no stack frame.
+impl Checker {
+    /// `get(value_symbol_links(symbol).resolved_type())`.
+    #[inline(always)]
+    pub(crate) fn known_type_of_symbol(&self, symbol: SymbolId) -> Option<TypeId> {
+        let links = symbol.links();
+        if links.state().plain() ^ self.links.state < HAS_ID {
+            links.resolved_type().ready()
+        } else {
+            None
+        }
+    }
+
+    /// `get(alias_symbol_links(symbol).alias_target())`.
+    #[inline(always)]
+    pub(crate) fn known_alias_target(&self, symbol: SymbolId) -> Option<SymbolId> {
+        let links = symbol.links();
+        if links.state().plain() ^ self.links.state >= CHECKER {
+            return None;
+        }
+        let first = links.extra().plain();
+        if first.kind() != AliasSymbolLinks::KIND {
+            return None;
+        }
+        AliasSymbolLinks::from_bits(first.bits())
+            .alias_target()
+            .ready()
+    }
+
+    /// `linked_symbol(node)`.
+    #[inline(always)]
+    pub(crate) fn known_symbol_of_node(&self, node: Node) -> Option<SymbolId> {
+        self.links.node_symbols.find_near(node.known_id()).ready()
+    }
+}
+
 impl Checker {
     // Go: checker/links.go:42 symbolLinkStore
     /// Go `valueSymbolLinks.Get(symbol)`. Go keys this store by the symbol's
@@ -722,7 +761,7 @@ impl Checker {
     /// Each checker of a store finds the same type.
     pub fn link_literal_type(&self, node: Node, t: TypeId) {
         let entry = self.links.node_literals.make(&self.heap, node.id());
-        entry.init(t);
+        allow(|| entry.init(t));
     }
 
     /// Go `enumMemberLinks.Get(member).value`.

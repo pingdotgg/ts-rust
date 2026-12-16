@@ -4,6 +4,8 @@
 //! `STRESS_SECONDS=1800 cargo test --release --test frames -- --ignored`
 //! With `--features stress` the threads stop at random places.
 
+#![allow(clippy::cast_possible_truncation, clippy::unused_self)]
+
 use goport_cell::fact::{Write, commit, wait_for};
 use goport_cell::frames::{Ended, FINAL, Frames, Private, Time};
 use goport_cell::heap::{Bump, raw};
@@ -106,7 +108,7 @@ impl World {
             steps: (0..random.below(5))
                 .map(|_| match random.below(15) {
                     14 => Step::Change(random.below(3)),
-                    13 if cycles && i % 4 == 0 => Step::Report,
+                    13 if cycles && i.is_multiple_of(4) => Step::Report,
                     12 => Step::Statement(random.below(facts) as u32),
                     0 => Step::Context,
                     // Mostly later facts, so not all is one cycle.
@@ -646,7 +648,7 @@ impl Thread<'_> {
     /// Runs a statement that is in no other one.
     fn outermost_statement(&mut self) {
         let facts = self.world.slots.len();
-        let asks: Vec<_> = (0..1 + self.random.below(4))
+        let asks: Vec<_> = (0..=self.random.below(4))
             .map(|_| self.random.below(facts) as u32)
             .collect();
         for thing in self.statement(&asks) {

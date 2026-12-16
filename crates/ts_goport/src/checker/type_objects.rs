@@ -82,6 +82,7 @@ macro_rules! kind_fields {
                     goport_cell::load_field!($ty, self.bits(), $offset $(, $lazy)?)
                 }
                 #[inline(always)]
+                #[cfg_attr(debug_assertions, track_caller)]
                 pub fn $set(self, value: $ty) {
                     debug_assert!($offset < self.kind().bytes(), "{:?} has no {}", self.kind(), stringify!($get));
                     goport_cell::store_field!($ty, self.bits(), $offset, value $(, $lazy)?);

@@ -16,6 +16,7 @@
 //! - a use of a private member in another file counts only when Go checks
 //!   that file first, with the same checker (`ForeignNodes::hidden_uses`).
 
+use crate::effect::RelationError;
 use crate::prelude::*;
 use goport_cell::index_map::Entry;
 use goport_cell::list::Word;
@@ -29,15 +30,20 @@ pub struct FileJob {
     pub deferred_diagnostic_callbacks: Vec<Rc<dyn Fn(&mut Checker)>>,
     pub renamed_binding_elements_in_types: Vec<Node>,
     pub reported_unreachable_nodes: FxIndexSet<Node>,
-    /// Go `AssertionLinks.exprType`, for the deferred check. No fact: a call
-    /// checks its arguments more than once, and the last type stays.
-    pub asserted_types: FxHashMap<Node, TypeId>,
+    /// Go `AssertionLinks.exprType`, for `check_assertion_deferred`: the last
+    /// type of the expression that was found. It can come from an inference
+    /// that runs. So another thread of a store must not see it.
+    pub assertion_types: FxHashMap<Node, TypeId>,
     /// The number of errors before each check.
     checked: FxIndexMap<(Once, u32), usize>,
     /// How many errors the job has given in all files that are checked.
     pub(crate) errors: usize,
     /// Go `sourceFileLinks`.
     files: FxHashMap<Node, SourceFileLinks>,
+    /// Effect-TS/tsgo patches 002 and 004 `SourceFileLinks.relationErrors`:
+    /// the relation errors of each source file, for Effect rules. Kept only
+    /// when the program has Effect diagnostics options.
+    pub relation_errors: FxHashMap<Node, Vec<RelationError>>,
     /// How many of the nodes in `ForeignNodes` this job has.
     taken: usize,
     /// How to take back each change of a running computation, in a store.
@@ -66,6 +72,8 @@ enum Undo {
     Check,
     /// The requested and the missing helpers of the file.
     Helpers(Node, ExternalEmitHelpers, ExternalEmitHelpers),
+    /// A new relation error in the file.
+    RelationError(Node),
 }
 
 /// A check that runs once for each symbol or node.
@@ -90,6 +98,9 @@ pub(crate) enum Once {
     Node,
     /// Go `NodeLinks.hasReportedStatementInAmbientContext`.
     AmbientStatement,
+    /// Not in Go, and no check: the job has asked for the variances of the
+    /// symbol before those of the other types of its group.
+    Variances,
     /// The signature of a function expression (checker.go:10430).
     Signature,
 }
@@ -206,6 +217,9 @@ impl FileJob {
                     links.requested_external_emit_helpers = requested;
                     links.missing_external_emit_helpers = missing;
                 }
+                Undo::RelationError(file) => {
+                    self.relation_errors.entry(file).or_default().pop();
+                }
             }
         }
         self.diagnostics.truncate(kept);
@@ -228,6 +242,7 @@ impl Checker {
     /// The job ends. Nothing that only this job can know stays in the checker.
     pub(crate) fn end_file(&mut self) {
         self.job = FileJob::default();
+        self.open_variances = OpenVariances::default();
         self.frames.drop_private_values();
         // These memos can have types of the private values.
         self.flow_type_cache.clear();
@@ -270,6 +285,11 @@ impl Checker {
                 false
             }
         }
+    }
+
+    /// `first_check` was called before. A read, so it leaves no note.
+    pub(crate) fn has_checked(&self, check: Once, object: impl Word) -> bool {
+        self.job.checked.contains_key(&(check, object.to_bits()))
     }
 
     /// Go `sourceFileLinks.Get(file)`.
@@ -321,6 +341,18 @@ impl Checker {
         let at = self.job.diagnostics.position(diagnostic)?;
         self.log_more_text(at);
         Some(self.job.diagnostics.at_mut(at))
+    }
+
+    /// Keeps a relation error in `file` for the Effect rules.
+    // They run in the job of the file. So it must compute the fact itself, also
+    // when nothing reports the error.
+    pub(crate) fn add_relation_error(&mut self, file: Node, error: RelationError) {
+        if !crate::program::skip_type_checking(file, false) {
+            self.only_for_job();
+        }
+        let errors = self.job.relation_errors.entry(file);
+        errors.or_default().push(error);
+        self.log_change(Undo::RelationError(file));
     }
 
     fn log_more_text(&mut self, at: usize) {
@@ -389,15 +421,16 @@ impl Checker {
     }
 
     /// The job of the file of `node` has ended, and it did not check `node`.
-    // `take_foreign_nodes` says why this cannot be. The program is checked
-    // again then, because an error can be lost.
+    // It has the same facts, so the running computation has another answer than
+    // that job: in a cycle, a call can be right for one and wrong for the other
+    // (`m0.f0(m3.c2)` in area8/programs/late-call). No fact that brings such a
+    // node may be public: then its file must have checked it.
     #[cold]
     fn come_late(&self, node: Node) {
         // The job checks each type node where it is. Others leave the ones of
         // another file to its job (`check_source_element`).
         if !is_type_node(node) {
-            debug_assert!(false, "a node came after the end of its file");
-            self.stop_workers("a node came after the end of its file");
+            self.never_final();
         }
     }
 
@@ -437,7 +470,7 @@ impl Checker {
     /// all of its nodes, and it gives them away.
     // A thread adds a node before it publishes the fact that needs the check.
     // So the job, which has all facts of its statements now, finds each node
-    // that it did not add itself.
+    // that it did not add itself. Another node comes late (`come_late`).
     pub(crate) fn take_foreign_nodes(&mut self, file: Node) -> bool {
         let Some(foreign) = self.foreign_nodes.get().cloned() else {
             return false;

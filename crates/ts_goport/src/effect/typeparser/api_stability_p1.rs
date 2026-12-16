@@ -150,7 +150,7 @@ impl TypeParser<'_> {
         if key.id == 0 {
             return 0;
         }
-        if let Some(&tag) = self.links().table.get(&key) {
+        if let Some(&tag) = self.links().table_of(key.topic).get(&key) {
             return tag;
         }
         let mut found = ApiStabilityDependency::default();
@@ -180,7 +180,7 @@ impl TypeParser<'_> {
             links.tags.push(found);
             tag = links.tags.len() as u32;
         }
-        links.table.insert(key, tag);
+        links.table_of(key.topic).insert(key, tag);
         tag
     }
 

@@ -23,6 +23,7 @@ use goport_cell::map::HMap;
 use goport_cell::once::LazyLock;
 use goport_cell::shared::PairMap;
 use goport_cell::store_only::StoreOnly;
+use std::cell::Cell;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -807,15 +808,15 @@ pub struct Checker {
     /// Fast mode (`program/fast_check.rs`), not in Go. True when a limit
     /// decided a result since the check of the current file started, or would
     /// in a checker that knew less (`Checker::reach_limit`).
-    pub limit_decides: bool,
+    pub limit_decides: Cell<bool>,
     /// As `limit_decides`: the first file that asked for a value decided a
     /// result (`Checker::first_decides`).
     pub first_file_decides: bool,
     /// As `limit_decides`: a value needed itself, so its type depends on
     /// where the cycle started (`Checker::cycle_decides`).
     pub cycle_decides: bool,
-    /// As `cycle_decides`: the tables that
-    /// `get_resolved_members_or_exports_of_symbol` makes now.
+    /// The tables that `get_resolved_members_or_exports_of_symbol` makes now,
+    /// for `cycle_decides` and `merge_can_follow`.
     pub open_tables: Vec<(SymbolId, MembersOrExportsResolutionKind)>,
     /// Not in Go. True when nobody needs the result of the running check of
     /// all files any more (`fast_check::Pass`).
@@ -839,6 +840,9 @@ pub struct Checker {
     /// most 100, Go's limit, and always 100 without that rule.
     pub deepest_instantiation: usize,
     pub conditional_constraint_depth: u32,
+    /// Not in Go: how many constants `evaluate_entity` evaluates now, each one
+    /// for the one before.
+    pub constant_depth: u32,
     /// PERF (constvar1, not in Go): see `ConstTypeVariableMemo`.
     pub(crate) const_type_variable_memo: crate::checker::checker_p15::ConstTypeVariableMemo,
     pub inline_level: i32,
@@ -862,6 +866,9 @@ pub struct Checker {
     /// `get_base_types` that run now. A member table can be incomplete, or the
     /// end of the call can replace it.
     pub members_in_progress: u32,
+    /// Not in Go: in a store, the types whose members are in work, and what
+    /// gets their members (`start_type_members`). The innermost is last.
+    pub open_members: Vec<(TypeId, ResolvedMembers)>,
     pub resolving_explicit_type_of_symbol: FxHashMap<SymbolId, Time>,
     pub symbol_table_alias_cache: FxHashMap<SymbolTableID, Vec<SymbolId>>,
     pub class_expression_name_tables: FxHashMap<Node, SymbolTable>,
@@ -904,9 +911,14 @@ pub struct Checker {
     pub(crate) constraint_cycle: usize,
     pub resolution_start: i32,
     pub variance_stack: Vec<VarianceStackEntry>,
+    /// Where the stack of Go starts: Go takes an empty one when it starts a
+    /// circular computation again.
+    pub variance_start: usize,
     /// Fast mode: the types whose variances the outermost computation of the
-    /// stack has found so far (`share_variances`).
-    pub variance_group: Vec<SymbolId>,
+    /// stack has found so far (`share_variances`, `settle_variances`).
+    pub variance_group: Vec<VarianceStackEntry>,
+    /// In a store: what the variances need beside this stack.
+    pub(crate) open_variances: OpenVariances,
     #[cfg(debug_assertions)]
     pub(crate) recheck: Option<Box<super::recheck::Recheck>>,
     pub call_resolution_stack: Vec<Node>,
@@ -1027,10 +1039,6 @@ pub struct Checker {
     /// Effect-TS/tsgo patch 023 `EffectLinks`: the Effect type parser caches
     /// (`effect::typeparser`). None until a rule first runs.
     pub effect_links: Option<Box<crate::effect::typeparser::EffectLinks>>,
-    /// Effect-TS/tsgo patches 002 and 004 `SourceFileLinks.relationErrors`:
-    /// the relation errors of each source file, for Effect rules. Kept only
-    /// when the program has Effect diagnostics options.
-    pub effect_relation_errors: FxHashMap<Node, Vec<crate::effect::RelationError>>,
     /// Rust-only: the work stack of `check_binary_like_expression` (issue
     /// #99). Go checks each operand that is a BinaryExpression by
     /// recursion; here it gets a frame. Empty between checks, and it keeps
@@ -1072,6 +1080,10 @@ impl Checker {
             errors,
             foreign_nodes,
         } = start;
+        // The start has these nodes when it is over.
+        if foreign_nodes.is_some() {
+            goport_cell::writers::begin();
+        }
         let [
             subtype_relation,
             strict_subtype_relation,
@@ -1094,7 +1106,7 @@ impl Checker {
             found_base_types: Vec::new(),
             open_iifes: Vec::new(),
             total_instantiation_count: 0,
-            limit_decides: false,
+            limit_decides: Cell::new(false),
             first_file_decides: false,
             cycle_decides: false,
             open_tables: Vec::new(),
@@ -1105,6 +1117,7 @@ impl Checker {
             instantiation_stack: Vec::new(),
             deepest_instantiation: 100,
             conditional_constraint_depth: 0,
+            constant_depth: 0,
             const_type_variable_memo: Default::default(),
             inline_level: 0,
             serialization_level: 0,
@@ -1119,6 +1132,7 @@ impl Checker {
             resolved_specifiers: FxHashMap::default(),
             applicable_index_infos: FlatMap::default(),
             members_in_progress: 0,
+            open_members: Vec::new(),
             resolving_explicit_type_of_symbol: FxHashMap::default(),
             symbol_table_alias_cache: FxHashMap::default(),
             class_expression_name_tables: FxHashMap::default(),
@@ -1141,7 +1155,9 @@ impl Checker {
             constraint_cycle: usize::MAX,
             resolution_start: 0,
             variance_stack: Vec::new(),
+            variance_start: 0,
             variance_group: Vec::new(),
+            open_variances: OpenVariances::default(),
             #[cfg(debug_assertions)]
             recheck: None,
             call_resolution_stack: Vec::new(),
@@ -1210,7 +1226,6 @@ impl Checker {
             inference_heap: Bump::new(),
             tracer: None,
             effect_links: None,
-            effect_relation_errors: FxHashMap::default(),
             binary_frames: Vec::new(),
         }
     }
@@ -1221,6 +1236,7 @@ impl Checker {
 
     /// `store`: more checkers can go on after its start (`Checker::start`).
     pub(crate) fn first(checker_index: usize, store: bool) -> Checker {
+        goport_cell::writers::end();
         bind_all();
         let program = prog();
         let files: Vec<Node> = program.source_files().map(|f| f.root).collect();
