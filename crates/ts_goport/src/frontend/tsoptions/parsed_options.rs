@@ -5,7 +5,7 @@ use crate::contentmapper::Mapper;
 use crate::frontend::prelude::*;
 
 // Go: tsoptions/parsedoptions.go:11 ParsedOptions
-// PORT: Go `*CompilerOptions` is `Rc<CompilerOptions>`, so copies of the
+// PORT: Go `*CompilerOptions` is `Arc<CompilerOptions>`, so copies of the
 // struct share it like Go pointers do. Go `*TypeAcquisition` is an
 // `Option`. Go `[]*ProjectReference` is `Option<Vec<ProjectReference>>`:
 // `None` is Go nil (no `references` in the config) and `Some(vec![])` is
@@ -18,7 +18,7 @@ use crate::frontend::prelude::*;
 // equal there.
 #[derive(Clone, Debug, Default)]
 pub struct ParsedOptions {
-    pub compiler_options: Rc<CompilerOptions>,
+    pub compiler_options: Arc<CompilerOptions>,
     pub type_acquisition: Option<TypeAcquisition>,
 
     pub file_names: Vec<String>,

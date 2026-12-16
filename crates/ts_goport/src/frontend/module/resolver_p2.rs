@@ -774,7 +774,7 @@ impl ResolutionState<'_> {
         extensionless: &str,
         resolved_using_ts_extension: bool,
     ) -> Option<Resolved> {
-        let file_name = format!("{extensionless}{extension}");
+        let file_name = frees(format!("{extensionless}{extension}"));
         let (path, ok) = self.try_file(&file_name);
         if ok {
             return Some(Resolved {
@@ -801,7 +801,13 @@ impl ResolutionState<'_> {
             .unwrap_or_default()
             .is_empty()
         {
-            return (file_name.to_string(), self.try_file_lookup(file_name));
+            // Go returns the name also when there is no such file. No caller
+            // reads it then.
+            return if self.try_file_lookup(file_name) {
+                (file_name.to_string(), true)
+            } else {
+                (String::new(), false)
+            };
         }
 
         let ext = try_get_extension_from_path(file_name);
@@ -817,7 +823,7 @@ impl ResolutionState<'_> {
                 return (path, true);
             }
         }
-        (file_name.to_string(), false)
+        (String::new(), false)
     }
 
     // Go: module/resolver.go:1810 tryFileLookup
@@ -1110,7 +1116,7 @@ impl ResolutionState<'_> {
         &mut self,
         package_directory: &str,
     ) -> Option<Arc<InfoCacheEntry>> {
-        let package_json_path = combine_paths(package_directory, &["package.json"]);
+        let package_json_path = frees(combine_paths(package_directory, &["package.json"]));
 
         if let Some(existing) = self
             .resolver
@@ -1122,7 +1128,7 @@ impl ResolutionState<'_> {
                 trace_write!(
                     self,
                     diag::File_0_exists_according_to_earlier_cached_lookups,
-                    package_json_path
+                    &*package_json_path
                 );
                 return Some(existing.with_package_directory(package_directory));
             } else {
@@ -1130,7 +1136,7 @@ impl ResolutionState<'_> {
                     trace_write!(
                         self,
                         diag::File_0_does_not_exist_according_to_earlier_cached_lookups,
-                        package_json_path
+                        &*package_json_path
                     );
                 }
                 return None;
@@ -1140,13 +1146,13 @@ impl ResolutionState<'_> {
         let directory_exists = self.resolver.host.fs().directory_exists(package_directory);
         if directory_exists && self.resolver.host.fs().file_exists(&package_json_path) {
             // Ignore error
-            let (contents, _) = self.resolver.host.fs().read_file(&package_json_path);
+            let contents = frees(self.resolver.host.fs().read_file(&package_json_path).0);
             // PORT: Go `packagejson.Parse` returns zero `Fields` and an error for an invalid file.
             // `contents` is the port form of the Go text; Go parses its bytes.
             let parsed = crate::frontend::packagejson::parse(&go_string_bytes(&contents));
             let parseable = parsed.is_ok();
             let package_json_content = parsed.unwrap_or_default();
-            trace_write!(self, diag::Found_package_json_at_0, &package_json_path);
+            trace_write!(self, diag::Found_package_json_at_0, &*package_json_path);
             let result = Arc::new(InfoCacheEntry {
                 package_directory: package_directory.to_string(),
                 directory_exists: true,
@@ -1164,7 +1170,7 @@ impl ResolutionState<'_> {
             return Some(result.with_package_directory(package_directory));
         } else {
             if directory_exists {
-                trace_write!(self, diag::File_0_does_not_exist, &package_json_path);
+                trace_write!(self, diag::File_0_does_not_exist, &*package_json_path);
             }
             let stored = self.resolver.package_json_info_cache.set(
                 &package_json_path,
@@ -1528,7 +1534,7 @@ impl DefaultResolver {
     // Go: module/resolver.go:1991 getParsedPatternsForPaths
     pub fn get_parsed_patterns_for_paths(
         &self,
-        compiler_options: &Rc<CompilerOptions>,
+        compiler_options: &Arc<CompilerOptions>,
     ) -> Rc<ParsedPatterns> {
         self.caches.parsed_patterns_for_paths.get(compiler_options)
     }
@@ -1722,7 +1728,7 @@ pub fn resolve_config(
 ) -> ResolvedModule {
     let resolver = new_resolver(ResolverOptions {
         host: Some(host),
-        compiler_options: Some(Rc::new(CompilerOptions {
+        compiler_options: Some(Arc::new(CompilerOptions {
             module_resolution: ModuleResolutionKind::NODE_NEXT,
             ..Default::default()
         })),

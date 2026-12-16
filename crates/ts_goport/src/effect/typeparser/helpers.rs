@@ -56,9 +56,28 @@ impl TypeParser<'_> {
     pub fn resolve_aliased_symbol(&mut self, mut sym: SymbolId) -> SymbolId {
         let c = &mut *self.checker;
         while sym.is_some() && sym.flags().intersects(SymbolFlags::ALIAS) {
-            sym = c.get_aliased_symbol(sym);
+            let target = c.get_aliased_symbol(sym);
+            // A name that is exported two times. Go does not end here.
+            if target == sym {
+                break;
+            }
+            sym = target;
         }
         sym
+    }
+
+    /// The type of `node`, or a member of it, has a `_tag`.
+    pub fn has_tag(&mut self, node: Node) -> bool {
+        let owner = self.get_type_at_location(node);
+        if owner.is_nil() {
+            return false;
+        }
+        let mut owners = vec![owner];
+        owners.extend(self.unroll_union_members(owner));
+        let checker = &mut self.checker;
+        owners
+            .into_iter()
+            .any(|t| t.is_some() && checker.get_property_of_type_exported(t, "_tag").is_some())
     }
 
     /// ResolveToGlobalSymbol follows aliases and up to two simple variable indirections

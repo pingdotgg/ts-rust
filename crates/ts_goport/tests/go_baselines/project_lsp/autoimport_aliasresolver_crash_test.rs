@@ -82,7 +82,7 @@ fn alias_resolver_with_type_error() -> (Rc<AliasResolver>, Node) {
     // Go: module.NewResolver(module.ResolverOptions{Host: host, CompilerOptions: core.EmptyCompilerOptions})
     let resolver = module::new_resolver(module::ResolverOptions {
         host: Some(resolution_host),
-        compiler_options: Some(Rc::new(CompilerOptions::default())),
+        compiler_options: Some(Arc::new(CompilerOptions::default())),
         ..Default::default()
     });
     let r = new_alias_resolver(
