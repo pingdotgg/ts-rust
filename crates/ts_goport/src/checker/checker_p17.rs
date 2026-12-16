@@ -418,7 +418,13 @@ impl Checker {
         if is_string_literal_like(module_reference_expression) {
             // ts#63915, Go N' checker.go:15418: a source phase import has no
             // module symbol.
-            if is_source_phase_import(module_reference_expression.parent()) {
+            let parent = module_reference_expression.parent();
+            if parent.is_nil() {
+                // The copy of an import type has no parent yet when it is
+                // printed. Go reads `node.Kind`.
+                crate::core::go_nil_dereference_at(0x0);
+            }
+            if is_source_phase_import(parent) {
                 return SymbolId::NIL;
             }
             return self.resolve_external_module(
