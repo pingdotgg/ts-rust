@@ -26,6 +26,7 @@
 
 use crate::checker::utilities_p1::get_sort_order_flags;
 use crate::prelude::*;
+use goport_cell::writers::allow;
 use smallvec::SmallVec;
 use std::cell::{Cell, RefCell};
 
@@ -197,7 +198,7 @@ impl Checker {
             for t in union.types() {
                 includes |= self.includes_of_union_member(t);
             }
-            union.set_member_includes(includes);
+            allow(|| union.set_member_includes(includes));
         }
         includes
     }

@@ -2719,7 +2719,12 @@ fn checker_count_of(
         // PORT: not in Go (fastmode1): fast mode's count.
         checker_count = crate::fast_mode::checker_count(size()) as i64;
     }
-    checker_count.min(files as i64).min(256).max(1) as usize
+    limit_checkers(checker_count, files)
+}
+
+/// The count of Go for a program that wants `count` checkers.
+fn limit_checkers(count: i64, files: usize) -> usize {
+    count.min(files as i64).min(256).max(1) as usize
 }
 
 // Go: compiler/checkerpool.go:367 createCheckers
@@ -2779,7 +2784,6 @@ pub(crate) fn uses_store() -> bool {
         && !options.diagnostics.is_true()
         && !options.extended_diagnostics.is_true()
         && crate::tracing::get().is_none()
-        && crate::effect::rulerunner::enabled_options(options).is_none()
 }
 
 /// PORT: not in Go. Ends the checkers of the current program and makes new
@@ -2788,6 +2792,7 @@ fn restart_checkers() {
     // The workers of a store use the objects of each other, so none can go
     // while one still checks a file.
     for_each_checker_parallel(|_, _| ());
+    goport_cell::writers::stop();
     crate::fast_mode::check_as_go();
     let id = prog().id;
     let pool = POOLS.with(|pools| pools.borrow_mut().remove(&id));
@@ -3240,7 +3245,7 @@ impl PendingCheckerGroup {
     /// position (see `for_each_checker_group_do`).
     fn wait(self) -> Vec<Vec<Diagnostic>> {
         if let Some((pass, cb)) = self.pass {
-            return pass.wait().unwrap_or_else(|| {
+            return pass.wait(cb).unwrap_or_else(|| {
                 restart_checkers();
                 for_each_checker_group_do(&self.files, cb)
             });

@@ -183,7 +183,8 @@ pub(super) fn with_node_memory<R>(memory: &mut NodeMemory, f: impl FnOnce() -> R
     let heap = NodeHeap(Rc::new(memory.take()));
     let _back = GiveBack(memory, heap.clone());
     let _scope = heap.enter();
-    f()
+    // The memory of a file: a lock keeps the threads apart.
+    goport_cell::writers::allow(f)
 }
 
 /// The new synthetic nodes of this thread go to the memory of the thread

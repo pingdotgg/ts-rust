@@ -33,10 +33,9 @@ fi
 
 rustflags="${WASM_RUSTFLAGS:-}"
 cargo_args=(--profile "$profile" -p ts_wasm --lib)
-# The link keeps the function names: order-functions.mjs and the check for
-# compiler_builtins need them. Only the final crate gets the flag: a profile
-# change would change every crate's hash, so every symbol name and some of
-# the code.
+# The link keeps the function names: the check for compiler_builtins needs
+# them. Only the final crate gets the flag: a profile change would change
+# every crate's hash, so every symbol name and some of the code.
 link_args=(-Cstrip=debuginfo -Clink-arg=--fatal-warnings)
 target=wasm32-wasip1
 tmp="$(mktemp -d)"
@@ -153,20 +152,19 @@ fi
 if [[ "$opt" == none ]]; then
   cp "$built" "$out"
 else
-  # The order of the functions changes the compressed size a lot: at
-  # 107d120d the order below saves 40 KB raw, 96 KB gzip and 22 KB brotli
-  # (see order-functions.mjs). wasm-opt --reorder-functions made it worse.
-  # 1. hide: names that keep wasm-opt's code the same as with no names.
-  # 2. wasm-opt -g: optimize, and keep those names.
-  # 3. key: name each function with its position in the new order.
+  # The order of the functions changes the compressed size a lot (see
+  # order-functions.mjs). wasm-opt --reorder-functions made it worse.
+  # 1. strip: wasm-opt's choices depend on the function names.
+  # 2. wasm-opt: optimize.
+  # 3. order: name each function with its position in the new order.
   # 4. Reorder, and strip the names. -s 2 runs no pass, but lets the writer
   #    optimize the stack IR as the -Oz run did (else about 8 KB larger).
-  node "$repo/scripts/wasm/order-functions.mjs" hide "$built" "$tmp/hidden.wasm"
+  node "$repo/scripts/wasm/order-functions.mjs" strip "$built" "$tmp/stripped.wasm"
   # shellcheck disable=SC2086
-  wasm-opt $opt "${features[@]}" -g "$tmp/hidden.wasm" -o "$tmp/opt.wasm"
-  node "$repo/scripts/wasm/order-functions.mjs" key "$tmp/opt.wasm" "$built" "$tmp/keyed.wasm"
+  wasm-opt $opt "${features[@]}" "$tmp/stripped.wasm" -o "$tmp/opt.wasm"
+  node "$repo/scripts/wasm/order-functions.mjs" order "$tmp/opt.wasm" "$tmp/ordered.wasm"
   wasm-opt -s 2 --reorder-functions-by-name "${features[@]}" --strip-debug --strip-producers \
-    "$tmp/keyed.wasm" -o "$out"
+    "$tmp/ordered.wasm" -o "$out"
 fi
 
 # The module must not hold a mapped build path (see remaps above).

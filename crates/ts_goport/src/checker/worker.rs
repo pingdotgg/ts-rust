@@ -166,7 +166,8 @@ impl Checker {
         let nodes = ForeignNodes::new(self.program, &self.job);
         self.foreign_nodes = StoreOnly::new(true, || Arc::new(nodes));
         self.end_file();
-        self.job = FileJob::with_errors(self.start_errors.iter());
+        self.job = FileJob::with_errors(self.start_errors.iter().cloned());
+        self.heap.give_to_all();
     }
 }
 

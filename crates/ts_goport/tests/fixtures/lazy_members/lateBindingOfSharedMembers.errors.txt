@@ -1,0 +1,17 @@
+lateBindingOfSharedMembers.ts(13,64): error TS2687: All declarations of '[kb]' must have identical modifiers.
+lateBindingOfSharedMembers.ts(13,64): error TS2717: Subsequent property declarations must have the same type.  Property '[kb]' must be of type 'T', but here has type 'T | undefined'.
+lateBindingOfSharedMembers.ts(14,61): error TS2687: All declarations of '[kb]' must have identical modifiers.
+lateBindingOfSharedMembers.ts(14,61): error TS2717: Subsequent property declarations must have the same type.  Property '[kb]' must be of type 'T', but here has type 'T | undefined'.
+lateBindingOfSharedMembers.ts(15,64): error TS2687: All declarations of '[kb]' must have identical modifiers.
+lateBindingOfSharedMembers.ts(15,64): error TS2717: Subsequent property declarations must have the same type.  Property '[kb]' must be of type 'T', but here has type 'T | undefined'.
+lateBindingOfSharedMembers.ts(16,53): error TS2428: All declarations of 'Pattern' must have identical type parameters.
+lateBindingOfSharedMembers.ts(16,66): error TS2687: All declarations of '[kb]' must have identical modifiers.
+lateBindingOfSharedMembers.ts(16,66): error TS2717: Subsequent property declarations must have the same type.  Property '[kb]' must be of type 'T', but here has type 'T | undefined'.
+lateBindingOfSharedMembers.ts(20,33): error TS2741: Property 'x' is missing in type '{ c: string; }' but required in type 'Typed<number>'.
+lateBindingOfSharedMembers.ts(21,7): error TS2741: Property 'x' is missing in type '{ c: string; }' but required in type 'Two<string, string>'.
+lateBindingOfSharedMembers.ts(22,7): error TS2741: Property 'x' is missing in type '{ c: string; }' but required in type 'Again<string>'.
+lateBindingOfSharedMembers.ts(23,7): error TS2741: Property 'x' is missing in type '{ c: string; }' but required in type 'Pattern<string, string>'.
+lateBindingOfSharedMembers.ts(24,36): error TS2322: Type 'Two<string>' is not assignable to type '{ x: string; }'.
+  Property 'x' is optional in type 'Two<string>' but required in type '{ x: string; }'.
+lateBindingOfSharedMembers.ts(24,45): error TS2322: Type 'Pattern<string, string>' is not assignable to type '{ x: string; }'.
+  Property 'x' is optional in type 'Pattern<string, string>' but required in type '{ x: string; }'.

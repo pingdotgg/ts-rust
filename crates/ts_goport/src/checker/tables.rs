@@ -22,6 +22,7 @@ use goport_cell::list::Word;
 use goport_cell::map::HMap;
 use goport_cell::shared::{HandleSet, pair};
 use goport_cell::store_only::StoreOnly;
+use goport_cell::writers::allow;
 use std::hash::Hash;
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
@@ -248,7 +249,7 @@ impl Instantiations {
         let entry = entry(&shared.entries, heap, key.words(), NIL);
         if depth > 0 {
             // Before the value, so who finds that finds this.
-            entry.set_depth(u32::from(depth));
+            allow(|| entry.set_depth(u32::from(depth)));
         }
         Some(entry.value())
     }

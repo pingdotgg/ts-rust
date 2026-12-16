@@ -2125,7 +2125,7 @@ impl Path {
 
 // Go: tspath/path.go:1180 HasExtension
 pub fn has_extension(file_name: &str) -> bool {
-    get_base_file_name(file_name).contains('.')
+    get_base_file_name_from_normalized(&normalize_slashes_cow(file_name)).contains('.')
 }
 
 // Go: tspath/path.go:1184 SplitVolumePath
