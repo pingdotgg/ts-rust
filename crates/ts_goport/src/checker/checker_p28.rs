@@ -1352,9 +1352,11 @@ impl Checker {
         // The includes of the first creator can hold a type that it removed
         // from the list. Then Go misses these flags (checker.go:26331).
         if self.shared_rules.creators {
-            let mut includes = TypeFlags::NONE;
-            for &t in types {
-                includes |= self.includes_of_union_member(t);
+            // The two flags need no more of `includes_of_union_member`.
+            let flags = types.iter().fold(TypeFlags::NONE, |all, t| all | t.flags());
+            let mut includes = flags & TypeFlags::INCLUDES_MASK;
+            if flags.intersects(TypeFlags::INSTANTIABLE) {
+                includes |= TypeFlags::INCLUDES_INSTANTIABLE;
             }
             precomputed_object_flags = union_object_flags(includes);
         }
