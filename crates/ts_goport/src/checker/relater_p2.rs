@@ -47,6 +47,9 @@ pub(crate) struct OpenVariances {
     pub(super) has_failed: bool,
     /// The last test has read unfinished state from before it.
     pub(super) reads_older: bool,
+    /// The oldest open variances that the tests of the running proof have read
+    /// (`VarianceStackEntry::time`), or `FINAL`.
+    tests_low: Time,
     /// The ends of the order gave no proof: each comparison has to say itself if
     /// the order matters (`Checker::settle_doubt`).
     settles_each: bool,
@@ -77,6 +80,17 @@ pub(crate) enum OrderTest {
 
 /// A comparison with fewer instantiations is small.
 pub(super) const SMALL: u32 = 4_000;
+
+/// What `Checker::settle_variances` gives: a computation in place of the one
+/// that has computed the variances.
+enum Settled {
+    /// It has them.
+    Done(Frame),
+    /// The same, but they are open until those of an outer circle are known.
+    Inner(Frame),
+    /// It has nothing: `Checker::settle_each_variance` has to compute them again.
+    Again(Frame),
+}
 
 /// The variances of `symbol` depend on the order of the types.
 #[derive(Clone, Copy)]
@@ -1228,8 +1242,12 @@ impl Checker {
                             about_markers,
                         );
                         frame = match settled {
-                            Ok(frame) => frame,
-                            Err(frame) => {
+                            Settled::Done(frame) => frame,
+                            Settled::Inner(frame) => {
+                                self.open_variances.answers.extend(answers);
+                                frame
+                            }
+                            Settled::Again(frame) => {
                                 return self.settle_each_variance(frame, symbol, type_parameters);
                             }
                         };
@@ -1430,6 +1448,10 @@ impl Checker {
     /// So each file has to find out itself.
     fn sees_open_variances(&mut self, symbol: SymbolId) {
         let open = (self.variance_stack.iter()).rfind(|entry| entry.symbol == symbol);
+        if let Some(open) = open {
+            let low = &mut self.open_variances.tests_low;
+            *low = open.time.min(*low);
+        }
         let resolution = self.type_resolutions.last();
         if let (Some(open), Some(resolution)) = (open, resolution)
             && resolution.time > open.time
@@ -1557,8 +1579,7 @@ impl Checker {
     }
 
     /// Before the variances of a circle of types go out. `frame` has computed
-    /// them, and `first` was asked first. Gives back a computation in place of
-    /// `frame`, with the variances in it.
+    /// them, and `first` was asked first.
     ///
     /// Go gives a type whose variances are open the largest answer ("related").
     /// It starts a circle again from its smallest symbol, but only at the first
@@ -1567,7 +1588,7 @@ impl Checker {
     /// but `VarianceLinks::first` says for whom they are right.
     ///
     /// `has_question`: the order of the types decides something in them. When
-    /// they can be other ones in another order, this fails and gives `frame` back.
+    /// they can be other ones in another order, they are computed again.
     /// `has_changed`: see `change_answers`. `about_markers`: what this computation
     /// has said about marker types.
     fn settle_variances(
@@ -1579,7 +1600,7 @@ impl Checker {
         has_question: bool,
         has_changed: bool,
         mut about_markers: MarkerAnswers,
-    ) -> Result<Frame, Frame> {
+    ) -> Settled {
         let asked_first = first;
         let mut seen = FxHashSet::default();
         let slot = |c: &Self, it: &VarianceStackEntry| c.find_variance_links(it.symbol).variances();
@@ -1597,12 +1618,18 @@ impl Checker {
         };
         let outer_rows = std::mem::take(&mut self.open_variances.read_rows);
         let outer_needed = std::mem::take(&mut self.open_variances.needed);
+        let outer_low = std::mem::replace(&mut self.open_variances.tests_low, FINAL);
+        // This circle needed nothing from outside. But a test has read variances
+        // that are open there, so in another order it is a part of that circle.
+        let open = self.variance_stack.last().map_or(0, |it| it.time);
+        let is_inner = |c: &Self| c.open_variances.tests_low <= open;
         let mut is_proved = self.prove_variances(tests(self));
-        if !is_proved {
+        if !is_proved && !is_inner(self) {
             if has_question {
                 self.open_variances.read_rows = outer_rows;
                 self.open_variances.needed = outer_needed;
-                return Err(self.begin());
+                self.open_variances.tests_low = outer_low;
+                return Settled::Again(self.begin());
             }
             is_proved = is_proved_with(self);
         }
@@ -1610,12 +1637,37 @@ impl Checker {
         // Few groups need this. A large one takes too long: 20 ms for 17 types
         // of a table library, 200 ms for 27 of a server.
         let mut pairs_after = Vec::new();
-        if !is_proved && !has_changed && group.len() <= 20 {
+        if !is_proved && !has_changed && group.len() <= 20 && !is_inner(self) {
             for (it, is_right) in group.iter().zip(&mut right_after) {
                 let (is_same, pairs) = self.begin_with(it, group, &found, VarianceTest::First);
                 *is_right = is_same;
                 pairs_after.push(pairs);
             }
+        }
+        let is_inner = is_inner(self);
+        let tests_low = self.open_variances.tests_low;
+        self.open_variances.tests_low = tests_low.min(outer_low);
+        if is_inner {
+            self.open_variances.read_rows = outer_rows;
+            self.open_variances.needed = outer_needed;
+            self.open_variances.markers = markers;
+            self.open_variances.marker_answers.extend(about_markers);
+            if has_question {
+                self.open_variances.questions.push(OrderQuestion {
+                    symbol: first,
+                    time: self.now(),
+                    is_open: false,
+                });
+            }
+            let frame = self.begin();
+            self.depends_on(tests_low);
+            for it in pairs {
+                let _ = self.set(Related(RelationKind::Assignable, it.key), it.result);
+            }
+            for (it, &variances) in group.iter().zip(&found) {
+                let _ = self.set(slot(self, it), variances);
+            }
+            return Settled::Inner(frame);
         }
         // Has somebody asked for one of the group before? The test that begins with it
         // has an answer to that, too. (When it is another one, a file has to know if
@@ -1679,7 +1731,7 @@ impl Checker {
                 }
             }
         }
-        Ok(frame)
+        Settled::Done(frame)
     }
 
     /// What the comparisons of `markers` with each other have given.
