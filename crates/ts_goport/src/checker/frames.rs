@@ -2350,7 +2350,9 @@ impl Checker {
             if let Some(mark) = self.frames.values.mark_before(code, time) {
                 self.close_cycle(mark);
                 self.note_first(code, code);
-                self.note_first((resolution.target, resolution.property_name), code);
+                if let Some(resolution) = resolution {
+                    self.note_first((resolution.target, resolution.property_name), code);
+                }
             }
             return S::Value::from_bits(self.read_word(word));
         }
