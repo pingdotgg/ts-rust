@@ -1756,6 +1756,7 @@ impl Checker {
             if self.end_quiet_statement(&statement)
                 || !self.end_statement(statement)
                 // Nobody asks for its errors any more.
+                || is_last
                 || self.is_canceled()
             {
                 Stats::add_rounds(round);
