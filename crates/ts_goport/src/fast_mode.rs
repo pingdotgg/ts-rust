@@ -264,7 +264,9 @@ fn count_for(size: Size, cores: usize, shared: bool, store: bool) -> usize {
     };
     let useful = for_repeated_work + 4 * (size.source_nodes / size.declaration_nodes.max(1));
     let filled = (size.source_files.div_ceil(32)).max(size.source_nodes / 5000);
-    cores.min(16).min(useful).min(filled).max(4)
+    // Go has 4 checkers. A worker of a store without a CPU only waits.
+    let least = if store { cores.min(4) } else { 4 };
+    cores.min(16).min(useful).min(filled).max(least)
 }
 
 /// True when two hardware threads share a core.
@@ -316,6 +318,9 @@ mod tests {
         }
         assert_eq!(count_for(small, 6, false, false), 4);
         assert_eq!(count_for(small, 6, false, true), 6);
+        assert_eq!(count_for(small, 8, true, true), 4);
+        assert_eq!(count_for(small, 2, true, true), 2);
+        assert_eq!(count_for(small, 1, false, true), 1);
         // Few declarations: one for each thread, at most 16.
         let large = size(5_000, 10_000_000, 500_000);
         assert_eq!(count_for(large, 12, true, false), 12);

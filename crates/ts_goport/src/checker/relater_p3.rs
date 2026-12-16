@@ -1,6 +1,8 @@
 //! Port of typescript-go `checker/relater.go` lines 1827-2795.
 
 use super::checker_p32::as_strs;
+use super::relater_p2::last_parameter;
+use super::shared_rules::Doubt;
 use crate::diagnostics::Message;
 use crate::prelude::*;
 use smallvec::SmallVec;
@@ -66,7 +68,7 @@ impl Checker {
     // Go: checker/relater.go:1899 getEffectiveRestType
     pub fn get_effective_rest_type(&mut self, signature: SignatureId) -> TypeId {
         if self.signature_has_rest_parameter(signature) {
-            let last = *signature.parameters().last().expect("rest parameter");
+            let last = last_parameter(signature);
             let rest_type = self.get_type_of_symbol(last);
             if !self.is_tuple_type(rest_type) {
                 if self.is_type_any(rest_type) {
@@ -936,7 +938,7 @@ impl Checker {
         target: TypeId,
         kind: RelationKind,
     ) -> bool {
-        if crate::fast_mode::enabled() {
+        if self.is_fast() {
             return true;
         }
         let is_template = source.flags().intersects(TypeFlags::TEMPLATE_LITERAL);
@@ -1402,6 +1404,12 @@ pub struct Relater {
     pub relation_count: i32,
     /// Not in Go: the texts of `Checker::relation_text` in this run.
     pub texts: FxHashMap<(u32, u32), (u64, [String; 2])>,
+    /// Not in Go, for `Checker::settle_doubt`: the flags of the checker before
+    /// this comparison. Set in a store (`Checker::related_in_run`).
+    pub flags_before: RelationComparisonResult,
+    /// Not in Go: only the first creator of a type decides what this
+    /// comparison finds (`Checker::settle_doubt`).
+    pub doubt: Option<Box<Doubt>>,
 }
 
 // PORT: perf. Up to this many maybe keys, membership is a linear scan of
@@ -1415,6 +1423,7 @@ const MAYBE_KEYS_SET_KEEP_CAPACITY: usize = 256;
 
 // Empties the maybe keys set. Drops a large allocation instead of keeping it,
 // so an empty set never holds more than the keep capacity.
+#[inline(always)]
 fn clear_maybe_keys_set(set: &mut RelationKeySet) {
     // Clearing an empty set still costs time in its capacity.
     if set.is_empty() {
@@ -1470,6 +1479,8 @@ impl Relater {
     // PORT: perf. Replaces the `maybeKeysSet.Delete` calls and the
     // `maybeKeys[:maybeStart]` cut of Go resetMaybeStack (relater.go:3201).
     // A cut to the scan limit or less clears the set in one step.
+    // `inline(always)`: else it is a call, 0.1% of all instructions.
+    #[inline(always)]
     pub fn truncate_maybe_keys(&mut self, maybe_start: usize) {
         if maybe_start <= MAYBE_KEYS_SCAN_LIMIT {
             clear_maybe_keys_set(&mut self.maybe_keys_set);
@@ -1546,6 +1557,9 @@ impl Checker {
             overflow,
             relation_count,
             texts,
+            // The next user sets them first.
+            flags_before: _,
+            doubt,
         } = &mut *rb;
         *error_node = Node::NIL;
         *error_chain = None;
@@ -1566,6 +1580,7 @@ impl Checker {
         if !texts.is_empty() {
             *texts = FxHashMap::default();
         }
+        debug_assert!(doubt.is_none());
     }
 }
 

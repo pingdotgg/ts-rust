@@ -38,9 +38,16 @@ impl Checker {
         if outer_type_parameters.is_nil() {
             let slot;
             (slot, outer_type_parameters) = self.outer_type_parameters_of_declaration(t, target);
-            if !is_reference && self.get_final(slot).is_some() {
-                let field = target.instantiation_parameters();
-                outer_type_parameters = field.put(outer_type_parameters, self.has_frames());
+            if !is_reference {
+                // `pad_object_literal_type` copies the flags of an instantiated
+                // type, but not its target. Go stops when it needs the target.
+                if target.is_nil() && outer_type_parameters.is_empty() {
+                    return t;
+                }
+                if self.get_final(slot).is_some() {
+                    let field = target.as_object_type().instantiation_parameters();
+                    outer_type_parameters = field.put(outer_type_parameters, self.has_frames());
+                }
             }
         }
         if outer_type_parameters.is_empty() {
@@ -367,9 +374,8 @@ impl Checker {
                 self.get_propagating_flags_of_types(&alias.type_arguments(), TypeFlags::NONE);
             result.set_object_flags(result.object_flags() | flags);
         }
-        let d = result.as_object_type();
-        d.set_target(t);
-        d.set_mapper(m);
+        result.set_target(t);
+        result.set_mapper(m);
         result
     }
 
@@ -1248,7 +1254,7 @@ impl Checker {
                 b.push('@');
                 b.push_str(&symbol.name());
                 b.push('@');
-                b.push_str(&get_symbol_id(symbol).to_string());
+                b.push_str(&symbol_number(symbol).to_string());
                 let unique_type = self.new_unique_es_symbol_type(symbol, &b);
                 return self
                     .tables

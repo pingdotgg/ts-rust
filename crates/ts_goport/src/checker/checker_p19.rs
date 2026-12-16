@@ -937,7 +937,7 @@ impl Checker {
                         {
                             // A circle of interfaces (TS2310): the one that is
                             // asked for first decides which get a `this` type.
-                            self.reach_limit();
+                            self.first_decides();
                         }
                         if declared.as_interface_type().this_type().is_some() {
                             return false;
@@ -1133,6 +1133,12 @@ fn short_key_hash<const N: usize>(p: &[u8; N]) -> CacheHashKey {
 #[inline]
 pub fn type_key_no_alias(t: TypeId) -> CacheHashKey {
     let (hi, lo) = xxh3_hash128_4to8(t.bits() as u64, (t.bits() >> 8) as u64, 5);
+    CacheHashKey { hi, lo }
+}
+
+/// Go `CacheHashKey(xxh3.HashString128(text))`.
+pub fn text_key(text: &str) -> CacheHashKey {
+    let (hi, lo) = xxh3_hash128(text.as_bytes());
     CacheHashKey { hi, lo }
 }
 
@@ -1962,7 +1968,7 @@ impl Checker {
 
     // Go: checker/checker.go:18078 isNonDeferredTypeReference
     pub fn is_non_deferred_type_reference(&self, t: TypeId) -> bool {
-        t.object_flags().intersects(ObjectFlags::REFERENCE) && t.as_type_reference().node().is_nil()
+        t.object_flags().intersects(ObjectFlags::REFERENCE) && t.node().is_nil()
     }
 
     // Go: checker/checker.go:18099 isNullOrUndefined

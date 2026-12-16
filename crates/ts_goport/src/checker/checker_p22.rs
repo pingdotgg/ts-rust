@@ -159,7 +159,7 @@ impl Checker {
             if self.is_unfinished(slot) {
                 // The type of an index signature asks for the members that
                 // shall have it. Who starts with the type gets another answer.
-                self.reach_limit();
+                self.first_decides();
             }
             return known;
         }
@@ -538,6 +538,10 @@ impl Checker {
                     false, /*excludeGlobals*/
                 );
                 param_symbol = resolved_symbol;
+            }
+            if i == 0 && param_symbol.is_nil() {
+                // Go stops: the binder does not reach the parameters of `x: { set k(y`.
+                crate::core::go_nil_dereference_at(0x10);
             }
             if i == 0 && param_symbol.name() == INTERNAL_SYMBOL_NAME_THIS {
                 has_this_parameter = true;

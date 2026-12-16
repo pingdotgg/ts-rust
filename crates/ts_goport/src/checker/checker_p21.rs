@@ -31,6 +31,8 @@ impl Checker {
     }
 
     // Go: checker/checker.go:19076 getOptionalType
+    // Not `go_assert!`: Go stops here for `class C { static x; static { this.x = 1; } static y = this.x; }`
+    // without `strictNullChecks`. We go on (decision sweepN3-go-assert-2026-10-01).
     pub fn get_optional_type(&mut self, t: TypeId, is_property: bool) -> TypeId {
         debug_assert!(self.strict_null_checks);
         let missing_or_undefined = if is_property {
@@ -1152,14 +1154,14 @@ impl Checker {
             } else if object_flags.intersects(ObjectFlags::MAPPED) {
                 self.resolve_mapped_type_members(t, resolved);
             } else {
-                panic!("Unhandled case in resolveStructuredTypeMembers");
+                crate::core::go_panic("Unhandled case in resolveStructuredTypeMembers".to_string());
             }
         } else if flags.intersects(TypeFlags::UNION) {
             self.resolve_union_type_members(t, resolved);
         } else if flags.intersects(TypeFlags::INTERSECTION) {
             self.resolve_intersection_type_members(t, resolved);
         } else {
-            panic!("Unhandled case in resolveStructuredTypeMembers");
+            crate::core::go_panic("Unhandled case in resolveStructuredTypeMembers".to_string());
         }
         self.members_in_progress -= 1;
         self.open_members.truncate(open);
