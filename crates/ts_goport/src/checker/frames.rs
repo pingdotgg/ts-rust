@@ -950,10 +950,7 @@ impl Slot for Related {
     }
     #[inline(always)]
     fn code(self) -> u64 {
-        let hash = match self.1 {
-            RelationKey::Plain(key) => key.flat_hash(),
-            RelationKey::Generic(key) => key.lo,
-        };
+        let hash = self.1.flat_hash();
         hash.wrapping_add(object_code(Kind::Related, self.0 as u32))
     }
 }
@@ -1849,7 +1846,9 @@ impl Checker {
     #[inline]
     fn lose_memos(&mut self, start: Time) {
         self.open_variances.lose(start);
-        self.job_order.lose(start);
+        if self.job_order.lose(start) {
+            self.infer_memo.end_job();
+        }
         if self.frames.values.has_cached(start) {
             self.clear_unfinished_caches(start);
         }
