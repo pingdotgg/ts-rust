@@ -143,7 +143,7 @@ pub fn parse_build_command_line(
     for (key, value) in &parser.options {
         let build_option = BUILD_NAME_MAP.get(key);
         // PORT: Go compares option pointers; two nil pointers are equal.
-        if same_option(build_option, Some(&*TSC_BUILD_OPTION))
+        if same_option(build_option, Some(&TSC_BUILD_OPTION))
             || same_option(build_option, COMPILER_NAME_MAP.get(key))
         {
             parse_compiler_options(key, value.clone(), &mut compiler_options);

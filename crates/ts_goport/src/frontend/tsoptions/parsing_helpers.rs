@@ -1,7 +1,7 @@
 use crate::contentmapper::Mapper;
 use crate::frontend::json_ext::JsonValue;
 use crate::frontend::prelude::*;
-use crate::frontend::tsoptions::option_fields::{OPTION_FIELD_NAMES, OptionField, option_fields};
+use crate::frontend::tsoptions::option_fields::{merge_option_fields, parse_option_field};
 
 // Port of tsoptions/parsinghelpers.go.
 //
@@ -121,80 +121,57 @@ pub fn parse_project_reference(json: &CompilerOptionsValue) -> Option<ProjectRef
 }
 
 // Go: tsoptions/parsinghelpers.go:138 parseContentMapper (tsgo#4712, ts#64581)
-// PORT: Go returns a nilable `*contentmapper.Mapper`; that is an owned
-// `Option<Mapper>`, which the caller changes and then puts in an `Rc`.
-pub fn parse_content_mapper(value: &CompilerOptionsValue) -> (Option<Mapper>, Vec<Diagnostic>) {
+// PORT: Go returns a nilable `*contentmapper.Mapper` and the errors; the
+// mapper is nil when there is an error. All errors have the message
+// "Compiler option '{0}' requires a value of type {1}.": here each error is
+// its two arguments.
+pub(super) fn parse_content_mapper(
+    value: &CompilerOptionsValue,
+) -> Result<Option<Mapper>, Vec<(&'static str, &'static str)>> {
     let CompilerOptionsValue::Map(v) = value else {
-        return (None, Vec::new());
+        return Ok(None);
     };
-    let mut errors: Vec<Diagnostic> = Vec::new();
+    let mut errors = Vec::new();
     let mut mapper = Mapper::default();
-    if let Some(pkg) = v.get("package") {
-        match pkg {
-            CompilerOptionsValue::String(str) if !str.is_empty() => {
-                mapper.definition.package = str.clone();
-            }
-            _ => errors.push(new_compiler_diagnostic(
-                diag::Compiler_option_0_requires_a_value_of_type_1,
-                args!["contentMapper.package", "string"],
-            )),
+    let definition = &mut mapper.definition;
+    match v.get("package") {
+        Some(CompilerOptionsValue::String(package)) if !package.is_empty() => {
+            definition.package = package.clone();
         }
-    } else {
-        errors.push(new_compiler_diagnostic(
-            diag::Compiler_option_0_requires_a_value_of_type_1,
-            args!["contentMapper.package", "string"],
-        ));
+        _ => errors.push(("contentMapper.package", "string")),
     }
-    if let Some(extensions) = v.get("extensions") {
-        if let Some(strs) = parse_string_array_strict(extensions) {
-            mapper.definition.extensions = strs;
-        } else {
-            errors.push(new_compiler_diagnostic(
-                diag::Compiler_option_0_requires_a_value_of_type_1,
-                args!["contentMapper.extensions", "string[]"],
-            ));
-        }
-    } else {
-        errors.push(new_compiler_diagnostic(
-            diag::Compiler_option_0_requires_a_value_of_type_1,
-            args!["contentMapper.extensions", "string[]"],
-        ));
+    match v.get("extensions").and_then(parse_string_array_strict) {
+        Some(extensions) => definition.extensions = extensions,
+        None => errors.push(("contentMapper.extensions", "string[]")),
     }
     // A null `outputExtensions` leaves the map nil, and the caller then does
     // not apply the manifest default (ts#64581).
-    if let Some(output_extensions) = v
-        .get("outputExtensions")
-        .filter(|value| !matches!(value, CompilerOptionsValue::Nil))
+    if let Some(output_extensions) = v.get("outputExtensions")
+        && !output_extensions.is_nil()
     {
-        if let Some(values) = parse_string_string_map_strict(output_extensions) {
-            mapper.definition.output_extensions = Some(values);
-        } else {
-            errors.push(new_compiler_diagnostic(
-                diag::Compiler_option_0_requires_a_value_of_type_1,
-                args!["contentMapper.outputExtensions", "object or null"],
-            ));
+        definition.output_extensions = parse_string_string_map_strict(output_extensions);
+        if definition.output_extensions.is_none() {
+            errors.push(("contentMapper.outputExtensions", "object or null"));
         }
     }
-    if let Some(options) = v.get("options") {
-        if !matches!(options, CompilerOptionsValue::Map(_)) {
-            errors.push(new_compiler_diagnostic(
-                diag::Compiler_option_0_requires_a_value_of_type_1,
-                args!["contentMapper.options", "object"],
-            ));
-        } else {
+    match v.get("options") {
+        None => {}
+        Some(options @ CompilerOptionsValue::Map(_)) => {
             // Go: `mapper.Options, _ = json.Marshal(options)` (compact JSON v2).
             let mut json = String::new();
             super::tsconfig_p2::stringify_json(options, &mut json);
             // PORT: a `json.Value` holds Go bytes; the text is in the port
             // form.
-            mapper.definition.options =
+            definition.options =
                 JsonValue(crate::scanner_util::go_string_bytes(&json).into_owned());
         }
+        Some(_) => errors.push(("contentMapper.options", "object")),
     }
-    if !errors.is_empty() {
-        return (None, errors);
+    if errors.is_empty() {
+        Ok(Some(mapper))
+    } else {
+        Err(errors)
     }
-    (Some(mapper), errors)
 }
 
 // Go: tsoptions/parsinghelpers.go:183 parseStringStringMapStrict (ts#64581)
@@ -243,39 +220,21 @@ pub fn parse_json_to_string_key(
 ) -> Option<IndexMap<String, CompilerOptionsValue>> {
     let mut result = IndexMap::with_capacity(6);
     if let CompilerOptionsValue::Map(m) = json {
-        if let Some(v) = m.get("include") {
-            result.insert("include".to_string(), v.clone());
-        }
-        if let Some(v) = m.get("exclude") {
-            result.insert("exclude".to_string(), v.clone());
-        }
-        if let Some(v) = m.get("files") {
-            result.insert("files".to_string(), v.clone());
-        }
-        if let Some(v) = m.get("references") {
-            result.insert("references".to_string(), v.clone());
-        }
-        // tsgo#4712
-        if let Some(v) = m.get("contentMappers") {
-            result.insert("contentMappers".to_string(), v.clone());
-        }
-        if let Some(v) = m.get("extends") {
-            if let CompilerOptionsValue::String(str) = v {
-                result.insert(
-                    "extends".to_string(),
-                    CompilerOptionsValue::List(vec![CompilerOptionsValue::String(str.clone())]),
-                );
+        // Go sets a string `extends` two times: as a list, then as it is.
+        for key in [
+            "include",
+            "exclude",
+            "files",
+            "references",
+            "contentMappers", // tsgo#4712
+            "extends",
+            "compilerOptions",
+            "excludes",
+            "typeAcquisition",
+        ] {
+            if let Some(v) = m.get(key) {
+                result.insert(key.to_string(), v.clone());
             }
-            result.insert("extends".to_string(), v.clone());
-        }
-        if let Some(v) = m.get("compilerOptions") {
-            result.insert("compilerOptions".to_string(), v.clone());
-        }
-        if let Some(v) = m.get("excludes") {
-            result.insert("excludes".to_string(), v.clone());
-        }
-        if let Some(v) = m.get("typeAcquisition") {
-            result.insert("typeAcquisition".to_string(), v.clone());
         }
     }
     Some(result)
@@ -407,26 +366,19 @@ fn parse_compiler_options_worker(
         // slashes normalized, not rooted.
         ("mapRoot", _) => all_options.map_root = normalize_slashes(&parse_string(value)),
         ("sourceRoot", _) => all_options.source_root = normalize_slashes(&parse_string(value)),
-        ("moduleDetectionKind", _) => all_options.module_detection.parse_value(value),
+        ("moduleDetectionKind", _) => {
+            return parse_option_field(all_options, "moduleDetection", value);
+        }
         ("plugins", _) => {
             // Effect-TS/tsgo patch 013: parse @effect/language-service plugin configuration.
             all_options.effect =
                 crate::effect::etscore::parse_from_plugins(value).map(std::sync::Arc::new);
             // Native TypeScript does not load plugins; retain them only so tools can report the incompatibility.
             if let CompilerOptionsValue::NilList | CompilerOptionsValue::List(_) = value {
-                all_options.plugins.parse_value(value);
+                parse_option_field(all_options, key, value);
             }
         }
-        _ => {
-            let Some(i) = OPTION_FIELD_NAMES
-                .iter()
-                .position(|names| names.json == key)
-            else {
-                // different than any key above
-                return false;
-            };
-            option_fields(all_options)[i].parse_value(value);
-        }
+        _ => return parse_option_field(all_options, key, value),
     }
     true
 }
@@ -509,10 +461,9 @@ pub fn merge_compiler_options_with_paths<'a>(
 // Fields in the source options will overwrite the corresponding fields in the target options,
 // including when they are explicitly set to null in the raw configuration (if rawSource is provided).
 // PORT: Go loops over the struct fields by reflection. The Rust port loops
-// over `option_fields`, in Go field order. Go `IsZero` is
-// `== Default::default()`. Go `[]string` fields are `Option<Vec<String>>`,
-// so `None` (nil) is zero and `Some(vec![])` (empty non-nil) is not, as in
-// Go. Go `rawSource any` is the map it must
+// over the fields of their table (`merge_option_fields`), in Go field order.
+// Go `[]string` fields are `Option<Vec<String>>`, so `None` (nil) is zero and
+// `Some(vec![])` (empty non-nil) is not, as in Go. Go `rawSource any` is the map it must
 // hold to have an effect, so it is `Option<&IndexMap>`. The Go merge
 // copies the `Paths` pointer, so a later in-place change of `paths` also
 // changes the source options; the Rust clone does not share it.
@@ -525,35 +476,17 @@ pub fn merge_compiler_options<'a>(
         return target_options;
     };
 
-    // Collect explicitly null field names from raw JSON
-    let mut explicit_null_fields: FxHashSet<String> = FxHashSet::default();
-    if let Some(raw_map) = raw_source {
-        // Options are nested under "compilerOptions" in both tsconfig.json and wrapped command line options
-        if let Some(CompilerOptionsValue::Map(compiler_options_map)) =
-            raw_map.get("compilerOptions")
-        {
-            for (key, value) in compiler_options_map {
-                if value.is_nil() {
-                    explicit_null_fields.insert(key.clone());
-                }
-            }
-        }
-    }
-
+    // Options are nested under "compilerOptions" in both tsconfig.json and wrapped command line options
+    let raw_options = match raw_source.and_then(|raw| raw.get("compilerOptions")) {
+        Some(CompilerOptionsValue::Map(options)) => Some(options),
+        _ => None,
+    };
     // Do the merge, handling explicit nulls during the normal merge
-    let mut source_options = source_options.clone();
-    let fields = option_fields(target_options)
-        .into_iter()
-        .zip(option_fields(&mut source_options));
-    for (names, (target, source)) in OPTION_FIELD_NAMES.iter().zip(fields) {
-        // Get the JSON field name for this struct field and check if it's explicitly null
-        if explicit_null_fields.contains(names.json) {
-            target.set_zero();
-        } else {
-            // Normal merge behavior: copy non-zero fields
-            target.merge(source);
-        }
-    }
+    merge_option_fields(target_options, source_options, &|name| {
+        raw_options
+            .and_then(|options| options.get(name))
+            .is_some_and(CompilerOptionsValue::is_nil)
+    });
 
     target_options
 }

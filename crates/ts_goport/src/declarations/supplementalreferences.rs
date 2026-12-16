@@ -2,7 +2,6 @@
 //! (tsgo#4712).
 
 use super::DeclarationEmitHost;
-use crate::checker::checker_p17::tspath_p17;
 use crate::frontend::tspath;
 use crate::prelude::*;
 
@@ -55,7 +54,7 @@ impl SupplementalReferencesTransformer {
                 continue;
             }
             // ts#64159 (supplementalreferences.go:37): both outputs must share a root.
-            let Some(relative_path) = tspath_p17::relative_path_from_file(
+            let Some(relative_path) = tspath::relative_path_from_file(
                 &self.declaration_file_path,
                 &declaration_path,
                 self.host.use_case_sensitive_file_names(),

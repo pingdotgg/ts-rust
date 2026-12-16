@@ -4547,7 +4547,7 @@ mod unmarshal_error_tests {
             let mut options = CreateProgramOptions::default();
             crate::frontend::json_ext::unmarshal_root(data.as_bytes(), &mut options)
                 .map(|()| options.config_file_parsing_diagnostics[0].category)
-                .map_err(|err| err.message)
+                .map_err(|err| err.to_string())
         };
         assert_eq!(decode("1"), Ok(crate::diagnostics::Category::Error));
         assert_eq!(decode("999"), Ok(crate::diagnostics::Category(999)));
