@@ -1920,7 +1920,10 @@ impl Checker {
     }
 
     fn run_shared_statement(&mut self, run: &dyn Fn(&mut Self)) {
-        if self.frames.values.is_lost() {
+        // The next check of the file runs all statements again. In this one, a
+        // count at the limit makes `any` of each instantiation
+        // (`note_instantiations`), and that must not be public.
+        if self.frames.values.is_lost() || self.job.is_lost {
             return;
         }
         if self.frames.values.is_idle() {

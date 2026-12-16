@@ -980,17 +980,27 @@ impl Checker {
         let (public, others): (Vec<_>, Vec<_>) = callbacks
             .into_iter()
             .partition(|callback| callback.reach == Reach::All);
+        let mut left = Vec::new();
         for callback in public.into_iter().chain(others) {
             self.job.callback = Some(callback.reach);
             self.run_statement(|c| {
                 c.job.reported.clear();
                 (callback.run)(c);
             });
+            if self.job.is_lost {
+                left.push(callback);
+                continue;
+            }
             for at in std::mem::take(&mut self.job.reported) {
                 self.job.reach[at] = Reach::All;
             }
         }
         self.job.callback = None;
+        if self.job.is_lost {
+            // For the next check of the file (`begin_lost_job`).
+            self.job.deferred_diagnostic_callbacks = left;
+            return;
+        }
         // The errors that these callbacks added are lost, as in Go.
         if !self.job.deferred_diagnostic_callbacks.is_empty() {
             self.job.hides_errors = true;
