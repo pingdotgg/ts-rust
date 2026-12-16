@@ -441,10 +441,13 @@ impl Checker {
             // remap the raw emptyObjectType fed in at the top into a fresh empty object literal type, unique to this use site
             let st_ref = &st;
             return self.map_type(spread, &mut |c: &mut Checker, t: TypeId| {
-                if t == c.empty_object_type {
-                    return c.check_object_literal_create_type(st_ref);
+                if t != c.empty_object_type {
+                    return t;
                 }
-                t
+                let fresh = c.check_object_literal_create_type(st_ref);
+                let last = c.last_made_place(spread, node_symbol);
+                c.keep_sources(fresh, TypeId::NIL, TypeId::NIL, last + 1);
+                fresh
             });
         }
         self.check_object_literal_create_type(&st)
@@ -593,7 +596,8 @@ impl Checker {
         object_flags: ObjectFlags,
         readonly: bool,
     ) -> TypeId {
-        let outer = std::mem::take(&mut self.made_types);
+        let last = self.last_made_place(left, symbol);
+        let outer = std::mem::replace(&mut self.made_types, last);
         let result = self.get_spread_type_worker(left, right, symbol, object_flags, readonly);
         self.made_types = outer;
         result

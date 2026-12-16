@@ -293,7 +293,8 @@ slot_kinds! {
     // Maps.
     Instantiation CachedType CachedSignature Intersection SubtypeReduction UnionOfUnion
     NarrowedType AssignmentReduced ReverseMapped ReverseHomomorphicMapped PropertiesType
-    IterationTypesOf FlowLoopType FlowLoopTrail ContextFreeType DiscriminatedContextualType
+    IterationTypesOf FlowLoopType FlowLoopTrail ContextFreeType AssertedType
+    DiscriminatedContextualType
     InstantiationExpressionType ModuleImportAttributes EnumRelation Merged Related UnionProperty
     // Flags of a type.
     Members ReducedIntersection GenericKind UnknownLikeUnion
@@ -441,6 +442,10 @@ fact_maps! {
     /// Go `contextFreeTypes`.
     ContextFreeType(Node) -> TypeId, context_free_types: FxHashMap<Node, TypeId>,
         |node| object_code(Kind::ContextFreeType, node.bits());
+    /// Go `AssertionLinks.exprType` of an assertion in the file of another job,
+    /// which checks it later (`FileJob::assertion_types`).
+    AssertedType(Node) -> TypeId, asserted_types: FxHashMap<Node, TypeId>,
+        |node| object_code(Kind::AssertedType, node.bits());
     /// Go `discriminatedContextualTypes`.
     DiscriminatedContextualType(DiscriminatedContextualTypeKey) -> TypeId,
         discriminated_contextual_types: FxHashMap<DiscriminatedContextualTypeKey, TypeId>,
@@ -2646,24 +2651,38 @@ impl Checker {
 
     /// As `linked_signature`, for a call: Go `resolvingSignature` while the call
     /// is resolved. In a store the running computation is that mark, so what
-    /// is found inside of the call does not have to wait for its end.
+    /// is found inside of the call does not have to wait for its end. The mark
+    /// hides a signature that another job has made public since then. Go does
+    /// not know it here, and the type of `this` in an argument depends on it.
     #[inline(always)]
     pub(crate) fn linked_call(&self, node: Node) -> SignatureId {
-        let signature = self.linked_signature(node);
-        if signature.is_nil() && self.shares() {
-            return self.running_call(node);
+        if self.shares()
+            && let Some(start) = (self.frames.values).running_since(NodeSignature(node).code())
+        {
+            return self.running_call(node, start);
         }
-        signature
+        self.linked_signature(node)
     }
 
+    /// `linked_call`, when this job has begun with the call at `start`.
     #[inline(never)]
-    fn running_call(&self, node: Node) -> SignatureId {
-        let code = NodeSignature(node).code();
-        let Some(start) = self.frames.values.running_since(code) else {
-            return SignatureId::NIL;
-        };
+    fn running_call(&self, node: Node, start: Time) -> SignatureId {
+        let own = self.own_signature(node);
+        if own.is_some() {
+            return own;
+        }
         self.sees_unfinished(start);
         self.resolving_signature
+    }
+
+    /// The signature that a computation of this job has found for a call that
+    /// is still resolved, or nil.
+    pub fn own_signature(&self, node: Node) -> SignatureId {
+        let slot = NodeSignature(node);
+        if self.frames.values.has(slot.code()) {
+            return self.get_own(slot);
+        }
+        SignatureId::NIL
     }
 
     #[inline]

@@ -655,6 +655,8 @@ impl Checker {
             // For a function the value has a context that the slot does not
             // name (`check_function_expression_or_object_literal_method`).
             Place::ContextFreeType(slot) if is_function_like(slot.0) => {}
+            // The same for the operand of an assertion.
+            Place::AssertedType(_) => {}
             Place::ContextFreeType(slot) => {
                 test!(slot, Subject::Node(slot.0), |c| c
                     .get_context_free_type_of_expression(slot.0));

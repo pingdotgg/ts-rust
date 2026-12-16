@@ -158,8 +158,8 @@ struct Checked {
     globals: Vec<Diagnostic>,
     /// `FileJob::hides_errors`.
     hides_errors: bool,
-    /// `FileJob::has_lost_hidden`.
-    has_lost_hidden: bool,
+    /// `FileJob::drops_other_errors`.
+    drops_other_errors: bool,
     /// The checker was no worker of the store. So it has each error of the
     /// file that Go has, also those of facts that others have.
     is_as_go: bool,
@@ -210,7 +210,7 @@ impl AsGo {
                 own: found.get_diagnostics_for_file(file),
                 globals: found.get_global_diagnostics(),
                 hides_errors: false,
-                has_lost_hidden: false,
+                drops_other_errors: false,
                 is_as_go: true,
             },
         }
@@ -588,7 +588,7 @@ impl Pass {
             own: checker.job.diagnostics.get_diagnostics_for_file(file),
             globals: checker.get_global_diagnostics(),
             hides_errors: checker.job.hides_errors,
-            has_lost_hidden: checker.job.has_lost_hidden,
+            drops_other_errors: checker.job.drops_other_errors(),
             is_as_go: false,
         };
         let open_texts = std::mem::take(&mut checker.job.open_texts);
@@ -1029,7 +1029,7 @@ impl Pass {
         // one has the value (the parameters of a function expression).
         let hidden = |e: &&LaterError| e.is_public && results[e.file].hides_errors;
         again.extend(errors.iter().filter(hidden).map(|error| error.file));
-        again.extend((0..results.len()).filter(|&i| results[i].has_lost_hidden));
+        again.extend((0..results.len()).filter(|&i| results[i].drops_other_errors));
         again.extend(std::mem::take(&mut state.open_texts));
         // A check alone has found an error in a later file. In Go a file before
         // both can have asked for the fact first, in another way. Then one checker

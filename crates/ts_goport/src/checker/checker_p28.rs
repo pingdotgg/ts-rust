@@ -138,6 +138,25 @@ impl Checker {
         }
     }
 
+    /// The largest number (`MadeFrom::place`) of the types in `spread` that the
+    /// spreads of the literal `symbol` have made so far.
+    pub fn last_made_place(&self, spread: TypeId, symbol: SymbolId) -> u32 {
+        if !self.shared_rules.type_order && !self.shared_rules.nesting {
+            return 0;
+        }
+        let place = |t: TypeId| {
+            let is_made = t.symbol() == symbol && t.kind() == TypeKind::Object;
+            let from = if is_made {
+                t.made_from()
+            } else {
+                MadeFrom::NIL
+            };
+            if from.is_some() { from.place() } else { 0 }
+        };
+        let places = spread.distributed().into_iter().map(place);
+        places.max().unwrap_or(0)
+    }
+
     /// The number of the next type of a spread or rest
     /// (`MadeFrom::place`).
     pub fn next_made_place(&mut self) -> u32 {

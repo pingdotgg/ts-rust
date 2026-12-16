@@ -69,7 +69,8 @@ pub struct FileJob {
     pub reported_unreachable_nodes: FxIndexSet<Node>,
     /// Go `AssertionLinks.exprType`, for `check_assertion_deferred`: the last
     /// type of the expression that was found. It can come from an inference
-    /// that runs. So another thread of a store must not see it.
+    /// that runs. So another job must not see it, but in a public fact
+    /// (`AssertedType`).
     pub assertion_types: FxHashMap<Node, TypeId>,
     /// In a store: the types of `assertion_types` that come from the first
     /// pass over the arguments of a call. They count only when the call fails.
@@ -111,7 +112,12 @@ pub struct FileJob {
     pub hides_errors: bool,
     /// A computation that has lost an error in this way is lost itself. When it
     /// runs again, it can report the error: Go keeps the value of the first run.
-    pub(crate) has_lost_hidden: bool,
+    has_lost_hidden: bool,
+    /// The job has dropped an error in a print inside of a print.
+    drops_errors: bool,
+    /// Other jobs have left nodes that this one has not found itself. They come
+    /// last here, and Go checks them between the others.
+    has_late_nodes: bool,
     /// The files that get an error from a callback of this job with a text that
     /// only this job knows. The text in Go is the one of their own check.
     pub(crate) open_texts: Vec<Node>,
@@ -420,6 +426,12 @@ impl ForeignNodes {
 }
 
 impl FileJob {
+    /// True when Go can report an error that the job has dropped, because it
+    /// does the same work in another order.
+    pub(crate) fn drops_other_errors(&self) -> bool {
+        self.has_lost_hidden || self.drops_errors && self.has_late_nodes
+    }
+
     pub(crate) fn outputs(&mut self) -> &mut Outputs {
         if !self.outputs.is_some() {
             self.outputs = StoreOnly::new(true, Outputs::default);
@@ -1178,6 +1190,7 @@ impl Checker {
     /// The caller drops an error, as Go does. Each job must have the chance to
     /// report it.
     pub(super) fn hide_error(&mut self) {
+        self.job.drops_errors = true;
         self.only_for_job();
         self.log_change(Undo::Hidden);
     }
@@ -1309,7 +1322,7 @@ impl Checker {
 
     /// The nodes of `file` that this job finds are for another one: only a fact
     /// has brought it there, and the job of the file finds only the fact.
-    fn is_for_other_job(&self, file: Node) -> bool {
+    pub(super) fn is_for_other_job(&self, file: Node) -> bool {
         self.foreign_nodes.is_some() && file != self.checking_file
     }
 
@@ -1426,6 +1439,7 @@ impl Checker {
             add_after_outer(mine, &found.nodes, node);
         }
         if mine.len() > old {
+            self.job.has_late_nodes = true;
             return true;
         }
         found.nodes = std::mem::take(mine);
