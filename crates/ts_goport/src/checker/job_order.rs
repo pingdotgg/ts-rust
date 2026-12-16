@@ -190,6 +190,8 @@ const MOST_OPEN_LEVELS: u32 = 8_000;
 
 /// How many types a walk through the parts of a type looks at.
 const BUDGET: u32 = 200;
+/// The same for `Checker::can_infer_in`.
+const MOST_SEEN: usize = 1_000;
 
 /// Which orders of two types `Checker::is_newer` knows.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -441,40 +443,52 @@ impl Checker {
     }
 
     /// Can an inference that goes into `t` find one of the type parameters of
-    /// `inferences`? When not, it changes nothing at any depth. `budget` is how
-    /// many types this looks at.
-    pub fn can_infer_in(&self, t: TypeId, inferences: Inferences, budget: &mut u32) -> bool {
-        if *budget == 0 || inferences.iter().any(|it| it.type_parameter() == t) {
+    /// `inferences`? When not, it changes nothing at any depth. `seen`: the types
+    /// that this has looked at.
+    pub fn can_infer_in(
+        &mut self,
+        t: TypeId,
+        inferences: Inferences,
+        seen: &mut FxHashSet<TypeId>,
+    ) -> bool {
+        if !self.could_contain_type_variables(t) || seen.contains(&t) {
+            return false;
+        }
+        if seen.len() >= MOST_SEEN || inferences.iter().any(|it| it.type_parameter() == t) {
             return true;
         }
-        *budget -= 1;
-        let mut found = false;
-        let mut look = |p| found = found || self.can_infer_in(p, inferences, budget);
+        seen.insert(t);
+        let mut parts: SmallVec<[TypeId; 8]> = SmallVec::new();
+        let mut add = |part| parts.push(part);
         let is_instance = t.object_flags().intersects(ObjectFlags::INSTANTIATED);
         match t.kind() {
-            TypeKind::TypeReference if t.node().is_nil() => {
-                (t.resolved_type_arguments().plain().into_iter()).for_each(look);
+            TypeKind::TypeReference => {
+                let arguments = self.get(t.resolved_type_arguments());
+                if arguments.is_nil() {
+                    // Its node can name them.
+                    return true;
+                }
+                arguments.into_iter().for_each(add);
             }
-            TypeKind::Object if t.has_given_members() => self.for_each_part(t, &mut look),
+            TypeKind::Object if t.has_given_members() => self.for_each_part(t, &mut add),
             TypeKind::Object | TypeKind::Mapped | TypeKind::InstantiationExpression
                 if is_instance =>
             {
-                Self::for_each_mapper_target(t.mapper(), &mut look);
+                Self::for_each_mapper_target(t.mapper(), &mut add);
             }
             // Its declaration can name them.
-            TypeKind::TypeReference | TypeKind::InstantiationExpression => return true,
+            TypeKind::InstantiationExpression => return true,
             TypeKind::Conditional if t.mapper().is_nil() => return true,
             TypeKind::Object | TypeKind::Mapped => {
                 let parameters = t.instantiation_parameters().plain();
                 if parameters.is_nil() {
-                    let flags = ObjectFlags::ANONYMOUS | ObjectFlags::MAPPED;
-                    return t.object_flags().intersects(flags);
+                    return true;
                 }
-                parameters.iter().copied().for_each(look);
+                parameters.iter().copied().for_each(add);
             }
-            _ => self.for_each_part(t, &mut look),
+            _ => self.for_each_part(t, &mut add),
         }
-        found
+        (parts.into_iter()).any(|part| self.can_infer_in(part, inferences, seen))
     }
 
     /// Do the last of the types in `same` get larger and larger? That is a

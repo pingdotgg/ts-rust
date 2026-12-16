@@ -1045,7 +1045,7 @@ impl Checker {
     #[cold]
     #[inline(never)]
     fn infer_in_doubt(&mut self, n: &mut InferenceState, call: InferenceCall) {
-        if !self.can_infer_in(call.0.target, n.inferences, &mut 500) {
+        if !self.can_infer_in(call.0.target, n.inferences, &mut FxHashSet::default()) {
             return;
         }
         let read = |n: &InferenceState| {
