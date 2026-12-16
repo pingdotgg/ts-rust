@@ -1083,7 +1083,8 @@ fn own_kinds() -> &'static Kinds {
 /// Values that a job keeps with their `low`, for a cache that is not a fact.
 pub struct TimedCache<K, V> {
     values: FxHashMap<K, (V, Time)>,
-    /// The keys with a value that is not final, and when each was made.
+    /// The keys with a value that is not final (`insert_made`: of each value),
+    /// and when each was made. Empty when no computation runs.
     unfinished: Vec<(K, Time)>,
 }
 
@@ -1116,6 +1117,23 @@ impl<K: Copy + Eq + std::hash::Hash, V: Copy> TimedCache<K, V> {
         if low != FINAL {
             self.unfinished.push((key, now));
         }
+    }
+
+    /// `insert` for a value that goes away with the computation that has made
+    /// it, also when it is final (`take_since`).
+    fn insert_made(&mut self, key: K, value: V, low: Time, now: Time) {
+        self.values.insert(key, (value, low));
+        self.unfinished.push((key, now));
+    }
+
+    /// The keys of the values that were made since `start`. They go away.
+    fn take_since(&mut self, start: Time) -> Vec<K> {
+        let from = self.unfinished.partition_point(|&(_, made)| made < start);
+        let keys: Vec<K> = self.unfinished.drain(from..).map(|(key, _)| key).collect();
+        for key in &keys {
+            self.values.remove(key);
+        }
+        keys
     }
 
     pub(crate) fn clear(&mut self) {
@@ -1299,12 +1317,13 @@ impl Checker {
         self.watch_job();
     }
 
-    /// Each 4096th computation of a worker asks if its job goes on. Most jobs
-    /// end soon after a sign has stopped the workers. But an answer that only
-    /// says "it is over" can lead a job into a circle that has no end.
+    /// Each 64th computation of a worker asks if its job goes on. Most jobs end
+    /// soon after a sign has stopped the workers. But one of them can compare
+    /// types with thousands of members. And an answer that only says "it is
+    /// over" can lead a job into a circle that has no end.
     #[inline(always)]
     fn watch_job(&self) {
-        if self.frames.values.start().is_multiple_of(4096) {
+        if self.frames.values.start().is_multiple_of(64) {
             self.end_deep_job();
             let is_stopped = |stopped: &OfThreads<AtomicBool>| stopped.load(Ordering::Relaxed);
             if self.is_stopped.as_ref().is_some_and(is_stopped) {
@@ -1713,7 +1732,6 @@ impl Checker {
     fn undo_job(&mut self, mark: u32) {
         let errors = self.undo_changes(mark);
         Stats::add(|stats| &stats.undone_errors, errors);
-        self.forget_printed_types();
     }
 
     /// The part of `undo_job` that a trial needs, too. Returns how many errors
@@ -1861,9 +1879,9 @@ impl Checker {
 
     /// The node builder keeps the text that the running print has made.
     pub(super) fn keep_text(&mut self, key: TextKey) {
-        if self.has_read_unfinished() {
+        if self.has_frames() {
             let (low, now) = (self.low_for_cache(), self.now());
-            self.frames.texts.insert(key, (), low, now);
+            self.frames.texts.insert_made(key, (), low, now);
         }
     }
 
@@ -1876,7 +1894,14 @@ impl Checker {
         }
     }
 
-    pub(super) fn forget_texts(&mut self) {
+    /// The texts that were made since `start`. The node builder drops them, too.
+    pub(super) fn take_texts(&mut self, start: Time) -> Vec<TextKey> {
+        self.frames.texts.take_since(start)
+    }
+
+    /// Forgets all texts and the module specifiers in them. No print runs.
+    pub(super) fn forget_node_builder(&mut self) {
+        self.type_to_string_nodebuilder = None;
         self.frames.texts.clear();
     }
 
@@ -1888,6 +1913,7 @@ impl Checker {
         if self.job_order.lose(start) {
             self.infer_memo.end_job();
         }
+        self.forget_printed_types(start);
         if self.frames.values.has_cached(start) {
             self.clear_unfinished_caches(start);
         }
@@ -1948,7 +1974,6 @@ impl Checker {
         let (mark, has_changed) = self.frames.values.end_trial(changes);
         self.undo_changes(mark);
         self.lose_memos(start);
-        self.forget_printed_types();
         self.set_back(older);
         self.note_tried(last_type);
         (result, has_changed)
@@ -2008,10 +2033,12 @@ impl Checker {
     }
 
     /// Runs a statement: code of which only its errors are used. What it has
-    /// read says nothing about the code around it, but for a fact when there are
-    /// errors: who reads the fact does not run the statement. When it is lost,
-    /// its errors can be wrong. It then runs again, and finds the values of the
-    /// other thread.
+    /// read says nothing about the code around it, but for a fact: who reads the
+    /// fact does not run the statement. So its errors belong to the fact, and
+    /// also a value that is for this job only: when another job asks for that
+    /// one, it can close a circle with what runs around the fact. When the
+    /// statement is lost, its errors can be wrong. It then runs again, and finds
+    /// the values of the other thread.
     #[inline(always)]
     pub(crate) fn run_statement(&mut self, run: impl Fn(&mut Self)) {
         if self.has_frames() {
@@ -2070,25 +2097,26 @@ impl Checker {
                 || is_last
                 || self.is_canceled()
             {
-                if self.job.found() != found && !self.frames.runs_only_statements() {
+                if (low == 0 || self.job.found() != found) && !self.frames.runs_only_statements() {
                     self.depends_on(low);
                 }
                 Stats::add_rounds(round);
+                self.tell_private_values();
                 return;
             }
             self.undo_job(mark);
             self.drop_lost_resolutions(resolutions);
-            forget_lookups(lookups);
+            self.forget_lookups(lookups);
             // The statement counts from 0 again, also what it has paid.
             self.frames.costs.get_mut().forget();
         }
     }
 
-    /// Forgets the module specifiers of texts, and the lookups for them since
-    /// `lookup_count` was `count`.
-    pub(super) fn forget_specifiers(&mut self, count: usize) {
+    /// Forgets the lookups since `lookup_count` was `count`. The node builder
+    /// has the module specifiers, and would find them without a lookup.
+    pub(super) fn forget_lookups(&mut self, count: usize) {
         forget_lookups(count);
-        self.forget_printed_types();
+        self.forget_specifiers();
     }
 
     /// `run_statement` in two parts, for the transforms of an emit: they borrow
@@ -2122,7 +2150,7 @@ impl Checker {
             self.undo_changes(emit.changes);
             self.drop_lost_resolutions(emit.resolutions);
             self.job.outputs().visible = emit.visible;
-            self.forget_specifiers(emit.lookups);
+            self.forget_lookups(emit.lookups);
             self.frames.costs.get_mut().forget();
         }
         is_good

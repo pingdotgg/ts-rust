@@ -6,7 +6,7 @@
 
 use crate::prelude::*;
 use goport_cell::frames::{FINAL, Time};
-use goport_cell::list::{List, Word};
+use goport_cell::list::{Grow, List, Word};
 use goport_cell::small::SmallVec;
 
 // TypeMapperKind
@@ -35,6 +35,9 @@ pub enum MapperData {
     Simple,
     /// Go `ArrayTypeMapper`: `a` list of sources, `b` list of targets.
     Array,
+    /// Go `ArrayTypeMapper` of `fillMissingTypeArguments`: `a` list of
+    /// sources, `b` list of the targets so far. The others are the error type.
+    Defaults,
     /// Go `ArrayToSingleTypeMapper`: `a` list of sources, `b` target.
     ArrayToSingle,
     /// Go `DeferredTypeMapper`: `a` list of sources, `b` the type reference
@@ -59,7 +62,7 @@ pub enum MapperData {
 }
 
 goport_cell::scalar_enum!(
-    MapperData: Base Simple Array ArrayToSingle Deferred UniqueLiteral ReportUnreliable
+    MapperData: Base Simple Array Defaults ArrayToSingle Deferred UniqueLiteral ReportUnreliable
         ReportUnmeasurable Restrictive Permissive Merged Composite; Inference
 );
 
@@ -102,7 +105,10 @@ impl MapperId {
     pub fn sources(self) -> List<TypeId> {
         debug_assert!(matches!(
             self.data(),
-            MapperData::Array | MapperData::ArrayToSingle | MapperData::Deferred
+            MapperData::Array
+                | MapperData::Defaults
+                | MapperData::ArrayToSingle
+                | MapperData::Deferred
         ));
         List::from_bits(self.a())
     }
@@ -111,7 +117,10 @@ impl MapperId {
     #[inline(always)]
     #[must_use]
     pub fn targets(self) -> List<TypeId> {
-        debug_assert_eq!(self.data(), MapperData::Array);
+        debug_assert!(matches!(
+            self.data(),
+            MapperData::Array | MapperData::Defaults
+        ));
         List::from_bits(self.b())
     }
 
@@ -123,7 +132,7 @@ impl MapperId {
         }
         match self.data() {
             MapperData::Simple | MapperData::ArrayToSingle => out.push(self.target()),
-            MapperData::Array => out.extend(self.targets()),
+            MapperData::Array | MapperData::Defaults => out.extend(self.targets()),
             MapperData::Merged | MapperData::Composite => {
                 self.m1().append_targets(out);
                 self.m2().append_targets(out);
@@ -150,6 +159,12 @@ impl MapperId {
             MapperData::Inference => InferenceContextId::of(self.a()).time(),
             _ => FINAL,
         }
+    }
+
+    /// The new targets of a mapper of `new_defaults_type_mapper`.
+    pub fn set_default_targets(self, targets: Grow<TypeId>) {
+        debug_assert_eq!(self.data(), MapperData::Defaults);
+        self.set_b(targets.bits());
     }
 
     /// Go `m1` of a `MergedTypeMapper` or a `CompositeTypeMapper`.
@@ -179,7 +194,7 @@ impl MapperId {
     pub fn kind(self) -> TypeMapperKind {
         match self.data() {
             MapperData::Simple => TypeMapperKind::Simple,
-            MapperData::Array => TypeMapperKind::Array,
+            MapperData::Array | MapperData::Defaults => TypeMapperKind::Array,
             MapperData::Merged => TypeMapperKind::Merged,
             // Go: TypeMapperBase.Kind for every other mapper.
             _ => TypeMapperKind::Unknown,
@@ -299,6 +314,10 @@ impl Checker {
                     None => t,
                 }
             }
+            MapperData::Defaults => match m.sources().iter().position(|&s| s == t) {
+                Some(i) => m.targets().get(i).copied().unwrap_or(self.error_type),
+                None => t,
+            },
             MapperData::ArrayToSingle => {
                 if m.sources().contains(&t) {
                     return m.target();
@@ -497,6 +516,16 @@ impl Checker {
     ) -> MapperId {
         // Go: checker/mapper.go:213 (*ArrayTypeMapper).MapsThisOnly
         self.alloc_list_mapper(MapperData::Array, sources, targets.bits())
+    }
+
+    /// The mapper of `fill_missing_type_arguments`.
+    pub fn new_defaults_type_mapper(
+        &mut self,
+        sources: &[TypeId],
+        targets: Grow<TypeId>,
+    ) -> MapperId {
+        let sources = self.list(sources);
+        self.alloc_list_mapper(MapperData::Defaults, sources, targets.bits())
     }
 
     // Go: checker/mapper.go:225 newArrayToSingleTypeMapper

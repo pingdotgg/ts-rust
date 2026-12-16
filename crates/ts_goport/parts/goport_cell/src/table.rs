@@ -241,6 +241,17 @@ impl<V: Word> NameMap<V> {
         }
     }
 
+    /// Go `clear(m)`. The next map that grows takes the memory of the entries,
+    /// so this also ends a temporary map: its owner frees nothing by itself.
+    pub fn clear(self, heap: &Bump) {
+        if self.is_some() {
+            leave(self.0, heap);
+            for field in [LEN, CAP, ENTRIES, INDEX] {
+                raw::store32(self.0, field, 0);
+            }
+        }
+    }
+
     /// The entries in insert order.
     #[inline]
     #[must_use]
@@ -459,26 +470,31 @@ fn put(index: u32, cap: u32, name: Atom, i: u32) {
     }
 }
 
+/// Leaves the entries and the index of a map to the next map that grows.
+fn leave(map: u32, heap: &Bump) {
+    let cap = raw::load32(map, CAP);
+    // `fill` makes entries of another size.
+    if cap.is_power_of_two() {
+        heap.leave_block(raw::load32(map, ENTRIES), cap.trailing_zeros());
+    }
+    if cap > SCAN {
+        heap.leave_block(raw::load32(map, INDEX), index_size(cap));
+    }
+}
+
 /// Makes room for at least `room` entries.
 #[cold]
 #[inline(never)]
 fn grow(map: u32, heap: &Bump, room: u32) {
     let cap = room.next_power_of_two();
-    let (len, old_cap) = (raw::load32(map, LEN), raw::load32(map, CAP));
-    let (old, old_index) = (raw::load32(map, ENTRIES), raw::load32(map, INDEX));
+    let old = raw::load32(map, ENTRIES);
     let entries = heap.block(cap.trailing_zeros());
-    for i in 0..len as usize {
+    for i in 0..raw::load32(map, LEN) as usize {
         raw::store64(entries, i * 8, raw::load64(old, i * 8));
     }
+    leave(map, heap);
     raw::store32(map, ENTRIES, entries);
     make_index(map, heap, cap);
-    // `fill` makes entries of another size.
-    if old_cap.is_power_of_two() {
-        heap.leave_block(old, old_cap.trailing_zeros());
-    }
-    if old_cap > SCAN {
-        heap.leave_block(old_index, index_size(old_cap));
-    }
 }
 
 /// Sets the room of the map to `cap` and makes its index or its `BITS`.
@@ -504,6 +520,21 @@ fn make_index(map: u32, heap: &Bump, cap: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cleared_map_gives_its_memory_to_the_next_map() {
+        let heap = Bump::new();
+        NameMap::<u32>::NIL.clear(&heap);
+        for _ in 0..10_000 {
+            let map = NameMap::new(&heap, 0);
+            for i in 1..=300 {
+                map.set(&heap, Atom::new(&format!("n{i}")), i);
+            }
+            map.clear(&heap);
+        }
+        // 16 bytes for each map, and the blocks of one map.
+        assert!(heap.bytes() < 1 << 19, "{} bytes", heap.bytes());
+    }
 
     #[test]
     fn a_name_map_is_a_map_in_insert_order() {
@@ -548,6 +579,16 @@ mod tests {
                     map.set(&heap, name(0), 77);
                     assert_eq!((map.get(name(0)), copy.get(name(0))), (77, 1));
                 }
+                map.clear(&heap);
+                full.clear(&heap);
+                assert!(map.is_empty() && map.slots() == 0 && map.get(name(0)) == 0);
+                // They take the memory of the maps above.
+                for i in 0..n {
+                    map.set(&heap, name(i), i + 2);
+                    full.set(&heap, name(i), i + 3);
+                }
+                assert!(map.values().eq(2..n + 2) && full.values().eq(3..n + 3));
+                assert!(copy.values().eq(1..=n));
             }
         }
     }
