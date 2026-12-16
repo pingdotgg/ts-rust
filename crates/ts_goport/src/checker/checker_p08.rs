@@ -716,7 +716,10 @@ impl Checker {
             }
             return result;
         }
-        panic!("Unhandled case in getDeclarationSpaces: {:?}", node.kind());
+        panic!(
+            "Unhandled case in getDeclarationSpaces: Kind{:?}",
+            node.kind()
+        );
     }
 
     // Go: checker/checker.go:7200 checkTypeParameters

@@ -176,9 +176,9 @@ impl ESModuleTransformer<'_> {
         }
 
         if !is_external_module_import_equals_declaration(node) {
-            panic!(
+            crate::core::go_panic_fmt(format_args!(
                 "import= for internal module references should be handled in an earlier transformer."
-            );
+            ));
         }
 
         let ec = self.emit_context;

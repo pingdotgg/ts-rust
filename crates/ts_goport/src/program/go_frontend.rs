@@ -407,7 +407,7 @@ impl SymlinkSeedSlot {
                 }
                 SeedState::Empty => {
                     drop(state);
-                    panic!(
+                    std::panic!(
                         "the loading thread made the symlink cache seed (`build_lazy_shared_state`)"
                     )
                 }

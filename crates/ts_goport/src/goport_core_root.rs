@@ -19,6 +19,9 @@
 // `switch::Threads` has no value on wasm, so no code after one can run.
 #![cfg_attr(target_family = "wasm", allow(unreachable_code))]
 
+#[macro_use(panic)]
+extern crate goport_util;
+
 /// The global allocator of the binaries.
 pub use goport_cell::alloc;
 pub mod ast;
@@ -66,7 +69,7 @@ pub mod tracing;
 pub mod transformers;
 pub mod transpile;
 
-// Macros that goport_util exports. `crate::go_assert` and `crate::unported`
+// Macros that goport_util exports. `crate::go_assert` and the others
 // keep working.
 pub use goport_util::switch;
 pub use goport_util::{go_assert, read_once, unported};

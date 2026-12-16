@@ -70,7 +70,7 @@ impl Checker {
                             args![],
                         );
                     }
-                    token => panic!("Unexpected token {:?}", token),
+                    token => panic!("Unexpected token \"Kind{:?}\"", token),
                 }
 
                 // Grammar checking heritageClause inside class declaration
@@ -123,7 +123,7 @@ impl Checker {
                 && node.kind() != SyntaxKind::FunctionExpression
                 && node.kind() != SyntaxKind::MethodDeclaration
             {
-                panic!("Unexpected node kind {:?}", node.kind());
+                panic!("Unexpected node kind \"Kind{:?}\"", node.kind());
             }
             if node.flags().intersects(NodeFlags::AMBIENT) {
                 return self.grammar_error_on_node(
@@ -313,7 +313,7 @@ impl Checker {
                 SyntaxKind::SetAccessor => {
                     current_kind = DeclarationMeaning::SET_ACCESSOR;
                 }
-                kind => panic!("Unexpected node kind {:?}", kind),
+                kind => panic!("Unexpected node kind \"Kind{:?}\"", kind),
             }
 
             if !in_destructuring {

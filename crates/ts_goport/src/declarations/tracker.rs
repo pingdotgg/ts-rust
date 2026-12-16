@@ -410,6 +410,10 @@ impl SymbolTracker for SymbolTrackerImpl {
         enclosing_declaration: Node,
         meaning: SymbolFlags,
     ) -> bool {
+        if symbol.is_nil() {
+            // Go reads `symbol.flags`.
+            crate::core::go_nil_dereference_at(0x0);
+        }
         if symbol.flags().intersects(SymbolFlags::TYPE_PARAMETER) {
             return false;
         }

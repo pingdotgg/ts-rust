@@ -903,7 +903,7 @@ pub fn get_all_accessor_declarations_for_declaration(
     } else if accessor.kind() == SyntaxKind::GetAccessor {
         SyntaxKind::SetAccessor
     } else {
-        panic!("Unexpected node kind {:?}", accessor.kind());
+        panic!("Unexpected node kind \"Kind{:?}\"", accessor.kind());
     };
     // otherAccessor := GetDeclarationOfKind(c.getSymbolOfDeclaration(accessor), otherKind)
     let mut other_accessor = Node::NIL;

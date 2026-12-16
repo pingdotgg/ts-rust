@@ -167,7 +167,7 @@ impl TypeParser<'_> {
         }
         let parsed = self.kept_some(LinkKey::new(Topic::Parsed, t, kind as u32), &mut |tp| {
             let types = tp.parse_type(t, kind)?;
-            Some(List::new(&tp.checker.heap, &types))
+            Some(List::<TypeId>::new(&tp.checker.heap, &types))
         })?;
         Some([parsed[0], parsed[1], parsed[2]])
     }
