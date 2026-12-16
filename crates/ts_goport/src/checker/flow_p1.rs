@@ -361,6 +361,7 @@ pub fn get_branch_label_antecedents(
         Some(data) => data.antecedents,
         None => flow.antecedents(),
     }
+    .list()
 }
 
 impl Checker {

@@ -25,8 +25,8 @@
 //!   it can change the text of a `&str`, which is undefined behavior, and the
 //!   compiler does not find it: an owner must live longer than its handles. A
 //!   debug build fills freed memory with `FREED`, and `Node::kind` stops there;
-//! - `Slots::set` and `List::push` check the place that they write. Only
-//!   debug builds check a place that is read;
+//! - `Slots::set` checks the place that it writes. Only debug builds check a
+//!   place that is read;
 //! - each field access is one atomic operation of the field's size, so two
 //!   threads never race. `Relaxed` is a plain `mov` or `ldr`. Only a field
 //!   that never changes after its handle is known is read plain
@@ -96,6 +96,14 @@ pub const EMPTY: u32 = units(ALIGN);
 #[must_use]
 pub const fn units(bytes: usize) -> u32 {
     (bytes.next_multiple_of(ALIGN) >> UNIT_SHIFT) as u32
+}
+
+/// Stops for a number of elements of `size` bytes that is too large for one
+/// object, as a difference below zero.
+#[inline(always)]
+pub(crate) fn check_len(n: usize, size: usize) {
+    let most = (isize::MAX as usize / (2 * size)).min(i32::MAX as usize);
+    assert!(n <= most, "too many elements");
 }
 
 /// The handle of the 8-byte word that is `bytes` bytes after `h`.
@@ -905,7 +913,7 @@ pub mod raw {
         // SAFETY: a list object has `n` elements from `offset` on, each the
         // bytes of a `T` (`PLAIN`), and `offset` is a multiple of the
         // alignment. `List::build` wrote them before it returned the handle.
-        // They do not change while the owner lives: `List::push` writes only
+        // They do not change while the owner lives: `Grow::push` writes only
         // after the end. The handles tie the slice to themselves (`Deref`),
         // and the memory stays mapped after the owner is gone, so a handle
         // that is kept too long reads other data (as in Go, a wrong program,
@@ -1512,7 +1520,7 @@ mod region_tests {
         // Each list takes 2 MiB of the region, or pages that another test
         // gave back.
         let items: Vec<u32> = (0..300_000).collect();
-        let mut lists = Vec::new();
+        let mut lists: Vec<List<u32>> = Vec::new();
         while REGION.with(|region| region.next) <= other + RUN {
             assert!(lists.len() < 1024, "the region does not go on");
             lists.push(List::new(&heap, &items));

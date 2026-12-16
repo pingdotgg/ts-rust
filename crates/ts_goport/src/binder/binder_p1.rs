@@ -947,7 +947,7 @@ impl Binder<'_> {
     pub(super) fn create_reduce_label(
         &self,
         target: FlowNodeId,
-        antecedents: List<FlowNodeId>,
+        antecedents: Grow<FlowNodeId>,
         antecedent: FlowNodeId,
     ) -> FlowNodeId {
         self.flow_count.set(self.flow_count.get() + 1);
@@ -1031,21 +1031,6 @@ impl Binder<'_> {
         self.new_flow_node_ex(FlowFlags::CALL, node, antecedent)
     }
 
-    // Go: binder/binder.go:527 combineFlowLists
-    pub(super) fn combine_flow_lists(
-        &self,
-        head: List<FlowNodeId>,
-        tail: List<FlowNodeId>,
-    ) -> List<FlowNodeId> {
-        if head.is_empty() {
-            return tail;
-        }
-        let n = head.len();
-        List::build(&self.heap, n + tail.len(), |i| {
-            if i < n { head[i] } else { tail[i - n] }
-        })
-    }
-
     // Go: binder/binder.go:547 addAntecedent
     pub(super) fn add_antecedent(&self, label: FlowNodeId, antecedent: FlowNodeId) {
         if antecedent.flags().intersects(FlowFlags::UNREACHABLE) {
@@ -1071,7 +1056,7 @@ impl Binder<'_> {
             [antecedent] => antecedent,
             _ => return label,
         };
-        antecedents.clear();
+        label.set_antecedents(List::NIL);
         self.free_labels.push(label);
         flow
     }

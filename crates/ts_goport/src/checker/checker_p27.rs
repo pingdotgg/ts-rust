@@ -7,6 +7,7 @@
 use super::checker_p32::as_strs;
 use crate::jsnum::Number;
 use crate::prelude::*;
+use goport_cell::list::Scalar;
 use smallvec::SmallVec;
 
 impl Checker {
@@ -1423,7 +1424,7 @@ impl Checker {
 
     /// A Go slice with the elements of `items`; nil when there are none.
     #[inline]
-    pub fn list<T: goport_cell::list::Scalar>(&self, items: &[T]) -> List<T> {
+    pub fn list<T: Scalar, const G: bool>(&self, items: &[T]) -> List<T, G> {
         if items.is_empty() {
             return List::NIL;
         }
@@ -1438,7 +1439,11 @@ impl Checker {
 
     /// Go `append(a, b...)` into a new slice, or one of the two when the
     /// other is empty.
-    pub fn concat_lists<T: goport_cell::list::Scalar>(&self, a: List<T>, b: List<T>) -> List<T> {
+    pub fn concat_lists<T: Scalar, const G: bool>(
+        &self,
+        a: List<T, G>,
+        b: List<T, G>,
+    ) -> List<T, G> {
         if b.is_empty() {
             return a;
         }

@@ -126,7 +126,7 @@ impl TypeParser<'_> {
             found.set_method(Atom::new(method.name));
             let first = place + 1;
             found.set_pipe_arguments(List::new(&tp.checker.heap, &arguments[first..]));
-            let mut out_types = List::NIL;
+            let mut out_types = Grow::NIL;
             for i in first..arguments.len() {
                 let c = &mut *tp.checker;
                 let step = c.get_contextual_type_for_argument_at_index_exported(node, i as i32);
@@ -144,7 +144,7 @@ impl TypeParser<'_> {
                 }
                 out_types = out_types.push(&c.heap, out_type);
             }
-            found.set_out_types(out_types);
+            found.set_out_types(out_types.list());
             if first == arguments.len() {
                 // Go `FunctionReturnType`. No rule reads it, but
                 // `apiStabilityLeak` reads what the checker has resolved.

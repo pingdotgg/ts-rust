@@ -500,22 +500,26 @@ impl<T: Word> Column<T> {
 /// same Go slice when `same` is true. There is no `==`: compare `a[..]` with
 /// `b[..]` for equal elements.
 #[repr(transparent)]
-pub struct List<T>(u32, PhantomData<fn() -> T>);
+pub struct List<T, const GROWS: bool = false>(u32, PhantomData<fn() -> T>);
 
-impl<T> Clone for List<T> {
+/// A `List` with `push`: each one is made with room for 1, 3, 7, 15, ...
+/// elements, which its length tells.
+pub type Grow<T> = List<T, true>;
+
+impl<T, const G: bool> Clone for List<T, G> {
     #[inline(always)]
     fn clone(&self) -> Self {
         *self
     }
 }
-impl<T> Copy for List<T> {}
-impl<T> Default for List<T> {
+impl<T, const G: bool> Copy for List<T, G> {}
+impl<T, const G: bool> Default for List<T, G> {
     #[inline(always)]
     fn default() -> Self {
         Self::NIL
     }
 }
-impl<T> std::fmt::Debug for List<T> {
+impl<T, const G: bool> std::fmt::Debug for List<T, G> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         debug_handle("List", self.0, f)
     }
@@ -532,12 +536,12 @@ impl<T: 'static> Word for List<T> {
 }
 // SAFETY: as for `u32`.
 #[allow(unsafe_code)]
-unsafe impl<T: 'static> Scalar for List<T> {
+unsafe impl<T: 'static, const G: bool> Scalar for List<T, G> {
     const SIZE: usize = 4;
     const PLAIN: bool = true;
     #[inline(always)]
     fn load(h: u32, offset: usize) -> Self {
-        Self::from_bits(raw::load32(h, offset))
+        Self(raw::load32(h, offset), PhantomData)
     }
     #[inline(always)]
     fn store(h: u32, offset: usize, value: Self) {
@@ -545,7 +549,7 @@ unsafe impl<T: 'static> Scalar for List<T> {
     }
 }
 
-impl<T> List<T> {
+impl<T, const G: bool> List<T, G> {
     pub const NIL: Self = Self(heap::NIL, PhantomData);
     pub const EMPTY: Self = Self(heap::EMPTY, PhantomData);
 
@@ -588,24 +592,45 @@ impl<T> List<T> {
     pub fn is_empty(self) -> bool {
         self.len() == 0
     }
+
+    /// The same list, for a reader.
+    #[inline(always)]
+    #[must_use]
+    pub const fn list(self) -> List<T> {
+        List(self.0, PhantomData)
+    }
 }
 
-impl<T: Scalar> List<T> {
+impl<T: Scalar, const G: bool> List<T, G> {
     /// The offset of element 0.
     pub const FIRST: usize = if T::SIZE > 4 { T::SIZE } else { 4 };
 
     /// A list of the elements of `items`; `EMPTY` when there are none.
     pub fn new(heap: &Bump, items: &[T]) -> Self {
-        Self::build(heap, items.len(), |i| items[i])
+        Self::of_len(heap, items.len(), |i| items[i])
     }
 
     /// A list of `n` elements made by `make`; `EMPTY` when `n` is 0.
     #[inline]
-    pub fn build(heap: &Bump, n: usize, mut make: impl FnMut(usize) -> T) -> Self {
+    pub fn build(heap: &Bump, n: usize, make: impl FnMut(usize) -> T) -> Self {
+        heap::check_len(n, T::SIZE);
+        Self::of_len(heap, n, make)
+    }
+
+    /// `build` for the length of a slice or of a list.
+    // PERF: it needs no check, which would be 0.04% of all instructions.
+    #[inline]
+    fn of_len(heap: &Bump, n: usize, mut make: impl FnMut(usize) -> T) -> Self {
         if n == 0 {
             return Self::EMPTY;
         }
-        let h = heap.alloc_bytes(Self::FIRST + n * T::SIZE);
+        // Of a `Grow`: 1, 3, 7, 15, ...
+        let room = if G {
+            (n + 1).next_power_of_two() - 1
+        } else {
+            n
+        };
+        let h = heap.alloc_bytes(Self::FIRST + room * T::SIZE);
         for i in 0..n {
             T::store(h, Self::FIRST + i * T::SIZE, make(i));
         }
@@ -634,60 +659,11 @@ impl<T: Scalar> List<T> {
     #[must_use]
     pub fn with(self, heap: &Bump, item: T) -> Self {
         let n = self.len();
-        Self::build(heap, n + 1, |i| if i < n { self[i] } else { item })
+        Self::of_len(heap, n + 1, |i| if i < n { self[i] } else { item })
     }
+}
 
-    /// Go `s = append(s, item)` for a list that grows while it is made: it
-    /// writes in place when there is room.
-    ///
-    /// Only for a list that every `push` made and that nothing else holds:
-    /// its room is 1, 3, 7, 15, ..., and a copy of the handle would see the
-    /// new element.
-    ///
-    /// # Panics
-    ///
-    /// When another object is where the room must be.
-    #[inline]
-    #[must_use]
-    pub fn push(self, heap: &Bump, item: T) -> Self
-    where
-        T: Word,
-    {
-        let n = self.len();
-        let at = Self::FIRST + n * T::SIZE;
-        let mut list = self;
-        // An empty list of `push` (`clear`) has room.
-        if (n + 1).is_power_of_two() && (n > 0 || self.0 <= heap::EMPTY) {
-            list = Self(
-                heap.alloc_bytes(Self::FIRST + (n * 2 + 1) * T::SIZE),
-                PhantomData,
-            );
-            for (i, &old) in self.iter().enumerate() {
-                T::store(list.0, Self::FIRST + i * T::SIZE, old);
-            }
-        } else {
-            // New memory is zero.
-            assert!(raw::load32(self.0, at) == 0, "the list has no room");
-        }
-        T::store(list.0, at, item);
-        raw::store32(list.0, 0, n as u32 + 1);
-        list
-    }
-
-    /// Go `s = s[:0]` for a list that `push` made and that nothing else
-    /// holds: the next `push` uses its room.
-    pub fn clear(self)
-    where
-        T: Word,
-    {
-        for i in 0..self.len() {
-            raw::store32(self.0, Self::FIRST + i * T::SIZE, 0);
-        }
-        if !self.is_empty() {
-            raw::store32(self.0, 0, 0);
-        }
-    }
-
+impl<T: Scalar> List<T> {
     /// Go `s[:]`.
     #[inline]
     #[must_use]
@@ -720,7 +696,29 @@ impl<T: Scalar> List<T> {
     }
 }
 
-impl<T: Scalar> std::ops::Deref for List<T> {
+impl<T: Scalar> Grow<T> {
+    /// Go `s = append(s, item)`. While there is room, it writes in place: then
+    /// each copy of the handle sees the new element, and not only the result.
+    /// The elements before it never change.
+    #[inline]
+    #[must_use]
+    pub fn push(self, heap: &Bump, item: T) -> Self {
+        let n = self.len();
+        let mut list = self;
+        if (n + 1).is_power_of_two() {
+            let room = heap.alloc_bytes(Self::FIRST + (n * 2 + 1) * T::SIZE);
+            list = Self(room, PhantomData);
+            for (i, &old) in self.iter().enumerate() {
+                T::store(list.0, Self::FIRST + i * T::SIZE, old);
+            }
+        }
+        T::store(list.0, Self::FIRST + n * T::SIZE, item);
+        raw::store32(list.0, 0, n as u32 + 1);
+        list
+    }
+}
+
+impl<T: Scalar, const G: bool> std::ops::Deref for List<T, G> {
     type Target = [T];
     #[inline(always)]
     fn deref(&self) -> &[T] {
@@ -728,7 +726,7 @@ impl<T: Scalar> std::ops::Deref for List<T> {
     }
 }
 
-impl<T: Scalar> IntoIterator for List<T> {
+impl<T: Scalar, const G: bool> IntoIterator for List<T, G> {
     type Item = T;
     type IntoIter = std::iter::Copied<std::slice::Iter<'static, T>>;
     #[inline(always)]
@@ -737,7 +735,7 @@ impl<T: Scalar> IntoIterator for List<T> {
     }
 }
 
-impl<'a, T: Scalar> IntoIterator for &'a List<T> {
+impl<'a, T: Scalar, const G: bool> IntoIterator for &'a List<T, G> {
     type Item = &'a T;
     type IntoIter = std::slice::Iter<'a, T>;
     #[inline(always)]
@@ -1001,9 +999,9 @@ mod tests {
         );
         assert!(List::<Pair>::NIL.is_nil() && !List::<Pair>::EMPTY.is_nil());
         assert!(List::<Pair>::EMPTY.is_empty());
-        let big = List::build(&heap, 100_000, |i| Pair::of(i as u32));
+        let big: List<Pair> = List::build(&heap, 100_000, |i| Pair::of(i as u32));
         assert_eq!(big[99_999].bits(), 99_999);
-        let wide = List::new(&heap, &[1u64 << 40, 7]);
+        let wide: List<u64> = List::new(&heap, &[1 << 40, 7]);
         assert_eq!((wide[0], wide.last()), (1 << 40, Some(&7)));
         assert_eq!(
             big.iter().map(|p| u64::from(p.bits())).sum::<u64>(),
@@ -1021,7 +1019,8 @@ mod tests {
     fn index_past_the_end_panics() {
         let _one = crate::heap::ONE_TEST.lock();
         let heap = Bump::new();
-        let _ = List::new(&heap, &[1u32, 2, 3])[3];
+        let list: List<u32> = List::new(&heap, &[1, 2, 3]);
+        let _ = list[3];
     }
 
     /// Of 64 MiB, one half keeps its memory (`KEEP` in `heap.rs`), and the
