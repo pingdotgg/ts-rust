@@ -1968,19 +1968,6 @@ impl Checker {
         self.shares() && self.frames.values.is_unfinished(slot.code())
     }
 
-    /// After a read of a mark, when the computation that put it there began with
-    /// `begin_fact(slot)`. A type resolution that began since would meet itself
-    /// if it was first, and that is an error. So each job has to find out itself.
-    pub(crate) fn sees_mark<S: Slot>(&self, slot: S) {
-        if self.shares()
-            && let Some(resolution) = self.type_resolutions.last()
-            && let Some(start) = self.frames.values.running_since(slot.code())
-            && resolution.time > start
-        {
-            self.never_final();
-        }
-    }
-
     /// The value of a fact when it is final, or nil. For a cache that lives
     /// longer than the running computation.
     #[inline(always)]
@@ -2045,7 +2032,16 @@ impl Checker {
     fn get_shared<S: Slot>(&self, slot: S) -> S::Value {
         let value = self.look(slot, |id| self.read_cost(slot, id));
         if value.to_bits() == 0 {
-            let word = self.frames.values.get(slot.code());
+            let code = slot.code();
+            let word = self.frames.values.get(code);
+            // A mark of a computation that asks for the newest type resolution.
+            // When the resolution is first, it asks for that computation, meets
+            // itself, and that is an error. So each job has to find out itself.
+            if let Some(resolution) = self.type_resolutions.last()
+                && self.frames.values.has_mark_before(code, resolution.time)
+            {
+                self.never_final();
+            }
             return S::Value::from_bits(self.read_word(word));
         }
         value

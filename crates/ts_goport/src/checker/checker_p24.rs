@@ -964,7 +964,7 @@ impl Checker {
         } else if flags.intersects(TypeFlags::INTERSECTION) {
             let mut reduced = self.get(ReducedIntersection(t));
             if reduced.is_nil() {
-                let frame = self.begin_fact(ReducedIntersection(t));
+                let frame = self.begin();
                 // The flag can be seen before the answer.
                 self.show_part(ReducedIntersection(t), t);
                 let reads = self.unfinished_reads();
@@ -976,8 +976,6 @@ impl Checker {
                 }
                 reduced = if is_never { self.never_type } else { t };
                 reduced = self.settle_part(frame, ReducedIntersection(t), reduced);
-            } else {
-                self.sees_mark(ReducedIntersection(t));
             }
             return reduced;
         }
