@@ -3649,7 +3649,7 @@ class Fuzz:
             files, made, homes = {}, [], choose(rng, [[""], [""], ["", "a/"], ["", "a/", "a/b/"]])
             for k in range(rng.randint(10, 40)):
                 home = choose(rng, homes)
-                g = DtsGen(rng, [((p := posixpath.relpath(path, home or ".")) if p.startswith(".") else "./" + p, m) for path, m in made]
+                g = DtsGen(rng, [(p if (p := posixpath.relpath(path, home or ".")).startswith(".") else "./" + p, m) for path, m in made]
                            if rng.random() < 0.9 else [])
                 text = g.module(rng.choice([2, 3, 5, 8]))
                 if rng.random() < 0.15:
