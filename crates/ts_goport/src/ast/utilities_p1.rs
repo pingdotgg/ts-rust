@@ -13,9 +13,9 @@ static LAST_NODE_ID: AtomicU32 = AtomicU32::new(0);
 
 /// Counts `count` first calls of Go `GetNodeId` in a bind, and returns the
 /// last id. The name of the symbol of an ambient module with a pattern and
-/// import attributes has the id of the attributes (binder.go:314). The only
-/// other ids of a bind are those of the statements of the modules
-/// (`SearchedBlocks::count_node_ids`).
+/// import attributes has the id of the attributes (binder.go:314), and a
+/// trace shows that name. The only other ids of a bind are those of the
+/// statements of the modules (`SearchedBlocks::count_node_ids`).
 pub fn give_node_ids(count: u32) -> u32 {
     LAST_NODE_ID.fetch_add(count, Ordering::Relaxed) + count
 }

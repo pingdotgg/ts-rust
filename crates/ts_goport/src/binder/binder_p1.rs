@@ -1564,7 +1564,10 @@ impl Binder<'_> {
     // Go: binder/binder.go:821 declareModuleSymbol
     pub(super) fn declare_module_symbol(&mut self, node: Node) -> ModuleInstanceState {
         let state = get_module_instance_state_in(node, &mut self.searched_blocks);
-        self.searched_blocks.count_node_ids();
+        // PERF: only a trace shows the ids.
+        if crate::tracing::get().is_some() {
+            self.searched_blocks.count_node_ids();
+        }
         let (flags, excludes) = if state != ModuleInstanceState::NON_INSTANTIATED {
             (
                 SymbolFlags::VALUE_MODULE,
