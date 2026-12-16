@@ -22,9 +22,9 @@ use goport_cell::list::{Column, Scalar, Slots, Word};
 use goport_cell::map::{HashIndex, PairMap, hash_words};
 use goport_cell::small::{SmallVec, smallvec};
 
-/// The places of the two fields. KINDS: Object and the kinds that embed it,
-/// Union, Intersection. A type with `has_lazy_members` has its `LazyMembers`
-/// in the first one, and in the second one the full list or nil.
+/// The places of the two fields of a structured type. A type with
+/// `has_lazy_members` has its `LazyMembers` in the first one, and in the
+/// second one the full list or nil.
 const MEMBERS: usize = 40;
 const PROPERTIES: usize = 44;
 
@@ -239,6 +239,11 @@ impl TypeId {
 
     #[inline]
     fn property_list(self) -> List<SymbolId> {
+        debug_assert!(
+            self.is_nil() || self.kind().is_structured(),
+            "{:?}",
+            self.kind()
+        );
         List::load(self.bits(), PROPERTIES)
     }
 
@@ -263,6 +268,11 @@ impl TypeId {
     #[inline]
     #[must_use]
     pub fn layout_members(self) -> SymbolTable {
+        debug_assert!(
+            self.is_nil() || self.kind().is_structured(),
+            "{:?}",
+            self.kind()
+        );
         let lazy = self.lazy_members();
         if lazy.is_nil() {
             SymbolTable::load(self.bits(), MEMBERS)
@@ -294,6 +304,7 @@ impl TypeId {
     /// Go `t.properties = properties`.
     #[inline]
     pub(super) fn set_properties(self, properties: List<SymbolId>) {
+        debug_assert!(self.kind().is_structured(), "{:?}", self.kind());
         List::store(self.bits(), PROPERTIES, properties);
     }
 }
@@ -305,6 +316,7 @@ impl Checker {
     // PERF: always inline, so a type with a table pays only one test.
     #[inline(always)]
     pub fn get_member<'a>(&mut self, t: TypeId, name: impl Into<TableKey<'a>>) -> SymbolId {
+        debug_assert!(t.is_nil() || t.kind().is_structured(), "{:?}", t.kind());
         if t.has_lazy_members() {
             match name.into().name() {
                 Some(name) => self.get_lazy_member(t, name),

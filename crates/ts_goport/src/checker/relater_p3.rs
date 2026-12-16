@@ -1,6 +1,7 @@
 //! Port of typescript-go `checker/relater.go` lines 1827-2795.
 
 use super::checker_p32::as_strs;
+use super::relater_p2::last_parameter;
 use crate::diagnostics::Message;
 use crate::gostd::strings::memmem;
 use crate::prelude::*;
@@ -67,7 +68,7 @@ impl Checker {
     // Go: checker/relater.go:1899 getEffectiveRestType
     pub fn get_effective_rest_type(&mut self, signature: SignatureId) -> TypeId {
         if self.signature_has_rest_parameter(signature) {
-            let last = *signature.parameters().last().expect("rest parameter");
+            let last = last_parameter(signature);
             let rest_type = self.get_type_of_symbol(last);
             if !self.is_tuple_type(rest_type) {
                 if self.is_type_any(rest_type) {

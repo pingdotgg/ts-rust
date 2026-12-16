@@ -125,6 +125,11 @@ impl Checker {
                 return symbol;
             }
         }
+        // The global object type is nil while the checker is made, and an
+        // error for an alias can look for a property by then.
+        if t.is_nil() {
+            crate::core::go_nil_dereference_at(0x0);
+        }
         SymbolId::NIL
     }
 
@@ -760,7 +765,7 @@ impl Checker {
         if object_flags.intersects(ObjectFlags::MAPPED) {
             // PERF: the cached apparent type of a mapped type returns here,
             // without the call that would read it.
-            let cached = t.as_mapped_type().resolved_apparent_type();
+            let cached = t.resolved_apparent_type();
             if cached.is_some() {
                 return cached;
             }
@@ -858,7 +863,7 @@ impl Checker {
                 t.as_intersection_type()
                     .set_resolved_apparent_type(resolved);
             }
-            return t.as_intersection_type().resolved_apparent_type();
+            return t.resolved_apparent_type();
         }
         let key = CachedTypeKey {
             kind: CachedTypeKind::APPARENT_TYPE,
@@ -1170,7 +1175,7 @@ impl Checker {
         // it with no effect (`get_apparent_type`). So it returns without the
         // calls (property lookups in the constituents of large unions).
         if t.flags().intersects(TypeFlags::OBJECT) {
-            let cached = t.as_mapped_type().resolved_apparent_type();
+            let cached = t.resolved_apparent_type();
             if cached.is_some() {
                 return self.get_reduced_type(cached);
             }
@@ -1188,7 +1193,7 @@ impl Checker {
                     | ObjectFlags::MAPPED))
                 == ObjectFlags::IS_NEVER_INTERSECTION_COMPUTED
         {
-            let cached = t.as_intersection_type().resolved_apparent_type();
+            let cached = t.resolved_apparent_type();
             if cached == t {
                 return t;
             }
@@ -1202,6 +1207,11 @@ impl Checker {
         // that type may need further reduction to remove empty intersections.
         let reduced = self.get_reduced_type(t);
         let apparent = self.get_apparent_type(reduced);
+        // A global type is nil while the checker is made, and import
+        // attributes in a global augmentation can be checked by then.
+        if apparent.is_nil() {
+            crate::core::go_nil_dereference_at(0x0);
+        }
         self.get_reduced_type(apparent)
     }
 
@@ -2039,10 +2049,8 @@ impl Checker {
             if object_flags
                 .intersects(ObjectFlags::REFERENCE | ObjectFlags::ANONYMOUS | ObjectFlags::MAPPED)
             {
-                if object_flags.intersects(ObjectFlags::REFERENCE)
-                    && t.as_type_reference().node().is_nil()
-                {
-                    let type_arguments = t.as_type_reference().resolved_type_arguments();
+                if object_flags.intersects(ObjectFlags::REFERENCE) && t.node().is_nil() {
+                    let type_arguments = t.resolved_type_arguments();
                     // PORT: Go `core.Same` on the `instantiateTypes` result
                     // is "no element changed" (`None`) here.
                     let Some(new_type_arguments) =
@@ -2061,7 +2069,7 @@ impl Checker {
         } else if flags.intersects(TypeFlags::UNION_OR_INTERSECTION) {
             let mut source = t;
             if t.flags().intersects(TypeFlags::UNION) {
-                let origin = t.as_union_type().origin();
+                let origin = t.origin();
                 if origin.is_some() && origin.flags().intersects(TypeFlags::UNION_OR_INTERSECTION) {
                     source = origin;
                 }
@@ -2091,13 +2099,12 @@ impl Checker {
             if alias.is_nil() {
                 alias = self.instantiate_type_alias(t.alias(), m);
             }
-            let d = t.as_indexed_access_type();
-            let new_object_type = self.instantiate_type(d.object_type(), m);
-            let new_index_type = self.instantiate_type(d.index_type(), m);
+            let new_object_type = self.instantiate_type(t.object_type(), m);
+            let new_index_type = self.instantiate_type(t.index_type(), m);
             return self.get_indexed_access_type_ex(
                 new_object_type,
                 new_index_type,
-                d.access_flags(),
+                t.access_flags(),
                 Node::NIL, /*accessNode*/
                 alias,
             );

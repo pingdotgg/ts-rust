@@ -16,6 +16,7 @@
 //! while a holder of the file lives. As a second guard, the memory of a dead
 //! file stays until the second `release_file_version_pins` after its death.
 
+use super::node::FileIds;
 use crate::prelude::*;
 use goport_cell::heap::Pages;
 use goport_cell::once::OnceLock;
@@ -43,10 +44,13 @@ static DEAD_FILES: Mutex<Vec<usize>> = Mutex::new(Vec::new());
 /// The number of freeable files that were made.
 static MADE: AtomicUsize = AtomicUsize::new(0);
 
+/// The memory of the nodes that the parser made, and their ids.
+pub type FileNodes = (Pages, FileIds);
+
 /// The memory of the nodes of a file: from the parse, the bind and the
 /// caches.
 pub(super) type FileMemory = (
-    Pages,
+    FileNodes,
     Option<FileBindData>,
     Option<Box<Mutex<super::source_file_ls::FileCaches>>>,
 );
@@ -195,14 +199,14 @@ pub fn new_file_id() -> usize {
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
-/// Adds the parsed file whose SourceFile node is `root`. `nodes` is the
-/// memory of its nodes (`NodeFactory::take_file_heap`). `freeable`: the last
-/// holder frees the file, else it lives until the process ends.
+/// Adds the parsed file whose SourceFile node is `root`. `nodes` is from
+/// `NodeFactory::take_file_nodes`. `freeable`: the last holder frees the file,
+/// else it lives until the process ends.
 #[must_use]
 pub fn register_source_file(
     root: Node,
     info: SourceFileInfo,
-    nodes: Pages,
+    nodes: FileNodes,
     freeable: bool,
 ) -> Arc<SourceFile> {
     let id = root.file_index();

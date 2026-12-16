@@ -897,6 +897,8 @@ pub fn start() -> bool {
     unsafe {
         libc::mallopt(libc::M_ARENA_MAX, 1);
     }
+    #[cfg(all(target_pointer_width = "64", not(miri)))]
+    crate::sys::catch_nil_writes();
     crate::thp::start()
 }
 
