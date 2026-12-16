@@ -1165,13 +1165,15 @@ impl Checker {
             }
         } else if self.has_frames() {
             let first = self.find_variance_links(symbol).first();
-            // The note of a group that is not final yet is in this thread.
-            let first = if slot.ready().is_some() {
-                first.ready()
+            // The note of a group that is not final yet is in this thread. The
+            // variances can be public some time before their note: this waits
+            // for it (`goport_cell::commit`).
+            let first = if slot.published().is_nil() {
+                self.get(first)
             } else {
-                Some(self.get(first)).filter(|it| it.is_some())
+                first.published()
             };
-            if let Some(first) = first {
+            if first.is_some() {
                 self.sees_variances_after(symbol, first);
             }
         }
@@ -1318,7 +1320,8 @@ impl Checker {
         }
         let is_known = |(place, it): (usize, &VarianceStackEntry)| {
             let variances = self.find_variance_links(it.symbol).variances();
-            variances.ready().is_some() && !self.open_variances.again.contains(&place)
+            // Waits, because another part of the group is public already.
+            !variances.published().is_nil() && !self.open_variances.again.contains(&place)
         };
         if self.variance_stack.iter().enumerate().any(is_known) {
             // Another thread was faster. This computation has begun without
@@ -1356,8 +1359,8 @@ impl Checker {
         let has_question = questions.count() > 0;
         let mut seen = FxHashSet::default();
         group.retain(|it| {
-            let is_open = (self.find_variance_links(it.symbol).variances().ready()).is_none();
-            is_open && seen.insert(it.symbol)
+            let variances = self.find_variance_links(it.symbol).variances();
+            variances.published().is_nil() && seen.insert(it.symbol)
         });
         // Another thread can have been faster.
         let at = group.iter().position(|it| it.symbol == first)?;
