@@ -174,6 +174,26 @@ impl HasFileName for RedirectsFile {
     }
 }
 
+/// The program files that each program file imports, by their positions in
+/// `ProcessedFiles::files`. Not in Go: the queue of a store asks for it
+/// (`fast_check`).
+#[derive(Default)]
+pub struct ImportGraph {
+    /// The end of the part of each file in `imports`.
+    pub(super) ends: Vec<u32>,
+    pub(super) imports: Vec<u32>,
+}
+
+impl ImportGraph {
+    pub fn of(&self, file: usize) -> &[u32] {
+        let Some(&end) = self.ends.get(file) else {
+            return &[];
+        };
+        let start = if file == 0 { 0 } else { self.ends[file - 1] };
+        &self.imports[start as usize..end as usize]
+    }
+}
+
 // Go: fileloader.go:117 processedFiles
 // PORT: Go nil maps that stay nil until first use are `Option`. Go
 // `*includeProcessor` is owned by value. Go `UpdateProgram` copies this
@@ -209,6 +229,8 @@ pub struct ProcessedFiles {
     /// Keeps the nodes of the two maps above alive. Whoever shares the maps shares it too.
     pub synthetic_imports: Arc<Mutex<NodeMemory>>,
     pub lib_files: Arc<FxHashMap<Path, Arc<LibFile>>>,
+    /// Empty without fast mode.
+    pub import_graph: Arc<ImportGraph>,
     // List of present unsupported extensions
     pub source_files_found_searching_node_modules: Arc<FxHashSet<Path>>,
     pub include_processor: IncludeProcessor,
@@ -511,7 +533,7 @@ pub fn process_all_program_files(
     // PERF: in a one-program process the loader state (every parse task)
     // lives until the process ends anyway; freeing it is serial work before
     // the bind. Go leaves it to the garbage collector.
-    if FORGET_LOADER_STATE.with(Cell::get) {
+    if keeps_loader_state() {
         std::mem::forget((loader, files_parser));
     }
     (processed_files, module_resolution_error)
@@ -527,6 +549,11 @@ fn process_all_program_files_of(opts: ProgramOptions, single_threaded: bool) -> 
 thread_local! {
     /// Set while `with_loader_state_forgotten` runs.
     static FORGET_LOADER_STATE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Whether this thread loads the program of a one-program process.
+pub(super) fn keeps_loader_state() -> bool {
+    FORGET_LOADER_STATE.with(Cell::get)
 }
 
 /// Runs `f`, in which `process_all_program_files` does not free the loader
@@ -1895,8 +1922,8 @@ impl FileLoader {
                 }
             }
 
+            t.noted = super::files_parser::noted(&resolutions_in_file);
             t.resolutions_in_file = resolutions_in_file;
-            t.may_note = true;
             t.resolutions_trace = resolutions_trace;
         }
     }
@@ -2132,7 +2159,7 @@ pub(crate) fn meta_of_package_scope(
     let module_resolution_kind = options.get_module_resolution_kind();
 
     let mut package_json_type = String::new();
-    let mut package_json_directory = String::new();
+    let mut package_json_directory = Arc::default();
     if let Some(scope) = package_json_scope {
         package_json_directory = scope.package_directory;
         if let Some(value) = scope.type_

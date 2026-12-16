@@ -1,6 +1,7 @@
 // Go: internal/rules/catch_conditional_refail_to_catch_if.go
 
 use super::prelude::*;
+use super::result_dispatch::has_tag_of;
 
 /// CatchConditionalRefailToCatchIf suggests using Effect.catchIf or
 /// Effect.catchCauseIf when a handler fails again for some errors.
@@ -58,25 +59,10 @@ fn refails_on_condition(
     !is_catch_tag && tp.is_effect_expression(if refails { fallback } else { result })
 }
 
-/// `node` is `root` or a property in it, and its type has a `_tag`.
-fn has_tag_of(tp: &mut TypeParser<'_>, node: Node, root: SymbolId) -> bool {
-    let mut object = unwrap_expression(node);
-    while module_of(object).is_some() {
-        object = unwrap_expression(module_of(object));
-    }
-    let symbol = tp.get_symbol_at_location(object);
-    let checker = &mut tp.checker;
-    if symbol.is_nil() || checker.get_symbol_if_same_reference(symbol, root).is_nil() {
-        return false;
-    }
-    tp.has_tag(unwrap_expression(node))
-}
-
 /// `node` is `Effect.fail(error)`.
 fn is_refail(tp: &mut TypeParser<'_>, node: Node, fail: &ExportMember, symbol: SymbolId) -> bool {
-    let call = skip_parentheses(node);
-    call.kind() == SyntaxKind::CallExpression
-        && call.arguments().len() == 1
+    let call = call_in(node);
+    call.arguments().len() == 1
         && tp.is_effect_api(call.expression(), fail)
         && tp.refers_to(call.arguments().at(0), symbol)
 }

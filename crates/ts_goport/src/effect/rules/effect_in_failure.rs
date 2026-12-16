@@ -119,7 +119,7 @@ fn is_promise_declared_for_result(tp: &mut TypeParser<'_>, function: Node) -> bo
         parent = parent.parent();
     }
     let t = tp.get_type_at_location(parent.type_());
-    tp.returns(t, &mut |tp, returned| gives_promise(tp, returned))
+    tp.member_returns(t, &mut |tp, returned| gives_promise(tp, returned))
 }
 
 /// `Effect.succeed<Promise<A>>(..)`: the code says that it wants the promise.

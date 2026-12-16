@@ -1585,9 +1585,22 @@ impl Checker {
             t = self.check_expression_ex(node, check_mode);
             self.flow_type_cache = save_flow_type_cache;
             self.flow_loop_stack = save_flow_loop_stack;
+            if is_object_literal_expression(node) {
+                self.note_literal_alone(node, t);
+            }
             t = self.finish(frame, NodeType(node), t);
         }
         t
+    }
+
+    /// `t` is the type of an object literal that somebody asked for alone, as
+    /// `this` in one of its methods does. When it is inside of another literal,
+    /// it has had a type for that one before. `compare_made_types` puts them in
+    /// this order.
+    fn note_literal_alone(&self, node: Node, t: TypeId) {
+        if t.kind() == TypeKind::Object && t.symbol() == node.symbol() && t.made_from().is_nil() {
+            self.keep_sources(t, TypeId::NIL, TypeId::NIL, 0);
+        }
     }
 
     // Returns the type of an expression. Unlike checkExpression, this function is simply concerned
