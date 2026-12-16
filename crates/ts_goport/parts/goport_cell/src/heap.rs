@@ -57,7 +57,8 @@
 //!   `IndexTable::set`. Its blocks end with the `Bump` that gives them.
 //! - `NameMap::column` is read before the map gets a new name: another map can
 //!   have the memory after that.
-//! - A `NameMap` or a `Grow` that other threads read does not grow.
+//! - A `NameMap` or a `Grow` that other threads read does not grow, and no
+//!   name of it is removed.
 //! - The objects of `Ids::free` are gone: else two objects have one id.
 //!
 //! Handle 0 is Go `nil`. It reads as zeros: all flags 0, all handles nil.

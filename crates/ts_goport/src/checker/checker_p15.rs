@@ -487,7 +487,7 @@ impl Checker {
         }
         // Each member has its own entry, in the order of the literal. In a JS
         // file a member can have another declaration.
-        let in_order = st.properties_table.slots() == st.properties_array.len()
+        let in_order = st.properties_table.len() == st.properties_array.len()
             && !st.not_in_order
             && !is_in_js_file(node);
         let result = self.new_anonymous_type_ex(
@@ -702,7 +702,7 @@ impl Checker {
             }
         }
 
-        let of_right = members.slots();
+        let of_right = members.len();
         if of_right != 0 {
             in_order = self.has_plain_property_order(right);
         }
@@ -761,7 +761,7 @@ impl Checker {
             let info = self.get_index_info_with_readonly(info, readonly);
             spread_index_infos.push(info);
         }
-        if members.slots() != of_right {
+        if members.len() != of_right {
             in_order = of_right == 0 && self.has_plain_property_order(left);
         }
         let spread =

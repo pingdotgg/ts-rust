@@ -455,8 +455,7 @@ pub fn debug_handle(name: &str, bits: u32, f: &mut std::fmt::Formatter<'_>) -> s
 
 // ── Column ────────────────────────────────────────────────────────────
 
-/// The elements of a `List`, or the values of a `NameMap` from which nothing
-/// is removed, in order.
+/// The elements of a `List`, or the values of a `NameMap`, in order.
 // PERF: a loop over it reads one word for each value, for both.
 #[derive(Clone, Copy)]
 pub struct Column<T> {

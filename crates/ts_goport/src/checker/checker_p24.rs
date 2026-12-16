@@ -251,7 +251,7 @@ impl Checker {
                 return prop;
             }
         }
-        let slots = not_augmented.slots();
+        let slots = not_augmented.len();
         let frame = if self.has_frames() {
             self.begin_fact(slot(
                 key.unwrap_or_else(|| Name::from(name)),
@@ -271,7 +271,7 @@ impl Checker {
         }
         let name = Name::from(name);
         if skip_object_function_property_augment
-            && (self.has_frames() || self.property_cache_table(t, true).slots() != slots)
+            && (self.has_frames() || self.property_cache_table(t, true).len() != slots)
         {
             // Go at the pin keeps the property of a nested lookup of the
             // same name for augmented lookups, also when `prop` replaces

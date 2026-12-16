@@ -479,7 +479,7 @@ impl Checker {
     #[inline(never)]
     fn make_all_members(&mut self, t: ResolvedMembers) -> List<SymbolId> {
         let lazy = t.lazy_members();
-        let n = lazy.layout().members().slots();
+        let n = lazy.layout().members().len();
         for i in 0..n {
             self.lazy_member_at(lazy, i);
         }
@@ -553,7 +553,7 @@ impl Checker {
             let mut bases = lazy.bases().into_iter();
             loop {
                 let base = bases.next().expect("the layout has the member of a base");
-                let n = base.layout().members().slots();
+                let n = base.layout().members().len();
                 if i < n {
                     break self.lazy_member_at(base, i);
                 }
@@ -571,7 +571,7 @@ impl Checker {
         let shared = self.links.is_shared();
         let mut slots = lazy.slots().plain();
         if slots.is_nil() {
-            let new = Slots::new(&self.heap, layout.members().slots());
+            let new = Slots::new(&self.heap, layout.members().len());
             slots = lazy.slots().put(new, shared);
         }
         if shared {
@@ -625,13 +625,13 @@ impl Checker {
         if let Some(place) = self.member_layouts.named.get(declared, version) {
             return self.member_layouts.named_members[place as usize];
         }
-        let key = pair(declared, declared.slots() as u32);
+        let key = pair(declared, declared.len() as u32);
         let store = self.member_layouts.store.clone();
         // The start of the first checker changes tables in place.
         let store = store.get().filter(|_| self.globals_complete);
         let symbols = store.and_then(|store| store.named.get(key));
         let symbols = symbols.unwrap_or_else(|| {
-            let mut named = frees(Vec::with_capacity(declared.slots()));
+            let mut named = frees(Vec::with_capacity(declared.len()));
             for (id, symbol) in declared {
                 if self.is_named_member(symbol, &id) {
                     named.push(symbol);
