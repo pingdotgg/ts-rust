@@ -19,7 +19,7 @@ goport_cell::heap_struct! {
         /// Of a file. PORT: Go has it in `SourceFileLinks`.
         jsx_fragment_type: TypeId = 24;
     ] {
-        first_jsx_tag_in_file, set_first_jsx_tag_in_file: Node = 28; // The first JSX tag in the file
+        first_jsx_tag_in_file, set_first_jsx_tag_in_file: Node = 28, shared; // The first JSX tag in the file
     }
 }
 

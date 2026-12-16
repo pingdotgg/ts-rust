@@ -27,7 +27,6 @@
 use crate::checker::utilities_p1::get_sort_order_flags;
 use crate::prelude::*;
 use goport_cell::small::SmallVec;
-use goport_cell::writers::allow;
 use std::cell::{Cell, RefCell};
 
 /// What the compares of the types and symbols of a checker met.
@@ -197,7 +196,7 @@ impl Checker {
             for t in union.types() {
                 includes |= self.includes_of_union_member(t);
             }
-            allow(|| union.set_member_includes(includes));
+            union.set_member_includes(includes);
         }
         includes
     }

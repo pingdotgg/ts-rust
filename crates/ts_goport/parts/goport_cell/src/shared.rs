@@ -37,9 +37,10 @@
 //!    also after the entry moved to other arrays.
 //!
 //! The arrays are objects of the heap, and each access is one atomic
-//! operation. A table writes only to its own arrays, which nothing else gets
-//! while the table lives (`arrays`). So a wrong handle, a wrong hash or two
-//! threads in a private table give wrong answers, but no undefined behavior.
+//! operation, but for the writes to a new array. A table writes only to its own
+//! arrays, which nothing else gets while the table lives (`arrays`). So a wrong
+//! handle, a wrong hash or two threads in a private table give wrong answers,
+//! but no undefined behavior.
 
 // As in `heap.rs`.
 #![allow(clippy::inline_always, clippy::cast_possible_truncation)]
@@ -154,9 +155,9 @@ const fn width<const WIDE: bool>() -> usize {
 
 fn is_end<const WIDE: bool>(at: u32) -> bool {
     if WIDE {
-        raw::load64(at, 8) & CELL_END != 0
+        raw::load64_shared(at, 8) & CELL_END != 0
     } else {
-        raw::load64(at, 0) == END
+        raw::load64_shared(at, 0) == END
     }
 }
 
@@ -233,14 +234,14 @@ impl Shards {
             return None;
         }
         let mut at = array.home_slot::<WIDE>(m);
-        let mut word = raw::load64(at, 0);
+        let mut word = raw::load64_shared(at, 0);
         while other(word) {
             at = slot::<WIDE>(at, 1);
-            word = raw::load64(at, 0);
+            word = raw::load64_shared(at, 0);
         }
         let room = self.room[0].load(Relaxed);
         // The end slot of a `PairMap` has only a cell.
-        if word != 0 || room <= 0 || WIDE && raw::load64(at, 8) != 0 {
+        if word != 0 || room <= 0 || WIDE && raw::load64_shared(at, 8) != 0 {
             return None;
         }
         self.room[0].store(room - 1, Relaxed);
@@ -365,7 +366,7 @@ impl Shards {
                 if cell & PRESENT == 0 {
                     continue;
                 }
-                let key = raw::load64(at, 0);
+                let key = raw::load64_shared(at, 0);
                 (key, cell & !CELL_FROZEN, mix_pair(key))
             } else {
                 let entry = freeze_entry(at, shared);
@@ -418,7 +419,7 @@ fn freeze_entry(at: u32, shared: bool) -> u64 {
 /// The cell of a `PairMap` slot, which then never changes.
 #[inline(always)]
 fn freeze_cell(at: u32, shared: bool) -> u64 {
-    let mut cell = raw::load64(at, 8);
+    let mut cell = raw::load64_shared(at, 8);
     if shared {
         loop {
             let before = raw::swap64(at, 8, cell, cell | CELL_FROZEN);
@@ -673,7 +674,7 @@ impl<V: Word> PairMap<V> {
         let array = self.shards.array(m);
         let mut at = array.home_slot::<true>(m);
         loop {
-            let found = raw::load64(at, 0);
+            let found = raw::load64_shared(at, 0);
             if found == key {
                 let cell = raw::load64_acquire(at, 8);
                 return (cell & PRESENT != 0).then(|| V::from_bits(cell as u32));
@@ -719,7 +720,7 @@ impl Shards {
         assert!(key != 0, "a map key is nil");
         let m = mix_pair(key);
         if let Some(at) = self.new_slot::<true>(m, |other| other != 0 && other != key) {
-            raw::store64(at, 0, key);
+            raw::store64_shared(at, 0, key);
             raw::store64_release(at, 8, PRESENT | u64::from(value));
             return value;
         }
@@ -734,9 +735,9 @@ impl Shards {
             let array = self.array_of(s);
             let mut at = array.home_slot::<true>(m);
             while array.slots() != NIL {
-                let mut found = raw::load64(at, 0);
+                let mut found = raw::load64_shared(at, 0);
                 if found == 0 {
-                    if raw::load64(at, 8) & (CELL_FROZEN | CELL_END) != 0 {
+                    if raw::load64_shared(at, 8) & (CELL_FROZEN | CELL_END) != 0 {
                         break;
                     }
                     found = self.put(at, 0, 0, key);
