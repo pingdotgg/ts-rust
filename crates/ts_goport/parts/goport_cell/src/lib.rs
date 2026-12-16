@@ -42,6 +42,8 @@ pub mod table;
 #[cfg(target_os = "linux")]
 mod thp;
 pub mod window;
+#[cfg(windows)]
+pub mod windows;
 pub mod writers;
 /// Only Linux has settings for huge pages.
 #[cfg(not(target_os = "linux"))]
