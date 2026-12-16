@@ -15,6 +15,7 @@ use crate::frontend::core_ext::{ProjectReference, TypeAcquisition};
 use crate::frontend::module;
 use crate::program::ls_program;
 use std::cell::Cell;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 // Go: project/project.go:27 inferredProjectName
 pub const INFERRED_PROJECT_NAME: &str = "/dev/null/inferred"; // lowercase so toPath is a no-op regardless of settings
@@ -36,6 +37,14 @@ impl std::fmt::Debug for ID {
         f.debug_tuple("ID").field(&self.0).finish()
     }
 }
+
+// Go: project/project.go:36 Handle
+// Handle identifies a project's lifetime across snapshot clones.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Handle(pub u64);
+
+// Go: project/project.go:38 nextProjectHandle
+static NEXT_PROJECT_HANDLE: AtomicU64 = AtomicU64::new(0);
 
 // Go: project/project.go:34 ConfiguredProjectID (ts#64319)
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -237,6 +246,7 @@ pub struct Project {
     pub kind: Kind,
     // ts#64319
     pub id: ID,
+    pub handle: Handle,
     pub current_directory: String,
     pub config_file_name: String,
     pub config_file_path: tspath::Path,
@@ -434,6 +444,7 @@ pub fn new_project(
     let mut project = Project {
         kind,
         id: id.clone(),
+        handle: Handle(NEXT_PROJECT_HANDLE.fetch_add(1, Ordering::Relaxed) + 1),
         current_directory: current_directory.to_string(),
         dirty: true,
         ..Default::default()
@@ -527,6 +538,11 @@ impl Project {
         self.id.clone()
     }
 
+    // Go: project/project.go:363 Project.Handle
+    pub fn handle(&self) -> Handle {
+        self.handle
+    }
+
     // Go: project/project.go:355 Project.ConfigFileName
     // ConfigFileName panics if Kind() is not KindConfigured.
     pub fn config_file_name(&self) -> String {
@@ -601,6 +617,7 @@ impl Project {
         Rc::new(RefCell::new(Project {
             kind: self.kind,
             id: self.id.clone(),
+            handle: self.handle,
             current_directory: self.current_directory.clone(),
             config_file_name: self.config_file_name.clone(),
             config_file_path: self.config_file_path.clone(),
@@ -720,12 +737,13 @@ impl Project {
         false
     }
 
-    // Go: project/project.go:516 Project.CreateProgram
+    // Go: project/project.go:529 Project.CreateProgram (ts#64085: the context)
     // PORT: Go `compiler.NewProgram(opts)` is `ls_program::new_program(opts,
     // create_checker_pool)` and `p.Program.UpdateProgram(..)` is
     // `ls_program::update_program(p.Program, ..)` (contract C3). Go
-    // `ProgramOptions.CreateCheckerPool` is their last argument.
-    pub fn create_program(&self) -> CreateProgramResult {
+    // `ProgramOptions.CreateCheckerPool` is their last argument. Go gives
+    // them `context.WithoutCancel(ctx)`; the port never cancels them.
+    pub fn create_program(&self, ctx: &Context) -> CreateProgramResult {
         let mut update_kind = ProgramUpdateKind::NEW_FILES;
         let mut program_cloned = false;
         let new_program: Rc<compiler::NewProgram>;
@@ -779,16 +797,7 @@ impl Project {
             Rc<dyn Fn(module::ResolverOptions) -> Rc<dyn module::Resolver>>,
         > = self.module_resolver_factory.clone().map(|factory| {
             let cleanup_module_resolver = cleanup_module_resolver.clone();
-            // Go: p.host.builder.ctx (ts#64519, project.go:529 at fed0bf24149f)
-            // PORT: read once here; the builder does not change while this
-            // function runs, and the closure runs only inside it.
-            let ctx = host
-                .builder
-                .borrow()
-                .as_ref()
-                .unwrap_or_else(|| crate::core::go_nil_dereference())
-                .ctx
-                .clone();
+            let ctx = ctx.clone();
             let create: Rc<dyn Fn(module::ResolverOptions) -> Rc<dyn module::Resolver>> =
                 Rc::new(move |options: module::ResolverOptions| {
                     let (resolver, cleanup) = factory.new_resolver(&ctx, options);

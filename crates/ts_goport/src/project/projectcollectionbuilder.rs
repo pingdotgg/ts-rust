@@ -2549,7 +2549,7 @@ impl ProjectCollectionBuilder {
                     project.borrow_mut().host = Some(host);
                     // PORT: no mutable borrow is held while the program is
                     // built (the compiler host reads the project).
-                    let result = project.borrow().create_program();
+                    let result = project.borrow().create_program(&self.ctx);
                     // tsgo#4712
                     let (new_host, content_mappers) = {
                         let p = project.borrow();
