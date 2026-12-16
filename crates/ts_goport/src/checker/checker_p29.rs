@@ -2,6 +2,19 @@
 use crate::checker::recheck::Call;
 use crate::prelude::*;
 
+/// Is `declaration` an index signature with a key type such as `string`?
+fn has_keyword_key(declaration: Node) -> bool {
+    if !is_index_signature_declaration(declaration) || declaration.parameters().len() != 1 {
+        return false;
+    }
+    let key = declaration.parameters().get(0).type_();
+    key.is_some()
+        && matches!(
+            key.kind(),
+            SyntaxKind::StringKeyword | SyntaxKind::NumberKeyword | SyntaxKind::SymbolKeyword
+        )
+}
+
 impl Checker {
     // Go: checker/checker.go:26625 intersectTypes
     pub fn intersect_types(&mut self, type1: TypeId, type2: TypeId) -> TypeId {
@@ -791,13 +804,22 @@ impl Checker {
         ) {
             return false;
         }
+        // An instantiation has the members of its target. An object literal has
+        // them from the start.
+        if t.kind() == TypeKind::Object && t.target().is_some() && t.target().has_given_members() {
+            let members = t.target().known_members();
+            return members.is_nil() || self.is_empty_resolved_type(t.target(), members);
+        }
         // An index signature with a bad key type and a computed name that is no
         // literal are errors and give none.
         !flags.intersects(SymbolFlags::TYPE_LITERAL)
             || !(self.get_members_of_symbol(symbol).iter()).any(|(name, member)| {
+                if name == INTERNAL_SYMBOL_NAME_INDEX {
+                    return member.declarations().iter().any(|&it| has_keyword_key(it));
+                }
                 name == INTERNAL_SYMBOL_NAME_CALL
                     || name == INTERNAL_SYMBOL_NAME_NEW
-                    || name != INTERNAL_SYMBOL_NAME_INDEX && self.is_named_member(member, &name)
+                    || self.is_named_member(member, &name)
             })
     }
 

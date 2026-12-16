@@ -1101,9 +1101,34 @@ impl Checker {
         if self.shared_rules.alone {
             return;
         }
-        if self.get(t.resolved_base_constraint()) != constraint {
+        let mut known = self.get(t.resolved_base_constraint());
+        if known.is_nil() && self.has_frames() {
+            known = self.try_constraint_of_start(t);
+        }
+        if known != constraint {
             self.never_final();
         }
+    }
+
+    /// The base constraint of `t` when `t` is the start of the chain and this
+    /// job has asked for nothing else. Others can have it. Nil when that is not
+    /// known.
+    fn try_constraint_of_start(&mut self, t: TypeId) -> TypeId {
+        let constraints = std::mem::take(&mut self.job_order.constraints);
+        let has_own = std::mem::take(&mut self.job_order.has_own_constraints);
+        // What it finds on its way is right only for such a job.
+        let ((constraint, is_final), _) = self.try_out(|c| {
+            let constraint = c.base_constraint_in_chain(t, &mut ConstraintChain::default());
+            (constraint, !c.has_read_unfinished())
+        });
+        self.job_order.constraints = constraints;
+        self.job_order.has_own_constraints = has_own;
+        if !is_final {
+            return TypeId::NIL;
+        }
+        // Before the value: other threads read both.
+        allow(|| t.set_base_constraint_depth(CUT as u8));
+        self.set_final(t.resolved_base_constraint(), constraint)
     }
 
     /// The base constraint of `t`, which Go does not ask for here: a cycle
