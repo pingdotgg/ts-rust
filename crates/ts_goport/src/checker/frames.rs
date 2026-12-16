@@ -1748,6 +1748,13 @@ impl Checker {
         self.frames.values.low()
     }
 
+    /// True when the running computation is not final, by what it has read so
+    /// far.
+    #[inline]
+    pub(crate) fn has_read_unfinished(&self) -> bool {
+        self.has_frames() && self.low() != FINAL
+    }
+
     /// `low`, for a cache that is not a fact and ends with its computation. It
     /// keeps it with its values, for `depends_on`. It must be in
     /// `clear_unfinished_caches`.
