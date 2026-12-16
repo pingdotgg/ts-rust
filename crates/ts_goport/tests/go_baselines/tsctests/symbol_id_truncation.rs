@@ -348,7 +348,7 @@ fn ids_count_on_across_watch_cycles_single_threaded() {
                 kind: EventKind::Update,
                 path: a,
             }]);
-            w.do_cycle();
+            w.do_cycle(&context::background());
             let expected = expected(13, 7).replacen("(7,7)", "(8,7)", 1);
             assert!(
                 sys.output_text().contains(&expected),
@@ -523,7 +523,7 @@ const bad: string = obj;
                     kind: EventKind::Update,
                     path: b,
                 }]);
-                w.do_cycle();
+                w.do_cycle(&context::background());
                 let output = sys.output_text();
                 let error = |id| symbol_class_error("b.ts", 1, class, id, member);
                 let more = *more.get_or_insert(usize::from(output.contains(&error(id + 1))));

@@ -393,6 +393,104 @@ fn content_mapper_output_extensions_incremental_emit_build_override() {
     content_mapper_output_extensions_incremental_emit(true, true);
 }
 
+// Go: contentmapper_watch_test.go:151 TestContentMapperIncludeIncrementalEmit
+// PORT: each command runs in a command child of its own (see
+// `content_mapper_output_extensions_incremental_emit`). Go's 4 subtests
+// are 4 tests here.
+fn content_mapper_include_incremental_emit(build: bool, include: &str) {
+    const ROOT: &str = "/home/src/workspaces/project/";
+    const CONFIG: &str = r#"{
+					"compilerOptions": {
+						"composite": true, "module": "preserve",
+						"rewriteRelativeImportExtensions": true, "outDir": "dist"
+					},
+					"files": ["main.ts", "globals.d.ts"],
+					"contentMappers": [{
+						"package": "mapper", "extensions": [".vue"],
+						"outputExtensions": {".vue": ".js"}
+					}]
+				}"#;
+    let tsconfig = format!("{ROOT}tsconfig.json");
+    let input = TscInput {
+        files: file_map([
+            (tsconfig.as_str(), CONFIG.into()),
+            (
+                &format!("{ROOT}main.ts"),
+                "export function dynamic(path: string) { return import(path); }".into(),
+            ),
+            (
+                &format!("{ROOT}globals.d.ts"),
+                "interface Promise<T> {} declare const Promise: any;".into(),
+            ),
+            (
+                &format!("{ROOT}node_modules/mapper/package.json"),
+                contentmappertest::package_json(contentmappertest::VERBATIM_MAPPER).into(),
+            ),
+        ]),
+        ..Default::default()
+    };
+    let test_sys = new_test_sys(&input, false);
+    let mut args: Vec<String> = ["--pretty", "false", "--runExternalCode"]
+        .map(String::from)
+        .to_vec();
+    if build {
+        args.insert(0, "--build".to_string());
+    }
+    let run = |runtime_mapping: bool| {
+        let result =
+            run_command_in_child(&test_sys, &args).unwrap_or_else(|err| panic!("tsc: {err}"));
+        let output = test_sys.output_text();
+        let expected = if runtime_mapping {
+            ExitStatus::Success
+        } else {
+            assert!(output.contains("TS18133"), "{output}");
+            ExitStatus::DiagnosticsPresentOutputsGenerated
+        };
+        assert_eq!(result.status, expected, "{output}");
+        let (text, ok) = test_sys.fs().read_file(&format!("{ROOT}dist/main.js"));
+        assert!(ok);
+        assert_eq!(text.contains(r#"".vue": ".js""#), runtime_mapping, "{text}");
+    };
+    run(true);
+    test_sys.clear_output();
+    test_sys.write_file_no_error(
+        &tsconfig,
+        &CONFIG.replacen(
+            r#""extensions":"#,
+            &format!(r#""include": {include}, "extensions":"#),
+            1,
+        ),
+    );
+    run(false);
+    test_sys.clear_output();
+    test_sys.write_file_no_error(&tsconfig, CONFIG);
+    run(true);
+}
+
+// Go: contentmapper_watch_test.go:151 TestContentMapperIncludeIncrementalEmit, subtest "incremental/["**/*.vue"]"
+#[test]
+fn content_mapper_include_incremental_emit_incremental() {
+    content_mapper_include_incremental_emit(false, r#"["**/*.vue"]"#);
+}
+
+// Go: contentmapper_watch_test.go:151 TestContentMapperIncludeIncrementalEmit, subtest "incremental/[]"
+#[test]
+fn content_mapper_include_incremental_emit_incremental_empty() {
+    content_mapper_include_incremental_emit(false, "[]");
+}
+
+// Go: contentmapper_watch_test.go:151 TestContentMapperIncludeIncrementalEmit, subtest "build/["**/*.vue"]"
+#[test]
+fn content_mapper_include_incremental_emit_build() {
+    content_mapper_include_incremental_emit(true, r#"["**/*.vue"]"#);
+}
+
+// Go: contentmapper_watch_test.go:151 TestContentMapperIncludeIncrementalEmit, subtest "build/[]"
+#[test]
+fn content_mapper_include_incremental_emit_build_empty() {
+    content_mapper_include_incremental_emit(true, "[]");
+}
+
 // Go: contentmapper_watch_test.go:151 TestContentMapperSupplementalDiagnosticUsesOriginalFileName (ts#63936)
 #[test]
 fn content_mapper_supplemental_diagnostic_uses_original_file_name() {
@@ -599,7 +697,7 @@ fn content_mapper_watch_lifecycle(args: &[&str]) {
 			}"#,
     );
     send_updates(&test_sys, &[CONFIG_FILE_NAME]);
-    w.do_cycle();
+    w.do_cycle(&ctx);
 
     assert_eq!(sys.spawner.spawns(), 2);
     assert_eq!(sys.spawner.closes(), 1);
@@ -610,7 +708,7 @@ fn content_mapper_watch_lifecycle(args: &[&str]) {
         r#"{ "compilerOptions": { "composite": true } }"#,
     );
     send_updates(&test_sys, &[CONFIG_FILE_NAME]);
-    w.do_cycle();
+    w.do_cycle(&ctx);
 
     assert_eq!(sys.spawner.closes(), 2);
     wait_closed(&closed);
@@ -623,7 +721,7 @@ fn content_mapper_watch_lifecycle(args: &[&str]) {
 			}"#,
     );
     send_updates(&test_sys, &[CONFIG_FILE_NAME]);
-    w.do_cycle();
+    w.do_cycle(&ctx);
 
     assert_eq!(sys.spawner.spawns(), 3);
     assert_eq!(sys.spawner.closes(), 2);
@@ -695,7 +793,7 @@ fn content_mapper_supplemental_collision_watch() {
 
             test_sys.write_file_no_error(SUPPLEMENTAL_FILE_NAME, "export {};\n");
             send_updates(&test_sys, &[SUPPLEMENTAL_FILE_NAME]);
-            w.do_cycle();
+            w.do_cycle(&ctx);
             assert_eq!(
                 as_execute_watcher(w.as_ref()).full_builds(),
                 full_builds + 1,
@@ -710,7 +808,7 @@ fn content_mapper_supplemental_collision_watch() {
                 "Remove({SUPPLEMENTAL_FILE_NAME})"
             );
             send_updates(&test_sys, &[SUPPLEMENTAL_FILE_NAME]);
-            w.do_cycle();
+            w.do_cycle(&ctx);
             assert_eq!(
                 as_execute_watcher(w.as_ref()).full_builds(),
                 full_builds + 2,
@@ -767,7 +865,7 @@ fn dynamic_content_mapper_watch_dependency() {
 
             test_sys.write_file_no_error(MAPPER_CONFIG_FILE_NAME, r#"{ "version": 2 }"#);
             send_updates(&test_sys, &[MAPPER_CONFIG_FILE_NAME]);
-            w.do_cycle();
+            w.do_cycle(&ctx);
 
             assert_eq!(
                 as_execute_watcher(w.as_ref()).full_builds(),
@@ -837,7 +935,7 @@ fn content_mapper_mixed_watch_batch_forces_full_rebuild() {
                 r#"import { marker } from "./app.vue"; const check: 2 = marker;"#,
             );
             send_updates(&test_sys, &[MAPPED_FILE_NAME, MAIN_FILE_NAME]);
-            w.do_cycle();
+            w.do_cycle(&ctx);
 
             assert_eq!(
                 as_execute_watcher(w.as_ref()).full_builds(),
@@ -902,7 +1000,7 @@ fn dynamic_content_mapper_build_watch_dependency() {
 
             test_sys.write_file_no_error(MAPPER_CONFIG_FILE_NAME, r#"{ "version": 2 }"#);
             send_updates(&test_sys, &[MAPPER_CONFIG_FILE_NAME]);
-            w.do_cycle();
+            w.do_cycle(&ctx);
 
             assert_eq!(lifecycle.opens.load(Ordering::SeqCst), 2);
             assert_eq!(lifecycle.closes.load(Ordering::SeqCst), 1);
@@ -961,7 +1059,7 @@ fn content_mapper_build_watch_symlinked_manifest_change() {
             test_sys.write_file_no_error(MANIFEST_TARGET, &updated_manifest);
             send_updates(&test_sys, &[MANIFEST_TARGET]);
             let mut w = result.watcher.expect("result.Watcher");
-            w.do_cycle();
+            w.do_cycle(&ctx);
 
             assert_eq!(sys.spawner.spawns(), 2);
             assert_eq!(sys.spawner.closes(), 1);
@@ -1018,12 +1116,73 @@ fn content_mapper_watch_manifest_change_ignores_case() {
             test_sys.write_file_no_error(MANIFEST_EVENT, &updated_manifest);
             send_updates(&test_sys, &[MANIFEST_EVENT]);
             let mut w = result.watcher.expect("result.Watcher");
-            w.do_cycle();
+            w.do_cycle(&ctx);
 
             assert_eq!(sys.spawner.spawns(), 2);
             assert_eq!(sys.spawner.closes(), 1);
             cancel();
         },
+    );
+}
+
+// Go: contentmapper_watch_test.go:570 TestContentMapperWatchNewUppercaseExtension
+fn content_mapper_watch_new_uppercase_extension(ignore_case: bool) {
+    const ROOT: &str = "/home/src/workspaces/project/";
+    let input = TscInput {
+        ignore_case,
+        files: file_map([
+            (
+                &format!("{ROOT}tsconfig.json"),
+                r#"{
+							"compilerOptions":{"listFiles":true},
+							"contentMappers":[{"package":"mapper","extensions":[".BOX"]}]
+						}"#
+                .into(),
+            ),
+            (&format!("{ROOT}first.ts"), "export const first = 1;".into()),
+            (
+                &format!("{ROOT}node_modules/mapper/package.json"),
+                contentmappertest::package_json(contentmappertest::VERBATIM_MAPPER).into(),
+            ),
+        ]),
+        ..Default::default()
+    };
+    let (test_sys, sys) = new_recording_system(&input, contentmappertest::new_spawner(), None);
+    let (ctx, cancel) = context::with_cancel(&context::background());
+    let result = command_line_with(&ctx, &sys, &["--watch", "--runExternalCode"]);
+    let mut w = result.watcher.expect("result.Watcher");
+    let output = test_sys.get_output(false);
+    assert!(!output.contains("error TS"), "{output}");
+
+    let path = format!("{ROOT}new.BOX");
+    test_sys.write_file_no_error(&path, "export const added = 2;");
+    test_sys.clear_output();
+    let builds = as_execute_watcher(&*w).full_builds();
+    send_updates(&test_sys, &[&path]);
+    w.do_cycle(&ctx);
+    assert_eq!(as_execute_watcher(&*w).full_builds(), builds + 1);
+    // The root-file set must refresh even if compiling the newly discovered
+    // file reports an error.
+    let output = test_sys.get_output(false);
+    assert!(output.contains(&path), "{output}");
+    cancel();
+}
+
+// Go: contentmapper_watch_test.go:570 TestContentMapperWatchNewUppercaseExtension, subtest "case sensitive"
+#[test]
+fn content_mapper_watch_new_uppercase_extension_case_sensitive() {
+    run_test_in_child(
+        "tsctests::contentmapper_watch::content_mapper_watch_new_uppercase_extension_case_sensitive",
+        || content_mapper_watch_new_uppercase_extension(false),
+    );
+}
+
+// Go: contentmapper_watch_test.go:570 TestContentMapperWatchNewUppercaseExtension, subtest "case insensitive"
+#[test]
+fn content_mapper_watch_new_uppercase_extension_case_insensitive() {
+    run_test_in_child(
+        "tsctests::contentmapper_watch::content_mapper_watch_new_uppercase_extension_case_insensitive",
+        || content_mapper_watch_new_uppercase_extension(true),
     );
 }
 
@@ -1078,7 +1237,7 @@ fn content_mapper_build_watch_symlinked_manifest_delete() {
                 path: MANIFEST_TARGET.to_string(),
             }]);
             let mut w = result.watcher.expect("result.Watcher");
-            w.do_cycle();
+            w.do_cycle(&ctx);
 
             assert_eq!(sys.spawner.spawns(), 1);
             assert_eq!(sys.spawner.closes(), 1);
@@ -1153,7 +1312,7 @@ fn content_mapper_build_watch_shared_lifecycle() {
                     r#"{ "compilerOptions": { "composite": true } }"#,
                 );
                 send_updates(&test_sys, &[config_file_name.as_str()]);
-                w.do_cycle();
+                w.do_cycle(&ctx);
                 if project == "a" {
                     assert_eq!(sys.spawner.closes(), 0);
                 } else {
@@ -1362,7 +1521,7 @@ fn content_mapper_build_watch_reads_source_mtimes_after_a_mapper_error() {
                 .and_then(|file| file.set_modified(build_info_time + Duration::from_secs(10)))
                 .expect("set the mtime of a/a.ts");
             send_os_updates(&backend, &root_name, &["a/a.ts"]);
-            w.do_cycle();
+            w.do_cycle(&ctx);
             let broken = take_output();
             let emitted = std::fs::read_to_string(root.join("a/a.js")).expect("a/a.js");
             assert!(
@@ -1372,7 +1531,7 @@ fn content_mapper_build_watch_reads_source_mtimes_after_a_mapper_error() {
 
             write(MANIFEST, &good_manifest);
             send_os_updates(&backend, &root_name, &[MANIFEST]);
-            w.do_cycle();
+            w.do_cycle(&ctx);
             let fixed = take_output();
             assert!(
                 fixed.contains(

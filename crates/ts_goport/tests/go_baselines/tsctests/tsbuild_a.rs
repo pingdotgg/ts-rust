@@ -1994,7 +1994,7 @@ fn build_inferred_type_from_monorepo_reference() {
             // Root package.json and tsconfig.json
             "/home/src/workspaces/solution/package.json" => dedent(r#"
 					{
-						"name": "tsgo-monorepo-issue",
+						"name": "monorepo-issue",
 						"private": true,
 						"workspaces": ["packages/*"]
 					}"#),

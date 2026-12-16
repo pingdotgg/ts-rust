@@ -60,7 +60,7 @@ fn session(
             kind: EventKind::Update,
             path,
         }]);
-        w.do_cycle();
+        w.do_cycle(&context::background());
         check(i, &sys.output_text());
     }
 }

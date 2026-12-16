@@ -2832,11 +2832,7 @@ fn generate_trace_inputs() -> Vec<TscInput> {
 				const p: Person = { name: "Alice", age: 30 };
 				"#),
             },
-            command_line_args: argv(&[
-                "--generateTrace",
-                "/home/src/workspaces/project/trace",
-                "--singleThreaded",
-            ]),
+            command_line_args: trace_args(),
             ..Default::default()
         },
         TscInput {
@@ -2862,26 +2858,48 @@ fn generate_trace_inputs() -> Vec<TscInput> {
 				const n: Nullable<string> = "hello";
 				"#),
             },
-            command_line_args: argv(&[
-                "--generateTrace",
-                "/home/src/workspaces/project/trace",
-                "--singleThreaded",
-            ]),
+            command_line_args: trace_args(),
             ..Default::default()
         },
         TscInput {
-            // Type ids are creation order. Each part of this project makes the checker create types while it
-            // iterates a symbol table with more than eight entries (whose iteration order varies from run to run):
-            // the infer type parameters of a conditional type in a declaration file, a namespace import whose
-            // members are aliases of namespace imports, and declaration emit of a type no import of main.ts
-            // exports, which resolves the `export =` re-exports of every module.
+            // Display text is only computed for anonymous object types and literal types.
+            // Printing other types, such as a template literal type over a deferred
+            // conditional type, makes the checker resolve types that checking never needed.
+            sub_scenario:
+                "generateTrace computes display text only for anonymous and literal types"
+                    .to_string(),
+            files: files! {
+                "/home/src/workspaces/project/tsconfig.json" => dedent(r#"
+				{
+					"compilerOptions": {
+						"strict": true,
+						"noEmit": true
+					}
+				}"#),
+                "/home/src/workspaces/project/a.ts" => dedent(r#"
+				type Unwrap<T> = T extends infer U & { readonly brand: unknown } ? U : T;
+				export type Absolute<N extends number | bigint> = AbsoluteWorker<N extends object ? Unwrap<N> : N>;
+				type AbsoluteWorker<N extends number | bigint> = N extends bigint
+					? `${N}` extends `-${infer Magnitude extends bigint}` ? Magnitude : N
+					: `${N}` extends `-${infer Magnitude extends number}` ? Magnitude : N;
+				export type Result = Absolute<-5>;
+				export const literal = "text";
+				export const anonymous = { a: 1 };
+				"#),
+            },
+            command_line_args: trace_args(),
+            ..Default::default()
+        },
+        TscInput {
+            // Type ids are creation order. Each part of this project makes the checker create
+            // types while it iterates a symbol table with more than eight entries (whose
+            // iteration order varies from run to run in Go): the infer type parameters of a
+            // conditional type in a declaration file, a namespace import whose members are
+            // aliases of namespace imports, and declaration emit of a type no import of
+            // main.ts exports, which resolves the `export =` re-exports of every module.
             sub_scenario: "generateTrace creates types in a stable order".to_string(),
             files: generate_trace_stable_order_files(),
-            command_line_args: argv(&[
-                "--generateTrace",
-                "/home/src/workspaces/project/trace",
-                "--singleThreaded",
-            ]),
+            command_line_args: trace_args(),
             ..Default::default()
         },
         TscInput {
@@ -2920,11 +2938,7 @@ fn generate_trace_inputs() -> Vec<TscInput> {
 				export const w = expand<C>();
 				"),
             },
-            command_line_args: argv(&[
-                "--generateTrace",
-                "/home/src/workspaces/project/trace",
-                "--singleThreaded",
-            ]),
+            command_line_args: trace_args(),
             ..Default::default()
         },
         TscInput {
@@ -2964,17 +2978,22 @@ fn generate_trace_inputs() -> Vec<TscInput> {
 				export const w = expand<typeof C>();
 				"),
             },
-            command_line_args: argv(&[
-                "--generateTrace",
-                "/home/src/workspaces/project/trace",
-                "--singleThreaded",
-            ]),
+            command_line_args: trace_args(),
             ..Default::default()
         },
     ]
 }
 
-// Go: tsc_test.go:5399 generateTraceStableOrderFiles
+/// The command line of each `TestGenerateTrace` input.
+fn trace_args() -> Vec<String> {
+    argv(&[
+        "--generateTrace",
+        "/home/src/workspaces/project/trace",
+        "--singleThreaded",
+    ])
+}
+
+// Go: tsc_test.go:5425 generateTraceStableOrderFiles
 fn generate_trace_stable_order_files() -> FileMap {
     let mut files = files! {
         "/home/src/workspaces/project/tsconfig.json" => dedent(r#"
@@ -3010,37 +3029,39 @@ fn generate_trace_stable_order_files() -> FileMap {
 		export const widget = makeWidget();
 		"#),
     };
-    let mut add = |name: &str, text: String| {
-        let path = format!("/home/src/workspaces/project/{name}.d.ts");
-        files.insert(path, MapFile::from(text));
-    };
-    let mut locales_index = String::new();
-    for locale in [
-        "ar", "de", "en", "es", "fr", "he", "it", "ja", "ko", "nl", "pl", "pt",
-    ] {
-        add(
-            &format!("locales/{locale}"),
-            format!(
-                "declare const _default: () => {{ locale: \"{locale}\" }};\nexport = _default;\n"
-            ),
-        );
-        locales_index += &format!("export {{ default as {locale} }} from \"./{locale}\";\n");
-    }
+    let (mut locales_index, mut parts_index) = (String::new(), String::new());
     let parts = [
         "alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta", "iota", "kappa",
         "lambda", "mu",
     ];
-    let mut parts_index = String::new();
+    for locale in [
+        "ar", "de", "en", "es", "fr", "he", "it", "ja", "ko", "nl", "pl", "pt",
+    ] {
+        files.insert(
+            format!("/home/src/workspaces/project/locales/{locale}.d.ts"),
+            format!(
+                "declare const _default: () => {{ locale: \"{locale}\" }};\nexport = _default;\n"
+            )
+            .into(),
+        );
+        locales_index += &format!("export {{ default as {locale} }} from \"./{locale}\";\n");
+    }
     for part in parts {
-        add(
-            &format!("parts/{part}"),
-            format!("export declare const {part}: {{ name: \"{part}\" }};\n"),
+        files.insert(
+            format!("/home/src/workspaces/project/parts/{part}.d.ts"),
+            format!("export declare const {part}: {{ name: \"{part}\" }};\n").into(),
         );
         parts_index += &format!("import * as {part} from \"./{part}\";\n");
     }
     parts_index += &format!("export {{ {} }};\n", parts.join(", "));
-    add("locales/index", locales_index);
-    add("parts/index", parts_index);
+    files.insert(
+        "/home/src/workspaces/project/locales/index.d.ts".to_string(),
+        locales_index.into(),
+    );
+    files.insert(
+        "/home/src/workspaces/project/parts/index.d.ts".to_string(),
+        parts_index.into(),
+    );
     files
 }
 

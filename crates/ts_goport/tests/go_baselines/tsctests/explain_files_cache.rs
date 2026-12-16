@@ -228,7 +228,7 @@ fn build_watch_cycles(files: &[(&str, &str)], args: &[&str], edit: (&str, &str))
         kind: EventKind::Update,
         path,
     }]);
-    w.do_cycle();
+    w.do_cycle(&context::background());
     [first, lines(sys.output_text())]
 }
 

@@ -226,6 +226,7 @@ pub enum ExitStatus {
     InvalidProjectOutputsSkipped = 3,
     ProjectReferenceCycleOutputsSkipped = 4,
     NotImplemented = 5,
+    Cancelled = 6,
 }
 
 // A Go int type.
@@ -254,6 +255,7 @@ impl ExitStatus {
             3 => ExitStatus::InvalidProjectOutputsSkipped,
             4 => ExitStatus::ProjectReferenceCycleOutputsSkipped,
             5 => ExitStatus::NotImplemented,
+            6 => ExitStatus::Cancelled,
             _ => return None,
         })
     }
@@ -284,9 +286,9 @@ pub fn go_crash(payload: Box<dyn std::any::Any + Send>) -> ! {
     std::process::exit(EXIT_UNPORTED);
 }
 
-// Go: execute/tsc/compile.go:61 Watcher
+// Go: execute/tsc/compile.go:62 Watcher
 pub trait Watcher {
-    fn do_cycle(&mut self);
+    fn do_cycle(&mut self, ctx: &Context);
 
     /// PORT: not in Go. Go tests assert the concrete type
     /// (`result.Watcher.(*execute.Watcher)`); a Rust test downcasts this.

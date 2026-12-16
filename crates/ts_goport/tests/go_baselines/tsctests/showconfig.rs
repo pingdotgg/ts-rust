@@ -22,7 +22,7 @@ fn args<const N: usize>(args: [&str; N]) -> Vec<String> {
     args.map(String::from).into()
 }
 
-// Go: showconfig_test.go:9 TestShowConfig
+// Go: showconfig_test.go:10 TestShowConfig
 #[test]
 fn show_config() {
     let test_cases = vec![
@@ -331,6 +331,100 @@ fn show_config() {
                     "exclude": [
                         "build"
                     ]
+                }"#,
+                    )
+                    .into(),
+                ),
+            ]),
+            command_line_args: args(["-p", "tsconfig.json", "--showConfig"]),
+            ..Default::default()
+        },
+        TscInput {
+            sub_scenario: "Show TSConfig with unknown compiler option in config".into(),
+            files: file_map([
+                (
+                    "/home/src/workspaces/project/a.ts",
+                    "export const a = 1;".into(),
+                ),
+                (
+                    "/home/src/workspaces/project/tsconfig.json",
+                    dedent(
+                        r#"
+                {
+                    "compilerOptions": {
+                        "strict": true,
+                        "nonsense": true
+                    }
+                }"#,
+                    )
+                    .into(),
+                ),
+            ]),
+            command_line_args: args(["-p", "tsconfig.json", "--showConfig"]),
+            ..Default::default()
+        },
+        TscInput {
+            sub_scenario: "Show TSConfig with incorrect compiler option value in config".into(),
+            files: file_map([
+                (
+                    "/home/src/workspaces/project/a.ts",
+                    "export const a = 1;".into(),
+                ),
+                (
+                    "/home/src/workspaces/project/tsconfig.json",
+                    dedent(
+                        r#"
+                {
+                    "compilerOptions": {
+                        "module": "zzz"
+                    }
+                }"#,
+                    )
+                    .into(),
+                ),
+            ]),
+            command_line_args: args(["-p", "tsconfig.json", "--showConfig"]),
+            ..Default::default()
+        },
+        TscInput {
+            sub_scenario: "Show TSConfig with incorrect compiler option type in config".into(),
+            files: file_map([
+                (
+                    "/home/src/workspaces/project/a.ts",
+                    "export const a = 1;".into(),
+                ),
+                (
+                    "/home/src/workspaces/project/tsconfig.json",
+                    dedent(
+                        r#"
+                {
+                    "compilerOptions": {
+                        "strict": "yes"
+                    }
+                }"#,
+                    )
+                    .into(),
+                ),
+            ]),
+            command_line_args: args(["-p", "tsconfig.json", "--showConfig"]),
+            ..Default::default()
+        },
+        TscInput {
+            sub_scenario: "Show TSConfig with missing extended config".into(),
+            files: file_map([
+                (
+                    "/home/src/workspaces/project/a.ts",
+                    "export const a = 1;".into(),
+                ),
+                (
+                    "/home/src/workspaces/project/tsconfig.json",
+                    dedent(
+                        r#"
+                {
+                    "extends": "./missing.json",
+                    "compilerOptions": {
+                        "strict": true
+                    }
                 }"#,
                     )
                     .into(),
