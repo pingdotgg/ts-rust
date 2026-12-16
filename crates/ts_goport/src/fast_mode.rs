@@ -37,6 +37,33 @@ pub struct Size {
     pub source_files: usize,
     /// The AST nodes of those files: the work that the checkers share.
     pub source_nodes: usize,
+    /// The nodes of the largest of them, which one checker has to take.
+    pub largest_file: usize,
+}
+
+impl Size {
+    /// True when many workers of one store are faster than four checkers of Go.
+    /// The workers make each type only one time, but one worker is slower than
+    /// one checker of Go. So a store is no help when one file has a quarter of
+    /// the work or more, and not for a small program, where most of the time is
+    /// for the declaration files.
+    // PERF: times of 749 configs of open source projects. With fewer than 20,000
+    // nodes the middle one takes the same time with a store, and one in ten takes
+    // 1.2 to 2 times as long. With more, the middle one takes 0.8 to 0.95 of the
+    // time.
+    pub fn pays_for_store(self) -> bool {
+        self.source_nodes >= 20_000 && self.largest_file * 4 <= self.source_nodes
+    }
+
+    /// `pays_for_store` for a project of a build that runs beside three others. In
+    /// a large one the four checkers of Go do not get the same work, so cores
+    /// wait. A small one ends before that counts.
+    // PERF: the 5 projects of T3 Code have 270,000 nodes or more. With stores the
+    // build takes half of the time. The 28 of TanStack Query have 170,000 or
+    // fewer. With stores that build takes 1.2 times as long.
+    pub fn pays_beside_others(self) -> bool {
+        self.source_nodes >= 200_000
+    }
 }
 
 /// 0: not read yet, 1: off, 2: on, 3: on, but not for each program
@@ -158,6 +185,12 @@ pub fn store_threads() -> Option<usize> {
     Some(threads.parse().expect("a number"))
 }
 
+/// True when a switch for the tests of the store is set. Then it is used also for
+/// a small program (`Size::pays_for_store`).
+pub(crate) fn tests_store() -> bool {
+    store_threads().is_some() || store_order().is_some() || store_workers() > 1
+}
+
 /// True when a store has one thread. Then no computation of another thread can
 /// be faster.
 pub(crate) fn is_one_thread() -> bool {
@@ -255,6 +288,7 @@ mod tests {
         let size = |source_files, source_nodes| Size {
             source_files,
             source_nodes,
+            largest_file: 0,
         };
         // 201 files fill 7 checkers.
         for (cores, count) in [(1, 1), (2, 2), (6, 6), (8, 7), (16, 7)] {
