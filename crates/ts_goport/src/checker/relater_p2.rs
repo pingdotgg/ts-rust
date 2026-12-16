@@ -1324,7 +1324,7 @@ impl Checker {
         if let (Some(open), Some(resolution)) = (open, resolution)
             && resolution.time > open.time
         {
-            self.never_final();
+            self.close_cycle(open.time);
         }
     }
 
