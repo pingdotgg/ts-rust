@@ -115,6 +115,8 @@ pub struct FileJob {
     /// The files that get an error from a callback of this job with a text that
     /// only this job knows. The text in Go is the one of their own check.
     pub(crate) open_texts: Vec<Node>,
+    /// For `Checker::ask_module_exports`.
+    pub(super) asked_exports: Vec<SymbolId>,
     /// `Checker::report_first` has reported an error.
     has_first_place: bool,
     /// `Checker::end_check` was called.
@@ -489,6 +491,16 @@ impl FileJob {
         self.outputs.get()?.marked_aliases.as_ref()
     }
 
+    /// True for the first question of this job for the type of `symbol`, the
+    /// `module` or the `exports` of a JS file.
+    pub(super) fn asks_for_exports(&mut self, symbol: SymbolId) -> bool {
+        let is_first = !self.asked_exports.contains(&symbol);
+        if is_first {
+            self.asked_exports.push(symbol);
+        }
+        is_first
+    }
+
     pub fn with_errors(errors: impl IntoIterator<Item = Diagnostic>) -> Self {
         let mut job = Self::default();
         job.add_public_errors(errors);
@@ -675,6 +687,7 @@ impl Checker {
         self.job = FileJob::with_errors(errors);
         if self.has_frames() {
             self.job.outputs().file = file;
+            self.drop_ended_resolutions();
         }
         self.begin_order(file);
         let has_rules = self.has_frames() && self.compiler_options.effect.is_some();

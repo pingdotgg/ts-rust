@@ -50,7 +50,7 @@
 use crate::checker::checker_p01::{
     AssignmentReducedKey, CachedSignatureKey, CachedTypeKey, DiscriminatedContextualTypeKey,
     EnumRelationKey, FlowLoopKey, InstantiationExpressionKey, IterationTypesKey, NarrowedTypeKey,
-    PropertiesTypesKey, ReverseMappedTypeKey, UnionOfUnionKey,
+    PropertiesTypesKey, ResolutionMark, ReverseMappedTypeKey, UnionOfUnionKey,
 };
 use crate::checker::checker_p21::SHOWS_PART;
 use crate::checker::costs::Costs;
@@ -1142,6 +1142,7 @@ impl FlowTypeCache {
 
 /// See `Checker::try_out`.
 struct OlderState {
+    mark: ResolutionMark,
     /// The result of each entry of `type_resolutions`.
     resolutions: Vec<bool>,
     /// The contexts of the running computations.
@@ -1235,6 +1236,7 @@ pub(crate) struct EmitStatement {
     lookups: usize,
     /// `Outputs::visible` at the start.
     visible: Visible,
+    resolutions: ResolutionMark,
 }
 
 // PERF: in exact mode each call here is one test and at most one store. What
@@ -1920,6 +1922,7 @@ impl Checker {
             Self::push_inferences(context.inferences(), &mut inferences);
         }
         OlderState {
+            mark: self.resolution_mark(),
             resolutions: self.type_resolutions.iter().map(|it| it.result).collect(),
             inferences,
             instantiations: (self.instantiation_count, self.total_instantiation_count),
@@ -1928,6 +1931,7 @@ impl Checker {
 
     fn set_back(&mut self, older: OlderState) {
         (self.instantiation_count, self.total_instantiation_count) = older.instantiations;
+        self.drop_lost_resolutions(older.mark);
         for (resolution, result) in self.type_resolutions.iter_mut().zip(older.resolutions) {
             resolution.result = result;
         }
@@ -1988,6 +1992,7 @@ impl Checker {
             self.type_resolutions.clear();
         }
         let mark = self.job.changes();
+        let resolutions = self.resolution_mark();
         let lookups = lookup_count();
         let found = self.job.found();
         for round in 0.. {
@@ -2020,6 +2025,7 @@ impl Checker {
                 return;
             }
             self.undo_job(mark);
+            self.drop_lost_resolutions(resolutions);
             forget_lookups(lookups);
             // The statement counts from 0 again, also what it has paid.
             self.frames.costs.get_mut().forget();
@@ -2041,6 +2047,7 @@ impl Checker {
                 self.check_lost_file();
             }
             self.job.keep_changes();
+            self.drop_ended_resolutions();
         }
         let outputs = self.job.outputs();
         outputs.marked_aliases = Some(FxHashSet::default());
@@ -2049,6 +2056,7 @@ impl Checker {
             changes: self.job.changes(),
             lookups: lookup_count(),
             visible,
+            resolutions: self.resolution_mark(),
             statement: self.frames.values.begin_statement(round == 10),
         }
     }
@@ -2060,6 +2068,7 @@ impl Checker {
             self.end_quiet_statement(&emit.statement) || !self.end_statement(emit.statement);
         if !is_good {
             self.undo_changes(emit.changes);
+            self.drop_lost_resolutions(emit.resolutions);
             self.job.outputs().visible = emit.visible;
             self.forget_specifiers(emit.lookups);
             self.frames.costs.get_mut().forget();
@@ -2698,7 +2707,12 @@ impl Checker {
     /// and so it would not meet a circle in the type.
     #[inline]
     pub(crate) fn link_before_type(&mut self, node: Node, property: SymbolId) -> bool {
-        let is_open = self.shares() && self.known_type_of_symbol(property).is_none();
+        let is_open = self.shares() && {
+            if property.flags().intersects(SymbolFlags::MODULE_EXPORTS) {
+                self.ask_module_exports(property);
+            }
+            self.known_type_of_symbol(property).is_none()
+        };
         if is_open {
             self.frames.open_links.push((node, property));
         } else {

@@ -351,6 +351,39 @@ declare namespace JSX {
 const list = [<div />, <div a={p => p} />, <div a={p => p} />, <div a={p => p.toFixed} />];
 ";
 
+/// The first question for the type of `module.exports` leaves an entry on the
+/// stack of Go, and that hides the circle of `exports.b`. Each file needs the
+/// entry, also when the job of another file has found the type.
+#[test]
+fn an_export_of_an_export_has_its_type_in_each_file() {
+    let files = [
+        (
+            "w.js",
+            "const m = require('./j');\nmodule.exports.z = m.b;\n",
+        ),
+        (
+            "j.js",
+            "module.exports.a = function a() {};\nmodule.exports.b = module.exports.a;\n",
+        ),
+        (
+            "tsconfig.json",
+            r#"{"compilerOptions": {"checkJs": true, "noCheck": true, "declaration": true,
+                "types": [], "outDir": "out"}, "files": ["w.js", "j.js"]}"#,
+        ),
+    ];
+    let files = files.map(|(name, text)| (name.to_string(), text.to_string()));
+    let dir = scratch("exports", &files);
+    for args in [&["-p", "."] as &[&str], &["-p", ".", "--fast"]] {
+        let output = tsgo(&dir, args, &[]);
+        assert_eq!(output.status.code(), Some(0), "{}", stdout(&output));
+        for (file, line) in [("w", "var z: () => void;"), ("j", "var b: () => void;")] {
+            let text = fs::read_to_string(dir.join(format!("out/{file}.d.ts"))).unwrap();
+            assert!(text.contains(line), "{args:?} {file}: {text}");
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
 /// The counts of `ELEMENTS` are those of Go.
 #[test]
 fn elements_add_the_counts_of_go() {

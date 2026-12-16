@@ -74,6 +74,14 @@ pub struct TypeResolution {
     pub result: bool,
 }
 
+/// `Checker::resolution_mark`: how many entries `type_resolutions` and
+/// `FileJob::asked_exports` have.
+#[derive(Clone, Copy)]
+pub(super) struct ResolutionMark {
+    pub entries: usize,
+    pub exports: usize,
+}
+
 // ContextualInfo
 
 // Go: checker/checker.go:78 ContextualInfo
