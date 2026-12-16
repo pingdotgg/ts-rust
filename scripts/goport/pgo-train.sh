@@ -233,7 +233,8 @@ one() {
 # directory are fixed (the shell gives the last one to the tsc, and a longer text there moves the stack), and pgo-train-rt.c
 # fixes the clock and hides the machine.
 # What is left: in 1 of 40 runs, another process (one that reads /proc) holds a lock of the kernel, and the threads take
-# another order. So the set runs until pgo-merge.py has two equal profiles of each run.
+# another order. So the set runs until pgo-merge.py has two equal profiles of each run. A very slow machine (an emulated CPU)
+# gets other counts: the file watcher of the watch run wakes up each half second.
 # chrt and unshare need root, so this needs sudo with no password.
 profile() {
   local tsc=$1 set shm=/dev/shm/tsc-train
@@ -263,11 +264,15 @@ profile() {
       ((set == 1 && ${#fixed[@]})) || ! merge "$@" || break
     done
     rm -rf "$shm"
+    if [[ ! -s $1 ]]; then
+      echo "warning: no two equal profiles in $set sets, so the first set counts. The next build of this source gives other bytes." >&2
+      rm -rf "$dir/profiles"/[2-9]
+      merge "$@"
+    fi
   else
     PGO_PROFILE_DIR="$dir/profiles/1" GOPORT_LAUNCH=0 run_set "$tsc"
     merge "$@"
   fi
-  [[ -s $1 ]] || exit 1
   rm -rf "$dir/profiles"
 }
 

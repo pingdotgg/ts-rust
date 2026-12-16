@@ -14,8 +14,9 @@
 #      Linux: rustc does not do the LTO, lld does. pgo-link.sh is the linker: it counts and trains once more after the
 #      inliner (cs.profdata), makes the unwind tables smaller, and links. macOS and Windows: rustc does the LTO.
 #
-# On Linux, two builds of one commit with the same cc (it compiles memfast.c and calls the linker) give the same bytes: on any
-# machine, at any path, for any user. On macOS and Windows only with the same profiles (RELEASE_PROFILES).
+# On Linux, two builds of one commit with the same cc (it compiles memfast.c and calls the linker) give the same bytes: also on
+# another machine, at another path and for another user. Not on an emulated CPU, it is too slow (pgo-train.sh, profile).
+# On macOS and Windows only with the same profiles (RELEASE_PROFILES).
 #
 # env: RELEASE_TRAIN     dir of the training projects (default /tmp/tsc-train). pgo-train.sh setup fills it: git and npm.
 #      RELEASE_PROFILES  an <out-dir> of the same commit and target: take its profiles, no training
