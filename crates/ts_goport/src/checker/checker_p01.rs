@@ -824,10 +824,6 @@ pub struct Checker {
     /// As `limit_decides`: a value needed itself, so its type depends on
     /// where the cycle started (`Checker::cycle_decides`).
     pub cycle_decides: bool,
-    /// The job has met a cycle, also one with the same end in each order. In Go a
-    /// later file of the same checker finds the values that the cycle has left
-    /// (`Pass::check_again`).
-    pub meets_cycle: Cell<bool>,
     /// The tables that `get_resolved_members_or_exports_of_symbol` makes now,
     /// for `cycle_decides` and `merge_can_follow`.
     pub open_tables: Vec<(SymbolId, MembersOrExportsResolutionKind)>,
@@ -1139,7 +1135,6 @@ impl Checker {
             job_order: JobOrder::default(),
             unsettled: None,
             cycle_decides: false,
-            meets_cycle: Cell::new(false),
             open_tables: Vec::new(),
             is_stopped: None,
             empty_anonymous_resolves: 0,

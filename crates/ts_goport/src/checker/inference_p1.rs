@@ -654,7 +654,7 @@ impl Checker {
                 }
                 {
                     let s = &mut *n;
-                    s.inference_priority = std::cmp::min(s.inference_priority, s.priority);
+                    s.inference_priority = s.inference_priority.lower(s.priority);
                 }
                 return;
             }
@@ -958,7 +958,7 @@ impl Checker {
             if let Some(p) = s.visited.get(&key)
                 && p != NOT_VISITED
             {
-                s.inference_priority = std::cmp::min(s.inference_priority, p);
+                s.inference_priority = s.inference_priority.lower(p);
                 return;
             }
             s.visited.insert(key, InferencePriority::CIRCULARITY);
@@ -1009,12 +1009,12 @@ impl Checker {
             } else {
                 self.infer_action(n, (key, action));
             }
-            if is_unsure {
-                n.inference_priority =
-                    std::cmp::min(n.inference_priority, InferencePriority::UNSURE);
-            } else if expanding_flags.is_only_here() {
-                n.inference_priority =
-                    std::cmp::min(n.inference_priority, InferencePriority::ONLY_HERE);
+            if n.inference_priority != InferencePriority::CIRCULARITY {
+                if is_unsure {
+                    n.inference_priority |= InferencePriority::UNSURE;
+                } else if expanding_flags.is_only_here() {
+                    n.inference_priority |= InferencePriority::ONLY_HERE;
+                }
             }
         } else {
             if expanding_flags.intersects(ExpandingFlags::CUT) {
@@ -1033,7 +1033,7 @@ impl Checker {
             // PORT: the key was inserted above, so this overwrites it in
             // place.
             s.visited.insert(key, inference_priority);
-            s.inference_priority = std::cmp::min(s.inference_priority, save_inference_priority);
+            s.inference_priority = s.inference_priority.lower(save_inference_priority);
         }
     }
 
@@ -1483,14 +1483,13 @@ impl Checker {
                         n.inference_priority = InferencePriority::MAX_VALUE;
                         self.infer_from_types(n, sources[i], t);
                         let s = &mut *n;
-                        if s.inference_priority == s.priority {
+                        if s.inference_priority.without_questions() == s.priority {
                             matched[i] = true;
                         }
                         inference_circularity = inference_circularity
                             || s.inference_priority == InferencePriority::CIRCULARITY;
-                        lowest_priority = std::cmp::min(lowest_priority, s.inference_priority);
-                        s.inference_priority =
-                            std::cmp::min(s.inference_priority, save_inference_priority);
+                        lowest_priority = lowest_priority.lower(s.inference_priority);
+                        s.inference_priority = s.inference_priority.lower(save_inference_priority);
                     }
                 }
             }
@@ -1522,10 +1521,12 @@ impl Checker {
                     }
                 }
                 if !unmatched.is_empty() {
-                    match lowest_priority {
-                        InferencePriority::UNSURE if n.guessed.is_none() => self.order_is_open(),
-                        InferencePriority::ONLY_HERE => self.never_final(),
-                        _ => {}
+                    if lowest_priority.intersects(InferencePriority::UNSURE) {
+                        if n.guessed.is_none() {
+                            self.order_is_open();
+                        }
+                    } else if lowest_priority.intersects(InferencePriority::ONLY_HERE) {
+                        self.never_final();
                     }
                     let union = self.get_union_type(&unmatched);
                     self.infer_from_types(n, union, naked_type_variable);

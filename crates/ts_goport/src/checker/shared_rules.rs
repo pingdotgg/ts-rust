@@ -257,14 +257,35 @@ impl ExpandingFlags {
 }
 
 impl InferencePriority {
-    /// Not in Go. `CIRCULARITY` or a greater priority: only the files that
-    /// were checked before decide (`ExpandingFlags::is_unsure`). A circularity
-    /// that is sure is less, so it wins.
-    pub const UNSURE: InferencePriority = InferencePriority(-2);
+    /// Not in Go. A bit beside the priority: in another order of the files
+    /// this is `CIRCULARITY` (`ExpandingFlags::is_unsure`).
+    pub const UNSURE: InferencePriority = InferencePriority(1 << 16);
 
     /// Not in Go. As `UNSURE`, but the order of this job says that it is no
     /// circularity (`ExpandingFlags::is_only_here`).
-    pub const ONLY_HERE: InferencePriority = InferencePriority(-1);
+    pub const ONLY_HERE: InferencePriority = InferencePriority(1 << 17);
+
+    const QUESTIONS: i32 = Self::UNSURE.0 | Self::ONLY_HERE.0;
+
+    /// The lower one, with the questions of both. A circularity that is sure
+    /// is one in each order.
+    #[inline]
+    #[must_use]
+    pub fn lower(self, other: InferencePriority) -> InferencePriority {
+        let both = self.0 | other.0;
+        if both < Self::UNSURE.0 {
+            return std::cmp::min(self, other);
+        }
+        let lower = std::cmp::min(self.0 & !Self::QUESTIONS, other.0 & !Self::QUESTIONS);
+        InferencePriority(lower | both & Self::QUESTIONS)
+    }
+
+    /// The priority of Go in the order of this job.
+    #[inline]
+    #[must_use]
+    pub fn without_questions(self) -> InferencePriority {
+        InferencePriority(self.0 & !Self::QUESTIONS)
+    }
 }
 
 /// The results that a comparison found in its two runs, when they are not the
@@ -289,6 +310,8 @@ pub struct Doubt {
     /// The results of this run since the first open question. They are no
     /// facts yet.
     results: FxHashMap<RelationKey, RelationComparisonResult>,
+    /// The ones of `results` that only this job can know.
+    for_job: FxHashSet<RelationKey>,
 }
 
 /// The end of a run of a comparison.
@@ -353,6 +376,12 @@ impl Doubt {
     #[inline(never)]
     fn keep(&mut self, key: RelationKey, result: RelationComparisonResult) {
         self.results.insert(key, result);
+    }
+
+    /// `keep` for a comparison that reports errors.
+    pub fn keep_for_job(&mut self, key: RelationKey, result: RelationComparisonResult) {
+        self.keep(key, result);
+        self.for_job.insert(key);
     }
 }
 
@@ -500,7 +529,6 @@ impl Checker {
         self.first_file_decides.set(false);
         self.has_open_order.set(false);
         self.cycle_decides = false;
-        self.meets_cycle.set(false);
         self.job.hides_errors = false;
         self.unsettled = None;
     }
@@ -611,7 +639,6 @@ impl Checker {
     #[inline(never)]
     pub fn cycle_decides(&mut self) {
         self.cycle_decides = true;
-        self.meets_cycle.set(true);
         self.never_final();
     }
 
@@ -788,7 +815,10 @@ impl Checker {
             results.and_then(|results| results.get(key)).copied()
         };
         let mut unsettled = self.unsettled.take().unwrap_or_default();
-        for (key, result) in first.doubt.results {
+        let Doubt {
+            results, for_job, ..
+        } = first.doubt;
+        for (key, result) in results {
             let slot = Related(kind, key);
             let has_failed = result.intersects(RelationComparisonResult::FAILED);
             let (less, more) = (find(&less, &key), find(&more, &key));
@@ -798,9 +828,10 @@ impl Checker {
                 false => (less, false),
             };
             let is_same = [less, more].iter().flatten().all(|it| *it == result);
-            if has_answer && is_same && (is_known || guess.is_some()) {
+            let is_fact = has_answer && is_same && (is_known || guess.is_some());
+            if is_fact && !for_job.contains(&key) {
                 let _ = self.set(slot, result);
-            } else if is_own {
+            } else if is_fact || is_own {
                 // Another job can know a failure that needs no order: it has
                 // compared other types before.
                 if self.related(kind, key) == RelationComparisonResult::NONE {
