@@ -456,4 +456,25 @@ mod tests {
             map.clear();
         }
     }
+
+    /// The wrap of the generation empties the old slots. A slot of the first
+    /// generation would read as a call of the new first generation.
+    #[test]
+    fn a_generation_wrap_empties_old_slots() {
+        let repeats = std::cell::Cell::new(0);
+        let mut visits = Visits::default();
+        let last = 0u32.wrapping_sub(Visits::GENERATION);
+        for (calls, generation) in [(20, 0), (FEW as u32 + 1, last)] {
+            visits.clear();
+            visits.generation = generation;
+            for t in (0..calls).map(|i| TypeId::of(1 + i + 100 * calls)) {
+                let key = InferenceKey::new(t, t, InferencePriority(0), false, false);
+                let found = visits.open(key, InferenceAction::ObjectTypes, &repeats);
+                assert_eq!(found, None);
+            }
+            assert_eq!(visits.generation, Visits::GENERATION);
+            let used = |slot: &&Slot| (slot.tag ^ visits.generation) < Visits::GENERATION;
+            assert_eq!(visits.slots.iter().filter(used).count(), visits.len());
+        }
+    }
 }
