@@ -1430,7 +1430,8 @@ impl Checker {
             c.open_variances.settles_each = outer;
             is_same
         };
-        let tests = CircleTests::new(self.program, group, &found, &self.open_variances.markers);
+        let program = self.program.id;
+        let tests = CircleTests::new(program, group, &found, &self.open_variances.markers);
         let mut is_proved = self.prove_variances(tests);
         if !is_proved {
             if has_question {

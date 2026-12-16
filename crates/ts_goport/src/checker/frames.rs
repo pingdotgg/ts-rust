@@ -50,11 +50,12 @@
 use crate::checker::checker_p01::{
     AssignmentReducedKey, CachedSignatureKey, CachedTypeKey, DiscriminatedContextualTypeKey,
     EnumRelationKey, FlowLoopKey, InstantiationExpressionKey, IterationTypesKey, NarrowedTypeKey,
-    PropertiesTypesKey, ReverseMappedTypeKey, UnionOfUnionKey,
+    PropertiesTypesKey, ResolutionMark, ReverseMappedTypeKey, UnionOfUnionKey,
 };
 use crate::checker::checker_p21::SHOWS_PART;
 use crate::checker::costs::Costs;
 use crate::checker::file_job::Visible;
+use crate::checker::nodebuilder_impl_p1::CompositeTypeCacheIdentity;
 use crate::checker::relater_p1::{CacheKeyMap, RelationKey, RelationKind, fold_mul};
 use crate::checker::store_stats::Stats;
 use crate::checker::tables::{Instantiations, Table};
@@ -293,7 +294,8 @@ slot_kinds! {
     // Maps.
     Instantiation CachedType CachedSignature Intersection SubtypeReduction UnionOfUnion
     NarrowedType AssignmentReduced ReverseMapped ReverseHomomorphicMapped PropertiesType
-    IterationTypesOf FlowLoopType FlowLoopTrail ContextFreeType DiscriminatedContextualType
+    IterationTypesOf FlowLoopType FlowLoopTrail ContextFreeType AssertedType
+    DiscriminatedContextualType
     InstantiationExpressionType ModuleImportAttributes EnumRelation Merged Related UnionProperty
     // Flags of a type.
     Members ReducedIntersection GenericKind UnknownLikeUnion
@@ -441,6 +443,10 @@ fact_maps! {
     /// Go `contextFreeTypes`.
     ContextFreeType(Node) -> TypeId, context_free_types: FxHashMap<Node, TypeId>,
         |node| object_code(Kind::ContextFreeType, node.bits());
+    /// Go `AssertionLinks.exprType` of an assertion in the file of another job,
+    /// which checks it later (`FileJob::assertion_types`).
+    AssertedType(Node) -> TypeId, asserted_types: FxHashMap<Node, TypeId>,
+        |node| object_code(Kind::AssertedType, node.bits());
     /// Go `discriminatedContextualTypes`.
     DiscriminatedContextualType(DiscriminatedContextualTypeKey) -> TypeId,
         discriminated_contextual_types: FxHashMap<DiscriminatedContextualTypeKey, TypeId>,
@@ -945,10 +951,7 @@ impl Slot for Related {
     }
     #[inline(always)]
     fn code(self) -> u64 {
-        let hash = match self.1 {
-            RelationKey::Plain(key) => key.flat_hash(),
-            RelationKey::Generic(key) => key.lo,
-        };
+        let hash = self.1.flat_hash();
         hash.wrapping_add(object_code(Kind::Related, self.0 as u32))
     }
 }
@@ -1018,6 +1021,9 @@ pub struct Frames {
     /// The accesses that ask for the type of their property
     /// (`Checker::link_before_type`).
     open_links: Vec<(Node, SymbolId)>,
+    /// The texts of types that the builder of the job keeps, and that have read
+    /// something that was not final (`Checker::keep_text`).
+    texts: TimedCache<TextKey, ()>,
     /// `own_kinds` is not empty.
     has_own_kinds: bool,
     maps: Maps,
@@ -1074,53 +1080,66 @@ fn own_kinds() -> &'static Kinds {
     &KINDS
 }
 
+/// Values that a job keeps with their `low`, for a cache that is not a fact.
+pub struct TimedCache<K, V> {
+    values: FxHashMap<K, (V, Time)>,
+    /// The keys with a value that is not final, and when each was made.
+    unfinished: Vec<(K, Time)>,
+}
+
+/// The place of a text and its type (`NodeBuilderLinks::serialized_types`).
+pub(super) type TextKey = (Node, CompositeTypeCacheIdentity);
+
 /// Go `flowTypeCache`: the types of expressions that need a flow analysis.
 ///
 /// The type of an expression can be another one when it is computed again: the
 /// first one came from a cycle, or from a loop with a part of its types. Go
 /// takes the first one. So this cache drops nothing but what is lost.
-#[derive(Default)]
-pub struct FlowTypeCache {
-    /// With the `low` of each.
-    types: FxHashMap<Node, (TypeId, Time)>,
-    /// The nodes with a type that is not final, and when each was made.
-    unfinished: Vec<(Node, Time)>,
+pub type FlowTypeCache = TimedCache<Node, TypeId>;
+
+impl<K, V> Default for TimedCache<K, V> {
+    fn default() -> Self {
+        TimedCache {
+            values: FxHashMap::default(),
+            unfinished: Vec::new(),
+        }
+    }
 }
 
-impl FlowTypeCache {
-    pub(crate) fn get(&self, node: Node) -> Option<(TypeId, Time)> {
-        self.types.get(&node).copied()
+impl<K: Copy + Eq + std::hash::Hash, V: Copy> TimedCache<K, V> {
+    pub(crate) fn get(&self, key: K) -> Option<(V, Time)> {
+        self.values.get(&key).copied()
     }
 
-    fn insert(&mut self, node: Node, t: TypeId, low: Time, now: Time) {
-        self.types.insert(node, (t, low));
+    fn insert(&mut self, key: K, value: V, low: Time, now: Time) {
+        self.values.insert(key, (value, low));
         if low != FINAL {
-            self.unfinished.push((node, now));
+            self.unfinished.push((key, now));
         }
     }
 
     pub(crate) fn clear(&mut self) {
-        self.types.clear();
+        self.values.clear();
         self.unfinished.clear();
     }
 
     fn drop_unfinished(&mut self, start: Time) {
-        while let Some(&(node, made)) = self.unfinished.last()
+        while let Some(&(key, made)) = self.unfinished.last()
             && made >= start
         {
             self.unfinished.pop();
-            if self.types.get(&node).is_some_and(|&(_, low)| low != FINAL) {
-                self.types.remove(&node);
+            if self.values.get(&key).is_some_and(|&(_, low)| low != FINAL) {
+                self.values.remove(&key);
             }
         }
     }
 
     fn lower(&mut self, start: Time, low: Time) {
-        for (node, made) in self.unfinished.iter().rev() {
+        for (key, made) in self.unfinished.iter().rev() {
             if *made < start {
                 break;
             }
-            if let Some((_, old)) = self.types.get_mut(node)
+            if let Some((_, old)) = self.values.get_mut(key)
                 && *old != FINAL
             {
                 *old = low.min(*old);
@@ -1130,8 +1149,8 @@ impl FlowTypeCache {
 
     /// No computation runs any more. What is not `never_final` is final.
     fn settle(&mut self) {
-        for (node, _) in self.unfinished.drain(..) {
-            if let Some((_, low)) = self.types.get_mut(&node)
+        for (key, _) in self.unfinished.drain(..) {
+            if let Some((_, low)) = self.values.get_mut(&key)
                 && *low != 0
             {
                 *low = FINAL;
@@ -1142,6 +1161,7 @@ impl FlowTypeCache {
 
 /// See `Checker::try_out`.
 struct OlderState {
+    mark: ResolutionMark,
     /// The result of each entry of `type_resolutions`.
     resolutions: Vec<bool>,
     /// The contexts of the running computations.
@@ -1178,6 +1198,7 @@ impl Frames {
             contexts: Vec::new(),
             read_loop: Cell::new(0),
             open_links: Vec::new(),
+            texts: TimedCache::default(),
             has_own_kinds: HAS_STORE && on && (own_kinds().kinds | own_kinds().fields) != 0,
             maps: Maps::new(on),
             instantiations: Instantiations::new(on),
@@ -1235,6 +1256,7 @@ pub(crate) struct EmitStatement {
     lookups: usize,
     /// `Outputs::visible` at the start.
     visible: Visible,
+    resolutions: ResolutionMark,
 }
 
 // PERF: in exact mode each call here is one test and at most one store. What
@@ -1834,7 +1856,28 @@ impl Checker {
     /// `flow_type_cache` gets the type of `node`.
     pub(crate) fn keep_flow_type(&mut self, node: Node, t: TypeId) {
         let (low, now) = (self.low_for_cache(), self.now());
-        self.flow_type_cache.insert(node, t, low, now);
+        self.flow_type_cache.insert(lasting(node), t, low, now);
+    }
+
+    /// The node builder keeps the text that the running print has made.
+    pub(super) fn keep_text(&mut self, key: TextKey) {
+        if self.has_read_unfinished() {
+            let (low, now) = (self.low_for_cache(), self.now());
+            self.frames.texts.insert(key, (), low, now);
+        }
+    }
+
+    /// The running print takes a text that the node builder has kept.
+    pub(super) fn take_text(&self, key: TextKey) {
+        if self.has_frames()
+            && let Some(((), low)) = self.frames.texts.get(key)
+        {
+            self.depends_on(low);
+        }
+    }
+
+    pub(super) fn forget_texts(&mut self) {
+        self.frames.texts.clear();
     }
 
     /// The caches drop what is not final and was made since `start`: see
@@ -1842,7 +1885,9 @@ impl Checker {
     #[inline]
     fn lose_memos(&mut self, start: Time) {
         self.open_variances.lose(start);
-        self.job_order.lose(start);
+        if self.job_order.lose(start) {
+            self.infer_memo.end_job();
+        }
         if self.frames.values.has_cached(start) {
             self.clear_unfinished_caches(start);
         }
@@ -1863,6 +1908,7 @@ impl Checker {
     #[inline(never)]
     fn lower_unfinished_caches(&mut self, start: Time, low: Time) {
         self.flow_type_cache.lower(start, low);
+        self.frames.texts.lower(start, low);
         let active = self.active_mappers.len();
         for cache in &mut self.active_type_mappers_caches[..active] {
             if cache.low != FINAL {
@@ -1902,6 +1948,7 @@ impl Checker {
         let (mark, has_changed) = self.frames.values.end_trial(changes);
         self.undo_changes(mark);
         self.lose_memos(start);
+        self.forget_printed_types();
         self.set_back(older);
         self.note_tried(last_type);
         (result, has_changed)
@@ -1922,6 +1969,7 @@ impl Checker {
             Self::push_inferences(context.inferences(), &mut inferences);
         }
         OlderState {
+            mark: self.resolution_mark(),
             resolutions: self.type_resolutions.iter().map(|it| it.result).collect(),
             inferences,
             instantiations: (self.instantiation_count, self.total_instantiation_count),
@@ -1930,6 +1978,7 @@ impl Checker {
 
     fn set_back(&mut self, older: OlderState) {
         (self.instantiation_count, self.total_instantiation_count) = older.instantiations;
+        self.drop_lost_resolutions(older.mark);
         for (resolution, result) in self.type_resolutions.iter_mut().zip(older.resolutions) {
             resolution.result = result;
         }
@@ -1990,6 +2039,7 @@ impl Checker {
             self.type_resolutions.clear();
         }
         let mark = self.job.changes();
+        let resolutions = self.resolution_mark();
         let lookups = lookup_count();
         let found = self.job.found();
         for round in 0.. {
@@ -2022,6 +2072,7 @@ impl Checker {
                 return;
             }
             self.undo_job(mark);
+            self.drop_lost_resolutions(resolutions);
             forget_lookups(lookups);
             // The statement counts from 0 again, also what it has paid.
             self.frames.costs.get_mut().forget();
@@ -2043,25 +2094,28 @@ impl Checker {
                 self.check_lost_file();
             }
             self.job.keep_changes();
+            self.drop_ended_resolutions();
         }
         let outputs = self.job.outputs();
-        outputs.marked_aliases = Some(FxHashSet::default());
+        outputs.is_emitting = true;
         let visible = outputs.visible.clone();
         EmitStatement {
             changes: self.job.changes(),
             lookups: lookup_count(),
             visible,
+            resolutions: self.resolution_mark(),
             statement: self.frames.values.begin_statement(round == 10),
         }
     }
 
     /// False when the statement is lost: the transforms must run again.
     pub(crate) fn end_emit(&mut self, emit: EmitStatement) -> bool {
-        self.job.outputs().marked_aliases = None;
+        self.job.outputs().is_emitting = false;
         let is_good =
             self.end_quiet_statement(&emit.statement) || !self.end_statement(emit.statement);
         if !is_good {
             self.undo_changes(emit.changes);
+            self.drop_lost_resolutions(emit.resolutions);
             self.job.outputs().visible = emit.visible;
             self.forget_specifiers(emit.lookups);
             self.frames.costs.get_mut().forget();
@@ -2130,6 +2184,7 @@ impl Checker {
     /// The outermost statement has ended: a time says nothing after it.
     fn settle_memos(&mut self) {
         self.flow_type_cache.settle();
+        self.frames.texts.settle();
         self.popped_contextual_info = Default::default();
         debug_assert!(self.active_mappers.is_empty() && self.contextual_infos.is_empty());
     }
@@ -2646,24 +2701,38 @@ impl Checker {
 
     /// As `linked_signature`, for a call: Go `resolvingSignature` while the call
     /// is resolved. In a store the running computation is that mark, so what
-    /// is found inside of the call does not have to wait for its end.
+    /// is found inside of the call does not have to wait for its end. The mark
+    /// hides a signature that another job has made public since then. Go does
+    /// not know it here, and the type of `this` in an argument depends on it.
     #[inline(always)]
     pub(crate) fn linked_call(&self, node: Node) -> SignatureId {
-        let signature = self.linked_signature(node);
-        if signature.is_nil() && self.shares() {
-            return self.running_call(node);
+        if self.shares()
+            && let Some(start) = (self.frames.values).running_since(NodeSignature(node).code())
+        {
+            return self.running_call(node, start);
         }
-        signature
+        self.linked_signature(node)
     }
 
+    /// `linked_call`, when this job has begun with the call at `start`.
     #[inline(never)]
-    fn running_call(&self, node: Node) -> SignatureId {
-        let code = NodeSignature(node).code();
-        let Some(start) = self.frames.values.running_since(code) else {
-            return SignatureId::NIL;
-        };
+    fn running_call(&self, node: Node, start: Time) -> SignatureId {
+        let own = self.own_signature(node);
+        if own.is_some() {
+            return own;
+        }
         self.sees_unfinished(start);
         self.resolving_signature
+    }
+
+    /// The signature that a computation of this job has found for a call that
+    /// is still resolved, or nil.
+    pub fn own_signature(&self, node: Node) -> SignatureId {
+        let slot = NodeSignature(node);
+        if self.frames.values.has(slot.code()) {
+            return self.get_own(slot);
+        }
+        SignatureId::NIL
     }
 
     #[inline]
@@ -2708,7 +2777,12 @@ impl Checker {
     /// and so it would not meet a circle in the type.
     #[inline]
     pub(crate) fn link_before_type(&mut self, node: Node, property: SymbolId) -> bool {
-        let is_open = self.shares() && self.known_type_of_symbol(property).is_none();
+        let is_open = self.shares() && {
+            if property.flags().intersects(SymbolFlags::MODULE_EXPORTS) {
+                self.ask_module_exports(property);
+            }
+            self.known_type_of_symbol(property).is_none()
+        };
         if is_open {
             self.frames.open_links.push((node, property));
         } else {

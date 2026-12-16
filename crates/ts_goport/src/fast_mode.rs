@@ -20,6 +20,9 @@
 //! it checked before, also in Go. `checker/shared_rules.rs` says what fast mode
 //! does then. Near a limit the program is checked again as Go does
 //! (`check_as_go`). Such a run takes longer than one without fast mode.
+//!
+//! An incremental run after an edit is as one without fast mode, when Go prints
+//! the declarations of a changed file before its check (`program::leave_store`).
 
 use goport_cell::once::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
