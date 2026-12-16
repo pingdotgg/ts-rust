@@ -1060,7 +1060,7 @@ json_struct!("api" LanguageServerSnapshotChanges {
 // PORT: Go `[]*core.ProjectReference` elements are never nil here.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CreateProgramOptions {
-    pub project_references: Vec<ProjectReference>,
+    pub project_references: Option<Vec<ProjectReference>>,
     pub config_file_parsing_diagnostics: Vec<DiagnosticResponse>,
     // ts#64299
     pub module_resolver: ModuleResolverID,

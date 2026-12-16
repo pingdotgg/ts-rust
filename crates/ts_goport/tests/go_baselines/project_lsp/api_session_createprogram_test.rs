@@ -436,11 +436,11 @@ child_test! {
 
         let mut program = program_params(&[ROOT], no_lib());
         program.options = Some(api::CreateProgramOptions {
-            project_references: vec![ProjectReference {
+            project_references: Some(vec![ProjectReference {
                 path: REFERENCED.to_string(),
                 original_path: "../lib".to_string(),
                 ..Default::default()
-            }],
+            }]),
             ..Default::default()
         });
         let response = nil_error(
