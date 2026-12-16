@@ -14,8 +14,8 @@
 //! checks a file. There all files are in one queue (`FileQueue`), and each file
 //! is a job (`checker/file_job.rs`): what a worker says about it does not
 //! depend on other files. When a limit or who asks first decides an answer, a
-//! new checker checks the file again, alone, as Go does (`is_same_alone`). The
-//! same errors say that this does not show.
+//! new checker checks the file again, alone, as Go does (`Pass::check_alone`).
+//! The same errors say that this does not show.
 //!
 //! The pass gives no result when
 //! - the new checker finds other errors, or too many files need one;
@@ -211,7 +211,7 @@ pub(super) struct Pass {
     declarations: bool,
     /// The checkers are workers of one start.
     workers: bool,
-    /// How many files `is_same_alone` can check.
+    /// How many files `check_alone` can check.
     most_signs: usize,
     /// The pass ends without a result.
     stopped: OfThreads<AtomicBool>,
@@ -255,8 +255,9 @@ struct State {
     cycles: FxHashSet<(usize, usize, i32, i32)>,
     /// In a store: the errors that jobs found in other files.
     later_errors: Vec<LaterError>,
-    /// How many files have asked `is_same_alone`.
+    /// How many files have asked `check_alone`, and what it has found.
     signs: usize,
+    alone: Vec<(usize, Vec<Diagnostic>)>,
     /// In a store, what the jobs leave to each other.
     foreign: Option<Arc<ForeignNodes>>,
     panic: Option<Box<dyn std::any::Any + Send>>,
@@ -342,6 +343,7 @@ impl Pass {
                 cycles: FxHashSet::default(),
                 later_errors: Vec::new(),
                 signs: 0,
+                alone: Vec::new(),
                 foreign: None,
                 panic: None,
             }),
@@ -564,9 +566,9 @@ impl Pass {
         if has_cycle && self.workers && !self.is_same_backwards(checker, i, check, &checked) {
             depends_on_order = true;
             redo("the errors of a cycle depend on the order");
-        } else if has_sign && !self.is_same_alone(me, checker, i, check, &checked) {
+        } else if has_sign && !self.check_alone(me, checker, i, check) {
             depends_on_order = true;
-            redo("a limit or the first file decides");
+            redo("a limit or the first file decides in too many files");
         }
         let found_globals = checker.get_global_diagnostics();
         // Before the file counts as checked (`State::open`).
@@ -661,16 +663,9 @@ impl Pass {
         is_equal(&found, &checked.diagnostics)
     }
 
-    /// In a store: true when file `i` has the same errors when a checker of Go
-    /// checks it first. False when too many files have asked.
-    fn is_same_alone(
-        &self,
-        me: usize,
-        checker: &Checker,
-        i: usize,
-        check: Check,
-        checked: &Checked,
-    ) -> bool {
+    /// In a store: checks file `i` as Go does when a checker has no other file.
+    /// `wait` compares the errors. False when too many files have asked.
+    fn check_alone(&self, me: usize, checker: &Checker, i: usize, check: Check) -> bool {
         let signs = {
             let mut state = self.lock();
             state.signs += 1;
@@ -686,7 +681,8 @@ impl Pass {
         goport_cell::writers::begin();
         let errors = alone.job.diagnostics.all().iter();
         self.add_errors_for_others(i, errors.map(|error| (error, false)));
-        is_equal(&found, &checked.diagnostics)
+        self.lock().alone.push((i, found));
+        true
     }
 
     /// In a store: true when no file needs what the job of another file knows,
@@ -779,6 +775,19 @@ impl Pass {
             for_each_checker_parallel(|_, _| ());
             state = self.lock();
         }
+        let results = self.results(state, check);
+        if self.workers {
+            Stats::print();
+        }
+        results
+    }
+
+    /// The diagnostics of each file after the last job, or None.
+    fn results(
+        &self,
+        mut state: std::sync::MutexGuard<'_, State>,
+        check: Check,
+    ) -> Option<Vec<Vec<Diagnostic>>> {
         let places = std::cell::LazyCell::new(|| self.places_in_go());
         // True when one checker of Go checks both files, and `a` before `b`.
         let goes_before = |a: usize, b: usize| {
@@ -788,19 +797,24 @@ impl Pass {
         let is_good = !self.is_stopped() && self.owners_agree(&state, goes_before);
         #[cfg(feature = "stress")]
         let is_good = is_good && !(self.workers && crate::fast_mode::store_checks_again());
-        if self.workers {
-            Stats::print();
-        }
         if !is_good {
             return None;
         }
         let results = state.results.iter_mut();
         let mut results: Vec<_> = results.map(|r| r.take().unwrap_or_default()).collect();
         let mut errors = std::mem::take(&mut state.later_errors);
+        let alone = std::mem::take(&mut state.alone);
         drop(state);
         errors.retain(|error| error.is_public || goes_before(error.job, error.file));
         self.add_later_errors(&mut results, errors, check);
-        Some(results.into_iter().map(|r| r.diagnostics).collect())
+        let results: Vec<_> = results.into_iter().map(|r| r.diagnostics).collect();
+        let is_same = |(i, found): &&(usize, Vec<Diagnostic>)| is_equal(found, &results[*i]);
+        if let Some(&(i, _)) = alone.iter().find(|alone| !is_same(alone)) {
+            let name = source_file_file_name(self.files[i]);
+            Stats::add_redo(|| format!("{name}: a limit or the first file decides"));
+            return None;
+        }
+        Some(results)
     }
 
     /// Adds `errors` to the results of their files, without the ones that the

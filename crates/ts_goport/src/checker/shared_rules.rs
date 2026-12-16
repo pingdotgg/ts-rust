@@ -353,7 +353,7 @@ impl Checker {
     }
 
     /// `reach_limit` where Go reports no error. A new checker that checks this
-    /// file alone says if it shows (`fast_check::Pass::is_same_alone`). What the
+    /// file alone says if it shows (`fast_check::Pass::check_alone`). What the
     /// running computations find is only for this file: each other file that
     /// asks needs its own sign.
     #[cold]
