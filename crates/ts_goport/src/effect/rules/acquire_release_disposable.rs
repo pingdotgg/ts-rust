@@ -81,10 +81,9 @@ fn is_disposal_release(tp: &mut TypeParser<'_>, node: Node) -> bool {
         return false;
     }
     let resource = tp.get_symbol_at_location(release.params[0].name());
-    let call = skip_parentheses(release.expression);
+    let call = call_in(release.expression);
     let args = call.arguments();
     if resource.is_nil()
-        || call.kind() != SyntaxKind::CallExpression
         || args.len() != 1
         || call.question_dot_token().is_some()
         || contains_spread_element(&args)
@@ -99,10 +98,9 @@ fn is_disposal_release(tp: &mut TypeParser<'_>, node: Node) -> bool {
     } else {
         return false;
     };
-    let dispose = skip_parentheses(lazy_expression(args[0], flags));
+    let dispose = call_in(lazy_expression(args[0], flags));
     let element = dispose.expression();
-    if dispose.kind() != SyntaxKind::CallExpression
-        || dispose.question_dot_token().is_some()
+    if dispose.question_dot_token().is_some()
         || !dispose.type_arguments().is_empty()
         || !dispose.arguments().is_empty()
         || element.kind() != SyntaxKind::ElementAccessExpression

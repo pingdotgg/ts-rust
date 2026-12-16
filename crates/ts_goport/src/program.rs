@@ -194,6 +194,8 @@ struct CheckerPool {
     split: Option<fast_check::Split>,
     /// Fast mode: the first check pass.
     pass: Option<OfThreads<fast_check::Pass>>,
+    /// The first check pass until it starts, when it is made before.
+    next_pass: Option<fast_check::Pass>,
     /// The checkers are workers of a store (`checker/worker.rs`).
     store: StoreOnly<StoreAnswers>,
 }
@@ -664,9 +666,11 @@ pub(crate) struct VersionTables {
     go: Option<go_frontend::GoSharedState>,
     /// Set when the files of the program are bound (`bind_all`). A bind that
     /// panics leaves it unset.
-    bound: OnceLock<()>,
+    bound: OnceLock<BoundFiles>,
     /// Go `Program.packagesMap`, made on first use (`get_packages_map`).
     packages_map: OnceLock<Arc<FxHashMap<String, bool>>>,
+    /// See `checked_files`.
+    checked_files: OnceLock<Vec<Node>>,
 }
 
 /// The declaration diagnostics of files, and what the work for them has looked
@@ -690,6 +694,7 @@ impl VersionTables {
             go: None,
             bound: OnceLock::new(),
             packages_map: OnceLock::new(),
+            checked_files: OnceLock::new(),
         }
     }
 
@@ -1122,7 +1127,10 @@ pub fn new_alias_resolver_program(
     for &file in files {
         bind_source_file(file);
     }
-    held_tables(program).bound.get_or_init(|| {});
+    let notes = root_files.iter().map(|&file| BindNote::of(file));
+    held_tables(program)
+        .bound
+        .get_or_init(|| BoundFiles::of(notes));
     ALIAS_RESOLVERS.with(|resolvers| resolvers.borrow_mut().insert(program.id, resolver));
     AliasResolverProgramScope {
         program,
@@ -1183,27 +1191,27 @@ pub fn bind_all() {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
-        let mut files: Vec<Node> = program
-            .source_files()
-            .filter(|file| file.file_bind.get().is_none())
-            .map(|file| file.root)
-            .collect();
         // PERF: a file of `bind_after_parse` is not read again, unless it has
         // a class for `give_private_name_class_ids`.
-        let mut done: FxHashSet<Node> = FxHashSet::default();
-        if !cfg!(target_family = "wasm") {
-            for file in std::mem::take(&mut *bound_after_parse()) {
-                if !file.has_private_names() {
-                    done.insert(file.root());
-                }
-                file.install();
+        let mut notes = vec![None; tables.file_id_limit()];
+        for note in std::mem::take(&mut *bound_after_parse()) {
+            if let Some(slot) = notes.get_mut(note.file.file_index()) {
+                *slot = Some(note);
             }
         }
-        files.retain(|file| !done.contains(file));
-        let new_files = files.clone();
-        files.retain(|&file| !source_file_is_bound(file));
-        // wasm has one thread.
-        if program.single_threaded() || cfg!(target_family = "wasm") {
+        let note = |file: Node| -> Option<BindNote> { notes[file.file_index()] };
+        let all = || tables.source_files.iter().copied();
+        let new_files: Vec<Node> = all()
+            .filter(|&file| {
+                note(file).map_or_else(|| !source_file_is_bound(file), |n| n.private_names)
+            })
+            .collect();
+        let mut files = new_files.clone();
+        files.retain(|&file| note(file).is_none());
+        if files.is_empty() && early.is_none() {
+            // All are bound.
+        } else if program.single_threaded() || cfg!(target_family = "wasm") {
+            // wasm has one thread.
             // Go `core.singleThreadedWorkGroup` runs the queued binds
             // last-queued-first (core/workgroup.go:67).
             for &file in files.iter().rev() {
@@ -1227,7 +1235,71 @@ pub fn bind_all() {
         if let Some(go) = &tables.go {
             go.mark_program_bound();
         }
+        BoundFiles::of(all().map(|file| note(file).unwrap_or_else(|| BindNote::of(file))))
     });
+}
+
+/// What the start of a checker reads of the program files.
+#[derive(Clone, Default)]
+pub(crate) struct BoundFiles {
+    /// The files that change the globals (`checker::changes_globals`), in
+    /// program order.
+    pub global_files: Vec<Node>,
+    pub has_js_files: bool,
+    /// The files that are no declaration files.
+    source_files: Vec<Node>,
+}
+
+impl BoundFiles {
+    /// `notes`: of each program file, in program order.
+    fn of(notes: impl Iterator<Item = BindNote>) -> Self {
+        let mut bound = BoundFiles::default();
+        for note in notes {
+            if note.changes_globals {
+                bound.global_files.push(note.file);
+            }
+            bound.has_js_files |= note.is_js;
+            if !note.is_declaration_file {
+                bound.source_files.push(note.file);
+            }
+        }
+        bound
+    }
+}
+
+/// Binds the files of the current program (`bind_all`).
+pub(crate) fn bound_files() -> BoundFiles {
+    bind_all();
+    let bound = held_tables(prog()).bound.get().cloned();
+    bound.expect("the files are bound")
+}
+
+/// What the steps after the bind look for in a file.
+// PERF: the thread that binds the file notes it, when the file is in its cache.
+// To read each file again took one thread 2 ms for the 5,000 files of a web app,
+// before the first check.
+#[derive(Clone, Copy)]
+struct BindNote {
+    file: Node,
+    /// `give_private_name_class_ids` finds a class.
+    private_names: bool,
+    /// See `BoundFiles`.
+    changes_globals: bool,
+    is_js: bool,
+    is_declaration_file: bool,
+}
+
+impl BindNote {
+    /// The note of a bound file.
+    fn of(file: Node) -> Self {
+        BindNote {
+            file,
+            private_names: !file_bind_data(file).private_name_classes.is_empty(),
+            changes_globals: crate::checker::changes_globals(file),
+            is_js: is_source_file_js(file),
+            is_declaration_file: source_file_info(file).is_declaration_file,
+        }
+    }
 }
 
 /// Go binder.go:375: Go's bind gives each class with private names its
@@ -1319,9 +1391,14 @@ thread_local! {
 /// tasks is large, and returns it. A large load can get more parse and bind
 /// threads (`ThreadBudget`). Call it when the load starts.
 pub(crate) fn note_program_load(root_tasks: usize) -> bool {
-    let large = root_tasks >= LARGE_LOAD_ROOT_TASKS;
+    let large = is_large_load(root_tasks);
     LARGE_LOAD.set(large);
     large
+}
+
+/// Whether a program load with `root_tasks` root tasks is large.
+pub(crate) fn is_large_load(root_tasks: usize) -> bool {
+    root_tasks >= LARGE_LOAD_ROOT_TASKS
 }
 
 /// The cores that this process may run on: Go `GOMAXPROCS`
@@ -1649,10 +1726,10 @@ pub(crate) fn test_bind_on_threads(files: &[Node]) -> impl FnOnce() + use<> {
 /// after its parse (`bind_after_parse`).
 static BIND_AFTER_PARSE: AtomicBool = AtomicBool::new(false);
 
-/// The files that `bind_after_parse` bound. `bind_all` installs them.
-static BOUND_AFTER_PARSE: Mutex<Vec<BoundFile>> = Mutex::new(Vec::new());
+/// The files that `bind_after_parse` bound, until `bind_all`.
+static BOUND_AFTER_PARSE: Mutex<Vec<BindNote>> = Mutex::new(Vec::new());
 
-fn bound_after_parse() -> std::sync::MutexGuard<'static, Vec<BoundFile>> {
+fn bound_after_parse() -> std::sync::MutexGuard<'static, Vec<BindNote>> {
     BOUND_AFTER_PARSE
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -1693,10 +1770,13 @@ pub(crate) fn bind_after_parse(file: &SourceFile) -> bool {
         BIND_AFTER_PARSE.store(false, Ordering::Relaxed);
         return true;
     }
-    let bound = bind_new_source_file(file.root);
-    let done = bound.is_some();
-    bound_after_parse().extend(bound);
-    done
+    let Some(bound) = bind_new_source_file(file.root) else {
+        return false;
+    };
+    bound.install();
+    let note = BindNote::of(file.root);
+    bound_after_parse().push(note);
+    true
 }
 
 /// Starts the parallel bind of `program_files`, the files of a one-program
@@ -1734,13 +1814,12 @@ pub(crate) fn start_early_bind(program_files: &[Arc<SourceFile>]) {
         return;
     }
     let options = &prog().options;
-    let bound: FxHashSet<Node> = bound_after_parse().iter().map(BoundFile::root).collect();
     let mut files: Vec<Node> = Vec::with_capacity(program_files.len());
     for file in program_files {
         if has_syntactic_diagnostics(file, options) {
             return;
         }
-        if file.file_bind.get().is_none() && !bound.contains(&file.root) {
+        if file.file_bind.get().is_none() {
             files.push(file.root);
         }
     }
@@ -2973,6 +3052,7 @@ fn start_checkers(count: usize) -> CheckerPool {
         emit: None,
         split: None,
         pass: None,
+        next_pass: None,
         store: StoreOnly::new(store, StoreAnswers::default),
     }
 }
@@ -2985,6 +3065,7 @@ fn start_checkers(count: usize) -> CheckerPool {
         checkers: (0..count).map(|_| InlineChecker::Unmade).collect(),
         split: None,
         pass: None,
+        next_pass: None,
         store: StoreOnly::default(),
     }
 }
@@ -3357,7 +3438,14 @@ pub fn for_each_checker_parallel<R: Send + 'static>(cb: fn(usize, &mut Checker) 
 // Go: compiler/checkerpool.go:464 GetGlobalDiagnostics
 fn pool_get_global_diagnostics() -> Vec<Diagnostic> {
     if pool_has_store() {
-        let mut found = wait_job(send_job(0, |checker| checker.start_global_diagnostics()));
+        let start = send_job(0, |checker| checker.start_global_diagnostics());
+        // PERF: most often the check of all files comes next, so its queue is
+        // made while the first checker is.
+        if with_pool(|pool| pool.pass.is_none() && pool.next_pass.is_none()) {
+            let pass = new_pass(&source_files());
+            with_pool(|pool| pool.next_pass = pass);
+        }
+        let mut found = wait_job(start);
         with_pool(|pool| {
             found.extend(pool.pass.iter().flat_map(|pass| pass.globals()));
             found.extend(
@@ -3430,6 +3518,18 @@ impl PendingCheckerGroup {
     }
 }
 
+/// The pass of a check of `files`, when the check has one (`fast_check`).
+fn new_pass(files: &[Node]) -> Option<fast_check::Pass> {
+    if cfg!(target_family = "wasm") {
+        return None;
+    }
+    let split = with_pool(|pool| pool.split.take())?;
+    let pass = fast_check::Pass::new(Arc::new(files.to_vec()), &split);
+    // Each check of files is a pass.
+    with_pool(|pool| pool.split = Some(split));
+    Some(pass)
+}
+
 /// The first half of `for_each_checker_group_do`: sends one job to each
 /// checker of the current program and returns without waiting.
 fn start_checker_group_do(
@@ -3437,15 +3537,12 @@ fn start_checker_group_do(
     cb: fn(&mut Checker, Node) -> Vec<Diagnostic>,
 ) -> PendingCheckerGroup {
     let count = checker_count();
-    let files: Arc<Vec<Node>> = Arc::new(files.to_vec());
-    if !cfg!(target_family = "wasm")
-        && let Some(split) = with_pool(|pool| pool.split.take())
-    {
-        let mut pass = fast_check::Pass::new(Arc::clone(&files), &split);
+    let next_pass = with_pool(|pool| pool.next_pass.take());
+    let next_pass = next_pass.filter(|pass| *pass.files == files);
+    if let Some(mut pass) = next_pass.or_else(|| new_pass(files)) {
         pass.emit = file_jobs::begin_planned_emit();
+        let files = Arc::clone(&pass.files);
         let pass = OfThreads::new(pass);
-        // Each check of files is a pass.
-        with_pool(|pool| pool.split = Some(split));
         with_pool(|pool| pool.pass = Some(pass.clone()));
         for index in 0..count {
             let pass = pass.clone();
@@ -3458,6 +3555,7 @@ fn start_checker_group_do(
             receivers: Vec::new(),
         };
     }
+    let files: Arc<Vec<Node>> = Arc::new(files.to_vec());
     let receivers = (0..count)
         .map(|checker_index| {
             let files = Arc::clone(&files);
@@ -3837,6 +3935,22 @@ pub fn skip_type_checking(source_file: Node, ignore_no_check: bool) -> bool {
         || !can_include_bind_and_check_diagnostics(source_file)
 }
 
+/// The files of the current program that a full check has: those without
+/// `skip_type_checking`, in program order.
+pub(crate) fn checked_files() -> Vec<Node> {
+    let tables = held_tables(prog());
+    let find = || {
+        let mut files = if options().skip_lib_check.is_true() {
+            bound_files().source_files
+        } else {
+            tables.source_files.clone()
+        };
+        files.retain(|&file| !skip_type_checking(file, false));
+        files
+    };
+    tables.checked_files.get_or_init(find).clone()
+}
+
 // Go: compiler/program.go:885 canIncludeBindAndCheckDiagnostics
 fn can_include_bind_and_check_diagnostics(source_file: Node) -> bool {
     let options = &prog().options;
@@ -3879,6 +3993,16 @@ pub fn get_declaration_diagnostics(source_file: Node) -> Vec<Diagnostic> {
     } else {
         source_files()
     };
+    // PERF: in fast mode the check has found most of them (`fast_check`). A job
+    // for each file took 9 ms for the 3,300 files of TypeORM.
+    let known: Vec<_> = files
+        .iter()
+        .map(|&file| known_declaration_diagnostics(file))
+        .collect();
+    let files = files.into_iter().zip(&known);
+    let files: Vec<_> = files
+        .filter_map(|(file, known)| known.is_none().then_some(file))
+        .collect();
     // Go `collectDiagnosticsFromFiles` (program.go:702 at N') queues one job
     // per file. With --singleThreaded its `core.singleThreadedWorkGroup` runs
     // them last-queued-first (core/workgroup.go:67, pop :78), so the files
@@ -3911,7 +4035,11 @@ pub fn get_declaration_diagnostics(source_file: Node) -> Vec<Diagnostic> {
     if last_queued_first {
         results.reverse();
     }
-    sort_and_deduplicate_diagnostics(results.into_iter().flatten().collect())
+    let mut results = results.into_iter();
+    let all = known
+        .into_iter()
+        .filter_map(|known| known.or_else(|| results.next()));
+    sort_and_deduplicate_diagnostics(all.flatten().collect())
 }
 
 /// `get_declaration_diagnostics` for one file without the wait: the job runs
@@ -3940,17 +4068,22 @@ pub fn find_declaration_diagnostics(files: impl Iterator<Item = Node>) {
     }
 }
 
+/// `get_declaration_diagnostics_for_file` without a checker, when the file has
+/// none, or when they are in the cache.
+fn known_declaration_diagnostics(source_file: Node) -> Option<Vec<Diagnostic>> {
+    if source_file_info(source_file).is_declaration_file {
+        return Some(Vec::new());
+    }
+    let (cached, lookups) =
+        with_declaration_diagnostic_cache(|cache| cache.get(&source_file).cloned())?;
+    use_lookups(&lookups);
+    Some(cached)
+}
+
 // Go: compiler/program.go:1655 getDeclarationDiagnosticsForFile
 fn get_declaration_diagnostics_for_file(source_file: Node) -> Vec<Diagnostic> {
-    if source_file_info(source_file).is_declaration_file {
-        return Vec::new();
-    }
-
-    if let Some((cached, lookups)) =
-        with_declaration_diagnostic_cache(|cache| cache.get(&source_file).cloned())
-    {
-        use_lookups(&lookups);
-        return cached;
+    if let Some(known) = known_declaration_diagnostics(source_file) {
+        return known;
     }
 
     let host = new_emit_host(source_file);
@@ -4515,7 +4648,9 @@ pub fn identifier_count() -> i64 {
 // value.
 pub fn symbol_count() -> i32 {
     let mut count: u32 = 0;
-    for file in prog().source_files() {
+    // Go has not bound the files of `bind_after_parse` before `bind_all`.
+    let is_bound = held_tables(prog()).bound.get().is_some() || bound_after_parse().is_empty();
+    for file in prog().source_files().filter(|_| is_bound) {
         count += file
             .file_bind
             .get()

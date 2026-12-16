@@ -13,7 +13,7 @@ pub static LAZY_PROMISE_IN_EFFECT_SYNC: Rule = Rule {
         }
         let thunk = call.arguments().at(0);
         let t = ctx.tp.get_type_at_location(thunk);
-        if ctx.tp.returns(t, &mut |tp, returned| {
+        if ctx.tp.member_returns(t, &mut |tp, returned| {
             tp.is_of_kind(returned, EffectKind::Promise)
         }) {
             ctx.report_node(thunk, diag::This_Effect_sync_thunk_returns_a_Promise_Use_Effect_promise_or_Effect_tryPromise_to_represent_async_work_effect_lazyPromiseInEffectSync, &[]);

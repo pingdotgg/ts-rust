@@ -79,7 +79,9 @@ impl<R> FileJobs<R> {
         let result = (!skip).then(|| with_lookups(|| (self.work)(file)));
         let (failed, globals) = with_worker_checker(|checker| {
             let failed = checker.has_sign();
-            (failed && !skip, checker.get_global_diagnostics())
+            // Go does not run the deferred checks in an emit.
+            let globals = checker.job.diagnostics.get_global_diagnostics();
+            (failed && !skip, globals)
         });
         let mut state = self.lock();
         state.results[at] = result;
@@ -161,6 +163,7 @@ impl<R: Send + 'static> FileJobs<R> {
 fn in_job_of<T>(me: usize, file: Node, work: impl FnOnce() -> T) -> T {
     with_checker_at(me, |checker| {
         checker.begin_file(file);
+        checker.end_check();
         checker.forget_signs();
     });
     // The emit asks the checker of its file (`new_emit_host`).
@@ -170,10 +173,7 @@ fn in_job_of<T>(me: usize, file: Node, work: impl FnOnce() -> T) -> T {
         checkers[file.file_index()].store(me, Ordering::Relaxed);
     });
     let result = work();
-    with_checker_at(me, |checker| {
-        checker.keep_errors();
-        checker.end_file();
-    });
+    with_checker_at(me, Checker::end_file);
     result
 }
 

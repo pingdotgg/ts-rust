@@ -655,6 +655,25 @@ child_test! {
 }
 
 child_test! {
+    // PORT: no Go counterpart. Only the bind of a file tells that it is a
+    // CommonJS module. Go's parse cache binds each file, the port does not
+    // (`compiler::CompilerHost::binds_files`). Without a bind of the new
+    // version, each edit of such a file loaded the whole program again.
+    fn edit_of_common_js_file_clones_the_program() {
+        let uri = "file:///home/projects/TS/p1/index.js";
+        let session = setup(files(&[
+            ("/home/projects/TS/p1/tsconfig.json", r#"{"compilerOptions": {"allowJs": true}}"#),
+            ("/home/projects/TS/p1/index.js", "exports.x = 1;"),
+        ]));
+        open_kind(&session, uri, "exports.x = 1;", lsproto::LanguageKind::JAVA_SCRIPT);
+        let _ = language_service(&session, uri);
+        edit(&session, uri, 2, (0, 12), (0, 13), "2");
+        let _ = language_service(&session, uri);
+        assert_eq!(p1_host(&session).1, ProgramUpdateKind::CLONED);
+    }
+}
+
+child_test! {
     // PORT: no Go counterpart (Go's GC frees a host and a resolver with
     // their last program). A host drops its data when no live program uses
     // it (`ls_program::release_now`). A clone shares the processed files of
