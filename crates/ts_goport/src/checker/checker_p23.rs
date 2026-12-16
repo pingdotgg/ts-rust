@@ -487,23 +487,15 @@ impl Checker {
         result
     }
 
-    // Go: checker/checker.go:21198 instantiateSymbol
+    // Go: checker/checker.go:21476 instantiateSymbol
     pub fn instantiate_symbol(&mut self, symbol: SymbolId, m: MapperId) -> SymbolId {
-        if symbol.is_nil() || self.is_unaffected_by_instantiation(symbol, m) {
+        if symbol.is_nil() || m.is_nil() {
             return symbol;
         }
-        let id = self.take_symbol_id();
-        self.new_instantiated_symbol(symbol, m, id)
-    }
-
-    /// The first part of Go `instantiateSymbol`: it returns the symbol itself.
-    /// The answer can change when the type of the symbol is resolved.
-    #[inline]
-    pub(crate) fn is_unaffected_by_instantiation(&mut self, symbol: SymbolId, m: MapperId) -> bool {
         let links = self.value_symbol_links(symbol);
         let resolved_type = self.get(links.resolved_type());
-        if m.is_some() && m.maps_this_only() && self.is_thisless(symbol) {
-            return true;
+        if m.maps_this_only() && self.is_thisless(symbol) {
+            return symbol;
         }
         // If the type of the symbol is already resolved, and if that type could not possibly
         // be affected by instantiation, simply return the symbol itself.
@@ -511,28 +503,22 @@ impl Checker {
             if self.has_frames() && self.has_variables_in_alias_only(resolved_type) {
                 // `get_type_of_instantiated_symbol` decides. It does not
                 // matter if another thread knows the type.
-                return false;
+                return self.new_instantiated_symbol(symbol, m);
             }
             if !symbol.flags().intersects(SymbolFlags::SET_ACCESSOR) {
-                return true;
+                return symbol;
             }
             // If we're a setter, check writeType.
             let write_type = self.get(links.write_type());
             if write_type.is_some() && !self.could_contain_type_variables(write_type) {
-                return true;
+                return symbol;
             }
         }
-        false
+        self.new_instantiated_symbol(symbol, m)
     }
 
-    /// The second part of Go `instantiateSymbol`. `id` is from
-    /// `take_symbol_id`.
-    pub(crate) fn new_instantiated_symbol(
-        &mut self,
-        symbol: SymbolId,
-        m: MapperId,
-        id: u32,
-    ) -> SymbolId {
+    /// The second part of Go `instantiateSymbol`.
+    fn new_instantiated_symbol(&mut self, symbol: SymbolId, m: MapperId) -> SymbolId {
         let mut symbol = symbol;
         let mut m = m;
         let links = self.value_symbol_links(symbol);
@@ -545,7 +531,7 @@ impl Checker {
         }
         // Create a new transient symbol that shares the underlying data with the original symbol.
         let result = self.instantiated_symbol_of(symbol);
-        let result_links = self.new_value_symbol_links_with_id(result, id);
+        let result_links = self.new_value_symbol_links(result);
         result_links.set_target(symbol);
         result_links.set_mapper(m);
         result_links.set_name_type(&self.heap, links.name_type());

@@ -784,10 +784,13 @@ impl Checker {
         Name::from(INTERNAL_SYMBOL_NAME_MISSING)
     }
 
-    // Go: checker/checker.go:27970 isStringIndexSignatureOnlyTypeWorker
+    // Go: checker/checker.go:28416 isStringIndexSignatureOnlyTypeWorker
     pub fn is_string_index_signature_only_type_worker(&mut self, t: TypeId) -> bool {
         let flags = t.flags();
         (flags.intersects(TypeFlags::OBJECT)
+            && !t
+                .object_flags()
+                .intersects(ObjectFlags::CLASS_OR_INTERFACE | ObjectFlags::REFERENCE)
             && !self.is_generic_mapped_type(t)
             && self.lazy_properties_of_type(t).is_empty()
             && self.get_index_infos_of_type(t).len() == 1

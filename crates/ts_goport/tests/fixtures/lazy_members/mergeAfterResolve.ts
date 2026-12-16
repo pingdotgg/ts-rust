@@ -16,7 +16,7 @@ declare module "./bar" {}
 export {};
 // @filename: mergeAfterResolve.ts
 import { Foo, foo } from "./foo";
-// The merge makes the two copies optional. Foo<string> keeps its members.
+// The merge makes the two copies optional. Foo<string> makes its members after it.
 declare module "./foo" { interface Foo<T> { changed?: T; other?(): T; } }
 const before: typeof foo = { looked: "" };
 const after: Foo<number> = { looked: 1 };

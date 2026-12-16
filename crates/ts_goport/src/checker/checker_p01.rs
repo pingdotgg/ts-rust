@@ -9,7 +9,7 @@
 //! `crate::flags` and are not repeated here.
 
 use crate::checker::job_order::JobOrder;
-use crate::checker::member_layout::MemberLayouts;
+use crate::checker::member_layout::{MemberLayouts, ResolvingObjectType};
 use crate::checker::shared_rules::{RulesOfMode, SharedRules, Unsettled};
 use crate::checker::tables::ObjectIds;
 use crate::checker::worker::{Start, Tables};
@@ -877,6 +877,8 @@ pub struct Checker {
     /// Not in Go: in a store, the types whose members are in work, and what
     /// gets their members (`start_type_members`). The innermost is last.
     pub open_members: Vec<(TypeId, ResolvedMembers)>,
+    /// Go `resolvingObjectTypeStack`: only the types with bases.
+    pub resolving_object_types: Vec<ResolvingObjectType>,
     pub resolving_explicit_type_of_symbol: FxHashMap<SymbolId, Time>,
     pub symbol_table_alias_cache: FxHashMap<SymbolTableID, Vec<SymbolId>>,
     pub class_expression_name_tables: FxHashMap<Node, SymbolTable>,
@@ -1143,6 +1145,7 @@ impl Checker {
             applicable_index_infos: FlatMap::default(),
             members_in_progress: 0,
             open_members: Vec::new(),
+            resolving_object_types: Vec::new(),
             resolving_explicit_type_of_symbol: FxHashMap::default(),
             symbol_table_alias_cache: FxHashMap::default(),
             class_expression_name_tables: FxHashMap::default(),

@@ -276,7 +276,7 @@ impl Checker {
             self.get_signatures_of_structured_type(source, SignatureKind::CALL);
         let type_construct_signatures =
             self.get_signatures_of_structured_type(source, SignatureKind::CONSTRUCT);
-        let type_properties = self.lazy_properties_of_object_type(source);
+        let type_properties = self.get_properties_of_object_type(source);
         if (!type_call_signatures.is_empty() || !type_construct_signatures.is_empty())
             && type_properties.is_empty()
         {
@@ -334,7 +334,7 @@ impl Checker {
     }
 
     // PORT: Go `propsOut *[]*ast.Symbol` (nil or not) is `Option<&mut Vec<SymbolId>>`.
-    // Go: checker/relater.go:977 getUnmatchedPropertiesWorker
+    // Go: checker/relater.go:999 getUnmatchedPropertiesWorker
     pub fn get_unmatched_properties_worker(
         &mut self,
         source: TypeId,
@@ -353,13 +353,13 @@ impl Checker {
                 if self.is_static_private_identifier_property(declared) {
                     continue;
                 }
-                let has_source_prop =
-                    self.has_property_of_type_in_order(source, declared.name(), &mut next);
-                if has_source_prop && !match_discriminant_properties {
+                let source_prop =
+                    self.get_property_of_type_in_order(source, declared.name(), &mut next);
+                if source_prop.is_some() && !match_discriminant_properties {
                     continue;
                 }
                 let target_prop = self.property_at(target_props, i, declared);
-                if !has_source_prop {
+                if source_prop.is_nil() {
                     match props_out.as_deref_mut() {
                         None => return target_prop,
                         Some(out) => out.push(target_prop),
@@ -367,7 +367,6 @@ impl Checker {
                 } else {
                     let target_type = self.get_type_of_symbol(target_prop);
                     if target_type.flags().intersects(TypeFlags::UNIT) {
-                        let source_prop = self.get_property_of_type(source, target_prop.name());
                         let source_type = self.get_type_of_symbol(source_prop);
                         if !(source_type.flags().intersects(TypeFlags::ANY) || {
                             let a = self.get_regular_type_of_literal_type(source_type);

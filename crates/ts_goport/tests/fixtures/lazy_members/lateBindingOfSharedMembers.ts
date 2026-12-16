@@ -51,7 +51,7 @@ declare const two: TwoB<string, string>;
 declare const again: Again<string>;
 declare const pattern: PatternA<string, string>;
 const seen: string[] = [typed.inner.c, two.c, again.c, pattern.c];
-// Each late bound name makes `x` optional, but not in the types above.
+// Each late bound name makes `x` optional, also in the types above: they make `x` later.
 declare module "./typed" { const kb: "x"; interface Typed<T> { [kb]?: T; } }
 declare module "./twoA" { const kb: "x"; interface Two<T> { [kb]?: T; } }
 declare module "./again" { const kb: "x"; interface Again<T> { [kb]?: T; } }

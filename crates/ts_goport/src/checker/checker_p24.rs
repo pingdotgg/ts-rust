@@ -138,18 +138,6 @@ impl Checker {
         SymbolId::NIL
     }
 
-    /// `get_property_of_object_type` as declared (`Properties::declared`).
-    pub fn get_declared_property_of_object_type(&mut self, t: TypeId, name: Name) -> SymbolId {
-        if t.flags().intersects(TypeFlags::OBJECT) {
-            let resolved = self.resolve_structured_type_members(t);
-            let symbol = resolved.layout_members().get(name);
-            if symbol.is_some() && self.symbol_is_value(symbol) {
-                return symbol;
-            }
-        }
-        SymbolId::NIL
-    }
-
     // Go: checker/checker.go:21855 getPropertyOfUnionOrIntersectionType
     // PORT: `name` is a `&str` or a `Name` (`TableKey`).
     pub fn get_property_of_union_or_intersection_type<'a>(

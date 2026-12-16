@@ -145,18 +145,6 @@ impl SymbolIdGenerator {
         self.next(&NEXT_BLOCK, true)
     }
 
-    /// `next_id` for `n` symbols: `add` gets the first one and the number of
-    /// each run of ids that follow each other.
-    pub(crate) fn next_ids(&self, mut n: u32, mut add: impl FnMut(u32, u32)) {
-        while n != 0 {
-            let first = self.next_id();
-            let more = (n - 1).min(self.end.get() - self.next.get());
-            self.next.set(self.next.get() + more);
-            add(first, more + 1);
-            n -= more + 1;
-        }
-    }
-
     /// The next id. `own`: it is for a symbol that this checker makes.
     #[inline]
     fn next(&self, blocks: &AtomicU32, own: bool) -> u32 {
