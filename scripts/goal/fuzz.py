@@ -50,7 +50,8 @@ reduction, both as one file in the format of TypeScript's test cases (// @option
 in the first line. `check` runs such files again, so a directory of them is a regression test.
 A difference is `new` when the main compiler gives Go's answer, `old` when main has the difference too.
 `one-thread`: ours is the answer of Go with --singleThreaded, but not that of Go's threads. Right only for the order in which
-files load. `none-of-go`: Go gives more than one answer, and none of 60 runs gives ours.
+files load. `none-of-go`: Go gives more than one answer, and none of 60 runs gives ours. (A symbol id in a text, `@name@12`,
+is a race of Go, not a difference.)
 Counted apart, not as a difference: programs for which Go gives two answers (up to 60 runs when no switch explains the
 difference), or stops with a panic, or needs more than 20 seconds, and in the fast modes those where the answer of Go itself
 depends on the number of checkers.
