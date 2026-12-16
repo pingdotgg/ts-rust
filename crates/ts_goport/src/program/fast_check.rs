@@ -616,8 +616,9 @@ impl Pass {
         let mut places = vec![(0, 0); self.files.len()];
         let program = go_frontend_program().expect("a program of the command line");
         let files = held_tables(prog()).source_files.clone();
-        let checkers = Some(program.options().checkers.map_or(4, i64::from));
-        let count = checker_count_of(false, checkers, files.len(), Default::default);
+        // Not the count of threads that this pass has.
+        let count = program.options().checkers.map_or(4, i64::from);
+        let count = limit_checkers(count, files.len());
         let checkers = ls_program::get_checker_associations(&program, count);
         for (at, (file, checker)) in files.iter().zip(checkers).enumerate() {
             if let Some(i) = self.position[file.file_index()] {
