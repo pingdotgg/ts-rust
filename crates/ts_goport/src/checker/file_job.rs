@@ -119,9 +119,12 @@ pub struct FileJob {
     /// checks them between the others.
     pub(crate) has_late_nodes: bool,
     /// The files that get an error from a callback of this job with a text that
-    /// only this job knows, or that has an error for them itself. In Go it is the
-    /// text of their own check.
+    /// only this job knows. The text in Go is the one of their own check.
     pub(crate) open_texts: Vec<Node>,
+    /// A callback of a public fact has read what only this job knows. In Go who
+    /// needs the fact makes that text itself. So it also finds there what only a
+    /// reader finds (`report_to_reader`).
+    pub(crate) has_private_text: bool,
     /// For `Checker::ask_module_exports`.
     pub(super) asked_exports: Vec<SymbolId>,
     /// `Checker::report_first` has reported an error.
@@ -1384,7 +1387,6 @@ impl Checker {
             .into_iter()
             .partition(|callback| callback.reach == Reach::All);
         let mut callbacks = public.into_iter().chain(others);
-        let mut has_private_text = false;
         while let Some(callback) = callbacks.next() {
             self.job.callback = Some(callback.reach);
             let is_private = Cell::new(false);
@@ -1402,21 +1404,11 @@ impl Checker {
             for at in std::mem::take(&mut self.job.reported) {
                 self.job.reach[at] = Reach::All;
             }
-            has_private_text |= is_private.get() && callback.reach == Reach::All;
+            self.job.has_private_text |= is_private.get() && callback.reach == Reach::All;
         }
         self.job.callback = None;
         if self.job.is_lost {
             return;
-        }
-        // In Go who needs the fact of a public callback makes its text, too. So
-        // it finds there what only a reader finds (`report_to_reader`).
-        if has_private_text {
-            let errors = self.job.errors_from(Reach::Later);
-            let errors = errors.filter(|&(_, is_public)| !is_public);
-            let files = errors.map(|(error, _)| error.file());
-            let files = files.filter(|&file| file.is_some() && file != self.checking_file);
-            let files: Vec<Node> = files.collect();
-            self.job.open_texts.extend(files);
         }
         // The errors that these callbacks added are lost, as in Go.
         if !self.job.deferred_diagnostic_callbacks.is_empty() {

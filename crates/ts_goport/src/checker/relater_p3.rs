@@ -338,16 +338,22 @@ impl Checker {
     /// Does the body give it? After `can_infer_type_predicate`.
     fn infers_type_predicate(&mut self, sig: SignatureId) -> bool {
         let resolved_return_type = self.get(sig.resolved_return_type());
-        // A function that only calls itself returns `never`, and nobody has looked
-        // at the call. When another job has found that, Go can look at it here,
-        // and that can be the start of a circle.
+        // Another job can have found that a function returns `never`, because it
+        // only calls itself. Then Go can check this call here, and that can be the
+        // start of a circle.
         if resolved_return_type.is_some()
             && resolved_return_type.flags().intersects(TypeFlags::NEVER)
             && self.has_frames()
         {
-            let returned = skip_parentheses(self.single_return(sig.declaration()));
-            if returned.is_some() && self.get_final(NodeType(returned)).is_nil() {
-                self.first_decides();
+            let declaration = sig.declaration();
+            let returned = self.single_return(declaration);
+            if returned.is_some() {
+                let returned = skip_parentheses(returned);
+                if self.get_final(NodeType(returned)).is_nil()
+                    && self.is_bare_self_call(declaration, returned)
+                {
+                    self.first_decides();
+                }
             }
         }
         (resolved_return_type.is_nil()
