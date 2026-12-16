@@ -1262,7 +1262,17 @@ impl Checker {
     // PORT: the name of a private member holds the key of its class, and Go's holds the id of the class symbol. A
     // literal type has the text of Go, which a message can print and a template can split. `property_name_of_text`
     // finds the member again.
+    #[inline]
     pub fn get_literal_type_of_name(&mut self, name: TableKey<'_>) -> TypeId {
+        // PERF: the first byte answers for almost each name.
+        if name.text().as_bytes().first() != INTERNAL_SYMBOL_NAME_PREFIX.as_bytes().first() {
+            return self.get_string_literal_type(name);
+        }
+        self.get_literal_type_of_internal_name(name)
+    }
+
+    #[inline(never)]
+    fn get_literal_type_of_internal_name(&mut self, name: TableKey<'_>) -> TypeId {
         let Some(text) = self.go_private_name_text(name.text()) else {
             return self.get_string_literal_type(name);
         };
