@@ -103,7 +103,8 @@ impl TypeParser<'_> {
     /// maybe in parentheses. Nil for another node.
     pub fn effect_call(&mut self, node: Node, member: &ExportMember) -> Node {
         let call = skip_parentheses(node);
-        let found = call.arguments().len() == 1
+        let found = call.kind() == SyntaxKind::CallExpression
+            && call.arguments().len() == 1
             && call.type_arguments().is_empty()
             && self.is_effect_api(call.expression(), member);
         if found { call } else { Node::NIL }
