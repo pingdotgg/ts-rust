@@ -4,7 +4,7 @@ The ts-rust TypeScript compiler (`crates/ts_goport`, a Rust port of typescript-g
 WebAssembly module. It type-checks and emits like the native `tsc-rs`, in Node, Deno, Bun and
 browsers. The package is not on npm: build it from this repository.
 
-The module has 2,069,409 bytes, 946,192 with gzip and 821,238 with brotli. TypeScript
+The module has 2,077,452 bytes, 954,010 with gzip and 828,154 with brotli. TypeScript
 7.1.0-beta has no WebAssembly module.
 
 ## Build
@@ -72,7 +72,7 @@ To try the example, run `python3 -m http.server -d npm/wasm` and open
 
 - `crates/ts_wasm` is the module: `tsc` from `ts_goport` for `wasm32-wasip1`. The `wasm` cargo
   profile (opt-level z, fat LTO), the settings of `scripts/wasm/build.sh` and wasm-opt make it
-  2.1 MB (0.95 MB gzip, 0.82 MB brotli). `scripts/wasm/order-functions.mjs` puts similar functions
+  2.1 MB (0.95 MB gzip, 0.83 MB brotli). `scripts/wasm/order-functions.mjs` puts similar functions
   next to each other and numbers their locals in one way, so gzip and brotli find more matches. With
   `CARGO_PROFILE_WASM_OPT_LEVEL=s` a run takes 10% fewer instructions, at 2.4 MB.
 - The module has no code that only frees memory (`scripts/wasm/std.patch` takes it out of the

@@ -147,7 +147,7 @@ it as a tool of its own.
   [the benchmark](#benchmark-real-world-apps).
 - **Less memory.** The peak memory of the default mode is 21% to 46% of the peak of `tsc` 7
   on these projects.
-- **Smaller.** `tsc` for Linux x64 has 11.7 MB. The one of TypeScript 7.1.0-beta has 24.5 MB.
+- **Smaller.** `tsc` for Linux x64 has 11.6 MB. The one of TypeScript 7.1.0-beta has 24.5 MB.
   See [Size](#size).
 
 Three switches make some projects faster. They are off by default.
@@ -188,11 +188,11 @@ Three switches make some projects faster. They are off by default.
 
 ## Size
 
-The size of the file `tsc` (`tsc.exe`) in the npm package of each platform, in bytes. Linux x64 is a build of commit `9422afea8`. The others are of the older commit `db37aaff9`, without the store of types and with the old Windows target.
+The size of the file `tsc` (`tsc.exe`) in the npm package of each platform, in bytes. Linux x64 is a build of commit `83504bd92`. The others are of the older commit `db37aaff9`, without the store of types and with the old Windows target.
 
 | Platform | `tsc` 7.1.0-beta | `tsc-rs` | Share |
 | --- | ---: | ---: | ---: |
-| Linux x64 | 24,522,912 | 11,689,696 | 47.7% |
+| Linux x64 | 24,522,912 | 11,605,728 | 47.3% |
 | Linux arm64 | 23,199,904 | 10,051,336 | 43.3% |
 | macOS arm64 | 24,244,594 | 10,337,976 | 42.6% |
 | macOS x64 | 25,448,544 | 11,557,952 | 45.4% |
@@ -201,9 +201,9 @@ The size of the file `tsc` (`tsc.exe`) in the npm package of each platform, in b
 
 - The lib files (`lib.*.d.ts`) are not in these numbers. They are separate files in both packages.
 - Go's `tsc` has the messages of 13 languages inside. `tsc-rs` reads them from files next to it
-  (`loc`, 1,139,148 bytes). With these files, the share on Linux x64 is 52.3%.
-- Packed with `gzip -9`, `tsc` for Linux x64 has 6,070,530 bytes, and Go's has 9,469,569 (64.1%).
-- The WebAssembly module has 2,069,409 bytes, 946,192 with gzip and 821,238 with brotli.
+  (`loc`, 1,139,148 bytes). With these files, the share on Linux x64 is 52.0%.
+- Packed with `gzip -9`, `tsc` for Linux x64 has 6,064,991 bytes, and Go's has 9,469,569 (64.0%).
+- The WebAssembly module has 2,077,452 bytes, 954,010 with gzip and 828,154 with brotli.
   TypeScript 7.1.0-beta has no such module. Our own module before the new core had
   5,100,700 bytes (1,786,106 with brotli).
 
@@ -213,19 +213,19 @@ second copy of the parsed lib files in the binary.
 
 ## Conformance
 
-Results of the last runs before the final one, from several commits of 2026-12-15 (`19fe2d90c` for the test cases, `b43acb150` for the test suite), against Go at the pin `3e9236361fa9` (`typescript@7.1.0-beta`). These
+Results of commit `83504bd92` (the real projects: older builds of 2026-12-15), against Go at the pin `3e9236361fa9` (`typescript@7.1.0-beta`). These
 checks run on our own machines, not in GitHub CI. "Same" is: the same text, the same exit code and the
 same bytes in each written file.
 
 | Check | What it compares with Go | Result |
 | --- | --- | --- |
-| Test cases and command line | 102,532 runs of `tsc`: 15,524 configurations of all test cases of TypeScript in 6 modes, the build and watch scenarios of Go, 13 languages, 18 real projects | 102,515 same, 17 known differences, 0 others |
-| The same runs with `--fast` | 16 workers, and again with 2 workers. Only the counts can differ | 7 new differences with 16 workers in an older commit. Not run again since their repair |
+| Test cases and command line | 102,532 runs of `tsc`: 15,524 configurations of all test cases of TypeScript in 6 modes, the build and watch scenarios of Go, 13 languages, 18 real projects | 102,514 same, 17 known differences, 1 not judged (Go has more than one answer), 0 others |
+| The same runs with `--fast` | 16 workers, and again with 2 workers. Only the counts can differ | No new difference, only other counts in 5 runs |
 | Real projects | 79 open-source repositories, 1,372 configurations, 19,505 comparisons: check, strict, emit, `.d.ts`, incremental, `tsc -b`, and `--fast` in several runs | 19,073 same, 57 one of Go's answers, 337 known, 7 others, all with `--fast` |
-| Test suite | Go's tests and baselines (ported), and our own tests | 187,013 pass, 0 fail |
-| API client tests | The tests of `packages/typescript` | 966 of 966 pass |
-| Language server | 231,011 requests on Query core, Hono, zod and Effect, and in the editor tests of TypeScript | 229,639 same, 1,216 not judged (Go has more than one answer), 156 known differences |
-| API | 179,593 requests on the same projects | 179,253 same, 336 not judged (Go has more than one answer), 4 known differences |
+| Test suite | Go's tests and baselines (ported), and our own tests | 187,014 pass, 0 fail |
+| API client tests | The tests of `packages/typescript` | 964 of 966 pass. The other 2 pass only in a build that has the lib files inside of the binary |
+| Language server | 231,011 requests on Query core, Hono, zod and Effect, and in the editor tests of TypeScript | 229,678 same, 1,177 not judged (Go has more than one answer), 156 known differences |
+| API | 179,593 requests on the same projects | 179,243 same, 335 not judged (Go has more than one answer), 11 the same but for an id number, 4 known differences |
 | Types, builds, editor | The type and symbol of each node of 5 projects, `tsc -b` in 52 steps on 5 repositories, 12 editor sessions | 255 of 255 items same, with `--fast` 250 of 250 |
 | WebAssembly | The package tests, and the test cases of TypeScript with emit against the native `tsc-rs` | 19 of 19 package tests pass. All test cases give the same bytes, but 7 print another path for the lib files |
 
@@ -235,7 +235,7 @@ same bytes in each written file.
   count of `--extendedDiagnostics` or lines of a trace.
 - Language server: 130 of the known differences are the Effect rules and refactors, which Go does not have. The
   other 26 are texts of errors in requests that make Go itself panic. API: `tsc-rs` asks the file system of the
-  client for a few files more than Go.
+  client for a few files more than Go. An id is the number that the server gives to a type or a symbol.
 - What this does not show: `--fast` can depend on the timing of the threads. A test finds a wrong order
   only when it happens. So we run the same program many times, also with random pauses.
 
@@ -448,7 +448,7 @@ of this: it keeps the 4 checkers and the order of Go.
   version. The compiler matches `typesVersions` against it.
 
 In the editor, the memory no longer grows with each edit. In sessions of 200 edits on Query core and Hono,
-the language server added 19 and 22 MiB, and Go's added 95 and 153 MiB. In sessions of 1,000
+the language server added 22 and 34 MiB, and Go's added 85 and 108 MiB. In sessions of 1,000
 edits on 2026-12-15 it grew by 0.03 MiB or less for each edit. We have not run longer sessions with this core.
 
 ## Development
