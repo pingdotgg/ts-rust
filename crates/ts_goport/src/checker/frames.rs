@@ -1968,6 +1968,19 @@ impl Checker {
         self.shares() && self.frames.values.is_unfinished(slot.code())
     }
 
+    /// After a read of a mark, when the computation that put it there began with
+    /// `begin_fact(slot)`. A type resolution that began since would meet itself
+    /// if it was first, and that is an error. So each job has to find out itself.
+    pub(crate) fn sees_mark<S: Slot>(&self, slot: S) {
+        if self.shares()
+            && let Some(resolution) = self.type_resolutions.last()
+            && let Some(start) = self.frames.values.running_since(slot.code())
+            && resolution.time > start
+        {
+            self.never_final();
+        }
+    }
+
     /// The value of a fact when it is final, or nil. For a cache that lives
     /// longer than the running computation.
     #[inline(always)]
