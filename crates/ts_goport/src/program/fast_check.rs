@@ -942,7 +942,16 @@ impl Pass {
         };
         let order_shows = errors.iter().any(is_after_other);
         state.order_shows |= order_shows;
+        let answered = foreign.as_ref().map(|foreign| foreign.answered_before());
+        let answered = answered.unwrap_or_else(|| Some(Vec::new()));
+        // The outputs of the jobs can have a type with the other answer.
+        let Some(answered) = answered.filter(|it| it.is_empty() || !self.works_after_check())
+        else {
+            Stats::add_redo(|| "the first of two files answers a question for both".to_owned());
+            return None;
+        };
         let mut again = Self::files_with_cycles(&mut state);
+        again.extend((answered.iter()).filter_map(|file| self.position[file.file_index()]));
         again.extend(self.files_with_circles(&mut state));
         // In Go the check of the file can lose the error, too. Also when the job
         // has it: it can come from a check that the job does only because another
