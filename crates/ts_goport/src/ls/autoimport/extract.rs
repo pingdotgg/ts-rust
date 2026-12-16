@@ -327,20 +327,9 @@ impl SymbolExtractor<'_> {
             for (inner_name, named_export) in symbol_parent.exports() {
                 if inner_name != INTERNAL_SYMBOL_NAME_EXPORT_STAR {
                     // Go: slices.Index(allExports, namedExport)
-                    let idx: i32 = all_exports
-                        .iter()
-                        .position(|s| *s == named_export)
-                        .map_or(-1, |i| i as i32);
-                    if idx >= 0 || should_ignore_symbol(named_export) {
-                        // Go: slices.Delete(allExports, idx, idx+1) panics on idx -1.
-                        // Its bound check is the 3-index `s[i:j:len(s)]`, so the
-                        // runtime text is `[-1::]`.
-                        if idx < 0 {
-                            crate::core::go_panic(
-                                "runtime error: slice bounds out of range [-1::]".to_string(),
-                            );
-                        }
-                        all_exports.remove(idx as usize);
+                    let idx = all_exports.iter().position(|s| *s == named_export);
+                    if let Some(idx) = idx {
+                        all_exports.remove(idx);
                     }
                 }
             }

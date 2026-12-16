@@ -492,7 +492,7 @@ pub fn get_range_of_node(node: Node, mut source_file: Node, end_node: Node) -> T
 /// can end in the first bytes of the file's last char or unit
 /// (`jsdoc_text_cut`). An end `k` bytes into a unit of `g` Go bytes counts
 /// `min(k, g)` of them, as `go_byte_offset` does.
-fn go_len_of_literal(text: &str, start: usize, end: usize) -> usize {
+pub fn go_len_of_literal(text: &str, start: usize, end: usize) -> usize {
     match crate::scanner_util::go_unit_cut_at(text, end) {
         Some((at, unit, _)) => go_len(&text[start..at]) + (end - at).min(unit.go_len()),
         None => go_len(&text[start..end]),

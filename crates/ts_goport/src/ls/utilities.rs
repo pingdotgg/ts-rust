@@ -447,18 +447,57 @@ impl<P: ProgramView> LanguageService<P> {
     }
 }
 
-// Go: ls/utilities.go:312 quote
+// Go: ls/utilities.go:317 quote
 // PORT: Go passes the preferences by value; here by reference.
 pub fn quote(file: Node, preferences: &lsutil::UserPreferences, text: &str) -> String {
     // Editors can pass in undefined or empty string - we want to infer the preference in those cases.
-    let quote_preference = lsutil::get_quote_preference(file, preferences);
-    // Go `core.StringifyJson(text, "", "")`
-    let mut quoted = String::new();
-    crate::frontend::json::append_json_quote(&mut quoted, text);
-    if quote_preference == lsutil::QuotePreference::SINGLE {
-        quoted = "'".to_string() + &quote_replacer_replace(&strip_quotes(&quoted)) + "'";
+    lsutil::quote_string(
+        text,
+        lsutil::get_quote_preference(file, preferences).quote_char(),
+    )
+}
+
+// Go: ls/utilities.go:325 escapeJSONString
+// escapeJSONString escapes text for a string literal delimited by quoteChar
+// using only escapes that both JSON and JavaScript accept, for JSON files
+// such as tsconfig.json.
+pub fn escape_json_string(text: &str, quote_char: QuoteChar) -> String {
+    let mut escaped = map_lone_surrogates(text, |s| {
+        // Go `core.StringifyJson(s, "", "")`
+        let mut quoted = String::new();
+        crate::frontend::json::append_json_quote(&mut quoted, s);
+        // JSON leaves line and paragraph separators raw, but they are invisible in
+        // source and terminate string literals before ES2019.
+        strip_quotes(&quoted)
+            .replace('\u{2028}', r"\u2028")
+            .replace('\u{2029}', r"\u2029")
+    });
+    if quote_char == QuoteChar::SINGLE_QUOTE {
+        escaped = quote_replacer_replace(&escaped);
     }
-    quoted
+    escaped
+}
+
+// Go: ls/utilities.go:339 mapLoneSurrogates
+// mapLoneSurrogates applies f to the text between the lone surrogates in s and
+// writes each lone surrogate as a \uXXXX escape, as JSON.stringify does, since
+// neither JSON nor LSP can carry one as raw text.
+pub fn map_lone_surrogates(s: &str, f: impl Fn(&str) -> String) -> String {
+    let mut b = String::new();
+    let mut start = 0;
+    let mut i = 0;
+    while i < s.len() {
+        let (ch, size) = decode_js_string_rune(&s[i..]);
+        let size = size as usize;
+        if is_surrogate(ch) {
+            b.push_str(&f(&s[start..i]));
+            b.push_str(&format!("\\u{ch:04x}"));
+            start = i + size;
+        }
+        i += size;
+    }
+    b.push_str(&f(&s[start..]));
+    b
 }
 
 // Go: ls/utilities.go:322 typeKeywords
@@ -929,7 +968,7 @@ pub fn get_adjusted_location(node: Node, for_rename: bool, source_file: Node) ->
     node
 }
 
-// Go: ls/utilities.go:696 getAdjustedLocationForDeclaration
+// Go: ls/utilities.go:729 getAdjustedLocationForDeclaration
 pub fn get_adjusted_location_for_declaration(
     node: Node,
     for_rename: bool,
@@ -945,11 +984,9 @@ pub fn get_adjusted_location_for_declaration(
         SyntaxKind::ClassDeclaration | SyntaxKind::FunctionDeclaration => {
             // for class and function declarations, use the `default` modifier
             // when the declaration is unnamed.
-            // PORT: the Go predicate reads `node.Kind` (the declaration), not
-            // the modifier. Kept as is.
             node.modifier_nodes()
                 .iter()
-                .find(|_| node.kind() == SyntaxKind::DefaultKeyword)
+                .find(|modifier| modifier.kind() == SyntaxKind::DefaultKeyword)
                 .unwrap_or(Node::NIL)
         }
         SyntaxKind::ClassExpression => {
@@ -1576,7 +1613,7 @@ pub fn is_template_tail(node: Node) -> bool {
     node.kind() == SyntaxKind::TemplateTail
 }
 
-// Go: ls/utilities.go:1159 findPrecedingMatchingToken
+// Go: ls/utilities.go:1192 findPrecedingMatchingToken
 pub fn find_preceding_matching_token(
     token: Node,
     matching_token_kind: SyntaxKind,
@@ -1589,12 +1626,19 @@ pub fn find_preceding_matching_token(
     // Text-scan based fast path - can be bamboozled by comments and other trivia, but often provides
     // a good, fast approximation without too much extra work in the cases where it fails.
     // PORT: Go `strings.LastIndex` byte offsets; -1 when absent.
-    let best_guess_index = text.rfind(matching_token_text).map_or(-1, |i| i as i32);
+    let preceding_text = &text[..token.pos() as usize];
+    let best_guess_index = preceding_text
+        .rfind(matching_token_text)
+        .map_or(-1, |i| i as i32);
     if best_guess_index == -1 {
         return Node::NIL; // if the token text doesn't appear in the file, there can't be a match - super fast bail
     }
     // we can only use the textual result directly if we didn't have to count any close tokens within the range
-    if text.rfind(close_token_text).map_or(-1, |i| i as i32) < best_guess_index {
+    if preceding_text
+        .rfind(close_token_text)
+        .map_or(-1, |i| i as i32)
+        < best_guess_index
+    {
         let node_at_guess = astnav::find_preceding_token(source_file, best_guess_index + 1);
         if node_at_guess.is_some() && node_at_guess.kind() == matching_token_kind {
             return node_at_guess;
@@ -1925,9 +1969,12 @@ pub fn get_contextual_type_from_parent_or_ancestor_type_node(
     TypeId::NIL
 }
 
-// Go: ls/utilities.go:1398 getAncestorTypeNode
+// Go: ls/utilities.go:1432 getAncestorTypeNode
 pub fn get_ancestor_type_node(node: Node) -> Node {
     let mut last_type_node = Node::NIL;
+    // A heritage clause element such as Base<T> is an ExpressionWithTypeArguments,
+    // and its type arguments are written in a type position.
+    let is_type_node = |n: Node| is_type_node(n) || is_expression_with_type_arguments(n);
     find_ancestor(node, |n| {
         if is_type_node(n) {
             last_type_node = n;

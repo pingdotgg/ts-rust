@@ -24,6 +24,7 @@ use crate::ls::prelude::*;
 use crate::astnav;
 use crate::flags_macros::go_enum;
 use crate::frontend::scanner::get_leading_comment_ranges;
+use crate::frontend::scanner::scanner_ls::get_string_literal_source_offset;
 use crate::frontend::stringutil_ls::{COMPARISON_GREATER_THAN, COMPARISON_LESS_THAN, Comparison};
 use crate::frontend::{compiler, module, packagejson, tsoptions, tspath};
 use crate::gostd::Context;
@@ -90,7 +91,13 @@ impl LanguageService {
                 self.get_program(),
                 checker,
             );
-            return self.convert_path_completions(ctx, completion.as_ref(), file, position);
+            return self.convert_path_completions(
+                ctx,
+                completion.as_ref(),
+                Node::NIL,
+                file,
+                position,
+            );
         }
         if is_in_string(file, position, context_token) {
             if context_token.is_nil() || !is_string_literal_like(context_token) {
@@ -139,6 +146,7 @@ impl LanguageService {
             return self.convert_path_completions(
                 ctx,
                 completion.from_paths.as_ref(),
+                context_token,
                 file,
                 position,
             );
@@ -200,31 +208,48 @@ impl LanguageService {
                 items,
             });
         } else if let Some(completion) = completion.from_types {
-            let quote_char = if context_token.kind() == SyntaxKind::NoSubstitutionTemplateLiteral {
-                QuoteChar::BACKTICK
-            } else if context_token.text().starts_with('\'') {
-                QuoteChar::SINGLE_QUOTE
-            } else {
-                QuoteChar::DOUBLE_QUOTE
-            };
+            let quote_char = lsutil::quote_char_of_literal(context_token);
+            let is_jsx_attribute = is_jsx_attribute(context_token.parent());
             let mut items: Vec<CompletionItem> = completion
                 .types
                 .iter()
-                .map(|&t| {
+                .filter_map(|&t| {
                     let Some(LiteralValue::String(value)) = t.as_literal_type().literal_value()
                     else {
                         panic!("interface conversion: interface {{}} is not string");
                     };
-                    let name = escape_string(&value, quote_char);
+                    let mut name = map_lone_surrogates(&value, str::to_string);
+                    let mut insert_text = String::new();
+                    let mut filter_text = String::new();
+                    let mut replacement_span =
+                        self.get_replacement_range_for_context_token(file, context_token, position);
+                    if !is_jsx_attribute {
+                        name = lsutil::escape_string(&value, quote_char);
+                    } else if !jsx_attribute_string_can_contain(&value, quote_char.0 as u8) {
+                        // JSX attribute strings have no escape sequences, so replace the
+                        // string with an expression container holding the value.
+                        if is_unterminated_literal(context_token) {
+                            return None;
+                        }
+                        let (lsp_range, fidelity) =
+                            self.create_lsp_range_from_node(context_token, file);
+                        if !fidelity.is_exact() {
+                            return None;
+                        }
+                        replacement_span = Some(lsp_range);
+                        insert_text =
+                            jsx_expression_container_text(file, &self.user_preferences(), &value);
+                        filter_text = format!("{}{name}", quote_char.0);
+                    }
                     let lsp_item = self.create_lsp_completion_item(
                         ctx,
                         &name,
-                        "", /*insertText*/
-                        "", /*filterText*/
+                        &insert_text,
+                        &filter_text,
                         SORT_TEXT_LOCATION_PRIORITY,
                         lsutil::ScriptElementKind::STRING,
                         lsutil::ScriptElementKindModifier::NONE,
-                        self.get_replacement_range_for_context_token(file, context_token, position),
+                        replacement_span,
                         None, /*commitCharacters*/
                         None, /*labelDetails*/
                         file,
@@ -238,10 +263,10 @@ impl LanguageService {
                         None,  /*additionalTextEdits*/
                         None,  /*detail*/
                     );
-                    CompletionItem {
+                    Some(CompletionItem {
                         completion_item: lsp_item,
                         symbol: SymbolId::NIL,
-                    }
+                    })
                 })
                 .collect();
             let default_commit_characters =
@@ -263,13 +288,75 @@ impl LanguageService {
         }
         None
     }
+}
 
-    // Go: ls/string_completions.go:206 convertPathCompletions
+// Go: ls/string_completions.go:220 jsxAttributeStringCanContain
+// JSX attribute strings have no escape sequences and their character references
+// are decoded only during emit, so values containing the quote character, a
+// possible character reference, or a lone surrogate must be written as an
+// expression instead.
+pub fn jsx_attribute_string_can_contain(value: &str, quote_char: u8) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.contains(&quote_char) {
+        return false;
+    }
+    if let Some(amp) = bytes.iter().position(|&b| b == b'&')
+        && bytes[amp..].contains(&b';')
+    {
+        return false;
+    }
+    let mut i = 0;
+    while i < value.len() {
+        let (ch, size, go_size) = decode_go_js_string_rune(&value[i..]);
+        if is_surrogate(ch) || ch == char::REPLACEMENT_CHARACTER as u32 && go_size == 1 {
+            return false;
+        }
+        i += size;
+    }
+    true
+}
+
+// Go: ls/string_completions.go:241 jsxExpressionContainerText
+fn jsx_expression_container_text(
+    file: Node,
+    preferences: &lsutil::UserPreferences,
+    value: &str,
+) -> String {
+    format!(
+        "{{{}}}",
+        lsutil::quote_string(
+            value,
+            lsutil::get_quote_preference(file, preferences).quote_char()
+        )
+    )
+}
+
+// Go: ls/string_completions.go:245 jsxAttributeInitializerText
+pub fn jsx_attribute_initializer_text(
+    file: Node,
+    preferences: &lsutil::UserPreferences,
+    value: &str,
+) -> String {
+    let (mut quote_char, mut other_quote_char) = ('"', '\'');
+    if lsutil::get_quote_preference(file, preferences) == lsutil::QuotePreference::SINGLE {
+        (quote_char, other_quote_char) = (other_quote_char, quote_char);
+    }
+    for q in [quote_char, other_quote_char] {
+        if jsx_attribute_string_can_contain(value, q as u8) {
+            return format!("{q}{value}{q}");
+        }
+    }
+    jsx_expression_container_text(file, preferences, value)
+}
+
+impl LanguageService {
+    // Go: ls/string_completions.go:258 convertPathCompletions
     // PORT: Go `completion *pathCompletions`; nil is `None`.
     fn convert_path_completions(
         &self,
         ctx: &Context,
         completion: Option<&PathCompletions>,
+        context_token: Node,
         file: Node,
         position: i32,
     ) -> Option<CompletionList> {
@@ -289,10 +376,20 @@ impl LanguageService {
                 {
                     detail += &path_completion.extension;
                 }
+                let mut insert_text = String::new();
+                if context_token.is_some() {
+                    let escaped = lsutil::escape_string(
+                        &path_completion.name,
+                        lsutil::quote_char_of_literal(context_token),
+                    );
+                    if escaped != path_completion.name {
+                        insert_text = escaped;
+                    }
+                }
                 let lsp_item = self.create_lsp_completion_item(
                     ctx,
                     &path_completion.name,
-                    "", /*insertText*/
+                    &insert_text,
                     "", /*filterText*/
                     SORT_TEXT_LOCATION_PRIORITY,
                     path_completion.kind,
@@ -525,9 +622,12 @@ impl LanguageService {
                 let named_imports_or_exports = parent.parent();
                 let module_specifier =
                     if named_imports_or_exports.kind() == SyntaxKind::NamedImports {
-                        named_imports_or_exports.parent().parent()
+                        named_imports_or_exports
+                            .parent()
+                            .parent()
+                            .module_specifier()
                     } else {
-                        named_imports_or_exports.parent()
+                        named_imports_or_exports.parent().module_specifier()
                     };
                 if module_specifier.is_nil() {
                     return None;
@@ -800,8 +900,10 @@ impl LanguageService {
         program: &compiler::NewProgram,
         checker: &mut Checker,
     ) -> Option<StringLiteralCompletions> {
-        let (replacement_span, ok) =
-            self.path_completion_replacement_span(file, module_name_fragment_range(file, node));
+        let (replacement_span, ok) = self.path_completion_replacement_span(
+            file,
+            get_directory_fragment_range_of_literal(file, node),
+        );
         if !ok {
             return None;
         }
@@ -817,30 +919,7 @@ impl LanguageService {
     }
 }
 
-/// The range of the module name `node` of `file` that the path completions
-/// replace: Go `getDirectoryFragmentRange(node.Text(), textStart)` in
-/// `getStringLiteralCompletionsFromModuleNames` (string_completions.go:593).
-// PORT: Go adds byte offsets of `node.Text()`, the literal's value, to
-// `textStart`, a byte offset of the source. The value's port form can differ
-// from the source's (an escape, a WTF-8 surrogate fused into one unit), and
-// a marker unit (see `GO_STRING_MARKER`) has more port bytes than Go bytes.
-// So the range is Go's in Go bytes, then port offsets of the source.
-fn module_name_fragment_range(file: Node, node: Node) -> Option<TextRange> {
-    let text_start = astnav::get_start_of_node(node, file, false /*includeJSDoc*/) + 1;
-    let source = source_file_text(file);
-    get_directory_fragment_range(
-        &go_string_bytes(node.text()),
-        go_byte_offset(&source, text_start),
-    )
-    .map(|range| {
-        TextRange::new(
-            port_byte_offset(&source, range.pos()),
-            port_byte_offset(&source, range.end()),
-        )
-    })
-}
-
-// Go: ls/string_completions.go:612 toPathCompletions
+// Go: ls/string_completions.go:671 toPathCompletions
 fn to_path_completions(names: Vec<ModuleCompletionNameAndKind>) -> Vec<PathCompletion> {
     names
         .into_iter()
@@ -912,6 +991,54 @@ fn get_directory_fragment_range(text: &[u8], text_start: i32) -> Option<TextRang
     Some(TextRange::new(
         text_start + offset as i32,
         text_start + offset as i32 + length as i32,
+    ))
+}
+
+// Go: ls/string_completions.go:724 getDirectoryFragmentRangeOfLiteral
+// Like getDirectoryFragmentRange, but measures the fragment in the source text
+// of a string literal, whose escape sequences may differ in length from their values.
+// PORT: a marker unit (see `GO_STRING_MARKER`) has more port bytes than Go
+// bytes, and a value has the source's WTF-8 surrogates as one unit. So the
+// source text is read in the form of a value, and the range is Go's in Go
+// bytes, then port offsets of the source.
+fn get_directory_fragment_range_of_literal(file: Node, node: Node) -> Option<TextRange> {
+    let text_start = astnav::get_start_of_node(node, file, false /*includeJSDoc*/) + 1;
+    let mut end = node.end();
+    if !is_unterminated_literal(node) {
+        end -= 1;
+    }
+    let source = source_file_text(file);
+    let raw_text = fuse_surrogate_bytes(&source[text_start as usize..text_start.max(end) as usize]);
+    let text = node.text();
+    let go_text_start = go_byte_offset(&source, text_start);
+    let range = if raw_text == text {
+        get_directory_fragment_range(&go_string_bytes(text), go_text_start)?
+    } else {
+        let index = text
+            .bytes()
+            .rposition(|b| is_any_directory_separator(char::from(b)));
+        let mut offset = 0;
+        if let Some(index) = index {
+            offset = get_string_literal_source_offset(
+                &raw_text,
+                index as i32 + 1,
+                node.kind() == SyntaxKind::NoSubstitutionTemplateLiteral,
+            );
+            if offset == -1 {
+                return None;
+            }
+        }
+        if offset == raw_text.len() as i32 {
+            return None;
+        }
+        TextRange::new(
+            go_text_start + go_byte_offset(&raw_text, offset),
+            go_text_start + go_len(&raw_text) as i32,
+        )
+    };
+    Some(TextRange::new(
+        port_byte_offset(&source, range.pos()),
+        port_byte_offset(&source, range.end()),
     ))
 }
 
@@ -1476,7 +1603,7 @@ impl LanguageService {
         reference_kind: ReferenceKind,
         file: Node,
         mode: ResolutionMode,
-        checker: Option<&mut Checker>,
+        mut checker: Option<&mut Checker>,
     ) -> ExtensionOptions {
         let extensions_to_search = get_supported_extensions_for_module_resolution(
             options,
@@ -1484,11 +1611,12 @@ impl LanguageService {
                 .get_program()
                 .command_line()
                 .content_mapper_extensions(),
-            checker,
+            checker.as_deref_mut(),
         );
 
         ExtensionOptions {
             extensions_to_search,
+            ambient_extensions: get_ambient_module_extensions(checker),
             reference_kind,
             importing_source_file: file,
             ending_preference: self.user_preferences().import_module_specifier_ending,
@@ -1497,13 +1625,9 @@ impl LanguageService {
     }
 }
 
-// Go: ls/string_completions.go:1054 getSupportedExtensionsForModuleResolution
-fn get_supported_extensions_for_module_resolution(
-    options: &CompilerOptions,
-    extra_extensions: &[String],
-    checker: Option<&mut Checker>,
-) -> Vec<String> {
-    /* file extensions from ambient modules declarations e.g. *.css */
+// Go: ls/string_completions.go:1140 getAmbientModuleExtensions
+/* file extensions from ambient modules declarations e.g. *.css */
+fn get_ambient_module_extensions(checker: Option<&mut Checker>) -> Vec<String> {
     let mut extensions: Vec<String> = Vec::new();
     if let Some(checker) = checker {
         let ambient_modules = checker.get_ambient_modules();
@@ -1515,6 +1639,16 @@ fn get_supported_extensions_for_module_resolution(
             extensions.push(name[1..].to_string());
         }
     }
+    extensions
+}
+
+// Go: ls/string_completions.go:1155 getSupportedExtensionsForModuleResolution
+fn get_supported_extensions_for_module_resolution(
+    options: &CompilerOptions,
+    extra_extensions: &[String],
+    checker: Option<&mut Checker>,
+) -> Vec<String> {
+    let mut extensions = get_ambient_module_extensions(checker);
     let supported_extensions = tsoptions::get_supported_extensions(options, extra_extensions);
     for ext in supported_extensions {
         extensions.extend(ext);
@@ -1758,14 +1892,37 @@ impl ModuleCompletionNameAndKindSet {
     }
 }
 
-// Go: ls/string_completions.go:1239 extensionOptions
+// Go: ls/string_completions.go:1329 extensionOptions
 #[derive(Clone, Debug)]
 struct ExtensionOptions {
     extensions_to_search: Vec<String>,
+    ambient_extensions: Vec<String>,
     reference_kind: ReferenceKind,
     importing_source_file: Node,
     ending_preference: modulespecifiers::ImportModuleSpecifierEndingPreference,
     resolution_mode: ResolutionMode,
+}
+
+impl ExtensionOptions {
+    // Go: ls/string_completions.go:1338 shouldIncludeFile
+    fn should_include_file(&self, file_name: &str, program: &compiler::NewProgram) -> bool {
+        let has_extension = |extensions: &[String]| {
+            !tspath::get_longest_extension_from_path(
+                file_name,
+                extensions,
+                !program.use_case_sensitive_file_names(),
+            )
+            .is_empty()
+        };
+        // Go: `ContentMapperFileMatcher().IsUnclaimed(fileName)`
+        // (contentmapper/filematcher.go:76)
+        let command_line = program.command_line();
+        let is_unclaimed = has_extension(&command_line.content_mapper_extensions())
+            && command_line
+                .get_content_mapper_for_file_name(file_name)
+                .is_none();
+        !is_unclaimed || has_extension(&self.ambient_extensions)
+    }
 }
 
 // Go: ls/string_completions.go:1247 referenceKind
@@ -1775,7 +1932,7 @@ go_enum!(ReferenceKind, i32 {
 });
 
 impl LanguageService {
-    // Go: ls/string_completions.go:1255 getCompletionEntriesForDirectoryFragment
+    // Go: ls/string_completions.go:1351 getCompletionEntriesForDirectoryFragment
     // Given a path ending at a directory, gets the completions for the path.
     // PORT: Go returns `result`, the pointer it was given. Callers read the set
     // they passed in, so this returns nothing.
@@ -1804,7 +1961,11 @@ impl LanguageService {
         fragment = tspath::ensure_trailing_directory_separator(&fragment);
 
         // ts#64159: normalized, with no trailing separator.
-        let base_directory = tspath::resolve_directory(script_directory, &fragment);
+        let Some(base_directory) = tspath::try_resolve_directory(script_directory, &fragment)
+        else {
+            // A URL with a query or fragment (e.g. "https://example.com/a?b/") can't name a directory.
+            return;
+        };
         if !module_specifier_is_relative {
             // Check for a version redirect.
             let package_json_directory =
@@ -1871,6 +2032,9 @@ impl LanguageService {
         );
 
         for file_path in &files {
+            if !extension_options.should_include_file(file_path, program) {
+                continue;
+            }
             if tspath::compare_paths(
                 exclude,
                 file_path,
@@ -2363,6 +2527,9 @@ impl LanguageService {
 
             let mut result = Vec::new();
             for match_ in &matches {
+                if !extension_options.should_include_file(match_, program) {
+                    continue;
+                }
                 let trimmed_with_pattern = trim_prefix_and_suffix(match_, &complete_prefix);
                 if !trimmed_with_pattern.is_empty() {
                     if contains_slash(&trimmed_with_pattern) {
@@ -2980,7 +3147,7 @@ impl LanguageService {
 
         // PORT: Go `var names` is nil unless `kind` matches; `kind` is always
         // "path" or "types" here.
-        let names: Vec<ModuleCompletionNameAndKind> = match kind {
+        let mut names: Vec<ModuleCompletionNameAndKind> = match kind {
             "path" => {
                 let extension_options = self.get_extension_options(
                     compiler_options,
@@ -3023,6 +3190,9 @@ impl LanguageService {
             }
             _ => Vec::new(),
         };
+        // Triple-slash directive values cannot contain their own quote character.
+        let quote_char = prefix.as_bytes()[prefix.len() - 1];
+        names.retain(|name| !name.name.as_bytes().contains(&quote_char));
 
         Some(PathCompletions {
             entries: to_path_completions(names),
@@ -3117,16 +3287,14 @@ T2 6 false 0 \"\"  nil \n\
         assert_eq!(port, go);
     }
 
-    /// The range that module name completions replace is Go's: Go adds byte
-    /// offsets of the literal's value to the source offset of its text, so
-    /// a value whose port form differs from the source's (an escape, a WTF-8
+    /// The range that module name completions replace is Go's: Go finds the
+    /// last separator in the literal's value and maps it to the source text,
+    /// so a value whose port form differs from the source's (an escape, a WTF-8
     /// surrogate that the value fuses into one unit) or that has a marker
-    /// unit must be counted in Go bytes. The expected lines are from a Go
-    /// test at pin N with Go 1.27.1 (`followups17/tools/gomodel` in the lane
-    /// dir, an overlay test file in package `ls`) that prints
-    /// `getDirectoryFragmentRange(node.Text(), textStart)` of
-    /// `getStringLiteralCompletionsFromModuleNames` for the module specifier,
-    /// in Go bytes. It numbers these texts after its 13 texts of
+    /// unit must be counted in Go bytes. The expected lines are from an
+    /// overlay test file in Go package `ls` at pin 37bcb0e907ba that prints
+    /// `getDirectoryFragmentRangeOfLiteral(file, node)` for the module
+    /// specifier, in Go bytes. It numbers these texts after its 13 texts of
     /// `findallreferences_p1::tests::range_of_a_string_literal_counts_go_bytes`.
     #[test]
     fn module_name_fragment_range_counts_go_bytes() {
@@ -3136,18 +3304,22 @@ T2 6 false 0 \"\"  nil \n\
         let go = "\
 M13 22-23
 M14 21-25
-M15 22-23
-M16 21-25
-M17 21-25
-M18 22-26
+M15 25-26
+M16 21-28
+M17 21-28
+M18 25-32
 M19 22-26
 M20 21-23
 M21 20-22
-M22 21-23
+M22 21-25
 M23 21-22
-M24 21-26
+M24 21-34
+M25 25-26
+M26 22-23
+M27 19-21
+M28 19-23
 ";
-        let texts: [&[u8]; 12] = [
+        let texts: [&[u8]; 16] = [
             b"import a from \"./d\xed\xa0\x80/f\";\n",
             b"import b from \"./sub/a\xed\xa0\x80\";\n",
             b"import c from \"./d\\uD800/f\";\n",
@@ -3160,6 +3332,10 @@ M24 21-26
             b"import j from \"./sub/\\xFF\";\n",
             b"import k from \"./sub/\xff\n",
             b"import l from \"./sub/\\uD83D\\uDE00x\";\n",
+            b"import m from \"./\xed\xa0\x80\\x41/b\";\n",
+            b"import n from \"./a\\x2fb\";\n",
+            b"import o from \"./a/\\\n\";\n",
+            b"import p from \"./a/\\\nbc\";\n",
         ];
         let mut port = String::new();
         for (i, bytes) in texts.into_iter().enumerate() {
@@ -3174,7 +3350,7 @@ M24 21-26
                 ScriptKind::TS,
             );
             let specifier = file.root.statements().get(0).module_specifier();
-            let range = module_name_fragment_range(file.root, specifier).map_or(
+            let range = get_directory_fragment_range_of_literal(file.root, specifier).map_or(
                 "nil".to_string(),
                 |range| {
                     format!(

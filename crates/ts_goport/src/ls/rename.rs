@@ -13,6 +13,7 @@ use crate::ls::prelude::*;
 
 use crate::diagnostics::Message;
 use crate::spanmap::Feature;
+use std::borrow::Cow;
 
 // Go: ls/rename.go:25 RenameInfo
 // RenameInfo represents the result of a rename validation check.
@@ -134,7 +135,7 @@ impl LanguageService {
 }
 
 impl<P: ProgramView> LanguageService<P> {
-    // Go: ls/rename.go:98 symbolAndEntriesToRename
+    // Go: ls/rename.go:100 symbolAndEntriesToRename
     pub fn symbol_and_entries_to_rename(
         &self,
         ctx: &Context,
@@ -163,11 +164,6 @@ impl<P: ProgramView> LanguageService<P> {
             return Ok(lsproto::WorkspaceEditOrNull::default());
         }
 
-        let entries: Vec<Rc<RefCell<ReferenceEntry>>> = data
-            .symbols_and_entries
-            .iter()
-            .flat_map(|s| s.borrow().references.clone())
-            .collect();
         let mut mapped_edits: Vec<MappedRenameEdit> = Vec::new();
         // Go: `defer done()`; `_done` releases the lease at the end of the scope.
         let (checker, _done) = program.get_type_checker(ctx);
@@ -178,10 +174,47 @@ impl<P: ProgramView> LanguageService<P> {
             .user_preferences()
             .use_aliases_for_rename
             .is_true_or_unknown();
+        let rename_to_non_identifier = use_aliases_for_rename
+            && !is_identifier_text(&params.new_name, LanguageVariant::STANDARD);
+
+        let mut entries: Vec<Rc<RefCell<ReferenceEntry>>> = Vec::new();
+        for symbol_and_entries in &data.symbols_and_entries {
+            let symbol_and_entries = symbol_and_entries.borrow();
+            // A non-identifier name cannot be bound as a local, so `import { foo }` becomes
+            // `import { "new-name" as foo }` and uses of the local `foo` are left alone.
+            if rename_to_non_identifier
+                && let Some(definition) = &symbol_and_entries.definition
+                && definition.symbol.is_some()
+            {
+                let spec = get_declaration_of_kind(definition.symbol, SyntaxKind::ImportSpecifier);
+                if spec.is_some()
+                    && spec.property_name().is_nil()
+                    && !is_renaming_import_specifier_local(data.original_node, spec, ch)
+                {
+                    for entry in &symbol_and_entries.references {
+                        let (kind, node) = {
+                            let entry = entry.borrow();
+                            (entry.kind, entry.node)
+                        };
+                        if kind != EntryKind::RANGE
+                            && node.is_some()
+                            && get_reparsed_node_for_node(node) == spec.name()
+                        {
+                            entries.push(Rc::clone(entry));
+                        }
+                    }
+                    continue;
+                }
+            }
+            entries.extend(symbol_and_entries.references.iter().cloned());
+        }
 
         for entry in &entries {
             let uri = self.get_file_name_of_entry(entry);
-            let entry_node = entry.borrow().node;
+            let (entry_kind, entry_node) = {
+                let entry = entry.borrow();
+                (entry.kind, entry.node)
+            };
             if self.user_preferences().allow_rename_of_import_path != Tristate::True
                 && entry_node.is_some()
                 && is_string_literal_like(entry_node)
@@ -189,22 +222,34 @@ impl<P: ProgramView> LanguageService<P> {
             {
                 continue;
             }
+            let mut new_text = String::new();
+            if entry_kind != EntryKind::RANGE
+                && entry_node.is_some()
+                && is_string_literal(entry_node)
+                && is_jsx_attribute(entry_node.parent())
+            {
+                // JSX attribute strings have no escapes, so a name the quotes cannot hold replaces the whole initializer.
+                new_text = self.get_jsx_attribute_text_for_rename(entry, &params.new_name);
+            }
             let (rng, ok) = self.rename_edit_range(entry);
             if !ok {
                 // The occurrence lies outside a verbatim span of a content-mapped file, so it cannot be
                 // written back to the original text. Skip it and keep renaming the remaining occurrences.
                 continue;
             }
-            let text_edit = lsproto::TextEdit {
-                range: rng,
-                new_text: self.get_text_for_rename(
+            if new_text.is_empty() {
+                new_text = self.get_text_for_rename(
                     data.original_node,
                     entry,
                     &params.new_name,
                     ch,
                     quote_preference,
                     use_aliases_for_rename,
-                ),
+                );
+            }
+            let text_edit = lsproto::TextEdit {
+                range: rng,
+                new_text,
             };
             mapped_edits.push(MappedRenameEdit {
                 uri,
@@ -222,7 +267,34 @@ impl<P: ProgramView> LanguageService<P> {
         })
     }
 
-    // Go: ls/rename.go:153 renameEditRange
+    // Go: ls/rename.go:180 getJsxAttributeTextForRename
+    // getJsxAttributeTextForRename returns the text for a renamed JSX attribute string. When its quotes
+    // can contain the new name, the edit keeps the entry's range inside the quotes; otherwise the entry's
+    // range widens to the whole string so the edit can replace the initializer.
+    fn get_jsx_attribute_text_for_rename(
+        &self,
+        entry: &Rc<RefCell<ReferenceEntry>>,
+        new_name: &str,
+    ) -> String {
+        let node = entry.borrow().node;
+        let source_file = get_source_file_of_node(node);
+        let start = get_token_pos_of_node(node, source_file, false /*includeJSDoc*/);
+        if jsx_attribute_string_can_contain(
+            new_name,
+            source_file_text(source_file).as_bytes()[start as usize],
+        ) {
+            return new_name.to_string();
+        }
+        {
+            let mut entry = entry.borrow_mut();
+            entry.source_file = source_file;
+            entry.text_range = Some(TextRange::new(start, node.end()));
+            entry.lsp_range = None;
+        }
+        jsx_attribute_initializer_text(source_file, &self.user_preferences(), new_name)
+    }
+
+    // Go: ls/rename.go:197 renameEditRange
     // renameEditRange returns the LSP range at which a rename occurrence should be edited. For occurrences in
     // content-mapped files it maps the transformed range strictly, returning ok=false when the occurrence is
     // not fully within a single verbatim span, so the caller can skip an edit that cannot be applied to the
@@ -619,7 +691,7 @@ impl<P: ProgramView> LanguageService<P> {
         new_path
     }
 
-    // Go: ls/rename.go:377 getTextForRename
+    // Go: ls/rename.go:421 getTextForRename
     // PORT: Go `entry *ReferenceEntry` is the shared entry handle.
     pub fn get_text_for_rename(
         &self,
@@ -642,6 +714,7 @@ impl<P: ProgramView> LanguageService<P> {
             let kind = entry_kind;
             let parent = node.parent();
             let name = original_node.text();
+            let property_text = quote_non_identifier_name(new_text, quote_preference);
             let is_shorthand_assignment = is_shorthand_property_assignment(parent);
             if is_shorthand_assignment
                 || (is_object_binding_element_without_property_name(parent)
@@ -652,7 +725,7 @@ impl<P: ProgramView> LanguageService<P> {
                     return format!("{name}: {new_text}");
                 }
                 if kind == EntryKind::SEARCHED_PROPERTY_FOUND_LOCAL {
-                    return format!("{new_text}: {name}");
+                    return format!("{property_text}: {name}");
                 }
                 // In `const o = { x }; o.x`, symbolAtLocation at `x` in `{ x }` is the property symbol.
                 // For a binding element `const { x } = o;`, symbolAtLocation at `x` is the property symbol.
@@ -664,51 +737,133 @@ impl<P: ProgramView> LanguageService<P> {
                     {
                         return format!("{name}: {new_text}");
                     }
-                    return format!("{new_text}: {name}");
+                    return format!("{property_text}: {name}");
                 }
                 return format!("{name}: {new_text}");
             } else if is_import_specifier(parent) && parent.property_name().is_nil() {
                 // If the original symbol was using this alias, just rename the alias.
-                let original_symbol = if is_export_specifier(original_node.parent()) {
-                    ch.get_export_specifier_local_target_symbol(original_node.parent())
-                } else {
-                    ch.get_symbol_at_location_exported(original_node)
-                };
-                if original_symbol.is_some() && original_symbol.declarations().contains(&parent) {
+                if is_renaming_import_specifier_local(original_node, parent, ch) {
                     return format!("{name} as {new_text}");
+                }
+                if property_text != new_text {
+                    return format!("{property_text} as {name}");
                 }
                 return new_text.to_string();
             } else if is_export_specifier(parent) && parent.property_name().is_nil() {
                 // If the symbol for the node is same as declared node symbol use prefix text
-                if original_node == entry_node
+                let use_prefix = original_node == entry_node
                     || ch.get_symbol_at_location_exported(original_node)
-                        == ch.get_symbol_at_location_exported(entry_node)
-                {
-                    return format!("{name} as {new_text}");
+                        == ch.get_symbol_at_location_exported(entry_node);
+                if is_string_literal_like(node) {
+                    // For `export { "a b" } from "m"`, the edit range covers the literal's contents
+                    // between its quotes, so the text closes and reopens them around " as ".
+                    let quote_char = lsutil::quote_char_of_literal(node);
+                    let quote = quote_char.0;
+                    let (export_name, local_name) = if use_prefix {
+                        (name, new_text)
+                    } else {
+                        (new_text, name)
+                    };
+                    return string_literal_rename_text(
+                        node,
+                        &format!(
+                            "{}{quote} as {quote}{}",
+                            lsutil::escape_string(export_name, quote_char),
+                            lsutil::escape_string(local_name, quote_char)
+                        ),
+                    );
                 }
-                return format!("{new_text} as {name}");
+                if use_prefix {
+                    return format!("{name} as {property_text}");
+                }
+                return format!("{property_text} as {name}");
             }
         }
 
-        // If the node is a numerical indexing literal, then add quotes around the property access.
-        if entry_kind != EntryKind::RANGE
-            && is_numeric_literal(entry_node)
-            && is_access_expression(entry_node.parent())
-        {
-            let quote = get_quote_from_preference(quote_preference);
-            return format!("{quote}{new_text}{quote}");
+        if entry_kind != EntryKind::RANGE {
+            if is_string_literal_like(entry_node) {
+                return string_literal_rename_text(
+                    entry_node,
+                    &lsutil::escape_string(new_text, lsutil::quote_char_of_literal(entry_node)),
+                );
+            }
+
+            // If the node is a numerical indexing literal, then add quotes around the property access.
+            if is_numeric_literal(entry_node) && is_access_expression(entry_node.parent()) {
+                return lsutil::quote_string(new_text, quote_preference.quote_char());
+            }
+
+            // A numeric property name, as in `{ 0: x }`, keeps a new name that is a non-negative number
+            // and must be quoted when the new name is not an identifier.
+            if is_numeric_literal(entry_node) && is_declaration_name(entry_node) {
+                if !new_text.starts_with('-') && is_numeric_literal_name(new_text) {
+                    return new_text.to_string();
+                }
+                return quote_non_identifier_name(new_text, quote_preference).into_owned();
+            }
+
+            if is_identifier(entry_node) && is_module_export_name_of_specifier(entry_node) {
+                return quote_non_identifier_name(new_text, quote_preference).into_owned();
+            }
         }
 
         new_text.to_string()
     }
 }
 
-// Go: ls/rename.go:432 getQuoteFromPreference
-pub fn get_quote_from_preference(quote_preference: lsutil::QuotePreference) -> &'static str {
-    if quote_preference == lsutil::QuotePreference::SINGLE {
-        return "'";
+// Go: ls/rename.go:501 isRenamingImportSpecifierLocal
+fn is_renaming_import_specifier_local(
+    original_node: Node,
+    import_specifier: Node,
+    ch: &mut Checker,
+) -> bool {
+    let original_symbol = if is_export_specifier(original_node.parent()) {
+        ch.get_export_specifier_local_target_symbol(original_node.parent())
+    } else {
+        ch.get_symbol_at_location_exported(original_node)
+    };
+    original_symbol.is_some() && original_symbol.declarations().contains(&import_specifier)
+}
+
+// Go: ls/rename.go:514 isModuleExportNameOfSpecifier
+// isModuleExportNameOfSpecifier reports whether node names a module export, which may be
+// written as a string literal: `a` in `import { a as b }` and `export { b as a }`, and both
+// names in `export { a as b } from "m"`.
+fn is_module_export_name_of_specifier(node: Node) -> bool {
+    let parent = node.parent();
+    if is_import_specifier(parent) {
+        return parent.property_name() == node;
     }
-    "\""
+    if is_export_specifier(parent) {
+        return parent.name() == node || parent.parent().parent().module_specifier().is_some();
+    }
+    is_namespace_export(parent)
+}
+
+// Go: ls/rename.go:527 quoteNonIdentifierName
+fn quote_non_identifier_name(
+    name: &str,
+    quote_preference: lsutil::QuotePreference,
+) -> Cow<'_, str> {
+    if is_identifier_text(name, LanguageVariant::STANDARD) {
+        return Cow::Borrowed(name);
+    }
+    Cow::Owned(lsutil::quote_string(name, quote_preference.quote_char()))
+}
+
+// Go: ls/rename.go:537 stringLiteralRenameText
+// stringLiteralRenameText returns the edit text that gives a string literal the
+// already escaped contents. The rename range of an empty literal includes its
+// quotes, so the text includes them too.
+fn string_literal_rename_text(node: Node, contents: &str) -> String {
+    let source_file = get_source_file_of_node(node);
+    let start = get_token_pos_of_node(node, source_file, false /*includeJSDoc*/) as usize;
+    // PORT: Go counts Go bytes, as `get_range_of_node`.
+    if go_len_of_literal(&source_file_text(source_file), start, node.end() as usize) <= 2 {
+        let quote = lsutil::quote_char_of_literal(node).0;
+        return format!("{quote}{contents}{quote}");
+    }
+    contents.to_string()
 }
 
 // Go: ls/rename.go:439 getRenameInfoError

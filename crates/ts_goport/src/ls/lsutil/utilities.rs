@@ -112,7 +112,49 @@ pub fn should_use_uri_style_node_core_modules(
     program.uses_uri_style_node_core_modules()
 }
 
-// Go: ls/lsutil/utilities.go:91 QuotePreferenceFromString
+// Go: ls/lsutil/utilities.go:95 EscapeString
+// EscapeString escapes s for the contents of a string literal delimited by
+// quoteChar. It also escapes comment terminators, so the literal is safe to
+// write anywhere, including in a JSDoc comment.
+pub fn escape_string(s: &str, quote_char: QuoteChar) -> String {
+    crate::printer::utilities::escape_string(s, quote_char).replace("*/", r"*\/")
+}
+
+// Go: ls/lsutil/utilities.go:100 QuoteString
+// QuoteString returns s as a string literal delimited by quoteChar.
+pub fn quote_string(s: &str, quote_char: QuoteChar) -> String {
+    format!(
+        "{}{}{}",
+        quote_char.0,
+        escape_string(s, quote_char),
+        quote_char.0
+    )
+}
+
+// Go: ls/lsutil/utilities.go:106 QuoteCharOfLiteral
+// QuoteCharOfLiteral returns the quote character delimiting a string literal
+// or a template literal without substitutions.
+pub fn quote_char_of_literal(node: Node) -> QuoteChar {
+    if node.kind() == SyntaxKind::NoSubstitutionTemplateLiteral {
+        return QuoteChar::BACKTICK;
+    }
+    if node.token_flags().intersects(TokenFlags::SINGLE_QUOTE) {
+        return QuoteChar::SINGLE_QUOTE;
+    }
+    QuoteChar::DOUBLE_QUOTE
+}
+
+impl QuotePreference {
+    // Go: ls/lsutil/utilities.go:116 QuoteChar
+    pub fn quote_char(self) -> QuoteChar {
+        if self == QuotePreference::SINGLE {
+            return QuoteChar::SINGLE_QUOTE;
+        }
+        QuoteChar::DOUBLE_QUOTE
+    }
+}
+
+// Go: ls/lsutil/utilities.go:123 QuotePreferenceFromString
 pub fn quote_preference_from_string(str: Node) -> QuotePreference {
     if str.token_flags().intersects(TokenFlags::SINGLE_QUOTE) {
         return QuotePreference::SINGLE;

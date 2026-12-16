@@ -15,70 +15,70 @@ enum ModuleIDKind {
     Ambient, // moduleIDKindAmbient
 }
 
-// Go: ls/autoimport/export.go:22 ModuleID (ts#64159)
+// Go: ls/autoimport/export.go:23 ModuleID (ts#64159, ts#64877)
 // ModuleID uniquely identifies either a file module or an ambient module.
-// PORT: ts#64159 behavior only: Go `tspath.PathKey` is `tspath::Path` and Go
-// `tspath.ModuleSpecifier` is `String`. Before ts#64159 a ModuleID was a
-// string, and a name was ambient when it was not a relative or rooted name;
-// the kind now says it. A module augmentation of a relative name is a file
-// module (its resolved or unresolved file), an ambient module declaration is
-// ambient whatever its name.
+// For file modules, value is a tspath.PathKey; for ambient modules, a tspath.ModuleSpecifier.
+// PORT: ts#64159 behavior only: Go `tspath.PathKey` is `tspath::Path`. Before
+// ts#64159 a ModuleID was a string, and a name was ambient when it was not a
+// relative or rooted name; the kind now says it. A module augmentation of a
+// relative name is a file module (its resolved or unresolved file), an ambient
+// module declaration is ambient whatever its name. The value is an interned
+// text, also for an ambient module.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ModuleID {
-    path: tspath::Path,
-    specifier: String,
+    value: tspath::Path,
     kind: ModuleIDKind,
 }
 
 // Go: ls/autoimport/export.go:28 fileModuleID (ts#64159)
 pub fn file_module_id(path: tspath::Path) -> ModuleID {
     ModuleID {
-        path,
+        value: path,
         kind: ModuleIDKind::File,
-        ..Default::default()
     }
 }
 
 // Go: ls/autoimport/export.go:32 ambientModuleID (ts#64159)
 pub fn ambient_module_id(specifier: &str) -> ModuleID {
     ModuleID {
-        specifier: specifier.to_string(),
+        value: tspath::Path::from(specifier),
         kind: ModuleIDKind::Ambient,
-        ..Default::default()
     }
 }
 
 impl ModuleID {
     // Go: ls/autoimport/export.go:36 AsString (ts#64159)
     pub fn as_string(&self) -> &str {
-        match self.kind {
-            ModuleIDKind::File => &self.path,
-            ModuleIDKind::Ambient => &self.specifier,
-            ModuleIDKind::Invalid => "",
-        }
+        &self.value
     }
 
-    // Go: ls/autoimport/export.go:47 IsAmbient (ts#64159)
+    // Go: ls/autoimport/export.go:40 IsAmbient (ts#64159)
     pub fn is_ambient(&self) -> bool {
         self.kind == ModuleIDKind::Ambient
     }
 
-    // Go: ls/autoimport/export.go:51 AsPathKey (ts#64159)
+    // Go: ls/autoimport/export.go:44 AsPathKey (ts#64159)
     // PORT: Go `(PathKey, bool)` is `Option`.
     pub fn as_path_key(&self) -> Option<&tspath::Path> {
         if self.kind != ModuleIDKind::File {
             return None;
         }
-        Some(&self.path)
+        Some(&self.value)
     }
 
-    // Go: ls/autoimport/export.go:58 AsModuleSpecifier (ts#64159)
+    // Go: ls/autoimport/export.go:52 IsFile
+    // IsFile reports whether m identifies the file module at path.
+    pub fn is_file(&self, path: &tspath::Path) -> bool {
+        self.kind == ModuleIDKind::File && self.value == *path
+    }
+
+    // Go: ls/autoimport/export.go:56 AsModuleSpecifier (ts#64159)
     // PORT: Go `(ModuleSpecifier, bool)` is `Option`.
     pub fn as_module_specifier(&self) -> Option<&str> {
         if self.kind != ModuleIDKind::Ambient {
             return None;
         }
-        Some(&self.specifier)
+        Some(&self.value)
     }
 }
 
@@ -89,8 +89,8 @@ pub struct ExportID {
     pub export_name: String,
 }
 
-// Go: ls/autoimport/export.go:24 ExportSyntax
-go_enum!(ExportSyntax, i32 {
+// Go: ls/autoimport/export.go:68 ExportSyntax
+go_enum!(ExportSyntax, u8 {
     NONE = 0; // ExportSyntaxNone
     // export const x = {}
     MODIFIER = 1; // ExportSyntaxModifier
@@ -309,11 +309,10 @@ const EXPORT_SYNTAX_INDEX: [u8; 11] = [0, 16, 36, 53, 80, 110, 128, 143, 159, 19
 impl ExportSyntax {
     // Go: ls/autoimport/export_stringer_generated.go:27 String
     pub fn string(self) -> String {
-        let idx = self.0 - 0;
-        if self.0 < 0 || idx as usize >= EXPORT_SYNTAX_INDEX.len() - 1 {
+        let idx = self.0 as usize;
+        if idx >= EXPORT_SYNTAX_INDEX.len() - 1 {
             return format!("ExportSyntax({})", self.0);
         }
-        let idx = idx as usize;
         EXPORT_SYNTAX_NAME[EXPORT_SYNTAX_INDEX[idx] as usize..EXPORT_SYNTAX_INDEX[idx + 1] as usize]
             .to_string()
     }

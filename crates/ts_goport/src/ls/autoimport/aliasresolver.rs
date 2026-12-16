@@ -305,16 +305,14 @@ impl AliasResolver {
         go_panic("unimplemented".to_string())
     }
 
-    // Go: ls/autoimport/aliasresolver.go:165 ContentMapperExtensions
-    // ContentMapperExtensions implements checker.Program.
-    // PORT: the Go nil slice is an empty `Vec`.
-    pub fn content_mapper_extensions(&self) -> Vec<String> {
-        Vec::new()
+    // Go: ls/autoimport/aliasresolver.go:164 ContentMapperExtensionForFileName
+    pub fn content_mapper_extension_for_file_name(&self, _file_name: &str) -> &'static str {
+        ""
     }
 
-    // Go: ls/autoimport/aliasresolver.go:169 ContentMapperExtensionRewrites (ts#64581)
+    // Go: ls/autoimport/aliasresolver.go:168 ContentMapperExtensionRewrites (ts#64581)
     // PORT: the Go nil slice is an empty `Vec`. As for
-    // `content_mapper_extensions`, no port code calls it on an alias resolver.
+    // `content_mapper_extension_for_file_name`, no port code calls it on an alias resolver.
     pub fn content_mapper_extension_rewrites(&self) -> Vec<tspath::ExtensionRewrite> {
         Vec::new()
     }
