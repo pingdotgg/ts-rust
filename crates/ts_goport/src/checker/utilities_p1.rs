@@ -1138,6 +1138,8 @@ impl Checker {
     #[cold]
     #[inline(never)]
     fn compare_types_without_ids(&self, t1: TypeId, t2: TypeId, is_part: bool) -> i32 {
+        let parts = &self.type_order.compared_parts;
+        parts.set(parts.get().wrapping_add(1));
         let c = self.compare_type_structure(t1, t2);
         if c != 0 || is_part {
             return c;

@@ -4,10 +4,14 @@
 //! An expression that finds the value of another file did not do its
 //! instantiations. Go counts them when that file comes later, or is a file of
 //! another checker. So a value that cost many instantiations has a cost
-//! (`goport_cell::cost`), and the check of a file adds each cost once, to the
-//! expression that reads it first. The sum is what Go counts when the file is
-//! the first one of its checker. At the limit the program is checked again as
-//! Go does.
+//! (`goport_cell::cost`), and the check of a file adds the cost of each slot
+//! once, to the expression that reads it first. The sum is what Go counts when
+//! the file is the first one of its checker. At the limit the program is
+//! checked again as Go does.
+//!
+//! A slot can have two costs: two threads computed its value at the same time,
+//! and each made other values with its own. So a file knows the slots that it
+//! has paid for, and not the costs.
 //!
 //! A computation knows its work from its notes (`goport_cell::frames`): each
 //! `PERIOD`th instantiation leaves one with the running computation, and so
@@ -40,28 +44,11 @@ pub fn is_time_to_count(count: u32) -> bool {
 /// The note of `PERIOD` instantiations. All others are the word of a `CostId`.
 const TICK: u32 = 0;
 
-/// The costs that the check of a file has paid, or made itself.
-// PERF: a number for each cost and not a set, so a new file clears nothing.
-struct Known {
-    /// The last `round` that knew the cost with this number.
-    rounds: Vec<u32>,
-    round: u32,
-}
-
-impl Known {
-    /// True when the cost is new.
-    fn insert(&mut self, id: CostId) -> bool {
-        let at = id.number();
-        if at >= self.rounds.len() {
-            self.rounds.resize((at + 1).next_power_of_two(), 0);
-        }
-        std::mem::replace(&mut self.rounds[at], self.round) != self.round
-    }
-}
-
 /// What the check of one file knows about costs.
+#[derive(Default)]
 pub(super) struct Costs {
-    known: Known,
+    /// The slots whose cost the file has paid, or made itself.
+    known: FxHashSet<u64>,
     /// The expression that all notes are of (`Checker::expression`), and what
     /// it has paid for the values of other files.
     expression: (u32, u32),
@@ -70,24 +57,10 @@ pub(super) struct Costs {
     ticked: u32,
 }
 
-impl Default for Costs {
-    fn default() -> Self {
-        Self {
-            known: Known {
-                rounds: Vec::new(),
-                round: 1,
-            },
-            expression: (0, 0),
-            paid: 0,
-            ticked: 0,
-        }
-    }
-}
-
 impl Costs {
     /// All costs are new again, for the check of another file.
     pub(super) fn forget(&mut self) {
-        self.known.round += 1;
+        self.known.clear();
     }
 }
 
@@ -101,6 +74,11 @@ impl Checker {
             self.frames.costs.get_mut().ticked = self.total_instantiation_count;
             self.note(TICK);
             self.test_count();
+        }
+        if self.is_canceled() {
+            // The program is checked again, so nobody needs the rest of this
+            // statement. It can have millions of steps before it.
+            self.instantiation_count = INSTANTIATION_LIMIT;
         }
     }
 
@@ -172,9 +150,10 @@ impl Checker {
         let mut parts = Vec::new();
         let mut next = Some(id);
         while let Some(id) = next {
-            if costs.known.insert(id) {
-                steps += id.get().steps;
-                parts.extend_from_slice(&id.get().parts);
+            let cost = id.get();
+            if costs.known.insert(cost.slot) {
+                steps += cost.steps;
+                parts.extend_from_slice(&cost.parts);
             }
             next = parts.pop();
         }
@@ -192,11 +171,12 @@ impl Checker {
         if !self.frames.values.has_notes() || value.to_bits() == 0 || !slot.keeps_cost(self) {
             return None;
         }
-        self.make_cost(value.to_bits())
+        self.make_cost(slot.code(), value.to_bits())
     }
 
     #[cold]
-    fn make_cost(&mut self, value: u32) -> Option<CostId> {
+    fn make_cost(&mut self, slot: u64, value: u32) -> Option<CostId> {
+        self.frames.costs.get_mut().known.insert(slot);
         if self.frames.values.low() == 0 {
             // No other file gets the value.
             return None;
@@ -214,10 +194,8 @@ impl Checker {
         notes.sort_unstable();
         notes.dedup();
         let parts = notes.into_iter().filter_map(CostId::of).collect();
-        let id = CostId::new(value, ticks * PERIOD, parts)?;
         Stats::add(|stats| &stats.costs, 1);
-        self.frames.costs.get_mut().known.insert(id);
-        Some(id)
+        CostId::new(value, slot, ticks * PERIOD, parts)
     }
 
     /// The computation has ended. The one around it has read the value.

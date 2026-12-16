@@ -1058,8 +1058,8 @@ impl Checker {
         if self.get(t.resolved_base_constraint()).is_nil() {
             return self.finish(frame, t.resolved_base_constraint(), constraint);
         }
-        self.end_known(frame, t.resolved_base_constraint());
-        constraint
+        let winner = self.end_known(frame, t.resolved_base_constraint());
+        if winner.is_some() { winner } else { constraint }
     }
 
     /// Shared rule `depth`: `t` closes a cycle in which its identity is two

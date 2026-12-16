@@ -30,6 +30,9 @@ pub const MAX_VALUE: u32 = FIRST - 1;
 #[derive(Debug)]
 pub struct Cost {
     pub value: u32,
+    /// The slot of the value. Two threads can compute it at the same time, and
+    /// then it has two costs. A reader adds one of them.
+    pub slot: u64,
     /// The steps of the computation, without those of `parts`.
     pub steps: u32,
     pub parts: Box<[CostId]>,
@@ -50,7 +53,7 @@ impl CostId {
     ///
     /// When `value` is nil.
     #[must_use]
-    pub fn new(value: u32, steps: u32, parts: Vec<CostId>) -> Option<Self> {
+    pub fn new(value: u32, slot: u64, steps: u32, parts: Vec<CostId>) -> Option<Self> {
         assert!(value != NIL && value < FIRST, "only a value has a cost");
         let number = NEXT.fetch_add(1, Relaxed);
         if number >= LEN {
@@ -61,6 +64,7 @@ impl CostId {
         let chunk = COSTS[at / CHUNK].get_or_init(|| (0..CHUNK).map(|_| OnceLock::new()).collect());
         let cost = Cost {
             value,
+            slot,
             steps,
             parts: parts.into(),
         };
@@ -80,9 +84,7 @@ impl CostId {
         self.0
     }
 
-    /// The costs have the numbers from 0 on.
-    #[must_use]
-    pub fn number(self) -> usize {
+    fn number(self) -> usize {
         (self.0 - FIRST) as usize
     }
 
@@ -110,8 +112,8 @@ mod tests {
 
     #[test]
     fn a_fact_with_a_cost_has_its_value() {
-        let part = CostId::new(7, 100, Vec::new()).unwrap();
-        let id = CostId::new(9, 50, vec![part]).unwrap();
+        let part = CostId::new(7, 1, 100, Vec::new()).unwrap();
+        let id = CostId::new(9, 2, 50, vec![part]).unwrap();
         assert_eq!(CostId::of(id.word()), Some(id));
         assert_eq!((value_of(id.word()), value_of(9)), (9, 9));
         assert_eq!((id.get().steps, id.get().parts[0].get().steps), (50, 100));

@@ -88,12 +88,13 @@ impl Checker {
         }
         // Go adds the target as the instantiation with its own type
         // parameters when it makes the map.
-        let own_key = instantiation_key(
-            target.bits(),
-            get_type_instantiation_key(&outer_type_parameters, target.alias(), false),
-        );
-        let _ = self.set_final(Instantiation(own_key, 0), target);
-        if key == own_key {
+        // PERF: this compare gives the same answer without an entry.
+        let own_alias = target.alias();
+        if type_arguments[..] == outer_type_parameters[..]
+            && alias_symbol == own_alias.symbol()
+            && alias_type_arguments[..] == own_alias.type_arguments()[..]
+            && !t_object_flags.intersects(ObjectFlags::SINGLE_SIGNATURE_TYPE)
+        {
             return target;
         }
         let new_alias = if alias.is_nil() && alias_symbol.is_some() {
