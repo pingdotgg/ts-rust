@@ -4,7 +4,10 @@
 
 use std::rc::Rc;
 
-use ts_goport::api::{self, CreateSnapshotProgramParams, DocumentIdentifier, SnapshotID};
+use ts_goport::api::{
+    self, CreateSnapshotProgramParams, CreateSnapshotResponse, DocumentIdentifier, NodeHandle,
+    SnapshotID,
+};
 use ts_goport::frontend::compiler::NewProgram;
 use ts_goport::gostd::GoError;
 use ts_goport::options::{CompilerOptions, Tristate};
@@ -76,4 +79,41 @@ pub fn project_program(snapshot: &project::Snapshot, id: &str) -> Rc<NewProgram>
         .borrow()
         .get_program()
         .unwrap_or_else(|| panic!("project {id} has no program"))
+}
+
+/// The request form `index.#sourceFileID` of the node handle
+/// `index.kind.#sourceFileID.path` of a response, as the client makes it.
+pub fn request_handle(handle: &NodeHandle) -> NodeHandle {
+    let mut parts = handle.0.splitn(4, '.');
+    let (index, file) = (parts.next(), parts.nth(1));
+    NodeHandle(format!("{}.{}", index.unwrap(), file.expect("a file ID")))
+}
+
+/// Go `snapshot.ProjectCollection.GetProject(id).Handle()`.
+pub fn project_handle(
+    session: &api::Session,
+    snapshot: SnapshotID,
+    id: &project::ID,
+) -> project::Handle {
+    let snapshot = snapshot_of(session, snapshot);
+    let project = snapshot.project_collection.get_project(id);
+    let handle = project
+        .unwrap_or_else(|| panic!("no project {}", id.0))
+        .borrow()
+        .handle();
+    handle
+}
+
+/// The handle of the first program that the request made (Go
+/// `response.Operation.CreatedPrograms[0].AsID()`).
+pub fn created_program(
+    session: &api::Session,
+    response: &CreateSnapshotResponse,
+) -> project::Handle {
+    let operation = response.operation.as_ref().expect("an operation");
+    let created = operation
+        .created_programs
+        .as_ref()
+        .expect("created programs");
+    project_handle(session, response.snapshot, &created[0].as_id())
 }

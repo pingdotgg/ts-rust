@@ -22,7 +22,7 @@ use ts_goport::gostd::{Context, GoError, context, errors};
 use ts_goport::ipc;
 use ts_goport::options::{CompilerOptions, Tristate};
 
-use super::api_util::{doc, error_contains, nil_error};
+use super::api_util::{created_program, doc, error_contains, nil_error};
 use super::projecttestutil::{self, files};
 use super::util::bg;
 
@@ -267,13 +267,12 @@ child_test! {
                 ..Default::default()
             },
         ));
-        let project_id =
-            response.operation.as_ref().unwrap().created_programs.as_ref().unwrap()[0].as_id();
+        let project_handle = created_program(&session, &response);
         let file_names = nil_error(session.handle_get_source_file_names(
             &bg(),
             &GetSourceFileNamesParams {
                 snapshot: response.snapshot,
-                project: project_id,
+                project: project_handle,
             },
         ));
         assert_eq!(file_names, vec![PROVIDED, ROOT]);
@@ -377,8 +376,7 @@ child_test! {
             &bg(),
             &api::GetDiagnosticsParams {
                 snapshot: response.snapshot,
-                project: response.operation.as_ref().unwrap().created_programs.as_ref().unwrap()[0]
-                    .as_id(),
+                project: created_program(&session, &response),
                 files: Some(vec![doc(ROOT)]),
             },
         ));

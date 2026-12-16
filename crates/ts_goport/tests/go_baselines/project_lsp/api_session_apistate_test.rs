@@ -13,6 +13,7 @@
 
 use std::rc::Rc;
 
+use super::api_util::project_handle;
 use ts_goport::api::{
     self, CreateSnapshotProgramParams, CreateSnapshotResponse, DocumentIdentifier,
     GetCurrentLanguageServerSnapshotParams, LanguageServerSnapshotChanges,
@@ -526,7 +527,7 @@ child_test! {
 
         let project = &response.projects[0];
         let snapshot = nil_error(session.get_snapshot_data(response.snapshot));
-        let program = nil_error(snapshot.get_program(&project.id));
+        let program = nil_error(snapshot.get_program(project.handle));
         assert_eq!(
             program
                 .get_source_file(FILE_NAME)
@@ -811,7 +812,7 @@ child_test! {
             &bg(),
             &api::GetProjectDiagnosticsParams {
                 snapshot: response.snapshot,
-                project: configured_project_id(SECOND),
+                project: project_handle(&session, response.snapshot, &configured_project_id(SECOND)),
             },
         ));
         let codes: Vec<i32> = diagnostics.iter().map(|diagnostic| diagnostic.code).collect();

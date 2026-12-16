@@ -17,19 +17,24 @@
 use crate::api::prelude::*;
 
 use crate::api::requestfilesystem;
+use crate::ast::escape_all_internal_symbol_names;
+use crate::checker::exports_api::RelationCacheSizes;
 use crate::execute::tsc::diagnostics as diagnosticwriter;
 use crate::frontend::core_ext::ProjectReference;
 use crate::frontend::json::{
     JsonDecoder, JsonError, JsonToken, MarshalerTo, append_json_quote, json_unmarshal_decode,
 };
 use crate::frontend::json_ext::{
-    AnyType, AnyValue, ErrorPos, JsonValue, LspAny, SemanticError, unmarshal_root_dyn,
+    AnyType, AnyValue, ErrorPos, JsonValue, LspAny, SemanticError, unmarshal_root,
+    unmarshal_root_dyn,
 };
 use crate::frontend::json_map::JsonMapKey;
 use crate::frontend::json_shape::{self, Custom, Json, OMIT_EMPTY};
 use crate::frontend::tspath;
 use crate::gostd::{GoError, errors, strconv};
+use crate::jsnum::Number;
 use crate::ls::lsconv;
+use crate::ls::lsutil::{EditorSettings, FormatCodeSettings, IndentStyle, SemicolonPreference};
 use crate::lsp::lsproto;
 use crate::project;
 use goport_cell::once::LazyLock;
@@ -58,7 +63,7 @@ goport_cell::shape_newtype!(Json, Method, "api.Method");
 // Go: proto.go:27
 // PORT: Go named integer and string types are newtypes. Their JSON form,
 // zero test and `%v` text are those of the underlying Go type.
-// ts#64319: Go `project::ID` is gone; the api uses `project::ID` (JSON below).
+// Requests name a project by its `project::Handle`; `project::ID` is its logical name.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SnapshotID(pub u64);
 // ts#64299
@@ -76,6 +81,8 @@ pub struct SymbolID(pub u64);
 pub struct TypeID(pub u32);
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SignatureID(pub u64);
+// NodeHandle identifies a node in an exact source-file AST. Requests use
+// "index.#sourceFileID"; responses use "index.kind.#sourceFileID.path".
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct NodeHandle(pub String);
 
@@ -114,6 +121,7 @@ pub fn new_build_orchestrator_id() -> BuildOrchestratorID {
 }
 
 goport_cell::shape_newtype!(Json, project::ID, "project.ID");
+goport_cell::shape_newtype!(Json, project::Handle, "project.Handle");
 
 impl JsonMapKey for project::ID {
     const NAME: &'static str = "project.ID";
@@ -209,6 +217,8 @@ impl Method {
     // tsgo#4915: MethodGetServerTiming and MethodResetServerTiming are gone;
     // the connection answers them (`ipc::timing`).
     pub const INITIALIZE: Method = Method(Cow::Borrowed("initialize"));
+    pub const GET_DEFAULT_FORMAT_CODE_SETTINGS: Method =
+        Method(Cow::Borrowed("getDefaultFormatCodeSettings"));
     // ts#64204: createSnapshot, updateSnapshot (new params) and
     // getCurrentLanguageServerSnapshot replace updateSnapshot and
     // updateTemporarySnapshot.
@@ -220,8 +230,15 @@ impl Method {
     pub const CREATE_MODULE_RESOLVER: Method = Method(Cow::Borrowed("createModuleResolver"));
     pub const RELEASE_MODULE_RESOLVER: Method = Method(Cow::Borrowed("releaseModuleResolver"));
     pub const RESOLVE_MODULE_NAME: Method = Method(Cow::Borrowed("resolveModuleName"));
+    pub const RESOLVE_TYPE_REFERENCE_DIRECTIVE: Method =
+        Method(Cow::Borrowed("resolveTypeReferenceDirective"));
+    pub const GET_EFFECTIVE_TYPE_ROOTS: Method = Method(Cow::Borrowed("getEffectiveTypeRoots"));
+    pub const GET_TS_BUILD_INFO_EMIT_OUTPUT_FILE_PATH: Method =
+        Method(Cow::Borrowed("getTsBuildInfoEmitOutputFilePath"));
     pub const PARSE_COMMAND_LINE: Method = Method(Cow::Borrowed("parseCommandLine"));
     pub const READ_CONFIG_FILE: Method = Method(Cow::Borrowed("readConfigFile"));
+    pub const PARSE_CONFIG_FILE_TEXT_TO_JSON: Method =
+        Method(Cow::Borrowed("parseConfigFileTextToJson"));
     pub const PARSE_JSON_CONFIG_FILE: Method = Method(Cow::Borrowed("parseJsonConfigFileContent"));
     pub const PARSE_CONFIG_FILE: Method = Method(Cow::Borrowed("parseConfigFile"));
     // ts#64216
@@ -252,6 +269,7 @@ impl Method {
         Method(Cow::Borrowed("getNonMissingTypeOfSymbol"));
     pub const GET_SOURCE_FILE: Method = Method(Cow::Borrowed("getSourceFile"));
     pub const GET_SOURCE_FILE_NAMES: Method = Method(Cow::Borrowed("getSourceFileNames"));
+    pub const GET_PROGRAM_STATISTICS: Method = Method(Cow::Borrowed("getProgramStatistics"));
     pub const GET_SOURCE_FILE_METADATA: Method = Method(Cow::Borrowed("getSourceFileMetadata"));
     // ts#64292
     pub const GET_MODE_FOR_USAGE_LOCATION: Method =
@@ -290,6 +308,7 @@ impl Method {
     pub const GET_TARGET_OF_TYPE: Method = Method(Cow::Borrowed("getTargetOfType"));
     pub const GET_FRESH_TYPE_OF_TYPE: Method = Method(Cow::Borrowed("getFreshTypeOfType"));
     pub const GET_REGULAR_TYPE_OF_TYPE: Method = Method(Cow::Borrowed("getRegularTypeOfType"));
+    pub const GET_ORIGIN_OF_TYPE: Method = Method(Cow::Borrowed("getOriginOfType"));
     pub const GET_TYPES_OF_TYPE: Method = Method(Cow::Borrowed("getTypesOfType"));
     pub const GET_TYPE_PARAMETERS_OF_TYPE: Method =
         Method(Cow::Borrowed("getTypeParametersOfType"));
@@ -317,10 +336,14 @@ impl Method {
         Method(Cow::Borrowed("getNameTypeOfMappedType"));
     pub const GET_TEMPLATE_TYPE_OF_MAPPED_TYPE: Method =
         Method(Cow::Borrowed("getTemplateTypeOfMappedType"));
+    pub const GET_ROOT_OF_CONDITIONAL_TYPE: Method =
+        Method(Cow::Borrowed("getRootOfConditionalType"));
 
     // Signature sub-property methods
     pub const GET_TYPE_PARAMETERS_OF_SIGNATURE: Method =
         Method(Cow::Borrowed("getTypeParametersOfSignature"));
+    pub const GET_TYPE_ARGUMENTS_FOR_RESOLVED_SIGNATURE: Method =
+        Method(Cow::Borrowed("getTypeArgumentsForResolvedSignature"));
     pub const GET_PARAMETERS_OF_SIGNATURE: Method =
         Method(Cow::Borrowed("getParametersOfSignature"));
     pub const GET_THIS_PARAMETER_OF_SIGNATURE: Method =
@@ -329,6 +352,12 @@ impl Method {
 
     // Checker methods
     pub const GET_CONTEXTUAL_TYPE: Method = Method(Cow::Borrowed("getContextualType"));
+    pub const IS_OPTIONAL_PARAMETER: Method = Method(Cow::Borrowed("isOptionalParameter"));
+    pub const GET_TYPE_OF_ASSIGNMENT_PATTERN: Method =
+        Method(Cow::Borrowed("getTypeOfAssignmentPattern"));
+    pub const IS_VALID_PROPERTY_ACCESS: Method = Method(Cow::Borrowed("isValidPropertyAccess"));
+    pub const GET_SYMBOLS_OF_PARAMETER_PROPERTY_DECLARATION: Method =
+        Method(Cow::Borrowed("getSymbolsOfParameterPropertyDeclaration"));
     // ts#64264
     pub const GET_CONTEXTUAL_TYPE_FOR_ARGUMENT: Method =
         Method(Cow::Borrowed("getContextualTypeForArgument"));
@@ -336,6 +365,16 @@ impl Method {
     pub const GET_BASE_TYPE_OF_LITERAL_TYPE: Method =
         Method(Cow::Borrowed("getBaseTypeOfLiteralType"));
     pub const GET_NON_NULLABLE_TYPE: Method = Method(Cow::Borrowed("getNonNullableType"));
+    pub const GET_NULLABLE_TYPE: Method = Method(Cow::Borrowed("getNullableType"));
+    pub const GET_STRING_LITERAL_TYPE: Method = Method(Cow::Borrowed("getStringLiteralType"));
+    pub const GET_NUMBER_LITERAL_TYPE: Method = Method(Cow::Borrowed("getNumberLiteralType"));
+    pub const GET_BIG_INT_LITERAL_TYPE: Method = Method(Cow::Borrowed("getBigIntLiteralType"));
+    pub const GET_FALSE_TYPE: Method = Method(Cow::Borrowed("getFalseType"));
+    pub const GET_TRUE_TYPE: Method = Method(Cow::Borrowed("getTrueType"));
+    pub const GET_JSX_INTRINSIC_TAG_NAMES_AT: Method =
+        Method(Cow::Borrowed("getJsxIntrinsicTagNamesAt"));
+    pub const GET_PRIVATE_IDENTIFIER_PROPERTY_OF_TYPE: Method =
+        Method(Cow::Borrowed("getPrivateIdentifierPropertyOfType"));
     pub const GET_TYPE_FROM_TYPE_NODE: Method = Method(Cow::Borrowed("getTypeFromTypeNode"));
     pub const GET_WIDENED_TYPE: Method = Method(Cow::Borrowed("getWidenedType"));
     pub const GET_PARAMETER_TYPE: Method = Method(Cow::Borrowed("getParameterType"));
@@ -351,6 +390,19 @@ impl Method {
     pub const SIGNATURE_TO_SIGNATURE_DECLARATION: Method =
         Method(Cow::Borrowed("signatureToSignatureDeclaration"));
     pub const TYPE_TO_STRING: Method = Method(Cow::Borrowed("typeToString"));
+    pub const SYMBOL_TO_STRING: Method = Method(Cow::Borrowed("symbolToString"));
+    pub const SYMBOL_TO_ENTITY_NAME: Method = Method(Cow::Borrowed("symbolToEntityName"));
+    pub const SYMBOL_TO_EXPRESSION: Method = Method(Cow::Borrowed("symbolToExpression"));
+    pub const SYMBOL_TO_PARAMETER_DECLARATION: Method =
+        Method(Cow::Borrowed("symbolToParameterDeclaration"));
+    pub const SYMBOL_TO_TYPE_PARAMETER_DECLARATIONS: Method =
+        Method(Cow::Borrowed("symbolToTypeParameterDeclarations"));
+    pub const TYPE_PARAMETER_TO_DECLARATION: Method =
+        Method(Cow::Borrowed("typeParameterToDeclaration"));
+    pub const INDEX_INFO_TO_INDEX_SIGNATURE_DECLARATION: Method =
+        Method(Cow::Borrowed("indexInfoToIndexSignatureDeclaration"));
+    pub const TYPE_PREDICATE_TO_STRING: Method = Method(Cow::Borrowed("typePredicateToString"));
+    pub const SIGNATURE_TO_STRING: Method = Method(Cow::Borrowed("signatureToString"));
     pub const IS_CONTEXT_SENSITIVE: Method = Method(Cow::Borrowed("isContextSensitive"));
     pub const GET_RETURN_TYPE_OF_SIGNATURE: Method =
         Method(Cow::Borrowed("getReturnTypeOfSignature"));
@@ -396,6 +448,7 @@ impl Method {
     pub const GET_TARGET_SYMBOL: Method = Method(Cow::Borrowed("getTargetSymbol"));
     // ts#64598
     pub const GET_MERGED_SYMBOL: Method = Method(Cow::Borrowed("getMergedSymbol"));
+    pub const GET_ROOT_SYMBOLS: Method = Method(Cow::Borrowed("getRootSymbols"));
     pub const GET_SYMBOL_OF_NODE: Method = Method(Cow::Borrowed("getSymbolOfNode"));
     pub const GET_SYMBOL_OF_DECLARATION_FOR_CHECKER: Method =
         Method(Cow::Borrowed("getSymbolOfDeclarationForChecker"));
@@ -414,6 +467,11 @@ impl Method {
     // ts#64080: MethodIsTupleType is gone; TypeResponse.IsTupleType replaces it.
     // ts#63943
     pub const IS_READONLY_SYMBOL: Method = Method(Cow::Borrowed("isReadonlySymbol"));
+    pub const IS_IMPLEMENTATION_OF_OVERLOAD: Method =
+        Method(Cow::Borrowed("isImplementationOfOverload"));
+    pub const GET_PROPERTY_SYMBOL_OF_DESTRUCTURING_ASSIGNMENT: Method =
+        Method(Cow::Borrowed("getPropertySymbolOfDestructuringAssignment"));
+    pub const GET_AMBIENT_MODULES: Method = Method(Cow::Borrowed("getAmbientModules"));
 
     // Reference methods
     pub const GET_REFERENCES_TO_SYMBOL_IN_FILE: Method =
@@ -534,7 +592,7 @@ pub struct DocumentIdentifier {
 }
 
 // Go: proto.go:187 UnmarshalJSONFrom
-// Go: proto.go:299 (*DocumentIdentifier).UnmarshalJSONFrom
+// Go: proto.go:337 (*DocumentIdentifier).UnmarshalJSONFrom
 // ts#64159: an empty file name, an object with no uri and a uri that is
 // not a non-empty string are errors; other members are skipped whole.
 impl Custom<Json> for DocumentIdentifier {
@@ -595,22 +653,18 @@ impl Custom<Json> for DocumentIdentifier {
                                 crate::gostd::strconv::quote(&token_string(&key))
                             ));
                         }
-                        let val = dec.read_token()?;
-                        if val.kind() != b'"' || token_string(&val).is_empty() {
-                            // A non-string token that opens a value is
-                            // read whole first.
-                            if matches!(val.kind(), b'{' | b'[') {
-                                return error(
-                                    "DocumentIdentifier: uri must be a non-empty string"
-                                        .to_string(),
-                                );
-                            }
+                        let val = dec.read_value()?;
+                        if !val.starts_with(b"\"") || val == b"\"\"" {
                             finish_object(dec, false)?;
                             return error(
                                 "DocumentIdentifier: uri must be a non-empty string".to_string(),
                             );
                         }
-                        self.uri = lsproto::DocumentUri(token_string(&val));
+                        // The URI rules of the language server.
+                        if let Err(err) = unmarshal_root(val, &mut self.uri) {
+                            finish_object(dec, false)?;
+                            return error(err.to_string());
+                        }
                         found_uri = true;
                     } else {
                         dec.skip_value()?;
@@ -1101,6 +1155,16 @@ json_struct!("api" CreateModuleResolverParams {
     resolve_module_name_callback: "resolveModuleNameCallback" omitempty,
 });
 
+// Go: proto.go:567 CompilerOptionsParams
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CompilerOptionsParams {
+    pub compiler_options: CompilerOptions,
+}
+
+json_struct!("api" CompilerOptionsParams {
+    compiler_options: "compilerOptions" plain,
+});
+
 // Go: proto.go ReleaseModuleResolverParams (ts#64299)
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ReleaseModuleResolverParams {
@@ -1129,6 +1193,39 @@ json_struct!("api" ResolveModuleNameParams {
     module_name: "moduleName" plain,
     containing_directory: "containingDirectory" plain,
     resolution_mode: "resolutionMode" omitempty,
+});
+
+// Go: proto.go:584 ResolveTypeReferenceDirectiveParams
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ResolveTypeReferenceDirectiveParams {
+    pub snapshot: SnapshotID,
+    pub in_progress_snapshot: u64,
+    pub resolver: ModuleResolverID,
+    pub type_reference_directive_name: String,
+    pub containing_file: DocumentIdentifier,
+    pub resolution_mode: Option<ResolutionMode>,
+}
+
+json_struct!("api" ResolveTypeReferenceDirectiveParams {
+    snapshot: "snapshot" omitempty,
+    in_progress_snapshot: "inProgressSnapshot" omitempty,
+    resolver: "resolver" plain,
+    type_reference_directive_name: "typeReferenceDirectiveName" plain,
+    containing_file: "containingFile" plain,
+    resolution_mode: "resolutionMode" omitempty,
+});
+
+// Go: proto.go:593 ResolveTypeReferenceDirectiveResult
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ResolveTypeReferenceDirectiveResult {
+    pub resolved_type_reference_directive: Option<ResolvedTypeReferenceDirective>,
+    // Trace is provided when compilerOptions.traceResolution is true.
+    pub trace: Vec<String>,
+}
+
+json_struct!("api" ResolveTypeReferenceDirectiveResult {
+    resolved_type_reference_directive: "resolvedTypeReferenceDirective" omitempty,
+    trace: "trace" omitempty,
 });
 
 // Go: proto.go ResolveModuleNameCallbackParams (ts#64299)
@@ -1289,6 +1386,7 @@ pub static PARAMS: &[(Method, Option<AnyType>)] = &[
         Some(AnyType::of::<GetSymbolOfDeclarationParams>()),
     ),
     (Method::INITIALIZE, None),
+    (Method::GET_DEFAULT_FORMAT_CODE_SETTINGS, None),
     // ts#64204
     (
         Method::CREATE_SNAPSHOT,
@@ -1316,12 +1414,28 @@ pub static PARAMS: &[(Method, Option<AnyType>)] = &[
         Some(AnyType::of::<ResolveModuleNameParams>()),
     ),
     (
+        Method::RESOLVE_TYPE_REFERENCE_DIRECTIVE,
+        Some(AnyType::of::<ResolveTypeReferenceDirectiveParams>()),
+    ),
+    (
+        Method::GET_EFFECTIVE_TYPE_ROOTS,
+        Some(AnyType::of::<CompilerOptionsParams>()),
+    ),
+    (
+        Method::GET_TS_BUILD_INFO_EMIT_OUTPUT_FILE_PATH,
+        Some(AnyType::of::<CompilerOptionsParams>()),
+    ),
+    (
         Method::PARSE_COMMAND_LINE,
         Some(AnyType::of::<ParseCommandLineParams>()),
     ),
     (
         Method::READ_CONFIG_FILE,
         Some(AnyType::of::<ReadConfigFileParams>()),
+    ),
+    (
+        Method::PARSE_CONFIG_FILE_TEXT_TO_JSON,
+        Some(AnyType::of::<ParseConfigFileTextToJsonParams>()),
     ),
     (
         Method::PARSE_JSON_CONFIG_FILE,
@@ -1368,6 +1482,10 @@ pub static PARAMS: &[(Method, Option<AnyType>)] = &[
     (
         Method::GET_SOURCE_FILE_NAMES,
         Some(AnyType::of::<GetSourceFileNamesParams>()),
+    ),
+    (
+        Method::GET_PROGRAM_STATISTICS,
+        Some(AnyType::of::<GetProjectDiagnosticsParams>()),
     ),
     (
         Method::GET_SOURCE_FILE_METADATA,
@@ -1515,6 +1633,10 @@ pub static PARAMS: &[(Method, Option<AnyType>)] = &[
         Some(AnyType::of::<GetTypePropertyParams>()),
     ),
     (
+        Method::GET_ORIGIN_OF_TYPE,
+        Some(AnyType::of::<GetTypePropertyParams>()),
+    ),
+    (
         Method::GET_TYPES_OF_TYPE,
         Some(AnyType::of::<GetTypePropertyParams>()),
     ),
@@ -1585,6 +1707,10 @@ pub static PARAMS: &[(Method, Option<AnyType>)] = &[
         Some(AnyType::of::<GetTypePropertyParams>()),
     ),
     (
+        Method::GET_ROOT_OF_CONDITIONAL_TYPE,
+        Some(AnyType::of::<GetTypePropertyParams>()),
+    ),
+    (
         Method::GET_TRUE_TYPE_OF_CONDITIONAL_TYPE,
         Some(AnyType::of::<GetTypePropertyParams>()),
     ),
@@ -1594,6 +1720,10 @@ pub static PARAMS: &[(Method, Option<AnyType>)] = &[
     ),
     (
         Method::GET_TYPE_PARAMETERS_OF_SIGNATURE,
+        Some(AnyType::of::<GetSignaturePropertyParams>()),
+    ),
+    (
+        Method::GET_TYPE_ARGUMENTS_FOR_RESOLVED_SIGNATURE,
         Some(AnyType::of::<GetSignaturePropertyParams>()),
     ),
     (
@@ -1612,6 +1742,22 @@ pub static PARAMS: &[(Method, Option<AnyType>)] = &[
         Method::GET_CONTEXTUAL_TYPE,
         Some(AnyType::of::<GetContextualTypeParams>()),
     ),
+    (
+        Method::IS_OPTIONAL_PARAMETER,
+        Some(AnyType::of::<CheckerNodeParams>()),
+    ),
+    (
+        Method::GET_TYPE_OF_ASSIGNMENT_PATTERN,
+        Some(AnyType::of::<CheckerNodeParams>()),
+    ),
+    (
+        Method::IS_VALID_PROPERTY_ACCESS,
+        Some(AnyType::of::<IsValidPropertyAccessParams>()),
+    ),
+    (
+        Method::GET_SYMBOLS_OF_PARAMETER_PROPERTY_DECLARATION,
+        Some(AnyType::of::<CheckerNodeParams>()),
+    ),
     // ts#64264
     (
         Method::GET_CONTEXTUAL_TYPE_FOR_ARGUMENT,
@@ -1628,6 +1774,38 @@ pub static PARAMS: &[(Method, Option<AnyType>)] = &[
     (
         Method::GET_NON_NULLABLE_TYPE,
         Some(AnyType::of::<GetTypePropertyParams>()),
+    ),
+    (
+        Method::GET_NULLABLE_TYPE,
+        Some(AnyType::of::<GetNullableTypeParams>()),
+    ),
+    (
+        Method::GET_STRING_LITERAL_TYPE,
+        Some(AnyType::of::<GetStringLiteralTypeParams>()),
+    ),
+    (
+        Method::GET_NUMBER_LITERAL_TYPE,
+        Some(AnyType::of::<GetNumberLiteralTypeParams>()),
+    ),
+    (
+        Method::GET_BIG_INT_LITERAL_TYPE,
+        Some(AnyType::of::<GetBigIntLiteralTypeParams>()),
+    ),
+    (
+        Method::GET_FALSE_TYPE,
+        Some(AnyType::of::<GetIntrinsicTypeParams>()),
+    ),
+    (
+        Method::GET_TRUE_TYPE,
+        Some(AnyType::of::<GetIntrinsicTypeParams>()),
+    ),
+    (
+        Method::GET_JSX_INTRINSIC_TAG_NAMES_AT,
+        Some(AnyType::of::<CheckerNodeParams>()),
+    ),
+    (
+        Method::GET_PRIVATE_IDENTIFIER_PROPERTY_OF_TYPE,
+        Some(AnyType::of::<GetPrivateIdentifierPropertyOfTypeParams>()),
     ),
     (
         Method::GET_TYPE_FROM_TYPE_NODE,
@@ -1672,6 +1850,42 @@ pub static PARAMS: &[(Method, Option<AnyType>)] = &[
     (
         Method::TYPE_TO_STRING,
         Some(AnyType::of::<TypeToTypeNodeParams>()),
+    ),
+    (
+        Method::SYMBOL_TO_STRING,
+        Some(AnyType::of::<SymbolToStringParams>()),
+    ),
+    (
+        Method::SYMBOL_TO_ENTITY_NAME,
+        Some(AnyType::of::<SymbolToNodeParams>()),
+    ),
+    (
+        Method::SYMBOL_TO_EXPRESSION,
+        Some(AnyType::of::<SymbolToNodeParams>()),
+    ),
+    (
+        Method::SYMBOL_TO_PARAMETER_DECLARATION,
+        Some(AnyType::of::<SymbolToDeclarationParams>()),
+    ),
+    (
+        Method::SYMBOL_TO_TYPE_PARAMETER_DECLARATIONS,
+        Some(AnyType::of::<SymbolToDeclarationParams>()),
+    ),
+    (
+        Method::TYPE_PARAMETER_TO_DECLARATION,
+        Some(AnyType::of::<TypeToTypeNodeParams>()),
+    ),
+    (
+        Method::INDEX_INFO_TO_INDEX_SIGNATURE_DECLARATION,
+        Some(AnyType::of::<IndexInfoToIndexSignatureDeclarationParams>()),
+    ),
+    (
+        Method::TYPE_PREDICATE_TO_STRING,
+        Some(AnyType::of::<TypePredicateToStringParams>()),
+    ),
+    (
+        Method::SIGNATURE_TO_STRING,
+        Some(AnyType::of::<SignatureToStringParams>()),
     ),
     (
         Method::IS_CONTEXT_SENSITIVE,
@@ -1778,6 +1992,10 @@ pub static PARAMS: &[(Method, Option<AnyType>)] = &[
         Some(AnyType::of::<CheckerSymbolParams>()),
     ),
     (
+        Method::GET_ROOT_SYMBOLS,
+        Some(AnyType::of::<CheckerSymbolParams>()),
+    ),
+    (
         Method::GET_SYMBOL_OF_NODE,
         Some(AnyType::of::<CheckerNodeParams>()),
     ),
@@ -1822,6 +2040,18 @@ pub static PARAMS: &[(Method, Option<AnyType>)] = &[
     (
         Method::IS_READONLY_SYMBOL,
         Some(AnyType::of::<CheckerSymbolParams>()),
+    ),
+    (
+        Method::IS_IMPLEMENTATION_OF_OVERLOAD,
+        Some(AnyType::of::<CheckerNodeParams>()),
+    ),
+    (
+        Method::GET_PROPERTY_SYMBOL_OF_DESTRUCTURING_ASSIGNMENT,
+        Some(AnyType::of::<CheckerNodeParams>()),
+    ),
+    (
+        Method::GET_AMBIENT_MODULES,
+        Some(AnyType::of::<GetIntrinsicTypeParams>()),
     ),
     (
         Method::GET_REFERENCES_TO_SYMBOL_IN_FILE,
@@ -1982,6 +2212,18 @@ pub struct ReadConfigFileParams {
 
 json_struct!("api" ReadConfigFileParams {
     file: "file" plain,
+});
+
+// Go: proto.go:886 ParseConfigFileTextToJsonParams
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ParseConfigFileTextToJsonParams {
+    pub file_name: String,
+    pub json_text: String,
+}
+
+json_struct!("api" ParseConfigFileTextToJsonParams {
+    file_name: "fileName" plain,
+    json_text: "jsonText" plain,
 });
 
 // Go: proto.go:758 ParseJsonConfigFileContentParams
@@ -2414,7 +2656,8 @@ json_struct!("api" ProfileResult {
 pub struct ConfigFileResponse {
     pub file_names: Vec<String>,
     pub options: Option<CompilerOptions>,
-    pub project_references: Vec<crate::frontend::core_ext::ProjectReference>,
+    // Nil is omitted, and an empty list is not.
+    pub project_references: Option<Vec<ProjectReference>>,
     pub type_acquisition: Option<crate::frontend::core_ext::TypeAcquisition>,
     pub compile_on_save: Option<bool>,
     pub raw: tsoptions::CompilerOptionsValue,
@@ -2424,11 +2667,31 @@ pub struct ConfigFileResponse {
 json_struct!("api" ConfigFileResponse {
     file_names: "fileNames" plain,
     options: "options" plain,
-    project_references: "projectReferences" omitempty,
+    project_references: "projectReferences" omitzero,
     type_acquisition: "typeAcquisition" omitempty,
     compile_on_save: "compileOnSave" omitempty,
     raw: "raw" omitempty,
     errors: "errors" plain,
+});
+
+// Go: proto.go:1123 ProgramStatisticsResponse
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ProgramStatisticsResponse {
+    pub node_count: isize,
+    pub identifier_count: isize,
+    pub symbol_count: isize,
+    pub type_count: u32,
+    pub instantiation_count: u32,
+    pub relation_cache_sizes: RelationCacheSizes,
+}
+
+json_struct!("api" ProgramStatisticsResponse {
+    node_count: "nodeCount" plain,
+    identifier_count: "identifierCount" plain,
+    symbol_count: "symbolCount" plain,
+    type_count: "typeCount" plain,
+    instantiation_count: "instantiationCount" plain,
+    relation_cache_sizes: "relationCacheSizes" plain,
 });
 
 // Go: proto.go:961 ReadConfigFileResponse
@@ -2462,6 +2725,8 @@ json_struct!("api" GetDefaultProjectForFileParams {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ProjectResponse {
     pub id: project::ID,
+    // Handle identifies this project's lifetime across snapshots; Id is its logical name.
+    pub handle: project::Handle,
     // ts#64159: Go `*tspath.RootedFilePath` with omitempty; only a
     // configured project has it.
     pub config_file_name: Option<String>,
@@ -2474,6 +2739,7 @@ pub struct ProjectResponse {
 
 json_struct!("api" ProjectResponse {
     id: "id" plain,
+    handle: "handle" plain,
     config_file_name: "configFileName" omitempty,
     current_directory: "currentDirectory" plain,
     dirty: "dirty" plain,
@@ -2505,7 +2771,9 @@ pub fn new_config_file_response(
     Some(ConfigFileResponse {
         file_names: parsed_command_line.file_names().to_vec(),
         options: Some((**compiler_options).clone()),
-        project_references: parsed_command_line.project_references().to_vec(),
+        project_references: parsed_command_line
+            .has_project_references()
+            .then(|| parsed_command_line.project_references().to_vec()),
         type_acquisition: parsed_command_line.type_acquisition().cloned(),
         compile_on_save,
         // ts#64457 (Go N' proto.go:1067). PORT: a nil list in `Raw`
@@ -2531,6 +2799,7 @@ pub fn new_project_response(p: &project::Project) -> ProjectResponse {
     }
     ProjectResponse {
         id: p.id(),
+        handle: p.handle(),
         config_file_name,
         // PORT: Go `p.CurrentDirectory()` (ts#63935) returns this field.
         current_directory: p.current_directory.clone(),
@@ -2544,7 +2813,7 @@ pub fn new_project_response(p: &project::Project) -> ProjectResponse {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetSymbolAtPositionParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub file: DocumentIdentifier,
     pub position: u32,
 }
@@ -2560,7 +2829,7 @@ json_struct!("api" GetSymbolAtPositionParams {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetSymbolsAtPositionsParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub file: DocumentIdentifier,
     pub positions: Vec<u32>,
 }
@@ -2576,7 +2845,7 @@ json_struct!("api" GetSymbolsAtPositionsParams {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetSymbolOfSourceFileParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub file: DocumentIdentifier,
 }
 
@@ -2590,7 +2859,7 @@ json_struct!("api" GetSymbolOfSourceFileParams {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetSymbolsOfSourceFilesParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub files: Vec<DocumentIdentifier>,
 }
 
@@ -2604,7 +2873,7 @@ json_struct!("api" GetSymbolsOfSourceFilesParams {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetSymbolAtLocationParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub location: NodeHandle,
 }
 
@@ -2618,7 +2887,7 @@ json_struct!("api" GetSymbolAtLocationParams {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetSymbolsAtLocationsParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub locations: Vec<NodeHandle>,
 }
 
@@ -2647,7 +2916,7 @@ json_struct!("api" SymbolResponse {
     reference: "reference" plain,
     name: "name" plain,
     flags: "flags" plain,
-    check_flags: "checkFlags" plain,
+    check_flags: "checkFlags" omitzero,
     declarations: "declarations" omitempty,
     value_declaration: "valueDeclaration" omitempty,
     parent: "parent" omitempty,
@@ -2676,7 +2945,7 @@ pub struct SymbolReference {
     pub kind: SymbolOwnerKind,
     pub file: Option<SourceFileDescriptor>,
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub id: SymbolID,
 }
 
@@ -2684,7 +2953,7 @@ json_struct!("api" SymbolReference {
     kind: "kind" plain,
     file: "file" omitempty,
     snapshot: "snapshot" omitzero,
-    project: "project" omitempty,
+    project: "project" omitzero,
     id: "id" plain,
 });
 
@@ -2710,7 +2979,7 @@ json_struct!("api" CompactSymbolReference {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetTypeOfSymbolParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     // ts#64518
     pub symbol: SymbolReference,
 }
@@ -2725,7 +2994,7 @@ json_struct!("api" GetTypeOfSymbolParams {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetTypesOfSymbolsParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     // ts#64518
     pub symbols: Vec<SymbolReference>,
 }
@@ -2734,6 +3003,39 @@ json_struct!("api" GetTypesOfSymbolsParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     symbols: "symbols" plain,
+});
+
+// Go: proto.go:1289 ConditionalTypeRootResponse
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ConditionalTypeRootResponse {
+    // PORT: Go has values here, and no pointer of these two is nil.
+    pub check_type: Option<TypeResponse>,
+    pub extends_type: Option<TypeResponse>,
+    pub is_distributive: bool,
+    pub infer_type_parameters: Vec<Option<TypeResponse>>,
+    pub outer_type_parameters: Vec<Option<TypeResponse>>,
+    pub alias: Option<TypeAliasResponse>,
+}
+
+json_struct!("api" ConditionalTypeRootResponse {
+    check_type: "checkType" plain,
+    extends_type: "extendsType" plain,
+    is_distributive: "isDistributive" plain,
+    infer_type_parameters: "inferTypeParameters" omitempty,
+    outer_type_parameters: "outerTypeParameters" omitempty,
+    alias: "alias" omitempty,
+});
+
+// Go: proto.go:1298 TypeAliasResponse
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TypeAliasResponse {
+    pub symbol: Option<SymbolResponse>,
+    pub type_arguments: Vec<Option<TypeResponse>>,
+}
+
+json_struct!("api" TypeAliasResponse {
+    symbol: "symbol" plain,
+    type_arguments: "typeArguments" omitempty,
 });
 
 // Go: proto.go:1176 TypeResponse
@@ -2746,8 +3048,14 @@ pub struct TypeResponse {
     pub is_tuple_type: bool,
 
     // Value is literal type data. BigInt literals are encoded as signed decimal
-    // strings because JSON cannot represent bigint; absent values are null.
+    // strings because JSON cannot represent bigint; absent values are omitted.
     pub value: LspAny,
+
+    // UniqueESSymbolType data
+    pub escaped_name: String,
+
+    // UnionType data
+    pub origin: TypeID,
 
     // ObjectType / TypeReference / StringMappingType / IndexType target
     pub target: TypeID,
@@ -2771,6 +3079,7 @@ pub struct TypeResponse {
     // ConditionalType data
     pub check_type: TypeID,
     pub extends_type: TypeID,
+    pub conditional_root_node: NodeHandle,
 
     // SubstitutionType data
     pub base_type: TypeID,
@@ -2810,9 +3119,11 @@ pub struct TypeResponse {
 json_struct!("api" TypeResponse {
     id: "id" plain,
     flags: "flags" plain,
-    object_flags: "objectFlags" omitempty,
-    is_tuple_type: "isTupleType" omitempty,
-    value: "value" plain,
+    object_flags: "objectFlags" omitzero,
+    is_tuple_type: "isTupleType" omitzero,
+    value: "value" omitzero,
+    escaped_name: "escapedName" omitempty,
+    origin: "origin" omitzero,
     target: "target" omitzero,
     type_parameters: "typeParameters" omitempty,
     outer_type_parameters: "outerTypeParameters" omitempty,
@@ -2825,6 +3136,7 @@ json_struct!("api" TypeResponse {
     index_type: "indexType" omitzero,
     check_type: "checkType" omitzero,
     extends_type: "extendsType" omitzero,
+    conditional_root_node: "conditionalRootNode" omitempty,
     base_type: "baseType" omitzero,
     subst_constraint: "substConstraint" omitzero,
     type_parameter: "typeParameter" omitzero,
@@ -2834,7 +3146,7 @@ json_struct!("api" TypeResponse {
     texts: "texts" omitempty,
     fresh_type: "freshType" omitzero,
     regular_type: "regularType" omitzero,
-    is_this_type: "isThisType" omitempty,
+    is_this_type: "isThisType" omitzero,
     this_type: "thisType" omitzero,
     intrinsic_name: "intrinsicName" omitempty,
     alias_type_arguments: "aliasTypeArguments" omitempty,
@@ -2870,6 +3182,8 @@ pub fn new_type_response(c: &Checker, t: TypeId, id: TypeID) -> TypeResponse {
         if lit.regular_type().is_some() {
             resp.regular_type = type_handle(lit.regular_type());
         }
+    } else if flags.intersects(TypeFlags::UNIQUE_ES_SYMBOL) {
+        resp.escaped_name = escape_all_internal_symbol_names(&t.as_unique_es_symbol_type().name());
     } else if flags.intersects(TypeFlags::OBJECT) {
         resp.object_flags = t.object_flags().0;
         // ts#64080
@@ -2899,6 +3213,12 @@ pub fn new_type_response(c: &Checker, t: TypeId, id: TypeID) -> TypeResponse {
         }
     } else if flags.intersects(TypeFlags::UNION_OR_INTERSECTION) {
         // types omitted; fetched via separate request
+        if flags.intersects(TypeFlags::UNION) {
+            let origin = t.as_union_type().origin();
+            if origin.is_some() {
+                resp.origin = type_handle(origin);
+            }
+        }
     } else if flags.intersects(TypeFlags::INDEX) {
         resp.target = type_handle(t.as_index_type().target());
     } else if flags.intersects(TypeFlags::INDEXED_ACCESS) {
@@ -2967,6 +3287,36 @@ pub fn literal_value_to_json(value: Option<&LiteralValue>) -> LspAny {
     }
 }
 
+// Go: proto.go:1503 numberLiteralValueFromJSON
+// numberLiteralValueFromJSON decodes a request-direction number literal value
+// encoded by the API client, reversing literalValueToJSON's NaN/Infinity string
+// encoding for the number case (JSON itself cannot represent those values).
+pub fn number_literal_value_from_json(value: &LspAny) -> Result<Number, GoError> {
+    let invalid = |value: &str| {
+        errors::errorf(
+            format!(
+                "{}: invalid number literal value {value}",
+                *ERR_INVALID_REQUEST
+            ),
+            vec![ERR_INVALID_REQUEST.clone()],
+        )
+    };
+    match value {
+        LspAny::Number(v) => Ok(Number(*v)),
+        LspAny::String(v) => match v.as_str() {
+            "+Infinity" => Ok(Number(f64::INFINITY)),
+            "-Infinity" => Ok(Number(f64::NEG_INFINITY)),
+            "NaN" => Ok(Number(f64::NAN)),
+            _ => Err(invalid(&strconv::quote(v))),
+        },
+        LspAny::Null => Err(invalid("<nil>")),
+        LspAny::Bool(v) => Err(invalid(&v.to_string())),
+        // PORT: Go writes the elements.
+        LspAny::Array(_) => Err(invalid("[]")),
+        LspAny::Object(_) => Err(invalid("map[]")),
+    }
+}
+
 // Go: proto.go ConstantValueResponse (ts#64241)
 // PORT: Go `Value any` holds a JSON primitive (`literalValueToJSON`).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -2995,7 +3345,7 @@ pub struct SignatureResponse {
 
 json_struct!("api" SignatureResponse {
     id: "id" plain,
-    flags: "flags" plain,
+    flags: "flags" omitzero,
     declaration: "declaration" omitempty,
     type_parameters: "typeParameters" omitempty,
     parameters: "parameters" omitempty,
@@ -3007,7 +3357,7 @@ json_struct!("api" SignatureResponse {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetSourceFileParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub file: DocumentIdentifier,
 }
 
@@ -3021,7 +3371,7 @@ json_struct!("api" GetSourceFileParams {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetSourceFileNamesParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
 }
 
 json_struct!("api" GetSourceFileNamesParams {
@@ -3033,7 +3383,7 @@ json_struct!("api" GetSourceFileNamesParams {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetModeForUsageLocationParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub file: DocumentIdentifier,
     pub usage: NodeHandle,
 }
@@ -3049,7 +3399,7 @@ json_struct!("api" GetModeForUsageLocationParams {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetModeForResolutionAtIndexParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub file: DocumentIdentifier,
     pub index: i32,
 }
@@ -3065,7 +3415,7 @@ json_struct!("api" GetModeForResolutionAtIndexParams {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetResolvedModuleParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub file: DocumentIdentifier,
     pub module_name: String,
     pub mode: ModuleKind, // Go core.ResolutionMode
@@ -3083,7 +3433,7 @@ json_struct!("api" GetResolvedModuleParams {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetResolvedModuleFromModuleSpecifierParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub module_specifier: NodeHandle,
     pub source_file: Option<DocumentIdentifier>,
 }
@@ -3099,7 +3449,7 @@ json_struct!("api" GetResolvedModuleFromModuleSpecifierParams {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetResolvedTypeReferenceDirectiveParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub file: DocumentIdentifier,
     pub type_directive_name: String,
     pub mode: ModuleKind, // Go core.ResolutionMode
@@ -3117,7 +3467,7 @@ json_struct!("api" GetResolvedTypeReferenceDirectiveParams {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetResolvedTypeReferenceDirectiveFromReferenceParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub source_file: DocumentIdentifier,
     pub type_directive_name: String,
     pub resolution_mode: ModuleKind, // Go core.ResolutionMode
@@ -3230,7 +3580,7 @@ json_struct!("api" SourceFileMetadata {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ResolveNameParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub name: String,
     pub location: NodeHandle, // Optional: node handle for location context
     pub file: Option<DocumentIdentifier>, // Optional: file for location context (alternative to Location)
@@ -3256,7 +3606,7 @@ json_struct!("api" ResolveNameParams {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetSymbolsInScopeParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub location: NodeHandle, // Optional: node handle for location context
     pub file: Option<DocumentIdentifier>, // Optional: file for location context (alternative to Location)
     pub position: Option<u32>, // Optional: position in file for location context (with File)
@@ -3277,7 +3627,7 @@ json_struct!("api" GetSymbolsInScopeParams {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetTypePropertyParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub type_: TypeID,
 }
 
@@ -3304,7 +3654,7 @@ json_struct!("api" GetSymbolPropertyParams {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetSignaturePropertyParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub signature: SignatureID,
 }
 
@@ -3319,7 +3669,7 @@ json_struct!("api" GetSignaturePropertyParams {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetContextualTypeParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub location: NodeHandle,
 }
 
@@ -3333,7 +3683,7 @@ json_struct!("api" GetContextualTypeParams {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetContextualTypeForArgumentParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub location: NodeHandle,
     pub index: i32,
 }
@@ -3350,7 +3700,7 @@ json_struct!("api" GetContextualTypeForArgumentParams {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetTypeOfSymbolAtLocationParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub symbol: SymbolReference,
     pub location: NodeHandle,
 }
@@ -3367,7 +3717,7 @@ json_struct!("api" GetTypeOfSymbolAtLocationParams {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetReferencesToSymbolInFileParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub file: DocumentIdentifier,
     pub symbol: SymbolReference,
 }
@@ -3384,7 +3734,7 @@ json_struct!("api" GetReferencesToSymbolInFileParams {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetReferencedSymbolsForNodeParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub node: NodeHandle,
     pub position: i32,
 }
@@ -3416,7 +3766,7 @@ json_struct!("api" ReferencedSymbolEntry {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetSignatureUsagesParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub signature_decl: NodeHandle,
 }
 
@@ -3444,7 +3794,7 @@ json_struct!("api" SignatureUsageResponse {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetCompletionsAtPositionParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub file: DocumentIdentifier,
     pub position: u32,
     pub trigger_character: Option<String>,
@@ -3465,7 +3815,7 @@ json_struct!("api" GetCompletionsAtPositionParams {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FormatNodeForInsertionParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub file: DocumentIdentifier, // target file where the node will be inserted
     pub position: u32, // UTF-16 code-unit offset of the insertion position in the target file
     pub data: String,  // base64-encoded binary AST data for the synthesized node
@@ -3535,7 +3885,7 @@ json_struct!("api" CompletionInfoResponse {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetIntrinsicTypeParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
 }
 
 json_struct!("api" GetIntrinsicTypeParams {
@@ -3578,7 +3928,7 @@ json_struct!("api" WellKnownSignaturesResponse {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetBaseTypeOfLiteralTypeParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub type_: TypeID,
 }
 
@@ -3593,7 +3943,7 @@ json_struct!("api" GetBaseTypeOfLiteralTypeParams {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetNonNullableTypeParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub type_: TypeID,
 }
 
@@ -3603,12 +3953,94 @@ json_struct!("api" GetNonNullableTypeParams {
     type_: "type" plain,
 });
 
+// Go: proto.go:1819 GetNullableTypeParams
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GetNullableTypeParams {
+    pub snapshot: SnapshotID,
+    pub project: project::Handle,
+    pub type_: TypeID,
+    pub flags: i32,
+}
+
+json_struct!("api" GetNullableTypeParams {
+    snapshot: "snapshot" plain,
+    project: "project" plain,
+    type_: "type" plain,
+    flags: "flags" plain,
+});
+
+// Go: proto.go:1826 GetStringLiteralTypeParams
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GetStringLiteralTypeParams {
+    pub snapshot: SnapshotID,
+    pub project: project::Handle,
+    pub value: String,
+}
+
+json_struct!("api" GetStringLiteralTypeParams {
+    snapshot: "snapshot" plain,
+    project: "project" plain,
+    value: "value" plain,
+});
+
+// Go: proto.go:1832 GetNumberLiteralTypeParams
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GetNumberLiteralTypeParams {
+    pub snapshot: SnapshotID,
+    pub project: project::Handle,
+    // Value is a JSON number, except JSON cannot represent NaN/Infinity/-Infinity,
+    // so the client encodes those as the strings "NaN"/"+Infinity"/"-Infinity"
+    // (mirroring literalValueToJSON's response-direction encoding).
+    pub value: LspAny,
+}
+
+json_struct!("api" GetNumberLiteralTypeParams {
+    snapshot: "snapshot" plain,
+    project: "project" plain,
+    value: "value" plain,
+});
+
+// Base10Value is the absolute value in base 10 with no leading zeros (empty for zero).
+// Go: proto.go:1842 GetBigIntLiteralTypeParams
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GetBigIntLiteralTypeParams {
+    pub snapshot: SnapshotID,
+    pub project: project::Handle,
+    pub negative: bool,
+    pub base10_value: String,
+}
+
+json_struct!("api" GetBigIntLiteralTypeParams {
+    snapshot: "snapshot" plain,
+    project: "project" plain,
+    negative: "negative" omitempty,
+    base10_value: "base10Value" omitempty,
+});
+
+// Go: proto.go:1849 GetPrivateIdentifierPropertyOfTypeParams
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GetPrivateIdentifierPropertyOfTypeParams {
+    pub snapshot: SnapshotID,
+    pub project: project::Handle,
+    pub type_: TypeID,
+    pub name: String,
+    pub location: NodeHandle,
+}
+
+json_struct!("api" GetPrivateIdentifierPropertyOfTypeParams {
+    snapshot: "snapshot" plain,
+    project: "project" plain,
+    type_: "type" plain,
+    name: "name" plain,
+    location: "location" plain,
+});
+
 // GetTypeFromTypeNodeParams are the parameters for the getTypeFromTypeNode method.
 // Go: proto.go:1610 GetTypeFromTypeNodeParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetTypeFromTypeNodeParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub location: NodeHandle,
 }
 
@@ -3623,7 +4055,7 @@ json_struct!("api" GetTypeFromTypeNodeParams {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetWidenedTypeParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub type_: TypeID,
 }
 
@@ -3638,7 +4070,7 @@ json_struct!("api" GetWidenedTypeParams {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetParameterTypeParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub signature: SignatureID,
     pub index: i32,
 }
@@ -3655,7 +4087,7 @@ json_struct!("api" GetParameterTypeParams {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct IsArrayLikeTypeParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub type_: TypeID,
 }
 
@@ -3670,7 +4102,7 @@ json_struct!("api" IsArrayLikeTypeParams {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct IsTypeAssignableToParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub source: TypeID,
     pub target: TypeID,
 }
@@ -3686,7 +4118,7 @@ json_struct!("api" IsTypeAssignableToParams {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetSignaturesOfTypeParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub type_: TypeID,
     pub kind: i32,
 }
@@ -3702,7 +4134,7 @@ json_struct!("api" GetSignaturesOfTypeParams {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetResolvedSignatureParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub location: NodeHandle,
 }
 
@@ -3716,7 +4148,7 @@ json_struct!("api" GetResolvedSignatureParams {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetTypeAtLocationParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub location: NodeHandle,
 }
 
@@ -3730,7 +4162,7 @@ json_struct!("api" GetTypeAtLocationParams {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetTypeAtLocationsParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub locations: Vec<NodeHandle>,
 }
 
@@ -3744,7 +4176,7 @@ json_struct!("api" GetTypeAtLocationsParams {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetTypeAtPositionParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub file: DocumentIdentifier,
     pub position: u32,
 }
@@ -3760,7 +4192,7 @@ json_struct!("api" GetTypeAtPositionParams {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetTypesAtPositionsParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub file: DocumentIdentifier,
     pub positions: Vec<u32>,
 }
@@ -3801,7 +4233,7 @@ json_struct!("api" ImportAdderAction {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetImportAdderEditsParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub file: DocumentIdentifier,
     pub actions: Vec<ImportAdderAction>,
 }
@@ -3832,7 +4264,7 @@ json_struct!("api" TextEdit {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TypeToTypeNodeParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub type_: TypeID,
     pub location: NodeHandle,
     pub flags: i32,
@@ -3846,12 +4278,136 @@ json_struct!("api" TypeToTypeNodeParams {
     flags: "flags" omitempty,
 });
 
+// Go: proto.go:1962 SymbolToStringParams
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SymbolToStringParams {
+    pub snapshot: SnapshotID,
+    pub project: project::Handle,
+    pub symbol: SymbolReference,
+    pub location: NodeHandle,
+    pub meaning: Option<u32>,
+    pub flags: Option<u32>,
+}
+
+json_struct!("api" SymbolToStringParams {
+    snapshot: "snapshot" plain,
+    project: "project" plain,
+    symbol: "symbol" plain,
+    location: "location" omitempty,
+    meaning: "meaning" omitempty,
+    flags: "flags" omitempty,
+});
+
+// Go: proto.go:1971 SymbolToNodeParams
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SymbolToNodeParams {
+    pub snapshot: SnapshotID,
+    pub project: project::Handle,
+    pub symbol: SymbolReference,
+    pub meaning: u32,
+    pub location: NodeHandle,
+    pub flags: u32,
+}
+
+json_struct!("api" SymbolToNodeParams {
+    snapshot: "snapshot" plain,
+    project: "project" plain,
+    symbol: "symbol" plain,
+    meaning: "meaning" plain,
+    location: "location" omitempty,
+    flags: "flags" omitempty,
+});
+
+// Go: proto.go:1980 SignatureToStringParams
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SignatureToStringParams {
+    pub snapshot: SnapshotID,
+    pub project: project::Handle,
+    pub signature: SignatureID,
+    pub location: NodeHandle,
+    pub flags: u32,
+}
+
+json_struct!("api" SignatureToStringParams {
+    snapshot: "snapshot" plain,
+    project: "project" plain,
+    signature: "signature" plain,
+    location: "location" omitempty,
+    flags: "flags" omitempty,
+});
+
+// Go: proto.go:1988 SymbolToDeclarationParams
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SymbolToDeclarationParams {
+    pub snapshot: SnapshotID,
+    pub project: project::Handle,
+    pub symbol: SymbolReference,
+    pub location: NodeHandle,
+    pub flags: u32,
+}
+
+json_struct!("api" SymbolToDeclarationParams {
+    snapshot: "snapshot" plain,
+    project: "project" plain,
+    symbol: "symbol" plain,
+    location: "location" omitempty,
+    flags: "flags" omitempty,
+});
+
+// Go: proto.go:1996 IndexInfoToIndexSignatureDeclarationParams
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct IndexInfoToIndexSignatureDeclarationParams {
+    pub snapshot: SnapshotID,
+    pub project: project::Handle,
+    pub key_type: TypeID,
+    pub value_type: TypeID,
+    pub is_readonly: bool,
+    pub declaration: NodeHandle,
+    pub location: NodeHandle,
+    pub flags: u32,
+}
+
+json_struct!("api" IndexInfoToIndexSignatureDeclarationParams {
+    snapshot: "snapshot" plain,
+    project: "project" plain,
+    key_type: "keyType" plain,
+    value_type: "valueType" plain,
+    is_readonly: "isReadonly" omitempty,
+    declaration: "declaration" omitempty,
+    location: "location" omitempty,
+    flags: "flags" omitempty,
+});
+
+// Go: proto.go:2007 TypePredicateToStringParams
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TypePredicateToStringParams {
+    pub snapshot: SnapshotID,
+    pub project: project::Handle,
+    pub kind: i32,
+    pub parameter_name: String,
+    pub parameter_index: i32,
+    pub type_: TypeID,
+    pub location: NodeHandle,
+    pub flags: Option<u32>,
+}
+
+json_struct!("api" TypePredicateToStringParams {
+    snapshot: "snapshot" plain,
+    project: "project" plain,
+    kind: "kind" plain,
+    parameter_name: "parameterName" omitempty,
+    parameter_index: "parameterIndex" omitempty,
+    type_: "type" omitempty,
+    location: "location" omitempty,
+    flags: "flags" omitempty,
+});
+
 // SignatureToSignatureDeclarationParams are the parameters for the signatureToSignatureDeclaration method.
 // Go: proto.go:1720 SignatureToSignatureDeclarationParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SignatureToSignatureDeclarationParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub signature: SignatureID,
     pub kind: i32,
     pub location: NodeHandle,
@@ -3875,6 +4431,13 @@ pub struct PrintNodeParams {
     pub preserve_source_newlines: bool,
     pub never_ascii_escape: bool,
     pub terminate_unterminated_literals: bool,
+    // PORT: Go `map[int]*T`. A name that is no number is an error in
+    // `node_index_map`, not in the JSON reader.
+    pub emit_nodes: IndexMap<String, Option<PrintEmitNode>>,
+    // OriginalFiles are the source files containing the nodes referenced by OriginalNodes.
+    pub original_files: Vec<SourceFileDescriptor>,
+    // OriginalNodes maps encoded node indices to the parsed nodes they were created from.
+    pub original_nodes: IndexMap<String, Option<PrintOriginalNode>>,
 }
 
 json_struct!("api" PrintNodeParams {
@@ -3882,6 +4445,56 @@ json_struct!("api" PrintNodeParams {
     preserve_source_newlines: "preserveSourceNewlines" omitempty,
     never_ascii_escape: "neverAsciiEscape" omitempty,
     terminate_unterminated_literals: "terminateUnterminatedLiterals" omitempty,
+    emit_nodes: "emitNodes" omitempty,
+    original_files: "originalFiles" omitempty,
+    original_nodes: "originalNodes" omitempty,
+});
+
+// PrintOriginalNode identifies a parsed node by the index of its source file in
+// PrintNodeParams.OriginalFiles and its index within that file.
+// Go: proto.go:2059 PrintOriginalNode
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PrintOriginalNode {
+    pub file: u32,
+    pub index: u32,
+}
+
+json_struct!("api" PrintOriginalNode {
+    file: "file" plain,
+    index: "index" plain,
+});
+
+// PrintEmitNode carries the EmitFlags and synthetic comments a client attaches to a
+// specific node (by index) via EmitContext before printing.
+// Go: proto.go:2030 PrintEmitNode
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PrintEmitNode {
+    pub emit_flags: u32,
+    pub leading_comments: Vec<PrintSynthesizedComment>,
+    pub trailing_comments: Vec<PrintSynthesizedComment>,
+}
+
+json_struct!("api" PrintEmitNode {
+    emit_flags: "emitFlags" omitempty,
+    leading_comments: "leadingComments" omitempty,
+    trailing_comments: "trailingComments" omitempty,
+});
+
+// PrintSynthesizedComment is a synthetic comment attached to a node via EmitContext
+// Go: proto.go:2037 PrintSynthesizedComment
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PrintSynthesizedComment {
+    pub kind: i32,
+    pub text: String,
+    pub has_trailing_new_line: bool,
+    pub has_leading_new_line: bool,
+}
+
+json_struct!("api" PrintSynthesizedComment {
+    kind: "kind" plain,
+    text: "text" plain,
+    has_trailing_new_line: "hasTrailingNewLine" omitempty,
+    has_leading_new_line: "hasLeadingNewLine" omitempty,
 });
 
 // Go: proto.go:1737 EmitParams (tsgo#4699)
@@ -3889,7 +4502,7 @@ json_struct!("api" PrintNodeParams {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EmitParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub emit_only: Option<u32>,
 }
 
@@ -3905,7 +4518,7 @@ json_struct!("api" EmitParams {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SelectedFilesEmitParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub files: Option<Vec<DocumentIdentifier>>,
 }
 
@@ -3967,7 +4580,7 @@ json_struct!("api" EmitOutputResponse {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CheckerTypeParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub type_: TypeID,
 }
 
@@ -3982,7 +4595,7 @@ json_struct!("api" CheckerTypeParams {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetPropertyOfTypeParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub type_: TypeID,
     pub name: String,
 }
@@ -3998,7 +4611,7 @@ json_struct!("api" GetPropertyOfTypeParams {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetIndexInfoOfTypeParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub type_: TypeID,
     pub kind: i32,
 }
@@ -4015,7 +4628,7 @@ json_struct!("api" GetIndexInfoOfTypeParams {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CheckerNodeParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub location: NodeHandle,
 }
 
@@ -4025,12 +4638,40 @@ json_struct!("api" CheckerNodeParams {
     location: "location" plain,
 });
 
+// Go: proto.go:2134 IsValidPropertyAccessParams
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct IsValidPropertyAccessParams {
+    pub snapshot: SnapshotID,
+    pub project: project::Handle,
+    pub location: NodeHandle,
+    pub property_name: String,
+}
+
+json_struct!("api" IsValidPropertyAccessParams {
+    snapshot: "snapshot" plain,
+    project: "project" plain,
+    location: "location" plain,
+    property_name: "propertyName" plain,
+});
+
+// Go: proto.go:2141 ParameterPropertySymbolsResponse
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ParameterPropertySymbolsResponse {
+    pub parameter: Option<SymbolResponse>,
+    pub property: Option<SymbolResponse>,
+}
+
+json_struct!("api" ParameterPropertySymbolsResponse {
+    parameter: "parameter" plain,
+    property: "property" plain,
+});
+
 // GetMemberInModuleExportsParams are parameters for getMemberInModuleExports.
 // Go: proto.go:1839 GetMemberInModuleExportsParams
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetMemberInModuleExportsParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub symbol: SymbolReference,
     pub name: String,
 }
@@ -4047,7 +4688,7 @@ json_struct!("api" GetMemberInModuleExportsParams {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CheckerSymbolParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub symbol: SymbolReference,
 }
 
@@ -4076,7 +4717,7 @@ json_struct!("api" JSDocTagInfo {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CheckerSignatureParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub signature: SignatureID,
 }
 
@@ -4141,7 +4782,7 @@ json_struct!("api" SourceFileResponse {
 // tells them apart.
 pub struct GetDiagnosticsParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
     pub files: Option<Vec<DocumentIdentifier>>,
 }
 
@@ -4156,7 +4797,7 @@ json_struct!("api" GetDiagnosticsParams {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GetProjectDiagnosticsParams {
     pub snapshot: SnapshotID,
-    pub project: project::ID,
+    pub project: project::Handle,
 }
 
 json_struct!("api" GetProjectDiagnosticsParams {
@@ -4656,3 +5297,87 @@ mod unmarshal_error_tests {
         );
     }
 }
+
+// ---- the response of getDefaultFormatCodeSettings --------------------------
+
+// Go: ls/lsutil/userpreferences_generated.go:43 EditorSettings
+json_struct!("lsutil" EditorSettings {
+    base_indent_size: "baseIndentSize" omitempty goint,
+    convert_tabs_to_spaces: "convertTabsToSpaces" omitempty,
+    indent_size: "indentSize" omitempty goint,
+    indent_style: "indentStyle" omitempty,
+    new_line_character: "newLineCharacter" omitempty,
+    tab_size: "tabSize" omitempty goint,
+    trim_trailing_whitespace: "trimTrailingWhitespace" omitempty,
+});
+
+// Go: ls/lsutil/userpreferences_generated.go:53 FormatCodeSettings
+json_struct!("lsutil" FormatCodeSettings {
+    editor_settings: "" inline,
+    indent_multi_line_object_literal_beginning_on_blank_line:
+        "indentMultiLineObjectLiteralBeginningOnBlankLine" omitempty,
+    indent_switch_case: "indentSwitchCase" omitempty,
+    insert_space_after_comma_delimiter: "insertSpaceAfterCommaDelimiter" omitempty,
+    insert_space_after_constructor: "insertSpaceAfterConstructor" omitempty,
+    insert_space_after_function_keyword_for_anonymous_functions:
+        "insertSpaceAfterFunctionKeywordForAnonymousFunctions" omitempty,
+    insert_space_after_keywords_in_control_flow_statements:
+        "insertSpaceAfterKeywordsInControlFlowStatements" omitempty,
+    insert_space_after_opening_and_before_closing_empty_braces:
+        "insertSpaceAfterOpeningAndBeforeClosingEmptyBraces" omitempty,
+    insert_space_after_opening_and_before_closing_jsx_expression_braces:
+        "insertSpaceAfterOpeningAndBeforeClosingJsxExpressionBraces" omitempty,
+    insert_space_after_opening_and_before_closing_nonempty_braces:
+        "insertSpaceAfterOpeningAndBeforeClosingNonemptyBraces" omitempty,
+    insert_space_after_opening_and_before_closing_nonempty_brackets:
+        "insertSpaceAfterOpeningAndBeforeClosingNonemptyBrackets" omitempty,
+    insert_space_after_opening_and_before_closing_nonempty_parenthesis:
+        "insertSpaceAfterOpeningAndBeforeClosingNonemptyParenthesis" omitempty,
+    insert_space_after_opening_and_before_closing_template_string_braces:
+        "insertSpaceAfterOpeningAndBeforeClosingTemplateStringBraces" omitempty,
+    insert_space_after_semicolon_in_for_statements:
+        "insertSpaceAfterSemicolonInForStatements" omitempty,
+    insert_space_after_type_assertion: "insertSpaceAfterTypeAssertion" omitempty,
+    insert_space_before_and_after_binary_operators:
+        "insertSpaceBeforeAndAfterBinaryOperators" omitempty,
+    insert_space_before_function_parenthesis: "insertSpaceBeforeFunctionParenthesis" omitempty,
+    insert_space_before_type_annotation: "insertSpaceBeforeTypeAnnotation" omitempty,
+    place_open_brace_on_new_line_for_control_blocks:
+        "placeOpenBraceOnNewLineForControlBlocks" omitempty,
+    place_open_brace_on_new_line_for_functions:
+        "placeOpenBraceOnNewLineForFunctions" omitempty,
+    semicolons: "semicolons" omitempty,
+});
+
+/// A preference that Go keeps as a string. The API only writes it.
+macro_rules! written_as_text {
+    ($ty:ident, $name:literal, |$value:ident| $text:expr) => {
+        impl Custom<Json> for $ty {
+            const NAME: &'static str = $name;
+            fn write(&self, enc: &mut String) -> Result<(), JsonError> {
+                let $value = *self;
+                append_json_quote(enc, $text);
+                Ok(())
+            }
+            fn read(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
+                dec.skip_value()
+            }
+        }
+        goport_cell::shape_custom!(Json, $ty);
+    };
+}
+
+written_as_text!(IndentStyle, "lsutil.IndentStyle", |style| {
+    if style == IndentStyle::NONE {
+        "none"
+    } else if style == IndentStyle::BLOCK {
+        "block"
+    } else {
+        "smart"
+    }
+});
+written_as_text!(
+    SemicolonPreference,
+    "lsutil.SemicolonPreference",
+    |semicolons| semicolons.0
+);

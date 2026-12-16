@@ -254,9 +254,18 @@ child_test! {
                 file: descriptor.clone(),
                 index: table.get_index(source_file.statements().get(0)),
             },
-        ));
+        ))
+        .expect("the symbol of the function");
         assert_eq!(present.name, "present");
         assert_eq!(present.reference.kind, SymbolOwnerKind::FILE);
+
+        let missing = nil_error(session.handle_get_symbol_of_declaration(
+            &GetSymbolOfDeclarationParams {
+                file: descriptor.clone(),
+                index: table.get_index(source_file.statements().get(0).body()),
+            },
+        ));
+        assert!(missing.is_none());
 
         // ts#64598 drops the Go check of the import declaration
         // ("has no binder symbol").

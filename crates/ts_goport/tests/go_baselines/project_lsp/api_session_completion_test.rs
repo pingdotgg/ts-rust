@@ -96,7 +96,7 @@ child_test! {
             &ctx,
             &GetCompletionsAtPositionParams {
                 snapshot: snapshot_resp.snapshot,
-                project: proj.id.clone(),
+                project: proj.handle,
                 file: doc(FILE_NAME),
                 position: CONTENT.len() as u32,
                 include_symbol: true,
@@ -118,7 +118,7 @@ child_test! {
                 &ctx,
                 &GetTypeOfSymbolParams {
                     snapshot: snapshot_resp.snapshot,
-                    project: proj.id.clone(),
+                    project: proj.handle,
                     symbol: symbol.reference.clone(),
                 },
             ));
@@ -186,7 +186,7 @@ child_test! {
             &ctx,
             &GetCompletionsAtPositionParams {
                 snapshot: snapshot_resp.snapshot,
-                project: proj.id.clone(),
+                project: proj.handle,
                 file: doc(FILE_NAME),
                 position: CONTENT.len() as u32,
                 ..Default::default()
@@ -251,7 +251,7 @@ child_test! {
             &ctx,
             &GetCompletionsAtPositionParams {
                 snapshot: snapshot_resp.snapshot,
-                project: proj.id.clone(),
+                project: proj.handle,
                 file: doc(FILE_NAME),
                 position: CONTENT.len() as u32,
                 ..Default::default()
@@ -316,7 +316,7 @@ fn complete_some_v(
         &ctx,
         &GetCompletionsAtPositionParams {
             snapshot: snapshot_resp.snapshot,
-            project: proj.id.clone(),
+            project: proj.handle,
             file: doc(P_FILE),
             position: P_CONTENT.len() as u32,
             include_symbol: true,
@@ -540,12 +540,12 @@ child_test! {
             .expect("file should resolve to a default project");
         let program = proj.borrow().get_program().expect("project has a program");
         assert_eq!(text(&program, FILE_NAME), "packageV");
-        let project_id = proj.borrow().id();
+        let project_handle = proj.borrow().handle();
         let completions = nil_error(session.handle_get_completions_at_position(
             &ctx,
             &GetCompletionsAtPositionParams {
                 snapshot: prepared.snapshot,
-                project: project_id,
+                project: project_handle,
                 file: doc(FILE_NAME),
                 position: 8,
                 include_symbol: true,
@@ -586,12 +586,12 @@ fn fresh_snapshot_includes_dependency_auto_imports(prepare: bool) {
     let proj = snapshot
         .get_default_project(&uri("file:///home/projects/MixedCase/index.ts"))
         .expect("file should resolve to a default project");
-    let project_id = proj.borrow().id();
+    let project_handle = proj.borrow().handle();
     let completions = nil_error(session.handle_get_completions_at_position(
         &ctx,
         &GetCompletionsAtPositionParams {
             snapshot: response.snapshot,
-            project: project_id,
+            project: project_handle,
             file: doc(FILE_NAME),
             position: 8,
             include_symbol: prepare,
@@ -676,7 +676,7 @@ child_test! {
             &ctx,
             &GetCompletionsAtPositionParams {
                 snapshot: snapshot_resp.snapshot,
-                project: proj.id.clone(),
+                project: proj.handle,
                 file: doc(FILE_NAME),
                 position: CONTENT.len() as u32,
                 include_symbol: true,

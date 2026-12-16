@@ -57,8 +57,8 @@ struct Api {
     session: Rc<api::Session>,
     ctx: Context,
     first: SnapshotID,
-    a: project::ID,
-    b: project::ID,
+    a: project::Handle,
+    b: project::Handle,
 }
 
 impl Api {
@@ -88,8 +88,7 @@ impl Api {
                 .iter()
                 .find(|p| p.config_file_name.as_deref() == Some(config))
                 .unwrap_or_else(|| panic!("no project {config}"))
-                .id
-                .clone()
+                .handle
         };
         let (a, b) = (id(A_CONFIG), id(B_CONFIG));
         Self {
@@ -106,7 +105,7 @@ impl Api {
     /// text `x`, and `ensurePrograms.all`. A gets a new program with a new
     /// x.ts version; B keeps its program.
     fn edit(&self, snapshot: SnapshotID, x: &str) -> SnapshotID {
-        let b_before = project_program(&snapshot_of(&self.session, snapshot), &self.b.0);
+        let b_before = project_program(&snapshot_of(&self.session, snapshot), B_CONFIG);
         let next = nil_error(self.session.handle_update_snapshot(
             &self.ctx,
             &UpdateSnapshotParams {
@@ -130,9 +129,9 @@ impl Api {
         ))
         .snapshot;
         let next_snapshot = snapshot_of(&self.session, next);
-        assert_eq!(text(&project_program(&next_snapshot, &self.a.0), X_TS), x);
+        assert_eq!(text(&project_program(&next_snapshot, A_CONFIG), X_TS), x);
         assert!(Rc::ptr_eq(
-            &project_program(&next_snapshot, &self.b.0),
+            &project_program(&next_snapshot, B_CONFIG),
             &b_before
         ));
         next
@@ -144,7 +143,7 @@ impl Api {
             &self.ctx,
             &GetSymbolAtPositionParams {
                 snapshot,
-                project: self.a.clone(),
+                project: self.a,
                 file: doc(X_TS),
                 position: x.find(name).expect("the name") as u32,
             },
@@ -156,13 +155,13 @@ impl Api {
     /// Go `typeToString(getTypeOfSymbol(symbol))` on `project` in
     /// `snapshot`.
     /// ts#64518: `project` in `snapshot` has no file that owns `symbol`.
-    fn rejects(&self, snapshot: SnapshotID, project: &project::ID, symbol: &SymbolReference) {
+    fn rejects(&self, snapshot: SnapshotID, project: project::Handle, symbol: &SymbolReference) {
         error_contains(
             self.session.handle_get_type_of_symbol(
                 &self.ctx,
                 &GetTypeOfSymbolParams {
                     snapshot,
-                    project: project.clone(),
+                    project,
                     symbol: symbol.clone(),
                 },
             ),
@@ -173,14 +172,14 @@ impl Api {
     fn type_text(
         &self,
         snapshot: SnapshotID,
-        project: &project::ID,
+        project: project::Handle,
         symbol: &SymbolReference,
     ) -> String {
         let t = nil_error(self.session.handle_get_type_of_symbol(
             &self.ctx,
             &GetTypeOfSymbolParams {
                 snapshot,
-                project: project.clone(),
+                project,
                 symbol: symbol.clone(),
             },
         ))
@@ -189,7 +188,7 @@ impl Api {
             &self.ctx,
             &TypeToTypeNodeParams {
                 snapshot,
-                project: project.clone(),
+                project,
                 type_: t.id,
                 location: Default::default(),
                 flags: 0,
@@ -201,7 +200,7 @@ impl Api {
 
     /// The number of diagnostics that B's API checker stores.
     fn b_diagnostic_count(&self, snapshot: SnapshotID) -> i32 {
-        let setup = nil_error(self.session.setup_checker(&self.ctx, snapshot, &self.b));
+        let setup = nil_error(self.session.setup_checker(&self.ctx, snapshot, self.b));
         setup.checker.borrow().job.diagnostics.count
     }
 
@@ -235,21 +234,21 @@ child_test! {
         let before = api.b_diagnostic_count(s2);
         // ts#64518: B rejects the file-owned `h` (module header) and stores
         // no diagnostic.
-        api.rejects(s2, &api.b, &h2);
+        api.rejects(s2, api.b, &h2);
         let stored = api.b_diagnostic_count(s2);
         assert_eq!(stored, before);
         let version = {
-            let program = project_program(&snapshot_of(&api.session, s2), &api.a.0);
+            let program = project_program(&snapshot_of(&api.session, s2), A_CONFIG);
             let file = program.get_source_file(X_TS).expect("x.ts");
             file_version_probe(file.root).expect("x.ts version 2 is freeable")
         };
         nil_error(api.session.release_snapshot(s2));
         assert!(version.is_freed(), "x.ts version 2 dies with its snapshot");
         for _ in 0..2 {
-            api.rejects(s3, &api.b, &h3);
+            api.rejects(s3, api.b, &h3);
         }
         assert_eq!(api.b_diagnostic_count(s3), stored);
-        assert_eq!(api.type_text(s3, &api.a, &h3), H_TYPE);
+        assert_eq!(api.type_text(s3, api.a, &h3), H_TYPE);
         api.close();
     }
 }
