@@ -469,7 +469,7 @@ impl Checker {
         if t.flags().intersects(TypeFlags::NULLABLE) {
             return false;
         }
-        let any_readonly_array_type = self.any_readonly_array_type;
+        let any_readonly_array_type = self.any_readonly_array_type.go_read(0x0);
         self.is_type_assignable_to(t, any_readonly_array_type)
     }
 
@@ -485,7 +485,7 @@ impl Checker {
         {
             return false;
         }
-        let any_array_type = self.any_array_type;
+        let any_array_type = self.any_array_type.go_read(0x0);
         self.is_type_assignable_to(t, any_array_type)
     }
 
@@ -1588,7 +1588,11 @@ impl Checker {
                     }
                     types
                 };
-                if target.object_flags().intersects(ObjectFlags::TUPLE) {
+                if target
+                    .go_read(0x4)
+                    .object_flags()
+                    .intersects(ObjectFlags::TUPLE)
+                {
                     resolved_type = self.create_normalized_tuple_type_ex(
                         target,
                         &element_types,

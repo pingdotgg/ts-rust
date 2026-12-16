@@ -26,7 +26,8 @@ tool uses to read the test cases. The binary must have `--features noembed`, as 
   --kinds K=N,..  the share of each kind of block: batch (30 changed cases in one program), case (one case with its own
                   options and files), gen (random typed code), emit (random syntax, js emit only), project (random
                   packages and imports), big (long lists of types, members, cases and overloads), names (members whose names
-                  are nearly the same: 1, "+1", [+1], 0x1), jsx (typed components and elements), clean (gen and batch
+                  are nearly the same: 1, "+1", [+1], 0x1), jsx (typed components and elements), more (merged
+                  declarations, class members, circular declarations, inference, operators and JavaScript), clean (gen and batch
                   without the statements that have an error: valid code, mostly for the fast modes), config (config files
                   with extends, patterns, references and wrong values, and all kinds of command lines), edits (small files that
                   use each other, with an edit between two incremental runs: only with --modes again,build), print (all syntax with
@@ -51,7 +52,7 @@ reduction, both as one file in the format of TypeScript's test cases (// @option
 in the first line. `check` runs such files again, so a directory of them is a regression test.
 A difference is `new` when the main compiler gives Go's answer, `old` when main has the difference too.
 `one-thread`: ours is the answer of Go with --singleThreaded, but not that of Go's threads. Right only for the order in which
-files load. `none-of-go`: Go gives more than one answer, and none of 60 runs gives ours.
+files load. `none-of-go`: Go gives more than one answer, and a line of ours is in none of 100 runs, or a pair of lines in none of 300.
 When Go crashes, ours must crash with the same panic lines and exit code, and with one thread the output before the crash
 must be equal. The name of such a difference is `go crash`, the panic and the line of Go's source.
 Counted apart, not as a difference: programs for which Go gives two answers (up to 60 runs when no switch explains the
@@ -1118,6 +1119,8 @@ STRINGS = ['"a"', '"a"', '"b"', '"c"', '"x"', '"ab"']
 
 class Gen:
     """Random code in which the names exist and many types fit, so that the checker has much to do."""
+    ext, types_of, values_of, members_of, statements_of = "ts", TYPE_FORMS, VALUE_FORMS, MEMBER_FORMS, STATEMENTS
+    leaves = LEAF_VALUES
 
     def __init__(self, rng):
         self.rng, self.n = rng, 0
@@ -1141,7 +1144,7 @@ class Gen:
 
     def g_t(self, d, scope):
         if d > 0 and self.rng.random() < 0.72:
-            return self.fill(choose(self.rng, TYPE_FORMS), d, scope)
+            return self.fill(choose(self.rng, self.types_of), d, scope)
         r = self.rng.random()
         if scope and r < 0.4:
             return choose(self.rng, scope)
@@ -1157,7 +1160,7 @@ class Gen:
         return choose(self.rng, scope) if scope else self.g_t(d, scope)
 
     def g_m(self, d, scope):
-        return self.fill(choose(self.rng, MEMBER_FORMS), d + 1, scope)
+        return self.fill(choose(self.rng, self.members_of), d + 1, scope)
 
     def g_h(self, d, scope):  # what a class or an interface can extend
         return self.named(choose(self.rng, self.types), 1, scope) if self.types else "Object"
@@ -1177,10 +1180,10 @@ class Gen:
 
     def g_e(self, d, scope):
         if d > 0 and self.rng.random() < 0.65:
-            return self.fill(choose(self.rng, VALUE_FORMS), d, scope)
+            return self.fill(choose(self.rng, self.values_of), d, scope)
         if self.values and self.rng.random() < 0.6:
             return choose(self.rng, self.values)
-        return choose(self.rng, LEAF_VALUES)
+        return choose(self.rng, self.leaves)
 
     def g_v(self, d, scope):
         return choose(self.rng, self.values) or "undefined"
@@ -1225,7 +1228,7 @@ class Gen:
     g_n = lambda self, d, scope: self.new("v", self.values)
 
     def statement(self):
-        return self.declaration(weighted(self.rng, STATEMENTS))
+        return self.declaration(weighted(self.rng, self.statements_of))
 
     def declaration(self, s):
         m = re.search(r"«[TC]»<([^>]*)>", s)
@@ -1257,6 +1260,422 @@ class Gen:
             out.append(s)
         return "\n".join(out) + "\nexport {};\n"
 
+
+# ---------------------------------------------------------------------------------------------------------------
+# Random code of the kind `more`: merged declarations, members of classes, late bound names, circular declarations,
+# inference and operators.
+
+MORE_TYPES = TYPE_FORMS + """
+{ [«lb»]: «t»; «m» }
+{ [«lb»]?: «t»; «k»: «t» }
+«o».T
+«o».I
+typeof «o»
+typeof «v»
+(typeof «v»)["«k»"]
+InstanceType<typeof «c»>
+Parameters<typeof «v»>
+ReturnType<typeof «v»>
+ConstructorParameters<typeof «c»>
+ThisType<«t»> & { «m» }
+{ «m»; «m» } & { «m» }
+(«t»)["«k»"]
+(«t»)[«s» | «s»]
+{ [K in «t» & string]: K }
+{ [K in «t» as `${K & string}x`]: K }
+{ readonly [K in keyof («t»)]-?: ((x: («1»)[K]) => void) | null }
+((x: «t») => asserts x is «t»)
+(new <X>(x: X) => { a: X; b: «t:X» })
+(<const X extends readonly unknown[]>(...x: X) => X)
+{ (x: «t»): «t»; (x: «t», y: «t»): «t»; <X>(x: X): «t:X» }
+{ «k»(x: «t»): «t»; «k»(): «t» }
+[a: «t», b?: «t», ...c: («t»)[]]
+readonly [...(«t»)[], «t», «t»]
+((«t») extends («t») ? keyof («t») : («t»)[])
+((<X>() => X extends «t» ? 1 : 2) extends (<X>() => X extends «t» ? 1 : 2) ? «t» : «t»)
+((«t») extends («t») ? «t» : «t»)
+Uncapitalize<`${«ks»}${«ks»}`>
+`${«t»}`
+`${«t»}-${«s»}`
+`x${«t»}${«t»}`
+((«t») extends `${string}-${infer X extends «t»}` ? `${X}x` : never)
+((«t») extends `${infer X extends «t»}${infer Y}` ? `${Y}${X}` : «t:X»)
+{ [K in «keys» as «t:K»]: K }
+{ [K in «keys» as `${K}-${«s» | «s»}`]: «t:K» }
+{ [K in «t»]: «t:K» }
+{ [K in «t» as «t:K»]?: K }
+(«t»)[«t»]
+Lowercase<(«t») & string>
+keyof { [K in keyof («t») as `${K & string}1`]: («1»)[K] }
+""".strip().split("\n")
+MORE_MEMBERS = MEMBER_FORMS + """
+[«lb»]: «t»
+[«lb»]?: «t»
+[«lb»](x: «t»): «t»
+get «k»(): «t»; set «k»(x: «t»)
+readonly [k: string]: «t»
+«k»(x: «t»): «t»; «k»(x: «t», y: «t»): «t»
+«k»(x: this): this
+«k»: this | «t»
+""".strip().split("\n")
+CLASS_MEMBERS = """
+«k» = «e»;
+«k» = «e»;
+«k»: «t» = «e»;
+«k»: «t»;
+«k»?: «t»;
+«k»!: «t»;
+readonly «k» = «e»;
+private «k» = «e»;
+protected «k»: «t» = «e»;
+public readonly «k»: «t»;
+static «k» = «e»;
+static readonly «k»: «t» = «e»;
+private static «k»?: «t»;
+declare «k»: «t»;
+override «k» = «e»;
+override «k»(x: «t»): «t» { return super.«k»(x); }
+«k»(x: «t»): «t» { return «e»; }
+«k»(x, y) { return this.«k»; }
+«k»(x: «t»): «t»; «k1»(x: «t», y: «t»): «t»; «k1»(x: any, y?: any): any { return «e»; }
+get «k»() { return «e»; } set «k1»(v) { this.«k» = v; }
+get «k»(): «t» { return «e»; }
+set «k»(v: «t») { }
+get «k»(): «t» { return «e»; } set «k1»(v: «t») { }
+static get «k»() { return this.«k»; }
+accessor «k» = «e»;
+#«k» = «e»; «k»() { return this.#«k1»; }
+[k: string]: «t»;
+[k: number]: «t»;
+static [k: string]: «t»;
+[«lb»] = «e»;
+[«lb»]: «t» = «e»;
+[«lb»](x: «t») { return x; }
+constructor(public «k»: «t», private «k»2 = «e») { super(); this.«k»; }
+constructor(x: «t»); constructor(x: any, y = «e») { this.«k» = x; }
+constructor(protected readonly «k»: «t») { }
+private constructor(x: «t») { }
+static { this.«k» = «e»; }
+«k» = () => this.«k»;
+«k» = this.«k»;
+«k»<X extends keyof this>(x: X): this[X] { return this[x]; }
+«k»(x: this): this is «t» { return true; }
+async «k»() { return await «e»; }
+*«k»() { yield «e»; return this.«k»; }
+abstract «k»: «t»;
+abstract «k»(x: «t»): «t»;
+«k»(x: any) { «b» «b» return «r»; }
+«k» = (x: «t») => { «u» return «r»; };
+""".strip().split("\n")
+FUNCTIONS = """
+x => «e»
+x => x
+x => x.«k»
+(x, y) => [y, x]
+(x, y) => { «u» return y; }
+(x = «e») => x
+({ «k»: x }) => x
+({ «k»: x = «e», ...y }) => [x, y]
+([x, y]) => x
+(...x) => x
+() => «e»
+(x: «t») => «e»
+(x: «t»): «t» => «e»
+<X,>(x: X) => x
+<X,>(x: X) => [x, «e»]
+<X extends «t»,>(x: X, y: X[]) => ({ x, y })
+function (x) { return [this, x]; }
+function* (x) { yield x; return «e»; }
+async x => { «u» return x; }
+x => y => [x, y]
+x => ({ «k»: x, «k»: y => x })
+«v»
+«v»
+«c»
+""".strip().split("\n")
+MORE_VALUES = VALUE_FORMS + """
+(«fn»)
+(«fn»)
+(«fn»)(«e»)
+«v»(«fn»)
+«v»(«fn», «fn»)
+«v»(«e», «fn», «fn»)
+«v»({ «k»: «e», «k»: «fn» })
+«v»({ «k»: «fn», «k»: «e», «k»: «fn» })
+«v»({ «k»: { «k»: «e» }, «k»: { «k»: «fn» } })
+«v»([«e», «fn»])
+«v»(...«e»)
+«v»(«e», ...«e»)
+«v»<«t»>
+new («e»)(«e»)
+(«e» + «e»)
+(«e» - «e»)
+(«e» < «e»)
+(«e» == «e»)
+(«e» !== «e»)
+(«e» in «e»)
+(«e» instanceof «e»)
+(«v»++)
+-(«e»)
+typeof «e»
+void «e»
+delete «v».«k»
+(«v» = «e»)
+(«v».«k» = «e»)
+(«v» ||= «e»)
+(«v».«k» ??= «e»)
+(«v» += «e»)
+([«v», «v»] = «e»)
+({ «k»: «v» = «e», ...«v» } = «e»)
+{ [«lb»]: «e», «k»: «e» }
+{ [«lb»]: «e», [«lb»]: «fn» }
+{ ...«e», ...«e» }
+{ «k»: «e», ...«e», «k»: «e» }
+{ get «k»() { return «e»; }, set «k1»(x) { } }
+{ «k»() { return this.«k»; }, «k»: «e» }
+«e»[0]
+«e»[«lb»]
+«v».«k».«k»
+«v».«k»(«e»)
+«v».«k»?.(«e»)
+«v».call(«e», «e»)
+«v».bind(«e»)
+«v».apply(«e», [«e»])
+«v»`a${«e»}b${«e»}`
+(class { «cm» })
+(class extends «c» { «cm» })
+(«e» satisfies «t» as «t»)
+[«e», «e»].map(«fn»)
+Object.entries(«e»)
+Object.keys(«e»)[0]
+(await «e»)
+""".strip().split("\n")
+MORE_STATEMENTS = """
+6 «x»interface «T» { «m»; «m» } «x»interface «1» { «m»; «m» }
+3 «x»interface «T»<A> { «m:A»; «m» } «x»interface «1»<A> { «m:A»; «m:A» }
+2 «x»interface «T»<A> { «m:A» } «x»interface «1»<B> { «m:B» }
+2 «x»interface «T»<A extends «t»> { «m:A» } «x»interface «1»<A> { «m:A» }
+4 interface «o» { «m»; «m» }
+2 interface «o»<A> { «m:A» }
+2 namespace «o» { export const a = «e»; export type T = «t»; }
+2 «x»namespace «N» { export interface I { «m»; «m» } export type T = «t»; export const a: I = «e»; } «x»namespace «1» { export interface I { «m» } export const b = a.«k»; const c: T = b; }
+2 «x»namespace «N» { namespace M { export type T = «t»; export const q = «e»; } export import Q = M; export type T = Q.T; export const r = Q.q; type Z = M.T; } let «n»: «1».T = «1».r;
+3 «x»class «C» { «cm» «cm» } «x»interface «1» { «m»; «m» }
+2 «x»class «C» { #p = «e»; #q: «t» = «e»; static #s = «e»; «cm» m(x: «1» | «t») { x.#p; return #p in x ? x.#q : x; } } { let u: «1» | «t» = «e»; u.«k»; «v»(u); let w: «t» = u; }
+2 «x»class «C» { #p = «e»; «k»: «t» = «e»; } { type M<A> = { [K in keyof A]: «t:A,K» }; function g<A>(x: M<A>, y?: «t:A»): A { return «e»; } let y = g(new «1»), z: «t» = g(«e»); y.«k»; «v»(y); const w: «1» | «t» = g(y); }
+2 «x»class «C» { «cm» } «x»namespace «1» { export const «k» = «e»; export type T = «1»; export interface I extends «1» { «m» } }
+3 «x»function «f»(x: «t») { return «e»; } «x»namespace «1» { export let «k» = «e»; export type T = «t»; export function «k»(x: T) { return x; } }
+2 «x»function «f»(x: «t») { return «e»; } «1».«k» = «e»; «1».«k» = «fn»; «1».«k»;
+2 «x»const «n» = «fn»; «1».«k» = «e»; «1».«k»;
+2 «x»enum «E» { a = 1, b } «x»enum «1» { c = 4, d = «1».a | b, e = c } let «n»: «1».c = «1».d;
+2 «x»enum «E» { a, b = "x" } «x»namespace «1» { export function g(x: «1»): «1»[] { return [«1».a, x]; } }
+2 «x»enum «E» { a = "x".length, b = «e», c, d = 1 / 0, e = -1, f = ~e, g = "a" + 1, h = `${g}b` }
+3 var «n»: «t»; var «1»: «t»; var «1» = «e»;
+1 let «n» = «e»; var «1»: «t»; function «1»() { }
+4 «x»function «f»(x: «t»): «t»; «x»function «1»(x: «t», y: «t»): «t»; «x»function «1»(x: any, y?: any): any { return «e»; }
+3 «x»function «f»<A>(x: A): «t:A»; «x»function «1»(x: «t»): «t»; «x»function «1»(x: «t»): «t» { «u» return «e»; }
+3 «x»declare function «f»(x: «t»): «t»; «x»declare function «1»<A>(x: «t:A», y: A): «t:A»; «x»declare function «1»(f: (x: «t») => «t»): «t»; «x»declare function «1»(...x: any[]): «t»;
+2 «x»abstract class «C» { «cm» «cm» «cm» «cm» }
+7 «x»class «C» extends «c» { «cm» «cm» «cm» }
+4 «x»class «C» { «cm» «cm» «cm» «cm» }
+3 «x»class «C»<A> extends «c»<«t:A»> implements «h», «h» { «cm:A» «cm:A» «cm:A» }
+3 «x»class «C» implements «h» { «cm» «cm» «cm» }
+2 «x»class «C»<A extends «t»> extends «h» { «cm:A» «cm:A» }
+2 «x»abstract class «C»<A> extends «c» { «cm:A» «cm:A» }
+3 «x»interface «T» extends «c», «h» { «m»; «m» }
+2 «x»interface «T»<A> extends Array<«t:A»>, «h» { «m:A»; length: 3 }
+2 «x»interface «T»<A = «t»> extends Partial<«h»>, Pick<«h», «keys»> { «m:A» }
+2 «x»class «C» extends («e») { «cm» «cm» }
+2 function «f»<A extends new (...a: any[]) => «t»>(B: A) { return class extends B { «cm» «cm» }; } const «n» = «1»(«c»); class «C» extends «1»(«c») { «cm» }
+2 «x»class «C» { «k» = new «1»().«k»; «k» = this.«k»; static «k» = «1».«k»; static «k» = «1».«k»; }
+2 «x»class «C»<A extends «1»<any>> { «k»!: A; «cm:A» } class «C» extends «1»<«c»> { «cm» }
+3 «x»const «n» = { «k»: () => «1», «k»: «1».«k», «k»: «e» };
+2 «x»const «n» = «1».«k» ?? «e»;
+2 «x»let «n» = [«1», «e»];
+3 «x»function «f»(x: any) { «b» return x ? «1»(x) : «e»; }
+2 «x»function «f»(x = «1»()) { return [x]; }
+2 «x»const «n»: typeof «1» = «e»; const «n»: { a: typeof «1»; b: «t» } = «e»;
+2 «x»const «n» = (x: typeof «1») => x;
+2 «x»type «T» = «1» | «t»;
+2 «x»type «T» = { a: «1»["b"]; b: «1»["a"] };
+2 «x»type «T» = { [K in keyof «1»]: «t» };
+2 «x»type «T»<A> = A extends «t» ? «1»<A> : «t:A»;
+2 «x»interface «T» extends «1» { «m» }
+2 «x»interface «T» { a: «1»["b"]; b: «1»["a"]; «m» }
+2 «x»type «T» = «1»[] | [«1», ...«1»[]] | { [k: string]: «1» } | «t»;
+4 «x»declare function «f»<A, B, C>(f: (x: A) => B, g: (x: B) => C): (x: A) => C; let «n» = «1»(«fn», «fn»);
+4 «x»declare function «f»<A>(x: { a: A; b: (x: A) => «t:A»; c?: (x: «t:A») => A }): A; let «n» = «1»({ a: «e», b: «fn», c: «fn» });
+3 «x»declare function «f»<A, B = «t»>(x: A, ...f: ((x: A) => B)[]): [A, B]; let «n» = «1»(«e», «fn», «fn»);
+2 «x»declare function «f»<A extends any[]>(...x: A): A; let «n» = «1»(...«e», «e»);
+3 «x»declare function «f»<A extends any[], B>(f: (...x: A) => B, ...x: A): B; let «n» = «1»(«fn», «e»), «n» = «1»(«v», «e», «e»);
+2 «x»declare function «f»<A extends Record<string, B>, B extends «t»>(x: A, y?: B): A; let «n» = «1»({ «k»: «e», «k»: «e» });
+2 «x»declare function «f»<A>(x: A | A[] | (() => A), y: NoInfer<A>): A; let «n» = «1»(«e», «e»);
+2 «x»declare function «f»<K extends string, V>(o: { [P in K]: V }): [K, V]; let «n» = «1»(«e»);
+3 «x»declare function «f»<A>(x: { [K in keyof A]: { v: A[K]; f?: (x: A[K]) => void } }): A; let «n» = «1»({ «k»: { v: «e», f: «fn» }, «k»: { v: «e» } });
+2 «x»declare function «f»<A>(x: { [K in keyof A]: (y: A[K]) => A[K] } & «t»): A; let «n» = «1»({ «k»: «fn», «k»: «fn» });
+2 «x»declare function «f»<A extends unknown[]>(x: [...{ [K in keyof A]: () => A[K] }]): A; let «n» = «1»([«fn», «fn»]);
+2 «x»declare function «f»<A extends string, B extends A>(x: `a${A}`, y: B | A): B; let «n» = «1»("ab", «s»);
+2 «x»declare function «f»<A>(x: Promise<A> | PromiseLike<A> | A): Promise<A>; let «n» = «1»(«e»);
+2 «x»declare function «f»<A extends «t», B extends A>(x: (y: B) => A, y: Iterable<B>): B; let «n» = «1»(«fn», «e»);
+2 «x»declare function «f»<const A>(x: A, y?: (x: A) => «t:A»): A; let «n» = «1»(«e», «fn»);
+2 «x»declare function «f»(x: «t», ...y: any[]): <A>(x: A) => «t:A»; let «n» = «1»`a${«e»}b`(«e»);
+4 let «n» = «v»(«fn», «e»), «n» = «v»(«e», «fn»);
+5 «x»const «n» = «e»;
+4 «x»const «n»: «t» = «e»;
+3 «x»let «n» = «e» as «t»;
+3 («e»);
+3 «v».«k» = «fn»;
+2 const { «k»: «n» = «e», ...«n» } = «e», [«n», ...«n»] = «e»;
+2 for (const { «k»: x, ...y } of «e») { «u» }
+2 for (const [x, y] of Object.entries(«e»)) { «b» }
+2 «x»function «f»({ «k»: x = «e», ...y }: «t», [z]: «t» = «e», ...w: «t») { «b» «b» return «r»; }
+2 { const x = «e»; let y: any = x; switch (x) { case «e»: «u» case «s»: «u» break; default: «u» } }
+2 «x»type «T»<A> = { [K in keyof A as A[K] extends «t» ? K : never]: A[K] } & { [K in keyof A as A[K] extends «t» ? never : K]?: «t:A» };
+2 «x»type «T»<A, B extends keyof A = keyof A> = { [K in B]-?: {} extends Pick<A, K> ? K : never }[B];
+2 «x»type «T»<A extends string> = A extends `${infer X}.${infer Y}` ? [X, ...«1»<Y>] : [A]; type «T» = «1»<"a.b.c"> | «1»<«ks»>;
+2 «x»type «T»<A extends unknown[]> = A extends [infer X, ...infer Y] ? X extends «t» ? [X, ...«1»<Y>] : «1»<Y> : []; type «T» = «1»<[«t», «t», «t»]>;
+2 «x»declare const «n»: { «m»; «m»; «m» }; «1».«k»(«e»); «1»(«e»); new «1»(«e»); «1»[«lb»];
+1 declare global { interface Array<T> { «k»x: «t» } interface Glob { «m» } var glob: Glob; } let «n» = glob.«k»;
+""".strip().split("\n")
+MORE_VALUES, FUNCTIONS, MORE_STATEMENTS = ([re.sub(r"=> «e»", "=> («e»)", re.sub(r"(?<![(\[]) *«e»(?=\??[.!\[])|^«e»(?=\??[.!\[])", "(«e»)", x)) for x in t]
+                                           for t in (MORE_VALUES, FUNCTIONS, MORE_STATEMENTS))
+MORE_HEAD = """const k0 = "a"; const k1 = "zz" as const; declare const s0: unique symbol; declare const n0: number, t0: string; enum K0 { a = "b", b = 1 }"""
+
+
+class MoreGen(Gen):
+    """Random code with the forms above."""
+    types_of, values_of, members_of = MORE_TYPES, MORE_VALUES, MORE_MEMBERS
+    statements_of = [(s.split(" ", 1)[1], int(s.split(" ", 1)[0])) for s in MORE_STATEMENTS]
+
+    def fill(self, template, d, scope=()):
+        if "«x»" in template:  # all declarations of a statement are exported, or none
+            template = template.replace("«x»", choose(self.rng, ["export ", "export ", "", ""]))
+        if "«k1»" in template:
+            k = self.g_k(d, scope)  # the first «k» again
+            template = template.replace("«k»", k, 1).replace("«k1»", k)
+        return super().fill(template, d, scope)
+
+    g_cm = lambda self, d, scope: self.fill(choose(self.rng, CLASS_MEMBERS), 2, scope)
+    g_fn = lambda self, d, scope: self.fill(choose(self.rng, FUNCTIONS), d, scope)
+    g_lb = lambda self, d, scope: choose(self.rng, ["k0", "k1", "s0", "K0.a", "K0.b", "Symbol.iterator", "n0", "t0", '"a"', "1", '"a" + "b"', "`b`"])
+    g_o = lambda self, d, scope: choose(self.rng, self.types + self.values) or "Object"
+
+    def g_c(self, d, scope):  # not often the class that is written now
+        return choose(self.rng, self.classes[:-1] if self.rng.random() < 0.9 else self.classes) or "Object"
+
+    def g_h(self, d, scope):
+        types = self.types[:-1] if self.rng.random() < 0.9 else self.types
+        return self.named(choose(self.rng, types), 1, scope) if types else "Object"
+
+    def module(self, count):
+        return MORE_HEAD + "\n" + "\n".join(self.statement() for _ in range(count)) + "\nexport {};\n"
+
+
+# The same for JavaScript: assignment declarations, CommonJS and JSDoc. A «/» is a new line of the comment.
+JS_STATEMENTS = """
+4 function «f»(x, y) { this.«k» = x; this.«k» = «e»; if (y) this.«k» = y; }
+2 function «f»(x) { if (!(this instanceof «1»)) return new «1»(x); this.«k» = x; } «1».prototype.«k» = function (y) { return this.«k»; }; «1».«k» = «e»; const «n» = new «1»(«e»); «1».«k»;
+3 «f0».prototype.«k» = function (x) { return this.«k»; };
+2 «f0».prototype.«k» = «e»;
+2 «f0».prototype = { «k»: «e», «k»(x) { return this.«k»; } };
+5 «v».«k» = «e»;
+3 «v».«k» = «fn»;
+2 «v».«k».«k» = «e»;
+2 «v»[«lb»] = «e»;
+2 «v».«k» = «v».«k» || {}; «v».«k».«k» = «e»;
+3 exports.«k» = «e»;
+2 module.exports.«k» = «fn»;
+1 exports.«k» = exports.«k» = «e»;
+1 module.exports = «v»;
+1 module.exports = { «k»: «e», «k»: «fn» };
+2 module.exports.«k».«k» = «e»; exports.«k»;
+4 /** @type {«t»} */ const «n» = «e»;
+3 /** @type {«t»} */ let «n»;
+3 /** @type {«t»} */ «v».«k» = «e»;
+4 /** «/»@param {«t»} x «/»@param {«t»} [y] «/»@returns {«t»} */ function «f»(x, y) { «b» return «r»; }
+2 /** «/»@param {«t»} x «/»@param {...«t»} y */ function «f»(x, y) { «b» return «r»; }
+2 /** «/»@param {Object} x «/»@param {«t»} x.«k» «/»@param {«t»} [x.«k»] «/»@param {«t»} [y=1] */ const «n» = function (x, y) { «b» return «r»; };
+3 /** «/»@template A «/»@param {A} x «/»@param {(x: A) => «t:A»} [y] «/»@returns {«t:A»} */ function «f»(x, y) { return «e»; }
+2 /** «/»@template {«t»} A «/»@template [B=A] «/»@param {A} x «/»@param {B} y */ function «f»(x, y) { «b» return [x, y]; }
+2 /** @type {<A>(x: A, y?: «t:A») => «t:A»} */ const «n» = «fn»;
+3 /** @typedef {«t»} «T» */
+2 /** «/»@typedef {Object} «T» «/»@property {«t»} «k» «/»@property {«t»} [«k»] */
+2 /** «/»@template A «/»@typedef {«t:A»} «J» */
+2 /** «/»@callback «T» «/»@param {«t»} x «/»@param {«t»} [y] «/»@returns {«t»} */
+1 /** @enum {«t»} */ const «n» = { a: «e», b: «e» };
+3 class «C» { /** @param {«t»} x */ constructor(x) { this.«k» = x; /** @type {«t»} */ this.«k» = «e»; } «k»() { return this.«k»; } static «k» = «e»; }
+3 class «C» extends «c» { constructor() { super(«e»); this.«k» = «e»; } «k»(x) { this.«k» = x; return super.«k»; } }
+2 class «C» { /** @type {«t»} */ «k»; /** @private */ «k» = «e»; /** «/»@param {«t»} x «/»@returns {«t»} */ «k»(x) { return «e»; } get «k»() { return «e»; } set «k»(x) { } }
+2 /** @extends {«c»<«t»>} */ class «C» extends «c» { «k» = «e»; }
+2 /** @implements {«h»} */ class «C» { «k» = «e»; «k»() { } }
+2 /** «/»@overload «/»@param {«t»} x «/»@returns {«t»} «/» «/»@overload «/»@param {«t»} x «/»@param {«t»} y «/»@returns {«t»} */ function «f»(x, y) { return «e»; }
+2 /** @satisfies {«t»} */ const «n» = «e»;
+2 const «n» = /** @type {«t»} */ («e»);
+2 const «n» = /** @type {const} */ («e»);
+2 Object.defineProperty(«v», "«k»", { value: «e», writable: false }); «v».«k»;
+1 Object.defineProperty(exports, "«k»", { get() { return «e»; }, set(/** @type {«t»} */ x) { } });
+1 (function () { «v».«k» = «e»; this.«k» = «e»; })();
+1 (function (x) { x.«k» = «e»; })(«v» || («v» = {}));
+2 /** @this {«t»} */ function «f»() { return this.«k»; }
+2 const «n» = { «k»: «e», «k»: function () { return this.«k»; }, /** @type {«t»} */ «k»: «e» }; «1».«k» = «e»;
+2 const «n» = {}; «1».«k» = «e»; «1».«k» = function () { this.«k» = «e»; }; «1».«k».«k»;
+2 var «n» = class { constructor() { this.«k» = «e»; } }; «1».«k» = «e»; «1».prototype.«k» = «fn»;
+1 /** @type {import("./g01").«1n»} */ let «n» = «e»;
+1 const { «k»: «n», ...«n» } = require("./g0«n1»");
+1 /** @import { «1n» } from "./g01" */ /** @type {«1n»} */ let «n»;
+3 let «n» = «v»(«e»);
+3 let «n» = «v»(«fn», «e»);
+4 const «n» = «e»;
+2 const { «k»: «n» = «e», ...«n» } = «e»;
+2 for (const x of «v») { let y = x; «b» }
+2 { let x = «v», y = «e»; «b» «b» }
+""".strip().split("\n")
+plain = lambda table: [x for x in table if not re.search(r"«[tcm]»(?! *=)|<X|\bas\b|satisfies|\bthis:|!$|<«t»>|: «t»|: string", x)]
+JS_VALUES = plain(MORE_VALUES) + """
+new «f0»(«e»)
+new «c»(«e»)
+/** @type {«t»} */ («e»)
+/** @type {(x: «t») => «t»} */ («fn»)
+(function () { return this; })
+(function (x) { this.«k» = x; })
+arguments
+module.exports
+exports.«k»
+require("./g0«n1»").«k»
+{ «k»: «fn», /** @type {«t»} */ «k»: «e» }
+""".strip().split("\n")
+
+
+class JsGen(MoreGen):
+    """Random JavaScript with types in JSDoc."""
+    ext, values_of, leaves = "js", JS_VALUES, LEAF_VALUES[:-2]
+    statements_of = [(s.split(" ", 1)[1], int(s.split(" ", 1)[0])) for s in JS_STATEMENTS]
+
+    def fill(self, template, d, scope=()):
+        return super().fill(template.replace("«/»", "\n * "), d, scope)
+
+    def g_J(self, d, scope):
+        name = self.new("T", self.types)
+        self.arity[name] = 1
+        return name
+
+    g_f0 = lambda self, d, scope: choose(self.rng, [v for v in self.values if v[0] in "fC"]) or "Object"
+    g_1n = lambda self, d, scope: choose(self.rng, ["T1", "T2", "f1", "C3", "v2", "a", "default"])
+    g_n1 = lambda self, d, scope: str(self.rng.randrange(10))
+    g_fn = lambda self, d, scope: self.fill(choose(self.rng, JS_FUNCTIONS), d, scope)
+    g_b = lambda self, d, scope: self.fill(choose(self.rng, JS_BODIES), 2, scope)
+    g_u = lambda self, d, scope: self.fill(choose(self.rng, JS_USES), 2, scope)
+
+    def module(self, count):
+        esm = self.rng.random() < 0.5
+        lines = [self.statement() for _ in range(count)]
+        if esm:
+            lines = ["export " + s if self.rng.random() < 0.5 and re.match(r"(?:const|let|var|function|class) ", s) else s for s in lines]
+        head = 'const k0 = "a"; const s0 = Symbol(); let n0 = 0, t0 = ""; const k1 = "zz", K0 = { a: "b", b: 1 };'
+        return "\n".join([head, *lines]) + ("\nexport {};\n" if esm else "\n")
+
+
+JS_FUNCTIONS, JS_BODIES, JS_USES = plain(FUNCTIONS) + ["function (x, y) { this.«k» = x; return this; }"], plain(BODY_FORMS), plain(USE_FORMS)
 
 # ---------------------------------------------------------------------------------------------------------------
 # Random code for the emit: all syntax that a target or an option changes, nested in all ways.
@@ -2850,6 +3269,25 @@ def jsx_namespace(rng):
         some(f"interface IntrinsicElements {{ div: {props()}; a: {props()}; 'my-tag': {props()}; span: any; {some('[k: string]: any;', 0.2)} {some('p: {};')} {some('ns: { b: 1 };')} 'ns:b': {{ b?: 1 }} }}", 0.95)) if x)
 
 
+def jsx_factories(rng, files, options):
+    """The factory, its fragment and its module from options and from comments at the top of a file, with a namespace JSX of its own."""
+    space = lambda: "export namespace JSX {\n" + jsx_namespace(rng) + "\n}" if rng.random() < 0.7 else ""
+    for name, values in (("jsxFactory", ["h", "h.x", "React.createElement", "React.h", "no.h"]), ("jsxFragmentFactory", ["Frag", "h.Frag", "null", "no"]), ("reactNamespace", ["h", "no"]), ("jsxImportSource", ["y", "react", "no"])):
+        if rng.random() < 0.25:
+            options[name] = choose(rng, values)
+    body = f"export function x(...a: any[]): any; export const Frag: any; {space()}"
+    files["h.d.ts"] = f"export declare function h(...a: any[]): any;\nexport declare namespace h {{ {body} }}\nexport declare const Frag: {choose(rng, ['any', 'any', 'string', '() => 1', '(p: { children: 1 }) => any'])};\nexport default h;\n{space()}\n"
+    for m in ("jsx-runtime", "jsx-dev-runtime"):
+        files[f"node_modules/y/{m}.d.ts"] = space() + "\n" + "".join(f"export declare const {n}: any;\n" for n in ("jsx", "jsxs", "jsxDEV", "Fragment") if rng.random() < 0.9)
+    if rng.random() < 0.3:
+        files["jsx.d.ts"] += f"declare function h(...a: any[]): any;\ndeclare namespace h {{ {body} }}\n"
+    notes = ["/** @jsx h */", "/** @jsx h.x */", "/** @jsx no */", "/** @jsxFrag Frag */", "/** @jsxFrag h.Frag */", "/** @jsxFrag null */", "/** @jsxRuntime classic */", "/** @jsxRuntime automatic */",
+             "/** @jsxImportSource y */", "/** @jsxImportSource no */", "/* @jsx h */", "// @jsx h", "/** @jsx h @jsxFrag Frag */", "/** @jsx */"]
+    imports = ['import { h } from "./h";', 'import { h, Frag } from "./h";', 'import * as h from "./h";', 'import h from "./h";', 'import type { h } from "./h";', 'import { h as React } from "./h";', 'import { type h, Frag } from "./h";', 'import h = require("./h");']
+    for n in [n for n in files if n.endswith(".tsx") and rng.random() < 0.8]:
+        files[n] = "".join(choose(rng, notes) + "\n" for _ in range(rng.choice([0, 1, 1, 2]))) + (choose(rng, imports) + "\n" if rng.random() < 0.7 else "") + files[n]
+
+
 def jsx_props(rng, generic=True):
     one = lambda: "{ " + " ".join(f"{choose(rng, JSX_NAMES)}{choose(rng, ['', '?', '?'])}: {choose(rng, [t for t in JSX_TYPES if generic or t not in ('T', 'typeof F0')])};" for _ in range(rng.choice([0, 1, 2, 2, 3, 4]))) + " }"
     r = rng.random()
@@ -2892,11 +3330,40 @@ def jsx_module(rng):
     return "\n".join(head + lines) + "\nexport {};\n"
 
 
+REFERENCES = "o.a.c o.a.b o.a.b?.v o.a.b!.v o.d.v o.d o.a o.d.w o.d.w?.v o.a['c'] o['a'].c o.d.kind v kind u o.a.b?.w?.w?.v (o.a.c)".split()
+# Statements that narrow a reference, or must not: 9 is a number.
+NARROW = ["if («e» === 9) «f»;", "if (typeof «e» === \"string\") «f»; else «e»;", "if (isS(«e»)) «f»;", "is(«e»);", "is(«e» !== 9);", "if (!«e») no();", "«e» && «f»;", "«e» ?? «f»;",
+          "if (o.d.kind === 9) { o.d.v; «f»; } else o.d;", "if (kind === 9) v;", "switch (o.d.kind) { case 9: o.d.v; break; case 1: «f»; default: «e»; }", "o.a.c = 9;", "o.a.c = \"9\";", "o.a.b = o.d;",
+          "o.d = { kind: 9, v: null! };", "o.a = o.a;", "for (;;) { if («e») break; «f»; }", "try { «e»; o.a.c = 9; } finally { «f»; }", "(() => { «e»; })();", "if (\"w\" in o.d) «f»;",
+          "if («e» === «f») «e»; else «f»;", "if (u instanceof Error || «e») «f»;", "do { «e»; o.a.c = undefined; } while («f»);", "«e» ? «f» : o.a.c;", "o.a.c ??= 9;", "if (o.a.b?.kind === 9) «f»;", "u = «e»;"]
+# Signatures of the types that `callable_type` makes. The signature list of a type can be the one of its base type.
+SIGNATURES = ["(x: any): 1", "(x: any): 1", "(x?: number): 1", "(x: string): 2", "(...x: any[]): any", "<A>(x: A): A", "(this: { a: 1 }, x: string): void", "(x: string, y?: number): string", "(): void",
+              "new (x: any): { c: 1 }", "new (x?: string): { c: 2 }", "new <A>(x: A): A", "(x: any): 1; new (x: any): 1", "(x: 1): 1; (x: 2): 2", "a: 1", "(x: string): asserts x"]
+
+
+def callable_type(rng, i):
+    a, b = f"S{rng.randrange(i or 1)}", f"S{rng.randrange(i or 1)}"
+    own = f"interface S{i} {{ {choose(rng, SIGNATURES)}; b{i}: 1 }}"
+    return own if i < 2 else rng.choice([own, own, f"interface S{i} extends {a} {{ b{i}: 1 }}", f"interface S{i} extends {a} {{ b{i}: 1 }}", f"interface S{i} extends {a} {{ {choose(rng, SIGNATURES)} }}",
+        f"interface S{i} extends {a}, {b} {{ b{i}: 1 }}", f"type S{i} = {a} & {{ c{i}: 1 }};", f"type S{i} = {a} & {b};", f"type S{i} = {a} | {b};", f"type S{i} = {{ [K in keyof {a}]: {a}[K] }} & {b};"])
+
+
+# Names that are not declared: the checker keeps its suggestions for the second time.
+UNKNOWN = """Arary Obejct Strng parseItn JSNO consle docment Widgte Thign Spcae setTimeot Promis Mpa Infinty undefned NaM Errro prat inenr
+x:Arary<1> x:Strng x:Thign x:Widgte x:Promis<1> x:Spcae.Inner x:Space.Innr x:Partail<1> x:Recrod<"a",1> x:Parms x:Mpa<1,2> x:Iterabel<1>
+Space.innr new.Widgte new.Mpa new.Thing typeof.Widgte Thing Partial Space""".split()
+UNKNOWN = [f"{{ let y: {u[2:]}; }}" if u[:2] == "x:" else u.replace("new.", "new ").replace("typeof.", "typeof ") + ";" for u in UNKNOWN]
+
+
 def big_module(rng):
     """One module with a few long things of the same size that meet each other."""
     n = choose(rng, SIZES)
     few, k, j = min(n, 60), rng.randrange(n), rng.randrange(n)
     rows = lambda f, sep=" ", m=n: sep.join(f(i) for i in range(m))
+    some_types = lambda: " | ".join(f"S{rng.randrange(min(n, 15))}" for _ in range(rng.choice([2, 2, 3, 3, 4]))) + choose(rng, ["", "", " | ((y?: 1) => 1)", " | (new (y?: 1) => 1)", " | undefined", " | Function"])
+    callers = lambda i: f'declare let u{i}: {some_types()}; ' + rng.choice([f"u{i}(1);", f"u{i}();", f'u{i}("a", 2);', f"new u{i}(1);", f"new u{i};", f"if (u{i}) 1;", f"export const r{i} = u{i}(null!);", f"u{i}`a`;",
+        f"let p{i}: Parameters<typeof u{i}>;", f"const f{i}: (x: string) => 1 = u{i};", f"u{i} = u{i // 2};", f"[1].map(u{i});", f"u{i}?.(1).c;", f"class C{i} extends u{i} {{}}", f"u{i}(x => x);"])
+    affix = lambda i: choose(rng, [f"`p{i}-${{string}}`", f"`p{i}-${{string}}`", f"`${{string}}-q{i}`", f"`p{i}${{number}}`", f"`p${{string}}x{i % 3}`", f"`${{number}}-q{i}`", f"`p{i}-${{Uppercase<string>}}`"])
     leaf = lambda i: choose(rng, ["string", "number", f'"k{i}"', "boolean", f"{i}", "null", "string[]", f"{{ a: {i} }}", "() => void", "undefined"])
     kinds = [rng.choice(["string", "number", "boolean"]) for _ in range(7)]
     forms = {
@@ -2906,6 +3373,17 @@ def big_module(rng):
         "kinds": lambda: f'type D = {rows(lambda i: f"{{ kind: {chr(34)}k{i}{chr(34)}; a{i % 5}: {kinds[i % 7]}; b?: {i} }}", " | ")}; declare let d: D; switch (d.kind) {{ '
                          f'{rows(lambda i: f"case {chr(34)}k{i}{chr(34)}: d.a{i % 5}; {"break;" if i % 3 else ""}", m=n - 1)} default: const x: never = d; }} '
                          f'd = {{ kind: "k{k}", a0: 1 }}; d = {{ kind: "none" }}; if (d.kind === "k{j}") d.a1; else if ("a2" in d) d.a2; d.a0; const e = {{ ...d, b: 1 }}; d = e; const f: D["kind"] = d.kind + "";',
+        "calls": lambda: f'{rows(lambda i: callable_type(rng, i), chr(10), min(n, 15))} {rows(callers, chr(10), min(n, 12))}',
+        "index": lambda: f'type V = "a" | "b" | "c-1"; interface I {{ {rows(lambda i: f"[k: {affix(i)}]: {leaf(i)};", m=few)} {choose(rng, ["", "[k: string]: any;", "[k: number]: 1;"])} }} declare let i: I, s: string, n: number; '
+                         f'i["p{k}-a"]; i["p{j}-"]; i["none"]; i["a-q{j}"]; i[`p{k}-${{s}}`]; i[`${{n}}-q{j}`]; i[s]; i = {{ "p{k}-a": 1, "x-q{j}": "", q: 1 }}; type M = {{ [K in keyof I]: I[K] }}; let m: M = i; i = m; m["p{j}-b"]; '
+                         f'type N = {{ [K in keyof I as `${{K & string}}z`]: I[K] }}; let o: N = i; o["p{k}-az"]; type P = {{ [K in `p${{{rows(str, " | ", few)}}}-${{V}}`]: K }}; let p: P = i; i = p; '
+                         f'type Q = {{ [K in keyof P]: I[K] }}; type R = {{ readonly [K in keyof Q as K extends `${{string}}-${{infer X extends V}}` ? `${{X}}-q{k}` : never]?: Q[K] }}; let r: R = p; r["a-q{k}"]; i = r; export {{ i, m, o, p, r }};',
+        "refs": lambda: f'type D = {rows(lambda i: f"{{ kind: {i % 9}; v: {leaf(i)}; w?: D }}", " | ", few)}; declare let o: {{ a: {{ b?: D; c: string | number | undefined }}; d: D }}, u: unknown; declare function is(x: unknown): asserts x; '
+                        f'declare function isS(x: unknown): x is string; declare function no(): never; const {{ kind, v }} = o.d; '
+                        f'{rows(lambda i: choose(rng, NARROW).replace("9", str(i % 9)).replace("«e»", choose(rng, REFERENCES)).replace("«f»", choose(rng, REFERENCES)), m=few)} o.a.c; o.a.b; o.d.v; '
+                        f'while (o.a.c) {{ {rows(lambda i: choose(rng, NARROW).replace("9", str(i % 9)).replace("«e»", choose(rng, REFERENCES)).replace("«f»", choose(rng, REFERENCES)), m=min(n, 9))} }} export const e = [o.a.c, o.a.b, o.d.v, v, () => o.a.c];',
+        "names": lambda: f'interface Thing {{ size: 1 }} class Widget {{ part = 1; other() {{ prat; }} }} namespace Space {{ export const inner = 1; export type Inner = 1; }} {rows(lambda i: choose(rng, UNKNOWN), chr(10))} '
+                         f'function f(argument: 1) {{ {rows(lambda i: choose(rng, UNKNOWN), m=min(n, 20))} argumnt; type Loacl = 1; let local = 1; loacl; Local; }} {rows(lambda i: choose(rng, UNKNOWN), chr(10), min(n, 30))}',
         "object": lambda: f'const o = {{ {rows(lambda i: f"p{i}: {choose(rng, LITERALS[:9])},")} }}; interface I {{ {rows(lambda i: f"p{i}: {kinds[i % 7]};")} }} let i: I = o; '
                           f'const p = {{ ...o, p{k}: () => 1 }}; const {{ p{j}, ...r }} = p; r.p{j}; i = r; o.q{k}; const q: Partial<I> = {{ p{k}: null, zz: 1 }}; for (const z in o) o[z]; '
                           f'let v: I[keyof I] = o.p{k}; type K = {{ [P in keyof I as I[P] extends string ? P : never]: P }}; const w: K = o; export {{ p, r, w }};',
@@ -3452,6 +3930,14 @@ def no_ids(answer):
     return answer
 
 
+def lines_of(answer):
+    """The errors of an answer and the lines of its files, without an order and without symbol ids."""
+    answer = no_ids(answer)
+    errors = collections.Counter((*at, text) for at, text in diagnostics(answer.out)[0])
+    return {*errors.items(), *((n, line) for n, t in answer.files.items() if not n.endswith((".map", ".tsbuildinfo")) and "/trace/" not in n
+                               for line in t.split(b"\n"))}
+
+
 def go_site(err):
     """The line of Go's source where a crash began. A stack overflow has no such line."""
     trace = err.partition("\ngoroutine ")[2].partition("\n\ngoroutine ")[0]
@@ -3944,12 +4430,13 @@ class Fuzz:
                 o["module"] = o["moduleResolution"]
             self.semantic(rng, files, valid(rng, o), "case")
 
-    def modules(self, rng):
+    def modules(self, rng, kind=Gen):
         """Modules of random code. Some of them import names of each other."""
         files, made = {}, []
         tsx = rng.random() < 0.1
         for k in range(rng.randint(8, 36)):
-            g = Gen(rng)
+            g = (MoreGen if kind is JsGen and rng.random() < 0.25 else kind)(rng)
+            ext = "." + g.ext
             head = []
             for stem, o in rng.sample(made, min(len(made), rng.choice([0, 0, 1, 2]))):
                 for name in rng.sample(sorted(o.arity), min(len(o.arity), rng.randint(1, 3))):
@@ -3963,19 +4450,25 @@ class Fuzz:
             if made and rng.random() < 0.15:  # a circular import
                 stem, o = choose(rng, made)
                 if g.arity:
-                    name = choose(rng, sorted(g.arity))
-                    files[stem + ".ts"] = f"import {{ {name} as z{k} }} from \"./g{k:02}\";\n{files[stem + '.ts']}export const y{k} = z{k}; export type Y{k} = z{k};\n"
+                    name, to = choose(rng, sorted(g.arity)), f"{stem}.{o.ext}"
+                    files[to] = f"import {{ {name} as z{k} }} from \"./g{k:02}\";\n{files[to]}export const y{k} = z{k};{'' if o.ext == 'js' else f' export type Y{k} = z{k};'}\n"
             if rng.random() < 0.25:
-                text = change(rng, text, self.pool, rng.choice([1, 1, 2]))
-            files[f"g{k:02}.ts"] = text
+                text = change(rng, text, self.pool, rng.choice([1, 1, 2]), JS_CHANGES if g.ext == "js" else CHANGES)
+            files[f"g{k:02}{ext}"] = text
             made.append((f"g{k:02}", g))
         return {n + "x": t for n, t in files.items()} if tsx else files
 
-    def block_gen(self, rng):
+    def block_more(self, rng):
+        self.block_gen(rng, MoreGen if rng.random() < 0.65 else JsGen)
+
+    def block_gen(self, rng, kind=Gen):
         for _ in range(4):
-            files = self.modules(rng)
+            files = self.modules(rng, kind)
             o = random_options(rng)
             o.pop("isolatedModules", None), o.pop("verbatimModuleSyntax", None)
+            if kind is JsGen:
+                o.update(allowJs=True, checkJs=rng.random() < 0.92)
+                o.pop("isolatedDeclarations", None)
             go = self.semantic(rng, files, o, "gen")
             if go and self.stopped(go):  # a change made a syntax error: again without these files
                 bad = {at[0] for at, _ in diagnostics(go.out)[0]}
@@ -4018,7 +4511,8 @@ class Fuzz:
             if not found:
                 self.stats["clean lines"] += sum(t.count("\n") for t in files.values())
                 for mode in ("split", "split", "split", "fast", "default"):
-                    self.compare(rng, program, mode, "clean")
+                    if mode in self.modes:
+                        self.compare(rng, program, mode, "clean")
 
     @staticmethod
     def without(files, found, n):
@@ -4172,6 +4666,8 @@ class Fuzz:
                 for m in ("jsx-runtime", "jsx-dev-runtime"):
                     files[f"node_modules/react/{m}.d.ts"] = (space if rng.random() < 0.5 else "").replace("namespace", "export namespace", 1) + "\n" + "".join(f"export declare const {n}: any;\n" for n in names)
                 files["node_modules/react/index.d.ts"] = "export declare const a: any;\n"
+            if rng.random() < 0.4:
+                jsx_factories(rng, files, o)
             for _ in range(2):
                 go = self.semantic(rng, files, dict(o), "jsx")
                 bad = {at[0] for at, _ in diagnostics(go.out)[0]} if go and parser_errors(go) else ()
@@ -4318,6 +4814,20 @@ class Fuzz:
             self.stats[sig] += 1
             self.save(program, "order", seed, [f], "order", go)
 
+    def mix_of_go(self, program, mode, our):
+        """True when each line of ours is in one of 100 runs of Go, and each pair of lines in one of 300. The lines that change
+        from run to run are of many places that do not depend on each other, so that the whole answer can be in no run."""
+        ours, runs = lines_of(our), []
+        while len(runs) < 300:
+            runs += [lines_of(self.lab.ask("go", program, mode)) for _ in range(20)]
+            # For each line: the runs that have it as ours, there or not there.
+            same = {sum(1 << k for k, r in enumerate(runs) if (x in r) == (x in ours)) for x in ours.union(*runs)}
+            if all(a & b for a in same for b in same):
+                return True
+            if len(runs) >= 100 and 0 in same:
+                return False
+        return False
+
     def difference(self, program, mode, seed, go, our, found):
         if mode == "order":
             return self.order(program, seed, go, found)
@@ -4341,7 +4851,7 @@ class Fuzz:
             st["go unstable"] += 1
             # Ours must be one of the answers of Go. (The order in a trace and the counts have too many forms.)
             ask = our.state == "ok" and not all(k.startswith(("file .trace", "count", "trace")) for k, _, _ in found)
-            none = ask and self.count("asked " + found[0][0]) <= 60 and all(compare(no_ids(lab.ask("go", program, mode)), no_ids(our)) for _ in range(60))
+            none = ask and self.count("asked " + found[0][0]) <= 60 and not self.mix_of_go(program, mode, our)
             self.save(program, mode, seed, found, "go-unstable" if not none else "one-thread" if self.one_thread(program, mode, our) else "none-of-go", go)
             return
         if mode == "build" and our.state == "ok":

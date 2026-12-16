@@ -223,18 +223,15 @@ impl InferMemo {
 }
 
 impl Checker {
-    /// `effects`, with all that is made in the heap and the checked expressions.
+    /// `lasting_effects`, with all that is made in the heap.
     #[inline]
     fn infer_memo_mark(&self) -> u64 {
-        self.heap.place()
-            + self.lasting_effects()
-            + u64::from(self.infer_memo.checked_expressions)
-            + lazy::changes()
+        self.heap.place() + self.lasting_effects() + lazy::changes()
     }
 
     /// Moves when work is only for this job.
     #[inline]
-    fn work_for_job(&self) -> u64 {
+    pub(super) fn work_for_job(&self) -> u64 {
         self.cost_reads() + self.asks()
     }
 
