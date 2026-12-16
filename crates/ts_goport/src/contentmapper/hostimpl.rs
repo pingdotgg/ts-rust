@@ -215,9 +215,9 @@ pub struct MappedOutput {
     pub text: String,
     // Extension determines the virtual source file's syntax.
     pub extension: String,
-    // Mappings is the span map's tuple-array JSON (see spanmap.Marshal), expressed in the selected
-    // position encoding. Absent or empty means the output is fully synthesized.
-    pub mappings: JsonValue,
+    // Mappings lists the span map tuples in the selected position encoding. Absent, null, or empty mappings describe
+    // fully synthesized output.
+    pub mappings: Vec<SpanMapSegment>,
     // DiagnosticDirectives describe framework directives that suppress TypeScript diagnostics in
     // virtual ranges and optionally report an error when no diagnostic is produced.
     // PORT: Go `*DiagnosticDirectives`; nil is `None`.
@@ -230,6 +230,9 @@ json_struct!("contentmapper" MappedOutput {
     mappings: "mappings" omitempty,
     diagnostic_directives: "diagnosticDirectives" omitempty,
 });
+
+// Go: contentmapper/protocol_generated.go:104 SpanMapSegment
+pub use spanmap::SegmentTuple as SpanMapSegment;
 
 // Go: contentmapper/hostimpl.go:125 DiagnosticDirectivePolicy
 // DiagnosticDirectivePolicy is the numeric policy stored in a mapped diagnostic directive tuple.
@@ -1764,7 +1767,7 @@ fn decode_transform_result(
     Ok(result)
 }
 
-// Go: contentmapper/hostimpl.go:1172 decodeMappedOutput
+// Go: contentmapper/hostimpl.go:990 decodeMappedOutput
 fn decode_mapped_output<'a>(
     output: &'a MappedOutput,
     original_text: &'a str,
@@ -1787,8 +1790,8 @@ fn decode_mapped_output<'a>(
     // A successful transform always carries a span map. Absent or empty mappings describe fully
     // synthesized output (no segment corresponds to the original), so decode to an empty map rather than
     // nil, which would mean "not content-mapped".
-    if !output.mappings.0.is_empty() {
-        let mappings = spanmap::unmarshal(&output.mappings.0)?;
+    if !output.mappings.is_empty() {
+        let mappings = spanmap::from_tuples(&output.mappings)?;
         result.mappings = Some(Arc::new(normalize_mappings(
             &mappings,
             &virtual_positions,
@@ -2218,12 +2221,12 @@ mod tests {
                         kind: spanmap::Kind::VERBATIM,
                         ..Default::default()
                     }])
-                    .marshal()?;
+                    .tuples();
                     Ok(Some(AnyValue::new(TransformResult {
                         mapped_output: MappedOutput {
                             text: p.content,
                             extension: ".ts".to_string(),
-                            mappings: JsonValue(mappings),
+                            mappings,
                             ..Default::default()
                         },
                         diagnostics: vec![Diagnostic {
@@ -2333,25 +2336,21 @@ mod tests {
                         })));
                     };
                     let verbatim = spanmap::Kind::VERBATIM.0;
-                    let mappings = json_marshal(
-                        &vec![
-                            vec![0, emoji_length, 0, emoji_length, verbatim],
-                            vec![
-                                emoji_length,
-                                text_length - emoji_length,
-                                emoji_length,
-                                text_length - emoji_length,
-                                verbatim,
-                            ],
+                    let mappings = vec![
+                        vec![0, emoji_length, 0, emoji_length, verbatim],
+                        vec![
+                            emoji_length,
+                            text_length - emoji_length,
+                            emoji_length,
+                            text_length - emoji_length,
+                            verbatim,
                         ],
-                        &[],
-                    )
-                    .map_err(errors::from_value)?;
+                    ];
                     Ok(Some(AnyValue::new(TransformResult {
                         mapped_output: MappedOutput {
                             text: p.content,
                             extension: ".ts".to_string(),
-                            mappings: JsonValue(mappings.into_bytes()),
+                            mappings,
                             diagnostic_directives: protocol_diagnostic_directives(
                                 vec![MappedDiagnosticDirective {
                                     original_start: emoji_length,
@@ -3294,6 +3293,86 @@ mod tests {
         assert_eq!(directive_error.index, 0);
         assert_eq!(directive_error.supplemental_index, 1);
         let _ = host.close();
+    }
+
+    // Go: host_test.go:743 TestRunnerTransformSpanMapTuples
+    #[test]
+    fn test_runner_transform_span_map_tuples() {
+        for supplemental in [false, true] {
+            let host = new_host(
+                &test_ctx(),
+                fake_spawner(response_mapper(move |_p| {
+                    let output = |tuples: &[&[i32]]| MappedOutput {
+                        text: "abcde".to_string(),
+                        extension: ".ts".to_string(),
+                        mappings: tuples.iter().map(|t| t.to_vec()).collect(),
+                        ..Default::default()
+                    };
+                    let wrong = output(&[&[0, 1, 0, 1]]);
+                    let (mapped_output, supplemental) = if supplemental {
+                        (
+                            output(&[]),
+                            vec![SupplementalOutput {
+                                mapped_output: wrong,
+                            }],
+                        )
+                    } else {
+                        (wrong, Vec::new())
+                    };
+                    AnyValue::new(TransformResult {
+                        mapped_output,
+                        supplemental,
+                        ..Default::default()
+                    })
+                })),
+                locale::DEFAULT,
+            );
+            let mapper = vue_mapper_with_extension();
+            assert_error_contains(
+                host.transform(&mapper, request("/a.vue", "abcde")),
+                "span map segment 0: expected 5 or 6 values, got 4",
+            );
+            let _ = host.close();
+        }
+    }
+
+    // Go: host_test.go:30 TestMappedOutputMappingsJSON
+    #[test]
+    fn test_mapped_output_mappings_json() {
+        let output = MappedOutput {
+            text: "abcde".to_string(),
+            extension: ".ts".to_string(),
+            mappings: vec![
+                vec![0, 3, 10, 3, spanmap::Kind::VERBATIM.0],
+                vec![3, 2, 20, 2, spanmap::Kind::ALIAS.0, 0],
+            ],
+            ..Default::default()
+        };
+        let decode = |data: &str| {
+            let mut decoded = MappedOutput::default();
+            json_unmarshal(data.as_bytes(), &mut decoded, &[])
+                .map(|()| decoded)
+                .map_err(|error| error.to_string())
+        };
+        let data = json_marshal(&output, &[]).expect("json_marshal");
+        assert_eq!(
+            data,
+            r#"{"text":"abcde","extension":".ts","mappings":[[0,3,10,3,0],[3,2,20,2,2,0]]}"#
+        );
+        assert_eq!(decode(&data), Ok(output));
+        for data in [
+            r#"{"text":"","extension":".ts"}"#,
+            r#"{"text":"","extension":".ts","mappings":null}"#,
+            r#"{"text":"","extension":".ts","mappings":[]}"#,
+        ] {
+            assert!(decode(data).is_ok_and(|output| output.mappings.is_empty()));
+        }
+        for data in [
+            r#"{"mappings":[[0,1,0,1,"verbatim"]]}"#,
+            r#"{"mappings":[[0,2147483648,0,1,0]]}"#,
+        ] {
+            assert!(decode(data).is_err(), "{data}");
+        }
     }
 
     // Go: host_test.go:716 TestRunnerRejectsInvalidVirtualExtension

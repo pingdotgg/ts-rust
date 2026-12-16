@@ -43,12 +43,12 @@ impl MapperHandler for LispHandler {
                     segment(7, 8, 5, 6, Kind::VERBATIM),
                     segment(10, 16, 7, 13, Kind::VERBATIM),
                 ])
-                .marshal()?;
+                .tuples();
                 reply(TransformResult {
                     mapped_output: MappedOutput {
                         text: r#"add(1, 2, "oops");"#.to_string(),
                         extension: ".ts".to_string(),
-                        mappings: JsonValue(mappings),
+                        mappings,
                         ..MappedOutput::default()
                     },
                     ..TransformResult::default()

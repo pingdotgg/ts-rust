@@ -21,7 +21,7 @@ impl MapperHandler for SupplementalDiagnosticsHandler {
                     features: Feature::ALL,
                     ..Segment::default()
                 }])
-                .marshal()?;
+                .tuples();
                 reply(TransformResult {
                     mapped_output: MappedOutput {
                         text: "export {};".to_string(),
@@ -32,7 +32,7 @@ impl MapperHandler for SupplementalDiagnosticsHandler {
                         mapped_output: MappedOutput {
                             text: format!("{PREFIX}{}", p.content),
                             extension: ".ts".to_string(),
-                            mappings: JsonValue(mappings),
+                            mappings,
                             ..MappedOutput::default()
                         },
                     }],

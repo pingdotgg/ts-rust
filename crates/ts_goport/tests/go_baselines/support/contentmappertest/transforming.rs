@@ -154,7 +154,7 @@ fn transform(
 ) -> Result<
     (
         String,
-        JsonValue,
+        Vec<SpanMapSegment>,
         Vec<contentmapper::Diagnostic>,
         Option<DiagnosticDirectives>,
     ),
@@ -199,9 +199,9 @@ fn transform(
     }
 
     let span_map = spanmap::new(&w.segments);
-    let mappings = span_map.marshal()?;
+    let mappings = span_map.tuples();
     let directives = diagnostic_directives(content, &span_map);
-    Ok((w.virtual_, JsonValue(mappings), diagnostics, directives))
+    Ok((w.virtual_, mappings, diagnostics, directives))
 }
 
 /// Go `wrap` of `diagnosticDirectives`.

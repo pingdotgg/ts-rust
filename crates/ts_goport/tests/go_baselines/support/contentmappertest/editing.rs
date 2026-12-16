@@ -26,11 +26,11 @@ fn verbatim_segment(
 }
 
 /// The `MappedOutput` of a `.ts` output with these mappings.
-fn ts_output(text: String, mappings: Option<Vec<u8>>) -> MappedOutput {
+fn ts_output(text: String, mappings: Vec<SpanMapSegment>) -> MappedOutput {
     MappedOutput {
         text,
         extension: ".ts".to_string(),
-        mappings: mappings.map(JsonValue).unwrap_or_default(),
+        mappings,
         ..MappedOutput::default()
     }
 }
@@ -115,21 +115,21 @@ impl MapperHandler for PrefixedSupplementalHandler {
                         third_start,
                         Feature::ALL,
                     )])
-                    .marshal()?;
-                    let mappings = spanmap::new(&segments).marshal()?;
+                    .tuples();
+                    let mappings = spanmap::new(&segments).tuples();
                     return reply(TransformResult {
                         mapped_output: ts_output(
                             content[..third_start].to_string(),
-                            Some(canonical_mappings),
+                            canonical_mappings,
                         ),
                         supplemental: vec![SupplementalOutput {
-                            mapped_output: ts_output(supplemental_text, Some(mappings)),
+                            mapped_output: ts_output(supplemental_text, mappings),
                         }],
                         ..TransformResult::default()
                     });
                 }
-                let mappings = spanmap::new(&segments).marshal()?;
-                let mut canonical = ts_output("export {};".to_string(), None);
+                let mappings = spanmap::new(&segments).tuples();
+                let mut canonical = ts_output("export {};".to_string(), Vec::new());
                 if p.file_name.contains("folding-duplicate")
                     || p.file_name.contains("codelens-disabled")
                     || p.file_name.contains("codelens-duplicate")
@@ -141,13 +141,13 @@ impl MapperHandler for PrefixedSupplementalHandler {
                         content.len(),
                         Feature::ALL,
                     )])
-                    .marshal()?;
-                    canonical = ts_output(content.to_string(), Some(canonical_mappings));
+                    .tuples();
+                    canonical = ts_output(content.to_string(), canonical_mappings);
                 }
                 reply(TransformResult {
                     mapped_output: canonical,
                     supplemental: vec![SupplementalOutput {
-                        mapped_output: ts_output(supplemental_text, Some(mappings)),
+                        mapped_output: ts_output(supplemental_text, mappings),
                     }],
                     ..TransformResult::default()
                 })
@@ -166,13 +166,13 @@ impl MapperHandler for UnmappedFoldingHandler {
         match method {
             contentmapper::METHOD_INITIALIZE => reply(initialize_result("mapper")),
             contentmapper::METHOD_TRANSFORM => {
-                let mappings = spanmap::new(&[]).marshal()?;
+                let mappings = spanmap::new(&[]).tuples();
                 reply(TransformResult {
                     mapped_output: MappedOutput {
                         text: "import \"a\";\nimport \"b\";\n/*\n * generated\n */\nexport {};"
                             .to_string(),
                         extension: ".ts".to_string(),
-                        mappings: JsonValue(mappings),
+                        mappings,
                         ..MappedOutput::default()
                     },
                     ..TransformResult::default()
