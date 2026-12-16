@@ -11,7 +11,7 @@ use std::fs::File as ApiStream;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::TryRecvError;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ts_goport::jsonrpc;
 use ts_goport::lsp::lsproto;
@@ -367,17 +367,22 @@ child_test! {
             lsproto::TEXT_DOCUMENT_HOVER_INFO.new_request_message(Some(hover_id.clone()), hover_params()),
             hover_id,
         );
-        shutdown_and_exit(&client);
-
-        let handled = handled
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
         let position = |method: &str| {
-            handled
-                .iter()
-                .position(|line| line.starts_with(&format!("handled method '{method}'")))
+            let start = format!("handled method '{method}'");
+            let handled = handled
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            handled.iter().position(|line| line.starts_with(&start))
         };
+        shutdown(&client);
+        // The server logs a message after its answer. What it has not written
+        // when `exit` ends it is lost.
+        let end = Instant::now() + Duration::from_mins(1);
+        while position("shutdown").is_none() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        exit(&client);
+
         let did_change = position("textDocument/didChange");
         let shutdown = position("shutdown");
         assert!(
