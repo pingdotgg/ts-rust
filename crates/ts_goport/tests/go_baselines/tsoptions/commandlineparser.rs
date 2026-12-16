@@ -492,9 +492,8 @@ fn create_verify_null_for_non_null_included(
         name: "optionName",
         kind,
         is_ts_config_only: true,
-        category: Some(diag::Backwards_Compatibility),
-        description: Some(diag::Enable_project_compilation),
-        default_value_description: CompilerOptionsValue::Nil,
+        category: Some(&diag::Backwards_Compatibility),
+        description: Some(&diag::Enable_project_compilation),
         ..Default::default()
     })));
     VerifyNull {

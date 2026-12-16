@@ -6,44 +6,26 @@
 //! of an emit (`NodeFactory::with_memory`), else to the memory of the thread
 //! (`heaps.rs`).
 
-use super::ast_generated::{CLASS, LITERAL_TEXT, NAME_FIRST, PARAMS, SLOTS, TYPE_FIRST, WALK};
+use super::ast_generated::*;
 use super::heaps;
 use super::node::{HEADER, LIST_NODES, NodeBits};
 use super::source_file::set_factory_file;
 use crate::frontend::parser::SourceFileParseOptions;
 use crate::prelude::*;
+use crate::printer::EmitContext;
 use goport_cell::heap::raw;
-use goport_cell::list::{Scalar, Str};
+use goport_cell::list::{List, Scalar, Str};
 use std::cell::Cell;
+use std::rc::Weak;
 use std::sync::Arc;
-
-// Go: ast/ast.go:62 NodeFactoryHooks
-/// Go `ast.NodeFactoryHooks`. The printer's `EmitContext` sets them.
-#[derive(Clone, Default)]
-pub struct NodeFactoryHooks {
-    /// Hooks the creation of a node.
-    pub on_create: Option<Rc<dyn Fn(Node)>>,
-    /// Hooks the updating of a node: `(updated, original)`.
-    pub on_update: Option<Rc<dyn Fn(Node, Node)>>,
-    /// Hooks the cloning of a node: `(updated, original)`.
-    pub on_clone: Option<Rc<dyn Fn(Node, Node)>>,
-}
-
-impl std::fmt::Debug for NodeFactoryHooks {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("NodeFactoryHooks")
-            .field("on_create", &self.on_create.is_some())
-            .field("on_update", &self.on_update.is_some())
-            .field("on_clone", &self.on_clone.is_some())
-            .finish()
-    }
-}
 
 // Go: ast/ast.go:70 NodeFactory
 /// Go `ast.NodeFactory`.
 #[derive(Default)]
 pub struct NodeFactory {
-    hooks: NodeFactoryHooks,
+    /// The emit context of this factory. Its `on_update` and `on_clone` are Go
+    /// `ast.NodeFactoryHooks`: only the printer's `EmitContext` sets hooks.
+    context: Option<Weak<EmitContext>>,
     node_count: Cell<usize>,
     text_count: Cell<usize>,
     /// The memory of the nodes. `None`: that of the thread.
@@ -55,7 +37,7 @@ pub struct NodeFactory {
 impl std::fmt::Debug for NodeFactory {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("NodeFactory")
-            .field("hooks", &self.hooks)
+            .field("has_context", &self.context.is_some())
             .field("node_count", &self.node_count)
             .finish_non_exhaustive()
     }
@@ -74,10 +56,12 @@ impl NodeFactory {
     }
 
     // Go: ast/ast.go:76 NewNodeFactory
+    /// The factory of the emit context `context`.
     #[must_use]
-    pub fn new_with_hooks(hooks: NodeFactoryHooks) -> Self {
+    pub(crate) fn for_context(context: Weak<EmitContext>, memory: Option<NodeMemory>) -> Self {
         Self {
-            hooks,
+            context: Some(context),
+            memory,
             ..Self::default()
         }
     }
@@ -85,9 +69,8 @@ impl NodeFactory {
     /// A factory of synthetic nodes that go to `memory`. They live as long
     /// as the factory, or as the `NodeMemory` that `memory().take()` gives.
     #[must_use]
-    pub fn with_memory(hooks: NodeFactoryHooks, memory: NodeMemory) -> Self {
+    pub fn with_memory(memory: NodeMemory) -> Self {
         Self {
-            hooks,
             memory: Some(memory),
             ..Self::default()
         }
@@ -104,7 +87,7 @@ impl NodeFactory {
     #[must_use]
     pub fn for_file(file: usize) -> Self {
         let owner = u32::try_from(file + 1).expect("a file id is below 2^32");
-        Self::with_memory(NodeFactoryHooks::default(), NodeMemory::with_owner(owner))
+        Self::with_memory(NodeMemory::with_owner(owner))
     }
 
     /// The memory of the nodes that a factory of `for_file` made. After this
@@ -125,8 +108,8 @@ impl NodeFactory {
         self.print_owned.set(true);
     }
 
-    pub(crate) fn hooks(&self) -> &NodeFactoryHooks {
-        &self.hooks
+    fn context(&self) -> Option<Rc<EmitContext>> {
+        self.context.as_ref()?.upgrade()
     }
 
     // Go: ast.go:90 NodeCount
@@ -365,8 +348,9 @@ impl NodeFactory {
             heaps::note_print_node(node);
         }
         add(&self.node_count, 1);
-        if let Some(on_create) = &self.hooks.on_create {
-            on_create(node);
+        if self.context.is_some() {
+            // Go: printer/emitcontext.go:50 onCreate
+            add_node_flags(node, NodeFlags::SYNTHESIZED);
         }
         node
     }
@@ -410,7 +394,7 @@ impl NodeFactory {
     /// A new node of the kind of `node`, with other fields.
     fn updated(&self, node: Node, class: u8, bits: NodeBits, slots: &[u32]) -> Node {
         let updated = self.make_class(node.kind(), class, bits, NodeFlags::NONE, slots);
-        update_node(updated, node, &self.hooks)
+        self.update_node(updated, node)
     }
 
     /// A new node of the kind of `node`, with `slots`, all fields that a
@@ -433,14 +417,28 @@ impl NodeFactory {
         let copy = if is_source_file(node) {
             let copy =
                 self.new_source_file_from(node, node.statement_list(), node.end_of_file_token());
-            update_node(copy, node, &self.hooks)
+            self.update_node(copy, node)
         } else {
             self.copy_with(node, NodeSlots::of(node).words())
         };
-        if let Some(on_clone) = &self.hooks.on_clone {
-            on_clone(copy, node);
+        if let Some(context) = self.context() {
+            context.on_clone(copy, node);
         }
         copy
+    }
+
+    // Go: ast/ast.go:102 updateNode
+    /// Copies `Flags` and `Loc` from `original` to a new `updated` node and
+    /// runs the `OnUpdate` hook.
+    fn update_node(&self, updated: Node, original: Node) -> Node {
+        if updated != original {
+            updated.set_flags(original.flags());
+            set_node_loc(updated, original.loc());
+            if let Some(context) = self.context() {
+                context.on_update(updated, original);
+            }
+        }
+        updated
     }
 }
 
@@ -465,6 +463,83 @@ impl NodeSlots {
     pub(super) fn words(&mut self) -> &mut [u32] {
         &mut self.words[..self.len]
     }
+
+    /// Sets a field, when the kind of `node` has it. `field` is its table in
+    /// `ast_generated.rs`.
+    fn set(&mut self, node: Node, field: &[u8; CLASSES], word: u32) {
+        if let Some(offset) = usize::from(field[node.class()]).checked_sub(HEADER) {
+            self.words[offset / 4] = word;
+        }
+    }
+
+    /// No type parameters, type arguments, type and full signature, and no
+    /// `?` or `!` after the name.
+    pub(super) fn remove_types(&mut self, node: Node) {
+        for field in [
+            &POSTFIX_TOKEN,
+            &TYPE_PARAMETER_LIST,
+            &TYPE_ARGUMENT_LIST,
+            &TYPE,
+            &FULL_SIGNATURE,
+        ] {
+            self.set(node, field, 0);
+        }
+    }
+}
+
+impl NodeFactory {
+    // Go: ast/ast_generated.go UpdateFunctionDeclaration, UpdateFunctionExpression,
+    // UpdateArrowFunction, UpdateMethodDeclaration, UpdateConstructorDeclaration,
+    // UpdateGetAccessorDeclaration, UpdateSetAccessorDeclaration
+    /// The update of a function-like node after its types are erased: no type
+    /// parameters, no type, no full signature and no postfix token. The
+    /// asterisk or the name is not used for a kind that has none.
+    pub fn update_function_like(
+        &self,
+        node: Node,
+        modifiers: ModifierList,
+        asterisk_token: Node,
+        name: Node,
+        parameters: NodeList,
+        body: Node,
+    ) -> Node {
+        let mut slots = NodeSlots::of(node);
+        slots.remove_types(node);
+        slots.set(node, &MODIFIERS, modifiers.bits());
+        slots.set(node, &ASTERISK_TOKEN, asterisk_token.bits());
+        slots.set(node, &NAME, name.bits());
+        slots.set(node, &PARAMETER_LIST, parameters.bits());
+        slots.set(node, &BODY, body.bits());
+        self.update(node, slots.words())
+    }
+
+    // Go: ast/ast_generated.go UpdateClassDeclaration, UpdateClassExpression
+    /// The update of a class. The two kinds have the same fields.
+    pub fn update_class_like(
+        &self,
+        node: Node,
+        modifiers: ModifierList,
+        name: Node,
+        type_parameters: NodeList,
+        heritage_clauses: NodeList,
+        members: NodeList,
+    ) -> Node {
+        self.update_class_declaration(
+            node,
+            modifiers,
+            name,
+            type_parameters,
+            heritage_clauses,
+            members,
+        )
+    }
+
+    /// `node` with other modifiers.
+    pub(super) fn update_modifiers(&self, node: Node, modifiers: ModifierList) -> Node {
+        let mut slots = NodeSlots::of(node);
+        slots.set(node, &MODIFIERS, modifiers.bits());
+        self.update(node, slots.words())
+    }
 }
 
 /// The constructor of the kind of `node` counts a text.
@@ -474,20 +549,6 @@ fn has_text(node: Node) -> bool {
             node.kind(),
             SyntaxKind::Identifier | SyntaxKind::PrivateIdentifier
         )
-}
-
-// Go: ast/ast.go:102 updateNode
-/// Copies `Flags` and `Loc` from `original` to a new `updated` node and runs
-/// the `OnUpdate` hook.
-pub fn update_node(updated: Node, original: Node, hooks: &NodeFactoryHooks) -> Node {
-    if updated != original {
-        updated.set_flags(original.flags());
-        set_node_loc(updated, original.loc());
-        if let Some(on_update) = &hooks.on_update {
-            on_update(updated, original);
-        }
-    }
-    updated
 }
 
 // ── Lists ─────────────────────────────────────────────────────────────
@@ -548,6 +609,118 @@ impl NodeFactory {
     #[must_use]
     pub fn new_node_slice(&self, nodes: &[Node]) -> NodeSlice {
         self.with_heap(|heap| NodeSlice::new(heap, nodes))
+    }
+
+    /// `Nodes::push` of a list.
+    #[inline(never)]
+    fn append(&self, list: List<Node>, node: Node) -> List<Node> {
+        self.with_heap(|heap| list.push(heap, node))
+    }
+
+    /// `Nodes::extend` of a list.
+    #[inline(never)]
+    fn append_all(&self, list: List<Node>, nodes: &[Node]) -> List<Node> {
+        self.with_heap(|heap| nodes.iter().fold(list, |list, &node| list.push(heap, node)))
+    }
+}
+
+/// Go `[]*ast.Node` that `append` grows. The nodes are in the memory of the
+/// factory that `push` gets, so nothing is freed with the value: a `Vec`
+/// costs more code in each function that has one.
+///
+/// It is not `Clone`: a copy would see the nodes of a later `push`.
+#[derive(Debug, Default)]
+pub struct Nodes(List<Node>);
+
+impl Nodes {
+    #[must_use]
+    pub const fn new() -> Self {
+        Self(List::NIL)
+    }
+
+    /// Go `[]*ast.Node{...}`, and Go `slices.Clone`.
+    #[must_use]
+    pub fn of(f: &NodeFactory, nodes: &[Node]) -> Self {
+        Self(f.append_all(List::NIL, nodes))
+    }
+
+    /// Go `core.Filter`.
+    #[must_use]
+    pub fn filter(f: &NodeFactory, nodes: &[Node], keep: &mut dyn FnMut(Node) -> bool) -> Self {
+        let mut kept = Self::new();
+        for &node in nodes {
+            if keep(node) {
+                kept.push(f, node);
+            }
+        }
+        kept
+    }
+
+    /// Go `nodes = append(nodes, node)`.
+    #[inline(always)]
+    pub fn push(&mut self, f: &NodeFactory, node: Node) {
+        self.0 = f.append(self.0, node);
+    }
+
+    /// Go `if node != nil { nodes = append(nodes, node) }`.
+    pub fn push_some(&mut self, f: &NodeFactory, node: Node) {
+        if node.is_some() {
+            self.push(f, node);
+        }
+    }
+
+    /// The result of the visit of one node of a list: a SyntaxList gives its
+    /// children, and nil gives nothing.
+    pub fn push_visited(&mut self, f: &NodeFactory, visited: Node) {
+        if visited.kind() == SyntaxKind::SyntaxList {
+            self.extend(f, &visited.syntax_children());
+        } else {
+            self.push_some(f, visited);
+        }
+    }
+
+    /// Go `nodes = append(nodes, more...)`.
+    #[inline(always)]
+    pub fn extend(&mut self, f: &NodeFactory, more: &[Node]) {
+        self.0 = f.append_all(self.0, more);
+    }
+
+    /// Go `slices.Insert(nodes, 0, node)`.
+    pub fn push_front(&mut self, f: &NodeFactory, node: Node) {
+        let mut nodes = Self::of(f, &[node]);
+        nodes.extend(f, self);
+        *self = nodes;
+    }
+
+    /// Go `nodes = nodes[:0]`.
+    pub fn clear(&mut self) {
+        self.0.clear();
+    }
+}
+
+impl std::ops::Deref for Nodes {
+    type Target = [Node];
+    #[inline]
+    fn deref(&self) -> &[Node] {
+        &self.0
+    }
+}
+
+impl IntoIterator for Nodes {
+    type Item = Node;
+    type IntoIter = NodeSliceIter;
+    #[inline]
+    fn into_iter(self) -> NodeSliceIter {
+        self.0.into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a Nodes {
+    type Item = &'a Node;
+    type IntoIter = std::slice::Iter<'a, Node>;
+    #[inline]
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
     }
 }
 
@@ -620,7 +793,7 @@ impl NodeFactory {
             return node;
         }
         let updated = self.new_source_file_from(node, statements, end_of_file_token);
-        update_node(updated, node, &self.hooks)
+        self.update_node(updated, node)
     }
 
     // Go: ast/ast.go:3042 NewCommentRange

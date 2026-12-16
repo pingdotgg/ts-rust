@@ -1144,8 +1144,10 @@ impl Frames {
     pub(super) fn drop_private_values(&mut self) {
         let left = self.values.take_all();
         self.costs.get_mut().forget();
-        let left = left.iter().flat_map(|left| &left.values);
-        Stats::add_left(left.map(|it| it.place.kind_name()));
+        Stats::add(
+            |stats| &stats.left,
+            left.map_or(0, |left| left.values.len()),
+        );
         if self.has_own_kinds {
             self.values.drop_own();
         }
@@ -1722,17 +1724,16 @@ impl Checker {
     /// read says nothing about the code around it. When it is lost, its errors
     /// can be wrong. It then runs again, and finds the values of the other
     /// thread.
-    // PERF: exact mode has only the test, and calls `run` in place.
     #[inline(always)]
     pub(crate) fn run_statement(&mut self, run: impl Fn(&mut Self)) {
         if self.has_frames() {
-            self.run_shared_statement(run);
+            self.run_shared_statement(&run);
         } else {
             run(self);
         }
     }
 
-    fn run_shared_statement(&mut self, run: impl Fn(&mut Self)) {
+    fn run_shared_statement(&mut self, run: &dyn Fn(&mut Self)) {
         if self.frames.values.is_idle() {
             self.job.keep_changes();
         }
@@ -1826,6 +1827,13 @@ impl Checker {
     #[inline(always)]
     pub(crate) fn low(&self) -> Time {
         self.frames.values.low()
+    }
+
+    /// True when the running computation is not final, by what it has read so
+    /// far.
+    #[inline]
+    pub(crate) fn has_read_unfinished(&self) -> bool {
+        self.has_frames() && self.low() != FINAL
     }
 
     /// `low`, for a cache that is not a fact and ends with its computation. It
@@ -2035,6 +2043,15 @@ impl Checker {
     /// The type of an instantiation, or nil, and the depth of its evaluation.
     #[inline]
     pub(super) fn get_with_depth(&self, key: CacheHashKey) -> (TypeId, u8) {
+        if self.has_frames() {
+            self.get_shared_with_depth(key)
+        } else {
+            self.frames.instantiations.get_own(key)
+        }
+    }
+
+    #[inline(never)]
+    fn get_shared_with_depth(&self, key: CacheHashKey) -> (TypeId, u8) {
         let read = |id| self.read_cost(Instantiation(key, 0), id);
         let known = self.frames.instantiations.get(key, read);
         match known {
