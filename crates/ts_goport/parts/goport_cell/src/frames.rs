@@ -147,11 +147,11 @@ pub struct Group<P> {
 }
 
 /// A computation between `begin` and `end`.
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 struct Running {
     start: Time,
     /// `low` of its caller.
-    outer: Time,
+    outer: Cell<Time>,
     /// The number of private values that are older.
     older: u32,
     /// The mark that `begin` got.
@@ -398,13 +398,18 @@ impl<P: Copy + PartialEq> Frames<P> {
     /// a part of it, also one that runs a statement inside of the cycle: who
     /// takes its value does not run the statement, and does not find the cycle.
     #[cold]
-    pub fn close_cycle(&mut self, time: Time) {
-        self.depends_on(0);
-        for at in (1..self.running.len()).rev() {
-            if self.running[at - 1].start < time {
+    pub fn close_cycle(&self, mut time: Time) {
+        let mut low = self.low.replace(0);
+        for pair in self.running.windows(2).rev() {
+            // A part of the cycle needs an older computation. All parts have
+            // begun in that one, so it is a part, too.
+            if low != 0 {
+                time = time.min(low);
+            }
+            if pair[0].start < time {
                 break;
             }
-            self.running[at].outer = 0;
+            low = pair[1].outer.replace(0);
         }
     }
 
@@ -464,7 +469,7 @@ impl<P: Copy + PartialEq> Frames<P> {
         assert!(self.time < NOTED, "too many computations");
         self.running.push(Running {
             start: self.time,
-            outer: self.low.replace(self.first_low),
+            outer: Cell::new(self.low.replace(self.first_low)),
             older: self.privates.len() as u32,
             mark,
             code,
@@ -522,16 +527,17 @@ impl<P: Copy + PartialEq> Frames<P> {
         }
     }
 
-    /// True when the running computation is inside of another one of the same
-    /// place (`begin_place`).
+    /// The start of the computation of the same place that the running one is
+    /// inside of (`begin_place`).
     #[inline]
     #[must_use]
-    pub fn is_in_itself(&self) -> bool {
-        self.running.split_last().is_some_and(|(running, around)| {
-            running.code != 0
-                && self.marks[place_mark(running.code)] > 1
-                && around.iter().any(|outer| outer.code == running.code)
-        })
+    pub fn in_itself_since(&self) -> Option<Time> {
+        let (running, around) = self.running.split_last()?;
+        if running.code == 0 || self.marks[place_mark(running.code)] < 2 {
+            return None;
+        }
+        let outer = around.iter().rfind(|outer| outer.code == running.code);
+        outer.map(|outer| outer.start)
     }
 
     /// The computation that has begun now is a part of an outer one of the
@@ -593,7 +599,7 @@ impl<P: Copy + PartialEq> Frames<P> {
     pub fn end_unread(&mut self) {
         debug_assert!(self.is_unread(), "it has read unfinished state");
         let running = self.pop_final();
-        self.low.set(running.outer);
+        self.low.set(running.outer.get());
     }
 
     /// `end_unread`, also when it has notes (`low` is `FINAL`).
@@ -625,9 +631,9 @@ impl<P: Copy + PartialEq> Frames<P> {
         }
         let has_notes = notes.last().is_some_and(|&(time, _)| time >= running.start);
         let outer = if has_notes {
-            running.outer.min(NOTED)
+            running.outer.get().min(NOTED)
         } else {
-            running.outer
+            running.outer.get()
         };
         self.low.replace(outer)
     }
@@ -656,7 +662,7 @@ impl<P: Copy + PartialEq> Frames<P> {
             self.depends_on(low);
             return None;
         }
-        self.take(running, low)
+        self.take(&running, low)
     }
 
     /// The running computation ends. All threads see its value, so its caller
@@ -676,7 +682,7 @@ impl<P: Copy + PartialEq> Frames<P> {
         if made.is_empty() {
             return None;
         }
-        self.take(running, low)
+        self.take(&running, low)
     }
 
     /// True when the running computation depends on nothing but itself, and no
@@ -719,7 +725,7 @@ impl<P: Copy + PartialEq> Frames<P> {
     /// See `start`.
     pub fn lose_running(&mut self) -> u32 {
         let running = self.pop();
-        self.low.set(running.outer);
+        self.low.set(running.outer.get());
         self.leave_nothing(running.start, running.older as usize);
         running.mark
     }
@@ -813,8 +819,8 @@ impl<P: Copy + PartialEq> Frames<P> {
     /// Takes the private values of `running` out of the list. Those that depend
     /// on something before its start stay there: a statement inside of it has
     /// left them, or the computation depends on it (`low`).
-    fn take(&mut self, running: Running, low: Time) -> Option<Group<P>> {
-        let Running { start, mark, .. } = running;
+    fn take(&mut self, running: &Running, low: Time) -> Option<Group<P>> {
+        let Running { start, mark, .. } = *running;
         let older = running.older as usize;
         let mut values = Vec::with_capacity(self.privates.len() - older);
         while self.privates.len() > older {
@@ -907,7 +913,7 @@ impl<P: Copy + PartialEq> Frames<P> {
             && running.is_some_and(|running| running.older as usize == self.privates.len());
         if is_quiet {
             let running = self.pop();
-            self.low.set(running.outer);
+            self.low.set(running.outer.get());
             self.first_low = statement.first_low;
             self.mixed = statement.mixed;
             self.lost = statement.lost;
@@ -953,7 +959,7 @@ impl<P: Copy + PartialEq> Frames<P> {
         // value that was made in it: `low` lowers theirs. But a statement
         // inside can have left values that depend on this one, and `low` does
         // not say so.
-        match self.take(running, low) {
+        match self.take(&running, low) {
             Some(group) => Ended::Group(group),
             None => Ended::Final,
         }
@@ -996,12 +1002,12 @@ impl<P: Copy + PartialEq> Frames<P> {
         self.notes.get_mut().clear();
         let all = Running {
             start: 0,
-            outer: FINAL,
+            outer: Cell::new(FINAL),
             older: 0,
             mark: 0,
             code: 0,
         };
-        self.take(all, FINAL)
+        self.take(&all, FINAL)
     }
 
     /// No computation runs.
@@ -1142,11 +1148,12 @@ impl<P: Copy + PartialEq> Frames<P> {
         (self.find(code)).is_some_and(|at| self.privates[at].unfinished)
     }
 
-    /// True when the place has a mark that was set before `time`.
+    /// When the place got the mark that it has, if that was before `time`. Who
+    /// reads a mark of a cycle is never final, so that one does not count.
     #[must_use]
-    pub fn has_mark_before(&self, code: u64, time: Time) -> bool {
-        let private = self.find(code).map(|at| &self.privates[at]);
-        private.is_some_and(|private| private.unfinished && private.low < time)
+    pub fn mark_before(&self, code: u64, time: Time) -> Option<Time> {
+        let private = &self.privates[self.find(code)?];
+        (private.unfinished && (1..time).contains(&private.low)).then_some(private.low)
     }
 
     /// The place has no private value any more, for the running computation.

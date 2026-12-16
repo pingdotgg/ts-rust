@@ -220,8 +220,8 @@ pub(crate) fn answer_in_job<R>(
     if worker_index().is_none() || !uses_store() {
         return answer;
     }
-    let others = with_worker_checker(|checker| {
-        if std::mem::take(&mut checker.cycle_decides) && checker.job.outputs().others.is_empty() {
+    let mut others = with_worker_checker(|checker| {
+        if std::mem::take(&mut checker.cycle_decides) && checker.job.outputs().others.0.is_empty() {
             // Also with `noCheck`: it enters the cycles at other places.
             fast_check::check_backwards(checker, file, |checker, file| {
                 checker.get_diagnostics_exported(&context::background(), file)
@@ -229,19 +229,17 @@ pub(crate) fn answer_in_job<R>(
         }
         std::mem::take(&mut checker.job.outputs().others)
     });
-    for mut other in others {
+    for other in &mut others.0 {
         let swap = |other: &mut Checker| with_worker_checker(|mine| std::mem::swap(mine, other));
-        swap(&mut other);
+        swap(other);
         let (again, _) = with_lookups(&work);
-        swap(&mut other);
-        with_worker_checker(|checker| {
-            let has_sign = other.limit_decides.get() || other.first_file_decides;
-            if !is_same(&answer, &again) || has_sign && other.has_frames() {
-                checker.first_file_decides = true;
-            }
-            checker.job.outputs().others.push(other);
-        });
+        swap(other);
+        let has_sign = other.limit_decides.get() || other.first_file_decides;
+        if !is_same(&answer, &again) || has_sign && other.has_frames() {
+            with_worker_checker(|checker| checker.first_file_decides = true);
+        }
     }
+    with_worker_checker(|checker| checker.job.outputs().others = others);
     answer
 }
 
