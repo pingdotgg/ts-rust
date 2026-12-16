@@ -63,6 +63,9 @@ pub struct FlowState {
     pub steps: i32,
     pub shared_flow_start: i32,
     pub reduce_labels: Vec<FlowReduceLabelData>,
+    /// PORT: not in Go. The type at a node that this walk visited before it
+    /// started (`flow_skip::Skip`), for its next visit.
+    known: (FlowNodeId, FlowType),
 }
 
 impl FlowState {
@@ -85,6 +88,7 @@ impl Default for FlowState {
             steps: 0,
             shared_flow_start: 0,
             reduce_labels: Vec::new(),
+            known: Default::default(),
         }
     }
 }
@@ -129,23 +133,27 @@ impl Checker {
         }
         self.flow_invocation_count += 1;
         // PERF: a walk that can only return the declared type and makes
-        // nothing is skipped (flow_skip.rs). P1: no explicit flow node.
-        // P3: declared == initial, not auto.
-        let evolved_type = if !explicit_flow_node
+        // nothing is skipped, or its first part (flow_skip.rs). P1: no
+        // explicit flow node. P3: declared == initial, not auto.
+        let skip = if !explicit_flow_node
             && (initial_type.is_nil() || initial_type == declared_type)
             && declared_type != self.auto_type
             && declared_type != self.auto_array_type
-            && self.flow_skip_test(reference, declared_type, flow_container, flow_node)
         {
-            declared_type
+            self.flow_skip_test(reference, declared_type, flow_container, flow_node)
         } else {
-            self.flow_walk(
+            None
+        };
+        let evolved_type = match skip {
+            Some(skip) if skip.node.is_nil() => declared_type,
+            _ => self.flow_walk(
                 reference,
                 declared_type,
                 initial_type,
                 flow_container,
                 flow_node,
-            )
+                skip,
+            ),
         };
         // When the reference is 'x' in an 'x.length', 'x.push(value)', 'x.unshift(value)' or x[n] = value' operation,
         // we give type 'any[]' to 'x' instead of using the type determined by control flow analysis such that operations
@@ -184,6 +192,7 @@ impl Checker {
         initial_type: TypeId,
         flow_container: Node,
         flow_node: FlowNodeId,
+        skip: Option<crate::checker::flow_skip::Skip>,
     ) -> TypeId {
         let mut f = FlowState {
             reference,
@@ -197,9 +206,23 @@ impl Checker {
             shared_flow_start: self.shared_flows.len() as i32,
             ..FlowState::default()
         };
-        let evolved_type = self.get_type_at_flow_node(&mut f, flow_node).t;
+        let mut evolved_type = TypeId::NIL;
+        if let Some(skip) = skip {
+            f.depth = skip.nest as i32;
+            let t = self.get_type_at_flow_node(&mut f, skip.node);
+            evolved_type = t.t;
+            f.depth = 0;
+            f.known = (skip.node, t);
+        }
+        // Go's walk returns the declared type at each label on its way.
+        if evolved_type != declared_type {
+            evolved_type = self.get_type_at_flow_node(&mut f, flow_node).t;
+        }
         self.shared_flows.truncate(f.shared_flow_start as usize);
-        if f.steps >= crate::checker::flow_skip::MIN_STEPS as i32 && evolved_type == declared_type {
+        if f.steps >= crate::checker::flow_skip::MIN_STEPS as i32
+            && evolved_type == declared_type
+            && f.initial_type == declared_type
+        {
             self.flow_skip_count(flow_node, f.steps as u32);
         }
         evolved_type
@@ -237,12 +260,15 @@ impl Checker {
                     flow = flow.next();
                     continue;
                 }
-                t = self.get_type_at_flow_assignment(f, flow);
+                if f.known.0 == flow {
+                    t = std::mem::take(&mut f.known).1;
+                } else {
+                    t = self.get_type_at_flow_assignment(f, flow);
+                }
                 if t.is_nil() {
                     flow = flow.next();
                     continue;
                 }
-                f.steps = FlowState::MET;
             } else if flags.intersects(FlowFlags::CALL) {
                 t = self.get_type_at_flow_call(f, flow);
                 if t.is_nil() {
@@ -622,6 +648,11 @@ impl Checker {
                     t: self.unreachable_never_type,
                     incomplete: false,
                 };
+            }
+            // PERF: `isString(x);` says nothing here. A type that is
+            // resolved now can become `never`.
+            if self.effects_lookups == 0 && signature.resolved_return_type().is_some() {
+                flow.set_has_no_effects(self.flow_bit);
             }
         }
         FlowType::default()
