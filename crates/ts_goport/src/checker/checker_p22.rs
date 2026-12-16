@@ -776,14 +776,8 @@ impl Checker {
             t = self.get_return_type_from_annotation(declaration);
             if t.is_nil() {
                 if !node_is_missing(declaration.body()) {
-                    // The check in the context can find the type in another way
-                    // (`assign_contextual_types`), so it is not final before.
-                    if self.has_frames()
-                        && (is_function_expression_or_arrow_function(declaration)
-                            || is_object_literal_method(declaration))
-                        && self.get(ContextChecked(declaration)) == NodeCheckFlags::NONE
-                    {
-                        self.never_final();
+                    if self.has_frames() {
+                        self.wait_for_context(declaration);
                     }
                     t = self.get_return_type_from_body(declaration, CheckMode::NORMAL);
                 } else {
@@ -826,6 +820,18 @@ impl Checker {
             t = self.any_type;
         }
         self.finish_first(frame, sig.resolved_return_type(), t)
+    }
+
+    /// The check of a function in its context can find the return type in
+    /// another way (`assign_contextual_types`), so the type is not final before.
+    #[inline(never)]
+    fn wait_for_context(&mut self, declaration: Node) {
+        if (is_function_expression_or_arrow_function(declaration)
+            || is_object_literal_method(declaration))
+            && self.get(ContextChecked(declaration)) == NodeCheckFlags::NONE
+        {
+            self.never_final();
+        }
     }
 
     // Go: checker/checker.go:20487 getNonCircularReturnTypeOfSignature
