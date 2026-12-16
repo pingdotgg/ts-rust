@@ -1012,6 +1012,9 @@ impl Checker {
             if n.inference_priority != InferencePriority::CIRCULARITY {
                 if is_unsure {
                     n.inference_priority |= InferencePriority::UNSURE;
+                    if expanding_flags.intersects(ExpandingFlags::BY_CREATOR) {
+                        n.inference_priority |= InferencePriority::BY_CREATOR;
+                    }
                 } else if expanding_flags.is_only_here() {
                     n.inference_priority |= InferencePriority::ONLY_HERE;
                 }
@@ -1084,9 +1087,9 @@ impl Checker {
         if n.guessed.is_some() {
             // `infer_in_doubt` sees the change.
         } else if n.expanding_flags.is_unsure() {
-            self.order_is_open();
+            self.order_is_open(n.expanding_flags.intersects(ExpandingFlags::BY_CREATOR));
         } else if n.expanding_flags.is_only_here() {
-            self.never_final();
+            self.own_order_decides();
         }
         self.clear_cached_inferences(n.inferences);
     }
@@ -1527,10 +1530,11 @@ impl Checker {
                 if !unmatched.is_empty() {
                     if lowest_priority.intersects(InferencePriority::UNSURE) {
                         if n.guessed.is_none() {
-                            self.order_is_open();
+                            let by_creator = InferencePriority::BY_CREATOR;
+                            self.order_is_open(lowest_priority.intersects(by_creator));
                         }
                     } else if lowest_priority.intersects(InferencePriority::ONLY_HERE) {
-                        self.never_final();
+                        self.own_order_decides();
                     }
                     let union = self.get_union_type(&unmatched);
                     self.infer_from_types(n, union, naked_type_variable);

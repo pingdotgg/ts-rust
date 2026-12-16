@@ -279,6 +279,12 @@ impl Checker {
             .type_resolutions
             .split_last()
             .expect("cycle of nothing");
+        if last.property_name != TypeSystemPropertyName::RESOLVED_BASE_CONSTRAINT {
+            let what = |it: &TypeResolution| (it.target, it.property_name);
+            for resolution in &self.type_resolutions[start..] {
+                self.note_first(what(resolution), what(&self.type_resolutions[start]));
+            }
+        }
         let decides = match last.property_name {
             // All base constraints of a cycle get the same answer.
             TypeSystemPropertyName::RESOLVED_BASE_CONSTRAINT => false,

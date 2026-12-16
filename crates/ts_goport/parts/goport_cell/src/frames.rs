@@ -213,6 +213,8 @@ pub struct Frames<P> {
     first_low: Time,
     /// See `reads`.
     reads: Cell<u64>,
+    /// `get` has read the mark of a cycle (`take_circle`).
+    has_circle: Cell<bool>,
     /// The start of the newest computation.
     time: Time,
     /// `time` when a cache got its last value that is not final.
@@ -279,6 +281,7 @@ impl<P: Copy + PartialEq> Frames<P> {
             read_loop: Cell::new(FINAL),
             first_low: FINAL,
             reads: Cell::new(0),
+            has_circle: Cell::new(false),
             time: if on { 0 } else { FINAL },
             cached: Cell::new(0),
             running: Vec::new(),
@@ -1118,10 +1121,29 @@ impl<P: Copy + PartialEq> Frames<P> {
             && let private = &self.privates[at]
             && private.value != 0
         {
+            if private.is_cycle {
+                self.has_circle.set(true);
+            }
             self.depends_on(if private.is_cycle { 0 } else { private.low });
             return private.value;
         }
         self.get_own(code)
+    }
+
+    /// The last `get` was for `code`. When it has read the mark of a cycle
+    /// (`put_unfinished`), the running computation has closed a circle: the codes
+    /// of the computations in it, newest first, without the one of the mark.
+    // PERF: rare, so `get` has only a flag.
+    #[inline]
+    pub fn take_circle(&self, code: u64) -> Option<impl Iterator<Item = u64>> {
+        if !self.has_circle.take() {
+            return None;
+        }
+        let at = self.find(code)?;
+        let is_older = |running: &Running| running.older as usize <= at;
+        let since = self.running.partition_point(is_older);
+        let codes = self.running[since..].iter().rev().map(|it| it.code);
+        Some(codes.filter(|&code| code != 0))
     }
 
     /// As `get`, for the computation that has set the mark of the place. It
