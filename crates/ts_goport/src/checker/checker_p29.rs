@@ -32,13 +32,8 @@ impl Checker {
     }
 
     // Go: checker/checker.go:26657 getIntersectionTypeEx
-    // PORT: Go `orderedSet[*Type]` is a stack `TypeSet` here. It keeps
-    // insertion order, and `contains` and `push` are Go `contains` and `add`
-    // (checker/utilities.go:963, :971). Go `add` appends with no duplicate
-    // test: each caller tests `contains` or a flag first
-    // (addTypeToIntersection, checker.go:26882 and :26865). Intersections
-    // are small, so a linear `contains` is cheaper than a hash set. The
-    // reductions below change the set in place, and `new_intersection_type`
+    // PORT: Go `orderedSet[*Type]` is an `OrderedSet` on the stack. The
+    // reductions below change its list in place, and `new_intersection_type`
     // copies it only when it creates the type.
     pub fn get_intersection_type_ex(
         &mut self,
@@ -46,8 +41,9 @@ impl Checker {
         flags: IntersectionFlags,
         alias: TypeAliasId,
     ) -> TypeId {
-        let mut type_set = TypeSet::with_capacity(types.len());
-        let includes = self.add_types_to_intersection(&mut type_set, TypeFlags::NONE, types);
+        let mut set = OrderedSet::with_capacity(types.len());
+        let includes = self.add_types_to_intersection(&mut set, TypeFlags::NONE, types);
+        let mut type_set = set.values;
         let mut object_flags = ObjectFlags::NONE;
         // An intersection type is considered empty if it contains
         // the type never, or
@@ -352,7 +348,7 @@ impl Checker {
     // Go: checker/checker.go:26852 addTypesToIntersection
     pub fn add_types_to_intersection(
         &mut self,
-        type_set: &mut TypeSet,
+        type_set: &mut OrderedSet,
         mut includes: TypeFlags,
         types: &[TypeId],
     ) -> TypeFlags {
@@ -366,7 +362,7 @@ impl Checker {
     // Go: checker/checker.go:26859 addTypeToIntersection
     pub fn add_type_to_intersection(
         &mut self,
-        type_set: &mut TypeSet,
+        type_set: &mut OrderedSet,
         mut includes: TypeFlags,
         mut t: TypeId,
     ) -> TypeFlags {
@@ -377,10 +373,9 @@ impl Checker {
         if self.is_empty_anonymous_object_type(t) {
             if !includes.intersects(TypeFlags::INCLUDES_EMPTY_OBJECT) {
                 includes |= TypeFlags::INCLUDES_EMPTY_OBJECT;
-                // Go `typeSet.add(t)`: the checker's `orderedSet.add`
-                // appends with no duplicate test. The flag test above keeps
-                // a second empty object out.
-                type_set.push(t);
+                // `add` has no duplicate test. The flag test above keeps a
+                // second empty object out.
+                type_set.add(t);
             }
         } else {
             if flags.intersects(TypeFlags::ANY_OR_UNKNOWN) {
@@ -395,14 +390,14 @@ impl Checker {
                     includes |= TypeFlags::INCLUDES_MISSING_TYPE;
                     t = self.undefined_type;
                 }
-                if !type_set.contains(&t) {
+                if !type_set.contains(t) {
                     if t.flags().intersects(TypeFlags::UNIT) && includes.intersects(TypeFlags::UNIT)
                     {
                         // We have seen two distinct unit types which means we should reduce to an
                         // empty intersection. Adding TypeFlags.NonPrimitive causes that to happen.
                         includes |= TypeFlags::NON_PRIMITIVE;
                     }
-                    type_set.push(t);
+                    type_set.add(t);
                 }
             }
             includes |= flags & TypeFlags::INCLUDES_MASK;
