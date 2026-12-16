@@ -174,11 +174,11 @@ const MOST_TYPES: u32 = 8_000;
 /// they take less time than a check of the whole program as Go does.
 ///
 /// Each of them makes the types of the declaration files that it needs. When
-/// these are almost the whole program, one such check takes as long as all four
-/// checkers of Go, so there is none.
+/// these are almost the whole program, one such check can take as long as all
+/// four checkers of Go. So only small ones fit then.
 fn most_work(checked: u64, all: u64) -> u64 {
     if checked * 8 < all {
-        return 0;
+        return all / 8;
     }
     500_000 + 2 * all
 }
