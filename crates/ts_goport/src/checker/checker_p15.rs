@@ -1802,6 +1802,9 @@ impl Checker {
     /// that `c.error` returns. The stored one has it by then. So Go stores an
     /// equal error again when it comes again, and the sort joins the two.
     pub fn add_diagnostic_then_related(&mut self, mut diagnostic: Diagnostic) {
+        if self.job.has_kept(&diagnostic) {
+            return;
+        }
         let related = std::mem::take(&mut diagnostic.related_information);
         if let Some(stored) = self.add_diagnostic(diagnostic) {
             stored.related_information.extend(related);
