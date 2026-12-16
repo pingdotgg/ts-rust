@@ -99,6 +99,7 @@ impl<V> NameMap<V> {
     pub fn new(heap: &Bump, room: usize) -> Self {
         let map = heap.alloc_bytes(BYTES);
         if room > 0 {
+            check_len(room, 8);
             grow(map, heap, room as u32);
         }
         Self(map, PhantomData)

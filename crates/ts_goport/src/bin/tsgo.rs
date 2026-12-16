@@ -114,8 +114,13 @@ fn main() -> MainResult {
         .name("tsgo".to_string())
         .stack_size(ts_goport::gostd::stack::max_stack_size())
         .spawn(move || {
-            let _ = catch_unwind(AssertUnwindSafe(|| exit(run_main(start))));
-            // Reached only when `run_main` panics. The write drops its
+            let result = catch_unwind(AssertUnwindSafe(|| exit(run_main(start))));
+            // Reached only when `run_main` panics, for example when the lib
+            // files are not beside the executable.
+            if result.is_err_and(|payload| print_go_panic(payload.as_ref())) {
+                exit(EXIT_GO_PANIC);
+            }
+            // The write drops its
             // error, as the panic hook's do: `eprintln!` panics when stderr
             // is a pipe with no reader. A Go panic does not raise SIGPIPE
             // (the runtime drops its write errors), so this keeps exit code
