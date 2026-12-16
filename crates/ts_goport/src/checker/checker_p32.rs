@@ -1255,7 +1255,9 @@ impl Checker {
         // Otherwise, if the containing function is contextually typed by a function type with exactly one call signature
         // and that call signature is non-generic, return statements are contextually typed by the return type of the signature
         let signature = self.get_contextual_signature_for_function_like_declaration(function_decl);
-        if signature.is_some() && !self.is_resolving_return_type_of_signature(signature) {
+        if signature.is_some()
+            && !self.is_resolving_return_type_of_signature(signature, function_decl)
+        {
             let return_type = self.get_return_type_of_signature(signature);
             let function_flags = get_function_flags(function_decl);
             if function_flags.intersects(FunctionFlags::GENERATOR) {
