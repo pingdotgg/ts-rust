@@ -4702,7 +4702,7 @@ fn apply_content_mapper_diagnostic_directives(
     }
     let mut used = vec![false; directives.len()];
     let mut mark_used = |diag: &Diagnostic| -> bool {
-        if diag.file != source_file || !diag.source().is_empty() {
+        if diag.file != source_file || !diag.source().is_empty() || is_hidden_error(diag) {
             return false;
         }
         for (i, directive) in directives.iter().enumerate() {
@@ -4730,6 +4730,14 @@ fn apply_content_mapper_diagnostic_directives(
     filtered
 }
 
+/// The shared store reports the circles also without `noImplicitAny`
+/// (`Checker::reports_circles`). Such an error does not use a directive.
+fn is_hidden_error(diagnostic: &Diagnostic) -> bool {
+    let options = &prog().options;
+    crate::checker::file_job::IMPLICIT_ANY_CODES.contains(&diagnostic.code)
+        && !options.get_strict_option_value(options.no_implicit_any)
+}
+
 // Go: compiler/program.go:1616 getDiagnosticsWithPrecedingDirectives
 // PORT: Go returns a map by line; its iteration order is random and the
 // caller sorts the result later. A `SortedMap` gives a fixed order.
@@ -4755,7 +4763,7 @@ fn get_diagnostics_with_preceding_directives(
     let mut filtered = Vec::with_capacity(diags.len());
     for diagnostic in diags {
         let mut ignore_diagnostic = false;
-        if diagnostic.file != source_file {
+        if diagnostic.file != source_file || is_hidden_error(&diagnostic) {
             filtered.push(diagnostic);
             continue;
         }
