@@ -49,6 +49,7 @@ Results: diffs.jsonl has one line for each difference. raw/<id>.ts is the progra
 reduction, both as one file in the format of TypeScript's test cases (// @option: value, // @filename: name) with the mode
 in the first line. `check` runs such files again, so a directory of them is a regression test.
 A difference is `new` when the main compiler gives Go's answer, `old` when main has the difference too.
+`none-of-go`: Go gives more than one answer, and none of 60 runs gives ours.
 Counted apart, not as a difference: programs for which Go gives two answers (up to 60 runs when no switch explains the
 difference), or stops with a panic, or needs more than 20 seconds, and in the fast modes those where the answer of Go itself
 depends on the number of checkers.
@@ -2136,7 +2137,7 @@ def edit_options(rng, build):
         o.pop("declarationMap", None), o.pop("emitDeclarationOnly", None)
     if rng.random() < 0.3 and not build:
         o["noEmit"] = True
-    o["composite" if build and rng.random() < 0.7 else "incremental"] = True
+    o["composite" if rng.random() < (0.7 if build else 0.15) else "incremental"] = True
     return o
 
 
@@ -3432,7 +3433,7 @@ class Fuzz:
             if rng.random() < 0.2:
                 name = choose(rng, "strict declaration noEmit skipLibCheck noEmitOnError isolatedModules sourceMap declarationMap allowJs noUnusedLocals noCheck composite removeComments".split())
                 again[name] = not o.get(name)
-            args = rng.choice([[], ["--listEmittedFiles"], ["--extendedDiagnostics"], ["--explainFiles"] if many or rng.random() < 0.3 else ["--pretty"]])
+            args = rng.choice([[], ["--listEmittedFiles"], ["--extendedDiagnostics"], ["--singleThreaded"] if many or rng.random() < 0.3 else ["--explainFiles"] if rng.random() < 0.3 else ["--pretty"]])
             if many:  # each project refers to those before it
                 own = {d: {**o, "composite": True, "outDir": f"../out/{d[0]}", **({} if o["module"] == "nodenext" else {"rootDir": "."} if rng.random() < 0.3 else {})} for d in parts}
                 refs = {d: [{"path": "../" + p[0]} for p in parts[:i] if rng.random() < 0.97] for i, d in enumerate(parts)}
@@ -3540,7 +3541,10 @@ class Fuzz:
             found = left
         else:
             st["go unstable"] += 1
-            self.save(program, mode, seed, found, "go-unstable", go)
+            # Ours must be one of the answers of Go. (The order in a trace and the counts have too many forms.)
+            ask = our.state == "ok" and not all(k.startswith(("file .trace", "count", "trace")) for k, _, _ in found)
+            none = ask and self.count("asked " + found[0][0]) <= 60 and all(compare(lab.ask("go", program, mode), our) for _ in range(60))
+            self.save(program, mode, seed, found, "none-of-go" if none else "go-unstable", go)
             return
         if mode == "build" and our.state == "ok":
             # Two projects of one build write the same file, or one reads what the other writes: the time decides, also in Go.
