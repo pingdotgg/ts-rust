@@ -476,7 +476,7 @@ impl Checker {
         List::NIL
     }
 
-    // Go: checker/checker.go:19297 getPropertiesOfUnionOrIntersectionType
+    // Go: checker/checker.go:19421 getPropertiesOfUnionOrIntersectionType
     pub fn get_properties_of_union_or_intersection_type(&mut self, t: TypeId) -> List<SymbolId> {
         let d = t.as_union_or_intersection_type();
         let mut properties = self.get(d.resolved_properties());
@@ -484,9 +484,27 @@ impl Checker {
             let frame = self.begin_fact(d.resolved_properties());
             let mut checked: FlatMap<Name, ()> = FlatMap::default();
             let mut props: Vec<SymbolId> = Vec::new();
-            let t_flags = t.flags();
+            let is_intersection = t.flags().intersects(TypeFlags::INTERSECTION);
             let types = d.types();
-            let has_tables = t_flags.intersects(TypeFlags::INTERSECTION)
+            // Find the constituent type of the union with the fewest properties and no index signature. This type will be used
+            // as the representative for checking properties of the union, as all properties must be present in all constituent types.
+            let mut smallest_type = TypeId::NIL;
+            if !is_intersection {
+                let mut smallest_property_count = 0;
+                for current in types {
+                    if self.get_index_infos_of_type(current).is_empty() {
+                        let count = self.lazy_properties_of_type(current).len();
+                        if smallest_type.is_nil() || count < smallest_property_count {
+                            smallest_type = current;
+                            smallest_property_count = count;
+                            if count == 0 {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            let has_tables = is_intersection
                 && types.into_iter().all(|u| {
                     plain_object_members(u).is_some()
                         && !u.symbol().flags().intersects(SymbolFlags::VALUE_MODULE)
@@ -497,16 +515,19 @@ impl Checker {
                 without_augment: true,
             };
             for (i, current) in types.into_iter().enumerate() {
-                let current_props = self.lazy_properties_of_type(current);
+                if smallest_type.is_some() && current != smallest_type {
+                    continue;
+                }
+                let current_props = self.get_properties_of_type(current);
                 // PORT: room for this constituent's properties up front. A
-                // union usually stops after its first constituent, so the set
-                // and the list grow once.
+                // union mostly has one representative, so the set and the
+                // list grow once.
                 if !has_tables {
                     checked.reserve(current_props.len());
                 }
                 props.reserve(current_props.len());
-                let names = current_props.names();
-                for (k, (prop_name, declared)) in names.zip(current_props.declared()).enumerate() {
+                for mut prop in current_props {
+                    let prop_name = prop.name();
                     // PERF: most names of an intersection are in the table of
                     // one constituent. That property is the property of the
                     // intersection. Go keeps it in the property caches. Here
@@ -520,13 +541,12 @@ impl Checker {
                             let members = u.known_members().layout_members();
                             j != i && members.get(prop_name).is_some()
                         })
-                        && !self.is_declared_by_call(declared)
+                        && !self.is_declared_by_call(prop)
                         && d.property_cache_without_function_property_augment()
                             .get(prop_name)
                             .is_nil()
                         && self.get_private(cached(prop_name)).is_nil()
                     {
-                        let mut prop = self.property_at(current_props, k, declared);
                         if (self.shows_part() && !self.has_frames())
                             || self.augment_filters.all.as_ref().is_none_or(|all| {
                                 augment_filter_has(all, augment_filter_bits(&prop_name))
@@ -540,19 +560,12 @@ impl Checker {
                         let combined_prop = self.get_property_of_union_or_intersection_type_key(
                             t,
                             TableKey::Name(prop_name),
-                            t_flags.intersects(TypeFlags::INTERSECTION), /*skipObjectFunctionPropertyAugment*/
+                            is_intersection, /*skipObjectFunctionPropertyAugment*/
                         );
                         if combined_prop.is_some() {
                             props.push(combined_prop);
                         }
                     }
-                }
-                // The properties of a union type are those that are present in all constituent types, so
-                // we only need to check the properties of the first type without index signature
-                if t_flags.intersects(TypeFlags::UNION)
-                    && self.get_index_infos_of_type(current).is_empty()
-                {
-                    break;
                 }
             }
             properties = self.list_non_nil(&props);
@@ -924,13 +937,16 @@ impl Checker {
         self.get_signatures_of_structured_type(reduced, kind)
     }
 
-    // Go: checker/checker.go:19399 getSignaturesOfStructuredType
+    // Go: checker/checker.go:19592 getSignaturesOfStructuredType
     pub fn get_signatures_of_structured_type(
         &mut self,
         t: TypeId,
         kind: SignatureKind,
     ) -> Span<SignatureId> {
-        if !t.flags().intersects(TypeFlags::STRUCTURED_TYPE) {
+        if !t.flags().intersects(TypeFlags::STRUCTURED_TYPE)
+            || t.object_flags()
+                .intersects(ObjectFlags::MAPPED | ObjectFlags::REVERSE_MAPPED)
+        {
             return List::NIL.all();
         }
         let resolved = self.resolve_structured_type_members(t);
@@ -993,18 +1009,23 @@ impl Checker {
         self.find_applicable_index_info(index_infos, key_type)
     }
 
-    // Go: checker/checker.go:19451 getApplicableIndexInfoForName
+    // Go: checker/checker.go:19644 getApplicableIndexInfoForName
     pub fn get_applicable_index_info_for_name(
         &mut self,
         t: TypeId,
         name: TableKey<'_>,
     ) -> IndexInfoId {
-        if is_late_bound_name(name.text()) {
-            let es_symbol_type = self.es_symbol_type;
-            return self.get_applicable_index_info(t, es_symbol_type);
+        let index_infos = self.get_index_infos_of_type(t);
+        // Most types have no index signatures, so avoid creating a literal type for the name.
+        if index_infos.is_empty() {
+            return IndexInfoId::NIL;
         }
-        let key_type = self.get_string_literal_type(name);
-        self.get_applicable_index_info(t, key_type)
+        let key_type = if is_late_bound_name(name.text()) {
+            self.es_symbol_type
+        } else {
+            self.get_string_literal_type(name)
+        };
+        self.find_applicable_index_info(index_infos, key_type)
     }
 
     // Go: checker/checker.go:19458 findApplicableIndexInfo
