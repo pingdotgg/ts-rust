@@ -743,7 +743,18 @@ impl Checker {
         // *only* place a silent never type is ever generated.
         let assume_true = flow.flags().intersects(FlowFlags::TRUE_CONDITION);
         let non_evolving_type = self.finalize_evolving_array_type(flow_type.t);
-        let narrowed_type = self.narrow_type(f, non_evolving_type, flow.node(), assume_true);
+        let narrowed_type = if flow.flags().intersects(FlowFlags::NON_NULLISH) {
+            let node = skip_outer_expressions(flow.node(), OuterExpressionKinds::OEK_ALL);
+            let present = self.narrow_type_by_optionality(
+                f,
+                non_evolving_type,
+                node,
+                true, /*assumePresent*/
+            );
+            self.narrow_type_by_truthiness(f, present, node, false /*assumeTrue*/)
+        } else {
+            self.narrow_type(f, non_evolving_type, flow.node(), assume_true)
+        };
         if narrowed_type == non_evolving_type {
             return flow_type;
         }
@@ -1634,7 +1645,7 @@ impl Checker {
         narrowed_type
     }
 
-    // Go: checker/flow.go:859 getNarrowedTypeWorker
+    // Go: checker/flow.go:865 getNarrowedTypeWorker
     pub fn get_narrowed_type_worker(
         &mut self,
         mut t: TypeId,
@@ -1718,14 +1729,16 @@ impl Checker {
             // isTypeSubtypeOf); the choice is made inline on `check_derived`.
             c.map_type(outer_t, &mut |c, t| {
                 if c.maybe_type_of_kind(t, TypeFlags::INSTANTIABLE) {
-                    let constraint = c.get_base_constraint_of_type(t);
-                    if constraint.is_nil()
-                        || if check_derived {
-                            c.is_type_derived_from(n, constraint)
-                        } else {
-                            c.is_type_subtype_of(n, constraint)
-                        }
-                    {
+                    let mut constraint = c.get_base_constraint_of_type(t);
+                    if constraint.is_nil() {
+                        constraint = c.unknown_type;
+                    }
+                    let is_related = if check_derived {
+                        c.is_type_derived_from(n, constraint)
+                    } else {
+                        c.is_type_subtype_of(n, constraint)
+                    };
+                    if is_related {
                         return c.get_intersection_type(&[t, n]);
                     }
                 }

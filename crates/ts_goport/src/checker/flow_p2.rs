@@ -1099,7 +1099,7 @@ impl Checker {
             || export_symbol.declarations().contains(&target)
     }
 
-    // Go: checker/flow.go:1597 isMatchingReference
+    // Go: checker/flow.go:1603 isMatchingReference
     pub fn is_matching_reference(&mut self, source: Node, target: Node) -> bool {
         let target_kind = target.kind();
         match target_kind {
@@ -1206,12 +1206,7 @@ impl Checker {
             | SyntaxKind::SatisfiesExpression => {
                 return self.is_matching_reference(source.expression(), target);
             }
-            // PERF: for a property access `source` and a target that is not
-            // an access expression, every Go test below is false, and the
-            // Go `getAccessedPropertyName(source)` only reads the name. An
-            // element access `source` keeps the Go path: its name lookup can
-            // resolve symbols and types.
-            SyntaxKind::PropertyAccessExpression
+            SyntaxKind::PropertyAccessExpression | SyntaxKind::ElementAccessExpression
                 if !matches!(
                     target_kind,
                     SyntaxKind::PropertyAccessExpression | SyntaxKind::ElementAccessExpression
@@ -1229,15 +1224,11 @@ impl Checker {
             SyntaxKind::PropertyAccessExpression | SyntaxKind::ElementAccessExpression => {
                 let (source_property_name, ok) = self.get_accessed_property_name(source);
                 if ok {
-                    if is_access_expression(target) {
-                        let (target_property_name, ok) = self.get_accessed_property_name(target);
-                        if ok {
-                            return target_property_name == source_property_name
-                                && self.is_matching_reference(
-                                    source.expression(),
-                                    target.expression(),
-                                );
-                        }
+                    let (target_property_name, ok) = self.get_accessed_property_name(target);
+                    if ok {
+                        return target_property_name == source_property_name
+                            && self
+                                .is_matching_reference(source.expression(), target.expression());
                     }
                 }
                 if is_element_access_expression(source) && is_element_access_expression(target) {

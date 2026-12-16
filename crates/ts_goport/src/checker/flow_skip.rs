@@ -319,7 +319,21 @@ struct Scan {
 }
 
 impl Scan {
-    /// Go `narrowType` (flow.go:377) on `e` at alias depth `d`.
+    /// Go `getTypeAtFlowCondition` (flow.go:354) after the walk of the
+    /// antecedent.
+    fn condition(&mut self, flow: FlowNodeId) {
+        let flags = flow.flags();
+        if flags.intersects(FlowFlags::NON_NULLISH) {
+            // narrowTypeByOptionality (flow.go:421) has the events of
+            // narrowTypeByTruthiness.
+            let node = skip_outer_expressions(flow.node(), OuterExpressionKinds::OEK_ALL);
+            self.t(node, false);
+        } else {
+            self.n(flow.node(), flags.intersects(FlowFlags::TRUE_CONDITION), 0);
+        }
+    }
+
+    /// Go `narrowType` (flow.go:383) on `e` at alias depth `d`.
     fn n(&mut self, e: Node, at: bool, d: u8) {
         let parent = e.parent();
         if is_expression_of_optional_chain_root(e)
@@ -553,8 +567,7 @@ impl Checker {
             strict: self.strict_null_checks,
             out: std::mem::take(&mut self.flow_skip.events),
         };
-        let assume_true = flow.flags().intersects(FlowFlags::TRUE_CONDITION);
-        scan.n(flow.node(), assume_true, 0);
+        scan.condition(flow);
         if let Some(mentions) = self.mentions_of(&scan.out) {
             flow.set_mentions(self.flow_bit, mentions);
         }
@@ -1146,7 +1159,7 @@ impl FileIndex {
                 cand.call = flow.node();
                 continue;
             } else if flags.intersects(FlowFlags::CONDITION) {
-                scan.n(flow.node(), flags.intersects(FlowFlags::TRUE_CONDITION), 0);
+                scan.condition(flow);
             } else {
                 scan.switch(flow.node());
             }
@@ -2091,7 +2104,7 @@ mod tests {
         let result = crate::program::with_type_checker_for_file(file, move |checker| {
             checker.flow_skip.verify.is_on = true;
             // A late checker of the test process has no bit of its own.
-            checker.flow_bit = crate::ast::checker_bit(19);
+            checker.flow_bit = crate::ast::checker_bit(18);
             let ctx = crate::gostd::context::background();
             let codes: Vec<i32> = checker
                 .get_diagnostics(&ctx, file, false)
