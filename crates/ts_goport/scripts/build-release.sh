@@ -4,7 +4,8 @@
 #
 # usage: build-release.sh <out-dir> [<target>]
 #   target  default: the host; on Linux <cpu>-unknown-linux-musl, static and at a fixed address, so it starts on any Linux;
-#           on Windows <cpu>-pc-windows-gnullvm. With RELEASE_PROFILES a Linux host can build a Windows target too.
+#           on Windows <cpu>-pc-windows-gnullvm. With RELEASE_PROFILES a Linux host can build a Windows target too, but not with
+#           the profiles of a Windows host: cargo hashes the path of a crate with its separator, so the symbol names differ.
 # Writes <out-dir>/bin/tsgo (stripped, with the lib files next to it), bin/BUILD.txt, tsgo.unstripped, the profiles
 # (ir.profdata, tiers.csv; Linux: cs.profdata) and the build logs.
 #
