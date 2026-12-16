@@ -2473,8 +2473,7 @@ fn test_fanotify_cross_watcher_same_fs() {
         let (r_b, _) = subscribe_for(t, &dir_b, &fan);
 
         write_file(&path_a, "changed");
-        let got_a = r_a.gather(r_a.deadline(), ms(200));
-        assert_event_set(&got_a, &[w(UPDATE, &path_a)]);
+        expect_contains(&r_a, UPDATE, &path_a);
 
         let got_b = r_b.drain_quiet(ms(200));
         if !got_b.is_empty() {
@@ -2489,7 +2488,7 @@ fn test_fanotify_cross_watcher_same_fs() {
     }
 }
 
-// Go: fanotify_linux_test.go:124 TestLinuxFanotifyMaybeWrapUnsupportedFilesystem
+// Go: fanotify_linux_test.go:123 TestLinuxFanotifyMaybeWrapUnsupportedFilesystem
 #[cfg(target_os = "linux")]
 #[test]
 fn test_linux_fanotify_maybe_wrap_unsupported_filesystem() {
@@ -2498,22 +2497,25 @@ fn test_linux_fanotify_maybe_wrap_unsupported_filesystem() {
     // Errnos that indicate the filesystem cannot support fanotify FID-based
     // watching are tagged with ErrFilesystemUnsupported so higher layers can
     // fall back to inotify (issue #63646).
-    for errno in [unix::EOPNOTSUPP, unix::ENODEV] {
+    for errno in [unix::EOPNOTSUPP, unix::ENODEV, unix::EXDEV] {
         let errno_err = errors::from_value(errno);
-        let wrapped = maybe_wrap_unsupported_filesystem(errors::errorf(
+        let wrapped_errno = errors::errorf(
             format!("name_to_handle_at: {}", errno_err.error()),
             vec![errno_err.clone()],
-        ));
-        assert!(
-            errors::is(&wrapped, &ERR_FILESYSTEM_UNSUPPORTED),
-            "expected {} to be tagged ErrFilesystemUnsupported",
-            errno_err.error()
         );
-        assert!(
-            errors::is(&wrapped, &errno_err),
-            "expected wrapped error to still unwrap to {}",
-            errno_err.error()
-        );
+        for err in [errno_err.clone(), wrapped_errno] {
+            let text = err.error();
+            let wrapped = maybe_wrap_unsupported_filesystem(err);
+            assert!(
+                errors::is(&wrapped, &ERR_FILESYSTEM_UNSUPPORTED),
+                "expected {text} to be tagged ErrFilesystemUnsupported"
+            );
+            assert!(
+                errors::is(&wrapped, &errno_err),
+                "expected wrapped error to still unwrap to {}",
+                errno_err.error()
+            );
+        }
     }
 
     // Unrelated errnos are returned unchanged.

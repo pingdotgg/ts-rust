@@ -30,6 +30,7 @@ pub const ENOENT: Errno = Errno(0x2);
 pub const EINTR: Errno = Errno(0x4);
 pub const EBADF: Errno = Errno(0x9);
 pub const EACCES: Errno = Errno(0xd);
+pub const EXDEV: Errno = Errno(0x12);
 pub const ENODEV: Errno = Errno(0x13);
 pub const ENOTDIR: Errno = Errno(0x14);
 pub const EINVAL: Errno = Errno(0x16);
