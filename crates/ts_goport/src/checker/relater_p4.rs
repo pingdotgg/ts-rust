@@ -1,3 +1,4 @@
+use crate::checker::failed_parts::{FailedPart, FailedParts};
 #[cfg(debug_assertions)]
 use crate::checker::recheck::Call;
 use crate::prelude::*;
@@ -446,6 +447,35 @@ impl Checker {
         target
     }
 
+    /// Is the distributive constraint of `source` related to `target`? This job
+    /// takes `source` as having none (`is_restrictive_in_job`). None: that takes
+    /// too long.
+    fn is_constraint_related(
+        &mut self,
+        r: &Rc<RefCell<Relater>>,
+        source: TypeId,
+        target: TypeId,
+    ) -> Option<bool> {
+        let is_union = target.flags().intersects(TypeFlags::UNION);
+        if is_union && self.job_order.unrelated.contains(&(source, target)) {
+            return Some(false);
+        }
+        let most = match is_union {
+            true => shared_rules::WORK_OF_UNION,
+            false => shared_rules::WORK_OF_ONE,
+        };
+        let is_related = self.guess(most, |c| {
+            let constraint = c.get_distributive_constraint(source);
+            let recursion = RecursionFlags::SOURCE;
+            constraint.is_some()
+                && c.is_related_to(r, constraint, target, recursion, false) != Ternary::FALSE
+        });
+        if is_union && is_related == Some(false) {
+            self.job_order.unrelated.insert((source, target));
+        }
+        is_related
+    }
+
     // Go: checker/relater.go:3005 typeRelatedToSomeType
     pub fn type_related_to_some_type(
         &mut self,
@@ -518,8 +548,20 @@ impl Checker {
                 }
             }
         }
+        // PERF: one question for all members: the last 6 types of a chain of
+        // conditional types against 261 nodes of babel took 1.3% of playwright.
+        let asks_all = target_types.len() > 1
+            && source.flags().intersects(TypeFlags::CONDITIONAL)
+            && self.is_restrictive_in_job(source)
+            && self.is_constraint_related(r, source, target) == Some(false);
+        let outer = asks_all.then(|| {
+            let mut rb = r.borrow_mut();
+            let level = rb.target_stack.len();
+            std::mem::replace(&mut rb.unrelated_source, (source, level))
+        });
+        let mut related = Ternary::FALSE;
         for t in target_types {
-            let related = self.is_related_to_ex(
+            related = self.is_related_to_ex(
                 r,
                 source,
                 t,
@@ -529,8 +571,14 @@ impl Checker {
                 intersection_state,
             );
             if related != Ternary::FALSE {
-                return related;
+                break;
             }
+        }
+        if let Some(outer) = outer {
+            r.borrow_mut().unrelated_source = outer;
+        }
+        if related != Ternary::FALSE {
+            return related;
         }
         if report_errors {
             // Elaborate only if we can find a best matching type in the target union
@@ -640,6 +688,8 @@ impl Checker {
             false, /*ignoreConstraints*/
         );
         let mut entry = self.related(kind, id);
+        let failed_part = |parts| FailedPart::new(recursion_flags, source, target, parts);
+        let mut parts = FailedParts::NIL;
         if entry == RelationComparisonResult::NONE && self.has_frames() {
             entry = self.related_in_run(&mut r.borrow_mut(), id);
             if entry == RelationComparisonResult::NONE && kind == RelationKind::Assignable {
@@ -649,7 +699,11 @@ impl Checker {
             && !report_errors
             && self.shared_rules.failures
         {
-            entry = self.known_failure(&mut r.borrow_mut(), id, entry);
+            let mut rb = r.borrow_mut();
+            if rb.has_levels() || rb.error_node.is_some() || rb.knows_deep_failure {
+                parts = self.parts_of_failure(kind, id, entry);
+                entry = self.known_failure(&mut rb, id, entry, failed_part(parts));
+            }
         }
         if entry != RelationComparisonResult::NONE {
             if report_errors
@@ -669,8 +723,8 @@ impl Checker {
                         self.reach_limit();
                     }
                     rb.relation_count -= 1;
-                    if entry.intersects(RelationComparisonResult::FAILED) {
-                        self.failed_at(&mut rb, entry.failure_depth());
+                    if entry.intersects(RelationComparisonResult::FAILED) && rb.has_levels() {
+                        self.failed_at(&mut rb, entry.failure_depth(), failed_part(parts));
                     }
                     drop(rb);
                     self.note_ask_of_known(source, target);
@@ -744,7 +798,14 @@ impl Checker {
         // PORT: one borrow for the stack pushes. The borrow is held across
         // isDeeplyNestedType, which cannot reach `r` (it is not in the
         // relater pool while in use).
-        let (maybe_start, save_expanding_flags, expanding_flags, questions, save_failure) = {
+        let (
+            maybe_start,
+            save_expanding_flags,
+            expanding_flags,
+            questions,
+            save_failures,
+            open_end,
+        ) = {
             let mut guard = r.borrow_mut();
             // Reborrow so the stack and its ids can be borrowed apart.
             let rb = &mut *guard;
@@ -764,7 +825,11 @@ impl Checker {
             let maybe_start = rb.maybe_keys.len() as i32;
             rb.push_maybe_key(id, self.now());
             let save_expanding_flags = rb.expanding_flags;
-            let save_failure = std::mem::take(&mut rb.deepest_failure);
+            let mut new_flags = ExpandingFlags::NONE;
+            let save_failures = (
+                std::mem::take(&mut rb.deepest_failure),
+                rb.failed_parts.len(),
+            );
             if recursion_flags.intersects(RecursionFlags::SOURCE) {
                 rb.source_stack.push(source);
                 if !rb.expanding_flags.intersects(ExpandingFlags::SOURCE) {
@@ -781,7 +846,8 @@ impl Checker {
                         3,
                         is_nested,
                     );
-                    rb.expanding_flags |= nested.answer(&rb.doubt);
+                    new_flags |= nested;
+                    rb.expanding_flags |= nested.answer(&rb.doubt, true);
                 }
             }
             if recursion_flags.intersects(RecursionFlags::TARGET) {
@@ -800,15 +866,18 @@ impl Checker {
                         3,
                         is_nested,
                     );
-                    rb.expanding_flags |= nested.answer(&rb.doubt);
+                    new_flags |= nested;
+                    rb.expanding_flags |= nested.answer(&rb.doubt, true);
                 }
             }
+            let open_end = rb.begin_open_end(new_flags);
             (
                 maybe_start,
                 save_expanding_flags,
                 rb.expanding_flags,
                 rb.questions,
-                save_failure,
+                save_failures,
+                open_end,
             )
         };
         let save_reliability_flags = self.reliability_flags;
@@ -816,8 +885,8 @@ impl Checker {
         // Go `defer tr.Push(...)()` in the else branch: the event ends when
         // the function returns.
         let mut _trace: Option<crate::tracing::Pop> = None;
-        let result = if expanding_flags.contains(ExpandingFlags::BOTH) {
-            if expanding_flags.intersects(ExpandingFlags::CUT) && !r.borrow_mut().fails_test() {
+        let mut result = if expanding_flags.contains(ExpandingFlags::BOTH) {
+            if r.borrow_mut().is_cut_a_sign(expanding_flags) {
                 self.first_decides();
             }
             if let Some(tr) = self.tracer {
@@ -849,6 +918,15 @@ impl Checker {
             });
             self.structured_type_related_to(r, source, target, report_errors, intersection_state)
         };
+        let is_open_end = open_end.is_some();
+        if let Some(end) = open_end {
+            let mut rb = r.borrow_mut();
+            result = rb.finish_open_end(end, result, maybe_start as usize);
+            self.depends_on(rb.maybe_keys[0].1);
+            if rb.relates_more() {
+                self.reliability_flags = RelationComparisonResult::NONE;
+            }
+        }
         let propagating_variance_flags = self.reliability_flags;
         self.reliability_flags |= save_reliability_flags;
         let (at_depth_zero, deepest_failure) = {
@@ -863,6 +941,9 @@ impl Checker {
                 rb.target_ids.truncate(rb.target_stack.len());
             }
             rb.expanding_flags = save_expanding_flags;
+            if result != Ternary::FALSE {
+                rb.failed_parts.truncate(save_failures.1);
+            }
             // Go does not look into types that are nested too deep: the result
             // is `Maybe` with no flags. Else it can be another one. It is also
             // open for all types below them, which Go does not compare then.
@@ -870,6 +951,7 @@ impl Checker {
             // program, so there only `False` is one (vscode: 2.8 to 1.0 s).
             if expanding_flags.0 > ExpandingFlags::BOTH.0
                 && (result == Ternary::FALSE
+                    || is_open_end
                     || self.has_frames()
                         && (expanding_flags.contains(ExpandingFlags::BOTH)
                             || propagating_variance_flags != RelationComparisonResult::NONE))
@@ -879,7 +961,7 @@ impl Checker {
             }
             (
                 rb.source_stack.is_empty() && rb.target_stack.is_empty(),
-                std::mem::replace(&mut rb.deepest_failure, save_failure),
+                std::mem::replace(&mut rb.deepest_failure, save_failures.0),
             )
         };
         if result != Ternary::FALSE {
@@ -904,10 +986,21 @@ impl Checker {
             if self.has_frames() {
                 let level = rb.source_stack.len().max(rb.target_stack.len());
                 let depth = deepest_failure.saturating_sub(level).clamp(1, 100);
-                self.failed_at(&mut rb, depth);
+                let mut parts = FailedParts::NIL;
+                if depth > 1 {
+                    parts = self.pack_failed_parts(&rb.failed_parts[save_failures.1..]);
+                }
+                rb.failed_parts.truncate(save_failures.1);
+                if level > 0 {
+                    self.failed_at(&mut rb, depth, failed_part(parts));
+                }
                 // The two runs of a doubt compare their results.
                 if rb.doubt_since(questions).is_none() {
                     failed = failed.with_failure_depth(depth);
+                    if depth > 1 {
+                        let relation = self.relation_of(kind).borrow();
+                        relation.keep_failed_parts(&self.heap, id, parts);
+                    }
                 }
             }
             if !(report_errors && self.has_frames()) {
@@ -954,13 +1047,14 @@ impl Checker {
     }
 
     /// In a store: the types on top of the stacks of `rb` are not related, and
-    /// the reason is `depth` levels below them.
+    /// the reason is `depth` levels below them. They are `part`.
     ///
     /// Go stops at level 100 and says "maybe". When it has compared the types
     /// before, it knows the failure and does not get there. So a limit decides
     /// also when only the levels of a known failure would go over it.
     #[inline]
-    fn failed_at(&self, rb: &mut Relater, depth: usize) {
+    fn failed_at(&self, rb: &mut Relater, depth: usize, part: FailedPart) {
+        rb.failed_parts.push(part);
         let level = rb.source_stack.len().max(rb.target_stack.len()) + depth.max(1);
         rb.deepest_failure = rb.deepest_failure.max(level);
         if level > 100 && !rb.fails_test() {
@@ -2098,21 +2192,21 @@ impl Checker {
             if !target_flags.intersects(TypeFlags::CONDITIONAL)
                 && self.has_non_circular_base_constraint(source)
             {
-                let distributive_constraint = self.get_distributive_constraint(source);
-                if distributive_constraint.is_some() && self.is_restrictive_in_job(source) {
+                let is_restrictive = self.is_restrictive_in_job(source);
+                if is_restrictive {
                     // Go has no constraint here. A checker of other files can
                     // have one.
-                    let other = self.is_related_to(
-                        r,
-                        distributive_constraint,
-                        target,
-                        RecursionFlags::SOURCE,
-                        false, /*reportErrors*/
-                    );
-                    if other != Ternary::FALSE {
+                    let level = r.borrow().target_stack.len();
+                    let is_known = r.borrow().unrelated_source == (source, level.wrapping_sub(1));
+                    if !is_known && self.is_constraint_related(r, source, target) != Some(false) {
                         self.never_final();
                     }
-                } else if distributive_constraint.is_some() {
+                }
+                let distributive_constraint = match is_restrictive {
+                    true => TypeId::NIL,
+                    false => self.get_distributive_constraint(source),
+                };
+                if distributive_constraint.is_some() {
                     self.restore_error_state(r, save_error_state.clone());
                     result = self.is_related_to(
                         r,

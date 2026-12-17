@@ -8,9 +8,6 @@
 //!   `--singleThreaded` still wins.
 //! - The checkers are workers of one store of types (`checker/worker.rs`), and
 //!   they share out the files while they check (`program/fast_check.rs`).
-//! - The checks of a node that report only errors (type arguments against
-//!   their constraints, the signature of a function expression) run only in
-//!   the job of the file of the node (`Checker::is_foreign_file_node`).
 //!
 //! The default (no flag, no variable) does none of this, so its output,
 //! counts included, stays Go's. Fast mode changes the counts, but not the

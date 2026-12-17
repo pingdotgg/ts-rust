@@ -3,8 +3,9 @@
 //! simple and enum relations, error elaboration, weak type and known
 //! property checks, recursion identities, and best matching type selection.
 
+use crate::checker::failed_parts::FailedParts;
 use crate::checker::relater_p2::{OpenAnswer, OrderTest, SMALL};
-use crate::checker::tables::Table;
+use crate::checker::tables::{Shared, Table};
 use crate::diagnostics::Message;
 use crate::prelude::*;
 use goport_cell::shared::PairMap;
@@ -353,7 +354,8 @@ pub struct Relation {
 /// failure is.
 const FAILURE_DEPTH: u32 = 6;
 
-/// In a store a failure has the job that made it above its depth.
+/// In a store a failure has the job that made it above its depth. So has a
+/// result with `REPORTS_MASK`.
 const MAKER_SHIFT: u32 = FAILURE_DEPTH + 7;
 
 fn without_maker(result: RelationComparisonResult) -> RelationComparisonResult {
@@ -379,6 +381,8 @@ impl RelationComparisonResult {
 struct StoreResults {
     /// By `RelationKey::lo`.
     plain: PairMap<RelationComparisonResult>,
+    /// For the failures whose reason is below the two types.
+    failed_parts: Shared<CacheHashKey, FailedParts>,
     size: AtomicUsize,
 }
 
@@ -388,6 +392,7 @@ impl Relation {
     pub fn new(shared: bool) -> Self {
         let store = || StoreResults {
             plain: PairMap::shared(),
+            failed_parts: Shared::new(),
             size: AtomicUsize::new(0),
         };
         Self {
@@ -448,8 +453,9 @@ impl Relation {
         }
     }
 
-    /// In a store: has another job made this failure?
-    pub fn is_failure_of_other(&self, key: RelationKey) -> bool {
+    /// In a store: has another job made this result? It must be a failure, or have
+    /// `REPORTS_MASK`.
+    pub fn is_of_other(&self, key: RelationKey) -> bool {
         if !self.store.is_some() {
             return false;
         }
@@ -458,9 +464,25 @@ impl Relation {
         maker != 0 && maker != self.maker
     }
 
+    /// In a store: the parts that are the reason of the failure `key`.
+    pub(super) fn parts_of_failure(&self, key: RelationKey) -> FailedParts {
+        let store = self.store.get();
+        let parts = store.and_then(|store| store.failed_parts.get(key.words()));
+        parts.unwrap_or(List::EMPTY)
+    }
+
+    /// `parts_of_failure` from now on. The failure is not known yet.
+    pub(super) fn keep_failed_parts(&self, heap: &Bump, key: RelationKey, parts: FailedParts) {
+        if let Some(store) = self.store.get() {
+            // Another thread can have compared the same types.
+            let _ = store.failed_parts.insert(heap, key.words(), parts);
+        }
+    }
+
     /// `result` as the store has it.
     fn with_maker(&self, result: RelationComparisonResult) -> RelationComparisonResult {
-        if result.intersects(RelationComparisonResult::FAILED) {
+        let has_maker = RelationComparisonResult::FAILED | RelationComparisonResult::REPORTS_MASK;
+        if result.intersects(has_maker) {
             RelationComparisonResult(result.0 | self.maker << MAKER_SHIFT)
         } else {
             result
@@ -1212,8 +1234,8 @@ impl Checker {
         let r = self.get_relater();
         let order = self.open_variances.order.take();
         let instantiations = self.total_instantiation_count;
+        let kind = self.relation_kind(relation);
         {
-            let kind = self.relation_kind(relation);
             let relation_size = relation.borrow().size();
             let mut rb = r.borrow_mut();
             rb.kind = kind;

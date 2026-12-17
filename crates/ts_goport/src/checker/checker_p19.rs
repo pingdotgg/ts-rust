@@ -705,8 +705,8 @@ impl Checker {
     pub fn get_constraint_of_conditional_type(&mut self, t: TypeId) -> TypeId {
         if self.has_non_circular_base_constraint(t) {
             if self.is_restrictive_in_job(t) {
-                if self.get_distributive_constraint(t).is_some() {
-                    // Another job can get that one.
+                // Another job can get that one. Go does not ask for it here.
+                if self.ask_more(|c| c.get_distributive_constraint(t).is_some()) != Some(false) {
                     self.never_final();
                 }
             } else if self.get_distributive_constraint(t).is_some() {

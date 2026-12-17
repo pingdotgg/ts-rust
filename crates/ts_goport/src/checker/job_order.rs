@@ -68,6 +68,9 @@ pub struct JobOrder {
     pub constraints: Notes<ConstraintOfJob>,
     /// One of `constraints` has `needs_order`.
     pub has_own_constraints: bool,
+    /// Where a chain of base constraints came to the last level of Go
+    /// (`Checker::has_passed_last_level`).
+    pub last_levels: Vec<TypeId>,
     /// `Checker::try_constraint_of_start` runs.
     pub tries_constraint: bool,
     /// PERF: it has no answer, so what is left of it does not matter.
@@ -87,9 +90,20 @@ pub struct JobOrder {
     pub guess: Cell<Option<u32>>,
     /// How much of `MORE_OF_JOB` its guesses have used.
     pub more_work: u32,
-    /// Where the order of the types of other jobs decides, this check takes them
-    /// as nested (`Checker::order_is_open`).
+    /// The same for its types (`Checker::type_count`), or 0.
+    pub guess_types: u32,
+    /// A trial has found that a value needs itself which was in evaluation before
+    /// it (`Checker::try_out`).
+    pub closes_cycle: bool,
+    /// Where the order of the types of other jobs decides an inference, this check
+    /// takes them as nested (`Checker::order_is_open`).
     pub in_other_order: bool,
+    /// The questions about that order whose answer has changed an inference
+    /// (`Checker::order_is_open`). Two checks have both answers only when there is
+    /// one.
+    pub open_questions: RefCell<FxHashSet<u64>>,
+    /// The questions that `Checker::nested` has left open since somebody took this.
+    pub asked: Cell<u64>,
     /// The imports in whose values the order decides
     /// (`Checker::order_is_open`).
     pub open_imports: RefCell<FxHashSet<Node>>,
@@ -129,6 +143,9 @@ pub struct JobOrder {
     parts: RefCell<FxHashMap<TypeId, Box<[u32]>>>,
     /// PERF: what `Checker::size_of_type` has counted.
     sizes: RefCell<FxHashMap<TypeId, u32>>,
+    /// PERF: the sources and unions for which `Checker::is_constraint_related` has
+    /// said no.
+    pub unrelated: FxHashSet<(TypeId, TypeId)>,
 }
 
 /// A question of `Checker::note_first` about a conditional type: did a file ask
@@ -444,6 +461,9 @@ enum Order {
     /// Also that of the types that this job has made.
     OfJob,
 }
+
+/// `max_depth` of `isDeeplyNestedType` in an inference. A comparison has more.
+pub const DEPTH_OF_INFERENCE: usize = 2;
 
 /// Is `t` the type of a conditional type node? Its instantiations are made
 /// from it, so it is older than all of them.
@@ -895,12 +915,16 @@ impl Checker {
             // All types are of this checker.
             return by_number();
         }
-        self.order_is_open(false);
+        self.order_is_open(false, FxBuildHasher.hash_one((t, types)));
         self.job_order.in_other_order
     }
 
     /// False when `t` is older than `last` in each order.
     pub fn can_be_newer(&self, t: TypeId, last: TypeId) -> bool {
+        // PERF: `is_newer` can look into both types.
+        if t != last && !self.is_of_start(t) && !self.is_of_start(last) {
+            return !self.contains_part(last, t) || is_declared_conditional(last);
+        }
         self.is_newer(t, last, Order::Any) != Some(false)
     }
 
@@ -948,6 +972,9 @@ impl Checker {
         }
         seen.insert(t);
         let mut parts: SmallVec<[TypeId; 8]> = SmallVec::new();
+        // An inference between two types of one alias looks only at these
+        // (`type Tag<T> = { kind: 1 }`).
+        parts.extend(t.alias().type_arguments());
         let mut add = |part| parts.push(part);
         let is_instance = t.object_flags().intersects(ObjectFlags::INSTANTIATED);
         match t.kind() {
@@ -1068,7 +1095,7 @@ impl Checker {
         };
         if nesting != Nesting::No || !self.shared_rules.creators || flags.intersects(side.unsure())
         {
-            return self.flags_of(nesting, side);
+            return self.flags_of(nesting, side, max_depth);
         }
         // Go keeps only what the first creator of a type reference was
         // (`FROM_TYPE_NODE`, relater.go:849 and 856).
@@ -1076,7 +1103,8 @@ impl Checker {
             None => ExpandingFlags::NONE,
             Some(OtherCreator::Later) => side.only_here(),
             Some(OtherCreator::Known) => {
-                self.flags_of(Nesting::Unsure, side) | ExpandingFlags::BY_CREATOR
+                self.leave_question(stack);
+                self.flags_of(Nesting::Unsure, side, max_depth) | ExpandingFlags::BY_CREATOR
             }
         }
     }
@@ -1089,16 +1117,24 @@ impl Checker {
             return ExpandingFlags::BOTH;
         }
         let nesting = self.nesting(stack[stack.len() - 1], stack, 10);
-        self.flags_of(nesting, ExpandingFlags::BOTH)
+        self.flags_of(nesting, ExpandingFlags::BOTH, 10)
     }
 
-    fn flags_of(&self, nesting: Nesting, side: ExpandingFlags) -> ExpandingFlags {
+    /// `types` have an open question about their order.
+    fn leave_question(&self, types: &[TypeId]) {
+        let asked = &self.job_order.asked;
+        asked.set(FxBuildHasher.hash_one((asked.get(), types)));
+    }
+
+    fn flags_of(&self, nesting: Nesting, side: ExpandingFlags, max_depth: usize) -> ExpandingFlags {
+        // A comparison settles its questions itself (`Checker::settle_doubt`).
+        let in_other_order = self.job_order.in_other_order && max_depth == DEPTH_OF_INFERENCE;
         match nesting {
             Nesting::Yes => side,
             Nesting::YesHere => side | side.only_here(),
             Nesting::NoHere => side.only_here(),
             Nesting::Cut => side | ExpandingFlags::CUT,
-            Nesting::Unsure if self.job_order.in_other_order => side | side.only_here(),
+            Nesting::Unsure if in_other_order => side | side.only_here(),
             Nesting::Unsure => side.unsure(),
             Nesting::No => ExpandingFlags::NONE,
         }
@@ -1148,6 +1184,9 @@ impl Checker {
         } else if nesting == Nesting::Unsure && self.job_order.goes_on_too_often() {
             nesting = Nesting::Cut;
         }
+        if nesting == Nesting::Unsure {
+            self.leave_question(&same);
+        }
         nesting
     }
 
@@ -1179,7 +1218,8 @@ impl Checker {
             // Each order cuts this at some level, and nothing until here
             // depends on the level.
             Nesting::Yes
-        } else if max_depth == 2 && highest < max_depth + MORE_LEVELS_OF_INFERENCE {
+        } else if max_depth == DEPTH_OF_INFERENCE && highest < max_depth + MORE_LEVELS_OF_INFERENCE
+        {
             Nesting::Unsure
         } else {
             Nesting::Cut
@@ -1244,10 +1284,11 @@ impl Checker {
         }
         let known = self.get(form.resolved_base_constraint());
         if form.needs_constraint()
-            || known.is_some() && {
-                let default = self.get_default_constraint_of_conditional_type(form);
-                self.try_base_constraint(default) != self.base_constraint_or_nil(known)
-            }
+            || known.is_some()
+                && self.ask_more(|c| {
+                    let default = c.get_default_constraint_of_conditional_type(form);
+                    c.try_base_constraint(default) == c.base_constraint_or_nil(known)
+                }) != Some(true)
         {
             self.first_decides();
         }
@@ -1304,6 +1345,12 @@ impl Checker {
     #[inline]
     pub fn is_restrictive_in_job(&self, t: TypeId) -> bool {
         self.job_order.restrictive.get(t) == Some(false)
+    }
+
+    /// Has this job asked for `t` as a restrictive form? Then a job that asked in
+    /// another order can have `constraint_in_other_order`.
+    pub fn has_other_constraint(&self, t: TypeId) -> bool {
+        self.job_order.restrictive.get(t).is_some()
     }
 
     /// The constraint that the conditional type `t` has in a job that asked in

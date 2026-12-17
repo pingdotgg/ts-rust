@@ -43,6 +43,7 @@ pub mod emit_resolver_p2;
 pub mod exports;
 pub mod exports_api;
 pub mod extras;
+mod failed_parts;
 pub mod file_job;
 pub mod flat_map;
 pub mod flow_order;
