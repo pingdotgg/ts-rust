@@ -1035,6 +1035,14 @@ impl Checker {
             // All types are of this checker.
             return by_number();
         }
+        // PERF: the file has a sign by now (`Pass::check_file`), or nobody can use the
+        // answer. A chain that goes on has a further question at each level (the typed
+        // paths of a form library: 10,900 types in place of 150).
+        let has_sign = self.is_checked_again() || self.job_order.open_questions.borrow().len() > 1;
+        if has_sign || self.job_order.tries_constraint || self.fails_guess() {
+            self.never_final();
+            return true;
+        }
         self.order_is_open(false, FxBuildHasher.hash_one((t, types)));
         self.job_order.in_other_order
     }

@@ -892,7 +892,7 @@ impl Checker {
     }
 
     /// PERF: this file has a sign, so it needs no more answers.
-    fn is_checked_again(&self) -> bool {
+    pub(super) fn is_checked_again(&self) -> bool {
         self.first_file_decides.get() || self.limit_decides.get()
     }
 
