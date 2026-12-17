@@ -1472,9 +1472,9 @@ impl Checker {
     /// comparison that is not done yet as related (`Maybe`) if it does not know
     /// that it failed.
     ///
-    /// So when another job has made the failure, there are two answers:
-    /// this job knows it, or it compares the types here. The second run of
-    /// `settle_doubt` takes the other answer.
+    /// So when another job has made the failure, or one from which this job has made it
+    /// (`Relation::is_by_others`), there are two answers: this job knows it, or it
+    /// compares the types here. The second run of `settle_doubt` takes the other answer.
     ///
     /// Go also takes types that are nested too deep as related, but it does not
     /// look at the types below a failure that it knows (`Checker::can_be_cut`).
@@ -1502,7 +1502,7 @@ impl Checker {
                 && (levels + result.failure_depth() >= 3 || result.failure_depth() == 0)
                 && is_of_other()
                 && (forgets && result.failure_depth() > 1 || self.can_be_cut(r, part));
-        if !is_deep && (r.error_node.is_nil() || !is_of_other()) {
+        if !is_deep && (r.error_node.is_nil() || !forgets && !part.is_by_others) {
             return result;
         }
         match &r.doubt {

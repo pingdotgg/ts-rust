@@ -1437,8 +1437,8 @@ pub struct Relater {
     pub error_node: Node,
     pub error_chain: Option<Rc<ErrorChain>>,
     pub related_info: RelatedInfo,
-    /// The keys, and when the comparison of each one began.
-    pub maybe_keys: Vec<(RelationKey, Time)>,
+    /// The keys, when the comparison of each one began, and if it had no result then.
+    pub maybe_keys: Vec<(RelationKey, Time, bool)>,
     // PORT: perf. Go `maybeKeysSet`, with the place of each key in
     // `maybe_keys`. Go keeps it in sync at all times. Here it is empty while
     // `maybe_keys.len() <= MAYBE_KEYS_SCAN_LIMIT` and holds exactly the stack
@@ -1545,23 +1545,32 @@ impl Relater {
     // The result is the start of the comparison that has the key.
     #[inline]
     pub fn maybe_key_time(&self, key: &RelationKey) -> Option<Time> {
-        let found = if self.maybe_keys.len() <= MAYBE_KEYS_SCAN_LIMIT {
-            self.maybe_keys.iter().find(|maybe| maybe.0 == *key)?
+        self.maybe_key(key).map(|maybe| maybe.1)
+    }
+
+    #[inline]
+    fn maybe_key(&self, key: &RelationKey) -> Option<&(RelationKey, Time, bool)> {
+        if self.maybe_keys.len() <= MAYBE_KEYS_SCAN_LIMIT {
+            self.maybe_keys.iter().find(|maybe| maybe.0 == *key)
         } else {
-            &self.maybe_keys[*self.maybe_key_places.get(key)? as usize]
-        };
-        Some(found.1)
+            Some(&self.maybe_keys[*self.maybe_key_places.get(key)? as usize])
+        }
+    }
+
+    /// The types of `key` are compared now, and they had no result when that began.
+    pub fn began_unknown(&self, key: &RelationKey) -> bool {
+        self.maybe_key(key).is_some_and(|maybe| maybe.2)
     }
 
     // PORT: perf. Replaces the Go `maybeKeys` append and `maybeKeysSet.Add`
     // (relater.go:3140-3141). The set is written only above the scan limit. The
     // push that crosses the limit fills it with every stack key.
     #[inline]
-    pub fn push_maybe_key(&mut self, key: RelationKey, time: Time) {
-        self.maybe_keys.push((key, time));
+    pub fn push_maybe_key(&mut self, key: RelationKey, time: Time, is_unknown: bool) {
+        self.maybe_keys.push((key, time, is_unknown));
         let len = self.maybe_keys.len();
         if len == MAYBE_KEYS_SCAN_LIMIT + 1 {
-            for (place, &(key, _)) in self.maybe_keys.iter().enumerate() {
+            for (place, &(key, ..)) in self.maybe_keys.iter().enumerate() {
                 self.maybe_key_places.insert(key, place as u32);
             }
         } else if len > MAYBE_KEYS_SCAN_LIMIT {
@@ -1579,7 +1588,7 @@ impl Relater {
         if maybe_start <= MAYBE_KEYS_SCAN_LIMIT {
             clear_maybe_key_places(&mut self.maybe_key_places);
         } else {
-            for (key, _) in &self.maybe_keys[maybe_start..] {
+            for (key, ..) in &self.maybe_keys[maybe_start..] {
                 self.maybe_key_places.remove(key);
             }
         }
@@ -1593,9 +1602,14 @@ impl Relater {
                 debug_assert!(self.maybe_key_places.is_empty());
             } else {
                 debug_assert_eq!(self.maybe_key_places.len(), self.maybe_keys.len());
-                debug_assert!(self.maybe_keys.iter().enumerate().all(|(place, (key, _))| {
-                    self.maybe_key_places.get(key) == Some(&(place as u32))
-                }));
+                debug_assert!(
+                    self.maybe_keys
+                        .iter()
+                        .enumerate()
+                        .all(|(place, (key, ..))| {
+                            self.maybe_key_places.get(key) == Some(&(place as u32))
+                        })
+                );
             }
         }
     }
