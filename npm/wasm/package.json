@@ -26,6 +26,7 @@
         "tsc-wasm": "./bin/tsc-wasm.js"
     },
     "files": [
+        "NOTICE.txt",
         "bin/tsc-wasm.js",
         "browser.js",
         "core.d.ts",
