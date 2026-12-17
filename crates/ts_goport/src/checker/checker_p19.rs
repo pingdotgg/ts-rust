@@ -1423,7 +1423,7 @@ impl Checker {
             if source.number() > target.number() {
                 std::mem::swap(&mut source, &mut target);
             }
-            if self.has_frames() && self.is_one_constraint_open(source, target) {
+            if self.has_frames() && self.age_decides_error(source, target) {
                 self.first_decides();
             }
         }
@@ -1456,23 +1456,36 @@ impl Checker {
         )
     }
 
-    /// Has one of the two a type parameter whose base constraint is open, and the
-    /// other one not? Go asks the older one first for its constraints, and the
-    /// other one only when both are generic. To ask for an open constraint is an
-    /// error. So the file that has made the older one decides if there is one.
-    fn is_one_constraint_open(&mut self, source: TypeId, target: TypeId) -> bool {
-        let mut has_open = |t: TypeId| {
-            self.is_non_deferred_type_reference(t)
-                && self.get_type_arguments(t).into_iter().any(|argument| {
-                    argument.flags().intersects(TypeFlags::TYPE_PARAMETER)
-                        && self.type_resolutions.iter().any(|open| {
-                            open.target == TypeSystemEntity::Type(argument)
-                                && open.property_name
-                                    == TypeSystemPropertyName::RESOLVED_BASE_CONSTRAINT
-                        })
-                })
-        };
-        has_open(source) != has_open(target)
+    /// Go asks the older one of two types first for the constraints of its type
+    /// parameters, and the other one only when the older one is a generic
+    /// reference. To ask for a constraint that is being computed is an error.
+    /// True: only one of the two orders has it, so the file that has made the
+    /// older type decides.
+    fn age_decides_error(&mut self, source: TypeId, target: TypeId) -> bool {
+        if !(self.type_resolutions.iter()).any(TypeResolution::is_of_base_constraint) {
+            return false;
+        }
+        let [mut source_asks, mut target_asks] = [false; 2];
+        let source_is_generic = self.is_generic_reference(source, 4, &mut source_asks);
+        let target_is_generic = self.is_generic_reference(target, 4, &mut target_asks);
+        (source_asks || source_is_generic && target_asks)
+            != (target_asks || target_is_generic && source_asks)
+    }
+
+    /// `is_type_reference_with_generic_arguments`, but it asks for no constraint.
+    /// `asks_open`: that one asks for a constraint that is being computed.
+    fn is_generic_reference(&mut self, t: TypeId, max_depth: i32, asks_open: &mut bool) -> bool {
+        self.is_non_deferred_type_reference(t)
+            && self.get_type_arguments(t).into_iter().all(|t| {
+                if t.flags().intersects(TypeFlags::TYPE_PARAMETER) {
+                    *asks_open |= self.type_resolutions.iter().any(|open| {
+                        open.is_of_base_constraint() && open.target == TypeSystemEntity::Type(t)
+                    });
+                    return true;
+                }
+                !self.could_contain_type_variables(t)
+                    || max_depth > 0 && self.is_generic_reference(t, max_depth - 1, asks_open)
+            })
     }
 
     /// The branch of Go `getRelationKey` for references with a type parameter,

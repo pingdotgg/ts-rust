@@ -75,6 +75,12 @@ pub struct TypeResolution {
     pub result: bool,
 }
 
+impl TypeResolution {
+    pub(super) fn is_of_base_constraint(&self) -> bool {
+        self.property_name == TypeSystemPropertyName::RESOLVED_BASE_CONSTRAINT
+    }
+}
+
 /// `Checker::resolution_mark`: how many entries `type_resolutions` and
 /// `FileJob::asked_exports` have.
 #[derive(Clone, Copy)]
