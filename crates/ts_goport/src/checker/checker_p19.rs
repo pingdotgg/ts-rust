@@ -1638,9 +1638,7 @@ impl Checker {
                         return resolved_type;
                     }
                     let own = self.get_type_for_variable_like_declaration(node, false, check_mode);
-                    if is_open
-                        && own != resolved_type
-                        && (is_wider || self.has_widening_part(own))
+                    if is_open && own != resolved_type && (is_wider || self.has_widening_part(own))
                     {
                         self.first_decides();
                     }
