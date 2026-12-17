@@ -97,7 +97,7 @@ use super::file_jobs::{FileJobs, as_worker, set_checker_of};
 use super::file_queue::FileQueue;
 use super::*;
 use crate::checker::file_job::{CYCLE_CODES, FileDoubt, ForeignNodes, IMPLICIT_ANY_CODES, Others};
-use crate::checker::frames::JobEnds;
+use crate::checker::frames::{JobEnds, Related};
 use crate::checker::job_order::{Budget, Doubt, EarlySigns, First, Firsts};
 use crate::checker::store_stats::Stats;
 use crate::emitter::program_emit::PrintedFile;
@@ -234,6 +234,22 @@ const MOST_NODES_AGAIN: u64 = 20_000;
 /// checked before it and that have asked a question first
 /// (`Pass::ask_who_is_first`).
 type FilesBefore = BTreeMap<usize, BTreeSet<usize>>;
+
+/// The first file of `related` with two types that are not related for all others.
+/// The job of a later file has compared them, too, and did not reach the limit.
+fn find_other_answer(related: Vec<(usize, Related)>) -> Option<usize> {
+    if related.is_empty() {
+        return None;
+    }
+    let find = move |checker: &mut Checker| {
+        let fails = |&Related(kind, key): &Related| {
+            let result = checker.related(kind, key);
+            result.intersects(RelationComparisonResult::FAILED)
+        };
+        related.iter().find(|(_, pair)| fails(pair)).map(|it| it.0)
+    };
+    wait_jobs(vec![send_job(0, find)]).pop().flatten()
+}
 
 /// Why `check_alone` has no answer.
 const ENDS_EARLY: &str = "the check has ended";
@@ -434,6 +450,8 @@ struct State {
     doubts: Vec<FileDoubt>,
     /// What `check_alone` has found in the files with a limit.
     limits: Vec<(usize, Vec<Diagnostic>)>,
+    /// `Checker::related_in_job` of these files.
+    related: Vec<(usize, Related)>,
     /// `Checked::own` of the jobs whose file has a check of `check_alone` that is
     /// not `is_like_go`.
     replaced: FxHashMap<usize, Vec<Diagnostic>>,
@@ -713,6 +731,10 @@ impl Pass {
         }
         let firsts = checker.job_order.firsts.take();
         let has_limit = checker.limit_decides.take();
+        if has_limit {
+            let related = checker.related_in_job().into_iter();
+            (self.lock().related).extend(related.map(|pair| (i, pair)));
+        }
         let own_order_decides = checker.job_order.own_order_decides.take();
         let mut has_sign = checker.first_file_decides.take() || has_limit || own_order_decides;
         // The check can have begun again, and the other thread has worked for it.
@@ -1376,6 +1398,7 @@ impl Pass {
             before.clear();
         }
         let limits = std::mem::take(&mut state.limits);
+        let related = std::mem::take(&mut state.related);
         // In Go another file comes first and finds an error in this one. When
         // the values of this one depend on the order, its own errors can be
         // others then: where a circle begins decides which one it is.
@@ -1521,7 +1544,11 @@ impl Pass {
         self.change_errors(&mut results, errors, &used, check);
         let is_same =
             |(i, found): &&(usize, Vec<Diagnostic>)| is_equal(found, &results[*i].diagnostics);
-        if let Some(&(i, _)) = limits.iter().find(|found| !is_same(found)) {
+        let limited = limits.iter().find(|found| !is_same(found));
+        let limited = limited
+            .map(|&(i, _)| i)
+            .or_else(|| find_other_answer(related));
+        if let Some(i) = limited {
             Stats::add_redo(|| format!("{}: a limit decides", self.name(i)));
             return None;
         }

@@ -32,6 +32,7 @@ use crate::checker::relater_p2::{OrderQuestion, OrderTest};
 use crate::checker::store_stats::Stats;
 use crate::diagnostics::Message;
 use crate::prelude::*;
+use goport_cell::list::Word;
 use goport_cell::shared::pair;
 use std::fmt::Display;
 use std::panic::Location;
@@ -733,6 +734,22 @@ impl Checker {
             Stats::add_sign_place(|| self.checked_file_index(), Location::caller());
         }
         self.never_final();
+    }
+
+    /// The types that are related only for this job. When it has reached a limit,
+    /// that can be the reason: Go says "maybe" there. Then they are also related for
+    /// the later files of its checker.
+    pub(crate) fn related_in_job(&self) -> Vec<Related> {
+        let is_success = |value| {
+            RelationComparisonResult::from_bits(value)
+                .intersects(RelationComparisonResult::SUCCEEDED)
+        };
+        let ready = self.frames.values.ready();
+        let related = ready.filter_map(|(place, value)| match place {
+            Place::Related(pair) if is_success(value) => Some(pair),
+            _ => None,
+        });
+        related.collect()
     }
 
     /// The program is checked again as Go does, because of `cause`. So all
