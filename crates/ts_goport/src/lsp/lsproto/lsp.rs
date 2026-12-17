@@ -754,10 +754,9 @@ mod unmarshal_error_tests {
             .error()
     }
 
-    // Expected texts come from Go at the pin (tsgo-oracle-52168999f3dc; the
-    // probe is in continuation-r97-goport/upstream/bumpA2/evidence/
-    // lsp-invalid-params-N.txt). Since tsgo#4471 Go decodes params at
-    // dispatch; the text is the old inner JSON error after "InvalidParams: ".
+    // The expected texts are those of the Go server at 37bcb0e907ba. Since
+    // tsgo#4471 Go decodes params at dispatch; the text is the old inner JSON
+    // error after "InvalidParams: ".
     // Go writes "cannot" or "unable to".
     #[test]
     fn params_errors_match_go() {
@@ -881,7 +880,7 @@ mod unmarshal_error_tests {
 
     // A Go `map[string]*T` value may be null (Go's pointer arshaler sets a nil
     // pointer); a field error inside a `documentChanges` union element keeps
-    // Go's JSON pointer. Expected texts come from Go at 3e9236361fa9: a probe
+    // Go's JSON pointer. Expected texts come from Go at 37bcb0e907ba: a probe
     // test in package lsproto that calls `UnmarshalParams[T]()` and
     // `json.Marshal` of the value.
     #[test]

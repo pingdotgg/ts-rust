@@ -465,7 +465,7 @@ child_test! {
 }
 
 child_test! {
-    // Go: session_snapshot_filesystem_changes_test.go:20 TestSnapshotFileSystemMatchingTombstonesRemoveInheritedFiles
+    // Go: session_snapshot_filesystem_changes_test.go:18 TestSnapshotFileSystemRemovesExplicitTombstoneDescendants
     fn snapshot_file_system_matching_tombstones_remove_inherited_files() {
         for kind in [Kind::LAYER, Kind::FULL] {
             let api = Api::new(&[]);

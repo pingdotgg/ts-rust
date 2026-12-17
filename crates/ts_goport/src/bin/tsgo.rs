@@ -129,12 +129,10 @@ fn main() -> MainResult {
             if result.is_err_and(|payload| print_go_panic(payload.as_ref())) {
                 exit(EXIT_GO_PANIC);
             }
-            // The write drops its
-            // error, as the panic hook's do: `eprintln!` panics when stderr
-            // is a pipe with no reader. A Go panic does not raise SIGPIPE
-            // (the runtime drops its write errors), so this keeps exit code
-            // 70 with no reader (`tests/tsgo_panic_hook.rs`). The work
-            // thread ends the process here: this thread waits for signals.
+            // The write drops its error, as the panic hook's do: `eprintln!`
+            // panics when stderr is a pipe with no reader, and the exit code
+            // must be 70 then too. The work thread ends the process here:
+            // the main thread waits for signals.
             let _ = writeln!(std::io::stderr(), "tsgo: work thread failed");
             std::process::exit(EXIT_UNPORTED)
         });
