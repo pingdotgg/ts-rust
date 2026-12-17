@@ -574,6 +574,7 @@ impl Thread<'_> {
     fn statement(&mut self, asks: &[u32]) -> Vec<Thing> {
         let (context, kept) = (self.context, self.keep);
         let mut errors = self.errors.len();
+        let older = self.frames.len();
         for round in 0.. {
             self.count.statements += 1;
             // Its values are not final, so only where that can be.
@@ -619,6 +620,8 @@ impl Thread<'_> {
                 }
                 self.context = context;
                 self.keep = kept;
+                // Who takes a fact around the statement does not run it.
+                self.frames.depends_on(self.frames.waits_since(older));
                 return seen;
             }
             // The statements inside run again, too.
@@ -840,6 +843,33 @@ fn a_value_does_not_go_out_inside_of_a_computation_of_the_same_place() {
         });
         assert_eq!(slots.map(|slot| slot.word().number()), [0, 1]);
     }
+}
+
+/// A statement in a computation makes a value that waits for an older one. The
+/// computation has not read it, but it can ask what is left.
+#[test]
+fn a_statement_leaves_a_value_that_waits() {
+    let mut frames = Frames::<usize>::new(true);
+    frames.begin(0, 0);
+    let oldest = frames.now();
+    frames.begin(0, 0);
+    let older = frames.len();
+    let statement = frames.begin_statement(false);
+    // Nobody waits for a mark, and a value that is never final waits for nothing.
+    frames.put_unfinished(1, 1, 1, false);
+    frames.put_for_job(2, 2, 1);
+    assert_eq!(frames.waits_since(older), FINAL);
+    frames.begin(0, 0);
+    frames.depends_on(oldest);
+    frames.put(3, 3, 1);
+    assert!(frames.end().is_none());
+    let ended = frames.end_statement(statement, usize::MAX);
+    assert!(matches!(ended, Ended::Final));
+    assert_eq!((frames.low(), frames.waits_since(older)), (FINAL, oldest));
+    frames.depends_on(oldest);
+    assert!(frames.end().is_none());
+    let group = frames.end().expect("the oldest computation has ended");
+    assert!(group.values.iter().map(|it| it.place).eq([3]));
 }
 
 /// A long run: see the start of the file. `STRESS_SEED`: the first program.
