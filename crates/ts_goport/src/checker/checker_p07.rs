@@ -212,7 +212,12 @@ impl Checker {
             let need_check_initializer = initializer.is_some()
                 && node.parent().parent().kind() != SyntaxKind::ForInStatement;
             let need_check_widened_type = !name.elements().iter().any(|n| n.name().is_some());
-            if need_check_initializer || need_check_widened_type {
+            if self.comes_after_call(node) {
+                // The job with the call has done the rest, with the context that Go has.
+                if need_check_initializer {
+                    self.check_expression_cached(initializer);
+                }
+            } else if need_check_initializer || need_check_widened_type {
                 // Don't validate for-in initializer as it is already an error
                 let widened_type = self.get_widened_type_for_variable_like_declaration(
                     node, false, /*reportErrors*/

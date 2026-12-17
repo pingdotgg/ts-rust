@@ -9,6 +9,24 @@ impl Checker {
     pub fn get_binding_element_type_from_parent_type(
         &mut self,
         declaration: Node,
+        parent_type: TypeId,
+        no_tuple_bounds_check: bool,
+    ) -> TypeId {
+        let found = self.job.found();
+        let t = self.get_binding_element_type_from_parent_type_worker(
+            declaration,
+            parent_type,
+            no_tuple_bounds_check,
+        );
+        if self.shared_rules.known && self.job.found() != found {
+            self.has_error_in_pattern(get_root_declaration(declaration));
+        }
+        t
+    }
+
+    fn get_binding_element_type_from_parent_type_worker(
+        &mut self,
+        declaration: Node,
         mut parent_type: TypeId,
         no_tuple_bounds_check: bool,
     ) -> TypeId {
@@ -181,6 +199,32 @@ impl Checker {
     /// the older one of two equal types. That is the one in `t`, and the order
     /// of the types in `--fast` does not know it.
     fn type_of_first_check(&mut self, t: TypeId, init_type: TypeId) -> TypeId {
+        if init_type.flags().intersects(TypeFlags::UNION) {
+            // `cond ? { a } : named`. The origin keeps the name.
+            let origin = init_type.as_union_type().origin();
+            let has_parts = origin.is_some() && origin.flags().intersects(TypeFlags::UNION);
+            let parts = if has_parts {
+                origin.types()
+            } else {
+                init_type.types()
+            };
+            let is_literal = |part: &TypeId| !part.flags().intersects(TypeFlags::UNION);
+            let firsts: Vec<TypeId> = parts
+                .iter()
+                .map(|part| {
+                    if is_literal(part) {
+                        self.type_of_first_check(t, *part)
+                    } else {
+                        *part
+                    }
+                })
+                .collect();
+            return if firsts[..] == parts[..] {
+                init_type
+            } else {
+                self.get_union_type(&firsts)
+            };
+        }
         let relation = self.strict_subtype_relation.clone();
         for first in t.distributed() {
             if first != init_type

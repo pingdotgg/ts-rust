@@ -665,6 +665,49 @@ fn an_error_that_is_taken_out_uses_no_directive() {
     );
 }
 
+/// Go gives the names of a pattern the type of the default value. It gives them the
+/// wider type of the parameter only when the same checker has asked for that before.
+/// Here `b.ts` asks for it, and its checker can be the first one in the store.
+#[test]
+fn a_pattern_with_a_default_has_the_errors_of_go() {
+    let files = [
+        (
+            "a.ts",
+            "import type { Options, User } from './types';
+declare const flag: boolean, given: Options, users: User[];
+declare function map<T, U>(list: T[], each: (item: T) => U): U[];
+export function open({ title } = flag ? { size: 1 } : given) { return title; }
+export const size = ({ box: { size } = flag ? { title: '' } : given } = {}) => 1;
+export function first([one] = undefined) { return one; }
+export const names = map(users, ({ name = '' } = {}) => name);
+",
+        ),
+        (
+            "b.ts",
+            "import { first, names, open, size } from './a';
+declare const given: any;
+export const all = [open(given), size({}), first(given), names];
+",
+        ),
+        (
+            "types.ts",
+            "export interface Options { title: string; box: { size: number } }
+export interface User { name: string; id: number }
+",
+        ),
+    ];
+    for strict in ["true", "false"] {
+        let args = ["a.ts", "b.ts", "--strict", strict];
+        let text = text_in_each_order("pattern", &files, &args, "16");
+        let errors: Vec<&str> = text
+            .lines()
+            .filter_map(|line| line.split(": ").nth(1))
+            .collect();
+        let codes = ["TS2353", "TS2339", "TS2353", "TS2488", "TS2322"];
+        assert_eq!(errors, codes.map(|code| format!("error {code}")), "{text}");
+    }
+}
+
 /// The check of the type in `f0` closes a circle, and nothing in the value of
 /// `f0` tells it. `m1.ts` is the first file. `S` and the type of `f0` must not be
 /// known to the others then: they lose the errors of the circle.
