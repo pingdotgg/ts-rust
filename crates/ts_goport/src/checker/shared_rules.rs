@@ -1040,6 +1040,15 @@ impl Checker {
             self.job_order.work = work;
             is_settled = below.is_none_or(|run| run.is_same(&first));
         }
+        let error_node = r.borrow().error_node;
+        if !is_settled && error_node.is_some() {
+            let mut others = (less.iter().chain(&more).flatten()).filter(|it| !it.is_same(&first));
+            if others.clone().any(|it| (it.answer == Ternary::FALSE) != fails) {
+                self.order_shows();
+            } else if fails && others.next().is_some() {
+                self.job_order.open_texts.push(error_node);
+            }
+        }
         {
             let rb = &mut *r.borrow_mut();
             (rb.overflow, rb.doubt) = (false, None);

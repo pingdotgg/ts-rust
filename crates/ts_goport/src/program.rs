@@ -2936,6 +2936,10 @@ fn places_with(tables: &VersionTables, checkers: &[usize]) -> Vec<(usize, usize)
 /// more.
 const FILES_IN_LINE: usize = 16;
 
+/// Fast mode: `files_to_check_before` takes the files of Go when they have so many
+/// nodes more than the line, or fewer. The check of these takes about 5 ms.
+const MORE_NODES_OF_GO: usize = 20_000;
+
 /// Fast mode: with fewer nodes to check, the lines are the ones of Go. Its
 /// checkers need about 30 ms for each. So the pass and the check of the whole
 /// program (`second_check.rs`) give one answer.
@@ -2965,8 +2969,13 @@ fn places_in_lines(tables: &VersionTables) -> Option<&Vec<(usize, usize)>> {
             (count + 1, nodes + source_file_info(file).node_count)
         });
         let count = (count / FILES_IN_LINE).clamp(16, 256);
-        (options().checkers.is_none() && nodes >= NODES_FOR_LINES)
-            .then(|| places_with(tables, &tables.go_split.split(count)))
+        (options().checkers.is_none() && nodes >= NODES_FOR_LINES).then(|| {
+            let lines = tables.go_split.split(count);
+            // All files of a line have one checker with Go's own number, too.
+            let of_go = tables.go_split.checkers().iter().zip(lines);
+            let lines: Vec<usize> = of_go.map(|(of_go, line)| of_go * count + line).collect();
+            places_with(tables, &lines)
+        })
     };
     tables.places_in_lines.get_or_init(places).as_ref()
 }
@@ -2985,12 +2994,36 @@ pub(crate) fn is_small_program() -> bool {
 
 /// Fast mode: the files that are checked before `file` in its line.
 pub(crate) fn line_before(file: Node) -> Vec<Node> {
-    let (line, at) = place_in_line(file);
+    files_before(file, place_in_line)
+}
+
+fn files_before(file: Node, place: fn(Node) -> (usize, usize)) -> Vec<Node> {
+    let (checker, at) = place(file);
     let before = with_tables(|tables| tables.source_files[..at].to_vec());
     before
         .into_iter()
-        .filter(|&other| place_in_line(other).0 == line && !skip_type_checking(other, false))
+        .filter(|&other| place(other).0 == checker && !skip_type_checking(other, false))
         .collect()
+}
+
+/// Fast mode: the files that a check of only `file` as Go does it needs before
+/// it. True when they are all files that its checker of Go has before it. They
+/// are when these are few. Else they are the ones of its line, and the check
+/// says what Go says only when the order of the files does not show.
+pub(crate) fn files_to_check_before(file: Node) -> (Vec<Node>, bool) {
+    let line = line_before(file);
+    if with_tables(|tables| places_in_lines(tables).is_none()) {
+        return (line, true);
+    }
+    let of_go = files_before(file, place_in_go);
+    let nodes = |files: &[Node]| -> usize {
+        let nodes = files.iter().map(|&file| source_file_info(file).node_count);
+        nodes.sum()
+    };
+    if nodes(&of_go) <= nodes(&line) + MORE_NODES_OF_GO {
+        return (of_go, true);
+    }
+    (line, false)
 }
 
 /// Fast mode: true when a file imports `module` in the module kind (ESM or

@@ -40,7 +40,7 @@ use crate::checker::shared_rules::OtherCreator;
 use crate::checker::store_stats::Stats;
 use crate::checker::tables::ObjectIds;
 use crate::prelude::*;
-use crate::program::{goes_before, line_before};
+use crate::program::{files_to_check_before, goes_before, line_before};
 use crate::switch::OfThreads;
 
 /// What the rules know about the job that runs. A new job starts with nothing.
@@ -130,6 +130,11 @@ pub struct JobOrder {
     pub own_order_decides: Cell<bool>,
     /// `Checker::has_files_before`.
     has_files_before: OnceCell<bool>,
+    /// `files_to_check_before`: the check of only this file says what Go says.
+    is_like_go: OnceCell<bool>,
+    /// The errors at these nodes have another text in another order of the types
+    /// (`Checker::order_shows`).
+    pub open_texts: Vec<Node>,
     /// `Checker::note_first`.
     pub firsts: RefCell<Firsts>,
     /// `Checker::asks`.
@@ -781,6 +786,25 @@ impl Checker {
         let file = self.job_order.file;
         let has_files = || file.is_some() && !line_before(file).is_empty();
         *self.job_order.has_files_before.get_or_init(has_files)
+    }
+
+    /// The order of the files decides if this file has an error. A check of only
+    /// this file (`fast_check::Pass::check_alone`) mostly has not all files before
+    /// it that its checker of Go has. Then the program is checked again as Go does,
+    /// so the answer is the one of the default mode in each run.
+    #[cold]
+    #[inline(never)]
+    pub fn order_shows(&self) {
+        if self.has_frames() && !self.fails_guess() && !self.is_like_go() {
+            self.stop_workers("the order of the files decides about an error");
+        }
+    }
+
+    /// `files_to_check_before` for the file of the job.
+    pub fn is_like_go(&self) -> bool {
+        let file = self.job_order.file;
+        let is_like_go = || file.is_nil() || files_to_check_before(file).1;
+        *self.job_order.is_like_go.get_or_init(is_like_go)
     }
 
     /// In Go the first file that asks for `question` decides it for all later
