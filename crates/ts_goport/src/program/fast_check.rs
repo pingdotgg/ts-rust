@@ -696,7 +696,9 @@ impl Pass {
         checker.forget_signs();
         let (diagnostics, lookups) = with_lookups(|| check(checker, file));
         checker.end_restrictive_forms();
-        if checker.has_passed_last_level() || checker.can_have_error_of_cut_chain() {
+        let fails = !diagnostics.is_empty();
+        // PERF: most files with a chain that was cut have no error.
+        if checker.has_passed_last_level() || fails && checker.job_order.has_cut_chain {
             checker.first_decides();
         }
         let firsts = checker.job_order.firsts.take();
@@ -772,12 +774,6 @@ impl Pass {
             checked.own.retain(is_shown);
             checked.has_silent_error = checked.own.len() < count;
         }
-        let open_texts = std::mem::take(&mut checker.job_order.open_texts);
-        let is_printed = |node: &Node| {
-            let mut errors = checked.diagnostics.iter();
-            errors.any(|error| error.file == file && node.loc().contains(error.pos))
-        };
-        let order_prints_here = order_prints || open_texts.iter().any(is_printed);
         let first = order_prints.then(|| checked.diagnostics.clone());
         let mut replaced = None;
         // Before the file counts as checked (`State::open`).
@@ -787,9 +783,7 @@ impl Pass {
             self.add_errors_for_others(i, checker.job.shared_errors());
         }
         let mut cause = None;
-        if order_prints_here && !checker.is_like_go() {
-            cause = Some(ORDER_SHOWS);
-        } else if has_sign {
+        if has_sign {
             let is_limited = has_doubt && !by_order && !has_late_cycle;
             let most_types = match is_limited && !is_small_program() {
                 true => MOST_TYPES,

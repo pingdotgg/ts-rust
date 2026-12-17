@@ -72,8 +72,11 @@ pub struct JobOrder {
     /// Where a chain of base constraints came to the last level of Go
     /// (`Checker::has_passed_last_level`).
     pub last_levels: Vec<TypeId>,
-    /// A chain of base constraints was cut
-    /// (`Checker::can_have_error_of_cut_chain`).
+    /// A chain of base constraints was cut. Go makes each value in this checker, and
+    /// asks for base constraints on its way. So the chain can end at one of these in
+    /// Go when this job has found the value (the type of a method that returns
+    /// `Kinds[Of<k>["a"]]`). Then a type has another constraint there, and a
+    /// comparison that fails here does not fail.
     pub has_cut_chain: bool,
     /// `Checker::try_constraint_of_start` runs.
     pub tries_constraint: bool,
@@ -135,9 +138,6 @@ pub struct JobOrder {
     has_files_before: OnceCell<bool>,
     /// `files_to_check_before`: the check of only this file says what Go says.
     is_like_go: OnceCell<bool>,
-    /// The errors at these nodes have another text in another order of the types
-    /// (`Checker::order_shows`).
-    pub open_texts: Vec<Node>,
     /// `Checker::note_first`.
     pub firsts: RefCell<Firsts>,
     /// `Checker::asks`.

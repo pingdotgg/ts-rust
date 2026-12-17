@@ -1207,15 +1207,6 @@ impl Checker {
         })
     }
 
-    /// Go makes each value in this checker, and asks for base constraints on its
-    /// way. So a chain can end at one of these in Go, and be cut here, when the job
-    /// has found the value (`return type of a method: Kind<Of<k>["a"]>`). Then the
-    /// type has another constraint, and a comparison can fail that does not in Go.
-    /// PERF: most files with such a chain have no error, and they get no sign.
-    pub fn can_have_error_of_cut_chain(&self) -> bool {
-        self.job_order.has_cut_chain && !self.job.diagnostics.all().is_empty()
-    }
-
     /// The base constraint of `t` when `t` is the start of the chain and this
     /// job has asked for nothing else. Others can have it. Nil when that is not
     /// known.
