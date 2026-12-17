@@ -2173,7 +2173,11 @@ impl Checker {
     /// read says nothing about the code around it, but for a fact: who reads the
     /// fact does not run the statement. So its errors belong to the fact, and
     /// also a value that is for this job only: when another job asks for that
-    /// one, it can close a circle with what runs around the fact. When the
+    /// one, it can close a circle with what runs around the fact. The values
+    /// that it has made belong to the fact, too. When one of them waits for an
+    /// older computation, so does the fact: `typeof this` in a parameter of a
+    /// method has another type while the object literal is checked than after
+    /// it, and only the first check of the method asks for it there. When the
     /// statement is lost, its errors can be wrong. It then runs again, and finds
     /// the values of the other thread.
     #[inline(always)]
@@ -2211,6 +2215,7 @@ impl Checker {
         let resolutions = self.resolution_mark();
         let lookups = lookup_count();
         let found = self.job.found();
+        let older = self.private_values();
         for round in 0.. {
             // A fault: the values of the other threads must fit together. It
             // ends with values that can be a mix.
@@ -2234,8 +2239,12 @@ impl Checker {
                 || is_last
                 || self.is_canceled()
             {
-                if (low == 0 || self.job.found() != found) && !self.frames.runs_only_statements() {
-                    self.depends_on(low);
+                let mut needs = self.frames.values.waits_since(older);
+                if low == 0 || self.job.found() != found {
+                    needs = needs.min(low);
+                }
+                if needs != FINAL && !self.frames.runs_only_statements() {
+                    self.depends_on(needs);
                 }
                 Stats::add_rounds(round);
                 self.tell_private_values();

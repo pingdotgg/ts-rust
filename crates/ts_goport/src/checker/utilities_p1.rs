@@ -1530,7 +1530,7 @@ impl Checker {
 
 /// The object flags that the constructor of an object type sets and that no
 /// lazy step changes.
-const GIVEN_OBJECT_FLAGS: ObjectFlags = ObjectFlags(
+pub(crate) const GIVEN_OBJECT_FLAGS: ObjectFlags = ObjectFlags(
     ObjectFlags::OBJECT_LITERAL.0
         | ObjectFlags::ARRAY_LITERAL.0
         | ObjectFlags::FRESH_LITERAL.0

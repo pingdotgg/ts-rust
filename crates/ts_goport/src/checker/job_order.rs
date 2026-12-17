@@ -40,6 +40,7 @@ use crate::checker::asks::{CONSTRAINT, FORM, NEEDED, NO_CONSTRAINT};
 use crate::checker::shared_rules::{OtherCreator, WORK_OF_ONE};
 use crate::checker::store_stats::Stats;
 use crate::checker::tables::ObjectIds;
+use crate::checker::utilities_p1::GIVEN_OBJECT_FLAGS;
 use crate::prelude::*;
 use crate::program::{goes_before, line_before};
 use crate::switch::OfThreads;
@@ -953,19 +954,23 @@ impl Checker {
     /// - Two forms of `T[K]`. The form of an expression has
     ///   `AccessFlags::INCLUDE_UNDEFINED` with `noUncheckedIndexedAccess`, the one of
     ///   a type node does not.
-    /// - Two types of one object literal, of which one is fresh. In
-    ///   `do { x = c() ? f(x) : {} } while (c())` the walk of the loop checks the
-    ///   literal and widens its type. The check of the statement makes a fresh type
-    ///   later. The order of the types in the union says nothing about that
-    ///   (`compare_made_types`). When the literal is the default of a name in a
-    ///   pattern, as in `({ a = {} } = {}) => a`, the fresh one is always later:
-    ///   the type of the pattern, which has the other one, comes before the type
-    ///   of the name (`get_binding_element_type_from_parent_type`).
+    /// - Two types of one object literal with other flags: fresh, regular or
+    ///   widened. In `do { x = c() ? f(x) : {} } while (c())` the walk of the loop
+    ///   checks the literal and widens its type. The check of the statement makes a
+    ///   fresh type later. The order of the types in the union says nothing about
+    ///   that (`compare_made_types`). A regular type in a union can still get the
+    ///   properties of the other members (`{ b?: undefined }`), a widened one can
+    ///   not. So the older one decides which properties the union has.
+    ///   When the literal is the default of a name in a pattern, as in
+    ///   `({ a = {} } = {}) => a`, the fresh one is always later: the type of the
+    ///   pattern, which has the other one, comes before the type of the name
+    ///   (`get_binding_element_type_from_parent_type`).
     pub fn is_older_form(&mut self, source: TypeId, target: TypeId) -> bool {
         if !self.shared_rules.type_order || source.kind() != target.kind() {
             return false;
         }
         let is_fresh = |t: TypeId| t.object_flags().intersects(ObjectFlags::FRESH_LITERAL);
+        let flags = |t: TypeId| t.object_flags() & GIVEN_OBJECT_FLAGS;
         let are_forms = match source.kind() {
             TypeKind::IndexedAccess => {
                 source.object_type() == target.object_type()
@@ -973,7 +978,7 @@ impl Checker {
             }
             TypeKind::Object => {
                 source.symbol() == target.symbol()
-                    && is_fresh(source) != is_fresh(target)
+                    && flags(source) != flags(target)
                     && self.is_type_strict_subtype_of(target, source)
             }
             _ => false,
@@ -981,7 +986,10 @@ impl Checker {
         if !are_forms {
             return false;
         }
-        if source.kind() == TypeKind::Object && is_default_in_pattern(source.symbol()) {
+        if source.kind() == TypeKind::Object
+            && is_fresh(source) != is_fresh(target)
+            && is_default_in_pattern(source.symbol())
+        {
             return !is_fresh(source);
         }
         let is_newer = self.is_newer(source, target, Order::OfJob);
@@ -990,6 +998,56 @@ impl Checker {
         }
         self.never_final();
         is_newer == Some(false)
+    }
+
+    /// Rule `type_order`: a union has a regular type of an object literal and two or
+    /// more widened ones. One of these can have the properties of other members
+    /// (`{ b?: undefined }`). It is a subtype of the plain widened type, that one of
+    /// the regular type, and the regular type of the first one. So the order of all of
+    /// them decides which one the union keeps. Puts them in the order of this job, and
+    /// gives the list as it was.
+    pub fn sort_forms(&mut self, types: &mut TypeSet) -> Option<TypeSet> {
+        if !self.shared_rules.type_order || types.len() < 3 {
+            return None;
+        }
+        let mut sorted = None;
+        // `Checker::compare_types` puts the types of one symbol together.
+        let mut start = 0;
+        while start + 2 < types.len() {
+            let symbol = types[start].symbol();
+            let is_form = |t: &&TypeId| {
+                t.kind() == TypeKind::Object
+                    && t.symbol() == symbol
+                    && symbol.flags().intersects(SymbolFlags::OBJECT_LITERAL)
+            };
+            let forms = types[start..].iter().take_while(is_form);
+            let end = start + forms.count();
+            let is_regular = |t: &&TypeId| t.object_flags().intersects(ObjectFlags::OBJECT_LITERAL);
+            let regular = types[start..end].iter().filter(is_regular).count();
+            if regular > 0 && end - start - regular > 1 {
+                sorted.get_or_insert_with(|| types.clone());
+                self.sort_by_age(&mut types[start..end]);
+            }
+            start = end.max(start + 1);
+        }
+        sorted
+    }
+
+    /// Puts `types` in the order in which this job made them.
+    fn sort_by_age(&mut self, types: &mut [TypeId]) {
+        for i in 1..types.len() {
+            for at in (1..=i).rev() {
+                match self.is_newer(types[at - 1], types[at], Order::OfJob) {
+                    Some(true) => types.swap(at - 1, at),
+                    Some(false) => break,
+                    None => {
+                        self.first_decides();
+                        break;
+                    }
+                }
+            }
+        }
+        self.never_final();
     }
 
     /// False when `t` is older than `last` in each order.
@@ -1258,6 +1316,7 @@ impl Checker {
         if same.len() < max_depth {
             return Nesting::No;
         }
+        same.iter().for_each(|&t| self.read_alias(t));
         let mut nesting = self.count_levels(&same, max_depth, Order::Any);
         if !nesting.is_open() {
             return nesting;
@@ -1594,8 +1653,8 @@ impl Checker {
     /// Go instantiates the type when it is not known yet, and else it keeps the
     /// member with its type (checker.go:21205). It is known when this checker has
     /// checked the file of the declaration before. In all other cases this file
-    /// can have asked for it before or not. That shows only in a text
-    /// (`read_alias`).
+    /// can have asked for it before or not. That shows only where Go reads the
+    /// arguments of the alias (`read_alias`).
     #[cold]
     #[inline(never)]
     pub fn type_with_alias(&mut self, t: TypeId, mapper: MapperId, declaration: Node) -> TypeId {
@@ -1619,7 +1678,8 @@ impl Checker {
         instantiated
     }
 
-    /// A text has the alias of `t`.
+    /// A text has the alias of `t`, or a comparison or an inference reads the
+    /// arguments of it, or the age of `t` decides (`nesting`).
     #[inline]
     pub fn read_alias(&self, t: TypeId) {
         if self.job_order.aliases.get(t).is_some() {

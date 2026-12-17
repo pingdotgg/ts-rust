@@ -698,6 +698,13 @@ impl Checker {
             relation.compare_template(source, target);
         }
         let mut entry = self.related(kind, id);
+        if entry != RelationComparisonResult::NONE
+            && !self.variance_stack.is_empty()
+            && self.has_frames()
+            && self.is_too_early(kind, id, source, target)
+        {
+            entry = RelationComparisonResult::NONE;
+        }
         let failed_part = |parts| FailedPart::new(recursion_flags, source, target, parts);
         let mut parts = FailedParts::NIL;
         if entry == RelationComparisonResult::NONE && self.has_frames() {
@@ -762,7 +769,11 @@ impl Checker {
             let mut rb = r.borrow_mut();
             if rb.relation_count <= 0 {
                 rb.overflow = true;
-                if !rb.fails_test() {
+                let is_test = rb.fails_test();
+                if !is_test && rb.doubt.is_some() {
+                    // `Checker::limit_doubt`.
+                    self.first_decides();
+                } else if !is_test {
                     self.reach_limit();
                 }
                 return Ternary::FALSE;
@@ -1472,6 +1483,8 @@ impl Checker {
             && source_alias.symbol() == target_alias.symbol()
             && !self.is_marker_pair(source, target, true)
         {
+            self.read_alias(source);
+            self.read_alias(target);
             let variances = self.get_alias_variances(source_alias.symbol());
             if variances.is_empty() {
                 return Ternary::UNKNOWN;

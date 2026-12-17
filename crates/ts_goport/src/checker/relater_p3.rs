@@ -1477,6 +1477,8 @@ pub struct Relater {
     pub flags_before: RelationComparisonResult,
     /// The same for `JobOrder::work`.
     pub work_before: u32,
+    /// The length of `Checker::variance_group` before it.
+    pub variances_before: usize,
     /// Not in Go: only the files that were checked before decide what this
     /// comparison finds (`Checker::settle_doubt`).
     pub doubt: Option<Box<Doubt>>,
@@ -1654,6 +1656,7 @@ impl Checker {
             // The next user sets them first.
             flags_before: _,
             work_before: _,
+            variances_before: _,
             doubt,
             low_of_target,
             questions: _,
