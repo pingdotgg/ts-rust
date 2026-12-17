@@ -1036,20 +1036,40 @@ interface Has { made: typeof made }
 }
 
 /// The type of `p` asks for a conditional type without its constraint. Each file
-/// takes that type from the store, and the comparison has an error when the
-/// type has its constraint. Go has no error.
+/// takes that type from the store, and its error is another one when the type
+/// has its constraint. The first program has no error in Go 7.1. In Go 7.2 it has
+/// one also without the store, so the second program is the one that shows the
+/// fault there.
 #[test]
 fn the_type_of_another_file_has_no_other_constraint() {
+    let check = |types: &str, uses: [&str; 2]| {
+        let [f0, f1] = uses.map(|text| {
+            format!("import type {{ K }} from './a';\nexport const f: K = (p) => {{ {text} }};\n")
+        });
+        let files = [("a.ts", types), ("f0.ts", &f0), ("f1.ts", &f1)];
+        text_in_each_order("constraint", &files, &["f0.ts", "f1.ts"], "4")
+    };
     let types = r#"export type D2<S> = S extends "a" ? 1 : 2;
 export type C1<T> = T extends string ? "a" : "b";
 export type C2<T, U> = T extends string ? T : U;
 export type G1<S> = [S] extends [string] ? S : 1;
 export type K = <T, U>(p: C2<C2<D2<T>, (U extends 1 ? 1 : U)>, G1<C1<U>>>) => void;
 "#;
-    let user = "import type { K } from './a';\nexport const f: K = (p) => { if (p === 2) {} };\n";
-    let files = [("a.ts", types), ("f0.ts", user), ("f1.ts", user)];
-    let text = text_in_each_order("constraint", &files, &["f0.ts", "f1.ts"], "4");
-    assert_eq!(text, "");
+    let error = "(2,34): error TS2367: This comparison appears to be unintentional because the types \
+        'C2<C2<D2<T>, U extends 1 ? 1 : U>, G1<C1<U>>>' and '2' have no overlap.\n";
+    assert_eq!(
+        check(types, ["if (p === 2) {}"; 2]),
+        format!("f0.ts{error}f1.ts{error}")
+    );
+    let types = "export type G1<S> = [S] extends [string] ? S : 1;
+export type K = <U>(p: Extract<Extract<Extract<G1<U>, string>, string>, U>) => void;
+";
+    assert_eq!(
+        check(types, ["p.length;", "const x: 1 = p;"]),
+        "f1.ts(2,36): error TS2322: Type 'Extract<Extract<Extract<G1<U>, string>, string>, U>' is not assignable to type '1'.
+  Type 'string & G1<U>' is not assignable to type '1'.
+"
+    );
 }
 
 /// The variances of `Obj` and `Val` depend on which of them is asked first. A
