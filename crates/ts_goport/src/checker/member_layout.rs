@@ -63,12 +63,6 @@ goport_cell::heap_struct! {
     }
 }
 
-goport_cell::heap_bits! {
-    ResolvedMembers at 22:
-    /// PORT: no Go field. `resolve_object_type_members` runs for the type.
-    is_in_work, set_is_in_work = 12;
-}
-
 /// The bit of `MemberLayout::origins` for a member that is the declared symbol in
 /// each type with the layout: the source of the symbol has no type parameters, or
 /// only `this`, which the declaration does not use.

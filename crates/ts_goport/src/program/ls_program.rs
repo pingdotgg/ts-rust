@@ -124,12 +124,11 @@ struct ProgramCheckers {
     /// The host of the load that made the files of `program`: its own host
     /// after `new_program` or an update that loads again, and the old
     /// program's load host after an update that clones. The processed
-    /// files keep the resolver of the load, which reads that host's file
-    /// system after the load too (`GetPackageScopeForPath`).
-    // PORT: since ts#64519 Go keeps no resolver: `Program.newResolver`
-    // reads the program's own host. The module part of ts#64519
-    // (`module.ResolutionData`) is not ported yet, so the port keeps the
-    // load host until then.
+    /// files keep the resolver of the load, and it keeps this host.
+    // PORT: since ts#64519 Go keeps no resolver: `Program.newResolver` makes
+    // one on the program's own host. The port does so too, but it keeps the
+    // load's resolver for its lists of package.json lookups
+    // (`NewProgram::package_json_cache_entries`).
     load_host: Rc<dyn CompilerHost>,
 }
 
@@ -245,6 +244,8 @@ fn program_checkers(p: &NewProgram) -> Rc<ProgramCheckers> {
         .with(|programs| programs.borrow().get(&program_key(p)).cloned())
         .expect("program was not made by ls_program::new_program, or it is released")
 }
+
+pub use super::go_frontend::ask_for_symlink_cache;
 
 /// The program version of `p`.
 pub fn program_version(p: &NewProgram) -> &'static GoProgram {
@@ -1855,14 +1856,20 @@ fn new_emit_host(p: &NewProgram, ctx: &Context, file: Node) -> (Rc<EmitHost>, Re
 // no trace event. Go returns nil when `ctx` is done; here that is
 // `EmitResult::default()`.
 pub fn emit(p: &NewProgram, ctx: &Context, options: EmitOptions) -> EmitResult {
+    // collect results from emit, preserving input order
+    combine_emit_results(emit_file_results(p, ctx, options))
+}
+
+/// `emit` before it combines the results, as `program_emit::emit_file_results`.
+pub fn emit_file_results(p: &NewProgram, ctx: &Context, options: EmitOptions) -> Vec<EmitResult> {
     if ctx.err().is_some() {
-        return EmitResult::default();
+        return Vec::new();
     }
     let _program = enter(p);
     if !options.force_emit && options.emit_only != EmitOnly::BuilderSignature {
         let result = handle_no_emit_options(p, ctx, options.target_source_files.as_deref());
         if result.is_some() || ctx.err().is_some() {
-            return result.unwrap_or_default();
+            return result.into_iter().collect();
         }
     }
 
@@ -1886,11 +1893,9 @@ pub fn emit(p: &NewProgram, ctx: &Context, options: EmitOptions) -> EmitResult {
         })
         .collect();
     if ctx.err().is_some() {
-        return EmitResult::default();
+        return Vec::new();
     }
-
-    // collect results from emit, preserving input order
-    combine_emit_results(results)
+    results
 }
 
 // Go: compiler/program.go:2240 HandleNoEmitOptions

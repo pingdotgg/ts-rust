@@ -1793,12 +1793,12 @@ impl Checker {
         links.set_target(symbol);
         links.set_originating_import(reference_parent);
         let resolved = self.resolve_structured_type_members(module_type);
+        // Go reads the links (and gives the id) before the right side.
+        let links = self.value_symbol_links(result);
         let members = self.get_members(resolved);
         let resolved_type =
             self.new_anonymous_type(result, members, &[], &[], &resolved.index_infos());
-        self.value_symbol_links(result)
-            .resolved_type()
-            .init(resolved_type);
+        links.resolved_type().init(resolved_type);
         result
     }
 

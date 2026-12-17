@@ -370,7 +370,7 @@ fn a_parent_in_another_file_reads_back() {
 #[test]
 fn parser_factory_writes_into_the_file_store() {
     let file = new_file_id();
-    let f = NodeFactory::for_file(file, false);
+    let f = NodeFactory::for_file(file, FileLife::Static);
     let [a, b] = ["a", "b"].map(|name| f.new_identifier(name));
     let name = f.new_qualified_name(a, b);
     set_node_parent(a, name);

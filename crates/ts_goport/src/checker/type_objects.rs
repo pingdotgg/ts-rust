@@ -356,8 +356,6 @@ heap_bits! {
     generic_arguments_known, set_generic_arguments_known, put_generic_arguments_known = 8;
     has_generic_arguments, set_has_generic_arguments, put_has_generic_arguments = 9;
     has_type_parameters, set_has_type_parameters, put_has_type_parameters = 4;
-    /// PERF: no Go field. Each of these type parameters has its base constraint.
-    constraints_known, set_constraints_known, put_constraints_known = 12;
     /// PERF: no Go field. A copy of another type reference (`clone_type_reference`).
     is_clone, set_is_clone = 5;
     /// PERF: no Go field. `go_plain` is true when the text of a string
@@ -365,7 +363,7 @@ heap_bits! {
     /// `scanner_util::GO_STRING_MARKER`: its port form is its Go bytes.
     go_plain_known, set_go_plain_known, put_go_plain_known = 10;
     go_plain, set_go_plain, put_go_plain = 11;
-    // 13: see `ResolvedMembers`.
+    // 12 and 13: see `ResolvedMembers`.
     /// PERF: no Go field. An inference walk to this type was long
     /// (`infer_memo.rs`).
     long_inference, set_long_inference, put_long_inference = 14;
@@ -399,6 +397,8 @@ heap_bits! {
     /// clears it.
     weak_known, set_weak_known, put_weak_known = 6;
     is_weak, set_is_weak, put_is_weak = 7;
+    /// PORT: no Go field. `resolve_object_type_members` runs for the type.
+    is_in_work, set_is_in_work = 12;
     /// PORT: there are `LazyMembers` (`member_layout.rs`).
     has_lazy_members, set_has_lazy_members, put_has_lazy_members = 13;
 }

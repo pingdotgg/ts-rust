@@ -24,17 +24,22 @@
 //! binder writes its fields into the slots, as in Go.
 //!
 //! A read of nil, or of a field that the kind does not have, gives zero.
+//!
+//! PORT: `type_()` of a JSDocSignature gives its `Type` field, the return tag.
+//! Go `Node.Type()` gives nil since ts#65499 (ast/ast.go:604).
 
 use super::ast_generated::{
     CLASSES, END_FLOW_NODE, FLOW_NODE, FULL_SIGNATURE, LOCAL_SYMBOL, LOCALS, NAME_FIRST,
     NEXT_CONTAINER, REQUIRED, RETURN_FLOW_NODE, SYMBOL, TYPE_FIRST, WALK,
 };
+use super::file_version::with_freeable_file;
 use crate::prelude::*;
 use goport_cell::heap::{self, raw};
 use goport_cell::heap_struct;
-use goport_cell::ids::{IdBlock, Ids, OwnedIds};
+use goport_cell::ids::{IdBlock, Ids};
 use goport_cell::known;
 use goport_cell::list::{Scalar, Word};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// The bytes before the slots of a node.
 pub(super) const HEADER: usize = 24;
@@ -248,7 +253,10 @@ impl Node {
     #[cold]
     #[inline(never)]
     fn give_id(self) -> u32 {
-        ID_BLOCKS.with(|blocks| NODE_IDS.give(&blocks[id_block(self.kind())], self.bits(), ID))
+        let of_file = with_freeable_file(self, |file| file.node_ids().give(self));
+        of_file.unwrap_or_else(|| {
+            ID_BLOCKS.with(|blocks| NODE_IDS.give(&blocks[id_block(self.kind())], self.bits(), ID))
+        })
     }
 
     /// Gives this new node its id, because nearly all nodes at this place of
@@ -276,39 +284,69 @@ impl Node {
 /// editor makes 50,000 for each edit of a large file, and the tables of a
 /// checker are as long as the greatest id.
 #[derive(Debug, Default)]
-pub struct FileIds(Vec<u32>);
+pub struct FileIds {
+    /// As `ID_BLOCKS`.
+    last: [IdBlock; BLOCKS],
+    /// The first id of each run of the file.
+    runs: Vec<u32>,
+}
 
-/// The ids for `FileIds` while the parser makes the nodes, as `ID_BLOCKS`.
-#[derive(Default)]
-pub(super) struct NewFileIds([OwnedIds; BLOCKS]);
+/// The ids that a file takes at a time: a page of an `IndexTable`.
+const RUN: u32 = 64;
 
-impl NewFileIds {
-    /// Gives a new node its id.
-    pub(super) fn give(&self, node: Node) {
-        NODE_IDS.give_owned(&self.0[id_block(node.kind())], node.bits(), ID);
+/// The first ids of the runs that no file has.
+static FREE_RUNS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+fn free_runs() -> MutexGuard<'static, Vec<u32>> {
+    FREE_RUNS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl FileIds {
+    /// The id of `node`, as `Node::id`.
+    fn give(&mut self, node: Node) -> u32 {
+        self.with_block(node, |block| NODE_IDS.give(block, node.bits(), ID))
     }
 
-    pub(super) fn finish(self) -> FileIds {
-        FileIds(
-            self.0
-                .into_iter()
-                .flat_map(|ids| ids.blocks.take())
-                .collect(),
-        )
+    /// Gives a node of the parser its id.
+    pub(super) fn give_new(&mut self, node: Node) {
+        self.with_block(node, |block| NODE_IDS.give_new(block, node.bits(), ID));
+    }
+
+    #[inline]
+    fn with_block<R>(&mut self, node: Node, give: impl FnOnce(&IdBlock) -> R) -> R {
+        let block = &self.last[id_block(node.kind())];
+        if block.get().1 != 0 {
+            return give(block);
+        }
+        if let Some(run) = free_runs().pop() {
+            block.set((run, RUN));
+            self.runs.push(run);
+            return give(block);
+        }
+        // `NODE_IDS` puts many runs in an empty block. The file keeps the first.
+        let given = give(block);
+        let (next, left) = block.get();
+        let first = next - next % RUN;
+        block.set((next, first + RUN - next));
+        self.runs.push(first);
+        free_runs().extend((first + RUN..next + left).step_by(RUN as usize));
+        given
     }
 }
 
 impl Drop for FileIds {
     fn drop(&mut self) {
-        if !self.0.is_empty() {
-            NODE_IDS.free(&mut self.0);
+        if !self.runs.is_empty() {
+            free_runs().append(&mut self.runs);
         }
     }
 }
 
 // Go: ast/utilities.go:24 GetNodeId
 /// Go gives an id on the first call, so the values differ between runs with
-/// threads. Nothing in the output depends on a value or on the order.
+/// threads. Nothing in the output depends on the order. A value shows only in
+/// the text `(generated@N)` of a generated name that no printer has named
+/// (`printer/factory.rs`), and there it is not the id of Go.
 #[must_use]
 pub fn get_node_id(node: Node) -> u64 {
     u64::from(node.id())

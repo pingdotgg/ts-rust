@@ -788,11 +788,7 @@ impl Session {
     // to the result of the file that emitted it, sorted with that file's
     // diagnostics as in Go (`program_emit::add_write_failures`), and the
     // file leaves `emittedFiles`.
-    pub fn handle_emit(
-        &self,
-        _ctx: &Context,
-        params: &EmitParams,
-    ) -> Result<EmitResponse, GoError> {
+    pub fn handle_emit(&self, ctx: &Context, params: &EmitParams) -> Result<EmitResponse, GoError> {
         let (program, mut options) = self.get_emit_options(params)?;
         // Current for the whole handler (session_p1.rs header).
         let _program = ls_program::enter(&program);
@@ -812,9 +808,9 @@ impl Session {
         // outputs (Go `outputFiles`) and writes nothing.
         let sd = self.get_snapshot_data(params.snapshot)?;
         let keep_outputs = requestfilesystem::has_full_file_system(sd.file_system.as_deref());
-        // Go `emitProgram` (see `emit_program`), with the per-file results
-        // apart until the write failures are in.
-        let mut results = program_emit::emit_file_results(options);
+        // Go `emitProgram`, with the per-file results apart until the write
+        // failures are in.
+        let mut results = self.emit_file_results(ctx, params.snapshot, &program, options)?;
         let writes = std::mem::take(&mut *writes.lock().unwrap_or_else(PoisonError::into_inner));
         let mut output_files: Option<FxHashMap<String, String>> = None;
         if keep_outputs {
@@ -865,7 +861,7 @@ impl Session {
         let (program, options) = self.get_emit_options(params)?;
         // Current for the whole handler (session_p1.rs header).
         let _program = ls_program::enter(&program);
-        emit_to_output(ctx, &program, options)
+        emit_to_output(self, ctx, params.snapshot, &program, options)
     }
 
     // Go: api/session.go:4635 handleSelectedFilesEmit (tsgo#4699)
@@ -890,7 +886,9 @@ impl Session {
             target_source_files.push(source_file);
         }
         emit_to_output(
+            self,
             ctx,
+            params.snapshot,
             &program,
             EmitOptions {
                 target_source_files: Some(target_source_files),
@@ -906,7 +904,9 @@ impl Session {
 // PORT: the write callback runs on the checker threads, so the outputs are
 // in an `Arc<Mutex>` (Go `mu`). The caller keeps `program` current.
 fn emit_to_output(
+    session: &Session,
     ctx: &Context,
+    snapshot: SnapshotID,
     program: &compiler::NewProgram,
     mut options: EmitOptions,
 ) -> Result<EmitOutputResponse, GoError> {
@@ -931,7 +931,8 @@ fn emit_to_output(
     );
     options.write_file = Some(write_file);
 
-    let result = emit_program(ctx, program, options)?;
+    let results = session.emit_file_results(ctx, snapshot, program, options)?;
+    let result = program_emit::combine_emit_results(results);
     let mut output_files =
         std::mem::take(&mut *output_files.lock().unwrap_or_else(PoisonError::into_inner));
     // Go: api/session.go:2698 slices.SortFunc(outputFiles, strings.Compare on the names)
@@ -972,6 +973,54 @@ impl Session {
         let sd = self.get_snapshot_data(snapshot)?;
         sd.get_program(project_id)
     }
+
+    // Go: api/session.go:4720 emitProgram (tsgo#4699)
+    // PORT: Go `program.Emit` of the project program, before it combines the
+    // results. The compile emit (`program_emit`) runs on threads, with its own
+    // checkers: the first emit of a program version makes that pool, and
+    // `ls_program` frees it with the program. To name a module in a
+    // declaration, a thread asks the disk which files there are. When that is
+    // not right, this thread emits, with the checkers of the project.
+    fn emit_file_results(
+        &self,
+        ctx: &Context,
+        snapshot: SnapshotID,
+        program: &compiler::NewProgram,
+        options: EmitOptions,
+    ) -> Result<Vec<EmitResult>, GoError> {
+        let sd = self.get_snapshot_data(snapshot)?;
+        // The next emit of a program has the same checkers, as in Go: they know
+        // the modules that they have named.
+        let id = ls_program::program_version(program).id;
+        let on_threads = match self.emits_on_threads.get() {
+            Some((known, on_threads)) if known == id => on_threads,
+            _ => self.can_emit_on_threads(&sd, program),
+        };
+        self.emits_on_threads.set(Some((id, on_threads)));
+        if on_threads {
+            return Ok(program_emit::emit_file_results(options));
+        }
+        let results = ls_program::emit_file_results(program, ctx, options);
+        match ctx.err() {
+            Some(err) => Err(err),
+            None => Ok(results),
+        }
+    }
+
+    /// Whether the threads of `program` know the files of the client. A thread
+    /// finds them in the tables of the program. A program of an older snapshot
+    /// does not know each file.
+    fn can_emit_on_threads(&self, sd: &SnapshotData, program: &compiler::NewProgram) -> bool {
+        let note_file = |name: &str| {
+            crate::program::note_client_file(name, program.file_exists(name));
+            !name.ends_with("/package.json")
+        };
+        let file_system = sd.file_system.as_deref();
+        !self.has_callbacks.get()
+            && file_system.is_none_or(|fs| requestfilesystem::is_layer_of_files(fs, &note_file))
+            && (sd.snapshot.overlays().values())
+                .all(|overlay| note_file(&overlay.file_base.file_name))
+    }
 }
 
 // Go: api/session.go:4709 getEmitOnly (tsgo#4699)
@@ -990,22 +1039,6 @@ fn get_emit_only(value: Option<u32>) -> Result<EmitOnly, GoError> {
             vec![ERR_CLIENT_ERROR.clone()],
         )),
     }
-}
-
-// Go: api/session.go:4720 emitProgram (tsgo#4699)
-// PORT: Go `program.Emit` of the project program. The port runs the compile
-// emit (`program_emit::emit`) with the program current (`ls_program::enter`).
-// The first emit of a program version makes its compile checker pool;
-// `ls_program` frees it with the program.
-// `program_emit::emit` takes no context and always returns a result, so
-// Go's nil result branches (a canceled `ctx`) do not happen here.
-fn emit_program(
-    _ctx: &Context,
-    program: &compiler::NewProgram,
-    options: EmitOptions,
-) -> Result<EmitResult, GoError> {
-    let _program = ls_program::enter(program);
-    Ok(program_emit::emit(options))
 }
 
 // Go: api/session.go:4731 nonNilDiagnostics (tsgo#4699)
@@ -2879,11 +2912,13 @@ impl Session {
         // Go byte offset in `node` when `node` is a source file
         // (`getReferenceAtPosition`). Port offsets differ from Go offsets
         // after a marker unit (see `scanner_util::GO_STRING_MARKER`), so it
-        // is mapped there (`port_byte_offset`).
+        // is mapped there (`port_byte_offset`). No reference is at a position
+        // that is not an `i32`.
+        let position = i32::try_from(params.position).unwrap_or(i32::MAX);
         let position = if node.kind() == SyntaxKind::SourceFile {
-            crate::scanner_util::port_byte_offset(&source_file_text(node), params.position)
+            crate::scanner_util::port_byte_offset(&source_file_text(node), position)
         } else {
-            params.position
+            position
         };
         let entries =
             lang_svc.get_referenced_symbols_for_node_exported(ctx, position, node, &source_files);
@@ -3234,49 +3269,15 @@ impl Drop for LeaseGuard {
 // Go: tspath/pathkey.go:31 TryPathKeyFromCanonical (ts#64159)
 // Whether `path` is a canonical path key: empty, or a rooted normalized
 // path.
-// PORT: the port keeps string paths (bump D plan section 3, behavior only),
-// and the typed path helpers are not in the Rust tspath, which the
-// program lane owns. The API checks the paths that it reads from a client
-// with these copies.
+// PORT: the port keeps string paths (bump D plan section 3, behavior only).
+// The API checks the paths that it reads from a client.
 pub fn try_path_key_from_canonical(path: &str) -> bool {
     path.is_empty() || try_rooted_path_from_normalized(path)
 }
 
-// Go: tspath/rooted_path.go:86 TryRootedPathFromNormalized (ts#64159)
-// Whether `path` is rooted and normalized: no URL query or fragment, no
-// backslash, no relative or empty segment, and a trailing separator only
-// on a bare root.
-pub fn try_rooted_path_from_normalized(path: &str) -> bool {
-    if tspath::has_rooted_url_suffix(path) {
-        return false;
-    }
-    let mut root_length = tspath::get_encoded_root_length(path);
-    if root_length < 0 {
-        root_length = !root_length;
-    }
-    let root_length = root_length as usize;
-    let bytes = path.as_bytes();
-    !(path.is_empty()
-        || root_length == 0
-        || path.contains('\\')
-        || root_length < bytes.len() && bytes[root_length] == b'/'
-        || has_relative_path_segment(&path[root_length..])
-        || bytes.len() == root_length && !tspath::has_trailing_directory_separator(path)
-        || bytes.len() > root_length && tspath::has_trailing_directory_separator(path))
-}
-
-// Go: tspath/rooted_path.go:29 ToRootedPath and :784
-// RootedDirectoryPath.ResolveDirectory (ts#64159): in tspath, so that the
-// command line parser and the include walk can use them.
-pub use crate::frontend::tspath::{resolve_directory, to_rooted_path};
-
-// Go: tspath/path.go:554 hasRelativePathSegment
-// Whether a segment of `p` is "." or "..", or empty between two slashes.
-// PORT: a copy of the private Rust `tspath::has_relative_path_segment`.
-fn has_relative_path_segment(p: &str) -> bool {
-    let segments: Vec<&str> = p.split('/').collect();
-    let last = segments.len() - 1;
-    segments.iter().enumerate().any(|(i, segment)| {
-        *segment == "." || *segment == ".." || segment.is_empty() && i != 0 && i != last
-    })
-}
+// Go: tspath/rooted_path.go:29 ToRootedPath, :86 TryRootedPathFromNormalized
+// and :784 RootedDirectoryPath.ResolveDirectory (ts#64159): in tspath, so that
+// the command line parser and the include walk can use them.
+pub use crate::frontend::tspath::{
+    resolve_directory, to_rooted_path, try_rooted_path_from_normalized,
+};

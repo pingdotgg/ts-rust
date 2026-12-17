@@ -111,7 +111,7 @@ impl HostFsCache {
     // Go: vfs/cachedvfs/cachedvfs.go:65 FileExists
     /// The cached answer for `path`, or the answer of `probe`, which is then
     /// cached.
-    pub(crate) fn file_exists(&self, path: &str, probe: impl FnOnce() -> bool) -> bool {
+    pub(crate) fn file_exists(&self, path: &str, probe: &dyn Fn() -> bool) -> bool {
         if let Some(&ret) = read(&self.file_exists).get(path) {
             return ret;
         }

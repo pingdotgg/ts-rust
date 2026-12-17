@@ -83,7 +83,6 @@ pub struct FileLoader {
     pub factory: NodeFactory,
 
     pub project_reference_file_mapper: Rc<RefCell<ProjectReferenceFileMapper>>,
-    pub dts_directories: FxHashSet<Path>,
 
     pub path_for_lib_file_cache: RefCell<FxHashMap<String, Arc<LibFile>>>,
     pub path_for_lib_file_resolutions: RefCell<FxHashMap<Path, Rc<LibResolution>>>,
@@ -236,6 +235,10 @@ impl SyntheticImportMemory {
 // checker threads read the maps that are behind `Arc`.
 #[derive(Clone)]
 pub struct ProcessedFiles {
+    /// The loader's resolver, only for the package.json lookups of the parse
+    /// workers (`NewProgram::package_json_cache_entries`). A program makes its
+    /// resolvers from its `resolution_data`.
+    // PORT: not in Go since ts#64519.
     pub resolver: Option<Rc<dyn Resolver>>,
     /// The source files outside the root directory, in the order of `files`
     /// (`is_outside_root`).
@@ -294,18 +297,15 @@ pub struct JsxRuntimeImportSpecifier {
 }
 
 // Go: fileloader.go:167 processAllProgramFiles (ts#64085)
-// PORT: Go ts#64519 returns the processed files, the resolver's
-// `ResolutionData` and the module resolution error. The module part of
-// ts#64519 is not ported, so the processed files keep the resolver and
-// this returns the files and the error. When `ctx` is done, Go returns its
-// error as the module resolution error; here it is `Err`.
+// PORT: when `ctx` is done, Go returns its error as the module resolution
+// error; here it is `Err`.
 pub fn process_all_program_files(
     ctx: &Context,
     opts: ProgramConfig,
     hosts: ProgramHosts,
     factories: ProgramFactories,
     single_threaded: bool,
-) -> Result<(ProcessedFiles, Option<GoError>), GoError> {
+) -> Result<(ProcessedFiles, Rc<ResolutionData>, Option<GoError>), GoError> {
     let ProgramHosts { host } = hosts;
     let compiler_options = opts.config.compiler_options().clone();
     // PERF (buildprog1): the root names are read from the config, as Go
@@ -355,7 +355,6 @@ pub fn process_all_program_files(
             &opts,
             host.clone(),
         ))),
-        dts_directories: FxHashSet::default(),
         path_for_lib_file_cache: RefCell::new(FxHashMap::default()),
         path_for_lib_file_resolutions: RefCell::new(FxHashMap::default()),
         shared_resolution: None,
@@ -576,6 +575,7 @@ pub fn process_all_program_files(
     }
 
     let processed_files = files_parser.get_processed_files(&loader);
+    let resolution_data = loader.resolver().get_resolution_data();
     let module_resolution_error = loader.module_resolution_error.borrow().clone();
     // PERF: in a one-program process the loader state (every parse task)
     // lives until the process ends anyway; freeing it is serial work before
@@ -583,7 +583,7 @@ pub fn process_all_program_files(
     if keeps_loader_state() {
         std::mem::forget((loader, files_parser));
     }
-    Ok((processed_files, module_resolution_error))
+    Ok((processed_files, resolution_data, module_resolution_error))
 }
 
 /// `process_all_program_files` of the flat options, for the tests.
@@ -2204,7 +2204,12 @@ pub(crate) fn source_file_meta_data(
     let find = || PackageScope::of(resolver.get_package_scope_for_path(&directory).as_deref());
     let package_json_scope = resolver
         .as_default_resolver()
-        .and_then(|default| default.caches.package_scope_ahead(&directory, find))
+        .and_then(|default| {
+            let package_jsons = &default.package_json_info_cache;
+            default
+                .caches
+                .package_scope_ahead(&directory, package_jsons, find)
+        })
         .unwrap_or_else(find);
     meta_of_package_scope(package_json_scope, options, file_name)
 }
@@ -2858,7 +2863,7 @@ mod tests {
             .as_ref()
             .and_then(|resolver| resolver.as_default_resolver())
         {
-            resolver.package_json_cache_entries(|_, entry| {
+            resolver.package_json_cache_entries(&resolver.resolution_data, |_, entry| {
                 package_jsons.push(format!(
                     "{} {} {}",
                     name(entry.package_directory),
@@ -4652,26 +4657,6 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
         fn get_package_scope_for_path(&self, directory: &str) -> Option<Arc<InfoCacheEntry>> {
             self.0.get_package_scope_for_path(directory)
         }
-        fn package_json_cache_entries(
-            &self,
-            f: &mut dyn FnMut(&Path, PackageJsonCacheEntry<'_>) -> bool,
-        ) {
-            self.0.package_json_cache_entries(f);
-        }
-        fn resolve_package_directory(
-            &self,
-            module_name: &str,
-            containing_file: &str,
-            resolution_mode: ResolutionMode,
-            redirected_reference: Option<&dyn ModuleResolvedProjectReference>,
-        ) -> Option<ResolvedModule> {
-            self.0.resolve_package_directory(
-                module_name,
-                containing_file,
-                resolution_mode,
-                redirected_reference,
-            )
-        }
     }
 
     // Go: compiler/program_test.go:122 TestIncludeReasonDiagnosticsAreProgramLocal
@@ -4814,7 +4799,8 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
 
     // Go: compiler/program_test.go:137 TestProgramHostsAndFactories (ts#64519):
     // a program does not keep its factories. A reuse calls none of them, and
-    // an update that builds again uses only the factory that it is given.
+    // an update that builds again uses only the factory that it is given. A
+    // clone has its own package.json cache and reads its own host.
     // PORT: the checker pool factory is `ls_program`'s; this checks the
     // module resolver factory.
     #[test]
@@ -4855,7 +4841,14 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
         let (cloned, _, reused) = p.reuse_program(&path, new_host.clone(), Some(counting.clone()));
         assert!(reused);
         assert_eq!(resolvers.get(), 1);
-        assert!(Rc::ptr_eq(cloned.unwrap().host(), &new_host));
+        let cloned = cloned.unwrap();
+        assert!(Rc::ptr_eq(cloned.host(), &new_host));
+        let probe = format!("{cwd}/probe/package.json");
+        assert!(p.get_package_json_info(&probe).is_none());
+        std::fs::create_dir(dir.join("probe")).unwrap();
+        std::fs::write(dir.join("probe/package.json"), r#"{"name":"new"}"#).unwrap();
+        assert!(cloned.get_package_json_info(&probe).is_some());
+        assert!(p.get_package_json_info(&probe).is_none());
         // An import change builds the program again.
         std::fs::write(dir.join("index.ts"), "export const a = 2;").unwrap();
         let (rebuilt, _, reused) = p.update_program(&path, ts64519_host(&cwd), None);
@@ -4869,6 +4862,60 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
         assert!(reused);
         assert_eq!(resolvers.get(), 1);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // Go: compiler/program_test.go:247 TestClonedProgramProjectReferenceResolution
+    // (ts#64519): a resolver of a cloned program shows the output files of
+    // the references too.
+    #[cfg(unix)]
+    #[test]
+    fn cloned_program_project_reference_resolution() {
+        for preserve_symlinks in [false, true] {
+            let (dir, cwd, config) = ts64519_project(
+                &format!("reference_{preserve_symlinks}"),
+                &format!(
+                    r#"{{"compilerOptions":{{"noLib":true,"module":"nodenext","types":[],"preserveSymlinks":{preserve_symlinks}}},"files":["src/index.ts"],"references":[{{"path":"reference"}}]}}"#
+                ),
+                &[
+                    (
+                        "src/index.ts",
+                        r#"import { value } from "reference"; export const result = value;"#,
+                    ),
+                    (
+                        "reference/tsconfig.json",
+                        r#"{"compilerOptions":{"composite":true,"outDir":"dist"},"files":["index.ts"]}"#,
+                    ),
+                    (
+                        "reference/package.json",
+                        r#"{"name":"reference","version":"1.0.0","types":"dist/index.d.ts"}"#,
+                    ),
+                    ("reference/index.ts", "export const value = 1;"),
+                    ("node_modules/keep.txt", ""),
+                ],
+            );
+            std::os::unix::fs::symlink("../reference", dir.join("node_modules/reference")).unwrap();
+            let _scope = crate::core::enter_program(None);
+            let mut options = ts64519_options(ts64519_host(&cwd), &config, None);
+            options.use_source_of_project_reference = true;
+            let p = new_program(options);
+            let reference = format!("{cwd}/reference/index.ts");
+            assert!(p.get_source_file(&reference).is_some());
+            let index = to_path(&format!("{cwd}/src/index.ts"), &cwd, true);
+            let (cloned, _, reused) = p.reuse_program(&index, ts64519_host(&cwd), None);
+            assert!(reused);
+            let cloned = cloned.unwrap();
+            assert!(cloned.get_source_file(&reference).is_some());
+            let (resolved, _, err) = cloned.new_resolver().resolve_module_name(
+                "reference",
+                &format!("{cwd}/src/nested/probe.ts"),
+                ModuleKind::COMMON_JS,
+                None,
+            );
+            assert!(err.is_none());
+            let file_name = &resolved.resolved_file_name;
+            assert!(file_name.ends_with("/dist/index.d.ts"), "{file_name}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     // Go: compiler/program_test.go:537 TestImportSourceProgram (ts#63915)

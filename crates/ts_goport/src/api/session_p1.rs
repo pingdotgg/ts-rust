@@ -908,6 +908,12 @@ pub struct Session {
     /// (`System::client_writes`): the server sets it when the client
     /// answers the `writeFile` callback.
     pub client_writes: Cell<Option<ClientWrites>>,
+    /// PORT: not in Go. The file system asks the client (`--callbacks`). Only
+    /// the thread of the session can do that (`emit_file_results`).
+    pub has_callbacks: Cell<bool>,
+    /// PORT: not in Go. The id of the last program that `emit_file_results`
+    /// got, and whether threads emit it.
+    pub emits_on_threads: Cell<Option<(u32, bool)>>,
 }
 
 // Go: api/session.go batchResponsePage (ts#64061)
@@ -1002,6 +1008,8 @@ pub fn new_session(
         next_source_file_lease_id: Cell::new(0),
         cpu_profiler: crate::pprof::CpuProfiler::default(),
         client_writes: Cell::new(None),
+        has_callbacks: Cell::new(false),
+        emits_on_threads: Cell::new(None),
     };
     if let Some(options) = options {
         s.use_binary_responses = options.use_binary_responses;
@@ -4031,7 +4039,7 @@ impl Session {
         let source_file = self.resolve_optional_source_file(program, Some(&params.file))?;
         let resolution_count = {
             let info = source_file_info(source_file);
-            let mut resolution_count = info.imports.len() as i32;
+            let mut resolution_count = info.imports.len() as i64;
             for augmentation in info.module_augmentations {
                 if augmentation.kind() == SyntaxKind::StringLiteral {
                     resolution_count += 1;

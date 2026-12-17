@@ -79,7 +79,7 @@ fn main() {
     // The loading thread keeps the frontend program and the checker pool, so
     // the whole run stays on it. The checkers run on their own threads.
     // The thread ends the process itself once `run` has written the output,
-    // so the exit does not wait for the thread stacks (up to 1 GiB each,
+    // so the exit does not wait for the thread stacks (up to 512 MiB each,
     // `max_stack_size`) to unmap, the thread-local destructors or the join.
     let worker = std::thread::Builder::new()
         .name("goport".to_string())

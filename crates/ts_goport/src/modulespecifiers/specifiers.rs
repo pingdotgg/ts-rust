@@ -412,7 +412,7 @@ pub fn get_each_file_name_of_module(
                         continue;
                     };
                     for symlink_directory in symlink_set {
-                        let option = tspath::resolve_path(symlink_directory, &[&relative]);
+                        let option = tspath::resolve_relative_file(symlink_directory, &relative);
                         results.push(ModulePath {
                             is_in_node_modules: contains_node_modules(&option),
                             is_redirect: *target == reference_redirect,
@@ -642,13 +642,10 @@ fn get_local_module_specifier(
     }
     if relative_path.is_empty() {
         relative_path = process_ending(
-            &ensure_path_is_non_module_name(&tspath::get_relative_path_from_directory(
+            &ensure_path_is_non_module_name(&tspath::relative_name_from_directory(
                 source_directory,
                 module_file_name,
-                &tspath::ComparePathsOptions {
-                    use_case_sensitive_file_names: host.use_case_sensitive_file_names(),
-                    current_directory: host.get_current_directory(),
-                },
+                host.use_case_sensitive_file_names(),
             )),
             module_file_name,
             &allowed_endings,
@@ -1662,10 +1659,6 @@ fn try_get_module_name_from_exports_or_imports(
                 && tspath::has_implementation_ts_file_extension(target_file_path);
 
             let case_sensitive = host.use_case_sensitive_file_names();
-            let compare_opts = tspath::ComparePathsOptions {
-                use_case_sensitive_file_names: case_sensitive,
-                current_directory: host.get_current_directory(),
-            };
 
             match mode {
                 MatchingMode::Exact => {
@@ -1700,6 +1693,10 @@ fn try_get_module_name_from_exports_or_imports(
                         ),
                         "",
                     );
+                    let fragment_of = |file: &str| {
+                        tspath::relative_path_from_directory(&path_or_pattern, file, case_sensitive)
+                            .unwrap_or_default()
+                    };
                     // Go: packageSpecifier.Resolve(strValue, fragment) (ts#64159).
                     let from_fragment = |fragment: &str| {
                         tspath::resolve_path_without_trailing_directory_separator(
@@ -1720,11 +1717,7 @@ fn try_get_module_name_from_exports_or_imports(
                             case_sensitive,
                         )
                     {
-                        let fragment = tspath::get_relative_path_from_directory(
-                            &path_or_pattern,
-                            target_file_path,
-                            &compare_opts,
-                        );
+                        let fragment = fragment_of(target_file_path);
                         return from_fragment(&fragment);
                     }
                     if !extension_swapped_target.is_empty()
@@ -1734,11 +1727,7 @@ fn try_get_module_name_from_exports_or_imports(
                             case_sensitive,
                         )
                     {
-                        let fragment = tspath::get_relative_path_from_directory(
-                            &path_or_pattern,
-                            &extension_swapped_target,
-                            &compare_opts,
-                        );
+                        let fragment = fragment_of(&extension_swapped_target);
                         return from_fragment(&fragment);
                     }
                     if !can_try_ts_extension
@@ -1748,11 +1737,7 @@ fn try_get_module_name_from_exports_or_imports(
                             case_sensitive,
                         )
                     {
-                        let fragment = tspath::get_relative_path_from_directory(
-                            &path_or_pattern,
-                            target_file_path,
-                            &compare_opts,
-                        );
+                        let fragment = fragment_of(target_file_path);
                         return from_fragment(&fragment);
                     }
                     if !output_file.is_empty()
@@ -1762,11 +1747,7 @@ fn try_get_module_name_from_exports_or_imports(
                             case_sensitive,
                         )
                     {
-                        let fragment = tspath::get_relative_path_from_directory(
-                            &path_or_pattern,
-                            &output_file,
-                            &compare_opts,
-                        );
+                        let fragment = fragment_of(&output_file);
                         return tspath::combine_paths(package_name, &[&fragment]);
                     }
                     if !declaration_file.is_empty()
@@ -1776,11 +1757,7 @@ fn try_get_module_name_from_exports_or_imports(
                             case_sensitive,
                         )
                     {
-                        let fragment = tspath::get_relative_path_from_directory(
-                            &path_or_pattern,
-                            &declaration_file,
-                            &compare_opts,
-                        );
+                        let fragment = fragment_of(&declaration_file);
                         let js_extension = get_js_extension_for_file(&declaration_file, options);
                         let fragment_with_js_extension =
                             tspath::change_extension(&fragment, js_extension);

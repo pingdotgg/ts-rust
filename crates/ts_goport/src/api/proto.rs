@@ -3306,12 +3306,49 @@ pub fn number_literal_value_from_json(value: &LspAny) -> Result<Number, GoError>
             "NaN" => Ok(Number(f64::NAN)),
             _ => Err(invalid(&strconv::quote(v))),
         },
-        LspAny::Null => Err(invalid("<nil>")),
-        LspAny::Bool(v) => Err(invalid(&v.to_string())),
-        // PORT: Go writes the elements.
-        LspAny::Array(_) => Err(invalid("[]")),
-        LspAny::Object(_) => Err(invalid("map[]")),
+        _ => {
+            let mut text = String::new();
+            write_go_value(&mut text, value);
+            Err(invalid(&text))
+        }
     }
+}
+
+/// Writes Go `%v` of a decoded JSON value.
+// PORT: Go writes a number below 0.0001 as `1e-05`.
+fn write_go_value(out: &mut String, value: &LspAny) {
+    let number;
+    let text = match value {
+        LspAny::Null => "<nil>",
+        LspAny::Bool(true) => "true",
+        LspAny::Bool(false) => "false",
+        LspAny::Number(v) => {
+            number = Number(*v).to_string();
+            &number
+        }
+        LspAny::String(v) => v,
+        LspAny::Array(v) => {
+            out.push_str("[");
+            for (i, element) in v.iter().enumerate() {
+                out.push_str(if i == 0 { "" } else { " " });
+                write_go_value(out, element);
+            }
+            "]"
+        }
+        LspAny::Object(v) => {
+            let mut entries: Vec<(&String, &LspAny)> = v.iter().collect();
+            crate::gostd::slices::stable_sort_by(&mut entries, |a, b| a.0.cmp(b.0));
+            out.push_str("map[");
+            for (i, (key, element)) in entries.into_iter().enumerate() {
+                out.push_str(if i == 0 { "" } else { " " });
+                out.push_str(key);
+                out.push_str(":");
+                write_go_value(out, element);
+            }
+            "]"
+        }
+    };
+    out.push_str(text);
 }
 
 // Go: proto.go ConstantValueResponse (ts#64241)
@@ -3398,14 +3435,14 @@ pub struct GetModeForResolutionAtIndexParams {
     pub snapshot: SnapshotID,
     pub project: project::Handle,
     pub file: DocumentIdentifier,
-    pub index: i32,
+    pub index: i64, // Go int
 }
 
 json_struct!("api" GetModeForResolutionAtIndexParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     file: "file" plain,
-    index: "index" plain,
+    index: "index" goint,
 });
 
 // Go: proto.go GetResolvedModuleParams (ts#64247)
@@ -3733,14 +3770,14 @@ pub struct GetReferencedSymbolsForNodeParams {
     pub snapshot: SnapshotID,
     pub project: project::Handle,
     pub node: NodeHandle,
-    pub position: i32,
+    pub position: i64, // Go int
 }
 
 json_struct!("api" GetReferencedSymbolsForNodeParams {
     snapshot: "snapshot" plain,
     project: "project" plain,
     node: "node" plain,
-    position: "position" plain,
+    position: "position" goint,
 });
 
 // ReferencedSymbolEntry represents a symbol definition and its references.

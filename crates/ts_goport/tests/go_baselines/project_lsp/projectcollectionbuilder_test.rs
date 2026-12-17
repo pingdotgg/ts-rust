@@ -3,10 +3,12 @@
 use std::rc::Rc;
 
 use ts_goport::lsp::lsproto;
+use ts_goport::program::ls_program;
 use ts_goport::project::{Kind, Session};
 
 use super::projecttestutil::{self, FileMap, files};
 use super::util::*;
+use crate::support::vfstest;
 
 const MAIN: &str = "/user/username/projects/myproject/src/main.ts";
 const MAIN_URI: &str = "file:///user/username/projects/myproject/src/main.ts";
@@ -1148,11 +1150,11 @@ child_test! {
 }
 
 child_test! {
-    // PORT: Go builds the symlink cache on first use (compiler/program.go:2330),
+    // Go builds the symlink cache on first use (compiler/program.go:2616),
     // after the project host is frozen (project/compilerhost.go:57), so the
     // resolution of a package.json dependency that is not installed is not
     // tracked. A Created event for node_modules/<dependency> then does not
-    // mark the project dirty (projectcollectionbuilder.go:1574, editfuzz3 H3).
+    // mark the project dirty (projectcollectionbuilder.go:1574).
     fn created_dependency_directory_keeps_program() {
         let index = "export const x = 1;";
         let (session, _) = projecttestutil::setup(files(&[
@@ -1185,16 +1187,13 @@ child_test! {
 
 child_test! {
     env &[("GOPORT_BIND_THREADS", "2")];
-    // PORT: when one clone makes the program and builds its auto-import
+    // When one clone makes the program and builds its auto-import
     // bucket, Go's registry makes the first use of the symlink cache
     // (ls/autoimport/registry.go:1256) before the host is frozen
     // (project/snapshot.go:662, then :711). That build tracks the missing
     // node_modules/<dependency> directory, so a Created event for it marks
-    // the project dirty (projectcollectionbuilder.go:1574). The parallel
-    // bind (2 threads) first builds the checkers' copy with the tracking
-    // paused (H3); the registry's build of the program's own value then
-    // reads the directory again (module/resolver.go:1061, no cache in
-    // `resolvePackageDirectoryOnly`), with the tracking on.
+    // the project dirty (projectcollectionbuilder.go:1574).
+    // PORT: the parallel bind (2 threads) must not build the cache.
     fn created_dependency_directory_rebuilds_after_auto_imports_before_freeze() {
         let index = "export const x = 1;";
         let (session, _) = projecttestutil::setup(files(&[
@@ -1232,6 +1231,50 @@ child_test! {
             !same_program(&before, &after),
             "the registry's symlink cache build tracked node_modules/zlibx, so its Created event rebuilds"
         );
+    }
+}
+
+child_test! {
+    env &[("GOPORT_BIND_THREADS", "2")];
+    // PORT: no Go test. Go builds the symlink cache on first use, with a new
+    // resolver (compiler/program.go:2616), so it sees a link in node_modules
+    // that points to another folder since the load. An API emit reads the
+    // cache on threads of its own.
+    fn symlink_cache_sees_a_link_changed_after_the_load() {
+        const LINK: &str = "/home/projects/myproject/node_modules/pkg";
+        let index = "export const x = 1;";
+        let mut disk = files(&[
+            ("/home/projects/myproject/tsconfig.json", r#"{ "include": ["src"] }"#),
+            (
+                "/home/projects/myproject/package.json",
+                r#"{ "name": "myproject", "dependencies": { "pkg": "*" } }"#,
+            ),
+            ("/home/projects/old/package.json", r#"{ "name": "pkg" }"#),
+            ("/home/projects/new/package.json", r#"{ "name": "pkg" }"#),
+            ("/home/projects/myproject/src/index.ts", index),
+            ("/home/projects/myproject/src/other.ts", "export const y = 2;"),
+        ]);
+        disk.insert(LINK.to_string(), vfstest::symlink("/home/projects/old"));
+        let (session, _) = projecttestutil::setup(disk);
+        let index_uri = "file:///home/projects/myproject/src/index.ts";
+        open(&session, index_uri, index);
+        let program = program(&session, index_uri);
+        ls_program::bind_source_files(&program);
+
+        let fs = projecttestutil::current_map_fs_for_test();
+        let link = LINK.trim_start_matches('/');
+        fs.remove(link).unwrap();
+        fs.add_symlink(link, "home/projects/new");
+
+        let _scope = ls_program::enter(&program);
+        let of_emit = ts_goport::program::spawn_seeded_thread(ts_goport::program::get_symlink_cache)
+            .join()
+            .expect("a seeded thread reads the cache");
+        let symlinks = ts_goport::program::get_symlink_cache();
+        assert!(std::sync::Arc::ptr_eq(&of_emit, &symlinks));
+        let links = symlinks.directories().values().flatten();
+        let real: Vec<_> = links.map(|link| link.real.as_str()).collect();
+        assert_eq!(real, ["/home/projects/new/"]);
     }
 }
 

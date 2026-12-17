@@ -668,8 +668,10 @@ impl NewProgram {
                 &self.base_directory(),
                 self.use_case_sensitive_file_names(),
             );
+            // `dir` ends with a separator.
+            let compared = ensure_trailing_directory_separator(&dir59);
             if !dir59.is_empty()
-                && compare_rooted_text(&dir, &dir59, self.use_case_sensitive_file_names()) != 0
+                && compare_rooted_text(&dir, &compared, self.use_case_sensitive_file_names()) != 0
             {
                 // change in layout
                 let option1 = if !options.out_file.is_empty() {
@@ -692,11 +694,11 @@ impl NewProgram {
                     diag::The_common_source_directory_of_0_is_1_The_rootDir_setting_must_be_explicitly_set_to_this_or_another_path_to_adjust_your_output_s_file_layout,
                     &args![
                         get_base_file_name(&options.config_file_path),
-                        // ts#64159 (program.go:1261): the relative path with the
-                        // file system's case sensitivity, or the absolute one on
-                        // another root (rule R4), which
-                        // `get_relative_path_from_file` already gives.
-                        get_relative_path_from_file(&options.config_file_path, &dir59, &self.case_sensitivity())
+                        ensure_path_is_non_module_name(&relative_name_from_directory(
+                            &get_directory_path(&options.config_file_path),
+                            &dir59,
+                            self.use_case_sensitive_file_names(),
+                        ))
                     ],
                 );
                 self.program_diagnostics[diag].add_message_chain(Some(new_compiler_diagnostic(

@@ -497,8 +497,9 @@ impl DefaultResolver {
         }
     }
 
-    // Go: module/resolver.go:424 PackageJsonCacheEntries (tsgo#4301, ts#64519)
-    // PORT: the entries include the package.json lookups of the parse
+    // Go: module/cache.go:101 (*ResolutionData).PackageJsonCacheEntries (tsgo#4301, ts#64519)
+    // PORT: the entries of `data`, the resolution data of a program whose
+    // load used this resolver, and the package.json lookups of the parse
     // worker answers that this resolver took (`Caches::worker_package_jsons`),
     // so that they are what the one Go cache of all parse tasks holds: after
     // the cache's own entries, each lookup whose package.json the cache and
@@ -509,18 +510,18 @@ impl DefaultResolver {
     // entries is not defined, as in Go.
     pub fn package_json_cache_entries(
         &self,
+        data: &ResolutionData,
         mut f: impl FnMut(&Path, PackageJsonCacheEntry<'_>) -> bool,
     ) {
         let mut go_on = true;
-        self.resolution_data
-            .package_json_cache_entries(|key, entry| {
-                go_on = f(key, entry);
-                go_on
-            });
+        data.package_json_cache_entries(|key, entry| {
+            go_on = f(key, entry);
+            go_on
+        });
         if !go_on {
             return;
         }
-        let cache = &self.package_json_info_cache;
+        let cache = &data.package_json_info_cache;
         let worker_package_jsons = self.caches.worker_package_jsons.borrow();
         let mut seen: FxHashSet<Path> = FxHashSet::default();
         for lookup in worker_package_jsons
@@ -580,7 +581,7 @@ impl DefaultResolver {
         let trace_builder = self.new_trace_builder();
 
         let from_inferred_types_containing_file =
-            containing_file.ends_with(INFERRED_TYPES_CONTAINING_FILE);
+            get_base_file_name(containing_file) == INFERRED_TYPES_CONTAINING_FILE;
 
         let cache_key = TypeRefDirectiveResolutionCacheKey {
             containing_directory: containing_directory.clone(),
@@ -842,7 +843,8 @@ impl DefaultResolver {
             // PERF: a resolve-ahead worker may have resolved this key
             // (compiler/resolve_ahead.rs). The loader takes the answer only
             // after it checked it on its own file system.
-            if let Some(found) = self.caches.take_resolved_ahead(key_parts) {
+            let package_jsons = &self.package_json_info_cache;
+            if let Some(found) = self.caches.take_resolved_ahead(key_parts, package_jsons) {
                 self.caches.module_resolution_cache.set(
                     ModuleResolutionCacheKey::from_parts(key_parts),
                     found.clone(),
@@ -1836,7 +1838,9 @@ impl ResolutionState<'_> {
                 } else {
                     &target_parts[..]
                 };
-                let parts_after_first = &parts[1..];
+                let Some(parts_after_first) = parts.get(1..) else {
+                    go_panic("runtime error: slice bounds out of range [1:0]".to_string());
+                };
                 if parts_after_first
                     .iter()
                     .any(|p| matches!(*p, ".." | "." | "node_modules"))
@@ -2064,7 +2068,7 @@ impl ResolutionState<'_> {
                     use_case_sensitive_file_names,
                 ) {
                     // The matched export is looking up something in either the out declaration or js dir, now map the written path back into the source dir and source extension
-                    let possible_input_base = combine_paths(&root_dir, &[&path_fragment]);
+                    let possible_input_base = resolve_relative_file(&root_dir, &path_fragment);
                     let js_and_dts_extensions = [
                         EXTENSION_MJS,
                         EXTENSION_CJS,

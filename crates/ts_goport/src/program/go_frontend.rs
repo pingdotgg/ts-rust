@@ -154,10 +154,16 @@ impl ProjectReferences {
     }
 }
 
+/// See `ask_for_symlink_cache`.
+type AskForSymlinkCache = Box<dyn Fn() -> Arc<crate::modulespecifiers::symlinks::KnownSymlinks>>;
+
 thread_local! {
     /// The file system of a checker worker thread (Go `host.FS()` without
     /// the cache; the program's `HostFsCache` caches its answers).
     static WORKER_FS: Rc<dyn Fs> = bundled::wrap_fs(osvfs_fs());
+    /// Only on a search thread of the language server.
+    static ASK_FOR_SYMLINK_CACHE: std::cell::OnceCell<AskForSymlinkCache> =
+        const { std::cell::OnceCell::new() };
 }
 
 /// Go `tsc.System` as `ParseConfigHost` (FS and current directory).
@@ -248,44 +254,40 @@ pub(super) fn update_program_version(
     (build_program(&np, Entry::Version, cwd, Some(old)), reused)
 }
 
+/// Sets what this thread, a search thread of the language server, does to
+/// get the symlink cache of its program: `ask` asks the thread that loaded
+/// the program (`known_symlinks`).
+pub fn ask_for_symlink_cache(
+    ask: impl Fn() -> Arc<crate::modulespecifiers::symlinks::KnownSymlinks> + 'static,
+) {
+    let set = ASK_FOR_SYMLINK_CACHE.with(|slot| slot.set(Box::new(ask)));
+    assert!(set.is_ok(), "a search thread sets this once");
+}
+
 // Go: compiler/program.go:2616 GetSymlinkCache (`get_symlink_cache`)
 // PORT: Go builds the cache on first use, on any goroutine. The port
 // builds it from the frontend program, which only the loading thread has,
-// and keeps a thread-safe copy in the program's shared state. The loading
-// thread builds it on first use. A thread seeded from it finishes the
-// seed that the loading thread made when it seeded the thread
-// (`build_lazy_shared_state`), or finds the cache built.
+// and shares it in the program's shared state. The loading thread builds it
+// on first use. A thread seeded from it finishes the seed that the loading
+// thread made when it seeded the thread (`build_lazy_shared_state`), or
+// finds the cache built. A search thread of the language server asks the
+// loading thread (`ask_for_symlink_cache`).
 pub(super) fn known_symlinks() -> Arc<crate::modulespecifiers::symlinks::KnownSymlinks> {
     if let Some(built) = with_go(GoSharedState::built_known_symlinks) {
         return built;
     }
     let id = prog().id;
     let Some(frontend) = FRONTENDS.with(|frontends| frontends.borrow().get(&id).cloned()) else {
+        if let Some(asked) = ASK_FOR_SYMLINK_CACHE.with(|ask| ask.get().map(|ask| ask())) {
+            return asked;
+        }
         // A seeded thread: the first one finishes the seed, and a thread
         // that asks meanwhile waits for it (`OnceLock::get_or_init`).
         return with_go(|go| finish_symlink_seed(go, SymlinkSeed::finish));
     };
-    // PORT: the parallel bind seeds threads while the project host still
-    // tracks its file system calls, before Go makes any use of the cache. A
-    // Go first use after the host is frozen (project/compilerhost.go:57)
-    // makes no tracked calls. So when the frontend has not built its value,
-    // the copy is built with the tracking paused, and the frontend's own
-    // value is left for its first use (the auto-import registry, which can
-    // come before the freeze, as in Go). Else a node_modules/<dependency>
-    // Created event marks the project dirty where Go only clones the
-    // snapshot (editfuzz3 H3).
-    let copy = match frontend.symlink_cache_if_built() {
-        Some(built) => built,
-        None => {
-            let mut built = None;
-            frontend
-                .host()
-                .without_fs_tracking(&mut || built = Some(frontend.build_symlink_cache()));
-            Arc::new(built.expect("without_fs_tracking runs its callback"))
-        }
-    };
+    let symlinks = frontend.get_symlink_cache();
     with_go(|go| {
-        let built = Arc::clone(go.known_symlinks.get_or_init(|| copy));
+        let built = Arc::clone(go.known_symlinks.get_or_init(|| symlinks));
         // No thread finishes the seed now: free it and the load's lookups
         // that it keeps.
         go.symlink_seed.discard();
@@ -671,7 +673,7 @@ pub(super) fn file_exists(path: &str) -> bool {
     super::with_tables(|tables| {
         tables
             .host_fs_cache
-            .file_exists(path, || WORKER_FS.with(|fs| fs.file_exists(path)))
+            .file_exists(path, &|| WORKER_FS.with(|fs| fs.file_exists(path)))
     })
 }
 
@@ -918,9 +920,10 @@ fn tables_of(np: &NewProgram, previous: Option<(&NewProgram, &VersionTables)>) -
         go: Some(GoSharedState::new(np, previous_go)),
         ..VersionTables::new(np.source_files().iter().map(|file| file.root).collect())
     };
-    // Go: compiler/program.go:383 ReuseProgram keeps `processedFiles`, so
-    // the new program keeps the resolver and the package.json lookups of
-    // module specifier generation in its cache (program.go:168-185).
+    // Go: compiler/program.go:443 ReuseProgram copies `resolutionData`, so
+    // the new program keeps the package.json lookups of module specifier
+    // generation (program.go:175-191).
+    // PORT: the two programs share them.
     if let Some((old, old_tables)) = previous
         && let (Some(resolver), Some(old_resolver)) = (&np.resolver, &old.resolver)
         && Rc::ptr_eq(resolver, old_resolver)
@@ -1032,9 +1035,10 @@ impl GoSharedState {
             None => collect_content_mapper_option_diagnostics(p),
         };
         // Go `ReuseProgram` takes the old program's symlink cache when it is
-        // built (`tryReuse`, program.go:415).
-        // PORT: the shared copy can be built while the frontend's own value
-        // is not (`known_symlinks` builds it with the fs tracking paused, H3).
+        // built (`tryReuse`, program.go:452).
+        // PORT: the frontend program does the same with its own value. The
+        // shared one can be built while that is not: a seeded thread
+        // finished the seed.
         let known_symlinks = reused
             .and_then(|old| old.known_symlinks.get())
             .map_or_else(OnceLock::new, |built| OnceLock::from(Arc::clone(built)));

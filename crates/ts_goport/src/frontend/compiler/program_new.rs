@@ -148,14 +148,15 @@ impl<T: Clone> LazyValue<T> {
 // Go: program.go:101 Program (ts#64519: `opts ProgramConfig`, `hosts
 // ProgramHosts`, `resolutionData`, `includeProcessor` and
 // `moduleResolutionError`)
-// PORT: Go `resolutionData` is not ported yet: the module part of ts#64519
-// (`module.ResolutionData`) is not in the port, so `ProcessedFiles` keeps
-// the loader's resolver. Go `includeProcessor` is
-// `processed_files.include_processor`; its `Clone` starts the caches empty
-// (see `IncludeProcessor`).
+// PORT: Go `includeProcessor` is `processed_files.include_processor`; its
+// `Clone` starts the caches empty (see `IncludeProcessor`).
 pub struct NewProgram {
     pub opts: ProgramConfig,
     pub hosts: ProgramHosts,
+    /// What the resolvers of this program share (`new_resolver`).
+    pub resolution_data: Rc<ResolutionData>,
+    /// Made by the first `package_scope_for_path`.
+    scope_resolver: OnceCell<DefaultResolver>,
     // ts#64299, ts#64519
     pub module_resolution_error: Option<GoError>,
     // Go `caseSensitivity` (program.go:110, ts#64159) has no field here:
@@ -179,6 +180,7 @@ pub struct NewProgram {
     pub has_ts_file: OnceCell<bool>,
     // Go `sourceFilesByNodeIDOnce` plus `sourceFilesByNodeID`: the roots of the files.
     pub source_files_by_node_id: OnceCell<FxHashMap<u64, Node>>,
+    _drop_old_pins: DropOldPins,
 }
 
 impl std::ops::Deref for NewProgram {
@@ -195,18 +197,36 @@ impl std::ops::DerefMut for NewProgram {
 }
 
 impl NewProgram {
-    // PORT: Go `p.resolver` and `p.projectReferenceFileMapper` are set by
-    // `processAllProgramFiles`. `ProcessedFiles` holds them as `Option`, so
-    // these read them and panic on the Go nil.
-    fn resolver_ref(&self) -> &Rc<dyn Resolver> {
-        self.resolver.as_ref().expect("program resolver is not set")
-    }
-
-    pub(crate) fn mapper(&self) -> std::cell::Ref<'_, ProjectReferenceFileMapper> {
+    // PORT: Go `p.projectReferenceFileMapper` is set by
+    // `processAllProgramFiles`. `ProcessedFiles` holds it as `Option`, so this
+    // reads it and panics on the Go nil.
+    fn shared_mapper(&self) -> &Rc<RefCell<ProjectReferenceFileMapper>> {
         self.project_reference_file_mapper
             .as_ref()
             .expect("program project reference file mapper is not set")
-            .borrow()
+    }
+
+    pub(crate) fn mapper(&self) -> std::cell::Ref<'_, ProjectReferenceFileMapper> {
+        self.shared_mapper().borrow()
+    }
+
+    // Go: program.go:198 (*Program).newResolver
+    /// A resolver on the host that the program has now. After an update that
+    /// is not the host of the load. Only the package.json cache is shared.
+    pub(super) fn new_resolver(&self) -> DefaultResolver {
+        let host = Rc::new(CompilerResolutionHost::new(self.host().clone()));
+        self.resolution_data
+            .new_resolver(resolution_host(self.shared_mapper(), host))
+    }
+
+    /// `new_resolver().get_package_scope_for_path(directory)`.
+    // PERF: Go makes a resolver for each question. This question reads the
+    // package.json cache and the host, and none of the caches that a resolver
+    // has for itself. So one resolver answers all.
+    fn package_scope_for_path(&self, directory: &str) -> Option<Arc<InfoCacheEntry>> {
+        self.scope_resolver
+            .get_or_init(|| self.new_resolver())
+            .get_package_scope_for_path(directory)
     }
 
     // Go: program.go:152 (*Program).FileExists
@@ -251,7 +271,7 @@ impl NewProgram {
 
     // Go: program.go:175 (*Program).GetNearestAncestorDirectoryWithPackageJson
     pub fn get_nearest_ancestor_directory_with_package_json(&self, dirname: &str) -> String {
-        let scoped = self.resolver_ref().get_package_scope_for_path(dirname);
+        let scoped = self.package_scope_for_path(dirname);
         if let Some(scoped) = scoped
             && scoped.exists()
         {
@@ -263,7 +283,7 @@ impl NewProgram {
     // Go: program.go:184 (*Program).GetPackageJsonInfo
     pub fn get_package_json_info(&self, pkg_json_path: &str) -> Option<Arc<InfoCacheEntry>> {
         let directory = get_directory_path(pkg_json_path);
-        let scoped = self.resolver_ref().get_package_scope_for_path(&directory);
+        let scoped = self.package_scope_for_path(&directory);
         if let Some(scoped) = scoped
             && scoped.exists()
             && scoped.package_directory == directory
@@ -275,11 +295,17 @@ impl NewProgram {
 
     // Go: program.go:194 (*Program).PackageJsonCacheEntries (tsgo#4301)
     // PackageJsonCacheEntries iterates on all package json cache entries.
+    // PORT: the loader's resolver also has the lookups of the parse workers.
+    // Only a default resolver uses workers.
     pub fn package_json_cache_entries(
         &self,
-        mut f: impl FnMut(&Path, PackageJsonCacheEntry<'_>) -> bool,
+        f: impl FnMut(&Path, PackageJsonCacheEntry<'_>) -> bool,
     ) {
-        self.resolver_ref().package_json_cache_entries(&mut f);
+        let resolver = self.resolver.as_ref();
+        match resolver.and_then(|resolver| resolver.as_default_resolver()) {
+            Some(resolver) => resolver.package_json_cache_entries(&self.resolution_data, f),
+            None => self.resolution_data.package_json_cache_entries(f),
+        }
     }
 
     // Go: program.go:205 (*Program).GetRedirectTargets
@@ -525,7 +551,7 @@ fn new_program_of_parts(
     // `p.SingleThreaded()`. `ProcessedFiles` has no zero value, so the files
     // are processed first. `SingleThreaded` reads only `opts`.
     let single_threaded = single_threaded(&config);
-    let (processed_files, module_resolution_error) = process_all_program_files(
+    let (processed_files, resolution_data, module_resolution_error) = process_all_program_files(
         ctx,
         config.clone(),
         hosts.clone(),
@@ -535,6 +561,8 @@ fn new_program_of_parts(
     let mut p = NewProgram {
         opts: config,
         hosts,
+        resolution_data,
+        scope_resolver: OnceCell::new(),
         module_resolution_error,
         processed_files,
         uses_uri_style_node_core_modules: Tristate::default(),
@@ -547,6 +575,7 @@ fn new_program_of_parts(
         package_names: LazyValue::default(),
         has_ts_file: OnceCell::new(),
         source_files_by_node_id: OnceCell::new(),
+        _drop_old_pins: DropOldPins::default(),
     };
     p.init_checker_pool();
     p.verify_compiler_options();
@@ -693,11 +722,11 @@ impl NewProgram {
         // TODO: reverify compiler options when config has changed?
         // PORT: Go copies the `processedFiles` struct and shares its maps.
         // Rust clones it.
-        // PORT: Go ts#64519 clones `resolutionData` here (not ported, see
-        // `NewProgram`); the processed files keep the loader's resolver.
         let mut result = NewProgram {
             opts: self.opts.clone(),
             hosts: ProgramHosts { host: new_host },
+            resolution_data: Rc::new(self.resolution_data.as_ref().clone()),
+            scope_resolver: OnceCell::new(),
             module_resolution_error: None,
             processed_files: self.processed_files.clone(),
             uses_uri_style_node_core_modules: self.uses_uri_style_node_core_modules,
@@ -710,6 +739,7 @@ impl NewProgram {
             package_names: LazyValue::default(),
             has_ts_file: OnceCell::new(),
             source_files_by_node_id: OnceCell::new(),
+            _drop_old_pins: DropOldPins::default(),
         };
         result
             .unresolved_imports
@@ -1003,9 +1033,7 @@ impl NewProgram {
         let format = |file_name: &str| {
             let mut package_json_type = String::new();
             if !self.opts.skip_module_resolution
-                && let Some(scope) = self
-                    .resolver_ref()
-                    .get_package_scope_for_path(&get_directory_path(file_name))
+                && let Some(scope) = self.package_scope_for_path(&get_directory_path(file_name))
                 && let Some(contents) = scope.get_contents()
             {
                 (package_json_type, _) = contents.header_fields.type_.get_value();
