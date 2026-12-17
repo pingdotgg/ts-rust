@@ -580,6 +580,35 @@ fn a_circle_of_two_files_has_the_outputs_of_go() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
+/// While a checker of Go is at a method of a literal, `typeof this` in its
+/// parameters has the type that the literal has so far. The declaration file
+/// shows both types: that one, and in it the one of the ended literal.
+#[test]
+fn the_type_of_this_in_a_literal_is_printed_as_in_go() {
+    let make = "export const make = () => ({
+    get(cb: (d: typeof this.a) => void) {}, run(cb: (self: typeof this) => void) {}, set(other: typeof this) {},
+});
+";
+    let use_ = "import { make } from './make';\nexport function f() { const api = { inner: make() }; return { api }; }\n";
+    let files = [("make.ts", make), ("use.ts", use_)];
+    let files = files.map(|(name, text)| (name.into(), text.into()));
+    let dir = scratch("this_dts", &files);
+    let dts = |out: &str, more: &[&str], threads: &str| {
+        let args = "use.ts --declaration --emitDeclarationOnly --noCheck --strict --target esnext";
+        let args: Vec<_> = args.split(' ').chain(["--outDir", out]).collect();
+        let vars = [("GOPORT_STORE_THREADS", threads)];
+        let output = tsgo(&dir, &[&args[..], more].concat(), &vars);
+        assert_eq!(output.status.code(), Some(0), "{}", stdout(&output));
+        fs::read_to_string(dir.join(out).join("use.d.ts")).unwrap()
+    };
+    let go = dts("out", &[], "4");
+    assert_eq!(go.matches("get(cb").count(), 5, "{go}");
+    for threads in ["1", "2", "4", "8"] {
+        assert_eq!(dts("fast", &["--fast"], threads), go, "{threads} threads");
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}
+
 /// The text of a program without `--fast`, with `checkers`. With `--fast` the
 /// text is the same in the order of the program, in the other order and in
 /// random orders of the files, with 1 and 4 threads.
