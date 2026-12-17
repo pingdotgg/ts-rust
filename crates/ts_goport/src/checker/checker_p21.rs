@@ -1331,6 +1331,7 @@ impl Checker {
 
     // Go: checker/checker.go:19730 resolveObjectTypeMembers
     pub fn resolve_object_type_members(&mut self, t: TypeId, resolved: ResolvedMembers) {
+        let is_nested = self.begin_object_type(resolved);
         let source = self.get_target_type(t);
         let mut type_parameters = List::NIL;
         let mut type_arguments = List::NIL;
@@ -1413,6 +1414,7 @@ impl Checker {
         );
         resolved.clear_weak_bits();
         self.augment_members_set(t, resolved);
+        self.end_object_type(resolved, is_nested);
     }
 
     /// Go `core.Concatenate(list, inherited)` for the call or the construct
