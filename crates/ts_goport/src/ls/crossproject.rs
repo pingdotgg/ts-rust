@@ -9,7 +9,8 @@
 //!   methods.
 //! - The queued function of an item runs in 3 phases:
 //!   1. open (dispatch thread): the item's language service, Go
-//!      `GetLanguageServiceForProjectWithFile`;
+//!      `GetLanguageServiceForProjectWithFile`. The last item of a queue
+//!      opens first (`open_last_item`);
 //!   2. search: `provideSymbolsAndEntries`, the original definition locations
 //!      and `symbolAndEntriesToResp`, with no session call. Item 0 (the
 //!      default project, with the caller's language service and the default
@@ -247,6 +248,7 @@ fn handle_cross_project_dyn(
         results: RefCell::new(IndexMap::new()),
         default_definition: RefCell::new(None),
         wg: RefCell::new(VecDeque::new()),
+        opened: RefCell::new(None),
         err: RefCell::new(None),
         panics_occurred: RefCell::new(None),
     };
@@ -501,6 +503,13 @@ struct CrossProjectState<'a> {
     default_definition: RefCell<Option<NonLocalDefinition<'a>>>,
     /// Go `wg`: the queued items with the response each one fills.
     wg: RefCell<VecDeque<(ProjectAndTextDocumentPosition<'a>, Rc<RefCell<Response>>)>>,
+    /// The project that `open_last_item` opened, and its language service.
+    opened: RefCell<
+        Option<(
+            Rc<dyn Project>,
+            std::thread::Result<Option<LanguageService>>,
+        )>,
+    >,
     /// Go `err` (under `errMu`).
     err: RefCell<Option<GoError>>,
     /// Go `panicsOccurred` (under `panicMu`); `None` is Go's nil slice.
@@ -586,6 +595,35 @@ impl<'a> CrossProjectState<'a> {
         self.wg.borrow_mut().push_back((item, response));
     }
 
+    /// Phase 1 of an item without a language service.
+    // Go: ls/crossproject.go:107 GetLanguageServiceForProjectWithFile
+    fn open_item(&self, item: &ProjectAndTextDocumentPosition<'a>) -> Option<LanguageService> {
+        let mut opened = self.opened.borrow_mut();
+        if let Some((_, opened)) = opened.take_if(|(p, _)| Rc::ptr_eq(p, &item.project)) {
+            return opened.unwrap_or_else(|payload| std::panic::resume_unwind(payload));
+        }
+        drop(opened);
+        // Get it now
+        self.orchestrator
+            .get_language_service_for_project_with_file(self.ctx, &item.project, &item.uri)
+    }
+
+    /// Opens the last item of a new queue before the others. In Go each item
+    /// is a goroutine, and the scheduler first runs the one that was made
+    /// last. The first language service makes the snapshot in which changed
+    /// projects are new or gone.
+    fn open_last_item(&self) {
+        let wg = self.wg.borrow();
+        if let Some((item, _)) = wg.back()
+            && wg.len() > 1
+            && item.ls.is_none()
+            && self.ctx.err().is_none()
+        {
+            let opened = std::panic::catch_unwind(AssertUnwindSafe(|| self.open_item(item)));
+            *self.opened.borrow_mut() = Some((Rc::clone(&item.project), opened));
+        }
+    }
+
     // Go: wg.RunAndWait()
     // PORT: runs the queued items, including items queued while it runs, in
     // the 3 phases of the file header, and returns when every item committed.
@@ -597,6 +635,7 @@ impl<'a> CrossProjectState<'a> {
         let mut window: VecDeque<Slot<'a>> = VecDeque::new();
         let mut next_number = 0usize;
         let mut in_flight = 0usize;
+        self.open_last_item();
         loop {
             // Take items from the queue in order. An item for a search thread
             // opens at once while fewer than `limit` searches run. An item
@@ -700,10 +739,7 @@ impl<'a> CrossProjectState<'a> {
             .expect("an item for a search thread has a search function");
         // Go: defer func() { if r := recover(); r != nil { ... } }()
         let opened = std::panic::catch_unwind(AssertUnwindSafe(|| -> Option<LanguageService> {
-            // Get it now
-            let ls = self
-                .orchestrator
-                .get_language_service_for_project_with_file(self.ctx, &item.project, &item.uri)?;
+            let ls = self.open_item(item)?;
             let search = search_thread::SearchItem {
                 ctx: self.ctx.clone(),
                 uri: item.uri.clone(),
@@ -747,17 +783,7 @@ impl<'a> CrossProjectState<'a> {
                 // Process the item
                 let ls = match item.ls {
                     Some(ls) => item_ls.insert(ItemLs::Caller(ls)),
-                    None => {
-                        // Get it now
-                        let ls = self
-                            .orchestrator
-                            .get_language_service_for_project_with_file(
-                                ctx,
-                                &item.project,
-                                &item.uri,
-                            )?;
-                        item_ls.insert(ItemLs::Owned(ls))
-                    }
+                    None => item_ls.insert(ItemLs::Owned(self.open_item(item)?)),
                 }
                 .get();
                 // PORT: other language services can be alive (the items that
