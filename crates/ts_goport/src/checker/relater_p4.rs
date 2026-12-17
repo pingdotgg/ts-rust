@@ -1472,6 +1472,8 @@ impl Checker {
             && source_alias.symbol() == target_alias.symbol()
             && !self.is_marker_pair(source, target, true)
         {
+            self.read_alias(source);
+            self.read_alias(target);
             let variances = self.get_alias_variances(source_alias.symbol());
             if variances.is_empty() {
                 return Ternary::UNKNOWN;
