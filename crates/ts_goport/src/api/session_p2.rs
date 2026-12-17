@@ -990,16 +990,11 @@ impl Session {
     ) -> Result<Vec<EmitResult>, GoError> {
         let sd = self.get_snapshot_data(snapshot)?;
         let id = ls_program::program_version(program).id;
-        let known = sd
-            .emits_on_threads
-            .borrow()
-            .iter()
-            .find_map(|known| (known.0 == id).then_some(known.1));
-        let on_threads = known.unwrap_or_else(|| {
-            let on_threads = self.can_emit_on_threads(&sd, program);
-            sd.emits_on_threads.borrow_mut().push((id, on_threads));
-            on_threads
-        });
+        let on_threads = match self.emits_on_threads.get() {
+            Some(known) if (known.0, known.1) == (snapshot, id) => known.2,
+            _ => self.can_emit_on_threads(&sd, program),
+        };
+        self.emits_on_threads.set(Some((snapshot, id, on_threads)));
         if on_threads {
             return Ok(program_emit::emit_file_results(options));
         }
