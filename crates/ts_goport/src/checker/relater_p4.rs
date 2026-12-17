@@ -2127,6 +2127,7 @@ impl Checker {
                     );
                     if result != Ternary::FALSE {
                         self.need_distributive_constraint(source);
+                        self.note_related_by_constraint(source);
                         return result;
                     }
                 }

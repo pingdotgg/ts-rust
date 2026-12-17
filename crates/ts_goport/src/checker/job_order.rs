@@ -129,6 +129,10 @@ pub struct JobOrder {
     sizes: RefCell<FxHashMap<TypeId, u32>>,
 }
 
+/// A question of `Checker::note_first` about a conditional type: did a file ask
+/// for it as a restrictive form before it asked for its distributive constraint?
+const FORM_FIRST: &str = "form first";
+
 /// The questions that a job was the first to ask, and what it got as the first
 /// (`Checker::note_first`). Both are hashes.
 pub type Firsts = FxHashMap<u64, First>;
@@ -1155,6 +1159,7 @@ impl Checker {
             let keeps_constraint = self.job_order.distributive.get(form).is_some();
             let now = self.now();
             (self.job_order.restrictive).insert(form, keeps_constraint, now);
+            self.note_first_early((form, FORM_FIRST), true);
             self.test_restrictive_form(form);
         }
     }
@@ -1176,6 +1181,7 @@ impl Checker {
             }));
             let now = self.now();
             self.job_order.distributive.insert(t, form != t, now);
+            self.note_first_early((t, FORM_FIRST), false);
         }
     }
 
@@ -1225,6 +1231,12 @@ impl Checker {
         {
             t.put_needs_constraint(true, self.has_frames());
         }
+    }
+
+    /// Without the distributive constraint of `t` a comparison would fail. In Go it
+    /// does when a file before this one has asked for `t` as a restrictive form.
+    pub fn note_related_by_constraint(&self, t: TypeId) {
+        self.note_first((t, FORM_FIRST), false);
     }
 
     /// Has this job asked for the restrictive form of a type, and it was `t`,
