@@ -144,6 +144,8 @@ pub struct JobOrder {
     is_like_go: OnceCell<bool>,
     /// `Checker::note_first`.
     pub firsts: RefCell<Firsts>,
+    /// `Checker::keep_from_loop`.
+    pub loops: RefCell<Loops>,
     /// `Checker::asks`.
     asks: Cell<u32>,
     /// How many times `Checker::nesting` did not know it.
@@ -175,6 +177,25 @@ pub struct First {
     /// The file needs the answer. Else only the later files of its line need to
     /// know that it has asked.
     pub is_needed: bool,
+}
+
+impl First {
+    pub fn new(answer: impl Hash) -> First {
+        First {
+            answer: FxBuildHasher.hash_one(answer),
+            is_public: false,
+            is_needed: true,
+        }
+    }
+}
+
+/// What a job has kept from open loops (`Checker::keep_from_loop`).
+#[derive(Default)]
+pub struct Loops {
+    /// The files of the loops.
+    pub files: FxHashSet<Node>,
+    /// The values that only this job has at its end, by the codes of their slots.
+    pub values: FxHashMap<u64, u32>,
 }
 
 /// What the checks that follow a sign cost together (`Checker::all_work`). The

@@ -55,6 +55,7 @@ use crate::checker::checker_p01::{
 use crate::checker::checker_p21::SHOWS_PART;
 use crate::checker::costs::Costs;
 use crate::checker::file_job::Visible;
+use crate::checker::job_order::Loops;
 use crate::checker::nodebuilder_impl_p1::CompositeTypeCacheIdentity;
 use crate::checker::relater_p1::{CacheKeyMap, RelationKey, RelationKind, fold_mul};
 use crate::checker::store_stats::Stats;
@@ -2406,11 +2407,26 @@ impl Checker {
     #[cold]
     #[inline(never)]
     fn keep_from_loop(&self) {
-        let (file, node) = (self.job_order.file, self.current_node);
-        if file.is_some() && node.is_some() {
-            self.note_first((get_source_file_of_node(node), "loops"), file);
+        if self.current_node.is_some() {
+            let file = get_source_file_of_node(self.current_node);
+            self.job_order.loops.borrow_mut().files.insert(file);
         }
         self.never_final();
+    }
+
+    /// What this job leaves of the loops that it has walked.
+    pub(crate) fn take_loops(&self) -> Loops {
+        let mut loops = self.job_order.loops.take();
+        if !loops.files.is_empty() {
+            // Each job makes its own lists.
+            let is_list = |place| matches!(place, Place::FlowLoopTrail(_) | Place::Members(_));
+            let values = self.frames.values.ready_with_codes();
+            let values = values.filter(|&(_, place, _)| !is_list(place));
+            loops.values = values
+                .map(|(code, _, word)| (code, value_of(word)))
+                .collect();
+        }
+        loops
     }
 
     /// The running computation has stopped at a limit, or its result is right

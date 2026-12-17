@@ -91,6 +91,7 @@
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
+use std::hash::BuildHasher;
 use std::sync::Condvar;
 
 use super::file_jobs::{FileJobs, as_worker, set_checker_of};
@@ -98,12 +99,13 @@ use super::file_queue::FileQueue;
 use super::*;
 use crate::checker::file_job::{CYCLE_CODES, FileDoubt, ForeignNodes, IMPLICIT_ANY_CODES, Others};
 use crate::checker::frames::{JobEnds, Related};
-use crate::checker::job_order::{Budget, Doubt, EarlySigns, First, Firsts};
+use crate::checker::job_order::{Budget, Doubt, EarlySigns, First, Firsts, Loops};
 use crate::checker::store_stats::Stats;
 use crate::emitter::program_emit::PrintedFile;
 use crate::frontend::compiler::ImportGraph;
 use crate::gostd::slices::stable_sort_by;
 use crate::gostd::stack::{DEPTH_OF_JOB, begin_depth};
+use rustc_hash::FxBuildHasher;
 
 /// Checks one file with a checker.
 pub(super) type Check = fn(&mut Checker, Node) -> Vec<Diagnostic>;
@@ -446,6 +448,8 @@ struct State {
     later_errors: Vec<LaterError>,
     /// The files that have any (`Checker::note_first`).
     firsts: Vec<(usize, Firsts)>,
+    /// The same for `Checker::keep_from_loop`.
+    loops: BTreeMap<usize, Loops>,
     /// `FileJob::doubts` of all jobs.
     doubts: Vec<FileDoubt>,
     /// What `check_alone` has found in the files with a limit.
@@ -730,6 +734,7 @@ impl Pass {
             checker.first_decides();
         }
         let firsts = checker.job_order.firsts.take();
+        let loops = checker.take_loops();
         let has_limit = checker.limit_decides.take();
         if has_limit {
             let related = checker.related_in_job().into_iter();
@@ -887,6 +892,9 @@ impl Pass {
         state.open -= 1;
         if !firsts.is_empty() {
             state.firsts.push((i, firsts));
+        }
+        if !loops.files.is_empty() {
+            state.loops.insert(i, loops);
         }
         if state.open > 0 && self.has_too_many_cycles(&mut state) {
             cause = Some(TOO_MUCH);
@@ -1135,6 +1143,39 @@ impl Pass {
             }
         }
         of_files
+    }
+
+    /// The questions for `ask_who_is_first` about the loops of a file: who has walked
+    /// them first? Nobody needs the answer when all have found the same there, and the
+    /// file has no error.
+    fn who_is_first_in_loops(
+        &self,
+        loops: &BTreeMap<usize, Loops>,
+        results: &[Checked],
+    ) -> Vec<(usize, Firsts)> {
+        let mut walked = BTreeMap::<usize, Vec<usize>>::new();
+        for (&i, found) in loops {
+            let files = found.files.iter();
+            let files = files.filter_map(|file| self.position[file.file_index()]);
+            for file in files.filter(|&file| file != i) {
+                walked.entry(file).or_default().push(i);
+            }
+        }
+        let mut firsts = Vec::new();
+        for (file, others) in walked {
+            let own = loops.get(&file).map(|own| &own.values);
+            let is_other = |(code, value): (&u64, &u32)| {
+                own.is_some_and(|own| own.get(code).is_some_and(|own| own != value))
+            };
+            let has_other = |i: &usize| loops[i].values.iter().any(is_other);
+            if !results[file].own.is_empty() || others.iter().any(has_other) {
+                let question = FxBuildHasher.hash_one((file, "loops"));
+                for i in others.into_iter().chain([file]) {
+                    firsts.push((i, Firsts::from_iter([(question, First::new(i))])));
+                }
+            }
+        }
+        firsts
     }
 
     /// The files for which another file of their checker has asked a question
@@ -1406,6 +1447,8 @@ impl Pass {
                 error,
             })
         }));
+        let loops = self.who_is_first_in_loops(&state.loops, &results);
+        state.firsts.extend(loops);
         let Some(mut before) = self.ask_who_is_first(&state.firsts, &results) else {
             Stats::add_redo(|| "the first of two files answers a question for both".to_owned());
             return None;

@@ -1112,6 +1112,13 @@ impl<P: Copy + PartialEq> Frames<P> {
         ready.map(|made| (made.place, made.value))
     }
 
+    /// As `ready`, each with the code of its place.
+    pub fn ready_with_codes(&self) -> impl Iterator<Item = (u64, P, u32)> + '_ {
+        let ready = self.privates.iter();
+        let ready = ready.filter(|made| made.value != 0 && !made.unfinished);
+        ready.map(|made| (made.code, made.place, made.value))
+    }
+
     /// What the private values wait for that were made after the first `older`
     /// ones: the start of the oldest such computation, or `FINAL`. A value that
     /// is never final waits for nothing.
