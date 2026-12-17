@@ -1195,13 +1195,18 @@ back. When the results differ:
 | Which file asked first, or made an object first, decides | `first_decides()` | the same |
 | The same, but no error and no limit shows it | `note_first(question, answer)`, from **each** file that asks, also when its value stays private | when the files got two answers, new checkers ask in the order of Go |
 | A value needs itself | `cycle_decides()` | the file is checked again from the end, see `fast_check.rs` |
+| Only who reads a value finds an error, for example while it makes a text | `report_to_reader(compute)` | each reader finds it. For another file it is a doubt |
+| Go drops an error that it finds inside of another error | `hide_error(error)` | a doubt about the file of the error |
 | The result is right only for this job | `never_final()` | nobody else gets it |
 
-The checks after a sign are in `program/fast_check.rs`:
+A *doubt* (`FileDoubt`) is about another file. This job has found an error or a use there, and the check of that file can
+find something else. When the job of that file does not settle it, the file is checked again.
+
+The checks after a sign or a doubt are in `program/fast_check.rs`:
 
 - `check_alone`: a new checker first checks the files that one checker of Go has before this one (`line_before`), then the
   file. It shares nothing.
-- `check_in_lines`: the same for all files with a circle in one part of the program.
+- `check_in_lines`: the same for all files with a circle in one part of the program, and for a file with a doubt.
 - `most_work` is the budget of these checks. It counts types, symbols and instantiations, not time, so it is the same in
   each run. When it is used up, or when an output depends on the order, the whole program is checked in exact mode
   (`program/second_check.rs`), with the 4 checkers of Go or with `--checkers N`.
