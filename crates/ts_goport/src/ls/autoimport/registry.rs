@@ -1099,13 +1099,9 @@ impl RegistryBuilder {
         }
     }
 
-    // Go: ls/autoimport/registry.go:707 markBucketsDirty
+    // Go: ls/autoimport/registry.go:713 markBucketsDirty
     // PORT: Go ranges over the clean-bucket maps while deleting the current
     // key; the port ranges over a copy of the keys, which visits the same keys.
-    // PORT: Go takes a project bucket out of the clean ones after its first
-    // dirty file (registry.go:779). So of the files of one change only the
-    // first in the random order of a map is marked, and a later answer has the
-    // old exports of the others in some runs. Here each file is marked.
     pub fn mark_buckets_dirty(
         &self,
         change: &RegistryChange,
