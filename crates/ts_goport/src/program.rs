@@ -1978,10 +1978,11 @@ pub fn file_exists(path: &str) -> bool {
     go_frontend::file_exists(path)
 }
 
-/// PORT: not in Go. The client of the API has a file at `path`. The threads of
-/// the program do not know the client: this is their answer of `file_exists`.
-pub fn note_client_file(path: &str) {
-    with_tables(|tables| tables.host_fs_cache.file_exists(path, || true));
+/// PORT: not in Go. The client of the API gave a file at `path`. The threads of
+/// the program do not know the client: `exists` is their answer of
+/// `file_exists`.
+pub fn note_client_file(path: &str, exists: bool) {
+    with_tables(|tables| tables.host_fs_cache.file_exists(path, || exists));
 }
 
 /// Runs `f` with the package.json cache of module specifier generation of

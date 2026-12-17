@@ -989,9 +989,10 @@ impl Session {
         options: EmitOptions,
     ) -> Result<Vec<EmitResult>, GoError> {
         let sd = self.get_snapshot_data(snapshot)?;
-        // A thread finds a file of the client in the tables of the program.
+        // A thread finds a file of the client in the tables of the program. A
+        // program of an older snapshot does not know each file.
         let note_file = |name: &str| {
-            crate::program::note_client_file(name);
+            crate::program::note_client_file(name, program.file_exists(name));
             !name.ends_with("/package.json")
         };
         let file_system = sd.file_system.as_deref();
