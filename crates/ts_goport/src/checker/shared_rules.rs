@@ -314,7 +314,8 @@ impl InferencePriority {
 }
 
 /// The results that a comparison found in its two runs, when they are not the
-/// same (`Checker::settle_doubt`).
+/// same (`Checker::settle_doubt`): first the one of the run with which fewer types
+/// are related. `NONE`: this run did not compare them.
 pub type Unsettled = FxHashMap<(RelationKind, RelationKey), [RelationComparisonResult; 2]>;
 
 /// The comparison of a relater depends on an open question
@@ -370,6 +371,8 @@ pub struct Run {
     answer: Ternary,
     flags: RelationComparisonResult,
     error: ErrorState,
+    /// The place of the error. A run can move it (`has_excess_properties`).
+    error_node: Node,
     doubt: Doubt,
 }
 
@@ -378,6 +381,7 @@ impl Run {
         (self.answer == Ternary::FALSE) == (other.answer == Ternary::FALSE)
             && self.flags == other.flags
             && is_same_error(&self.error, &other.error)
+            && (self.error.error_chain.is_none() || self.error_node == other.error_node)
     }
 }
 
@@ -420,6 +424,7 @@ impl Relater {
                 error_chain: self.error_chain.take(),
                 related_info: std::mem::take(&mut self.related_info),
             },
+            error_node: self.error_node,
             doubt: *self.doubt.take().unwrap_or_default(),
         }
     }
@@ -919,7 +924,8 @@ impl Checker {
     /// comparison runs again with the answers with which more types are related,
     /// or less, when that can change its answer. When it ends with the same
     /// answer, flags and error, it does so in each order. When it does not, or
-    /// takes too long (`Checker::guess`), the first file decides.
+    /// takes too long (`Checker::guess`), the first file decides. Each run begins
+    /// at `error_node`.
     ///
     /// The first run takes types as nested when only other files decide that:
     /// it is short then, and types that are not related so are not related in
@@ -938,6 +944,7 @@ impl Checker {
         r: &Rc<RefCell<Relater>>,
         source: TypeId,
         target: TypeId,
+        error_node: Node,
         head_message: Option<&'static Message>,
         answer: Ternary,
     ) {
@@ -965,9 +972,8 @@ impl Checker {
             ..
         } = first.doubt;
         let is_own = has_own && !has_unsure && !has_failure;
-        let shows = r.borrow().error_node.is_some()
-            || !self.variance_stack.is_empty()
-            || self.computes_member();
+        let shows =
+            error_node.is_some() || !self.variance_stack.is_empty() || self.computes_member();
         let fails = answer == Ternary::FALSE;
         let is_useful = self.is_guess_useful(source, target, is_own);
         let (least, more) = match self.variance_stack.is_empty() {
@@ -982,7 +988,7 @@ impl Checker {
                 false => most,
             };
             c.guess(most, |c| {
-                let reports = {
+                {
                     let rb = &mut *r.borrow_mut();
                     c.reliability_flags = rb.flags_before;
                     let size = c.relation_of(kind).borrow().size();
@@ -994,8 +1000,9 @@ impl Checker {
                         has_own,
                         ..Doubt::default()
                     }));
-                    rb.error_node.is_some()
-                };
+                    rb.error_node = error_node;
+                }
+                let reports = error_node.is_some();
                 let (recursion, state) = (RecursionFlags::BOTH, IntersectionState::NONE);
                 let answer =
                     c.is_related_to_ex(r, source, target, recursion, reports, head_message, state);
@@ -1049,6 +1056,7 @@ impl Checker {
             let rb = &mut *r.borrow_mut();
             (rb.overflow, rb.doubt) = (false, None);
             (rb.error_chain, rb.related_info) = (first.error.error_chain, first.error.related_info);
+            rb.error_node = first.error_node;
         }
         self.reliability_flags = first.flags;
         if is_settled && meets_own || !is_settled && is_own {
@@ -1096,8 +1104,15 @@ impl Checker {
                 if self.related(kind, key) == RelationComparisonResult::NONE {
                     self.set_for_job(slot, result);
                 }
-            } else if !has_failed {
-                unsettled.insert((kind, key), [guess.unwrap_or_default(), result]);
+            } else {
+                // Go can know a failure from here on, too. A later comparison of the
+                // same types would find another answer where they are nested too deep.
+                let other = guess.unwrap_or_default();
+                let results = match has_failed {
+                    true => [result, other],
+                    false => [other, result],
+                };
+                unsettled.insert((kind, key), results);
             }
         }
         self.unsettled = Some(unsettled);
@@ -1254,15 +1269,13 @@ impl Checker {
             return RelationComparisonResult::NONE;
         };
         let is_guess = |doubt: &Doubt| doubt.is_guess && !doubt.relates_more;
-        let result = match r.doubt.as_deref().is_some_and(is_guess) {
+        r.questions += 1;
+        let doubt = r.doubt.get_or_insert_default();
+        doubt.has_unsure = true;
+        match is_guess(doubt) {
             true => fewest,
             false => most,
-        };
-        if result != RelationComparisonResult::NONE {
-            r.questions += 1;
-            r.doubt.get_or_insert_default().has_unsure = true;
         }
-        result
     }
 
     /// Somebody asks for the type of `import()` of a module with the type `t`.

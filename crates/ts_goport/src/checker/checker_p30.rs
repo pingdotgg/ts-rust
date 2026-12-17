@@ -1138,21 +1138,26 @@ impl Checker {
     #[cold]
     #[inline(never)]
     fn is_on_way_of_known(&mut self, t: TypeId) -> bool {
-        let is_whole =
-            |own: &ConstraintOfJob| !own.needs_order && usize::from(own.depth) < TESTED_LEVEL;
-        let mut next: Vec<TypeId> = self.job_order.constraints.types_with(is_whole).collect();
+        // The chain of such a type is longer than the one of `t`.
+        let depths = t.base_constraint_depth() + 1..TESTED_LEVEL as u8;
+        let can_have = |own: &ConstraintOfJob| !own.needs_order && depths.contains(&own.depth);
+        let mut next: Vec<TypeId> = self.job_order.constraints.types_with(&can_have).collect();
+        if next.is_empty() {
+            return false;
+        }
         let is_on_way = self.ask_more(|c| {
             let mut seen = FxHashSet::default();
             while let Some(from) = next.pop() {
-                if from == t {
+                if !seen.insert(from) {
+                    continue;
+                }
+                let own = std::mem::take(&mut c.job_order.constraints);
+                c.base_constraint_from_next(from, &mut ConstraintChain::default());
+                let on_way = std::mem::replace(&mut c.job_order.constraints, own);
+                if on_way.find(t).is_some() {
                     return true;
                 }
-                if seen.insert(from) {
-                    let own = std::mem::take(&mut c.job_order.constraints);
-                    c.base_constraint_from_next(from, &mut ConstraintChain::default());
-                    let on_way = std::mem::replace(&mut c.job_order.constraints, own);
-                    next.extend(on_way.types_with(is_whole));
-                }
+                next.extend(on_way.types_with(&can_have));
             }
             false
         });
