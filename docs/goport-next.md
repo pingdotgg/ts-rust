@@ -27,12 +27,12 @@ The checks of a commit at this pin run on Boat with the tools in `scripts/goal`:
 **Follow-ups, `--fast`:**
 
 - Is `--fast` the default? A question for Theo. It needs some weeks of use first, and random programs with 0 wrong answers.
-- Wrong answers. [The fast mode](fast-mode.md#what-is-still-wrong) has the kinds that are open, with the build that we tested. Each wrong program shows a place that breaks a rule of [the store](../crates/ts_goport/PORTING.md#the-store-of---fast). About 2,150 small programs and their runner are not in git yet (`target/goal/suite72`: `collect.py`, `judge.py`, `known.txt`; packed they have 1.6 MB). A CI job must run them. The list of the open kinds is `target/goal/lanes/docs/fast-open.md`: it names the programs of each kind.
-- Slow projects. About 1 in 10 configurations of the real projects is slower than in the default mode (129 in two scans of one build, 162a8c517). In 104 configurations the pass has no result and the whole program is checked again: 19.4 of the 23.8 s that are lost.
+- Wrong answers. [The fast mode](fast-mode.md#what-is-still-wrong) has the kinds that are open, with the build that we tested. Each wrong program shows a place that breaks a rule of [the store](../crates/ts_goport/PORTING.md#the-store-of---fast). 2,683 small programs and their runner are not in git yet (`target/goal/suite72`: `collect.py`, `judge.py`, `known.txt`; packed they have 2.8 MB). A CI job must run them. The list of the open kinds is `target/goal/lanes/docs/fast-open.md`: it names the programs of each kind.
+- Slow projects. About 1 of 3 configurations of the real projects that use the store takes more than 10% longer than in the default mode: 102 of 292 with 8 CPUs, 80 of 240 with 6 (d48b95c44). With 8 CPUs the whole program is checked again in 64 of them: 54.1 s with `--fast`, 40.8 s without it. The other 228 take 74.6 and 94.0 s ([the table](fast-mode.md#where-it-is-slower)).
   - Decided for this release: such a second check has the 4 checkers of Go's default. With 16 (branch `core2-stslow16`) it is 8% faster in sum. But then it prints another text than the default mode in 5 configurations, and it needs 20 to 70% more memory there.
-  - The client packages of tRPC take 1.8 to 2.6 times as long as before a40e328cc: `settle_variances` finds no order in which the variances of `TRPCUntypedClient` are right, so each file that uses it gets a sign. When each order gives the same variances, a public value without a sign is enough (`target/goal/lanes/store/STORE.md`, 17:40 PST).
   - xstate, zod and Prisma: too many values that only one job knows. The largest reason is a value that has read the variances of a circle of a checked file. First idea: the value stays public, and each reader gets its question as a note, as with the costs (`checker/costs.rs`).
 - An edit with old build state costs the time of the default mode, because Go prints declarations before it checks. First idea: find the errors that this order decides, and check only these files as Go does.
+- `tsc -b` with 100 or more small projects is slower than Go, in both modes. 200 projects of 6 files: 1.77 s, Go 1.25 s; 400: 6.9 and 3.9 s; 50: 0.146 and 0.168 s (e1c74cadb, 16 vCPUs). `tsc-rs` needs a third to a half of the CPU time of Go. One thread makes, emits and releases all programs. Idea: whole projects on several threads.
 - `tsc -b --fast --force`, 16 vCPUs, default and `--fast` (67bbc4ee7): TanStack Query 0.773 and 0.780 s, Effect 5.62 and 6.55 s, the five T3 Code projects with declarations 3.67 and 2.15 s. In Effect most projects are small, and the others lose time to second checks.
 - Few files on many threads repeat work: one edit of T3 Code mobile needs 8.3 G instructions with 1 thread and 24.7 G with 16. Most lost computations are the members of types.
 - `core2-relate` and `core2-relate-store`: a memo of the texts of errors. Excalidraw takes 5% less time with it in the default mode. It did not land before the release.
@@ -59,11 +59,11 @@ The checks of a commit at this pin run on Boat with the tools in `scripts/goal`:
 
 **Follow-ups, correctness:**
 
-- 26 places still have `debug_assert!` for a Go `debug.Assert`.
+- About 50 places still have `debug_assert!` for a Go `debug.Assert`.
 - A language server that gets `exit` without `shutdown`: the exit code is a race, in main too.
 - 742 of 155,121 random programs differ from Go, 739 of them in main too: mostly one symbol or type fewer in the counts (`target/goal/lanes/OLD-DIFFS.md`).
 - A chain of 1,200 classes, each one extending the one before, takes 8.9 s and 2.6 GB (a04476180). Go takes 26 s and 5.5 GB. The time grows with the third power of the length. A chain of interfaces is fast.
-- `transpileModule` of the API, 3,000 calls: 6.9 s, Go 0.6 s. Probably a thread starts and ends for each call.
+- `transpileModule` of the API takes about 3 times as long as in Go: 1,000 calls 0.67 s, Go 0.22 s (d48b95c44). Probably a thread starts and ends for each call.
 - After a pin bump run the parser fuzzer against Go (`target/goal/lanes/parser/gofuzz`).
 
 ## Now (2026-10-24, after R236)
