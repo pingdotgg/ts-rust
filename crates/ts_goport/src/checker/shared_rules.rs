@@ -1112,9 +1112,14 @@ impl Checker {
     /// Without this one type of vitest took 6 ms, and 400 ms to see that there is
     /// no proof.
     pub(super) fn size_of_order_test(&self) -> i32 {
-        let work = self.job_order.work - self.job_order.variances_from.1;
-        let most = work.saturating_add(MORE_THAN_VARIANCES);
+        let most = (self.work_of_variances()).saturating_add(MORE_THAN_VARIANCES);
         most.min(TEST_SIZE as u32) as i32
+    }
+
+    /// The work of this job since it has asked for the variances that it computes.
+    pub(super) fn work_of_variances(&self) -> u32 {
+        let from = self.job_order.variances_from.1;
+        self.job_order.work.saturating_sub(from)
     }
 
     /// A comparison for variances begins (`OrderTest`).

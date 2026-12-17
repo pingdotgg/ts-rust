@@ -848,12 +848,10 @@ impl Checker {
                 let flags = related & RelationComparisonResult::REPORTS_MASK;
                 if self.has_frames()
                     && flags != RelationComparisonResult::NONE
-                    && (self.tests_variances() || self.relation_of(kind).borrow().is_of_other(id))
+                    && !self.is_known_in_go(kind, id)
                 {
-                    // Go computes the relation of two marker types here, so
-                    // its variances get the flags. Another job that needs the
-                    // same variances can be faster. When this job has made the
-                    // result, a circle has started again, and Go adds nothing.
+                    // Go compares the types here, so its variances get the flags.
+                    // Another job that needs the same variances can be faster.
                     self.reliability_flags |= flags;
                 }
                 return related.intersects(RelationComparisonResult::SUCCEEDED);

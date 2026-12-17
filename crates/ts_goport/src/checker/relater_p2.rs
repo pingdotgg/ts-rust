@@ -60,8 +60,9 @@ pub(crate) struct OpenVariances {
     pub(super) in_work: u32,
     /// `Checker::is_right_variance` runs.
     is_round: bool,
-    /// The marker types that the open computations have compared, and when
-    /// (`Checker::knows_markers`).
+    /// The marker types that `compute_variances` compares now, and the ones that the
+    /// open computations have compared, and when (`Checker::is_known_in_go`).
+    compares: Option<RelationKey>,
     compared: Vec<(Time, RelationKey)>,
     /// How often a circle has asked for its own variances.
     own_asks: u32,
@@ -165,6 +166,12 @@ pub(super) struct AskedTable {
     column: u32,
     time: Time,
 }
+
+/// The most work for the tests of a circle that can lose flags. One test takes about
+/// the work of the variances.
+///
+/// PERF: 15 types of zod took 1 s, and they lose no flags.
+const WORK_FOR_FLAGS: u32 = 5_000;
 
 /// The result for two marker types (`Checker::compared_markers`).
 struct ComparedPair {
@@ -1462,14 +1469,25 @@ impl Checker {
                     if !c.has_frames() {
                         return c.is_type_assignable_to(source, target);
                     }
-                    let (flags, asks) = (c.reliability_flags, c.open_variances.own_asks);
                     let state = IntersectionState::NONE;
                     let (key, _) = c.get_relation_key(source, target, state, false, false);
-                    let is_known = c.knows_markers(key);
+                    let slot = Related(RelationKind::Assignable, key);
+                    if c.open_variances.is_round {
+                        // `Repo<B, T>` has the key of the marker type `Repo<A, T>`. An
+                        // older comparison of this round has compared it with the
+                        // variances that the round has to prove.
+                        c.clear(slot);
+                    }
+                    let asks = c.open_variances.own_asks;
                     c.open_variances.order = order;
+                    c.open_variances.compares = Some(key);
                     let is_assignable = c.is_type_assignable_to(source, target);
                     c.open_variances.order = None;
-                    c.settle_flags(key, is_known, flags);
+                    // An open answer leaves no result.
+                    if c.get(slot) != RelationComparisonResult::NONE {
+                        let time = c.now();
+                        c.open_variances.compared.push((time, key));
+                    }
                     c.open_variances.can_lose_flags |=
                         has_flags && c.open_variances.own_asks != asks;
                     has_flags |= c.reliability_flags != RelationComparisonResult::NONE;
@@ -1523,40 +1541,22 @@ impl Checker {
         variances
     }
 
-    /// Does Go have a result for the marker types `key`, before `compute_variances`
-    /// compares them? Then the variances do not get its flags. A circle that starts
-    /// again at its smallest type finds the results of its first start.
+    /// Has Go compared the types of `key` before, when it asks for them now? Then it
+    /// does not give the flags of the result. So a circle of variances that starts
+    /// again at its smallest type loses the flags of its first start.
     ///
-    /// In a store a result can also be of another job, or of a computation that is
-    /// lost. Go does not have that one.
-    fn knows_markers(&mut self, key: RelationKey) -> bool {
-        let slot = Related(RelationKind::Assignable, key);
-        if self.open_variances.is_round {
-            // `Repo<B, T>` has the key of the marker type `Repo<A, T>`. An older
-            // comparison of this round has compared it with the variances that the
-            // round has to prove.
-            self.clear(slot);
+    /// The result can also be of another job, or of a computation that is lost.
+    pub(super) fn is_known_in_go(&self, kind: RelationKind, key: RelationKey) -> bool {
+        let open = &self.open_variances;
+        if open.is_round {
+            // It is for a checker that has found nothing.
             return false;
         }
-        let compared = &self.open_variances.compared;
-        self.get_private(slot) != RelationComparisonResult::NONE
-            || compared.iter().any(|it| it.1 == key)
-                && self.get(slot) != RelationComparisonResult::NONE
-    }
-
-    /// `compute_variances` has compared the marker types `key`, with `flags` before it.
-    fn settle_flags(&mut self, key: RelationKey, is_known: bool, flags: RelationComparisonResult) {
-        if is_known {
-            self.reliability_flags = flags;
-            return;
+        if open.compares == Some(key) {
+            return self.get_private(Related(kind, key)) != RelationComparisonResult::NONE
+                || open.compared.iter().any(|it| it.1 == key);
         }
-        let result = self.related(RelationKind::Assignable, key);
-        // An open answer leaves no result. The next comparison gets the flags, too.
-        if result != RelationComparisonResult::NONE {
-            self.reliability_flags |= result & RelationComparisonResult::REPORTS_MASK;
-            let time = self.now();
-            self.open_variances.compared.push((time, key));
-        }
+        !self.relation_of(kind).borrow().is_of_other(key)
     }
 
     /// A computation of a store reads the variances of `symbol` while they are
@@ -1753,6 +1753,7 @@ impl Checker {
         let open = self.variance_stack.last().map_or(0, |it| it.time);
         let is_inner = |c: &Self| c.open_variances.tests_low <= open;
         let outer_flags = std::mem::take(&mut self.open_variances.can_lose_flags);
+        let work = self.work_of_variances();
         let mut is_proved = self.prove_variances(tests(self));
         if !is_proved && !is_inner(self) {
             if has_question {
@@ -1766,9 +1767,11 @@ impl Checker {
             is_proved = is_proved_with(self);
         }
         // The proof says that each comparison gives the same in each order. But the
-        // order can decide which ones a circle that starts again does not make.
-        let loses_flags =
-            std::mem::replace(&mut self.open_variances.can_lose_flags, outer_flags) && is_proved;
+        // order can decide which flags a circle that starts again loses
+        // (`is_known_in_go`).
+        let loses_flags = std::mem::replace(&mut self.open_variances.can_lose_flags, outer_flags)
+            && is_proved
+            && work.saturating_mul(group.len() as u32) <= WORK_FOR_FLAGS;
         let mut right_after = vec![is_proved; group.len()];
         // Few groups need this. A large one takes too long: 20 ms for 17 types
         // of a table library, 200 ms for 27 of a server.
@@ -2196,12 +2199,6 @@ impl Checker {
         }
         self.open_variances.reads_older = reads_older.get();
         is_proved
-    }
-
-    /// Is this a round of a proof? It begins with what this job has found, but it
-    /// is for a checker that has found nothing.
-    pub(super) fn tests_variances(&self) -> bool {
-        self.open_variances.is_round
     }
 
     /// Runs a test and forgets all that it did. Go does not make it, so its
