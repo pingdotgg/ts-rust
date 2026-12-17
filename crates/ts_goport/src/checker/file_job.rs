@@ -118,6 +118,9 @@ pub struct FileJob {
     /// Nodes that other jobs have left came last here (`take_foreign_nodes`). Go
     /// checks them between the others.
     pub(crate) has_late_nodes: bool,
+    /// Nodes that other jobs have left, by the deferred code that they are in
+    /// (`Checker::place_inner_nodes`).
+    inner_nodes: FxHashMap<Node, Vec<Node>>,
     /// A circle goes through a function in the body of another function of this
     /// file. Go defers its check when it checks the outer one. That is earlier
     /// when a statement asks for the return type of the outer one first, and this
@@ -653,16 +656,17 @@ impl FileJob {
     }
 }
 
-/// The place of a deferred node in the list of Go: the start of the statement,
-/// the variable, the parameter or the class member that it is in. None in code
-/// that is deferred itself: such a node comes when Go checks that code.
-pub(super) fn deferred_place(node: Node) -> Option<i32> {
+/// The place of a deferred node in the list of Go: the code around it that is
+/// deferred itself, or nil, and in there the start of the statement, the
+/// variable, the parameter or the class member that it is in. Go comes to the
+/// node when it checks that code.
+pub(super) fn deferred_place(node: Node) -> (Node, i32) {
     let mut place = None;
     let mut at = node;
     loop {
         let parent = at.parent();
         if parent.is_nil() {
-            return place;
+            return (Node::NIL, place.unwrap_or_else(|| node.pos()));
         }
         let is_member = is_class_like(parent);
         let is_piece = is_member
@@ -681,7 +685,7 @@ pub(super) fn deferred_place(node: Node) -> Option<i32> {
                 SyntaxKind::JsxElement | SyntaxKind::JsxSelfClosingElement
             );
         if is_deferred {
-            return None;
+            return (at, place.unwrap_or_else(|| node.pos()));
         }
     }
 }
@@ -876,6 +880,18 @@ impl Checker {
             found.has_ended = false;
             found.unused.clear();
         }
+    }
+
+    /// Can the errors of `file` tell that some of its nodes came last here and not
+    /// in Go (`FileJob::has_late_nodes`)?
+    pub(super) fn do_late_nodes_show(&self, file: Node) -> bool {
+        let has_error = || {
+            let errors = self.job.diagnostics.all().iter();
+            errors
+                .filter(|error| error.file == file)
+                .any(|error| CYCLE_CODES.contains(&error.code))
+        };
+        self.job.has_late_nodes && (self.job.drops_errors || self.cycle_decides || has_error())
     }
 
     /// This job has checked its file. It can print the file without that
@@ -1595,11 +1611,41 @@ impl Checker {
         let Some(found) = foreign.of(file) else {
             return;
         };
-        let mine = &mut self.source_file_links(file).deferred_nodes;
+        let mine = &self.source_file_links(file).deferred_nodes;
         let others = found.nodes.iter().filter(|&node| !mine.contains(node));
-        let others = others.filter_map(|&node| Some((deferred_place(node)?, node)));
-        let mut others: Vec<_> = others.collect();
+        let others: Vec<Node> = others.copied().collect();
         drop(found);
+        let mut placed = Vec::new();
+        for node in others {
+            match deferred_place(node) {
+                (outer, _) if outer.is_some() => {
+                    self.job.inner_nodes.entry(outer).or_default().push(node);
+                }
+                (_, place) => placed.push((place, node)),
+            }
+        }
+        self.place_nodes(file, 0, placed);
+    }
+
+    /// The job has checked the deferred node `outer`, and its own nodes from
+    /// `from` on are the ones in there. Puts the ones of other jobs between them.
+    pub(crate) fn place_inner_nodes(&mut self, file: Node, outer: Node, from: usize) {
+        // PERF: most files have none.
+        if self.job.inner_nodes.is_empty() {
+            return;
+        }
+        let Some(others) = self.job.inner_nodes.remove(&outer) else {
+            return;
+        };
+        let mine = &self.source_file_links(file).deferred_nodes;
+        let others = others.into_iter().filter(|node| !mine.contains(node));
+        let others = others.map(|node| (deferred_place(node).1, node)).collect();
+        self.place_nodes(file, from, others);
+    }
+
+    /// Puts `others`, each with its place, between the deferred nodes of the job
+    /// from `from` on.
+    fn place_nodes(&mut self, file: Node, from: usize, mut others: Vec<(i32, Node)>) {
         if others.is_empty() {
             return;
         }
@@ -1608,17 +1654,19 @@ impl Checker {
         others.sort_by_key(|&(place, _)| place);
         // From the end. Each one comes after the last own node that is before it
         // in the file: a check can need a later variable early.
-        let own = std::mem::take(mine);
+        let mine = &mut self.source_file_links(file).deferred_nodes;
+        let own: Vec<Node> = mine.iter().skip(from).copied().collect();
+        mine.truncate(from);
         let mut nodes = Vec::with_capacity(own.len() + others.len());
         for &node in own.iter().rev() {
-            let place = deferred_place(node).unwrap_or_else(|| node.pos());
+            let (_, place) = deferred_place(node);
             while let Some((_, other)) = others.pop_if(|&mut (at, _)| at >= place) {
                 nodes.push(other);
             }
             nodes.push(node);
         }
         nodes.extend(others.into_iter().rev().map(|(_, other)| other));
-        *mine = nodes.into_iter().rev().collect();
+        mine.extend(nodes.into_iter().rev());
     }
 
     /// Adds the nodes that other threads have left to the job of `file` since

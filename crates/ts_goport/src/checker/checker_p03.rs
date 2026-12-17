@@ -204,12 +204,15 @@ impl Checker {
     }
 
     // Go: checker/checker.go:2263 checkSourceFile
-    // PORT: in a store the check can be lost (`FileJob::is_lost`).
+    // PORT: in a store the check can be lost (`FileJob::is_lost`), or have nodes
+    // that came late (`FileJob::has_late_nodes`). Then it begins again.
     pub fn check_source_file(&mut self, ctx: &Context, source_file: Node, check_unused: bool) {
         let lookups = lookup_count();
         for round in 0.. {
             self.check_source_file_once(ctx, source_file, check_unused);
-            if !self.job.is_lost {
+            // The nodes that came late have their places the second time.
+            let is_in_order = round > 0 || !self.do_late_nodes_show(source_file);
+            if !self.job.is_lost && is_in_order {
                 return;
             }
             // A fault, as in `run_statement`.
@@ -649,6 +652,7 @@ impl Checker {
         let mut i = 0;
         loop {
             let nodes = &self.source_file_links(context).deferred_nodes;
+            let count = nodes.len();
             let node = match nodes.get_index(i).copied() {
                 Some(node) => node,
                 None if self.take_foreign_nodes(context) => continue,
@@ -658,6 +662,7 @@ impl Checker {
                 break;
             }
             self.check_deferred_node(node);
+            self.place_inner_nodes(context, node, count);
             i += 1;
         }
         if self.job.is_lost {
