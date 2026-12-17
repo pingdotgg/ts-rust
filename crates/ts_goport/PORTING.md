@@ -1253,7 +1253,8 @@ if t.is_nil() {
 14. An early answer that comes from a counter or from a depth of this job looks at no type. So it calls `never_final()`, or
    another job takes it for a fact.
 15. A note such as "I have asked this before" is right for another job only when the value of the question is public. So
-   look at the slot of the value (`ready()`), not at the note.
+   look at the slot of the value (`ready()`), not at the note. In the same way, a short way of the store can leave out a
+   question of Go only when the value that Go asks for is public. Else it can hide a circle, and its error is lost.
 
 ### When the answer can depend on other files
 
@@ -1793,6 +1794,9 @@ each message and after each wake-up. Go `WaitForBackgroundTasks` runs
 - On Windows, a file or folder that is marked for deletion is gone in Go. In
   `frontend/vfs/osvfs.rs` it is still there until its last handle closes. The
   watcher knows it (`fswatch/windows.rs`, `is_directory`).
+- The error for a file name with a NUL byte, for example in `outDir`, has the
+  text of Rust (`file name contained an unexpected NUL byte`). Go's text is
+  `invalid argument`.
 - Small differences of the API:
   - An error text about a field with a path has the type `string`, where Go
     has `tspath.RootedFilePath`.
