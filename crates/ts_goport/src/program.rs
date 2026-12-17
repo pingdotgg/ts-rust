@@ -1982,7 +1982,7 @@ pub fn file_exists(path: &str) -> bool {
 /// the program do not know the client: `exists` is their answer of
 /// `file_exists`.
 pub fn note_client_file(path: &str, exists: bool) {
-    with_tables(|tables| tables.host_fs_cache.file_exists(path, || exists));
+    with_tables(|tables| tables.host_fs_cache.file_exists(path, &|| exists));
 }
 
 /// Runs `f` with the package.json cache of module specifier generation of

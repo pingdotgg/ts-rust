@@ -3306,28 +3306,45 @@ pub fn number_literal_value_from_json(value: &LspAny) -> Result<Number, GoError>
             "NaN" => Ok(Number(f64::NAN)),
             _ => Err(invalid(&strconv::quote(v))),
         },
-        _ => Err(invalid(&go_value_text(value))),
+        _ => {
+            let mut text = String::new();
+            write_go_value(&mut text, value);
+            Err(invalid(&text))
+        }
     }
 }
 
-/// Go `%v` of a decoded JSON value.
+/// Writes Go `%v` of a decoded JSON value.
 // PORT: Go writes a number below 0.0001 as `1e-05`.
-fn go_value_text(value: &LspAny) -> String {
+fn write_go_value(out: &mut String, value: &LspAny) {
     match value {
-        LspAny::Null => "<nil>".to_string(),
-        LspAny::Bool(v) => v.to_string(),
-        LspAny::Number(v) => Number(*v).to_string(),
-        LspAny::String(v) => v.clone(),
+        LspAny::Null => out.push_str("<nil>"),
+        LspAny::Bool(v) => out.push_str(if *v { "true" } else { "false" }),
+        LspAny::Number(v) => out.push_str(&Number(*v).to_string()),
+        LspAny::String(v) => out.push_str(v),
         LspAny::Array(v) => {
-            let elements: Vec<String> = v.iter().map(go_value_text).collect();
-            format!("[{}]", elements.join(" "))
+            out.push('[');
+            for (i, element) in v.iter().enumerate() {
+                if i > 0 {
+                    out.push(' ');
+                }
+                write_go_value(out, element);
+            }
+            out.push(']');
         }
         LspAny::Object(v) => {
             let mut keys: Vec<&String> = v.keys().collect();
             crate::gostd::slices::stable_sort_by(&mut keys, Ord::cmp);
-            let entry = |key: &&String| format!("{key}:{}", go_value_text(&v[*key]));
-            let entries: Vec<String> = keys.iter().map(entry).collect();
-            format!("map[{}]", entries.join(" "))
+            out.push_str("map[");
+            for (i, key) in keys.into_iter().enumerate() {
+                if i > 0 {
+                    out.push(' ');
+                }
+                out.push_str(key);
+                out.push(':');
+                write_go_value(out, &v[key]);
+            }
+            out.push(']');
         }
     }
 }

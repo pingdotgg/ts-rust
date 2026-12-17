@@ -926,16 +926,8 @@ impl BuildInfo {
     pub fn get_compiler_options(&self, build_info_directory: &str) -> CompilerOptions {
         let mut options = CompilerOptions::default();
         for (option, value) in self.options.iter().flatten() {
-            // Go: tsoptions/rawcompileroptions.go:39 UnmarshalRawCompilerOptions
-            // Only the object of "paths" is an ordered map.
-            let value = match value {
-                CompilerOptionsValue::Map(map) if option != "paths" => {
-                    CompilerOptionsValue::GoMap(map.clone())
-                }
-                value => value.clone(),
-            };
             if option == PATHS_BASE_PATH {
-                let path = parse_string(&value);
+                let path = parse_string(value);
                 if !path.is_empty() && !build_info_directory.is_empty() {
                     options.paths_base_path =
                         get_normalized_absolute_path(&path, build_info_directory);
@@ -945,7 +937,7 @@ impl BuildInfo {
             if !build_info_directory.is_empty() {
                 let (result, ok) = convert_option_to_absolute_path(
                     option,
-                    &value,
+                    value,
                     &COMMAND_LINE_COMPILER_OPTIONS_MAP,
                     build_info_directory,
                 );
@@ -954,6 +946,14 @@ impl BuildInfo {
                     continue;
                 }
             }
+            // Go: tsoptions/rawcompileroptions.go:39 UnmarshalRawCompilerOptions
+            // Only the object of "paths" is an ordered map.
+            let value = match value {
+                CompilerOptionsValue::Map(map) if option != "paths" => {
+                    CompilerOptionsValue::GoMap(map.clone())
+                }
+                value => value.clone(),
+            };
             parse_compiler_options(option, value, &mut options);
         }
         // Effect-TS/tsgo patch 028.
