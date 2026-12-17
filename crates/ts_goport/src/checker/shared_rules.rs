@@ -1086,15 +1086,8 @@ impl Checker {
                 if self.related(kind, key) == RelationComparisonResult::NONE {
                     self.set_for_job(slot, result);
                 }
-            } else {
-                // Go can know a failure from here on, too. A later comparison of the
-                // same types would find another answer where they are nested too deep.
-                let other = guess.unwrap_or_default();
-                let results = match has_failed {
-                    true => [result, other],
-                    false => [other, result],
-                };
-                unsettled.insert((kind, key), results);
+            } else if !has_failed {
+                unsettled.insert((kind, key), [guess.unwrap_or_default(), result]);
             }
         }
         self.unsettled = Some(unsettled);
@@ -1251,13 +1244,15 @@ impl Checker {
             return RelationComparisonResult::NONE;
         };
         let is_guess = |doubt: &Doubt| doubt.is_guess && !doubt.relates_more;
-        r.questions += 1;
-        let doubt = r.doubt.get_or_insert_default();
-        doubt.has_unsure = true;
-        match is_guess(doubt) {
+        let result = match r.doubt.as_deref().is_some_and(is_guess) {
             true => fewest,
             false => most,
+        };
+        if result != RelationComparisonResult::NONE {
+            r.questions += 1;
+            r.doubt.get_or_insert_default().has_unsure = true;
         }
+        result
     }
 
     /// Somebody asks for the type of `import()` of a module with the type `t`.
