@@ -1058,6 +1058,12 @@ impl Checker {
         let deepest = std::mem::replace(&mut chain.deepest, level);
         let needs_order = std::mem::take(&mut chain.needs_order);
         let mut constraint = self.base_constraint_from_next(t, chain);
+        // The chain was cut below `t`. In Go it ends at `t` when `t` has a value.
+        if known.is_some() && constraint != known && self.is_on_way_of_known(t) {
+            constraint = known;
+            chain.deepest = level + usize::from(t.base_constraint_depth());
+            chain.needs_order = true;
+        }
         let depth = chain.deepest - level;
         chain.deepest = chain.deepest.max(deepest);
         let is_for_job = constraint != known && (chain.needs_order || level > 0 && depth >= CUT);
@@ -1123,6 +1129,33 @@ impl Checker {
         }
         let winner = self.end_known(frame, t.resolved_base_constraint());
         if winner.is_some() { winner } else { constraint }
+    }
+
+    /// Go makes each constraint in this checker, also one that this job only read.
+    /// So `t` has a value there when it is on the way of one that the job asked
+    /// for before, and that no chain cuts.
+    #[cold]
+    #[inline(never)]
+    fn is_on_way_of_known(&mut self, t: TypeId) -> bool {
+        let is_whole =
+            |own: &ConstraintOfJob| !own.needs_order && usize::from(own.depth) < TESTED_LEVEL;
+        let mut next: Vec<TypeId> = self.job_order.constraints.types_with(is_whole).collect();
+        let is_on_way = self.ask_more(|c| {
+            let mut seen = FxHashSet::default();
+            while let Some(from) = next.pop() {
+                if from == t {
+                    return true;
+                }
+                if seen.insert(from) {
+                    let own = std::mem::take(&mut c.job_order.constraints);
+                    c.base_constraint_from_next(from, &mut ConstraintChain::default());
+                    let on_way = std::mem::replace(&mut c.job_order.constraints, own);
+                    next.extend(on_way.types_with(is_whole));
+                }
+            }
+            false
+        });
+        is_on_way == Some(true)
     }
 
     /// This job has asked for the base constraint of `t`.
