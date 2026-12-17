@@ -684,6 +684,7 @@ impl Checker {
             rb.relation_count = (16_000_000 - relation_size) / 8;
             rb.flags_before = self.reliability_flags;
             rb.work_before = self.job_order.work;
+            rb.variances_before = self.variance_group.len();
         }
         self.trace_unions_or_intersections_too_large(&r, normalized_source, normalized_target);
         let result = self.recursive_type_related_to(

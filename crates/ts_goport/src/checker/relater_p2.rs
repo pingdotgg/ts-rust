@@ -56,6 +56,15 @@ pub(crate) struct OpenVariances {
     /// The types that have met themselves in the computation of their variances
     /// (`Checker::note_circles`).
     circles: Vec<SymbolId>,
+    /// What the open circle has found when it began again in a trial for another order
+    /// of the types (`Checker::guess`, `Checker::marker_matters`). In that order Go
+    /// keeps it, and the trial is forgotten.
+    restarts: Vec<(SymbolId, List<VarianceFlags>)>,
+    /// For whose variances a comparison has settled its questions itself after it had
+    /// computed other ones of the open circle (`Checker::note_settled`).
+    settled: Vec<SymbolId>,
+    /// All comparisons for variances take this end of the order.
+    with_order: Option<OrderTest>,
     /// How many computations run after `Checker::begin_variances`.
     pub(super) in_work: u32,
     /// `Checker::is_right_variance` runs.
@@ -1190,6 +1199,9 @@ impl Checker {
                 // ensures stable results for circular generic types.
                 let mut min_index = stack_index;
                 for i in stack_index + 1..self.variance_stack.len() {
+                    if self.open_variances.again.contains(&i) {
+                        continue;
+                    }
                     let (s, min) = (
                         self.variance_stack[i].symbol,
                         self.variance_stack[min_index].symbol,
@@ -1206,6 +1218,14 @@ impl Checker {
                     self.get_variances_worker(entry.symbol, &entry.type_parameters);
                     self.variance_start = save_variance_start;
                     let group = std::mem::replace(&mut self.variance_group, save_variance_group);
+                    if self.is_guess() || !self.open_variances.again.is_empty() {
+                        for it in &group {
+                            let slot = self.find_variance_links(it.symbol).variances();
+                            self.open_variances
+                                .restarts
+                                .push((it.symbol, self.get(slot)));
+                        }
+                    }
                     self.variance_group.extend(group);
                 }
                 // Store an empty slice to mark that we can't compute variances for this type. We treat type
@@ -1215,6 +1235,7 @@ impl Checker {
                 }
             } else {
                 let order = Some(OrderTest::OfJob).filter(|_| !self.open_variances.settles_each);
+                let order = self.open_variances.with_order.or(order);
                 let is_done = |c: &Self| !c.get(slot).is_empty();
                 let variances = self.compute_variances(symbol, type_parameters, order, is_done);
                 // Store the results unless a restarted computation has already stored them.
@@ -1245,7 +1266,8 @@ impl Checker {
                     let group = self.variance_group.split_off(group_start);
                     closed.clone_from(&group);
                     let answers = self.open_variances.answers.split_off(answers_start);
-                    let has_changed = self.change_answers(&group, &answers);
+                    let has_changed =
+                        self.change_answers(&group, &answers) || self.restarts_differ(&group);
                     let about_markers =
                         (self.open_variances.marker_answers).split_off(marker_answers_start);
                     let reads_table =
@@ -1377,6 +1399,16 @@ impl Checker {
             if seen.insert(symbol) && slot.published().is_nil() && !self.get(slot).is_nil() {
                 self.note_variances(symbol);
             }
+        }
+        for (symbol, variances) in std::mem::take(&mut self.open_variances.restarts) {
+            let slot = self.find_variance_links(symbol).variances();
+            let found = self.get(slot);
+            if slot.published().is_nil() && !found.is_nil() && !say_the_same(&variances, &found) {
+                self.first_decides();
+            }
+        }
+        if !std::mem::take(&mut self.open_variances.settled).is_empty() {
+            self.first_decides();
         }
     }
 
@@ -1616,6 +1648,57 @@ impl Checker {
         })
     }
 
+    /// Would the circle `group` have other variances in the order of a trial in which it
+    /// began again (`OpenVariances::restarts`)?
+    fn restarts_differ(&self, group: &[VarianceStackEntry]) -> bool {
+        self.open_variances
+            .restarts
+            .iter()
+            .any(|(symbol, variances)| {
+                let slot = self.find_variance_links(*symbol).variances();
+                group.iter().any(|it| it.symbol == *symbol)
+                    && !say_the_same(variances, &self.get(slot))
+            })
+    }
+
+    /// A comparison has the same result with other answers to its questions
+    /// (`Checker::settle_doubt`). But it has computed variances of the open circle, when
+    /// the group had `len` types. The run with the other answers finds them, so it does
+    /// not say if they are the same, too.
+    pub(super) fn note_settled(&mut self, len: usize) {
+        if let Some(open) = self.variance_stack.last()
+            && self.variance_group.len() > len
+        {
+            self.open_variances.settled.push(open.symbol);
+        }
+    }
+
+    /// Does the circle `group` have the variances `found` with both ends of the order of
+    /// the types? A proof has tested that, too.
+    #[cold]
+    fn is_same_with_each_end(
+        &mut self,
+        group: &[VarianceStackEntry],
+        found: &[List<VarianceFlags>],
+    ) -> bool {
+        let size = self.size_of_order_test();
+        let outer_size = std::mem::replace(&mut self.job_order.test_size, size);
+        let is_same = [OrderTest::Fewest, OrderTest::Most]
+            .into_iter()
+            .all(|order| {
+                self.open_variances.with_order = Some(order);
+                self.open_variances.results.clear();
+                let is_same = self
+                    .begin_with(&group[0], group, found, VarianceTest::First)
+                    .0;
+                self.open_variances.with_order = None;
+                self.open_variances.results.clear();
+                is_same && !std::mem::take(&mut self.open_variances.has_failed)
+            });
+        self.job_order.test_size = outer_size;
+        is_same
+    }
+
     /// The types of a computation of variances that go out together, when there
     /// is a question about them (`is_settled`: only one about the order of the
     /// types is possible). `first` was asked first, so it is the first. With them,
@@ -1748,8 +1831,15 @@ impl Checker {
             let mut members = group.iter().zip(&right_after);
             !members.any(|(it, &is_right)| (is_right || has_asked) && it.symbol == symbol)
         });
-        let mut is_same_with = |kind| self.begin_with(&group[0], group, &found, kind).0;
-        if has_changed || !is_proved && !other_answers(&about_markers).all(&mut is_same_with) {
+        let is_member = |it: &mut SymbolId| group.iter().any(|entry| entry.symbol == *it);
+        let settled = self.open_variances.settled.extract_if(.., is_member);
+        let has_settled = settled.count() > 0;
+        let is_right_first = !has_changed
+            && (is_proved
+                || (!has_settled || self.is_same_with_each_end(group, &found))
+                    && other_answers(&about_markers)
+                        .all(|kind| self.begin_with(&group[0], group, &found, kind).0));
+        if !is_right_first {
             right_after.fill(false);
             // Nobody asks for its variances.
             first = self.unknown_symbol;
@@ -2149,6 +2239,8 @@ impl Checker {
         let questions = self.open_variances.questions.len();
         let answers = self.open_variances.answers.len();
         let circles = self.open_variances.circles.len();
+        let restarts = self.open_variances.restarts.len();
+        let settled = self.open_variances.settled.len();
         let counts = (self.instantiation_count, self.total_instantiation_count);
         let frame = self.begin();
         self.depends_on(self.now());
@@ -2161,6 +2253,8 @@ impl Checker {
         self.open_variances.questions.truncate(questions);
         self.open_variances.answers.truncate(answers);
         self.open_variances.circles.truncate(circles);
+        self.open_variances.restarts.truncate(restarts);
+        self.open_variances.settled.truncate(settled);
         self.open_variances.marker_answers = answers_of_markers;
         self.open_variances.test = outer;
         self.unsettled = unsettled;
@@ -2450,21 +2544,30 @@ impl Checker {
             let t = self.get_declared_type_of_symbol(symbol);
             t.as_interface_type().type_parameters().to_vec()
         };
-        let mut is_final = false;
+        let (mut is_final, mut low) = (false, FINAL);
+        let mut restarts = Vec::new();
+        let known_restarts = self.open_variances.restarts.len();
         let table_reads = self.open_variances.table_reads;
         self.open_variances.again.push(self.variance_stack.len());
         let is_same = self.try_variances(VarianceTest::None, |c| {
             let start = c.now();
             let new = c.compute_variances(symbol, &type_parameters, None, |_| false);
-            is_final = c.low() == start;
+            low = c.low();
+            is_final = low == start;
+            restarts = c.open_variances.restarts.split_off(known_restarts);
             let is_sure = c.open_variances.marker_answers.is_empty()
                 && c.open_variances.table_reads == table_reads;
             new[..] == variances[..] && is_sure
         });
         self.open_variances.table_reads = table_reads;
         self.open_variances.again.pop();
+        self.open_variances.restarts.extend(restarts);
         if is_final {
             let _ = self.set_final(links.marker(), if is_same { NO } else { YES });
+        } else {
+            // The structure leads to a type whose variances are open now. When they
+            // are known, the answer can be another one.
+            self.depends_on(low);
         }
         !is_same
     }

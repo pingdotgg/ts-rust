@@ -1046,6 +1046,10 @@ impl Checker {
             self.job_order.work = work;
             is_settled = below.is_none_or(|run| run.is_same(&first));
         }
+        if is_settled {
+            let variances_before = r.borrow().variances_before;
+            self.note_settled(variances_before);
+        }
         {
             let rb = &mut *r.borrow_mut();
             (rb.overflow, rb.doubt) = (false, None);

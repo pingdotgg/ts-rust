@@ -1313,6 +1313,7 @@ impl Checker {
             rb.relation_count = (16_000_000 - relation_size) / 8;
             rb.flags_before = self.reliability_flags;
             rb.work_before = self.job_order.work;
+            rb.variances_before = self.variance_group.len();
             if let Some(order) = order {
                 self.begin_order_test(&mut rb, order);
             }
