@@ -503,7 +503,7 @@ impl Checker {
             return symbol;
         }
         let links = self.value_symbol_links(symbol);
-        let resolved_type = self.get(links.resolved_type());
+        let resolved_type = self.peek(links.resolved_type());
         if m.maps_this_only() && self.is_thisless(symbol) {
             return symbol;
         }
@@ -519,7 +519,7 @@ impl Checker {
                 return symbol;
             }
             // If we're a setter, check writeType.
-            let write_type = self.get(links.write_type());
+            let write_type = self.peek(links.write_type());
             if write_type.is_some() && !self.could_contain_type_variables(write_type) {
                 return symbol;
             }
