@@ -1171,13 +1171,17 @@ impl<P: Copy + PartialEq> Frames<P> {
         let has_left_nothing = |running: &Running| {
             running.older as usize == self.privates.len() && running.start <= self.inner_low
         };
-        let is_quiet = self.is_unread()
+        let is_quiet = self.low.get() >= ASKED
             && self.lost == FINAL
             && self.mixed == NONE
             && self.running.last().is_some_and(has_left_nothing);
         if is_quiet {
             let running = self.pop();
-            self.low.set(running.outer.get());
+            if self.is_unread() {
+                self.low.set(running.outer.get());
+            } else {
+                self.end_low(&running);
+            }
             self.first_low = statement.first_low;
             self.inner_low = statement.inner_low;
             self.mixed = statement.mixed;
