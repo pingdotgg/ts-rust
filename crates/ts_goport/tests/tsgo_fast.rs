@@ -700,7 +700,8 @@ fn a_repeated_export_is_no_error_of_each_reader() {
 
 /// Go gives the names of a pattern the type of the default value. It gives them the
 /// wider type of the parameter only when the same checker has asked for that before.
-/// Here `b.ts` asks for it, and its checker can be the first one in the store.
+/// Here `b.ts` asks for it, and its checker can be the first one in the store. In
+/// `c.ts` the file itself asks for it before the function.
 #[test]
 fn a_pattern_with_a_default_has_the_errors_of_go() {
     let files = [
@@ -723,6 +724,14 @@ export const all = [open(given), size({}), first(given), names];
 ",
         ),
         (
+            "c.ts",
+            "import type { Options } from './types';
+declare const given: Options, maybe: Options | undefined;
+load(given);
+export function load({ title } = maybe ?? {}) { return title; }
+",
+        ),
+        (
             "types.ts",
             "export interface Options { title: string; box: { size: number } }
 export interface User { name: string; id: number }
@@ -730,13 +739,13 @@ export interface User { name: string; id: number }
         ),
     ];
     for strict in ["true", "false"] {
-        let args = ["a.ts", "b.ts", "--strict", strict];
+        let args = ["a.ts", "b.ts", "c.ts", "--strict", strict];
         let text = text_in_each_order("pattern", &files, &args, "16");
         let errors: Vec<&str> = text
             .lines()
             .filter_map(|line| line.split(": ").nth(1))
             .collect();
-        let codes = ["TS2353", "TS2339", "TS2353", "TS2488", "TS2322"];
+        let codes = ["TS2353", "TS2339", "TS2353", "TS2488", "TS2322", "TS2339"];
         assert_eq!(errors, codes.map(|code| format!("error {code}")), "{text}");
     }
 }
