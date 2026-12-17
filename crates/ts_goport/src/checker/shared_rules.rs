@@ -1241,6 +1241,17 @@ impl Checker {
         }
     }
 
+    /// A comparison that runs has an open question (`open_doubt`). It ends at the
+    /// first member that is not related, and with another answer that can be one
+    /// before the member that it looks at now. Then Go does not ask for the type of
+    /// this member here. When the type needs itself, the place where somebody asks
+    /// first decides who has the error, and which method has the return type `any`.
+    pub(super) fn compares_in_doubt(&self) -> bool {
+        let is_in_doubt = |r: &Relater| r.doubt.as_ref().is_some_and(|doubt| !doubt.is_guess);
+        let running = &self.relaters[..self.used_relaters];
+        (running.iter()).any(|r| r.try_borrow().is_ok_and(|r| is_in_doubt(&r)))
+    }
+
     /// The relater `r` has its first question. In another order than the one of Go
     /// the comparison can look at many more types: two generic types with a member
     /// of their own type took 20 seconds. So it ends after some of them, and the file

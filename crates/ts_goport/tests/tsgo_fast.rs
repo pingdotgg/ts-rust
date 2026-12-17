@@ -1307,6 +1307,50 @@ fn what_a_checker_knows_already_counts_for_each_file() {
     }
 }
 
+/// Each class has a list or a map of the next one, and a method without a return
+/// type. Only when a check asks for the type of a method at another place than Go,
+/// the type needs itself, and it is `any`: a false error in `row.ts`, and none in
+/// `report.ts`.
+#[test]
+fn methods_of_classes_in_a_circle_have_the_return_types_of_go() {
+    let calls = [
+        (
+            "report.ts",
+            "import { Row } from './row';\nconst row = new Row<string>();\nexport const count: number = row.sceneItems();\nexport const size = row.sceneItems().lenght;\n",
+        ),
+        (
+            "queue.ts",
+            "export class Queue<T> {\n  items: T[] = [];\n  add(value: T) { this.items.push(value); return this; }\n}\n",
+        ),
+        (
+            "axis.ts",
+            "import type { Row } from './row';\nimport type { Task } from './task';\nexport class Axis<T> {\n  tasks: Task<T>[] = [];\n  row?: Row<T>;\n}\n",
+        ),
+        (
+            "task.ts",
+            "import type { Row } from './row';\nexport class Task<T> {\n  rows: Row<T>[] = [];\n}\n",
+        ),
+        (
+            "scene.ts",
+            "import type { Task } from './task';\nimport type { Tree } from './tree';\nexport class Scene<T> {\n  taskByName = new Map<string, Task<T>>();\n  items: T[] = [];\n  tree?: Tree<T>;\n}\n",
+        ),
+        (
+            "row.ts",
+            "import { Axis } from './axis';\nimport { Queue } from './queue';\nimport type { Scene } from './scene';\nexport class Row<T> extends Queue<T> {\n  scenes: Scene<T>[] = [];\n  sceneItems() { return this.scenes.flatMap((scene) => scene.items); }\n  groupBy<K>(key: (value: T) => K) {\n    const groups = new Map<K, Axis<T>>();\n    for (const item of this.items) {\n      const k = key(item);\n      if (!groups.has(k)) groups.set(k, new Axis<T>());\n    }\n    return groups;\n  }\n}\n",
+        ),
+        (
+            "tree.ts",
+            "import type { Scene } from './scene';\nexport class Tree<T> {\n  scenes: Scene<T>[] = [];\n}\n",
+        ),
+    ];
+    let text = text_in_each_order("circle_of_methods", &calls, &["report.ts"], "4");
+    let errors = [
+        "report.ts(3,14): error TS2322: Type 'string[]' is not assignable to type 'number'.\n",
+        "report.ts(4,38): error TS2551: Property 'lenght' does not exist on type 'string[]'. Did you mean 'length'?\n",
+    ];
+    assert_eq!(text, errors.concat());
+}
+
 /// `this.get` and `p.get` are subtypes of each other. Go keeps the one of the instance,
 /// which can be written outside of the class.
 #[test]
