@@ -647,12 +647,13 @@ impl Checker {
             return r;
         }
         // The symbol that an exported declaration has in its module, and the
-        // one in the scope, which an import can have, too. In Go the id of a
-        // symbol whose type somebody has asked for is larger than all others.
+        // one in the scope, for a name that is also declared without `export`
+        // (TS2395). In Go the first lookup gives an id (`getMergedSymbol`). The
+        // check of the declaration looks at the exported symbol, and a name
+        // before it at the other one.
         let is_local = |s: SymbolId| s.export_symbol().is_some();
         if is_local(s1) != is_local(s2) {
-            let exported = if is_local(s1) { s2 } else { s1 };
-            let is_first = is_local(s1) == exported.flags().intersects(SymbolFlags::VALUE);
+            let is_first = is_local(s1) == is_named_before_declaration(s1);
             return if is_first { -1 } else { 1 };
         }
         // A member and the late bound member that Go makes from it and from
@@ -721,6 +722,29 @@ impl Checker {
         // In the same file, order by source position
         n1.pos() - n2.pos()
     }
+}
+
+/// Does the first type or expression with the name of `symbol` stand before its
+/// declaration, and look in the scope? (`import("./a").C` does not.)
+#[cold]
+fn is_named_before_declaration(symbol: SymbolId) -> bool {
+    let (declaration, name) = (symbol.declarations()[0], symbol.name());
+    let mut nodes = vec![get_source_file_of_node(declaration)];
+    while let Some(node) = nodes.pop() {
+        if is_identifier(node) {
+            if node.text() == name && (is_part_of_type_node(node) || is_expression_node(node)) {
+                return !is_import_type_node(node.parent());
+            }
+        } else if node.pos() < declaration.pos() {
+            let first = nodes.len();
+            node.for_each_child(|child| {
+                nodes.push(child);
+                false
+            });
+            nodes[first..].reverse();
+        }
+    }
+    false
 }
 
 /// A symbol of `sort_symbols`, with a number for its place.
