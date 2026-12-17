@@ -1217,13 +1217,17 @@ impl Checker {
             kind: CachedTypeKind::RESTRICTIVE_INSTANTIATION,
             type_id: t,
         };
-        if self.job_order.restrictive.get(t).is_some()
-            || self.shared_rules.known && self.get(CachedType(form)) == t
-        {
+        let has_asked = self.job_order.restrictive.get(t).is_some();
+        if has_asked || self.shared_rules.known && self.get(CachedType(form)) == t {
             // Another job has asked for the form, or can have asked for it first.
             // PERF: with the mark all later jobs that ask would get a sign, and
             // each keeps what it finds for itself.
             self.never_final();
+            if !has_asked && !self.has_one_constraint(t) {
+                // Go asks for the form when it makes a conditional type that
+                // checks `t`. This job can have found such a type.
+                self.first_decides();
+            }
         } else if self.shared_rules.known
             && !t.needs_constraint()
             // A guess leaves nothing.
@@ -1231,6 +1235,17 @@ impl Checker {
         {
             t.put_needs_constraint(true, self.has_frames());
         }
+    }
+
+    /// Has the conditional type `t` the same base constraint with and without its
+    /// distributive constraint? None, or `unknown`, tells nothing: a part of a union
+    /// can have a better one.
+    fn has_one_constraint(&mut self, t: TypeId) -> bool {
+        let default = self.get_default_constraint_of_conditional_type(t);
+        let distributive = self.get_distributive_constraint(t);
+        let base = self.try_base_constraint(default);
+        let has_base = base.is_some() && base != self.unknown_type;
+        default == distributive || has_base && base == self.try_base_constraint(distributive)
     }
 
     /// Without the distributive constraint of `t` a comparison would fail. In Go it
