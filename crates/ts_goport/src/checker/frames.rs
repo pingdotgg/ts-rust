@@ -2461,6 +2461,13 @@ impl Checker {
         self.get(slot)
     }
 
+    /// The value that this thread has made for itself, or nil: not the one of
+    /// another thread.
+    #[inline]
+    pub(super) fn get_unshared<S: Slot>(&self, slot: S) -> S::Value {
+        S::Value::from_bits(self.read_word(self.frames.values.get(slot.code())))
+    }
+
     /// What the running computation finds in its slot before it ends: its own
     /// mark (`set_unfinished`), or what a computation inside has written there.
     /// Not `get`: another thread can have the slot by now, and then `finish`

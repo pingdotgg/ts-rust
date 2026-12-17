@@ -1308,10 +1308,6 @@ impl Checker {
                 self.sees_open_variances(symbol);
             }
         } else if self.has_frames() {
-            if self.has_begun_before(symbol) {
-                self.lose_mixed_group();
-                return variances;
-            }
             self.sees_variances(symbol);
         }
         variances
@@ -1319,19 +1315,31 @@ impl Checker {
 
     /// This job asks for the variances of `symbol`, and they are known.
     fn sees_variances(&mut self, symbol: SymbolId) {
-        self.note_ask(symbol, self.now());
         let links = self.find_variance_links(symbol);
-        // The note of a group that is not final yet is in this thread. The
-        // variances can be public some time before their note: this waits
-        // for it (`goport_cell::commit`).
-        let first = if links.variances().published().is_nil() {
-            self.get(links.first())
-        } else {
+        // One look for all, because another thread can publish the group now. Its
+        // notes are public then (`published` waits for them), and before that the
+        // ones of this job count.
+        let is_public = !links.variances().published().is_nil();
+        if is_public && self.has_begun_before(symbol) {
+            self.lose_mixed_group();
+            return;
+        }
+        self.note_ask(symbol, self.now());
+        let first = if is_public {
+            self.note_table(symbol);
             links.first().published()
+        } else {
+            self.get_unshared(links.first())
         };
-        self.note_table(symbol);
         if first.is_some() {
-            self.sees_variances_after(symbol, first);
+            let same_as_first = links.same_as_first();
+            let is_right = first == symbol
+                || 0 != if is_public {
+                    same_as_first.published()
+                } else {
+                    self.get_unshared(same_as_first)
+                };
+            self.sees_variances_after(symbol, first, is_right);
         }
     }
 
@@ -1513,14 +1521,13 @@ impl Checker {
     }
 
     /// A computation of a store reads variances that are only right after
-    /// `first`, or for no order (`settle_variances`).
+    /// `first`, or for no order (`settle_variances`). `is_right`: they are the same
+    /// after `symbol`.
     #[cold]
-    fn sees_variances_after(&mut self, symbol: SymbolId, first: SymbolId) {
+    fn sees_variances_after(&mut self, symbol: SymbolId, first: SymbolId, is_right: bool) {
         if self.open_variances.test != VarianceTest::None {
             return;
         }
-        let same_as_first = self.find_variance_links(symbol).same_as_first();
-        let is_right = first == symbol || self.get(same_as_first) != 0;
         // In Go the first file of a checker that asks decides. So each file has to
         // ask itself. A library type has too many users for that: there each file
         // has the variances of its own order.
