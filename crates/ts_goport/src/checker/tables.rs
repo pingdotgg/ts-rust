@@ -582,6 +582,14 @@ impl ObjectIds {
         self.blocks.sort_unstable();
     }
 
+    /// Is `id` older than `other`? `None` when they are of two blocks, so two
+    /// checkers can have given them.
+    #[must_use]
+    pub fn is_before(id: u32, other: u32) -> Option<bool> {
+        let block = |id: u32| (id - 1) / ID_BLOCK;
+        (block(id) == block(other)).then_some(id < other)
+    }
+
     /// Has this checker given `id` since the last `start_job`?
     #[must_use]
     pub fn is_of_job(&self, id: u32) -> bool {

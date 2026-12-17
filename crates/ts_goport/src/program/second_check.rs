@@ -41,7 +41,7 @@ impl SecondCheck {
             let mine: Vec<(usize, Node)> = mine.collect();
             let is_stopped = OfThreads::clone(&is_stopped);
             let job = move || {
-                crate::gostd::stack::begin_depth();
+                crate::gostd::stack::begin_depth(usize::MAX);
                 with_checker_at(me, |checker| {
                     checker.is_stopped = Some(OfThreads::clone(&is_stopped));
                     let found = with_lookups(|| {

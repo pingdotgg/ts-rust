@@ -1338,8 +1338,8 @@ impl Checker {
     /// Go comes to this place with other types, or it ends like that, too.
     #[inline(never)]
     pub(crate) fn end_deep_job(&self) {
-        if HAS_STORE && self.is_stopped.is_some() && crate::gostd::stack::is_half_full() {
-            self.stop_workers("the stack is half full");
+        if HAS_STORE && self.is_stopped.is_some() && crate::gostd::stack::is_deep() {
+            self.stop_workers("the stack is deep");
             self.leave_job();
         }
     }

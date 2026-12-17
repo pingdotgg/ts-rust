@@ -486,7 +486,12 @@ impl Checker {
             parts.extend(self.finds_of_fact(slot));
         }
         Stats::add(|stats| &stats.costs, 1);
-        CostId::new(value, slot, parts)
+        let cost = CostId::new(value, slot, parts);
+        if cost.is_none() {
+            // Nobody can count the work for this value.
+            self.reach_limit();
+        }
+        cost
     }
 
     /// The computation has ended. The one around it has read the value.
