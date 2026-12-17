@@ -391,8 +391,9 @@ With and without `--fast`:
   `noEmit` and more than 32 source files. This is so after an edit that changes the declarations of a
   file with importers. `tsc` 7 stores a hash of the `.d.ts` text for each file that imports it. `tsc-rs`
   stores the hash of the file itself, because the `.d.ts` text takes longer to make than the check. The
-  errors and the exit code are the same, and the file is right for the next run of `tsc-rs` and of
-  `tsc`. `GOPORT_DTS_WALK_FALLBACK=0` turns this off.
+  errors are the same, but after a file is deleted `tsc` 7 can print an old error that a run without
+  build info does not have. The file is right for the next run of `tsc-rs` and of `tsc`.
+  `GOPORT_DTS_WALK_FALLBACK=0` turns this off.
 - **A spread of a module**, as in `{ ...M }` after `import * as M`, when M has an `export type *` or
   re-exports names in another order. The type can have a member more, or the members in another order.
   So a TS2741 can be false, and a `.d.ts` file can be different. We know this only from programs that we
