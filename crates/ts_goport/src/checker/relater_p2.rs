@@ -65,9 +65,9 @@ pub(crate) struct OpenVariances {
     settled: Vec<SymbolId>,
     /// All comparisons for variances take this end of the order.
     with_order: Option<OrderTest>,
-    /// The types for which the running test has computed variances
-    /// (`Checker::take_others`).
-    tested: Vec<SymbolId>,
+    /// The variances that the running test has computed, also in a run that is
+    /// forgotten (`Checker::begin_with`, `Checker::take_others`).
+    tested: Others,
     /// What the running proof of a circle has found for types outside of it
     /// (`Checker::note_others`).
     pub(super) others: Others,
@@ -1402,7 +1402,7 @@ impl Checker {
                 }
                 let _ = self.finish(frame, slot, variances);
                 if self.open_variances.test != VarianceTest::None || self.open_variances.is_round {
-                    self.open_variances.tested.push(symbol);
+                    self.open_variances.tested.push((symbol, variances));
                 }
             } else {
                 self.end(frame);
@@ -1640,17 +1640,23 @@ impl Checker {
     /// variances, and that is an error (`classVarianceResolveCircularity2.ts`).
     /// So each file has to find out itself.
     fn sees_open_variances(&mut self, symbol: SymbolId) {
-        let open = (self.variance_stack.iter()).rfind(|entry| entry.symbol == symbol);
-        if let Some(open) = open {
-            let low = &mut self.open_variances.tests_low;
-            *low = open.time.min(*low);
-        }
+        let open = self.tests_open_variances(symbol);
         let resolution = self.type_resolutions.last();
         if let (Some(open), Some(resolution)) = (open, resolution)
-            && resolution.time > open.time
+            && resolution.time > open
         {
-            self.close_cycle(open.time);
+            self.close_cycle(open);
         }
+    }
+
+    /// Since when the variances of `symbol` are open, if they are. A test that needs
+    /// this has left its circle (`OpenVariances::tests_low`).
+    fn tests_open_variances(&mut self, symbol: SymbolId) -> Option<Time> {
+        let mut open = self.variance_stack.iter();
+        let open = open.rfind(|entry| entry.symbol == symbol)?.time;
+        let low = &mut self.open_variances.tests_low;
+        *low = open.min(*low);
+        Some(open)
     }
 
     /// True when another thread was faster: a computation of variances that runs
@@ -1980,12 +1986,15 @@ impl Checker {
         }
         self.note_others(others);
         let is_right = right_after.iter().all(|&is_right| is_right);
-        if !is_right && first != self.unknown_symbol {
+        // The tests that begin with one type take the variances that another thread has
+        // published meanwhile. Then they find the same ones, and that says nothing.
+        let is_tested = first != self.unknown_symbol && (!is_proved || !about_markers.is_empty());
+        if is_tested {
             let is_public = |it: &VarianceStackEntry| !slot(self, it).published().is_nil();
             // The first test repeats the computation.
             let is_same =
                 pairs_after.is_empty() || right_after[0] || crate::fast_mode::is_one_thread();
-            if is_mixed || !is_same || group.iter().any(is_public) {
+            if !is_right && (is_mixed || !is_same) || group.iter().any(is_public) {
                 self.lose_mixed_group();
             }
         }
@@ -2020,7 +2029,7 @@ impl Checker {
                 let _ = self.set(links.same_as_first(), known);
             }
         }
-        if was_faster && !is_right && first != self.unknown_symbol {
+        if was_faster && is_tested {
             // Another thread has published some of them since the test above. A type
             // would have `first` of its circle and the rest of this one.
             self.lose_mixed_group();
@@ -2073,16 +2082,26 @@ impl Checker {
             let is_same = c.try_variances(kind, |c| {
                 let outer = std::mem::replace(&mut c.open_variances.settles_each, true);
                 let _ = c.get_variances_worker(first.symbol, &first.type_parameters);
+                // Go keeps the first ones that it finds. Here a comparison with a question
+                // forgets them (`Checker::settle_doubt`), and this job can find others when
+                // it asks again.
+                let mut tested = c.open_variances.tested.iter();
+                let is_same = tested.all(|(symbol, new)| {
+                    let mut members = group.iter().zip(found);
+                    members
+                        .all(|(it, variances)| it.symbol != *symbol || say_the_same(new, variances))
+                });
                 c.take_others(group);
                 pairs = c.compared_markers(&c.open_variances.markers.clone());
                 for (it, i) in group.iter().zip(0..u32::BITS) {
                     let slot = c.find_variance_links(it.symbol).variances();
                     known |= u32::from(!c.get(slot).is_nil()) << i;
                 }
-                let is_same = group.iter().zip(found).all(|(it, variances)| {
-                    let new = c.get_variances_worker(it.symbol, &it.type_parameters);
-                    say_the_same(&new, variances)
-                });
+                let is_same = is_same
+                    && group.iter().zip(found).all(|(it, variances)| {
+                        let new = c.get_variances_worker(it.symbol, &it.type_parameters);
+                        say_the_same(&new, variances)
+                    });
                 c.open_variances.settles_each = outer;
                 is_same
             });
@@ -2099,7 +2118,7 @@ impl Checker {
 
     /// The variances of types outside of `group` that the running test has computed.
     fn take_others(&mut self, group: &[VarianceStackEntry]) {
-        for symbol in std::mem::take(&mut self.open_variances.tested) {
+        for (symbol, _) in std::mem::take(&mut self.open_variances.tested) {
             let slot = self.find_variance_links(symbol).variances();
             let is_member = group.iter().any(|it| it.symbol == symbol);
             if !is_member && slot.published().is_nil() && !self.get(slot).is_empty() {
@@ -2734,6 +2753,9 @@ impl Checker {
         let known = markers.rfind(|it| it.t == source || it.t == target);
         if let Some(&OpenMarker { symbol, time, .. }) = known {
             self.depends_on(time);
+            // A checker that asks for another type first has no such marker here. It asks
+            // for the variances of `symbol`.
+            self.tests_open_variances(symbol);
             let _ = self.get(self.find_variance_links(symbol).variances());
             return true;
         }
