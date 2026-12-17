@@ -71,8 +71,8 @@ In random programs and in programs that we made to break it, we know these:
   lost, or correct code gets a false TS2571.
 - **Random programs with very deep types, or with many types that need each other.** An error can be
   false or lost, and an output file can be different.
-- **A check that takes much longer.** Some random programs need more than 30 s with `--fast`, in some or
-  in all runs. `tsc` 7 and the default mode end after 0.1 to 8 s there.
+- **A check that takes much longer.** Some random programs take more than 3 times as long as in the
+  default mode, in some or in all runs. The slowest one takes more than 30 s.
 - **Very dense random programs**: generic types that need each other in circles over several files.
   About 1 of 3,000 to 6,000 of them got a false error (an older commit, 2026-12-16).
 
