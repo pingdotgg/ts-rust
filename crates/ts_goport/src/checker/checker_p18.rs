@@ -873,9 +873,14 @@ impl Checker {
         // (diagnostics are sorted later). In a store the time counts: what the
         // later stars have read decides who needs the errors.
         for (node, star, name) in conflicts {
-            // The check of a file asks only for the exports of the file. In a
-            // circle, a walk from another module finds other errors here.
-            let is_own = export_star.is_nil() && is_source_file(node.parent());
+            // The check of a file asks only for the exports of the file. A walk
+            // that had some of the modules before finds other errors here. It
+            // comes from another module, or from the copy of this module for an
+            // `import * as` (`clone_type_as_module_type`), in a circle.
+            let file = node.parent();
+            let is_own = export_star.is_nil()
+                && is_source_file(file)
+                && symbol == self.get_symbol_of_declaration(file);
             if is_own || !self.leave_repeated_export(node, star, name) {
                 self.add_diagnostic(repeated_export_error(node, star, name));
             }
