@@ -1348,7 +1348,7 @@ impl Checker {
             || known.is_some()
                 && self.ask_more(|c| {
                     let default = c.get_default_constraint_of_conditional_type(form);
-                    c.try_base_constraint(default) == c.base_constraint_or_nil(known)
+                    c.base_constraint_for_others(default) == c.base_constraint_or_nil(known)
                 }) != Some(true)
         {
             self.first_decides();
