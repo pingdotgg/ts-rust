@@ -3234,49 +3234,15 @@ impl Drop for LeaseGuard {
 // Go: tspath/pathkey.go:31 TryPathKeyFromCanonical (ts#64159)
 // Whether `path` is a canonical path key: empty, or a rooted normalized
 // path.
-// PORT: the port keeps string paths (bump D plan section 3, behavior only),
-// and the typed path helpers are not in the Rust tspath, which the
-// program lane owns. The API checks the paths that it reads from a client
-// with these copies.
+// PORT: the port keeps string paths (bump D plan section 3, behavior only).
+// The API checks the paths that it reads from a client.
 pub fn try_path_key_from_canonical(path: &str) -> bool {
     path.is_empty() || try_rooted_path_from_normalized(path)
 }
 
-// Go: tspath/rooted_path.go:86 TryRootedPathFromNormalized (ts#64159)
-// Whether `path` is rooted and normalized: no URL query or fragment, no
-// backslash, no relative or empty segment, and a trailing separator only
-// on a bare root.
-pub fn try_rooted_path_from_normalized(path: &str) -> bool {
-    if tspath::has_rooted_url_suffix(path) {
-        return false;
-    }
-    let mut root_length = tspath::get_encoded_root_length(path);
-    if root_length < 0 {
-        root_length = !root_length;
-    }
-    let root_length = root_length as usize;
-    let bytes = path.as_bytes();
-    !(path.is_empty()
-        || root_length == 0
-        || path.contains('\\')
-        || root_length < bytes.len() && bytes[root_length] == b'/'
-        || has_relative_path_segment(&path[root_length..])
-        || bytes.len() == root_length && !tspath::has_trailing_directory_separator(path)
-        || bytes.len() > root_length && tspath::has_trailing_directory_separator(path))
-}
-
-// Go: tspath/rooted_path.go:29 ToRootedPath and :784
-// RootedDirectoryPath.ResolveDirectory (ts#64159): in tspath, so that the
-// command line parser and the include walk can use them.
-pub use crate::frontend::tspath::{resolve_directory, to_rooted_path};
-
-// Go: tspath/path.go:554 hasRelativePathSegment
-// Whether a segment of `p` is "." or "..", or empty between two slashes.
-// PORT: a copy of the private Rust `tspath::has_relative_path_segment`.
-fn has_relative_path_segment(p: &str) -> bool {
-    let segments: Vec<&str> = p.split('/').collect();
-    let last = segments.len() - 1;
-    segments.iter().enumerate().any(|(i, segment)| {
-        *segment == "." || *segment == ".." || segment.is_empty() && i != 0 && i != last
-    })
-}
+// Go: tspath/rooted_path.go:29 ToRootedPath, :86 TryRootedPathFromNormalized
+// and :784 RootedDirectoryPath.ResolveDirectory (ts#64159): in tspath, so that
+// the command line parser and the include walk can use them.
+pub use crate::frontend::tspath::{
+    resolve_directory, to_rooted_path, try_rooted_path_from_normalized,
+};

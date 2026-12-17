@@ -6,7 +6,7 @@
 //! `None` is Go's unchanged value with `false`.
 
 use super::extension::{has_ts_file_extension, is_declaration_file_name};
-use super::path::path_is_relative;
+use super::path::{path_is_relative, replace_file_extension};
 use crate::gostd::strings::equal_fold;
 
 // Go: tspath/extensionrewrite.go:3 ExtensionRewrite
@@ -97,10 +97,8 @@ pub fn rewrite_file_extension(
     if rewrite.is_identity(use_case_sensitive_file_names) {
         return None;
     }
-    // Go `f.RemoveExtension(suffix).AppendSuffix(rewrite.Target)`, where the
-    // suffix is the matched end of the path.
-    let stem = &file[..file.len() - rewrite.source.len()];
-    Some(format!("{stem}{}", rewrite.target))
+    let extension = &file[file.len() - rewrite.source.len()..];
+    Some(replace_file_extension(file, extension, &rewrite.target))
 }
 
 // Go: tspath/extensionrewrite.go:50 ModuleSpecifier.RewriteExtension

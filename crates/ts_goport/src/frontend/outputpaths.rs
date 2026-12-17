@@ -364,7 +364,7 @@ fn change_to_declaration_extension_for_source(
     if let Some(rewritten) = rewrite_content_mapper_extension(path, &extension, host) {
         return change_to_declaration_extension_unexported(&rewritten);
     }
-    format!("{}.d{}.ts", remove_extension(path, &extension), extension)
+    replace_file_extension(path, &extension, &format!(".d{extension}.ts"))
 }
 
 // Go: outputpaths/outputpaths.go:212 changeToDeclarationExtension (ts#64581)

@@ -1522,13 +1522,56 @@ pub fn has_url_root(path: &str) -> bool {
 // function with a typed result. An empty `path`, or a URL `path` with a
 // query or fragment, is a Go panic; a request handler answers it as
 // `panic: <message>`.
-// PORT: the API and the command line parser use it (the API's other
-// rooted path checks are in `api::session_p2`). Go normalizes with
+// PORT: the API and the command line parser use it. Go normalizes with
 // `getNormalizedAbsolutePathFromDirectory` (path.go:409), which gives the
 // text of `get_normalized_absolute_path` for a rooted current directory.
 pub fn to_rooted_path(path: &str, current_directory: &str) -> String {
     if path.is_empty() {
         crate::core::go_panic("path must not be empty".to_string());
+// Go: tspath/rooted_path.go:86 TryRootedPathFromNormalized (ts#64159)
+/// Whether `path` is rooted and normalized: no URL query or fragment, no
+/// backslash, no relative or empty segment, and a trailing separator only
+/// on a bare root.
+pub fn try_rooted_path_from_normalized(path: &str) -> bool {
+    if has_rooted_url_suffix(path) {
+        return false;
+    }
+    let mut root_length = get_encoded_root_length(path);
+    if root_length < 0 {
+        root_length = !root_length;
+    }
+    let root_length = root_length as usize;
+    let bytes = path.as_bytes();
+    !(path.is_empty()
+        || root_length == 0
+        || path.contains('\\')
+        || root_length < bytes.len() && bytes[root_length] == b'/'
+        || has_relative_path_segment(&path[root_length..])
+        || bytes.len() == root_length && !has_trailing_directory_separator(path)
+        || bytes.len() > root_length && has_trailing_directory_separator(path))
+}
+
+// Go: tspath/rooted_path.go:281 RootedFilePath.RemoveExtension and
+// :291 FileNameStem.AppendSuffix
+/// The rooted normal path `file` with `suffix` in place of `extension`, which
+/// is its end. A directory separator in one of the two, and a result that is
+/// not a normal path (`src/..`), are Go panics.
+pub fn replace_file_extension(file: &str, extension: &str, suffix: &str) -> String {
+    if extension.contains(['/', '\\']) {
+        crate::core::go_panic("file extension must not contain a directory separator".to_string());
+    }
+    if suffix.contains(['/', '\\']) {
+        crate::core::go_panic(
+            "file name suffix must not contain a directory separator".to_string(),
+        );
+    }
+    let result = format!("{}{suffix}", &file[..file.len() - extension.len()]);
+    if !try_rooted_path_from_normalized(&result) {
+        crate::core::go_panic(format!("path must be rooted and normalized: {result}"));
+    }
+    result
+}
+
     }
     if has_rooted_url_suffix(path) {
         crate::core::go_panic("path must not contain a URL query or fragment".to_string());
