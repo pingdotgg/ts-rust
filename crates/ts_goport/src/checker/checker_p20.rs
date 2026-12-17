@@ -9,6 +9,24 @@ impl Checker {
     pub fn get_binding_element_type_from_parent_type(
         &mut self,
         declaration: Node,
+        parent_type: TypeId,
+        no_tuple_bounds_check: bool,
+    ) -> TypeId {
+        let found = self.job.found();
+        let t = self.get_binding_element_type_from_parent_type_worker(
+            declaration,
+            parent_type,
+            no_tuple_bounds_check,
+        );
+        if self.shared_rules.known && self.job.found() != found {
+            self.has_error_in_pattern(get_root_declaration(declaration));
+        }
+        t
+    }
+
+    fn get_binding_element_type_from_parent_type_worker(
+        &mut self,
+        declaration: Node,
         mut parent_type: TypeId,
         no_tuple_bounds_check: bool,
     ) -> TypeId {
