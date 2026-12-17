@@ -99,7 +99,8 @@ impl Checker {
                         access_node
                     };
                     let declarations = prop.declarations();
-                    self.add_deprecated_suggestion(deprecated_node, &declarations, &prop_name);
+                    let name = self.go_name(prop_name);
+                    self.add_deprecated_suggestion(deprecated_node, &declarations, &name);
                 }
                 let mut is_open = false;
                 if access_expression.is_some() {
@@ -362,7 +363,7 @@ impl Checker {
                         self.error(
                             access_expression,
                             diag::Property_0_does_not_exist_on_type_1_Did_you_mean_to_access_the_static_member_2_instead,
-                            args![prop_name /* as string */, type_name, suggestion],
+                            args![self.go_name(prop_name), type_name, suggestion],
                         );
                     } else if {
                         let number_type = self.number_type;
@@ -377,15 +378,16 @@ impl Checker {
                     } else {
                         let mut suggestion = String::new();
                         if has_prop_name {
-                            suggestion = self
-                                .get_suggestion_for_nonexistent_property(&prop_name, object_type);
+                            let name = self.go_name(prop_name);
+                            suggestion =
+                                self.get_suggestion_for_nonexistent_property(&name, object_type);
                         }
                         if !suggestion.is_empty() {
                             let type_string = self.type_to_string_exported(object_type);
                             self.error(
                                 access_expression.argument_expression(),
                                 diag::Property_0_does_not_exist_on_type_1_Did_you_mean_2,
-                                args![prop_name /* as string */, type_string, suggestion],
+                                args![self.go_name(prop_name), type_string, suggestion],
                             );
                         } else {
                             suggestion = self.get_suggestion_for_nonexistent_index_signature(
@@ -534,8 +536,7 @@ impl Checker {
         let properties = self.get_properties_of_type(containing_type);
         let symbol = self.get_spelling_suggestion_for_name(name, &properties, SymbolFlags::VALUE);
         if symbol.is_some() {
-            // PORT: a private name with the class id of Go (`go_symbol_name`).
-            return go_symbol_name(symbol);
+            return self.go_name(symbol.name()).into_owned();
         }
         String::new()
     }

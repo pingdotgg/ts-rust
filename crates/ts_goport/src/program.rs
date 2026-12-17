@@ -5966,9 +5966,10 @@ mod tests {
 
     // TS2783 prints `left.Name()` (checker.go:13626). For a private name Go
     // holds the class's symbol id there, which Go's bind gives (binder.go:375):
-    // at pin 3e9236361fa9 Go prints `'\u{FFFD}#1@#x'` and `'\u{FFFD}#2@#y'`
-    // for this file. The port's name holds a class key, so the message must
-    // print Go's id, not the key.
+    // at pin 3e9236361fa9 Go prints `'\u{FFFD}#1@#x'`, `'\u{FFFD}#2@#y'` and
+    // `'\u{FFFD}#3@#z'` for this file. The port's name holds a class key, so the
+    // message must print Go's id, not the key. The member `[k]` has the name
+    // from a literal type, and no private identifier declares it.
     #[test]
     fn spread_override_prints_go_private_name_ids() {
         let dir = std::env::temp_dir().join(format!("goport-ts2783-{}", std::process::id()));
@@ -5978,7 +5979,12 @@ mod tests {
                        interface Number {}\ninterface Object {}\ninterface RegExp {}\n\
                        interface String {}\n";
         let a = "class K { m() { return { #x: 1, ...{ #x: 2 } }; } }\n\
-                 class L { #y = 1; n() { return { #y: 1, a: 1, ...{ #y: 2, a: 2 } }; } }\n";
+                 class L { #y = 1; n() { return { #y: 1, a: 1, ...{ #y: 2, a: 2 } }; } }\n\
+                 class M { #z = { v: 1 }; }\n\
+                 declare function infer<A>(x: { [K in keyof A]: { v: A[K] } }): A;\n\
+                 const m = infer(new M());\n\
+                 declare const k: keyof typeof m;\n\
+                 const n = { [k]: 1, ...{ [k]: 2 } };\n";
         std::fs::write(dir.join("globals.d.ts"), globals).unwrap();
         std::fs::write(dir.join("a.ts"), a).unwrap();
         let config = dir.join("tsconfig.json");
@@ -6007,14 +6013,15 @@ mod tests {
         .join()
         .unwrap();
         let _ = std::fs::remove_dir_all(&dir);
-        let [(_, k), (_, l)] = classes[1].as_slice() else {
-            panic!("two classes: {classes:?}");
+        let [(_, k), (_, l), (_, m)] = classes[1].as_slice() else {
+            panic!("three classes: {classes:?}");
         };
         assert!(
-            messages.len() == 3
+            messages.len() == 4
                 && messages[0].contains(&format!("'\u{FFFD}#{k}@#x' is specified more than once"))
                 && messages[1].contains(&format!("'\u{FFFD}#{l}@#y' is specified more than once"))
-                && messages[2].contains("'a' is specified more than once"),
+                && messages[2].contains("'a' is specified more than once")
+                && messages[3].contains(&format!("'\u{FFFD}#{m}@#z' is specified more than once")),
             "TS2783 prints Go's private name ids: {messages:?}"
         );
     }

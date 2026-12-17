@@ -709,14 +709,7 @@ impl Checker {
             self.get_property_name_node_for_symbol(b, property_symbol, save_enclosing_declaration);
         nb_ctx_mut(b, |c| c.enclosing_declaration = save_enclosing_declaration);
         // Go: nodebuilderimpl.go:2630 len(ast.SymbolName(propertySymbol)).
-        // PORT: the name of every private identifier symbol of a class holds
-        // the key of its class, where Go's holds the class's symbol id
-        // (`go_private_name_text`), so its Go length comes from the Go name.
-        let name = symbol_name(property_symbol);
-        let name_length = match self.go_private_name_text(name) {
-            Some(go_name) => go_len(&go_name),
-            None => go_len(name),
-        } as i32;
+        let name_length = go_len(&self.go_name(symbol_text_name(property_symbol))) as i32;
         nb_ctx_mut(b, |c| c.approximate_length += name_length + 1);
 
         let e = nb_e(b);
@@ -1004,28 +997,15 @@ impl Checker {
                 if property_symbol.flags().intersects(SymbolFlags::PROTOTYPE) {
                     continue;
                 }
-                // PORT: a private name holds the key of its class, where Go's
-                // `propertySymbol.Name()` holds the class's symbol id, which
-                // TS4094 prints (`go_symbol_name`).
                 if self
                     .get_declaration_modifier_flags_from_symbol(property_symbol)
                     .intersects(ModifierFlags::PRIVATE | ModifierFlags::PROTECTED)
                 {
-                    let name = go_symbol_name(property_symbol);
+                    let name = self.go_name(property_symbol.name());
                     tracker_report_private_in_base_of_class_expression(self, b, &name);
                 }
                 if self.is_private_identifier_symbol(property_symbol) {
-                    // `ast.SymbolName` gives `#x` for a private class element,
-                    // and `symbol.Name()` for any other private name (an
-                    // object literal `#x`).
-                    let value_declaration = property_symbol.value_declaration();
-                    let name = if value_declaration.is_some()
-                        && is_private_identifier_class_element_declaration(value_declaration)
-                    {
-                        symbol_name(property_symbol).to_string()
-                    } else {
-                        go_symbol_name(property_symbol)
-                    };
+                    let name = self.go_name(symbol_text_name(property_symbol));
                     tracker_report_private_in_base_of_class_expression(self, b, &name);
                 }
             }

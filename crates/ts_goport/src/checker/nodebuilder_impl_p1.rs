@@ -1302,15 +1302,7 @@ impl Checker {
                             symbol_name = results[&result_symbols[0]].to_string();
                         }
                     }
-                    // PORT: a private name holds the key of its class, where
-                    // Go's holds the class's symbol id, which Go prints here
-                    // (`go_private_name`). Only when an export matched: with
-                    // no match Go's `symbolName` stays empty and Go takes
-                    // `getNameOfSymbolAsWritten` below
-                    // (nodebuilderimpl.go:796-815).
-                    if !symbol_name.is_empty()
-                        && let Some(go_name) = go_private_name(symbol)
-                    {
+                    if let Some(go_name) = self.go_private_name_text(&symbol_name) {
                         symbol_name = go_name;
                     }
                 }
@@ -1678,7 +1670,7 @@ impl Checker {
         if !name.is_empty() {
             return name;
         }
-        escape_internal_symbol_name(symbol.name().as_str())
+        escape_internal_symbol_name(&self.go_name(symbol.name()))
     }
 
     // Go: checker/nodebuilderimpl.go:1030 getTypeParametersOfClassOrInterface

@@ -250,6 +250,7 @@ impl LanguageService {
             let origin = data.symbol_to_origin_info_map.get(&(index as i32));
             let (name, needs_convert_property_access) =
                 get_completion_entry_display_name_for_symbol(
+                    type_checker,
                     file,
                     &preferences,
                     symbol,
@@ -1162,6 +1163,7 @@ impl LanguageService {
                 continue;
             }
             let (display_name, _) = get_completion_entry_display_name_for_symbol(
+                type_checker,
                 file,
                 &preferences,
                 member,
@@ -1959,10 +1961,8 @@ pub fn should_include_symbol(
 }
 
 // Go: ls/completions.go:3161 getCompletionEntryDisplayNameForSymbol
-// PORT: `checker.IsKnownSymbol(symbol)` is `isLateBoundName(symbol.Name)`
-// here: the port has it as a `Checker` method, and this function gets no
-// checker.
 pub fn get_completion_entry_display_name_for_symbol(
+    type_checker: &Checker,
     file: Node,
     preferences: &lsutil::UserPreferences,
     symbol: SymbolId,
@@ -1977,7 +1977,7 @@ pub fn get_completion_entry_display_name_for_symbol(
     let name: String = if origin_includes_symbol_name(origin) {
         origin.unwrap().symbol_name()
     } else {
-        symbol_name(symbol).to_string()
+        type_checker.go_name(symbol_text_name(symbol)).into_owned()
     };
     let flags = symbol.flags();
     if name.is_empty()

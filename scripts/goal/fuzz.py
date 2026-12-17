@@ -42,8 +42,8 @@ tool uses to read the test cases. The binary must have `--features noembed`, as 
                   the signature. A switch with FAST in its name is only for the fast modes
 
 Modes (Go's flags, our flags): default, single (--singleThreaded), two (--checkers 2), fast (Go's default against our
---fast with the shared store, 1 to 16 threads and a random order of the files: FUZZ_THREADS=1,2 and FUZZ_ORDERS=-,rev,1
-name others) and split (--fast with one thread, and an order of the files that the seed gives).
+--fast, with a store of 1 to 16 threads) and split (the same with GOPORT_STORE_ORDER=N: the threads take the files in a
+random order). A GOPORT_STORE_* of the shell goes to these two modes.
 `--modes order` runs only Go: with the files of the program in their order and in the reverse order. Its report is the list
 of the error codes that depend on the order of the files, and so on the checker that a fast mode gives a file to.
 `--modes again,build` runs each compiler two times in one directory: `tsc -p .` with --incremental, or `tsc -b .`. Between
@@ -3709,16 +3709,6 @@ def mask_generated(text, single):
     return re.sub(rb"(?<=sourceMappingURL=data:)\S+", b"", text)
 
 
-
-def store_switches(mode, seed):
-    """A program with fewer than 20,000 nodes uses the shared store of --fast only with one of these switches."""
-    if mode == "split":
-        return {"GOPORT_STORE_THREADS": "1", "GOPORT_STORE_ORDER": str(seed)}
-    pick = lambda name, values: random.choice(os.environ.get(name, values).split(","))
-    order = pick("FUZZ_ORDERS", "-,-,rev,1,2,3,4,5,6,7")
-    return {"GOPORT_STORE_THREADS": pick("FUZZ_THREADS", "1,2,3,4,16"), **({} if order == "-" else {"GOPORT_STORE_ORDER": order})}
-
-
 class Lab:
     """The work directory of one worker, and the runs in it."""
 
@@ -3828,8 +3818,9 @@ class Lab:
             return answer
         if mode in ("again", "build"):
             return self.twice(which, program, [*flags, *more], env, limit or (GO_LIMIT if which == "go" else OUR_LIMIT))
-        if mode in ("fast", "split") and which != "go":
-            env = {**store_switches(mode, seed), **(env or {})}
+        if mode in ("fast", "split") and which != "go":  # a small program gets a store only when a switch of the store is set
+            store = {"GOPORT_STORE_THREADS": str((16, 8, 4, 2, 1)[seed % 5]), **({"GOPORT_STORE_ORDER": str(seed)} if mode == "split" else {})}
+            env = {**store, **{k: v for k, v in os.environ.items() if k.startswith("GOPORT_STORE_")}, **(env or {})}
         return self.tsc(which, [*more, *flags], env, limit or (GO_LIMIT if which == "go" else OUR_LIMIT))
 
     def twice(self, which, program, args, env, limit):
@@ -4929,7 +4920,7 @@ class Fuzz:
             self.lab.write(small)
             go, our = self.lab.ask("go", small, r.mode), self.lab.ask("ours", small, r.mode, seed)
             left = compare(go, our)
-            text = small.text(r.mode, f"split={seed}" if r.mode == "split" else "")
+            text = small.text(r.mode, f"split={seed}" if r.mode in ("fast", "split") else "")
             (self.out / "small" / f"{id_}.ts").write_bytes(encode(text))
             rec.update(small=len(text), tests=r.tests, small_mode=r.mode, small_keys=[k for k, _, _ in left][:8],
                        small_detail="\n".join(d for _, _, d in left[:3])[:2000])
@@ -5204,7 +5195,7 @@ def cmd_shrink(args):
             key = args.key or found[0][0]
             with_main = "main" in lab.bins and not {short(k) for k, _, _ in compare(go, lab.ask("main", program, mode, seed))} & {short(key)}
             r = Reducer(lab, program, mode, seed, [key], with_main, go, args.seconds)
-            print(r.run({x for k, x, _ in found if k == key}).text(r.mode, f"split={seed}" if r.mode == "split" else ""))
+            print(r.run({x for k, x, _ in found if k == key}).text(r.mode, f"split={seed}" if r.mode in ("fast", "split") else ""))
             print(f"// {key}, {r.tests} tests")
     finally:
         shutil.rmtree(base, ignore_errors=True)

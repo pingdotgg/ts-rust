@@ -273,7 +273,16 @@ impl SnapshotData {
             project,
             file: None,
         };
-        Some(build_symbol_response(symbol, reference, Node::NIL))
+        let mut response = build_symbol_response(symbol, reference, Node::NIL);
+        // One of these checkers made the symbol (`Checker::go_name`).
+        let go_name = self.checkers.borrow().iter().find_map(|checker| {
+            let checker = checker.borrow();
+            checker.go_private_name_text(&symbol.name())
+        });
+        if let Some(name) = go_name {
+            response.name = escape_symbol_name(&name);
+        }
+        Some(response)
     }
 
     // Go: api/session.go:202 registerSymbol

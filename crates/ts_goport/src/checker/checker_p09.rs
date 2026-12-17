@@ -1147,8 +1147,8 @@ impl Checker {
             return t;
         }
         if self.is_generic_object_type(object_type) {
-            let property_name = self.get_property_name_from_index(index_type, access_node);
-            if property_name != INTERNAL_SYMBOL_NAME_MISSING.as_str() {
+            let property_name = self.get_property_name_from_index_as_name(index_type, access_node);
+            if property_name != INTERNAL_SYMBOL_NAME_MISSING {
                 let property_symbol = self.get_constituent_property(object_type, &property_name);
                 if property_symbol.is_some()
                     && self
@@ -1158,7 +1158,7 @@ impl Checker {
                     self.error(
                         access_node,
                         diag::Private_or_protected_member_0_cannot_be_accessed_on_a_type_parameter,
-                        args![property_name],
+                        args![self.go_name(property_name)],
                     );
                     return self.error_type;
                 }

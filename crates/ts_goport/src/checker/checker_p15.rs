@@ -588,10 +588,7 @@ impl Checker {
             {
                 let left = props.get(right.name());
                 if left.is_some() {
-                    // PORT: a private name holds the key of its class, where
-                    // Go's `left.Name()` holds the class's symbol id, which
-                    // Go prints here (`go_symbol_name`).
-                    let left_name = go_symbol_name(left);
+                    let left_name = self.go_name(left.name());
                     let mut diagnostic = new_diagnostic_for_node(
                         left.value_declaration(),
                         diag::X_0_is_specified_more_than_once_so_this_usage_will_be_overwritten,

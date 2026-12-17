@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 #[cfg(debug_assertions)]
 use crate::checker::recheck::Call;
 use crate::prelude::*;
@@ -1476,6 +1478,13 @@ impl Checker {
         with_number(name, &|key| {
             self.private_numbers().id_of_key.get(key).copied()
         })
+    }
+
+    /// The text of Go `symbol.Name` for a name in our symbol tables. Each name
+    /// that somebody can see needs it, and each order of names.
+    pub fn go_name(&self, name: Name) -> Cow<'static, str> {
+        let text = self.go_private_name_text(name.as_str());
+        text.map_or(Cow::Borrowed(name.as_str()), Cow::Owned)
     }
 
     /// The name in our symbol tables for the text of a literal type.

@@ -2965,7 +2965,7 @@ impl LanguageService {
             return item;
         } else if let Some(properties) = &completion.from_properties {
             for &symbol in &properties.symbols {
-                if symbol.name() == name {
+                if checker.go_name(symbol.name()) == name {
                     return self.create_completion_details_for_symbol(
                         item, symbol, checker, location, position, doc_format,
                     );

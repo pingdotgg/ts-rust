@@ -1928,6 +1928,7 @@ impl GetCompletionDataState<'_> {
                         .is_true()
                 {
                     let (display_name, _) = get_completion_entry_display_name_for_symbol(
+                        self.type_checker,
                         self.file,
                         self.preferences,
                         member,

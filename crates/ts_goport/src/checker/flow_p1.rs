@@ -317,6 +317,7 @@ impl Checker {
             } else if flags.intersects(FlowFlags::SWITCH_CLAUSE) {
                 t = self.get_type_at_switch_clause(f, flow);
             } else if flags.intersects(FlowFlags::BRANCH_LABEL) {
+                f.loops.meets_finally |= flags.intersects(FlowFlags::REDUCE_LABEL);
                 let antecedents = get_branch_label_antecedents(flow, &f.reduce_labels);
                 // PORT: Go `antecedents.Next == nil` (a one-element FlowList).
                 if antecedents.len() <= 1 {

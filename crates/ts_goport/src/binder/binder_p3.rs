@@ -280,6 +280,8 @@ impl Binder<'_> {
             // set of antecedents for the pre-finally label. As control flow analysis passes by a ReduceLabel
             // node, the pre-finally label is temporarily switched to the reduced antecedent set.
             let finally_label = self.create_branch_label();
+            // PORT: not in Go. A reduce label can change this one (`MetLoops::meets_finally`).
+            finally_label.set_flags(finally_label.flags() | FlowFlags::REDUCE_LABEL);
             let normal_exit_antecedents = normal_exit_label.antecedents();
             let exception_antecedents = exception_label.antecedents();
             let return_antecedents = return_label.antecedents();

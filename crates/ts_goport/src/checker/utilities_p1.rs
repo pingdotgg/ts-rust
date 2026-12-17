@@ -561,7 +561,7 @@ impl Checker {
             return key;
         }
         let Some(&declaration) = symbol.declarations().first() else {
-            key.order = NO_DECLARATION_ORDER | go_bytes_prefix(&symbol.name()) >> 1;
+            key.order = NO_DECLARATION_ORDER | go_bytes_prefix(&self.go_name(symbol.name())) >> 1;
             return key;
         };
         if declaration.is_nil() {
@@ -618,7 +618,7 @@ impl Checker {
         if self.shared_rules.symbol_order {
             return self.compare_symbol_names(s1, s2, IS_PART);
         }
-        let r = compare_strings(&s1.name(), &s2.name());
+        let r = self.compare_names(s1.name(), s2.name());
         if r != 0 {
             return r;
         }
@@ -668,6 +668,17 @@ impl Checker {
         place(s1).cmp(&place(s2)) as i32
     }
 
+    /// Go `strings.Compare` of two names (utilities.go:385).
+    // PERF: the text after the internal prefix decides only between two names
+    // that have it.
+    #[inline]
+    fn compare_names(&self, name1: Name, name2: Name) -> i32 {
+        if name1 != name2 && name1.is_internal() && name2.is_internal() {
+            return compare_strings(&self.go_name(name1), &self.go_name(name2));
+        }
+        compare_strings(&name1, &name2)
+    }
+
     /// Go `strings.Compare` of two names (utilities.go:385), without the
     /// symbol ids in them. The name of a member with a unique symbol as its
     /// name is `__@<name>@<id>` (checker.go:23519). When all before the id
@@ -678,7 +689,7 @@ impl Checker {
         let type1 = self.value_symbol_links_without_id(s1).name_type();
         let type2 = self.value_symbol_links_without_id(s2).name_type();
         if !(type1.flags() & type2.flags()).intersects(TypeFlags::UNIQUE_ES_SYMBOL) {
-            return compare_strings(&name1, &name2);
+            return self.compare_names(name1, name2);
         }
         let before_id = |name: Name| {
             let name = name.as_str();
