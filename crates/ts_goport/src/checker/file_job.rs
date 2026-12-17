@@ -483,8 +483,9 @@ impl ForeignNodes {
         let mut errors = Vec::new();
         for found in self.files.iter().flatten().filter_map(OnceLock::get) {
             let found = found.lock().unwrap_or_else(PoisonError::into_inner);
-            let repeated = found.repeated_exports.iter();
-            errors.extend(repeated.map(|&(node, star, name)| repeated_export_error(node, star, name)));
+            for &(node, star, name) in &found.repeated_exports {
+                errors.push(repeated_export_error(node, star, name));
+            }
         }
         errors
     }
