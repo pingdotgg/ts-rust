@@ -172,6 +172,16 @@ impl RelationKey {
         }
     }
 
+    /// The length of `parts`.
+    pub(super) const PARTS: u32 = 4;
+
+    /// All bits, for a list of numbers (`Checker::set_table`).
+    pub(super) fn parts(self) -> [u32; Self::PARTS as usize] {
+        let parts = |it: u64| [(it >> 32) as u32, it as u32];
+        let ([a, b], [c, d]) = (parts(self.hi), parts(self.lo));
+        [a, b, c, d]
+    }
+
     /// The key for `Relation::wide`.
     #[inline]
     fn words(self) -> CacheHashKey {

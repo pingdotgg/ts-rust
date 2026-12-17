@@ -168,8 +168,6 @@ pub(super) struct AskedTable {
 
 /// The result for two marker types (`Checker::compared_markers`).
 struct ComparedPair {
-    source: TypeId,
-    target: TypeId,
     key: RelationKey,
     result: RelationComparisonResult,
 }
@@ -1847,14 +1845,20 @@ impl Checker {
                 self.lose_mixed_group();
             }
         }
-        if !is_proved {
-            if pairs_after.is_empty() {
-                for it in pairs {
-                    self.set_for_job(Related(RelationKind::Assignable, it.key), it.result);
+        if is_proved {
+            // With the variances the same comparison gives the same result, but not
+            // the flags. A type that refers to these types gets them in Go.
+            for it in pairs {
+                if it.result.intersects(RelationComparisonResult::REPORTS_MASK) {
+                    let _ = self.set(Related(RelationKind::Assignable, it.key), it.result);
                 }
-            } else {
-                self.set_table(group, &pairs_after, asked_first);
             }
+        } else if pairs_after.is_empty() {
+            for it in pairs {
+                self.set_for_job(Related(RelationKind::Assignable, it.key), it.result);
+            }
+        } else {
+            self.set_table(group, &pairs_after, asked_first);
         }
         let symbols: SmallVec<[_; 8]> = if is_right {
             SmallVec::new()
@@ -1891,12 +1895,7 @@ impl Checker {
                 let (key, _) = self.get_relation_key(source.t, target.t, state, false, false);
                 let result = self.related(RelationKind::Assignable, key);
                 if result != RelationComparisonResult::NONE {
-                    pairs.push(ComparedPair {
-                        source: source.t,
-                        target: target.t,
-                        key,
-                        result,
-                    });
+                    pairs.push(ComparedPair { key, result });
                 }
             }
         }
@@ -1968,7 +1967,7 @@ impl Checker {
         let mut seen = FxHashSet::default();
         for it in lists.iter().copied().flatten() {
             if seen.insert(it.key) {
-                table.extend([it.source.bits(), it.target.bits()]);
+                table.extend(it.key.parts());
                 table.extend(lists.iter().map(|list| {
                     let result = list.iter().find(|other| other.key == it.key);
                     result.map_or(0, |other| other.result.0)
@@ -1999,29 +1998,36 @@ impl Checker {
     #[inline]
     pub(super) fn result_in_table(
         &mut self,
+        key: RelationKey,
         source: TypeId,
         target: TypeId,
     ) -> RelationComparisonResult {
         if self.open_variances.tables.is_empty() {
             return RelationComparisonResult::NONE;
         }
-        self.find_in_tables(source, target)
+        self.find_in_tables(key, source, target)
     }
 
     #[inline(never)]
-    fn find_in_tables(&mut self, source: TypeId, target: TypeId) -> RelationComparisonResult {
+    fn find_in_tables(
+        &mut self,
+        key: RelationKey,
+        source: TypeId,
+        target: TypeId,
+    ) -> RelationComparisonResult {
         let Some(open) = self.variance_stack.last().map(|open| open.time) else {
             return RelationComparisonResult::NONE;
         };
-        let pair = [source.bits(), target.bits()];
+        // Not the types: `Repo<T, B>` with the `B` of another type has the same key.
+        let key = key.parts();
         for i in 0..self.open_variances.tables.len() {
             let asked = self.open_variances.tables[i];
             let table = self.table_at(asked.at);
             let Some((&columns, rows)) = table.split_first() else {
                 continue;
             };
-            let mut rows = rows.chunks_exact(2 + columns as usize).zip(0..);
-            if let Some((row, i)) = rows.find(|(row, _)| row[..2] == pair) {
+            let mut rows = rows.chunks_exact(key.len() + columns as usize).zip(0..);
+            if let Some((row, i)) = rows.find(|(row, _)| row[..key.len()] == key) {
                 // The computation that runs has to know if it is the same with
                 // the other columns (`test_columns`).
                 self.depends_on(open);
@@ -2030,7 +2036,7 @@ impl Checker {
                 if !read.contains(&(asked, i)) {
                     read.push((asked, i));
                 }
-                let result = RelationComparisonResult(row[2 + asked.column as usize]);
+                let result = RelationComparisonResult(row[key.len() + asked.column as usize]);
                 // Go asks for their variances here when it has no result.
                 if let Some(symbol) = Self::generic_of(source, target) {
                     self.sees_variances(symbol);
@@ -2083,7 +2089,7 @@ impl Checker {
                     // The tests can read more rows.
                     let rows = self.open_variances.read_rows.iter();
                     let rows = rows.filter(|(it, _)| it.at == own.at).map(|&(_, row)| {
-                        let at = 1 + row * (2 + columns) + 2;
+                        let at = 1 + row * (RelationKey::PARTS + columns) + RelationKey::PARTS;
                         &table[at as usize..(at + columns) as usize]
                     });
                     let is_same =

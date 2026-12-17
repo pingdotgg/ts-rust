@@ -703,7 +703,7 @@ impl Checker {
         if entry == RelationComparisonResult::NONE && self.has_frames() {
             entry = self.related_in_run(&mut r.borrow_mut(), id);
             if entry == RelationComparisonResult::NONE && kind == RelationKind::Assignable {
-                entry = self.result_in_table(source, target);
+                entry = self.result_in_table(id, source, target);
             }
         } else if entry.intersects(RelationComparisonResult::FAILED)
             && !report_errors
