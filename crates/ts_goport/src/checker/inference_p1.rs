@@ -64,8 +64,8 @@ impl Default for DefinitelyUnrelatedCache {
 }
 
 /// PORT: perf. Not in Go. A `RecursionId` as one word, so the inference
-/// stacks store and compare ids with plain 8-byte moves. 0 is `None`, also for
-/// nil: such an entry is stored as one with unknown ids
+/// stacks store and compare ids with plain 8-byte moves. 0 is `None`, also for a
+/// nil node or symbol: such an entry is stored as one with unknown ids
 /// (`inference_stack_ids`). Else the low half is the handle, and the high half
 /// says of what.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -96,14 +96,11 @@ impl RecursionKey {
     #[must_use]
     pub fn new(id: Option<RecursionId>) -> Self {
         let (kind, handle) = match id {
-            Some(RecursionId::Node(n)) => (Self::NODE, n.bits()),
-            Some(RecursionId::Symbol(s)) => (Self::SYMBOL, s.bits()),
+            Some(RecursionId::Node(n)) if n.bits() != 0 => (Self::NODE, n.bits()),
+            Some(RecursionId::Symbol(s)) if s.bits() != 0 => (Self::SYMBOL, s.bits()),
             Some(RecursionId::Type(t)) => (Self::TYPE, t.bits()),
-            None => (0, 0),
+            _ => return Self::NONE,
         };
-        if handle == 0 {
-            return Self::NONE;
-        }
         Self(u64::from(kind) << 32 | u64::from(handle))
     }
 }
@@ -2379,9 +2376,11 @@ mod tests {
             RecursionId::Node(Node::of(0xffff_ffff)),
             RecursionId::Symbol(SymbolId::of(1)),
             RecursionId::Symbol(SymbolId::of(0x7fff_ffff)),
+            RecursionId::Symbol(SymbolId::of(0x8000_0000)),
             RecursionId::Type(TypeId::of(0)),
             RecursionId::Type(TypeId::of(1)),
             RecursionId::Type(TypeId::of(0x7fff_ffff)),
+            RecursionId::Type(TypeId::of(0x8000_0000)),
         ];
         for (i, &a) in ids.iter().enumerate() {
             let key = RecursionKey::new(Some(a));
@@ -2395,8 +2394,6 @@ mod tests {
             None,
             Some(RecursionId::Node(Node::NIL)),
             Some(RecursionId::Symbol(SymbolId::of(0))),
-            Some(RecursionId::Symbol(SymbolId::of(0x8000_0000))),
-            Some(RecursionId::Type(TypeId::of(0x8000_0000))),
         ] {
             assert_eq!(RecursionKey::new(id), RecursionKey::NONE);
         }
