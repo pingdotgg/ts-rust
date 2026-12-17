@@ -27,6 +27,13 @@
 //! inside of the computation of that value, Go finds a cycle. So the trail has
 //! these needs too, and a walk that finds one of them open is as above.
 //!
+//! In Go the first walk also decides the way through a `finally` block. A walk
+//! from behind the block takes only the ways that go on there
+//! (`FlowReduceLabelData`), and a walk from inside of it takes all of them. Go
+//! keeps the type of a loop, and the types at the shared nodes, without that
+//! difference. So the type of a loop that has such a block before it is private
+//! to each job, and `Checker::note_first` compares the types of the jobs.
+//!
 //! Without a store nothing here runs.
 
 use crate::checker::checker_p01::{FlowLoopKey, TypeResolution, TypeSystemEntity};
@@ -74,6 +81,10 @@ pub struct MetLoops {
     is_later: bool,
     /// `FileJob::finds` when the walk met the first one.
     finds: u32,
+    /// It has come to the start of a `finally` block.
+    pub meets_finally: bool,
+    /// For a walk from a loop: the walk had come to one before the loop.
+    has_met_finally: bool,
 }
 
 /// The place in a trail that has the number of its needs.
@@ -106,6 +117,7 @@ impl MetLoops {
         Self {
             order: self.order,
             trial: self.trial,
+            has_met_finally: self.has_met_finally || self.meets_finally,
             ..Self::default()
         }
     }
@@ -134,6 +146,7 @@ impl MetLoops {
         self.has_grown_part |= inside.has_grown_part;
         self.is_foreign |= inside.is_foreign;
         self.is_later |= inside.is_later;
+        self.meets_finally |= inside.meets_finally;
     }
 }
 
@@ -243,18 +256,39 @@ impl Checker {
         f.loops = around;
         f.loops.add(inside);
         let has_grown = has_grown || inside.has_grown || inside.has_grown_part;
+        // A type that the walk has noted before it came to the loop can be from the
+        // way through a `finally` block, too.
+        let has_noted = first > f.shared_flow_start as usize;
+        let is_behind_finally = inside.meets_finally || inside.has_met_finally && has_noted;
+        if is_behind_finally {
+            self.never_final();
+        }
         if found.incomplete {
             f.loops.has_grown_part |= has_grown;
             f.loops.can_differ |= inside.can_differ;
             f.loops.can_differ_in_never |= inside.can_differ_in_never;
+            if is_behind_finally && inside.has_trail && order == LoopOrder::Found {
+                // The walk is the first one of an earlier loop, or so it seems: this
+                // job can have taken a value for which Go walks that loop. Then Go
+                // has the type of this loop now.
+                let later = self.try_order(f, LoopOrder::Later, walk).0;
+                if !later.incomplete {
+                    self.note_first(key, later.t);
+                }
+            }
             self.end(frame);
             return found;
         }
         if order != LoopOrder::Found {
             // Only this trial has it.
             self.depends_on(inside.trial);
-        } else if inside.can_give_another(found.t) {
-            self.compare_loop_orders(f, found, &walk);
+        } else {
+            if inside.can_give_another(found.t) {
+                self.compare_loop_orders(f, found, &walk);
+            }
+            if is_behind_finally && self.note_first_of(key, found.t, false) {
+                self.first_decides();
+            }
         }
         if is_read || inside.has_trail {
             let (trail, needs) = if inside.is_later {
