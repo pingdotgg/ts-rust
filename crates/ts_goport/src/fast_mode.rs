@@ -255,9 +255,22 @@ pub fn turn_off() {
 // than 6 (11 projects). More than 16 was not measured.
 #[must_use]
 pub fn checker_count(size: Size) -> usize {
+    count_for(size, cores())
+}
+
+/// The hardware threads that this process can use.
+fn cores() -> usize {
     static CORES: OnceLock<usize> = OnceLock::new();
-    let cores = || std::thread::available_parallelism().map_or(4, Into::into);
-    count_for(size, *CORES.get_or_init(cores))
+    *CORES.get_or_init(|| std::thread::available_parallelism().map_or(4, Into::into))
+}
+
+/// Is a store faster on this machine? With few cores its jobs do not wait less
+/// than the checkers of Go, and a second check of a file has no free core.
+// PERF: 314 configs of open source projects took 139 s with a store and 110 s
+// without one with 4 CPUs, and 129 s and 135 s with 8. T3 Code, which uses many
+// types of Effect in each file, is 22 to 32% faster with a store also with 4.
+pub fn has_cores_for_store() -> bool {
+    cores() > 4
 }
 
 /// `checker_count` on a machine with `cores` hardware threads.
