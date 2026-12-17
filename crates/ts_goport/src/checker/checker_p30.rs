@@ -1159,6 +1159,19 @@ impl Checker {
         }
     }
 
+    /// Go ends a chain at level 50, and this job has done it at a type for which
+    /// another job has a constraint, because it has asked for less of the chain.
+    /// This file can have taken what that job has made with it. (From level 10 on a
+    /// chain also ends at an identity that repeats. There nobody looks: in a web app
+    /// with typed routes many files have another constraint than others, and none
+    /// of them needs it.)
+    pub fn has_passed_last_level(&self) -> bool {
+        self.job_order.last_levels.iter().any(|t| {
+            let known = t.resolved_base_constraint().published();
+            known.is_some() && known != self.no_constraint_type
+        })
+    }
+
     /// The base constraint of `t` when `t` is the start of the chain and this
     /// job has asked for nothing else. Others can have it. Nil when that is not
     /// known.
@@ -1217,6 +1230,12 @@ impl Checker {
         let identity = self.get_recursion_identity(t);
         let level = chain.stack.len();
         if level >= TESTED_LEVEL && (level >= 50 || chain.stack.contains(&identity)) {
+            if self.shared_rules.depth
+                && !self.job_order.tries_constraint
+                && !chain.stack.contains(&identity)
+            {
+                self.job_order.last_levels.push(t);
+            }
             // More than `CUT` at each level above.
             chain.deepest = level + CUT;
             return self.no_constraint_type;
@@ -1329,8 +1348,12 @@ impl Checker {
             self.conditional_constraint_depth -= 1;
             let base = self.get_next_base_constraint(constraint, chain);
             // A checker of other files can have this one.
-            let other = self.constraint_in_other_order(t);
-            if other.is_some() && self.try_base_constraint(other) != base {
+            if self.has_other_constraint(t)
+                && self.ask_more(|c| {
+                    let other = c.constraint_in_other_order(t);
+                    other.is_nil() || c.try_base_constraint(other) == base
+                }) != Some(true)
+            {
                 self.never_final();
             }
             return base;

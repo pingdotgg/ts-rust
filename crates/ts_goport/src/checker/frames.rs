@@ -2006,9 +2006,12 @@ impl Checker {
     fn set_back(&mut self, older: OlderState) {
         (self.instantiation_count, self.total_instantiation_count) = older.instantiations;
         self.drop_lost_resolutions(older.mark);
+        let mut closes_cycle = false;
         for (resolution, result) in self.type_resolutions.iter_mut().zip(older.resolutions) {
+            closes_cycle |= resolution.result != result;
             resolution.result = result;
         }
+        self.job_order.closes_cycle |= closes_cycle;
         let mut words = older.inferences.into_iter();
         for (_, context) in &self.frames.contexts {
             let mut next = || words.next().expect("each context has it");
@@ -2484,6 +2487,13 @@ impl Checker {
             }
         }
         self.get(slot)
+    }
+
+    /// The value that this thread has made for itself, or nil: not the one of
+    /// another thread.
+    #[inline]
+    pub(super) fn get_unshared<S: Slot>(&self, slot: S) -> S::Value {
+        S::Value::from_bits(self.read_word(self.frames.values.get(slot.code())))
     }
 
     /// What the running computation finds in its slot before it ends: its own

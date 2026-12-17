@@ -329,6 +329,11 @@ pub struct InferenceState {
     // this pooled state. An empty slot holds pair 0, which no real pair is.
     pub definitely_unrelated: Option<DefinitelyUnrelatedCache>,
     pub generation: u64,
+    /// Not in Go: the open questions about the order of the types on the stacks
+    /// (`Checker::order_is_open`), and all that `inference_priority` had in this
+    /// inference.
+    pub question: u64,
+    pub questions: Vec<u64>,
     // PORT: perf. Not in Go. The work in the calls that the open action of
     // `invoke_once` made.
     pub nested: WalkCounts,
@@ -410,6 +415,8 @@ impl Checker {
                 target_stack,
                 definitely_unrelated: _,
                 generation,
+                question,
+                questions,
                 nested: _,
                 second: _,
                 is_guess: _,
@@ -417,6 +424,8 @@ impl Checker {
             } = &mut *guard;
             // Go `clear(n.visited)`.
             visited.clear();
+            *question = 0;
+            questions.clear();
             source_stack.clear();
             target_stack.clear();
             // The cache slots of this inference are stale from here on.
@@ -973,7 +982,8 @@ impl Checker {
         if n.is_guess {
             // `infer_in_doubt` sees the change.
         } else if n.expanding_flags.is_unsure() {
-            self.order_is_open(n.expanding_flags.intersects(ExpandingFlags::BY_CREATOR));
+            let by_creator = n.expanding_flags.intersects(ExpandingFlags::BY_CREATOR);
+            self.order_is_open(by_creator, n.question);
         } else if n.expanding_flags.is_only_here() {
             self.own_order_decides();
         }
@@ -1387,7 +1397,10 @@ impl Checker {
                     if lowest_priority.intersects(InferencePriority::UNSURE) {
                         if !n.is_guess {
                             let by_creator = InferencePriority::BY_CREATOR;
-                            self.order_is_open(lowest_priority.intersects(by_creator));
+                            let by_creator = lowest_priority.intersects(by_creator);
+                            for i in 0..n.questions.len() {
+                                self.order_is_open(by_creator, n.questions[i]);
+                            }
                         }
                     } else if lowest_priority.intersects(InferencePriority::ONLY_HERE) {
                         self.own_order_decides();

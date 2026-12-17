@@ -665,6 +665,39 @@ fn an_error_that_is_taken_out_uses_no_directive() {
     );
 }
 
+/// A walk over the exports of `top.ts` finds an error in `all.ts`. It is no error of
+/// each file that imports from `top.ts`: such a file makes the exports again, and a
+/// program with 6,000 of these files needed 14 GB.
+#[test]
+fn a_repeated_export_is_no_error_of_each_reader() {
+    let reader = "import { b } from './top';\nexport const r: number = b;\n";
+    let files = [
+        ("x.ts", "export const a = 1;\nexport const b = 1;\n"),
+        ("y.ts", "export const a = 2;\n"),
+        ("z.ts", "export const a = 3;\n"),
+        (
+            "all.ts",
+            "export * from './x';\nexport * from './y';\nexport * from './z';\n",
+        ),
+        ("top.ts", "export * from './x';\nexport * from './all';\n"),
+        ("r1.ts", reader),
+        ("r2.ts", reader),
+    ];
+    let args = ["r1.ts", "r2.ts", "--lib", "es2015"];
+    let text = text_in_each_order("repeated_export", &files, &args, "4");
+    assert_eq!(text.matches("error TS2308").count(), 3, "{text}");
+
+    let texts = files.map(|(name, text)| (name.into(), text.into()));
+    let dir = scratch("repeated_export_stats", &texts);
+    let args = [&args[..], &["--noEmit", "--fast"]].concat();
+    let vars = [("GOPORT_STORE_STATS", "1"), ("GOPORT_STORE_THREADS", "1")];
+    let output = tsgo(&dir, &args, &vars);
+    let stats = String::from_utf8_lossy(&output.stderr);
+    let line = "store: private at the end of a file: 0";
+    assert!(stats.lines().any(|l| l.trim_end() == line), "{stats}");
+    fs::remove_dir_all(&dir).unwrap();
+}
+
 /// Go gives the names of a pattern the type of the default value. It gives them the
 /// wider type of the parameter only when the same checker has asked for that before.
 /// Here `b.ts` asks for it, and its checker can be the first one in the store. In
