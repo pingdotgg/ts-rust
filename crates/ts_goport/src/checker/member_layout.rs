@@ -595,6 +595,8 @@ pub struct ResolvingObjectType {
     /// What `get_declared_property_of_resolving_type` has found.
     resolved_members: SmallVec<[(Name, SymbolId); 2]>,
     time: Time,
+    /// How many types have their members in work, with this one.
+    members_in_progress: u32,
 }
 
 // The parts of `resolve_object_type_members`.
@@ -616,6 +618,7 @@ impl Checker {
             base_types: List::NIL,
             resolved_members: SmallVec::new(),
             time: self.now(),
+            members_in_progress: self.members_in_progress,
         });
         let mut instantiated_base_types = base_types;
         if this_argument.is_some() {
@@ -687,6 +690,11 @@ impl Checker {
         }
         let entry = &self.resolving_object_types[place];
         self.sees_unfinished(entry.time);
+        if self.members_in_progress > entry.members_in_progress {
+            // The members of a base of `t` ask. When that base comes first, `t`
+            // does not get what the base has only later, as an index signature.
+            self.first_decides();
+        }
         let (mapper, base_types) = (entry.mapper, entry.base_types);
         let mut known = entry.resolved_members.iter();
         if let Some(known) = known.find(|member| name.name() == Some(member.0)) {
