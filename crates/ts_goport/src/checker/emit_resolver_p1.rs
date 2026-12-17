@@ -928,13 +928,6 @@ impl crate::printer::EmitResolver for EmitResolver {
             // script file
             return false;
         }
-        // PERF: Go finds the file of the import first. Few files have an export
-        // that was merged.
-        if get_import_attributes(decl).is_nil()
-            && self.with_checker(|c| c.has_only_unmerged_exports(file_symbol))
-        {
-            return false;
-        }
         let import_target =
             crate::printer::EmitResolver::get_external_module_file_from_declaration(self, decl);
         if import_target.is_nil() {

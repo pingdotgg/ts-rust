@@ -137,13 +137,14 @@ impl Checker {
     // Go: checker/checker.go:14364 isDeprecatedSymbol
     #[inline]
     pub fn is_deprecated_symbol(&mut self, symbol: SymbolId) -> bool {
+        // This gives the parent an id, also when nobody needs it.
+        let parent_symbol = self.get_parent_of_symbol(symbol);
         // PERF: nearly all symbols end here.
         !symbol.check_flags().intersects(CheckFlags::NO_DEPRECATION)
-            && self.has_deprecated_declarations(symbol)
+            && self.has_deprecated_declarations(symbol, parent_symbol)
     }
 
-    fn has_deprecated_declarations(&mut self, symbol: SymbolId) -> bool {
-        let parent_symbol = self.get_parent_of_symbol(symbol);
+    fn has_deprecated_declarations(&mut self, symbol: SymbolId, parent_symbol: SymbolId) -> bool {
         let declarations = symbol.declarations();
         if parent_symbol.is_some() && declarations.len() > 1 {
             if parent_symbol.flags().intersects(SymbolFlags::INTERFACE) {
