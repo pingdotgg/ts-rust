@@ -1927,12 +1927,16 @@ struct KeptUnionCall {
 /// the set before the reductions. It has all members of the named unions, or it
 /// is empty: then this gives `None`.
 // PERF: the lists have one order, so this walks them together. Go makes a set.
-// `None` also when they do not: `CompareTypes` can have a circle.
+// `None` also when they do not: `CompareTypes` can have a circle. And when there
+// are many unions: a walk looks at each of them for each type.
 fn types_not_in_named_unions(
     full_set: &[TypeId],
     type_set: &[TypeId],
     named_unions: &[TypeId],
 ) -> Option<Vec<TypeId>> {
+    if named_unions.len() > 8 {
+        return None;
+    }
     let mut named: SmallVec<[_; 4]> = named_unions
         .iter()
         .map(|u| u.types().into_iter().peekable())
