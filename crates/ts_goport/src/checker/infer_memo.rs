@@ -600,6 +600,9 @@ impl Checker {
     /// the types. When it goes on in another order and an argument of `source` gives
     /// a new candidate there, that order decides about the inference.
     ///
+    /// A check in the other order stops where the first one went on. The two tell if
+    /// that shows, so it is no sign.
+    ///
     /// PERF: this does not look at the levels below. A walk through them took more
     /// than a minute for a config of Angular.
     #[cold]
@@ -629,8 +632,10 @@ impl Checker {
                     && !is_known
             })
         };
+        let order = &self.job_order;
+        let is_tried = order.in_other_order && order.went_on.contains(&n.question);
         let mut pairs = arguments(source).into_iter().zip(arguments(target));
-        if pairs.any(is_new) {
+        if !is_tried && pairs.any(is_new) {
             self.own_order_decides();
         }
         self.never_final();
@@ -673,6 +678,9 @@ impl Checker {
         match after {
             Some(after) if after == before => self.walk_counts(),
             Some(_) => {
+                if !self.is_guess() {
+                    self.job_order.went_on.insert(n.question);
+                }
                 n.visited.go_back(visits);
                 if let (Some(walk), Some(place)) = (&mut n.second, second) {
                     walk.go_back(place);

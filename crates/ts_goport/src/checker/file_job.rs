@@ -923,6 +923,7 @@ impl Checker {
         self.type_ids.join_job(&first.type_ids);
         self.job_order.join_trials(&first.job_order);
         self.job_order.in_other_order = true;
+        (self.job_order.went_on).clone_from(&first.job_order.went_on);
     }
 
     /// As `begin_file`, for the second check of the file of `first`. The facts

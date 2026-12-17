@@ -106,6 +106,10 @@ pub struct JobOrder {
     /// (`Checker::order_is_open`). Two checks have both answers only when there is
     /// one.
     pub open_questions: RefCell<FxHashSet<u64>>,
+    /// The questions about that order where this check went on with an inference
+    /// (`Checker::infer_in_doubt`). In the check with `in_other_order`: the ones of
+    /// the first check.
+    pub went_on: FxHashSet<u64>,
     /// The questions that `Checker::nested` has left open since somebody took this.
     pub asked: Cell<u64>,
     /// The imports in whose values the order decides
