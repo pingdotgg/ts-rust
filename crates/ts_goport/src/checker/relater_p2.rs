@@ -180,6 +180,24 @@ fn other_answers(answers: &[(SymbolId, bool)]) -> impl Iterator<Item = VarianceT
         .chain(unmarked.then_some(VarianceTest::Unmarked))
 }
 
+/// True when it makes no difference which one of `a` and `b` a type has as its
+/// variances. A parameter that is not used relates each type, so its other flags
+/// say nothing for it. They only allow to look at the structure when another
+/// parameter does not relate (`relate_variances`).
+fn say_the_same(a: &[VarianceFlags], b: &[VarianceFlags]) -> bool {
+    let is_used =
+        |v: &VarianceFlags| *v & VarianceFlags::VARIANCE_MASK != VarianceFlags::INDEPENDENT;
+    let looks_deeper = |variances: &[VarianceFlags]| {
+        let mut flags = variances.iter();
+        flags.any(|v| v.intersects(VarianceFlags::ALLOWS_STRUCTURAL_FALLBACK))
+            && variances.iter().any(is_used)
+    };
+    let mut pairs = a.iter().zip(b);
+    a.len() == b.len()
+        && pairs.all(|(a, b)| a == b || !is_used(a) && !is_used(b))
+        && looks_deeper(a) == looks_deeper(b)
+}
+
 /// A property list with this many properties or more is a long list.
 const LONG_LIST: usize = 16;
 
@@ -1584,7 +1602,7 @@ impl Checker {
             let slot = self.find_variance_links(it.symbol).variances();
             let public = slot.published();
             is_mixed |= !public.is_nil();
-            is_other |= !public.is_nil() && self.get_own(slot)[..] != public[..];
+            is_other |= !public.is_nil() && !say_the_same(&self.get_own(slot), &public);
             public.is_nil() && seen.insert(it.symbol)
         });
         // Another thread can have been faster.
@@ -1773,7 +1791,8 @@ impl Checker {
                 let _ = c.get_variances_worker(first.symbol, &first.type_parameters);
                 pairs = c.compared_markers(&c.open_variances.markers.clone());
                 let is_same = group.iter().zip(found).all(|(it, variances)| {
-                    c.get_variances_worker(it.symbol, &it.type_parameters)[..] == variances[..]
+                    let new = c.get_variances_worker(it.symbol, &it.type_parameters);
+                    say_the_same(&new, variances)
                 });
                 c.open_variances.settles_each = outer;
                 is_same
@@ -2000,7 +2019,7 @@ impl Checker {
                 let parameters = &entry.type_parameters;
                 let new = c.compute_variances(entry.symbol, parameters, order, |_| false);
                 answers.set(std::mem::take(&mut c.open_variances.marker_answers));
-                new[..] == found[i][..]
+                say_the_same(&new, &found[i])
             });
             reads_older.set(reads_older.get() | c.open_variances.reads_older);
             is_right
