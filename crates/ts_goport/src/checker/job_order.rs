@@ -408,6 +408,12 @@ impl<T: Copy> Notes<T> {
         self.0.len()
     }
 
+    /// The types whose note is as `is_one` says.
+    pub fn types_with(&self, is_one: impl Fn(&T) -> bool) -> impl Iterator<Item = TypeId> {
+        let notes = self.0.iter();
+        notes.filter_map(move |(&t, (note, _))| is_one(note).then_some(t))
+    }
+
     /// `now`: `Checker::now`. False when `t` had a note.
     pub fn insert(&mut self, t: TypeId, value: T, now: Time) -> bool {
         self.0.insert(t, (value, now)).is_none()

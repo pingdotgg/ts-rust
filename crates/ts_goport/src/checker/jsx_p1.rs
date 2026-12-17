@@ -977,6 +977,14 @@ impl Checker {
                     false, /*excludeGlobals*/
                 )
             });
+            if self.has_frames() {
+                self.note_fragment_factory(
+                    node,
+                    jsx_fragment_factory_name,
+                    flags,
+                    jsx_factory_symbol,
+                );
+            }
         }
         if jsx_factory_symbol.is_nil() {
             return self.error_type;
@@ -1000,6 +1008,29 @@ impl Checker {
         } else {
             self.error_type
         }
+    }
+
+    /// The fragment `node` has got the factory `found`. In Go the first fragment
+    /// that somebody asks for decides for all of its file. One in a scope with a
+    /// factory of its own gives another answer than the others.
+    fn note_fragment_factory(
+        &mut self,
+        node: Node,
+        name: Name,
+        meaning: SymbolFlags,
+        found: SymbolId,
+    ) {
+        let file = get_source_file_of_node(node);
+        let of_file = self.resolve_name(
+            file, name, meaning, None, false, /*isUse*/
+            false, /*excludeGlobals*/
+        );
+        let is_public = found.is_some() && found == of_file;
+        if !is_public {
+            self.never_final();
+        }
+        let question = self.jsx_element_links(file).jsx_fragment_type();
+        self.note_first_of(question, found, is_public);
     }
 
     // Go: checker/jsx.go:545 resolveJsxOpeningLikeElement
