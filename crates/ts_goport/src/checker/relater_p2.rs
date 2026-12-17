@@ -65,6 +65,12 @@ pub(crate) struct OpenVariances {
     settled: Vec<SymbolId>,
     /// All comparisons for variances take this end of the order.
     with_order: Option<OrderTest>,
+    /// The types for which the running test has computed variances
+    /// (`Checker::take_others`).
+    tested: Vec<SymbolId>,
+    /// What the running proof of a circle has found for types outside of it
+    /// (`Checker::note_others`).
+    pub(super) others: Others,
     /// How many computations run after `Checker::begin_variances`.
     pub(super) in_work: u32,
     /// `Checker::is_right_variance` runs.
@@ -103,6 +109,9 @@ enum Settled {
     /// It has nothing: `Checker::settle_each_variance` has to compute them again.
     Again(Frame),
 }
+
+/// Types that a test has computed the variances of, with these.
+pub(super) type Others = Vec<(SymbolId, List<VarianceFlags>)>;
 
 /// The variances of `symbol` depend on the order of the types.
 #[derive(Clone, Copy)]
@@ -1319,6 +1328,9 @@ impl Checker {
                     self.set_asks(symbol, &asked);
                 }
                 let _ = self.finish(frame, slot, variances);
+                if self.open_variances.test != VarianceTest::None || self.open_variances.is_round {
+                    self.open_variances.tested.push(symbol);
+                }
             } else {
                 self.end(frame);
             }
@@ -1380,6 +1392,17 @@ impl Checker {
                     self.get_unshared(same_as_first)
                 };
             self.sees_variances_after(symbol, first, is_right);
+        }
+        let mut in_circles = links.in_circles().published();
+        if in_circles.is_nil() && !is_public {
+            in_circles = self.get_unshared(links.in_circles());
+        }
+        let variances = self.get(links.variances());
+        if in_circles.is_some() && !variances.is_empty() {
+            let mut others = in_circles.chunks(variances.len());
+            if !others.all(|other| say_the_same(other, &variances)) {
+                self.sees_variances_after(symbol, self.unknown_symbol, false);
+            }
         }
     }
 
@@ -1772,6 +1795,7 @@ impl Checker {
         let outer_rows = std::mem::take(&mut self.open_variances.read_rows);
         let outer_needed = std::mem::take(&mut self.open_variances.needed);
         let outer_low = std::mem::replace(&mut self.open_variances.tests_low, FINAL);
+        self.open_variances.others.clear();
         // This circle needed nothing from outside. But a test has read variances
         // that are open there, so in another order it is a part of that circle.
         let open = self.variance_stack.last().map_or(0, |it| it.time);
@@ -1791,12 +1815,15 @@ impl Checker {
         // of a table library, 200 ms for 27 of a server.
         let mut pairs_after = Vec::new();
         if !is_proved && !has_changed && group.len() <= 20 && !is_inner(self) {
+            // Only what the real orders give counts.
+            self.open_variances.others.clear();
             for (it, is_right) in group.iter().zip(&mut right_after) {
                 let (is_same, pairs) = self.begin_with(it, group, &found, VarianceTest::First);
                 *is_right = is_same;
                 pairs_after.push(pairs);
             }
         }
+        let others = std::mem::take(&mut self.open_variances.others);
         let is_inner = is_inner(self);
         let tests_low = self.open_variances.tests_low;
         self.open_variances.tests_low = tests_low.min(outer_low);
@@ -1861,6 +1888,7 @@ impl Checker {
         for &symbol in &asked {
             self.note_ask(symbol, time);
         }
+        self.note_others(others);
         let is_right = right_after.iter().all(|&is_right| is_right);
         if !is_right && first != self.unknown_symbol {
             let is_public = |it: &VarianceStackEntry| !slot(self, it).published().is_nil();
@@ -1941,6 +1969,7 @@ impl Checker {
             let is_same = c.try_variances(kind, |c| {
                 let outer = std::mem::replace(&mut c.open_variances.settles_each, true);
                 let _ = c.get_variances_worker(first.symbol, &first.type_parameters);
+                c.take_others(group);
                 pairs = c.compared_markers(&c.open_variances.markers.clone());
                 let is_same = group.iter().zip(found).all(|(it, variances)| {
                     let new = c.get_variances_worker(it.symbol, &it.type_parameters);
@@ -1958,6 +1987,41 @@ impl Checker {
             new.0 == is_same && has_equal_pairs(&new.1, &pairs)
         });
         (is_same, pairs)
+    }
+
+    /// The variances of types outside of `group` that the running test has computed.
+    fn take_others(&mut self, group: &[VarianceStackEntry]) {
+        for symbol in std::mem::take(&mut self.open_variances.tested) {
+            let slot = self.find_variance_links(symbol).variances();
+            let is_member = group.iter().any(|it| it.symbol == symbol);
+            if !is_member && slot.published().is_nil() && !self.get(slot).is_empty() {
+                self.open_variances.others.push((symbol, self.get(slot)));
+            }
+        }
+    }
+
+    /// The tests of a circle have computed these variances of types that are no part of
+    /// it. In Go they stay, when a type is asked first that needs them. After another
+    /// one they are computed later, when the variances of the circle are known, and they
+    /// can be other ones.
+    fn note_others(&mut self, mut others: Others) {
+        while let Some((symbol, variances)) = others.pop() {
+            let mut all = variances.to_vec();
+            others.retain(|(other, variances)| {
+                let is_known = || {
+                    all.chunks(variances.len())
+                        .any(|it| say_the_same(it, variances))
+                };
+                if *other == symbol && !is_known() {
+                    all.extend_from_slice(variances);
+                }
+                *other != symbol
+            });
+            let _ = self.set(
+                self.find_variance_links(symbol).in_circles(),
+                self.list(&all),
+            );
+        }
     }
 
     /// The comparisons of marker types have given `pairs_after[i]` after `group[i]`
@@ -2176,6 +2240,9 @@ impl Checker {
                     c.compute_variances(entry.symbol, parameters, order, |_| false)
                 });
                 c.open_variances.is_round = outer;
+                if all_open {
+                    c.take_others(group);
+                }
                 answers.set(std::mem::take(&mut c.open_variances.marker_answers));
                 new.is_some_and(|new| say_the_same(&new, &found[i]))
             });
@@ -2239,6 +2306,7 @@ impl Checker {
         let circles = self.open_variances.circles.len();
         let restarts = self.open_variances.restarts.len();
         let settled = self.open_variances.settled.len();
+        self.open_variances.tested.clear();
         let counts = (self.instantiation_count, self.total_instantiation_count);
         let last_type = self.last_type_id();
         let frame = self.begin();

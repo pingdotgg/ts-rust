@@ -16,7 +16,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
-use super::relater_p2::{AskedTable, OpenMarker, OpenVariances, OrderTest};
+use super::relater_p2::{AskedTable, OpenMarker, OpenVariances, OrderTest, Others};
 use crate::prelude::*;
 
 /// Then the thread computes them, too. Nothing takes so long, so this only makes
@@ -93,6 +93,8 @@ pub(super) struct CircleTests {
     tables: Vec<AskedTable>,
     /// `OpenVariances::needed` of the threads that have helped.
     needed: Mutex<Vec<AskedTable>>,
+    /// `OpenVariances::others` of these threads.
+    others: Mutex<Others>,
     /// The most comparisons in one part.
     size: i32,
     next: AtomicUsize,
@@ -134,6 +136,7 @@ impl CircleTests {
             markers: job.markers.clone(),
             tables: job.tables.clone(),
             needed: Mutex::default(),
+            others: Mutex::default(),
             size: 0,
             next: AtomicUsize::new(0),
             has_failed: AtomicBool::new(false),
@@ -238,6 +241,7 @@ impl Checker {
         let markers = std::mem::replace(&mut self.open_variances.markers, tests.markers.clone());
         let tables = std::mem::replace(&mut self.open_variances.tables, tests.tables.clone());
         let needed = std::mem::take(&mut self.open_variances.needed);
+        let others = std::mem::take(&mut self.open_variances.others);
         self.make_tests(tests, true);
         self.open_variances.markers = markers;
         self.open_variances.tables = tables;
@@ -245,6 +249,10 @@ impl Checker {
         let mut all_needed = tests.needed.lock().unwrap_or_else(PoisonError::into_inner);
         all_needed.extend(needed);
         drop(all_needed);
+        let others = std::mem::replace(&mut self.open_variances.others, others);
+        let mut all_others = tests.others.lock().unwrap_or_else(PoisonError::into_inner);
+        all_others.extend(others);
+        drop(all_others);
         if self.has_sign() || self.cycle_decides || self.job.hides_errors {
             // The other job has to find that out itself.
             tests.has_failed.store(true, Relaxed);
@@ -278,6 +286,9 @@ impl Checker {
         let needed = tests.needed.lock().unwrap_or_else(PoisonError::into_inner);
         self.open_variances.needed.extend(needed.iter());
         drop(needed);
+        let others = tests.others.lock().unwrap_or_else(PoisonError::into_inner);
+        self.open_variances.others.extend(others.iter());
+        drop(others);
         !tests.has_failed.load(Relaxed)
     }
 
