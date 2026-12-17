@@ -65,6 +65,8 @@
 //! published other ones for the same places. The statement can then have read
 //! both: `first_mixed` finds that, and the statement is lost. When a statement
 //! before it has made that value, all statements are (`Ended::AllLost`).
+//! A statement that is directly in another one looks only at the values that it
+//! has made. The one around it looks at the older ones, for both.
 //!
 //! A statement that is lost many times runs with `keep`: all its values stay
 //! private, so it comes to an end.
@@ -176,10 +178,11 @@ struct Running {
 #[derive(Debug)]
 #[must_use]
 pub struct Statement {
-    /// `lost`, `mixed` and `first_low` of the statement around it.
+    /// `lost`, `mixed`, `first_low` and `inner_low` of the statement around it.
     lost: Time,
     mixed: usize,
     first_low: Time,
+    inner_low: Time,
 }
 
 /// How a statement ended.
@@ -216,6 +219,9 @@ pub struct Frames<P> {
     read_loop: Cell<Time>,
     /// `low` of a computation that has read nothing.
     first_low: Time,
+    /// The oldest unfinished state that the statements directly in the running
+    /// one have read.
+    inner_low: Time,
     /// See `reads`.
     reads: Cell<u64>,
     /// How often `note_asks` has moved it.
@@ -292,6 +298,7 @@ impl<P: Copy + PartialEq> Frames<P> {
             low: Cell::new(FINAL),
             read_loop: Cell::new(FINAL),
             first_low: FINAL,
+            inner_low: FINAL,
             reads: Cell::new(0),
             asks_noted: Cell::new(0),
             has_circle: Cell::new(false),
@@ -1039,6 +1046,7 @@ impl<P: Copy + PartialEq> Frames<P> {
             lost: std::mem::replace(&mut self.lost, FINAL),
             mixed: std::mem::replace(&mut self.mixed, NONE),
             first_low: std::mem::replace(&mut self.first_low, first_low),
+            inner_low: std::mem::replace(&mut self.inner_low, FINAL),
         };
         self.begin(STATEMENT, 0);
         statement
@@ -1059,14 +1067,17 @@ impl<P: Copy + PartialEq> Frames<P> {
             // With `keep` it ends in any case.
             return self.mixed;
         }
-        let &Running { start, older, .. } = self.running.last().expect("a statement runs");
-        // The older values say nothing about a statement that has read no
-        // older state.
-        let from = if self.low() < start {
-            0
-        } else {
-            older as usize
-        };
+        // A value that the statement has read was made after the state that it
+        // waits for, so also after the start of a computation that is older than
+        // that state. All others say nothing. A value that is never final tells
+        // no time.
+        // PERF: there can be thousands of values, and almost all statements are
+        // directly in another one, which looks at the older ones once.
+        let low = self.low().min(self.inner_low);
+        let is_inner = self.is_directly_in_statement();
+        let mut around = self.running.iter().rev();
+        let around = around.find(|running| is_inner || running.start <= low);
+        let from = around.map_or(0, |running| running.older as usize);
         let mut numbers = from..self.privates.len();
         let found = numbers.find(|&at| {
             let Private { place, value, .. } = self.privates[at];
@@ -1075,21 +1086,32 @@ impl<P: Copy + PartialEq> Frames<P> {
         found.unwrap_or(NONE)
     }
 
+    /// True when a statement runs, and nothing between it and the statement around
+    /// it. When that one is lost, this one runs again. A fact between them could go
+    /// out before.
+    fn is_directly_in_statement(&self) -> bool {
+        let around = self.running.len().checked_sub(2);
+        around.is_some_and(|around| self.running[around].mark == STATEMENT)
+    }
+
     /// Ends the statement when it has read no unfinished state and has left
     /// nothing. Else it changes nothing and gives back false.
     // PERF: three of four statements are like that.
     #[inline(always)]
     #[must_use]
     pub fn end_quiet_statement(&mut self, statement: &Statement) -> bool {
-        let running = self.running.last();
+        let has_left_nothing = |running: &Running| {
+            running.older as usize == self.privates.len() && running.start <= self.inner_low
+        };
         let is_quiet = self.is_unread()
             && self.lost == FINAL
             && self.mixed == NONE
-            && running.is_some_and(|running| running.older as usize == self.privates.len());
+            && self.running.last().is_some_and(has_left_nothing);
         if is_quiet {
             let running = self.pop();
             self.low.set(running.outer.get());
             self.first_low = statement.first_low;
+            self.inner_low = statement.inner_low;
             self.mixed = statement.mixed;
             self.lost = statement.lost;
         }
@@ -1105,6 +1127,13 @@ impl<P: Copy + PartialEq> Frames<P> {
     #[inline]
     #[allow(clippy::needless_pass_by_value)] // A statement ends once.
     pub fn end_statement(&mut self, statement: Statement, mixed: usize) -> Ended<P> {
+        let mut inner_low = statement.inner_low;
+        // With `keep` nobody looks at them.
+        if self.first_low != 0 && self.is_directly_in_statement() {
+            let read = self.low().min(self.inner_low);
+            inner_low = inner_low.min(read);
+        }
+        self.inner_low = inner_low;
         let running = self.pop();
         let low = self.end_low(&running);
         self.first_low = statement.first_low;
