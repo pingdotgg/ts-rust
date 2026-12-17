@@ -1546,7 +1546,8 @@ impl Checker {
         // that list, so the walk runs once per type. Relation keys ask this
         // on every comparison. But Go asks for the constraints each time, and
         // that shows until they are there: this can close the circle of one.
-        if t.generic_arguments_known() && (ignore_constraints || t.constraints_known()) {
+        // So the memo begins when all are there.
+        if t.generic_arguments_known() {
             return t.has_generic_arguments().then(|| t.has_type_parameters());
         }
         self.find_generic_arguments(t, ignore_constraints)
@@ -1559,17 +1560,12 @@ impl Checker {
         let mut found = Parameters::default();
         let result =
             self.is_type_reference_with_generic_arguments(t, 4, ignore_constraints, &mut found);
-        if !self
-            .get(t.as_type_reference().resolved_type_arguments())
-            .is_empty()
-        {
+        let arguments = t.as_type_reference().resolved_type_arguments();
+        if !found.lacks_constraint && !self.get(arguments).is_empty() {
             let shared = self.has_frames();
             t.put_has_generic_arguments(result, shared);
             t.put_has_type_parameters(found.any, shared);
             t.put_generic_arguments_known(true, shared);
-            if !found.lacks_constraint {
-                t.put_constraints_known(true, shared);
-            }
         }
         result.then_some(found.any)
     }
