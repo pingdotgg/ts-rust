@@ -1611,8 +1611,8 @@ impl Checker {
     /// Go instantiates the type when it is not known yet, and else it keeps the
     /// member with its type (checker.go:21205). It is known when this checker has
     /// checked the file of the declaration before. In all other cases this file
-    /// can have asked for it before or not. That shows only in a text
-    /// (`read_alias`).
+    /// can have asked for it before or not. That shows only where Go reads the
+    /// arguments of the alias (`read_alias`).
     #[cold]
     #[inline(never)]
     pub fn type_with_alias(&mut self, t: TypeId, mapper: MapperId, declaration: Node) -> TypeId {
@@ -1636,7 +1636,8 @@ impl Checker {
         instantiated
     }
 
-    /// A text has the alias of `t`.
+    /// A text has the alias of `t`, or a comparison or an inference reads the
+    /// arguments of it.
     #[inline]
     pub fn read_alias(&self, t: TypeId) {
         if self.job_order.aliases.get(t).is_some() {

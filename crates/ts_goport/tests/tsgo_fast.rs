@@ -911,6 +911,23 @@ export const g = <T extends Values, C, V>(a: Control<T, C, V>) => a as Control;
     fs::remove_dir_all(&dir).unwrap();
 }
 
+/// `SortOf<Row<T>>` has no `T` in its type, only in its alias. So in Go
+/// `Page<string>` and `Page<number>` keep `SortOf<Row<T>>` for `sort`, and a
+/// comparison reads the arguments of the alias.
+#[test]
+fn a_comparison_reads_the_arguments_of_an_alias() {
+    let page = "interface Sort<K> { by: K; order: 'asc' | 'desc' }
+type SortOf<T> = Pick<Sort<keyof T>, 'by'>;
+interface Row<T> { id: string; value: T }
+type Page<T> = { sort: SortOf<Row<T>> };
+interface User { id: string; value: string }
+export function change(from: Page<string>): Page<number> { return from; }
+export function open(from: { sort: SortOf<User> }): Page<string> { return from; }
+";
+    let text = text_in_each_order("alias", &[("page.ts", page)], &["page.ts"], "4");
+    assert!(text.starts_with("page.ts(7,68): error TS2322:"), "{text}");
+}
+
 /// `index.ts` gives `ApiModules` a second symbol. Go adds the member with the
 /// computed name to the symbol that is asked first. (The packages of
 /// `@reduxjs/toolkit` have this form.)

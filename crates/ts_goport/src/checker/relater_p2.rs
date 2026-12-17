@@ -2150,12 +2150,14 @@ impl Checker {
         let answers = self.open_variances.answers.len();
         let circles = self.open_variances.circles.len();
         let counts = (self.instantiation_count, self.total_instantiation_count);
+        let last_type = self.last_type_id();
         let frame = self.begin();
         self.depends_on(self.now());
         let result = test(self);
         let reads_older = self.has_frames() && self.low() < self.frames.values.start();
         self.open_variances.reads_older = reads_older;
         self.forget(frame);
+        self.note_tried(last_type);
         (self.instantiation_count, self.total_instantiation_count) = counts;
         self.variance_group.truncate(group_len);
         self.open_variances.questions.truncate(questions);
@@ -2298,13 +2300,45 @@ impl Checker {
     /// `of_alias` of one alias.
     #[inline]
     pub fn is_marker_pair(&mut self, source: TypeId, target: TypeId, of_alias: bool) -> bool {
+        self.has_marker(source, target, of_alias)
+            && (!self.has_frames() || self.is_marker_in_store(source, target, of_alias))
+    }
+
+    #[inline]
+    fn has_marker(&mut self, source: TypeId, target: TypeId, of_alias: bool) -> bool {
         let is_marker = |c: &Self, t| c.tables.marker_types.get(t).is_some();
-        let has_marker = is_marker(self, source) || is_marker(self, target);
-        if !self.has_frames() {
-            return has_marker;
-        }
-        (has_marker || self.can_be_marker(source, of_alias) || self.can_be_marker(target, of_alias))
-            && self.is_marker_in_store(source, target, of_alias)
+        is_marker(self, source)
+            || is_marker(self, target)
+            || self.has_frames()
+                && (self.can_be_marker(source, of_alias) || self.can_be_marker(target, of_alias))
+    }
+
+    /// The result for these two types is known, but Go would not know it here:
+    /// another job has compared them for the variances of their generic type, and
+    /// this job has not asked for these. So Go asks for them now and compares the two
+    /// by them. The result is the same, but not always its flags
+    /// (`marker_matters`).
+    #[cold]
+    pub(super) fn is_too_early(
+        &mut self,
+        kind: RelationKind,
+        key: RelationKey,
+        source: TypeId,
+        target: TypeId,
+    ) -> bool {
+        let is_public = self.relation_of(kind).borrow().get(key) != RelationComparisonResult::NONE;
+        let Some(symbol) = Self::generic_of(source, target).filter(|_| is_public) else {
+            return false;
+        };
+        let of_alias = source.alias().is_some() && source.alias().symbol() == symbol;
+        let mut markers = self.open_variances.markers.iter();
+        !markers.any(|it| it.t == source || it.t == target)
+            && self.has_marker(source, target, of_alias)
+            && match self.open_variances.test {
+                VarianceTest::Marked => false,
+                VarianceTest::Unmarked => true,
+                VarianceTest::None | VarianceTest::First => self.last_ask(symbol).is_none(),
+            }
     }
 
     /// True for `S<T>` when `T` is a marker type. It becomes one itself when
