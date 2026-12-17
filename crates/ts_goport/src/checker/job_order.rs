@@ -138,6 +138,9 @@ pub struct JobOrder {
     parts: RefCell<FxHashMap<TypeId, Box<[u32]>>>,
     /// PERF: what `Checker::size_of_type` has counted.
     sizes: RefCell<FxHashMap<TypeId, u32>>,
+    /// PERF: the sources and unions for which `Checker::is_constraint_related` has
+    /// said no.
+    pub unrelated: FxHashSet<(TypeId, TypeId)>,
 }
 
 /// The questions that a job was the first to ask, and what it got as the first

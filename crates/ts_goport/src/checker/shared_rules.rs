@@ -389,12 +389,14 @@ impl Run {
 /// answers came with less. With 20,000 for a variance the runs without an answer
 /// took up to half a second (jest).
 const MOST_TIMES: u32 = 4;
-const WORK_OF_ONE: u32 = 2_000;
+pub(super) const WORK_OF_ONE: u32 = 2_000;
+/// The same for a question about all members of a union.
+pub(super) const WORK_OF_UNION: u32 = 4 * WORK_OF_ONE;
 const MORE_FOR_ONE: u32 = 25_000;
 const WORK_OF_VARIANCE: u32 = 5_500;
 /// The most work of the run that looks below (`OpenEnd`). PERF: with as much as
 /// the first run typeorm took 1.7% more. Only small types need it so far.
-const WORK_BELOW: u32 = 200;
+const WORK_BELOW: u32 = 100;
 /// The same for an inference.
 pub const WORK_OF_INFERENCE: u32 = 500;
 

@@ -448,6 +448,35 @@ impl Checker {
         target
     }
 
+    /// Is the distributive constraint of `source` related to `target`? This job
+    /// takes `source` as having none (`is_restrictive_in_job`). None: that takes
+    /// too long.
+    fn is_constraint_related(
+        &mut self,
+        r: &Rc<RefCell<Relater>>,
+        source: TypeId,
+        target: TypeId,
+    ) -> Option<bool> {
+        let is_union = target.flags().intersects(TypeFlags::UNION);
+        if is_union && self.job_order.unrelated.contains(&(source, target)) {
+            return Some(false);
+        }
+        let most = match is_union {
+            true => shared_rules::WORK_OF_UNION,
+            false => shared_rules::WORK_OF_ONE,
+        };
+        let is_related = self.guess(most, |c| {
+            let constraint = c.get_distributive_constraint(source);
+            let recursion = RecursionFlags::SOURCE;
+            constraint.is_some()
+                && c.is_related_to(r, constraint, target, recursion, false) != Ternary::FALSE
+        });
+        if is_union && is_related == Some(false) {
+            self.job_order.unrelated.insert((source, target));
+        }
+        is_related
+    }
+
     // Go: checker/relater.go:3005 typeRelatedToSomeType
     pub fn type_related_to_some_type(
         &mut self,
@@ -520,8 +549,18 @@ impl Checker {
                 }
             }
         }
+        // PERF: one question for all members: the last 6 types of a chain of
+        // conditional types against 261 nodes of babel took 1.3% of playwright.
+        let asks_all = target_types.len() > 1
+            && source.flags().intersects(TypeFlags::CONDITIONAL)
+            && self.is_restrictive_in_job(source)
+            && self.is_constraint_related(r, source, target) == Some(false);
+        let level = r.borrow().target_stack.len();
+        let outer = asks_all
+            .then(|| std::mem::replace(&mut r.borrow_mut().unrelated_source, (source, level)));
+        let mut related = Ternary::FALSE;
         for t in target_types {
-            let related = self.is_related_to_ex(
+            related = self.is_related_to_ex(
                 r,
                 source,
                 t,
@@ -531,8 +570,14 @@ impl Checker {
                 intersection_state,
             );
             if related != Ternary::FALSE {
-                return related;
+                break;
             }
+        }
+        if let Some(outer) = outer {
+            r.borrow_mut().unrelated_source = outer;
+        }
+        if related != Ternary::FALSE {
+            return related;
         }
         if report_errors {
             // Elaborate only if we can find a best matching type in the target union
@@ -2153,14 +2198,9 @@ impl Checker {
                 if is_restrictive {
                     // Go has no constraint here. A checker of other files can
                     // have one.
-                    let is_related = self.ask_more(|c| {
-                        let constraint = c.get_distributive_constraint(source);
-                        let recursion = RecursionFlags::SOURCE;
-                        constraint.is_some()
-                            && c.is_related_to(r, constraint, target, recursion, false)
-                                != Ternary::FALSE
-                    });
-                    if is_related != Some(false) {
+                    let level = r.borrow().target_stack.len();
+                    let is_known = r.borrow().unrelated_source == (source, level.wrapping_sub(1));
+                    if !is_known && self.is_constraint_related(r, source, target) != Some(false) {
                         self.never_final();
                     }
                 }

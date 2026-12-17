@@ -60,6 +60,8 @@ const MOST_COUNTS: usize = 1_000;
 
 /// More parts than this are not worth a look: they can be cut.
 const MOST_PARTS: u32 = 300;
+/// With more parts `Checker::can_be_cut` counts the identities first.
+const FEW_PARTS: u32 = 16;
 
 impl FailedPart {
     pub fn new(flags: RecursionFlags, source: TypeId, target: TypeId, parts: FailedParts) -> Self {
@@ -118,35 +120,71 @@ impl Checker {
     /// Can a checker that does not know the failure of `part`, inside of the
     /// comparison `r`, meet a type that is nested too deep?
     pub(super) fn can_be_cut(&self, r: &mut Relater, part: FailedPart) -> bool {
-        for (levels, stack) in r.levels.iter_mut().zip([&r.source_stack, &r.target_stack]) {
+        let is_nested = [ExpandingFlags::SOURCE, ExpandingFlags::TARGET]
+            .map(|side| r.expanding_flags.intersects(side | side.unsure()));
+        let mut has_many = false;
+        // PERF: one side alone nearly always says no.
+        for (i, stack) in [&r.source_stack, &r.target_stack].into_iter().enumerate() {
+            let levels = &mut r.levels[i];
             let known = levels.iter().zip(stack).take_while(|((t, _), it)| t == *it);
             levels.truncate(known.count());
             levels.extend(stack[levels.len()..].iter().map(|&t| (t, self.kinds_of(t))));
+            let mut few = FEW_PARTS;
+            if !is_nested[i] && !self.is_side_nested(part, i, levels, &mut few) {
+                return false;
+            }
+            has_many |= few == 0;
         }
-        // PERF: the same parts are asked for with many types above them.
-        if part.parts.is_some() && r.counts.len() > MOST_COUNTS {
-            r.counts.clear();
-        }
-        let counts = self.count_kinds(part.parts, &mut r.counts);
-        let has_three = |i: usize| {
-            let own = self.kinds_of([part.source, part.target][i]);
-            let levels = r.levels[i].iter().map(|(_, kinds)| kinds).chain([&own]);
-            let count = |kind| {
-                let is_same = |&&it: &&RecursionId| it == kind || it == ANY_KIND;
-                levels.clone().flatten().filter(is_same).count()
+        if has_many {
+            // PERF: the same parts are asked for with many types above them.
+            if r.counts.len() > MOST_COUNTS {
+                r.counts.clear();
+            }
+            let counts = self.count_kinds(part.parts, &mut r.counts);
+            let has_three = |i: usize| {
+                let own = self.kinds_of([part.source, part.target][i]);
+                let levels = r.levels[i].iter().map(|(_, kinds)| kinds).chain([&own]);
+                let count = |kind| {
+                    let is_same = |&&it: &&RecursionId| it == kind || it == ANY_KIND;
+                    levels.clone().flatten().filter(is_same).count()
+                };
+                let below = counts[i].iter().copied();
+                let own = own.iter().map(|&kind| (kind, 0));
+                below
+                    .chain(own)
+                    .any(|(kind, most)| kind == ANY_KIND || most + count(kind) >= 3)
             };
-            let below = counts[i].iter().copied();
-            let own = own.iter().map(|&kind| (kind, 0));
-            below
-                .chain(own)
-                .any(|(kind, most)| kind == ANY_KIND || most + count(kind) >= 3)
-        };
-        let is_nested = [ExpandingFlags::SOURCE, ExpandingFlags::TARGET]
-            .map(|side| r.expanding_flags.intersects(side | side.unsure()));
-        if (0..2).any(|i| !is_nested[i] && !has_three(i)) {
-            return false;
+            if (0..2).any(|i| !is_nested[i] && !has_three(i)) {
+                return false;
+            }
         }
         self.is_cut_below(part, &mut r.levels, is_nested, &mut MOST_PARTS.clone())
+    }
+
+    /// Can `part` or a type on a way down from it be nested too deep on the side `i`?
+    /// `levels` are the types above it.
+    fn is_side_nested(
+        &self,
+        part: FailedPart,
+        i: usize,
+        levels: &mut Levels,
+        budget: &mut u32,
+    ) -> bool {
+        if *budget == 0 || part.parts.is_some() && part.parts.is_empty() {
+            return true;
+        }
+        *budget -= 1;
+        let t = [part.source, part.target][i];
+        if t.is_some() {
+            levels.push((t, self.kinds_of(t)));
+        }
+        let is_nested = t.is_some() && self.can_be_nested(levels)
+            || FailedPart::unpack(part.parts)
+                .any(|part| self.is_side_nested(part, i, levels, budget));
+        if t.is_some() {
+            levels.pop();
+        }
+        is_nested
     }
 
     /// For each recursion identity below a failure with `parts`, on each side: how

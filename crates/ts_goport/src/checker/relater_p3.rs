@@ -1491,6 +1491,10 @@ pub struct Relater {
     pub knows_failure: bool,
     /// Not in Go: the types below that failure can be nested too deep.
     pub knows_deep_failure: bool,
+    /// Not in Go: the distributive constraint of this source is not related to the
+    /// union at this level of `target_stack`, so to no member
+    /// (`Checker::is_constraint_related`).
+    pub unrelated_source: (TypeId, usize),
 }
 
 // PORT: perf. Up to this many maybe keys, membership is a linear scan of
@@ -1655,6 +1659,7 @@ impl Checker {
             questions: _,
             knows_failure,
             knows_deep_failure,
+            unrelated_source,
         } = &mut *rb;
         *error_node = Node::NIL;
         *error_chain = None;
@@ -1681,6 +1686,7 @@ impl Checker {
         *low_of_target = None;
         *knows_failure = false;
         *knows_deep_failure = false;
+        *unrelated_source = Default::default();
     }
 }
 
