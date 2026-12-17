@@ -132,6 +132,8 @@ pub struct FileJob {
     /// job does not see it when another job has made that type. So the circle can
     /// start at another place, and `backwards` does not show it.
     pub(crate) has_inner_cycle: bool,
+    /// The functions of other files whose return type this job has made.
+    pub(crate) asked_returns: Vec<Node>,
     /// A value needs itself, and no error tells it.
     pub(super) has_silent_cycle: bool,
     /// `expect_cycle_error` was called, and no error of a cycle came after it.

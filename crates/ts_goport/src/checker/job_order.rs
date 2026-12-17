@@ -41,7 +41,7 @@ use crate::checker::store_stats::Stats;
 use crate::checker::tables::ObjectIds;
 use crate::checker::utilities_p1::GIVEN_OBJECT_FLAGS;
 use crate::prelude::*;
-use crate::program::{goes_before, is_small_program, line_before};
+use crate::program::{files_to_check_before, goes_before, is_small_program, line_before};
 use crate::switch::OfThreads;
 
 /// What the rules know about the job that runs. A new job starts with nothing.
@@ -73,6 +73,12 @@ pub struct JobOrder {
     /// Where a chain of base constraints came to the last level of Go
     /// (`Checker::has_passed_last_level`).
     pub last_levels: Vec<TypeId>,
+    /// A chain of base constraints was cut. Go makes each value in this checker, and
+    /// asks for base constraints on its way. So the chain can end at one of these in
+    /// Go when this job has found the value (the type of a method that returns
+    /// `Kinds[Of<k>["a"]]`). Then a type has another constraint there, and a
+    /// comparison that fails here does not fail.
+    pub has_cut_chain: bool,
     /// `Checker::try_constraint_of_start` runs.
     pub tries_constraint: bool,
     /// PERF: it has no answer, so what is left of it does not matter.
@@ -133,6 +139,11 @@ pub struct JobOrder {
     pub own_order_decides: Cell<bool>,
     /// `Checker::has_files_before`.
     has_files_before: OnceCell<bool>,
+    /// The types of the last comparison that decides if there is an error
+    /// (`Checker::check_type_related_to_and_optionally_elaborate`).
+    pub decides_error: Cell<(TypeId, TypeId)>,
+    /// `files_to_check_before`: the check of only this file says what Go says.
+    is_like_go: OnceCell<bool>,
     /// `Checker::note_first`.
     pub firsts: RefCell<Firsts>,
     /// `Checker::asks`.
@@ -782,9 +793,8 @@ impl Checker {
     // ── The files before this one ─────────────────────────────────────
 
     /// The order of this job decides a result. Another file can have made the
-    /// types in another order. So when a checker of Go has files before this
-    /// one, a new checker checks them and then this file
-    /// (`fast_check::Pass::check_alone`).
+    /// types in another order. So when there are files before this one, a new
+    /// checker checks them and then this file (`fast_check::Pass::check_alone`).
     #[cold]
     #[inline(never)]
     #[track_caller]
@@ -797,11 +807,30 @@ impl Checker {
         self.never_final();
     }
 
-    /// Does the checker of Go that checks this file have others before it?
+    /// Does the check of only this file check others before it?
     pub fn has_files_before(&self) -> bool {
         let file = self.job_order.file;
-        let has_files = || file.is_some() && !line_before(file).is_empty();
+        let has_files = || file.is_some() && !files_to_check_before(file).0.is_empty();
         *self.job_order.has_files_before.get_or_init(has_files)
+    }
+
+    /// The order of the files decides if this file has an error. A check of only
+    /// this file (`fast_check::Pass::check_alone`) mostly has not all files before
+    /// it that its checker of Go has. Then the program is checked again as Go does,
+    /// so the answer is the one of the default mode in each run.
+    #[cold]
+    #[inline(never)]
+    pub fn order_shows(&self) {
+        if self.has_frames() && !self.fails_guess() && !self.is_like_go() {
+            self.stop_workers("the order of the files decides about an error");
+        }
+    }
+
+    /// `files_to_check_before` for the file of the job.
+    pub fn is_like_go(&self) -> bool {
+        let file = self.job_order.file;
+        let is_like_go = || file.is_nil() || files_to_check_before(file).1;
+        *self.job_order.is_like_go.get_or_init(is_like_go)
     }
 
     /// In Go the first file that asks for `question` decides it for all later
