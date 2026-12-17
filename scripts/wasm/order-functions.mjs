@@ -43,53 +43,183 @@ function order(m) {
 
 // --- the numbers of the locals ---
 
-// The first number after the parameters.
-const FIRST_LOCAL = 8;
+// The number of the copy of the stack pointer, after the parameters.
+const STACK_POINTER = 9;
 
 // Gives the locals that do the same work in many functions the same number, so
 // that the same code has the same bytes. wasm-opt starts after the parameters
-// of a function, so its numbers move with the count of the parameters. Here:
-//   8    the copy of the stack pointer. No other local gets this number.
-//   9..  the other locals, the most used first: i32, then i64, f32 and f64.
-// The numbers from the parameters to 8 are locals that nothing uses. They need
-// no bytes: a function has the count of its locals, not a list. This saves
-// 13 KB gzip and 14 KB brotli. A run in Node takes 1% more instructions,
-// because its compilers see more locals.
-// Two other ways were not better: numbers that fit the code around each use,
-// and a search for the longest matches in the 32 KB before the function (less
-// gzip bytes, but more brotli bytes).
+// of a function, and one of its locals has many values, one after the other. So
+// what a number is used for depends on the whole function. Here each value has
+// its own number (`valuesOf`):
+//   9    the copy of the stack pointer. No other value gets this number.
+//   10.. the other values: i32, then i64, f32 and f64. The ones that live
+//        shortest for each of their uses come first. Each one gets the lowest
+//        number that no value has that lives at the same time.
+// So the values of the innermost code have the same few numbers in all
+// functions. The numbers from the parameters to 9 are locals that nothing uses.
+// They need no bytes: a function has the count of its locals, not a list.
+// This saves 34 KB gzip and 35 KB brotli.
 function numberLocals(f) {
-  const own = f.locals.map((type) => ({ type, uses: 0, first: 0, number: 0 }));
-  const places = [];
-  let stackPointer;
-  scanCode(reader(f.bytes, f.code), {
-    local(op, index, at, end) {
-      const local = own[index - f.params];
-      if (!local) return;
-      if (local.uses++ === 0) local.first = at;
+  const values = valuesOf(f);
+  const isFree = (value) => value.number === undefined; // not the first value of a parameter
+  const stackPointer = values.find((value) => value.isStackPointer && isFree(value) && f.params <= STACK_POINTER);
+  if (stackPointer) stackPointer.number = STACK_POINTER;
+  const runs = []; // the declaration: the count of locals and their type
+  let end = f.params;
+  // i32 is the highest type, then come i64, f32 and f64.
+  for (const type of [...new Set(values.map((value) => value.type))].sort((a, b) => b - a)) {
+    const first = Math.max(end, STACK_POINTER + 1);
+    let last = stackPointer?.type === type ? STACK_POINTER : -1;
+    const left = values.filter((value) => value.type === type && isFree(value));
+    const lifeOfUse = ({ life, places }) => life / Math.max(1, places.length - 1);
+    left.sort((a, b) => lifeOfUse(a) - lifeOfUse(b) || a.places[0][0] - b.places[0][0]);
+    for (const value of left) {
+      const taken = new Set(Array.from(value.others, (other) => other.number));
+      value.number = first;
+      while (taken.has(value.number)) value.number++;
+      last = Math.max(last, value.number);
+    }
+    if (last < 0) continue;
+    runs.push(Buffer.concat([leb(last + 1 - end), leb(type)]));
+    end = last + 1;
+  }
+  const places = values.flatMap(({ number, places }) => places.map(([at, end]) => [at - f.code, end - f.code, number]));
+  places.sort((a, b) => a[0] - b[0]);
+  const declaration = Buffer.concat([leb(runs.length), ...runs]);
+  f.bytes = Buffer.concat([declaration, edited(f.bytes.subarray(f.code), places)]);
+  f.code = declaration.length;
+}
+
+// The values of the locals of `f`. A value has all places that must have the
+// same number: what a set stores, and each get that can read it. A parameter
+// has its number, but only as long as its first value lives.
+function valuesOf(f) {
+  const blocks = basicBlocks(f);
+  // `live`: the locals whose value at the start of the block can be read later.
+  for (const block of blocks) {
+    for (const { op, local } of block.uses) {
+      if (op !== GET) block.sets.add(local);
+      else if (!block.sets.has(local)) block.live.set(local, undefined);
+    }
+  }
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const { live, sets, next } of blocks.toReversed()) {
+      for (const local of next.flatMap((block) => [...block.live.keys()])) {
+        if (sets.has(local) || live.has(local)) continue;
+        live.set(local, undefined);
+        changed = true;
+      }
+    }
+  }
+
+  // Each set and each start of a block begins a value. Two of them are the same
+  // one when a local can come from the first to the second.
+  const newValue = (local) => ({
+    number: undefined,
+    type: f.types[local],
+    places: [],
+    life: 0, // the uses of locals while it lives
+    others: new Set(), // the values that live at the same time
+    isStackPointer: false,
+    same: undefined,
+  });
+  const find = (value) => {
+    while (value.same) value = value.same = value.same.same ?? value.same;
+    return value;
+  };
+  for (const { live } of blocks) for (const local of live.keys()) live.set(local, newValue(local));
+  for (const { uses, live, next } of blocks) {
+    const now = new Map(live);
+    for (const use of uses) {
+      if (use.op !== GET) now.set(use.local, newValue(use.local));
+      use.value = now.get(use.local);
+    }
+    for (const [local, value] of next.flatMap((block) => [...block.live])) {
+      const [a, b] = [find(now.get(local)), find(value)];
+      if (a !== b) b.same = a;
+    }
+  }
+
+  const values = new Set();
+  const meet = (value, live) => {
+    for (const other of live) {
+      if (other === value) continue;
+      value.others.add(other);
+      other.others.add(value);
+    }
+  };
+  for (const { uses, next } of blocks) {
+    const live = new Set(next.flatMap((block) => [...block.live.values()].map(find)));
+    for (const { op, value: of, at, end } of uses.toReversed()) {
+      const value = find(of);
+      values.add(value);
+      value.places.push([at, end]);
+      for (const other of live) other.life++;
+      if (op === GET) {
+        live.add(value);
+        continue;
+      }
+      live.delete(value);
+      meet(value, live);
       // local.tee <local>, global.set 0
-      if (op === 0x22 && f.bytes[end] === 0x24 && f.bytes[end + 1] === 0) stackPointer ??= local;
-      places.push([at, end, local]);
+      if (op === TEE && f.bytes[end] === 0x24 && f.bytes[end + 1] === 0) value.isStackPointer = true;
+    }
+  }
+  // At the start the locals have 0, and the parameters their arguments.
+  const start = new Set(Array.from(blocks[0].live.values(), find));
+  for (const value of start) meet(value, start);
+  for (const [local, value] of blocks[0].live) if (local < f.params) find(value).number = local;
+  for (const value of values) value.places.sort((a, b) => a[0] - b[0]);
+  return [...values];
+}
+
+const GET = 0x20;
+const TEE = 0x22;
+
+// The code of `f` without its jumps: each block runs from its start to its end.
+// `uses` has its instructions with a local, and `next` the blocks after it.
+function basicBlocks(f) {
+  const blocks = [];
+  const begin = (...before) => {
+    const block = { uses: [], next: [], sets: new Set(), live: new Map() };
+    blocks.push(block);
+    for (const { next } of before) next.push(block);
+    return block;
+  };
+  let block = begin();
+  // The open blocks, loops and ifs: the start of a loop, or the blocks that jump
+  // to the end.
+  const open = [];
+  scanCode(reader(f.bytes, f.code), {
+    local: (op, local, at, end) => block.uses.push({ op, local, at, end, value: undefined }),
+    flow(op, depths) {
+      const last = block;
+      if (op === 0x02) {
+        open.push({ jumps: [] });
+      } else if (op === 0x03) {
+        block = begin(last);
+        open.push({ start: block, jumps: [] });
+      } else if (op === 0x04) {
+        block = begin(last);
+        open.push({ jumps: [last] });
+      } else if (op === 0x05) {
+        // The block with the condition jumps here and not to the end.
+        block = begin(open.at(-1).jumps[0]);
+        open.at(-1).jumps[0] = last;
+      } else if (op === 0x0b) {
+        if (open.length > 0) block = begin(last, ...open.pop().jumps);
+      } else {
+        for (const depth of depths) {
+          const to = open.at(-1 - depth);
+          if (to?.start) last.next.push(to.start);
+          else to?.jumps.push(last);
+        }
+        block = op === 0x0d ? begin(last) : begin();
+      }
     },
   });
-  const used = own.filter((local) => local.uses > 0);
-  used.sort(
-    (a, b) => (b === stackPointer) - (a === stackPointer) || b.type - a.type || b.uses - a.uses || a.first - b.first,
-  );
-  // The declaration: runs of locals of one type. A number that is left out
-  // counts as a local of the type of the next one.
-  const runs = [];
-  let end = f.params;
-  for (const local of used) {
-    local.number = Math.max(end, local === stackPointer ? FIRST_LOCAL : FIRST_LOCAL + 1);
-    if (runs.at(-1)?.type !== local.type) runs.push({ type: local.type, count: 0 });
-    runs.at(-1).count += local.number + 1 - end;
-    end = local.number + 1;
-  }
-  const declaration = Buffer.concat([leb(runs.length), ...runs.flatMap((run) => [leb(run.count), leb(run.type)])]);
-  const edits = places.map(([at, end, local]) => [at - f.code, end - f.code, local.number]);
-  f.bytes = Buffer.concat([declaration, edited(f.bytes.subarray(f.code), edits)]);
-  f.code = declaration.length;
+  return blocks;
 }
 
 // --- the order ---
@@ -296,7 +426,7 @@ function log2(x) {
 // section has no bytes here), its functions and the count of its function
 // imports. A function has its bytes, the place in them where its locals end
 // and its code begins, the number of its type, the count of its parameters and
-// the types of its other locals.
+// the types of all its locals.
 function parseModule(b) {
   if (b.readUInt32LE(0) !== 0x6d736100) throw new Error('not a wasm module');
   const sections = [];
@@ -334,11 +464,10 @@ function parseModule(b) {
   const types = open(1);
   const params = list(types, () => {
     if (types.b[types.p++] !== 0x60) throw new Error('a type is not a function type');
-    const count = types.u();
-    types.p += count;
+    const own = list(types, () => types.b[types.p++]);
     const results = types.u();
     types.p += results;
-    return count;
+    return own;
   });
   const typeOf = open(3);
   const functionTypes = list(typeOf, () => typeOf.u());
@@ -348,8 +477,9 @@ function parseModule(b) {
     const bytes = code.b.subarray(code.p, code.p + length);
     code.p += length;
     const r = reader(bytes, 0);
-    const locals = list(r, () => new Array(r.u()).fill(bytes[r.p++])).flat();
-    return { bytes, code: r.p, type: functionTypes[i], params: params[functionTypes[i]], locals };
+    const own = params[functionTypes[i]];
+    const types = own.concat(...list(r, () => new Array(r.u()).fill(bytes[r.p++])));
+    return { bytes, code: r.p, type: functionTypes[i], params: own.length, types };
   });
   return { sections, imports, functions };
 }
@@ -427,32 +557,40 @@ function visitFunctionUses(m, visit) {
 
 // Reads instructions up to the `end` of the current block. Calls use(index,
 // start, end) for each function index (call, ref.func) and local(opcode,
-// index, start, end) for each local; the index is at start..end. Knows the
-// opcodes of the features that build.sh enables, and fails on any other.
-function scanCode(r, { use, local }) {
+// index, start, end) for each local; the index is at start..end. Calls
+// flow(opcode, depths) for each instruction that begins or ends a block or
+// jumps. Knows the opcodes of the features that build.sh enables, and fails on
+// any other.
+function scanCode(r, { use, local, flow }) {
   const b = r.b;
   let depth = 0;
   for (;;) {
     const op = b[r.p++];
     const start = r.p;
     if (op === 0x0b) {
+      flow?.(op, []);
       if (depth-- === 0) return;
     } else if (op >= 0x02 && op <= 0x04) {
       r.u(); // block type
       depth++;
+      flow?.(op, []);
+    } else if (op === 0x00 || op === 0x05 || op === 0x0f) {
+      flow?.(op, []); // unreachable, else, return
+    } else if (op >= 0x0c && op <= 0x0e) {
+      const count = op === 0x0e ? r.u() + 1 : 1; // br_table has a list
+      const depths = Array.from({ length: count }, () => r.u());
+      flow?.(op, depths);
     } else if (op === 0x10 || op === 0xd2) {
       const index = r.u();
       use?.(index, start, r.p);
     } else if (op >= 0x20 && op <= 0x22) {
       const index = r.u();
       local?.(op, index, start, r.p);
-    } else if (op === 0x0c || op === 0x0d || (op >= 0x23 && op <= 0x26) || (op >= 0x3f && op <= 0x42) || op === 0xd0) {
+    } else if ((op >= 0x23 && op <= 0x26) || (op >= 0x3f && op <= 0x42) || op === 0xd0) {
       r.u();
     } else if (op === 0x11) {
       r.u();
       r.u();
-    } else if (op === 0x0e) {
-      for (let n = r.u() + 1; n > 0; n--) r.u();
     } else if (op === 0x1c) {
       const types = r.u();
       r.p += types;
@@ -468,7 +606,7 @@ function scanCode(r, { use, local }) {
       if (sub > 17) throw new Error(`unknown opcode 0xfc ${sub}`);
       if (sub >= 8) r.u();
       if (sub === 8 || sub === 10 || sub === 12 || sub === 14) r.u();
-    } else if (!(op <= 0x01 || op === 0x05 || op === 0x0f || op === 0x1a || op === 0x1b || (op >= 0x45 && op <= 0xc4) || op === 0xd1)) {
+    } else if (!(op === 0x01 || op === 0x1a || op === 0x1b || (op >= 0x45 && op <= 0xc4) || op === 0xd1)) {
       throw new Error(`unknown opcode 0x${op.toString(16)}`);
     }
   }
