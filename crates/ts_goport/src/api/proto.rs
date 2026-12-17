@@ -3306,11 +3306,29 @@ pub fn number_literal_value_from_json(value: &LspAny) -> Result<Number, GoError>
             "NaN" => Ok(Number(f64::NAN)),
             _ => Err(invalid(&strconv::quote(v))),
         },
-        LspAny::Null => Err(invalid("<nil>")),
-        LspAny::Bool(v) => Err(invalid(&v.to_string())),
-        // PORT: Go writes the elements.
-        LspAny::Array(_) => Err(invalid("[]")),
-        LspAny::Object(_) => Err(invalid("map[]")),
+        _ => Err(invalid(&go_value_text(value))),
+    }
+}
+
+/// Go `%v` of a decoded JSON value.
+// PORT: Go writes a number below 0.0001 as `1e-05`.
+fn go_value_text(value: &LspAny) -> String {
+    match value {
+        LspAny::Null => "<nil>".to_string(),
+        LspAny::Bool(v) => v.to_string(),
+        LspAny::Number(v) => Number(*v).to_string(),
+        LspAny::String(v) => v.clone(),
+        LspAny::Array(v) => {
+            let elements: Vec<String> = v.iter().map(go_value_text).collect();
+            format!("[{}]", elements.join(" "))
+        }
+        LspAny::Object(v) => {
+            let mut keys: Vec<&String> = v.keys().collect();
+            crate::gostd::slices::stable_sort_by(&mut keys, Ord::cmp);
+            let entry = |key: &&String| format!("{key}:{}", go_value_text(&v[*key]));
+            let entries: Vec<String> = keys.iter().map(entry).collect();
+            format!("map[{}]", entries.join(" "))
+        }
     }
 }
 
