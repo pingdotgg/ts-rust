@@ -1111,7 +1111,7 @@ impl Checker {
         let needs_order = std::mem::take(&mut chain.needs_order);
         let mut constraint = self.base_constraint_from_next(t, chain);
         // The chain was cut below `t`. In Go it ends at `t` when `t` has a value.
-        if known.is_some() && constraint != known && self.is_on_way_of_known(t) {
+        if !is_new && constraint != known && self.is_on_way_of_known(t) {
             constraint = known;
             chain.deepest = level + usize::from(t.base_constraint_depth());
             chain.needs_order = true;
