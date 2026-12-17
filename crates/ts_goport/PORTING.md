@@ -1113,11 +1113,13 @@ the mode, ask `self.is_fast()`, not `fast_mode::enabled()`: a second check runs 
 **`--fast` is exact mode for a small program**, and in some other cases. Five places decide:
 
 - `Size::pays_for_store` (`fast_mode.rs`): how large is the program, and how large is its largest file.
-- `has_files_to_share` (`program.rs`): the options `--singleThreaded`, `--checkers 1` and `--generateTrace`.
+- `has_files_to_share` (`program.rs`): the options `--singleThreaded`, `--checkers 1` and `--generateTrace`, and a
+  process that has used more than half of its table of costs (a long `--watch`).
 - `depends_on_split` (`effect/rulerunner.rs`): the Effect rule `apiStabilityLeak`, and the option `skipDisabledOptimization`.
 - `note_busy_depths` (`execute/build/orchestrator.rs`) with `Size::pays_beside_others`: in `tsc -b`, a project that is not
   large, when it runs beside three others.
-- `leave_store` (`program.rs`): the program leaves the store later, for example after an edit with old build state.
+- `leave_store` (`program.rs`): the program leaves the store later, for example after an edit with old build state, or
+  when a syntax error or an option error means that no file is checked.
 
 A small test program with `--fast` shows nothing about the store. Set `GOPORT_STORE_THREADS` for it: this and two other
 switches below turn the store on for each size.
@@ -1228,6 +1230,26 @@ The checks after a sign or a doubt are in `program/fast_check.rs`:
 - `most_work` is the budget of these checks. It counts types, symbols and instantiations, not time, so it is the same in
   each run. When it is used up, or when an output depends on the order, the whole program is checked in exact mode
   (`program/second_check.rs`), with the 4 checkers of Go or with `--checkers N`.
+
+### The order of two types
+
+Go compares the ids of two types in some places: is a type nested too deep, which type of an identity comparison comes
+first, does a walk of constraints repeat. In a store a type of another job has no order for this job. The rules are in
+`job_order.rs` and `shared_rules.rs`:
+
+- `is_newer` answers when each order of the files gives the same answer. The types of the start are the oldest. A type
+  that contains the other one is newer. The three marker types of a generic type have a fixed order. For two types that
+  this job made, the order of this job decides, and the result is `never_final()`.
+- Else the question is open. A comparison (`settle_doubt`) or an inference (`infer_in_doubt`) runs again with the other
+  answers. When it ends in the same way, nothing is left. When it does not, or takes too long, that is `first_decides()`.
+- An open question in other code goes to `order_is_open`. Then the job checks the whole file again with the other answers
+  (`check_in_other_order`).
+- A chain of types that grows, such as `Box<Box<Box<..>>>`, is nested when enough of its levels stand in the order in
+  which this checker made them (`levels_in_seen_order`). Go counts in this order, too.
+- A test of the variances of a circle of types begins with no open results (`try_variances`). Two lists of variances say
+  the same when they differ only at a parameter that relates each type (`say_the_same`).
+
+Each new place where Go compares two ids needs one of these calls.
 
 ### Find a wrong fact
 
