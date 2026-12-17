@@ -2519,6 +2519,9 @@ impl Checker {
     #[cold]
     pub(crate) fn close_cycle(&self, time: Time) {
         if self.has_frames() {
+            if self.compares_in_doubt() {
+                self.first_decides();
+            }
             self.frames.values.close_cycle(time);
         }
     }
