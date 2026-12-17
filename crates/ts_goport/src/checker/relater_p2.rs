@@ -1937,9 +1937,11 @@ impl Checker {
             group.iter().map(|it| it.symbol).collect()
         };
         let symbols = self.list(&symbols);
+        let mut was_faster = false;
         for (i, (it, &variances)) in group.iter().zip(&found).enumerate() {
             self.set_asks(it.symbol, &asked);
-            let _ = self.set(slot(self, it), variances);
+            let known = self.set(slot(self, it), variances);
+            was_faster |= known.to_bits() != variances.to_bits();
             let links = self.find_variance_links(it.symbol);
             if !is_right {
                 let _ = self.set(links.first(), first);
@@ -1949,6 +1951,11 @@ impl Checker {
                 let known = if right_after[i] { known_after[i] } else { 0 };
                 let _ = self.set(links.same_as_first(), known);
             }
+        }
+        if was_faster && !is_right && first != self.unknown_symbol {
+            // Another thread has published some of them since the test above. A type
+            // would have `first` of its circle and the rest of this one.
+            self.lose_mixed_group();
         }
         Settled::Done(frame)
     }
