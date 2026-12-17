@@ -698,6 +698,39 @@ fn a_repeated_export_is_no_error_of_each_reader() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A walk from behind a `finally` block knows that `state` is open, and it keeps the
+/// type of the loop. `b.ts` walks there when it asks for the type of `open`. For the
+/// check of `a.ts`, which walks from inside of the block, that type is wrong.
+#[test]
+fn a_loop_in_a_finally_block_has_its_type_in_each_file() {
+    let files = [
+        (
+            "a.ts",
+            "type State = { kind: 'open'; port: number } | { kind: 'closed'; reason: string };
+declare function connect(): State;
+declare const waiters: ((text: string) => void)[];
+export function open() {
+    const state = connect();
+    try {
+        if (state.kind === 'closed') throw state.reason;
+    } finally {
+        for (const tell of waiters) {
+            if (state.kind === 'closed') tell(state.reason);
+            else tell('port ' + state.port);
+        }
+    }
+    return state;
+}
+",
+        ),
+        (
+            "b.ts",
+            "import { open } from './a';\nexport const port: number = open().port;\n",
+        ),
+    ];
+    assert_eq!(text_in_each_order("finally", &files, &["b.ts"], "16"), "");
+}
+
 /// Go gives the names of a pattern the type of the default value. It gives them the
 /// wider type of the parameter only when the same checker has asked for that before.
 /// Here `b.ts` asks for it, and its checker can be the first one in the store.
