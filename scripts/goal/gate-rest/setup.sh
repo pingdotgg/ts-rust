@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# setup.sh: makes the data of the Boat snapshot `goal-gate72` in ~/gate, on a box from the snapshot `goal-gate` or `goal-lsp`.
+# setup.sh: makes the data of the Boat snapshot `<prefix>-gate72` in ~/gate, on a box from the snapshot `<prefix>-gate` or `<prefix>-lsp`.
 # usage (on the box, with HOME=/home/theo, from the uploaded folder ~/gate/gate-rest):
 #   COMMIT=<of microsoft/TypeScript> NPM=<version of typescript> bash setup.sh [stage...]
 # All of it comes from public sources. `gate-rest.sh --new-snapshot` does the whole work: about 6 minutes.
@@ -8,9 +8,9 @@
 #            npm typescript@NPM
 #   dump     typesymdump: a small Go program, built inside of the Go source at COMMIT (typesymdump.go)
 #   ts       typescript 6.0.3 and 7.0.2 of npm: they write the build info of another version
-#   repos    img/*.sqfs: Query, Hono, Effect, Zod and ts-pattern with their packages, from the images of goal-lsp
+#   repos    img/*.sqfs: Query, Hono, Effect, Zod and ts-pattern with their packages, from the images of <prefix>-lsp
 #            (scripts/goal/lsp-api/setup-box.sh clones them at the commits of docs/project-inputs), and typescript-eslint.
-#            It keeps the images that are there: a box from `goal-gate` has all of them
+#            It keeps the images that are there: a box from `<prefix>-gate` has all of them
 #   golden   golden/*.tgz: the types and symbols that Go gives (stage typesyms), 3 runs for each project and mode
 #   clean    deletes everything else of the box. Run it last, before `boat snapshot`
 set -euo pipefail

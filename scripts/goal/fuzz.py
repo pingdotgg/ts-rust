@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """fuzz.py: finds programs for which our tsc and the Go tsc (npm package typescript, linux-x64) give another output.
-The version of Go is the one of the box: ~/diff/pin.json (goal-diff72: 7.2.0-dev.20261208.1; goal-diff2: 7.1.0-beta).
+The version of Go is the one of the box: ~/diff/pin.json (<prefix>-diff72: 7.2.0-dev.20261208.1; <prefix>-diff2: 7.1.0-beta).
 
 The input is the test cases of TypeScript with random changes, random code (kind `gen`) and small random projects
 with packages (kind `project`). Each program runs in Go and in our tsc with the same tsconfig. The exit code, all
@@ -16,9 +16,9 @@ and the type files of --generateTrace. A program that differs is cut down to a f
   fuzz.py why FILE|DIR... --ours TSC --probe TSC --switches A,B=0,..   the switches that make each difference go away
   fuzz.py unpack FILE DIR                                      writes the files of a stored program, prints the commands
 
-Start it on a box of the snapshot goal-diff72 (16 vCPU): it has the test cases, the Go tsc and diff-corpus.py, which this
+Start it on a box of the snapshot <prefix>-diff72 (16 vCPU): it has the test cases, the Go tsc and diff-corpus.py, which this
 tool uses to read the test cases. The binary must have `--features noembed`, as the shipped tsc.
-  id=$(boat new --name fuzz-1 --type xlarge --from goal-diff72 --ttl 28800 --json | jq -r 'select(.event=="ready").id')
+  id=$(boat new --name fuzz-1 --type xlarge --from <prefix>-diff72 --ttl 28800 --json | jq -r 'select(.event=="ready").id')
   boat scp scripts/goal/fuzz.py $id:/home/user/diff/fuzz.py; boat scp TSC $id:/home/user/ours
   boat exec $id --detach -- 'python3 ~/diff/fuzz.py run --ours ~/ours --main ~/diff/bins/main/tsc --seed box1 --hours 3'
 

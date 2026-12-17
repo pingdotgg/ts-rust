@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# LSP, API, np-suite and editor checks of one tsgo build against Go, on a Boat box made from the snapshot `goal-lsp72`. The Go
+# LSP, API, np-suite and editor checks of one tsgo build against Go, on a Boat box made from the snapshot `<prefix>-lsp72`. The Go
 # version is the `target` of UPSTREAM.json (typescript@7.2.0-dev.20261208.1). Everything on the box comes from public sources.
 #
 # usage: scripts/goal/lsp-api.sh --bin TSGO  [options]   check a linux-x64 binary: a tsgo build, or the shipped tsc
@@ -45,14 +45,15 @@
 #   boat scp TSC ID:/home/theo/lsp-api/ours && boat extend ID --hours 3
 #   boat exec ID --timeout 0 -- '. /home/theo/lsp-api/env.sh; OURS_COMMIT=SHA OURS_TSC=/home/theo/lsp-api/ours
 #     bash /home/theo/Code/sandbox/ts-rust/scripts/goal/lsp-api/setup-box.sh baseline-ours pack'
-#   boat snapshot ID goal-lsp72
+#   boat snapshot ID <prefix>-lsp72
 # The next Go version: scripts/goal/lsp-api/setup-box.sh next (help text there), on a box from this snapshot.
 # The snapshot from nothing: scripts/goal/lsp-api/setup-box.sh (help text there).
 set -euo pipefail
 export PATH="$HOME/.local/bin:$HOME/.ascii/bin:$PATH"
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 main=$(dirname "$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir)") # results go to the main checkout
-snap=goal-lsp$(python3 "$repo/scripts/upstream/pin.py" show target | jq -er .boat) || { echo "lsp-api.sh: no snapshots for this Go version" >&2; exit 2; }
+prefix=$(cat "$main/target/goal/boxes/prefix" 2>/dev/null || echo ts-rust)
+snap=$prefix-lsp$(python3 "$repo/scripts/upstream/pin.py" show target | jq -er .boat) || { echo "lsp-api.sh: no snapshots for this Go version" >&2; exit 2; }
 bin='' tree='' quick='' label='' box='' keep=0 out='' profile=release
 usage() { sed -n '2,/^set -euo/p' "$repo/scripts/goal/lsp-api.sh" | sed '$d; s/^# \{0,1\}//'; }
 die() { echo "lsp-api.sh: $*" >&2; exit 2; }
@@ -95,7 +96,7 @@ on_box() {
 }
 
 if [[ -z $box ]]; then
-  box=$(boat new --name "goal-lsp-$label" --type xlarge --from "$snap" --ttl 10800 --json | jq -r 'select(.event == "ready").id')
+  box=$(boat new --name "$prefix-lsp-$label" --type xlarge --from "$snap" --ttl 10800 --json | jq -r 'select(.event == "ready").id')
   [[ $box == bx_* ]] || die "no box"
   made=1
   say "box $box ready"

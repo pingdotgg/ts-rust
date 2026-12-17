@@ -23,10 +23,10 @@
 # When the call stops before the end (a tool limit of 10 minutes), start the same command again: it finds the run on
 # the box and waits for it. One run at a time per lane. `box.sh delete <lane>-test` stops it.
 #
-# The box is the lane <lane>-test of box.sh, from the snapshot goal-test72. The source is the files of the worktree,
+# The box is the lane <lane>-test of box.sh, from the snapshot <prefix>-test72. The source is the files of the worktree,
 # committed or not: the box makes a commit of them, and its git tree must equal the tree of the worktree.
 # The Go version is the one of box.sh: `target` of UPSTREAM.json, or GOPORT_PIN=<key> (3e9236361fa9 has the snapshot
-# goal-test). The base is a run at TypeScript 7.1.0-beta, so a run at 7.2 needs the map of what Go renamed or removed.
+# <prefix>-test). The base is a run at TypeScript 7.1.0-beta, so a run at 7.2 needs the map of what Go renamed or removed.
 #
 # Fast mode. The tests, the plan of the binaries, the runner and the compare are the protected ones:
 #   build  build-goport-tests.sh with cargo-fast (box.sh) as its cargo: other compiler settings, incremental
