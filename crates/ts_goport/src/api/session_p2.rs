@@ -989,18 +989,18 @@ impl Session {
         options: EmitOptions,
     ) -> Result<Vec<EmitResult>, GoError> {
         let sd = self.get_snapshot_data(snapshot)?;
-        // A thread finds a file of the client in the tables of the program. A
-        // program of an older snapshot does not know each file.
-        let note_file = |name: &str| {
-            crate::program::note_client_file(name, program.file_exists(name));
-            !name.ends_with("/package.json")
-        };
-        let file_system = sd.file_system.as_deref();
-        let overlays = sd.snapshot.overlays();
-        let threads_know_files = !self.has_callbacks.get()
-            && file_system.is_none_or(|fs| requestfilesystem::is_layer_of_files(fs, &note_file))
-            && (overlays.values()).all(|overlay| note_file(&overlay.file_base.file_name));
-        if threads_know_files {
+        let id = ls_program::program_version(program).id;
+        let known = sd
+            .emits_on_threads
+            .borrow()
+            .iter()
+            .find_map(|known| (known.0 == id).then_some(known.1));
+        let on_threads = known.unwrap_or_else(|| {
+            let on_threads = self.can_emit_on_threads(&sd, program);
+            sd.emits_on_threads.borrow_mut().push((id, on_threads));
+            on_threads
+        });
+        if on_threads {
             return Ok(program_emit::emit_file_results(options));
         }
         let results = ls_program::emit_file_results(program, ctx, options);
@@ -1008,6 +1008,21 @@ impl Session {
             Some(err) => Err(err),
             None => Ok(results),
         }
+    }
+
+    /// Whether the threads of `program` know the files of the client. A thread
+    /// finds them in the tables of the program. A program of an older snapshot
+    /// does not know each file.
+    fn can_emit_on_threads(&self, sd: &SnapshotData, program: &compiler::NewProgram) -> bool {
+        let note_file = |name: &str| {
+            crate::program::note_client_file(name, program.file_exists(name));
+            !name.ends_with("/package.json")
+        };
+        let file_system = sd.file_system.as_deref();
+        !self.has_callbacks.get()
+            && file_system.is_none_or(|fs| requestfilesystem::is_layer_of_files(fs, &note_file))
+            && (sd.snapshot.overlays().values())
+                .all(|overlay| note_file(&overlay.file_base.file_name))
     }
 }
 

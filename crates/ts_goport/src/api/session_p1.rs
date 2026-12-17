@@ -157,6 +157,10 @@ pub struct SnapshotData {
     pub symbol_canonical_projects: RefCell<FxHashMap<SymbolID, project::Handle>>,
 
     pub project_registries: RefCell<FxHashMap<project::Handle, Rc<ProjectRegistryData>>>,
+
+    /// PORT: not in Go. The programs that `Session::emit_file_results` has
+    /// looked at, by their id, and whether threads can emit them.
+    pub emits_on_threads: RefCell<Vec<(u32, bool)>>,
 }
 
 // Go: api/session.go:143 projectRegistryData
@@ -2955,6 +2959,7 @@ impl Session {
                 symbol_registry: RefCell::new(FxHashMap::default()),
                 symbol_canonical_projects: RefCell::new(FxHashMap::default()),
                 project_registries: RefCell::new(FxHashMap::default()),
+                emits_on_threads: RefCell::default(),
             });
             self.snapshots.borrow_mut().insert(handle, sd);
         }
