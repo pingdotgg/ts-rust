@@ -1853,6 +1853,7 @@ impl Checker {
         let source = self.get_normalized_type(original_source, false /*writing*/);
         let mut target = self.get_normalized_type(original_target, true /*writing*/);
         if source == target {
+            self.read_alias(source);
             return Ternary::TRUE;
         }
         if kind == RelationKind::Identity {
@@ -1902,6 +1903,7 @@ impl Checker {
             if candidate.is_some() && !candidate.flags().intersects(TypeFlags::NULLABLE) {
                 target = self.get_normalized_type(candidate, true /*writing*/);
                 if source == target {
+                    self.read_alias(source);
                     return Ternary::TRUE;
                 }
             }

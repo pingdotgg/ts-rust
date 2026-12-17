@@ -1314,6 +1314,82 @@ export const text: string = flag;
     assert!(text.contains("Type 'Flag' is not assignable"), "{text}");
 }
 
+/// `root` and the result of `child` are one type for us. In Go the type of `root` is
+/// known before `Node<string>` is made, so it stays `Keys<Leaf<T>>` there, and that
+/// is an error. A comparison that is known already must not hide it.
+#[test]
+fn a_member_keeps_the_open_alias_of_its_type() {
+    let main = "export {};
+interface Box<T> { value: T }
+type Keys<T> = Omit<Box<keyof T>, 'id'>;
+type Leaf<T> = { next: () => Keys<T> };
+type UserLeaf = { next: () => Keys<'x'> };
+interface Node<T> { child: () => Keys<Leaf<T>>; root: Keys<Leaf<T>> }
+interface UserNode { child: () => Keys<UserLeaf>; root: Keys<UserLeaf> }
+declare function read<T>(key: Keys<T>, node: Node<T>): T;
+declare const key: Keys<string>;
+declare const node: UserNode;
+read(key, node);
+";
+    let text = text_in_each_order("open-alias", &[("main.ts", main)], &["main.ts"], "4");
+    assert!(text.contains("main.ts(11,11): error TS2345"), "{text}");
+}
+
+/// The start of the checker resolves `export = n1` for the augmentation, so it meets
+/// the error of `m1.ts` before any file is checked.
+#[test]
+fn an_error_that_the_start_of_the_checker_finds_is_not_lost() {
+    let m1 = "const config = { base: class {} };\nclass A extends config.bas {}\nnamespace A { export const q = 1; }\nexport = A;\n";
+    let files = [
+        (
+            "m0.ts",
+            "export {};\ndeclare module './m2' { interface Extra { a: 1 } }\n",
+        ),
+        ("m1.ts", m1),
+        ("m2.ts", "import * as n1 from './m1';\nexport = n1;\n"),
+    ];
+    let args = ["m0.ts", "m1.ts", "m2.ts", "--module", "commonjs"];
+    let text = text_in_each_order("start-error", &files, &args, "4");
+    assert!(
+        text.starts_with("m1.ts(2,24): error TS2551") && text.lines().count() == 1,
+        "{text}"
+    );
+}
+
+/// `n1` is a copy of the module, because `m1.ts` has a default export. In Go it knows
+/// that `f` comes from an `export type *` only after `n1.T` has asked for its exports.
+#[test]
+fn a_use_of_a_module_copy_in_another_file_makes_no_error() {
+    let files = [
+        ("m0.ts", "export function f() {}\nexport type T = 1;\n"),
+        ("m1.ts", "export type * from './m0';\nexport default {};\n"),
+        (
+            "m2.ts",
+            "import { n1 } from './m3';\nexport const t: n1.T = 1;\n",
+        ),
+        (
+            "m3.ts",
+            "import * as n1 from './m1';\nexport { n1 };\nn1.f();\n",
+        ),
+    ];
+    let args = ["m0.ts", "m1.ts", "m2.ts", "m3.ts"];
+    assert_eq!(text_in_each_order("module-copy", &files, &args, "4"), "");
+}
+
+/// `this.get` and `p.get` are subtypes of each other. Go keeps the one of the instance,
+/// which can be written outside of the class.
+#[test]
+fn a_union_of_a_member_and_its_instance_keeps_the_instance() {
+    let main = "declare const c: boolean;\nexport class Box<T> {\n  get = (key: any | T) => 1;\n  both(p: Box<string>) { return c ? this.get : p.get; }\n}\n";
+    let dir = scratch("instance_dts", &[("main.ts".into(), main.into())]);
+    let args = ["main.ts", "--declaration", "--outDir", "out", "--fast"];
+    assert_eq!(stdout(&tsgo(&dir, &args, &[])), "");
+    let dts = fs::read_to_string(dir.join("out/main.d.ts")).unwrap();
+    let both = "both(p: Box<string>): (key: any | string) => number;";
+    assert!(dts.contains(both), "{dts}");
+    fs::remove_dir_all(&dir).unwrap();
+}
+
 /// `index.ts` gives `ApiModules` a second symbol. Go adds the member with the
 /// computed name to the symbol that is asked first. (The packages of
 /// `@reduxjs/toolkit` have this form.)

@@ -726,8 +726,8 @@ impl Checker {
                 // compares itself.
                 if self.has_frames() {
                     let mut rb = r.borrow_mut();
-                    if rb.relation_count <= 0 && !rb.fails_test() {
-                        self.reach_limit();
+                    if rb.relation_count <= 0 {
+                        self.end_comparisons(&mut rb);
                     }
                     rb.relation_count -= 1;
                     if entry.intersects(RelationComparisonResult::FAILED) && rb.has_levels() {
@@ -759,13 +759,7 @@ impl Checker {
             let mut rb = r.borrow_mut();
             if rb.relation_count <= 0 {
                 rb.overflow = true;
-                let is_test = rb.fails_test();
-                if !is_test && rb.doubt.is_some() {
-                    // `Checker::limit_doubt`.
-                    self.first_decides();
-                } else if !is_test {
-                    self.reach_limit();
-                }
+                self.end_comparisons(&mut rb);
                 return Ternary::FALSE;
             }
             // If source and target are already being compared, consider them related with assumptions
