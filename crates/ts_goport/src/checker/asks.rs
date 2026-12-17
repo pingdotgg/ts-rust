@@ -16,7 +16,7 @@ use goport_cell::cost::CostId;
 use goport_cell::frames::Time;
 use goport_cell::list::Word;
 use goport_cell::shared::PairMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// What a file asks for about a conditional type: its constraint, or the type
 /// as a restrictive form. With both bits the constraint came first. When the form
@@ -34,17 +34,19 @@ fn question(t: TypeId, asked: u64) -> u64 {
 
 /// The questions of `first` and then the ones of `then`.
 fn join(first: &[u64], then: &[u64]) -> Vec<u64> {
-    let mut all: Vec<u64> = [first, then].concat();
-    // It keeps the order of two questions about one type.
-    all.sort_by_key(|question| question >> 2);
-    all.dedup_by(|then, first| {
-        let is_same = *then >> 2 == *first >> 2;
-        if is_same && *first & (CONSTRAINT | FORM) == CONSTRAINT {
-            *first |= *then;
+    let mut all = first.to_vec();
+    for &question in then {
+        match all.binary_search_by_key(&(question >> 2), |known| known >> 2) {
+            Ok(at) if all[at] & FORM == 0 => all[at] |= question,
+            Ok(_) => {}
+            Err(at) => all.insert(at, question),
         }
-        is_same
-    });
+    }
     all
+}
+
+fn pair(first: u32, second: u32) -> u64 {
+    u64::from(first) << 32 | u64::from(second)
 }
 
 /// All sets of a store. The number of a set is its place here + 1.
@@ -54,20 +56,21 @@ struct Sets {
     all: Vec<Set>,
 }
 
-/// What a checker knows about the questions of values.
+/// What a checker knows about the questions of values. The maps have no order,
+/// and their keys are numbers that a store gives once.
 pub(super) struct Asks {
     sets: Arc<Mutex<Sets>>,
     /// The costs of values whose slots have no room for one, by `Slot::code`.
     apart: Arc<PairMap>,
     /// The sets that this file has asked for, with the time of each.
-    known: FxIndexMap<u32, Time>,
+    known: FxHashMap<u32, Time>,
     /// The sets of one question, or 0 when no answer depends on it.
     ones: FxHashMap<u64, u32>,
-    /// The results of `join`.
-    joins: FxHashMap<(u32, u32), u32>,
-    /// The costs without steps, by value and set.
+    /// The results of `join`, by `pair`.
+    joins: FxHashMap<u64, u32>,
+    /// The costs without steps, by the `pair` of value and set.
     // PERF: many slots have the same ones.
-    costs: FxHashMap<(u32, u32), CostId>,
+    costs: FxHashMap<u64, u32>,
 }
 
 impl Default for Asks {
@@ -81,7 +84,7 @@ impl Asks {
         Self {
             sets,
             apart,
-            known: FxIndexMap::default(),
+            known: FxHashMap::default(),
             ones: FxHashMap::default(),
             joins: FxHashMap::default(),
             costs: FxHashMap::default(),
@@ -101,17 +104,15 @@ impl Asks {
     /// All computations since `start` are lost, and what the file has noted
     /// there (`JobOrder::lose`). So it must ask again.
     pub(super) fn lose(&mut self, start: Time) {
-        let lost = self
-            .known
-            .iter()
-            .rev()
-            .take_while(|&(_, &time)| time >= start)
-            .count();
-        self.known.truncate(self.known.len() - lost);
+        self.known.retain(|_, time| *time < start);
+    }
+
+    fn sets(&self) -> MutexGuard<'_, Sets> {
+        self.sets.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn number(&self, set: Vec<u64>) -> u32 {
-        let sets = &mut *self.sets.lock().unwrap_or_else(PoisonError::into_inner);
+        let sets = &mut *self.sets();
         if let Some(&number) = sets.numbers.get(&*set) {
             return number;
         }
@@ -123,19 +124,18 @@ impl Asks {
     }
 
     fn set(&self, number: u32) -> Set {
-        let sets = self.sets.lock().unwrap_or_else(PoisonError::into_inner);
-        sets.all[number as usize - 1].clone()
+        self.sets().all[number as usize - 1].clone()
     }
 
     fn join(&mut self, first: u32, then: u32) -> u32 {
         if first == then {
             return first;
         }
-        if let Some(&both) = self.joins.get(&(first, then)) {
+        if let Some(&both) = self.joins.get(&pair(first, then)) {
             return both;
         }
         let both = self.number(join(&self.set(first), &self.set(then)));
-        self.joins.insert((first, then), both);
+        self.joins.insert(pair(first, then), both);
         both
     }
 }
@@ -178,24 +178,24 @@ impl Checker {
         self.count_ask();
         self.frames.values.note_asks(asks);
         let mut own = self.frames.asks.borrow_mut();
-        if !own.known.contains_key(&asks) {
-            own.known.insert(asks, self.now());
-            let set = own.set(asks);
-            drop(own);
-            for question in &*set {
-                let t = TypeId::of((question >> 2) as u32);
-                if question & CONSTRAINT != 0 {
-                    self.note_distributive_constraint(t);
-                }
-                if question & FORM != 0 {
-                    self.note_restrictive_form(t);
-                }
+        if own.known.contains_key(&asks) {
+            return;
+        }
+        own.known.insert(asks, self.now());
+        let set = own.set(asks);
+        drop(own);
+        for question in &*set {
+            let t = TypeId::of((question >> 2) as u32);
+            if question & CONSTRAINT != 0 {
+                self.note_distributive_constraint(t);
+            }
+            if question & FORM != 0 {
+                self.note_restrictive_form(t);
             }
         }
     }
 
     /// The set of all that the running computation has asked for, or 0.
-    #[inline]
     pub(super) fn asked(&self) -> u32 {
         let join = |first, then| self.frames.asks.borrow_mut().join(first, then);
         self.frames.values.asks(join)
@@ -205,30 +205,30 @@ impl Checker {
     /// reader must know what the computation has asked for until now.
     #[inline]
     pub(super) fn cost_of_asks<S: Slot>(&self, slot: S, value: S::Value) -> Option<CostId> {
-        if !S::HAS_READERS || value.to_bits() == 0 {
-            return None;
-        }
-        match self.asked() {
-            0 => None,
-            asks => self.cost_with_asks(slot.word_in_cost(self, value), asks),
+        if S::HAS_READERS {
+            self.cost_of_word(slot.word_in_cost(self, value))
+        } else {
+            None
         }
     }
 
     #[inline(never)]
-    fn cost_with_asks(&self, value: u32, asks: u32) -> Option<CostId> {
-        let own = &mut *self.frames.asks.borrow_mut();
-        if let Some(&cost) = own.costs.get(&(value, asks)) {
-            return Some(cost);
+    fn cost_of_word(&self, value: u32) -> Option<CostId> {
+        let asks = self.asked();
+        if asks == 0 || value == 0 {
+            return None;
         }
-        let cost = CostId::new(value, 0, Vec::new(), asks);
-        match cost {
-            Some(cost) => {
-                own.costs.insert((value, asks), cost);
-            }
+        let key = pair(value, asks);
+        if let Some(&word) = self.frames.asks.borrow().costs.get(&key) {
+            return CostId::of(word);
+        }
+        let Some(cost) = CostId::new(value, 0, Vec::new(), asks) else {
             // There are too many. No other file may have the value.
-            None => self.never_final(),
-        }
-        cost
+            self.never_final();
+            return None;
+        };
+        self.frames.asks.borrow_mut().costs.insert(key, cost.word());
+        Some(cost)
     }
 
     /// The value of the slot with this code has the cost, and the slot has no room

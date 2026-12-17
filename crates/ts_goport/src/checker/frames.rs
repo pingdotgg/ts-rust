@@ -85,7 +85,7 @@ pub trait Slot: Copy {
     /// `look`. The running computation reads the value.
     #[inline(always)]
     fn load(self, c: &Checker) -> Option<Self::Value> {
-        self.look(c, |id| c.read_cost(self, id))
+        self.look(c, |id| c.read_cost(self.code(), id))
     }
     /// Writes the value into a slot that no other thread sees. A write of a
     /// value that Go keeps for later counts (`goport_cell::lazy`).
@@ -276,12 +276,17 @@ macro_rules! slot_kinds {
                 }
             }
 
+            /// `Checker::look`.
+            pub(super) fn look(self, c: &Checker, read: &mut dyn FnMut(CostId)) -> u32 {
+                match self {
+                    Self::Field(fact) => c.look(fact, read),
+                    $(Self::$kind(slot) => c.look(slot, read).to_bits(),)*
+                }
+            }
+
             /// `Checker::settled`.
             fn settled(self, c: &Checker) -> u32 {
-                match self {
-                    Self::Field(fact) => c.settled(fact),
-                    $(Self::$kind(slot) => c.settled(slot).to_bits(),)*
-                }
+                self.look(c, &mut |_| ())
             }
 
             /// `Slot::HAS_ROOM`.
@@ -527,6 +532,15 @@ fn reverse_mapped_code(kind: Kind, key: ReverseMappedTypeKey) -> u64 {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Members(pub TypeId);
 
+impl Members {
+    /// False when another thread was faster. Else the others wait for the end.
+    fn commit(self, value: ResolvedMembers) -> bool {
+        let is_first = commit(&mut [value.claim(self.0)], || value.fill(self.0));
+        pause_at(Pause::Values);
+        is_first
+    }
+}
+
 impl Slot for Members {
     type Value = ResolvedMembers;
     const HAS_ROOM: bool = false;
@@ -578,10 +592,9 @@ impl Slot for Members {
         c: &mut Checker,
         value: ResolvedMembers,
     ) -> Result<ResolvedMembers, ResolvedMembers> {
-        if !commit(&mut [value.claim(self.0)], || value.fill(self.0)) {
+        if !self.commit(value) {
             return Err(self.wait(c, |_| ()));
         }
-        pause_at(Pause::Values);
         self.complete(c, value);
         Ok(self.0.known_members())
     }
@@ -591,10 +604,9 @@ impl Slot for Members {
         value: ResolvedMembers,
         cost: CostId,
     ) -> Result<ResolvedMembers, ResolvedMembers> {
-        if !commit(&mut [value.claim(self.0)], || value.fill(self.0)) {
+        if !self.commit(value) {
             return Err(self.wait(c, |_| ()));
         }
-        pause_at(Pause::Values);
         c.keep_apart(self.code(), cost);
         Ok(ResolvedMembers::of(self.0.bits()))
     }
@@ -1542,20 +1554,29 @@ impl Checker {
             self.note_cost(cost);
             return value;
         };
-        if self.publish(&group.values) {
-            return self.get(slot);
+        if self.end_group(group, slot.place()) {
+            return self.settled(slot);
         }
-        let winner = self.settled(slot);
-        if winner.to_bits() != 0 {
+        self.get(slot)
+    }
+
+    /// The values of a group go out. True when another thread was faster with the
+    /// one of `place`.
+    #[inline(never)]
+    fn end_group(&mut self, group: Group<Place>, place: Place) -> bool {
+        if self.publish(&group.values) {
+            return false;
+        }
+        let is_lost = place.settled(self) != 0;
+        if is_lost {
             #[cfg(debug_assertions)]
             self.note_lost(&group);
             let mark = self.frames.values.lose_group(&group);
-            self.undo_lost(group.start, mark, slot.place());
-            self.take_cost(slot);
-            return winner;
+            self.undo_lost(group.start, mark, place);
+        } else {
+            self.lose_statement(group);
         }
-        self.lose_statement(group);
-        self.get(slot)
+        is_lost
     }
 
     /// The computation ends with a value that makes an identity: a declared
@@ -1783,12 +1804,11 @@ impl Checker {
         let start = self.frames.values.start();
         let mark = self.frames.values.lose_running();
         self.undo_lost(start, mark, slot.place());
-        self.take_cost(slot);
         winner
     }
 
     /// `start`: of the lost computation, and `mark`: the changes of the job at
-    /// that time.
+    /// that time. `place` has the value of the winner.
     #[cold]
     fn undo_lost(&mut self, start: Time, mark: u32, place: Place) {
         debug_assert!(
@@ -1801,6 +1821,7 @@ impl Checker {
         Stats::add(|stats| &stats.older_changes, usize::from(changes_stay));
         self.undo_job(mark);
         self.lose_memos(start);
+        self.take_cost(place);
     }
 
     /// Takes back what a lost computation has changed in the job.
@@ -2537,13 +2558,11 @@ impl Checker {
     }
 
     /// The value of `keep_apart`, or nil.
-    #[inline(never)]
+    #[inline]
     fn look_apart<S: Slot>(&self, slot: S, read: impl FnOnce(CostId)) -> S::Value {
-        let Some(cost) = self.cost_apart(slot.code()) else {
-            return S::Value::from_bits(0);
-        };
-        read(cost);
-        S::Value::from_bits(cost.get().value)
+        let cost = self.cost_apart(slot.code());
+        cost.map(read);
+        S::Value::from_bits(value_of(cost.map_or(0, CostId::word)))
     }
 
     /// As `get`, but a value that this thread has made for itself comes first.
@@ -2583,7 +2602,7 @@ impl Checker {
 
     #[inline(never)]
     fn get_shared<S: Slot>(&self, slot: S) -> S::Value {
-        let value = self.look(slot, |id| self.read_cost(slot, id));
+        let value = self.look(slot, |id| self.read_cost(slot.code(), id));
         if value.to_bits() == 0 {
             let code = slot.code();
             let word = self.frames.values.get(code);
@@ -2622,7 +2641,7 @@ impl Checker {
 
     #[inline(never)]
     fn get_shared_with_depth(&self, key: CacheHashKey) -> (TypeId, u8) {
-        let read = |id| self.read_cost(Instantiation(key, 0), id);
+        let read = |id| self.read_cost(Instantiation(key, 0).code(), id);
         let known = self.frames.instantiations.get(key, read);
         match known {
             Some(known) if known.0.is_some() => known,
@@ -2816,13 +2835,23 @@ impl Checker {
         }
     }
 
+    /// `related`, without the private results of this thread.
+    #[inline(always)]
+    pub(super) fn related_in_store(
+        &self,
+        kind: RelationKind,
+        key: RelationKey,
+    ) -> RelationComparisonResult {
+        let read = |id| self.read_cost(Related(kind, key).code(), id);
+        (self.relation_of(kind).borrow()).get_with_cost(key, read)
+    }
+
     /// Go `relation.get(key)`, as `get(Related(kind, key))`.
     // PERF: the key has several words, and each function that takes the slot
     // by value writes it to the stack again. So only a private value has one.
     #[inline(always)]
     pub fn related(&self, kind: RelationKind, key: RelationKey) -> RelationComparisonResult {
-        let read = |id| self.read_cost(Related(kind, key), id);
-        let result = (self.relation_of(kind).borrow()).get_with_cost(key, read);
+        let result = self.related_in_store(kind, key);
         if result == RelationComparisonResult::NONE && self.shares() {
             return without_maker(self.get_private(Related(kind, key)));
         }

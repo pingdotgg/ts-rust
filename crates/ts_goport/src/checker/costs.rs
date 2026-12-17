@@ -25,10 +25,10 @@
 //! A small value has no cost. So the sum is a little too small when an
 //! expression reads many small values that other threads have made.
 
-use crate::checker::frames::Slot;
+use crate::checker::frames::{Place, Slot};
 use crate::checker::store_stats::Stats;
 use crate::prelude::*;
-use goport_cell::cost::{CostId, MANY, RESTART, total_of, value_of};
+use goport_cell::cost::{Cost, CostId, MANY, RESTART, total_of};
 use goport_cell::frames::Time;
 use goport_cell::list::Word;
 
@@ -210,13 +210,14 @@ impl Checker {
         self.frames.values.note(note);
     }
 
-    /// The running computation reads the value of `slot`, which has this cost.
+    /// The running computation reads the value of the slot with this
+    /// `Slot::code`, which has this cost.
     #[cold]
-    pub(super) fn read_cost<S: Slot>(&self, slot: S, id: CostId) {
+    pub(super) fn read_cost(&self, code: u64, id: CostId) {
         Stats::add(|stats| &stats.cost_reads, 1);
         // Another thread was faster than this one, which has done the work,
         // too.
-        let is_own = self.frames.values.place(slot.code()).is_some();
+        let is_own = self.frames.values.place(code).is_some();
         self.take(id, !is_own);
     }
 
@@ -346,18 +347,26 @@ impl Checker {
     /// The computation has ended. The one around it has read the value.
     #[inline]
     pub(super) fn note_cost(&self, cost: Option<CostId>) {
-        if let Some(id) = cost
-            && !id.get().parts.is_empty()
-        {
+        if let Some(id) = cost {
+            self.note_steps(id);
+        }
+    }
+
+    /// Gives back the cost.
+    #[inline(never)]
+    fn note_steps(&self, id: CostId) -> &'static Cost {
+        let cost = id.get();
+        if !cost.parts.is_empty() {
             self.note(id.word());
         }
+        cost
     }
 
     /// The computation of this slot is lost. Its work was the same as the one
     /// of the winner.
-    pub(super) fn take_cost<S: Slot>(&mut self, slot: S) {
+    pub(super) fn take_cost(&mut self, place: Place) {
         let mut cost = None;
-        let _ = self.look(slot, |id| cost = Some(id));
+        let _ = place.look(self, &mut |id| cost = Some(id));
         if let Some(id) = cost {
             self.take(id, false);
         }
@@ -367,11 +376,11 @@ impl Checker {
     // PERF: a word with a cost is larger than all others, so this is one test.
     #[inline]
     pub(super) fn read_word(&self, word: u32) -> u32 {
-        let cost = CostId::of(word);
-        self.note_cost(cost);
-        if let Some(cost) = cost {
-            self.take_asks(cost.get().asks);
-        }
-        value_of(word)
+        let Some(id) = CostId::of(word) else {
+            return word;
+        };
+        let cost = self.note_steps(id);
+        self.take_asks(cost.asks);
+        cost.value
     }
 }

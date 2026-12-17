@@ -530,8 +530,7 @@ impl Checker {
                 true,  /*isIdentity*/
                 false, /*ignoreConstraints*/
             );
-            let read = |cost| self.read_cost(Related(RelationKind::Identity, id), cost);
-            let related = self.identity_relation.borrow().get_with_cost(id, read);
+            let related = self.related_in_store(RelationKind::Identity, id);
             if related != RelationComparisonResult::NONE {
                 return related.intersects(RelationComparisonResult::SUCCEEDED);
             }
