@@ -974,6 +974,11 @@ impl Checker {
             ..ConstraintChain::default()
         };
         let constraint = self.base_constraint_in_chain(t, &mut chain);
+        if chain.deepest >= CUT || chain.needs_order {
+            // In Go a file before this one can have asked for a part of the chain,
+            // which ends there then and is not cut.
+            self.note_first(t.resolved_base_constraint(), constraint);
+        }
         (constraint, chain.needs_order)
     }
 
