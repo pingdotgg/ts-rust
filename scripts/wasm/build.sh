@@ -201,6 +201,10 @@ for remap in "${remaps[@]}"; do
   fi
 done
 
+# The licenses of the package (`files` in npm/wasm/package.json).
+cp "$repo/LICENSE" "$repo/npm/wasm/LICENSE"
+(cd "$repo" && tail -n +1 NOTICE.md licenses/*.txt) > "$repo/npm/wasm/NOTICE.txt"
+
 size() { wc -c <"$1" | tr -d ' '; }
 echo "built:  $(size "$built") bytes ($built)"
 echo "output: $(size "$out") bytes ($out)"
