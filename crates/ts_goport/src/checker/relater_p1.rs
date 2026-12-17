@@ -836,8 +836,8 @@ impl Checker {
             let related = self.related(kind, id);
             if related != RelationComparisonResult::NONE {
                 let flags = related & RelationComparisonResult::REPORTS_MASK;
-                if flags != RelationComparisonResult::NONE
-                    && self.has_frames()
+                if self.has_frames()
+                    && flags != RelationComparisonResult::NONE
                     && (self.tests_variances() || self.relation_of(kind).borrow().is_of_other(id))
                 {
                     // Go computes the relation of two marker types here, so
