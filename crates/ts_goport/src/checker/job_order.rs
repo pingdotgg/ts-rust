@@ -68,6 +68,9 @@ pub struct JobOrder {
     pub constraints: Notes<ConstraintOfJob>,
     /// One of `constraints` has `needs_order`.
     pub has_own_constraints: bool,
+    /// Where a chain of base constraints came to the last level of Go
+    /// (`Checker::has_passed_last_level`).
+    pub last_levels: Vec<TypeId>,
     /// `Checker::try_constraint_of_start` runs.
     pub tries_constraint: bool,
     /// PERF: it has no answer, so what is left of it does not matter.

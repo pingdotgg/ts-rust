@@ -680,6 +680,9 @@ impl Pass {
         checker.forget_signs();
         let (diagnostics, lookups) = with_lookups(|| check(checker, file));
         checker.end_restrictive_forms();
+        if checker.has_passed_last_level() {
+            checker.first_decides();
+        }
         let firsts = checker.job_order.firsts.take();
         let has_limit = checker.limit_decides.take();
         let own_order_decides = checker.job_order.own_order_decides.take();
