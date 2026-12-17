@@ -55,7 +55,7 @@
 
 use crate::ipc::prelude::*;
 
-use crate::core::{GoThread, go_recover};
+use crate::core::{GoThread, go_recover, with_defers};
 use crate::frontend::json_ext::{AnyValue, JsonValue};
 use crate::gostd::context::Done;
 use crate::gostd::{Context, GoError, context, errors};
@@ -194,34 +194,36 @@ impl AsyncConn {
     pub fn run(&self, ctx: &Context) -> Result<(), GoError> {
         // Go: ipc/conn_async.go:69
         let (handler_ctx, cancel_handlers) = context::with_cancel(ctx);
-        // Go: defer func() { c.closePendingCalls(err); cancelHandlers(); c.handlers.Wait(); ... }()
-        // PORT: `RunDefer` runs the first two calls on every exit, also when
-        // the loop panics. The handlers run inline (file header), so when
-        // the loop ends no handler is active and `handlers.Wait()`
-        // (ts#64163) has nothing to wait for. The cancel still reaches a
-        // context that a handler kept. The join of the request error comes
-        // after the guard, because a panic discards Go's result too.
-        let mut deferred = RunDefer {
-            conn: self,
-            cancel_handlers: cancel_handlers.clone(),
-            err: None,
-        };
-        let read_protocol = self.read_protocol.borrow_mut().take();
-        let mut result = match read_protocol {
-            Some(protocol) => {
-                let inbox = start_reader(ctx, cancel_handlers, protocol);
-                let reader = Rc::new(RunReader {
-                    _cancel_waker: inbox.record_cancel(ctx),
-                    inbox,
-                    handler_ctx,
-                });
-                *self.reader.borrow_mut() = Some(reader.clone());
-                self.run_loop_on_reader(&reader)
-            }
-            None => self.run_loop(ctx, &handler_ctx),
-        };
-        deferred.err = result.as_ref().err().cloned();
-        drop(deferred);
+        let (cancel, err) = (cancel_handlers.clone(), RefCell::new(None));
+        let mut result = with_defers(|defers| {
+            // Go: defer func() { c.closePendingCalls(err); cancelHandlers(); c.handlers.Wait(); ... }()
+            // PORT: the first two calls. The handlers run inline (file
+            // header), so when the loop ends no handler is active and
+            // `handlers.Wait()` (ts#64163) has nothing to wait for. The cancel
+            // still reaches a context that a handler kept. The join of the
+            // request error comes after `with_defers`, because a panic
+            // discards Go's result too.
+            defers.defer(|| {
+                self.close_pending_calls(err.borrow().as_ref());
+                cancel();
+            });
+            let read_protocol = self.read_protocol.borrow_mut().take();
+            let result = match read_protocol {
+                Some(protocol) => {
+                    let inbox = start_reader(ctx, cancel_handlers, protocol);
+                    let reader = Rc::new(RunReader {
+                        _cancel_waker: inbox.record_cancel(ctx),
+                        inbox,
+                        handler_ctx,
+                    });
+                    *self.reader.borrow_mut() = Some(reader.clone());
+                    self.run_loop_on_reader(&reader)
+                }
+                None => self.run_loop(ctx, &handler_ctx),
+            };
+            *err.borrow_mut() = result.as_ref().err().cloned();
+            result
+        });
         self.join_request_error(&mut result);
         result
     }
@@ -895,23 +897,6 @@ impl AsyncConn {
         self.protocol
             .borrow_mut()
             .write_notification(method, params)
-    }
-}
-
-/// The first part of the deferred function of Go `Run`: close the pending
-/// calls with Go's named result `err`, then cancel the handler context. Its
-/// `Drop` runs on a normal return and when the loop panics (Go runs a
-/// deferred function while a panic unwinds; `err` is then nil).
-struct RunDefer<'a> {
-    conn: &'a AsyncConn,
-    cancel_handlers: context::CancelFunc,
-    err: Option<GoError>,
-}
-
-impl Drop for RunDefer<'_> {
-    fn drop(&mut self) {
-        self.conn.close_pending_calls(self.err.as_ref());
-        (self.cancel_handlers)();
     }
 }
 

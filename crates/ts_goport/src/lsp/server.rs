@@ -1693,7 +1693,7 @@ impl Server {
                 });
         }
 
-        let dispatch_result = self.dispatch_loop(&ctx);
+        let dispatch_result = with_defers(|defers| self.dispatch_loop(&ctx, defers));
         g.go(move || dispatch_result);
 
         if let Err(err) = g.wait() {
@@ -1977,16 +1977,14 @@ impl ServerShared {
 
 impl Server {
     // Go: server.go:1028 dispatchLoop
-    pub fn dispatch_loop(self: &Rc<Self>, ctx: &Context) -> Result<(), GoError> {
+    fn dispatch_loop(
+        self: &Rc<Self>,
+        ctx: &Context,
+        defers: &mut Defers<'_>,
+    ) -> Result<(), GoError> {
         let (ctx, lsp_exit) = context::with_cancel_cause(ctx);
-        // Go: defer lspExit(nil)
-        struct LspExitGuard(CancelCauseFunc);
-        impl Drop for LspExitGuard {
-            fn drop(&mut self) {
-                (self.0)(None);
-            }
-        }
-        let _lsp_exit_guard = LspExitGuard(lsp_exit.clone());
+        let exit = lsp_exit.clone();
+        defers.defer(move || exit(None));
 
         // PORT: the dispatch loop contract. A due `gostd::local` timer wakes
         // this loop through the request queue.

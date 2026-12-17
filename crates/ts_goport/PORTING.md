@@ -1270,8 +1270,8 @@ program version:
 | `time.AfterFunc(d, f)` that touches dispatch-thread state | `gostd::local::after_func(d, Box::new(f)) -> LocalTimer` (`stop() -> bool`, `reset(d)`); `f` runs on the dispatch thread |
 | `time.Timer`, `Ticker`, `AfterFunc` over `Send` data | `gostd::timer::{Timer, Ticker, after_func}` |
 | `time.Now`, `time.Since`, `time.Duration` | `std::time::{Instant, SystemTime, Duration}` |
-| `defer f()` | a guard, or an explicit call on every return path |
-| `recover()` | `std::panic::catch_unwind(AssertUnwindSafe(..))`; `unported!` panics are recovered like Go panics |
+| `defer f()` | an explicit call on every return path, or `core::with_defers`. A guard (a `Drop`) only when its drop cannot panic: in the release build a panic that leaves a drop ends the process (`-Zpanic-in-drop=abort`) |
+| `recover()` | `core::catch(..)`; `unported!` panics are recovered like Go panics |
 | `panic(x)` | `panic!` with the Go text |
 | `slices.SortFunc`, `sort.Sort`, `sort.Slice` (not stable) | `gostd::slices::sort_func(&mut v, cmp)`, `gostd::slices::sort_slice(&mut v, less)` (Go pdqsort: equal elements end where Go puts them) |
 | `slices.SortStableFunc`, `sort.Stable`, `sort.SliceStable` | `gostd::slices::sort_stable_func(&mut v, cmp)` |

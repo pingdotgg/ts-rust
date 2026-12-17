@@ -15,6 +15,7 @@ use crate::fswatch::prelude::*;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
+use crate::core::{Defers, with_defers};
 use crate::frontend::vfs::osvfs::go_string_from_os;
 use crate::fswatch::unix;
 use crate::fswatch::walkdir_unix::walk_dir;
@@ -165,22 +166,10 @@ pub fn new_inotify_backend() -> Arc<InotifyBackend> {
     })
 }
 
-// PORT: Go `defer func() { b.closeFDs(); close(b.endedSignal) }()` in
-// start. The guard also runs when start unwinds, as a Go defer does in a
-// panic.
-struct InotifyStartDefer<'a>(&'a InotifyBackend);
-
-impl Drop for InotifyStartDefer<'_> {
-    fn drop(&mut self) {
-        self.0.close_fds();
-        self.0.ended_signal.close();
-    }
-}
-
-impl WatcherImpl for InotifyBackend {
+impl InotifyBackend {
     // Go: inotify_linux.go:136 inotifyBackend.start
     /// start mirrors `inotifyBackend::start`.
-    fn start(&self) -> Result<(), GoError> {
+    fn start_loop<'a>(&'a self, defers: &mut Defers<'a>) -> Result<(), GoError> {
         // Create a pipe so we can wake the poll(2) loop on shutdown.
         let mut pipe_fds = self.locked.lock().unwrap().pipe_fds;
         if let Err(err) = unix::pipe2(&mut pipe_fds, unix::O_CLOEXEC | unix::O_NONBLOCK) {
@@ -191,7 +180,10 @@ impl WatcherImpl for InotifyBackend {
         }
         self.locked.lock().unwrap().pipe_fds = pipe_fds;
         self.pipe_write_fd.store(pipe_fds[1], Ordering::SeqCst);
-        let _defer = InotifyStartDefer(self);
+        defers.defer(|| {
+            self.close_fds();
+            self.ended_signal.close();
+        });
         let fd = match unix::inotify_init1(unix::IN_NONBLOCK | unix::IN_CLOEXEC) {
             Ok(fd) => fd,
             Err(err) => {
@@ -237,6 +229,12 @@ impl WatcherImpl for InotifyBackend {
         }
 
         Ok(())
+    }
+}
+
+impl WatcherImpl for InotifyBackend {
+    fn start(&self) -> Result<(), GoError> {
+        with_defers(|defers| self.start_loop(defers))
     }
 
     // Go: inotify_linux.go:204 inotifyBackend.shutdown

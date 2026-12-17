@@ -289,6 +289,47 @@ pub fn go_work_group_task<R>(f: impl FnOnce() -> R) -> R {
     }
 }
 
+/// The functions that a Go function deferred (`with_defers`).
+pub struct Defers<'a>(Vec<Box<dyn FnOnce() + 'a>>);
+
+impl<'a> Defers<'a> {
+    /// Go `defer f()`.
+    pub fn defer(&mut self, f: impl FnOnce() + 'a) {
+        self.0.push(Box::new(f));
+    }
+
+    /// Runs the functions, the last one first.
+    fn run(&mut self) {
+        while let Some(f) = self.0.pop() {
+            f();
+        }
+    }
+}
+
+/// Only a panic leaves functions for the drop. One more panic then ends the
+/// process, in each build.
+impl Drop for Defers<'_> {
+    fn drop(&mut self) {
+        self.run();
+    }
+}
+
+/// Runs `f`, the body of a Go function, then the functions that it deferred,
+/// also when `f` panics.
+///
+/// Do not port a Go `defer` of code that can panic as a `Drop`: in the release
+/// build a panic that leaves a drop ends the process at once
+/// (`-Zpanic-in-drop=abort`, `build-release.sh`), with no `recover()` and no
+/// exit code of Go. A guard that must be a `Drop` uses `in_drop`.
+pub fn with_defers<'a, R>(f: impl FnOnce(&mut Defers<'a>) -> R) -> R {
+    let mut defers = Defers(Vec::new());
+    raise_kept(|| {
+        let result = f(&mut defers);
+        defers.run();
+        result
+    })
+}
+
 thread_local! {
     /// `Some` while this thread is in a `catch`: the panic that `in_drop`
     /// kept for it.
@@ -297,9 +338,7 @@ thread_local! {
 }
 
 /// Runs `f`, the work of a `Drop` that can panic. The panic does not leave the
-/// drop, which would end the process at once in the release build
-/// (`-Zpanic-in-drop=abort`): it goes on at the end of the `catch` that the
-/// drop is in.
+/// drop: it goes on at the end of the `catch` that the drop is in.
 pub fn in_drop(f: impl FnOnce()) {
     if let Err(panic) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
         if KEPT_PANIC.take().is_none() {

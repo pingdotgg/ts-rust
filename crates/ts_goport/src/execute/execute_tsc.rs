@@ -28,6 +28,7 @@ use crate::contentmapper::{
     Host as ContentMapperHost, Project as ContentMapperProject,
     ProjectSpec as ContentMapperProjectSpec,
 };
+use crate::core::{Defers, with_defers};
 use crate::emitter::program_emit::{EmitOptions, WriteFile, WriteFileData, plan_program_emit};
 use crate::execute::build::command_line::parse_build_command_line;
 use crate::execute::build::host::TscExtendedConfigCache;
@@ -216,7 +217,7 @@ pub fn command_line(
 
     let mut parsed = parse_command_line(command_line_args, &SystemParseConfigHost(&*sys));
     hooks.command_line_parsed(&mut parsed);
-    tsc_compilation(ctx, sys, parsed, hooks)
+    with_defers(|defers| tsc_compilation(ctx, sys, parsed, hooks, defers))
 }
 
 // Go: execute/tsc.go:69 fmtMain
@@ -234,6 +235,16 @@ pub fn tsc_build_compilation(
     sys: Rc<dyn System>,
     command_line_args: &[String],
     testing: Option<Rc<dyn CommandLineTesting>>,
+) -> CommandLineResult {
+    with_defers(|defers| build_compilation(ctx, sys, command_line_args, testing, defers))
+}
+
+fn build_compilation(
+    ctx: &Context,
+    sys: Rc<dyn System>,
+    command_line_args: &[String],
+    testing: Option<Rc<dyn CommandLineTesting>>,
+    #[cfg_attr(target_family = "wasm", allow(unused_variables))] defers: &mut Defers<'_>,
 ) -> CommandLineResult {
     let build_command = parse_build_command_line(command_line_args, &SystemParseConfigHost(&*sys));
     let locale = build_command.locale();
@@ -265,18 +276,13 @@ pub fn tsc_build_compilation(
         return wasm_unsupported("--pprofDir");
     }
 
-    // PORT: Go `defer profileSession.Stop()`. The session stops when it
-    // drops at the end of this function (see `crate::pprof`).
     #[cfg(not(target_family = "wasm"))]
-    let _profile_session = if build_command.compiler_options.pprof_dir.is_empty() {
-        None
-    } else {
+    if !build_command.compiler_options.pprof_dir.is_empty() {
         // !!! stderr?
-        Some(crate::pprof::begin_profiling(
-            &build_command.compiler_options.pprof_dir,
-            sys.writer(),
-        ))
-    };
+        let profile_session =
+            crate::pprof::begin_profiling(&build_command.compiler_options.pprof_dir, sys.writer());
+        defers.defer(|| profile_session.stop());
+    }
 
     if build_command.compiler_options.help.is_true() {
         print_version(&*sys, &locale);
@@ -294,11 +300,13 @@ pub fn tsc_build_compilation(
 
 // Go: execute/tsc.go:126 tscCompilation
 // PORT: `hooks.prepare_compilation` is the bin's step (not in Go).
+// PORT: the caller, which only returns the result, runs `defers`.
 pub fn tsc_compilation(
     ctx: &Context,
     sys: Rc<dyn System>,
     command_line: ParsedCommandLine,
     hooks: &dyn TscCompilationHooks,
+    defers: &mut Defers<'_>,
 ) -> CommandLineResult {
     // PORT: testing. Go `testing` parameter.
     let testing = hooks.testing();
@@ -328,18 +336,13 @@ pub fn tsc_compilation(
         return wasm_unsupported("--pprofDir");
     }
 
-    // PORT: Go `defer profileSession.Stop()`. The session stops when it
-    // drops at the end of this function (see `crate::pprof`).
     #[cfg(not(target_family = "wasm"))]
-    let _profile_session = if command_line.compiler_options().pprof_dir.is_empty() {
-        None
-    } else {
+    if !command_line.compiler_options().pprof_dir.is_empty() {
         // !!! stderr?
-        Some(crate::pprof::begin_profiling(
-            &command_line.compiler_options().pprof_dir,
-            sys.writer(),
-        ))
-    };
+        let profile_session =
+            crate::pprof::begin_profiling(&command_line.compiler_options().pprof_dir, sys.writer());
+        defers.defer(|| profile_session.stop());
+    }
 
     if command_line.compiler_options().init.is_true() {
         // Go: `commandLine.Raw.(*collections.OrderedMap[string, any])`, a
@@ -547,6 +550,7 @@ pub fn tsc_compilation(
         compile_times,
         testing,
         hooks,
+        defers,
     )
 }
 
@@ -661,12 +665,17 @@ fn perform_compilation(
     compile_times: Rc<RefCell<CompileTimes>>,
     testing: Option<Rc<dyn CommandLineTesting>>,
     hooks: &dyn TscCompilationHooks,
+    defers: &mut Defers<'_>,
 ) -> CommandLineResult {
     let sys: &dyn System = &**sys_rc;
     start_lib_prefetch(sys, &config, testing.is_some(), true);
     let content_mapper_host = new_content_mapper_host(ctx, sys_rc, config.compiler_options());
     let content_mapper_project = get_content_mapper_project(content_mapper_host.as_ref(), &config);
-    let _close_content_mapper_project = CloseContentMapperProject(content_mapper_project.clone());
+    if let Some(project) = content_mapper_project.clone() {
+        defers.defer(move || {
+            let _ = project.close();
+        });
+    }
     let host = new_cached_fs_compiler_host(
         &sys.get_current_directory(),
         sys.fs(),
@@ -797,18 +806,6 @@ pub(crate) fn start_lib_prefetch(
         &sys.default_library_path(),
         roots,
     );
-}
-
-/// Go `defer contentMapperProject.Close()`: closes the project when the
-/// compile function returns.
-struct CloseContentMapperProject(Option<Rc<dyn ContentMapperProject>>);
-
-impl Drop for CloseContentMapperProject {
-    fn drop(&mut self) {
-        if let Some(project) = &self.0 {
-            let _ = project.close();
-        }
-    }
 }
 
 // Go: execute/tsc.go:431 getContentMapperProject (tsgo#4712)

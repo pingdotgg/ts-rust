@@ -29,7 +29,6 @@ use std::cell::RefCell;
 use std::ffi::OsStr;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
-use std::mem::ManuallyDrop;
 #[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
 #[cfg(unix)]
@@ -67,15 +66,14 @@ fn make_profile_dir(profile_dir: &str) -> Result<(), GoError> {
 }
 
 // Go: pprof/pprof.go:38 ProfileSession
-// PORT: `cpu_file` is `None` after Go `p.cpuFile.Close()`. `cpu_profile`
-// is the state of the Go `runtime/pprof` goroutine `profileWriter` (see
-// `start_cpu_profile`).
+// PORT: `cpu_profile` is the state of the Go `runtime/pprof` goroutine
+// `profileWriter` (see `start_cpu_profile`).
 pub struct ProfileSession {
     cpu_file_path: String,
     mem_file_path: String,
-    cpu_file: Option<File>,
+    cpu_file: File,
     log_writer: Writer,
-    cpu_profile: Option<ProfileBuilder>,
+    cpu_profile: ProfileBuilder,
 }
 
 // Go: pprof/pprof.go:47 BeginProfiling (ts#64832)
@@ -103,22 +101,19 @@ pub fn begin_profiling(profile_dir: &str, log_writer: Writer) -> ProfileSession 
     ProfileSession {
         cpu_file_path: cpu_profile_path,
         mem_file_path: mem_profile_path,
-        cpu_file: Some(cpu_file),
+        cpu_file,
         log_writer,
-        cpu_profile: Some(cpu_profile),
+        cpu_profile,
     }
 }
 
 impl ProfileSession {
     // Go: pprof/pprof.go:75 Stop
-    // PORT: only `Drop` calls it (Go `defer profileSession.Stop()`).
-    fn stop(&mut self) {
+    pub fn stop(self) {
         // Go: pprof.StopCPUProfile()
-        if let (Some(cpu_profile), Some(cpu_file)) = (self.cpu_profile.take(), &self.cpu_file) {
-            stop_cpu_profile(cpu_profile, cpu_file);
-        }
+        stop_cpu_profile(self.cpu_profile, &self.cpu_file);
         // Go: p.cpuFile.Close()
-        self.cpu_file = None;
+        drop(self.cpu_file);
 
         if !self.mem_file_path.is_empty() {
             let mem_file = os_create(&self.mem_file_path);
@@ -141,15 +136,6 @@ impl ProfileSession {
     }
 }
 
-// PORT: Go `defer profileSession.Stop()`. The callers keep the session
-// in a local, so it stops when they return, and also when they panic,
-// as a Go defer does.
-impl Drop for ProfileSession {
-    fn drop(&mut self) {
-        self.stop();
-    }
-}
-
 // Go: os.Create (O_RDWR|O_CREATE|O_TRUNC, 0o666), then `panic(err)`.
 fn os_create(name: &str) -> File {
     match create(name) {
@@ -160,12 +146,9 @@ fn os_create(name: &str) -> File {
 
 // Go: pprof/pprof.go:100 CPUProfiler
 // CPUProfiler manages on-demand CPU profiling.
-// PORT: the session is `ManuallyDrop` because a Go session that nobody
-// stops stays open: a `CPUProfiler` that drops while profiling must not
-// stop the profile (`ProfileSession` stops when it drops).
 #[derive(Default)]
 pub struct CpuProfiler {
-    mu: Mutex<Option<ManuallyDrop<ProfileSession>>>,
+    mu: Mutex<Option<ProfileSession>>,
 }
 
 impl CpuProfiler {
@@ -200,13 +183,13 @@ impl CpuProfiler {
 
         // Go: logWriter: io.Discard
         let log_writer: Writer = Rc::new(RefCell::new(io::sink()));
-        *session = Some(ManuallyDrop::new(ProfileSession {
+        *session = Some(ProfileSession {
             cpu_file_path: cpu_profile_path,
             mem_file_path: String::new(),
-            cpu_file: Some(cpu_file),
+            cpu_file,
             log_writer,
-            cpu_profile: Some(cpu_profile),
-        }));
+            cpu_profile,
+        });
         Ok(())
     }
 
@@ -221,7 +204,7 @@ impl CpuProfiler {
 
         let file_path = stopped.cpu_file_path.clone();
         // Go: c.session.Stop(), then c.session = nil (the `take` above).
-        drop(ManuallyDrop::into_inner(stopped));
+        stopped.stop();
 
         Ok(file_path)
     }
