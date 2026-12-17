@@ -12,9 +12,13 @@
 //! Go has answers that depend on the files that a checker had before.
 //! `checker/shared_rules.rs` has the rules that find these cases. When one
 //! leaves a sign, a new checker that shares nothing checks the file as Go does
-//! (`Pass::check_alone`). It checks the files before it first that one checker
-//! of Go has when there are many (`line_before`). So its answer is one of the
-//! answers of Go, and it is the same in each run:
+//! (`Pass::check_alone`), after files that Go's checker of the file has before it.
+//! These are all of them when they are few (`files_to_check_before`). Then its
+//! answer is the one of the default mode. Else they are the ones of its line
+//! (`line_before`), as if Go had many checkers. Then this answer only says if the
+//! order shows. When it is not the one of the job, the pass gives no result
+//! (`State::replaced`). So a program has one answer, with and without a second
+//! check:
 //! - When the order of types decides (`Checker::first_file_decides`), its answer
 //!   is the result. When only the order of this job decides
 //!   (`Checker::own_order_decides`), the pass has this answer for a file without
@@ -46,7 +50,9 @@
 //! statement to the first (`check_backwards`). When it finds other errors, or
 //! one of a cycle in a file that has not found it itself, the order decides.
 //! Then all files with a cycle in this part of the program (`Pass::parts`) are
-//! checked after the files before them in their lines (`Pass::check_in_lines`).
+//! checked after the files before them in their lines (`Pass::check_in_lines`),
+//! and after all files that can enter a cycle before them in Go. The same for a
+//! file that asks for a return type out of the cycle (`Pass::files_after_circle`).
 //! Nodes that other jobs have left can come too late to have their place
 //! (`FileJob::has_late_nodes`). Then the cycle is a sign first.
 //! A cycle can also be the same in each order, or have no sign, as a question
@@ -68,6 +74,8 @@
 //! - an output of a file with a sign or a cycle is not the same in each order
 //!   (`file_jobs::answer_in_job`);
 //! - with `noEmitOnError`, an error is not in each order;
+//! - a check that has not all files before it as in Go has another answer than the
+//!   job, or an error is known to depend on the order (`Checker::order_shows`);
 //! - a worker has a panic. The second check has it too, or the first one came
 //!   from the types of two workers that do not fit together.
 //!

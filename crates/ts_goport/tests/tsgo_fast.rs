@@ -806,7 +806,7 @@ fn a_circle_in_the_check_of_a_type_loses_no_error() {
             "import * as m2 from './m2';\nexport function f0(a: null) { return null! as { y?: m2.t2 }; }\n",
         ),
     ];
-    let text = text_in_each_order("circle_in_check", &files, &["m3.ts"], "16");
+    let text = text_in_each_order("circle_in_check", &files, &["m3.ts"], "4");
     for error in ["m0.ts(3,13): error TS2456", "m0.ts(4,26): error TS7022"] {
         assert!(text.contains(error), "{text}");
     }
