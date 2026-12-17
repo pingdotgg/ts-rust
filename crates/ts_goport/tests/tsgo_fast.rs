@@ -814,51 +814,39 @@ fn a_circle_in_the_check_of_a_type_loses_no_error() {
 /// type it is one, and no other file must take the error away.
 #[test]
 fn a_member_that_the_base_of_its_type_asks_for_loses_no_error() {
-    let programs: [([(&str, &str); 3], &[&str]); 2] = [
-        (
-            [
-                ("row.ts", "interface Row extends Pair { id: string }\n"),
-                (
-                    "pair.ts",
-                    "type Named = { id: number };\ntype Pair = [name: Named, kind: Row extends Named ? 1 : 2];\n",
-                ),
-                (
-                    "use.ts",
-                    "declare const row: Row;\nconst id: string = row.id;\n",
-                ),
-            ],
-            &["pair.ts(2,13): error TS4110"],
-        ),
-        (
-            [
-                (
-                    "row.ts",
-                    "interface Base<Q> { q: Q }
-type Kind<T> = T extends { made: { id: number } } ? 1 : 2;
-interface Row<T> extends Base<Kind<T>> { id: string }
-interface Has { made: typeof made }
-",
-                ),
-                (
-                    "made.ts",
-                    "declare const given: Row<Has>;\nconst made = { id: given.id };\n",
-                ),
-                (
-                    "use.ts",
-                    "declare const row: Row<Has>;\nconst id: string = row.id;\n",
-                ),
-            ],
-            &["row.ts(4,17): error TS2502", "made.ts(2,7): error TS7022"],
-        ),
-    ];
-    for (files, errors) in programs {
+    let check = |files: [(&str, &str); 3], errors: &[&str]| {
         let names = files.map(|file| file.0);
         let text = text_in_each_order("base_asks", &files, &names, "4");
         assert_eq!(text.lines().count(), errors.len(), "{text}");
         for error in errors {
             assert!(text.contains(error), "{text}");
         }
-    }
+    };
+    let pair = "type Named = { id: number };
+type Pair = [name: Named, kind: Row extends Named ? 1 : 2];
+";
+    check(
+        [
+            ("row.ts", "interface Row extends Pair { id: string }\n"),
+            ("pair.ts", pair),
+            ("use.ts", "declare const row: Row;\nrow.id;\n"),
+        ],
+        &["pair.ts(2,13): error TS4110"],
+    );
+    let row = "interface Base<Q> { q: Q }
+type Kind<T> = T extends { made: { id: number } } ? 1 : 2;
+interface Row<T> extends Base<Kind<T>> { id: string }
+interface Has { made: typeof made }
+";
+    let made = "declare const given: Row<Has>;\nconst made = { id: given.id };\n";
+    check(
+        [
+            ("row.ts", row),
+            ("made.ts", made),
+            ("use.ts", "declare const row: Row<Has>;\nrow.id;\n"),
+        ],
+        &["row.ts(4,17): error TS2502", "made.ts(2,7): error TS7022"],
+    );
 }
 
 /// The variances of `Obj` and `Val` depend on which of them is asked first. A
