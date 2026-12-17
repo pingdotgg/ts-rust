@@ -90,6 +90,7 @@ use crate::checker::store_stats::Stats;
 use crate::emitter::program_emit::PrintedFile;
 use crate::frontend::compiler::ImportGraph;
 use crate::gostd::slices::stable_sort_by;
+use crate::gostd::stack::{DEPTH_OF_JOB, begin_depth};
 
 /// Checks one file with a checker.
 pub(super) type Check = fn(&mut Checker, Node) -> Vec<Diagnostic>;
@@ -531,7 +532,7 @@ impl Pass {
     }
 
     fn run_jobs(&self, me: usize, check: Check) {
-        crate::gostd::stack::begin_depth();
+        begin_depth(DEPTH_OF_JOB);
         let more = 1..crate::fast_mode::store_workers();
         let mut more = with_checker_at(me, |checker| {
             checker.is_stopped = Some(OfThreads::clone(&self.stopped));

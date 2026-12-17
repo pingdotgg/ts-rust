@@ -38,6 +38,7 @@ use goport_cell::small::SmallVec;
 
 use crate::checker::shared_rules::OtherCreator;
 use crate::checker::store_stats::Stats;
+use crate::checker::tables::ObjectIds;
 use crate::prelude::*;
 use crate::program::{goes_before, line_before};
 use crate::switch::OfThreads;
@@ -1052,6 +1053,29 @@ impl Checker {
         size
     }
 
+    /// How many levels Go counts in `same` when it makes the types in the order
+    /// in which the checkers have made them here, at most. A recursion makes the
+    /// levels from the first to the last. But when each has a declaration, the
+    /// last can be the first.
+    fn levels_in_seen_order(same: &[TypeId]) -> usize {
+        // What the nearest types say that one checker has made.
+        let mut is_older = vec![None; same.len()];
+        for distance in 1..same.len() {
+            for i in distance..same.len() {
+                let [above, t] = [same[i - distance], same[i]].map(TypeId::number);
+                if let Some(before) = ObjectIds::is_before(t, above) {
+                    for step in &mut is_older[i - distance + 1..=i] {
+                        step.get_or_insert(before);
+                    }
+                }
+            }
+        }
+        is_older
+            .iter()
+            .filter(|&&older| older != Some(true))
+            .count()
+    }
+
     // ── Go `isDeeplyNestedType` ───────────────────────────────────────
 
     /// The types up to this number count in `isDeeplyNestedType` also when they
@@ -1224,7 +1248,7 @@ impl Checker {
             Nesting::No
         } else if highest < max_depth + MORE_LEVELS {
             Nesting::Unsure
-        } else if self.is_growing(same) {
+        } else if self.is_growing(same) && Self::levels_in_seen_order(same) >= max_depth {
             // Each order cuts this at some level, and nothing until here
             // depends on the level.
             Nesting::Yes
