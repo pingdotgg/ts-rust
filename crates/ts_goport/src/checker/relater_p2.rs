@@ -61,7 +61,7 @@ pub(crate) struct OpenVariances {
     /// `Checker::is_right_variance` runs.
     is_round: bool,
     /// The marker types that the open computations have compared, and when
-    /// (`Checker::keep_first_flags`).
+    /// (`Checker::knows_markers`).
     compared: Vec<(Time, RelationKey)>,
     /// How often a circle has asked for its own variances.
     own_asks: u32,
@@ -1461,13 +1461,13 @@ impl Checker {
                         return c.is_type_assignable_to(source, target);
                     }
                     let (flags, asks) = (c.reliability_flags, c.open_variances.own_asks);
-                    if c.open_variances.is_round {
-                        c.forget_known_markers(source, target);
-                    }
+                    let state = IntersectionState::NONE;
+                    let (key, _) = c.get_relation_key(source, target, state, false, false);
+                    let is_known = c.knows_markers(key);
                     c.open_variances.order = order;
                     let is_assignable = c.is_type_assignable_to(source, target);
                     c.open_variances.order = None;
-                    c.keep_first_flags(source, target, flags);
+                    c.settle_flags(key, is_known, flags);
                     c.open_variances.can_lose_flags |=
                         has_flags && c.open_variances.own_asks != asks;
                     has_flags |= c.reliability_flags != RelationComparisonResult::NONE;
@@ -1521,38 +1521,40 @@ impl Checker {
         variances
     }
 
-    /// `compute_variances` has compared two marker types, with `flags` before it.
+    /// Does Go have a result for the marker types `key`, before `compute_variances`
+    /// compares them? Then the variances do not get its flags. A circle that starts
+    /// again at its smallest type finds the results of its first start.
     ///
-    /// Go gets the flags of the result only when it compares the types. A circle
-    /// that starts again at its smallest type finds the results of its first start,
-    /// and its variances are without these flags. In a store the first comparison
-    /// can find a result, too: of another job, or of a computation that is lost.
-    fn keep_first_flags(
-        &mut self,
-        source: TypeId,
-        target: TypeId,
-        flags: RelationComparisonResult,
-    ) {
-        let state = IntersectionState::NONE;
-        let (key, _) = self.get_relation_key(source, target, state, false, false);
-        if self.open_variances.compared.iter().any(|it| it.1 == key) {
+    /// In a store a result can also be of another job, or of a computation that is
+    /// lost. Go does not have that one.
+    fn knows_markers(&mut self, key: RelationKey) -> bool {
+        let slot = Related(RelationKind::Assignable, key);
+        if self.open_variances.is_round {
+            // `Repo<B, T>` has the key of the marker type `Repo<A, T>`. An older
+            // comparison of this round has compared it with the variances that the
+            // round has to prove.
+            self.clear(slot);
+            return false;
+        }
+        let compared = &self.open_variances.compared;
+        self.get_private(slot) != RelationComparisonResult::NONE
+            || compared.iter().any(|it| it.1 == key)
+                && self.get(slot) != RelationComparisonResult::NONE
+    }
+
+    /// `compute_variances` has compared the marker types `key`, with `flags` before it.
+    fn settle_flags(&mut self, key: RelationKey, is_known: bool, flags: RelationComparisonResult) {
+        if is_known {
             self.reliability_flags = flags;
             return;
         }
         let result = self.related(RelationKind::Assignable, key);
-        self.reliability_flags |= result & RelationComparisonResult::REPORTS_MASK;
-        let time = self.now();
-        self.open_variances.compared.push((time, key));
-    }
-
-    /// A round of a proof compares two marker types. An older comparison of this
-    /// round can have found their result with the variances that it has to prove:
-    /// `Repo<B, T>` has the same relation key as the marker type `Repo<A, T>`. In Go
-    /// they are open then, and an open answer leaves no result.
-    fn forget_known_markers(&mut self, source: TypeId, target: TypeId) {
-        let state = IntersectionState::NONE;
-        let (key, _) = self.get_relation_key(source, target, state, false, false);
-        self.clear(Related(RelationKind::Assignable, key));
+        // An open answer leaves no result. The next comparison gets the flags, too.
+        if result != RelationComparisonResult::NONE {
+            self.reliability_flags |= result & RelationComparisonResult::REPORTS_MASK;
+            let time = self.now();
+            self.open_variances.compared.push((time, key));
+        }
     }
 
     /// A computation of a store reads the variances of `symbol` while they are
