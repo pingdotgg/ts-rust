@@ -1078,6 +1078,23 @@ export function open(from: { sort: SortOf<User> }): Page<string> { return from; 
     assert!(text.starts_with("page.ts(7,68): error TS2322:"), "{text}");
 }
 
+/// The array of `Flags<T[]>` has no type variables, but the mapped type had
+/// some. So Go makes a new union for `Flag`, with this name.
+#[test]
+fn a_union_with_a_mapped_array_gets_the_name_of_its_alias() {
+    let lib = "type Flags<A extends unknown[]> = { [K in keyof A]: { on: boolean } };
+export type FlagsOf<T> = {} extends {} ? Flags<T[]> | null : never;
+";
+    let main = "import type { FlagsOf } from './lib';
+type Flag = FlagsOf<number>;
+declare const flag: Flag;
+export const text: string = flag;
+";
+    let files = [("lib.ts", lib), ("main.ts", main)];
+    let text = text_in_each_order("mapped", &files, &["main.ts"], "4");
+    assert!(text.contains("Type 'Flag' is not assignable"), "{text}");
+}
+
 /// `index.ts` gives `ApiModules` a second symbol. Go adds the member with the
 /// computed name to the symbol that is asked first. (The packages of
 /// `@reduxjs/toolkit` have this form.)
