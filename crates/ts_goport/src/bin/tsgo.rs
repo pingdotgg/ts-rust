@@ -403,9 +403,11 @@ fn ignored_at_start(signal: i32) -> bool {
 /// would kill the worker, and a launcher that is pid 1 would not get SIGHUP
 /// at all (`end_by_signal`).
 /// An exec keeps an ignored signal but gives a caught one its default action.
-/// So the thread takes SIGHUP, and a SIGINT that was ignored at start, only
-/// after the worker has started: the worker then sees the caller's action
-/// (`ignored_at_start`).
+/// So the thread takes a SIGINT that was ignored at start only after the worker
+/// has started, and never a SIGHUP that was: the worker then sees the caller's
+/// action (`ignored_at_start`). The others are taken before the worker starts.
+/// The worker can write output before this thread runs, and a signal that comes
+/// then must not find the default action (a pid 1 would lose it).
 /// `launch` calls it before it starts the worker and sends the worker's pid
 /// to the returned sender; a signal that comes first waits for it. When no
 /// worker starts, `launch` drops the sender and the thread ends.
@@ -421,9 +423,9 @@ fn ignored_at_start(signal: i32) -> bool {
 #[cfg(target_os = "linux")]
 fn forward_signals() -> Option<goport_cell::channel::Sender<rustix::process::Pid>> {
     let thrown = GO_THROWN.iter().map(|(signal, _)| signal.as_raw());
-    let int = (!ignored_at_start(SIGINT)).then_some(SIGINT);
-    let mut signals =
-        signal_hook::iterator::Signals::new(thrown.chain([SIGTERM]).chain(int)).ok()?;
+    let others = [SIGTERM, SIGHUP, SIGINT].into_iter();
+    let taken = thrown.chain(others.filter(|&signal| !ignored_at_start(signal)));
+    let mut signals = signal_hook::iterator::Signals::new(taken).ok()?;
     let (send, receive) = goport_cell::channel::channel();
     ts_goport::core::GoThread::new()
         .name("forward-signals".to_string())
@@ -433,9 +435,6 @@ fn forward_signals() -> Option<goport_cell::channel::Sender<rustix::process::Pid
             };
             // The worker has started.
             let limit = own_proc().then(|| Instant::now() + HOLD_LIMIT);
-            if !ignored_at_start(SIGHUP) {
-                let _ = signals.add_signal(SIGHUP);
-            }
             let _ = signals.add_signal(SIGINT);
             // The signals that wait, in the order they came, each once.
             let mut held: Vec<rustix::process::Signal> = Vec::new();
@@ -521,10 +520,9 @@ fn caught(
 #[cfg(target_os = "linux")]
 const HOLD_LIMIT: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// Gives SIGINT, SIGTERM and the signals that Go throws (`GO_THROWN`) their
-/// default actions back when `launch` starts no worker after
-/// `forward_signals` took them: dropping its `Signals` removes their
-/// actions, not their handlers, so they would do nothing until the run
+/// Gives the signals that `forward_signals` took their default actions back
+/// when `launch` starts no worker after that: dropping its `Signals` removes
+/// their actions, not their handlers, so they would do nothing until the run
 /// sets its own handlers. A run that never was a launcher has the default
 /// actions there. Each one does its default action while `DEFAULT_ACTIONS`
 /// is set (`register_conditional_default`); `go_runtime_start` clears it once
@@ -541,7 +539,8 @@ fn restore_default_actions() {
     }
     let set = DEFAULT_ACTIONS.get_or_init(|| Arc::new(AtomicBool::new(true)));
     let thrown = GO_THROWN.iter().map(|(signal, _)| signal.as_raw());
-    for signal in thrown.chain([SIGINT, SIGTERM]) {
+    let hup = (!ignored_at_start(SIGHUP)).then_some(SIGHUP);
+    for signal in thrown.chain([SIGINT, SIGTERM]).chain(hup) {
         let _ = signal_hook::flag::register_conditional_default(signal, set.clone());
     }
 }

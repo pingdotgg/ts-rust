@@ -776,9 +776,10 @@ process (bin/tsgo.rs `unblock_go_signals`, `go_runtime_start`).
   the goroutines; the port exits 2 as with the default setting.
 - The launcher (`launch`) drops the same signals and sends SIGINT,
   SIGTERM, SIGHUP and the thrown signals on to its worker. It takes
-  SIGHUP only after the worker has started, so the worker gets the
-  caller's action for it (an exec keeps an ignored signal and gives a
-  caught one its default action). When a signal ends the worker, the
+  them before the worker starts, but not a SIGHUP or SIGINT that the
+  caller ignored, so the worker gets the caller's action for these (an
+  exec keeps an ignored signal and gives a caught one its default
+  action). When a signal ends the worker, the
   launcher ends by the same signal (a pid 1 exits 128 + N). The worker
   gets no environment variable and no file descriptor from the launcher,
   so its children get none: its `arg0` names the launcher, and at exit it
@@ -819,7 +820,7 @@ process (bin/tsgo.rs `unblock_go_signals`, `go_runtime_start`).
     launcher takes the code from the worker's exit, which waits for the
     worker's memory to unmap.
   - When the worker cannot start, the launcher runs the work itself.
-    SIGINT, SIGTERM, SIGQUIT and SIGSYS get their default actions back
+    SIGINT, SIGTERM, SIGHUP, SIGQUIT and SIGSYS get their default actions back
     until the run sets its own handlers, as in a run that never was a
     launcher. PORT: SIGSTKFLT does nothing there (signal-hook has no
     default action for it). In a pid 1 they do nothing there, as their
