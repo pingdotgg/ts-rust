@@ -795,6 +795,10 @@ pub trait RegistryCloneHost: module::ResolutionHost {
     fn get_package_json(&self, file_name: &str) -> Option<Arc<packagejson::InfoCacheEntry>>;
     fn get_source_file(&self, file_name: &str, path: &tspath::Path) -> Node;
     fn dispose(&self);
+    /// A build of the whole node_modules bucket of `directory` is complete: it
+    /// read each file of each package of the bucket.
+    // PORT: not in Go (see `AutoImportRegistryCloneHost::dispose`).
+    fn note_full_build(&self, _directory: &tspath::Path) {}
 }
 
 // Go: ls/autoimport/registry.go:509 registryBuilder
@@ -1102,10 +1106,6 @@ impl RegistryBuilder {
     // Go: ls/autoimport/registry.go:713 markBucketsDirty
     // PORT: Go ranges over the clean-bucket maps while deleting the current
     // key; the port ranges over a copy of the keys, which visits the same keys.
-    // PORT: Go takes a project bucket out of the clean ones after its first
-    // dirty file (registry.go:779). So of the files of one change only the
-    // first in the random order of a map is marked, and a later answer has the
-    // old exports of the others in some runs. Here each file is marked.
     pub fn mark_buckets_dirty(
         &self,
         change: &RegistryChange,
@@ -1817,6 +1817,12 @@ impl RegistryBuilder {
                         index.borrow_mut().insert_as_words(exp);
                     }
                 }
+            }
+        }
+
+        for (task, br) in node_modules_tasks.iter().zip(&all_results) {
+            if !task.is_update && br.err.is_none() {
+                self.host.note_full_build(&task.dir_path);
             }
         }
 

@@ -100,9 +100,8 @@ impl SnapshotHost {
     ) -> Rc<SourceFileLease> {
         let file_handle = new_cached_file_handle(&options.file_name, text.to_string());
         let key = new_parse_cache_key(&options, file_handle.hash(), script_kind);
-        // Not in Go: a new parse of a leased text is freeable also for a new
-        // path (the rule of `ast::freeable_path` keeps the first parse of a
-        // path), so the release of its last lease frees it.
+        // Not in Go: a new parse of a leased text is always freeable
+        // (`ast::freeable_path`), so the release of its last lease frees it.
         crate::ast::note_published_path(&key.options.path);
         // PORT: `acquire_bound` is Go `Acquire`, whose parse cache binds.
         let source_file = acquire_bound(&self.parse_cache, key.clone(), file_handle);

@@ -14,7 +14,8 @@ use crate::contentmapper;
 use crate::frontend::core_ext::{
     ensure_script_kind_from_file_name, get_script_kind_from_file_name,
 };
-use crate::frontend::module::{AheadAnswer, AheadCall, KeyList};
+use crate::frontend::module::{AheadAnswer, AheadCall, AheadPackageJson, KeyList};
+use crate::frontend::packagejson::InfoCache;
 use crate::frontend::parser;
 use std::cell::Cell;
 use std::sync::Arc;
@@ -259,12 +260,6 @@ impl compiler::CompilerHost for CompilerHost {
     // FS implements compiler.CompilerHost.
     fn fs(&self) -> Rc<dyn vfs::Fs> {
         self.source_fs.clone()
-    }
-
-    // PORT: not in Go (see `compiler::CompilerHost::without_fs_tracking`).
-    // The tracking comes back also when `f` panics (`SourceFS::without_tracking`).
-    fn without_fs_tracking(&self, f: &mut dyn FnMut()) {
-        self.source_fs.without_tracking(f);
     }
 
     // Go: project/compilerhost.go:86 compilerHost.GetCurrentDirectory (at 673a5f17d713; removed by ts#64159)
@@ -632,9 +627,11 @@ impl compiler::CompilerHost for CompilerHost {
         let accept = {
             let source_fs = self.source_fs.clone();
             let files = files.clone();
-            Rc::new(move |_answer: AheadAnswer<'_>, calls: &[AheadCall]| {
-                accept_ahead_answer(&source_fs, &files, &load, calls)
-            })
+            Rc::new(
+                move |_answer: AheadAnswer<'_>, calls: &[AheadCall], package_jsons: &InfoCache| {
+                    accept_ahead_answer(&source_fs, &files, &load, calls, package_jsons)
+                },
+            )
         };
         let keys = self.resolution_keys.clone();
         let scratch = cfg!(debug_assertions).then(|| {
@@ -707,7 +704,10 @@ impl compiler::CompilerHost for CompilerHost {
 /// - the calls of a package.json cache entry (`AheadCall::PackageJson`)
 ///   are checked and replayed once per load: the snapshot does not change
 ///   its answers during the load, and the replay notes the same paths
-///   again.
+///   again. The replay puts the entry in the package.json cache of the load,
+///   which the program keeps: Go's parse tasks fill that one cache
+///   (fileloader.go:209), and later questions to the program read it
+///   (program.go:198 `newResolver`).
 /// What `accept_ahead_answer` keeps during one load.
 struct AheadCheck {
     /// The snapshot's lookup cache (`SnapshotFSBuilder::cached_fs`).
@@ -745,6 +745,7 @@ fn accept_ahead_answer(
     files: &SnapshotFSBuilder,
     load: &AheadCheck,
     calls: &[AheadCall],
+    package_jsons: &InfoCache,
 ) -> bool {
     if !calls
         .iter()
@@ -753,7 +754,7 @@ fn accept_ahead_answer(
         return false;
     }
     for call in calls {
-        replay_ahead_call(source_fs, load, call);
+        replay_ahead_call(source_fs, load, call, package_jsons);
     }
     true
 }
@@ -822,6 +823,7 @@ fn check_ahead_call(
         AheadCall::PackageJson(group) => {
             load.groups.borrow().contains(&group_key(group))
                 || group
+                    .calls
                     .iter()
                     .all(|call| check_ahead_call(source_fs, files, load, call))
         }
@@ -833,7 +835,12 @@ fn check_ahead_call(
 }
 
 /// Notes the side effects of `call` (`accept_ahead_answer`).
-fn replay_ahead_call(source_fs: &SourceFS, load: &AheadCheck, call: &AheadCall) {
+fn replay_ahead_call(
+    source_fs: &SourceFS,
+    load: &AheadCheck,
+    call: &AheadCall,
+    package_jsons: &InfoCache,
+) {
     match call {
         // The call was noted only when the name was its path
         // (`resolve_ahead::AheadFs::note_call`).
@@ -847,21 +854,22 @@ fn replay_ahead_call(source_fs: &SourceFS, load: &AheadCheck, call: &AheadCall) 
         | AheadCall::Read { .. } => {}
         AheadCall::PackageJson(group) => {
             if load.groups.borrow_mut().insert(group_key(group)) {
-                for call in group.iter() {
-                    replay_ahead_call(source_fs, load, call);
+                for call in &group.calls {
+                    replay_ahead_call(source_fs, load, call, package_jsons);
                 }
+                package_jsons.add_ahead(&group.key, &group.entry);
             }
         }
         AheadCall::Shared(call) => {
             if load.groups.borrow_mut().insert(shared_key(call)) {
-                replay_ahead_call(source_fs, load, call);
+                replay_ahead_call(source_fs, load, call, package_jsons);
             }
         }
     }
 }
 
-fn group_key(group: &Arc<[AheadCall]>) -> usize {
-    Arc::as_ptr(group).cast::<AheadCall>() as usize
+fn group_key(group: &Arc<AheadPackageJson>) -> usize {
+    Arc::as_ptr(group) as usize
 }
 
 fn shared_key(call: &Arc<AheadCall>) -> usize {

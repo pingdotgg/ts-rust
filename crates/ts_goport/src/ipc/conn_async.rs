@@ -11,7 +11,7 @@
 //! goroutines allow. So the responses can come in a different order than
 //! in Go.
 //!
-//! PORT: the reads have two forms.
+//! PORT: the reads have three forms.
 //! - With `read_on_thread` (`--api --async`), `run` reads on a thread of
 //!   its own, as Go's `Run` goroutine reads: it checks `ctx` before each
 //!   read (Go :83), so it reads exactly 1 message after `ctx` is done. The
@@ -49,6 +49,9 @@
 //!   deferred function of `Run` closes the pending calls, the call returns
 //!   `terminal`, and the panic leaves `run` once that handler returns (Go's
 //!   deferred function waits for the handlers).
+//! - With `run_turn` (an API connection of the LSP server), a thread of the
+//!   owner reads, and the owner gives each message to `run_turn`. Only a
+//!   `call` reads on the dispatch thread, as in the second form.
 
 use crate::ipc::prelude::*;
 
@@ -219,12 +222,45 @@ impl AsyncConn {
         };
         deferred.err = result.as_ref().err().cloned();
         drop(deferred);
-        let request_err = self.request_errors.borrow_mut().take();
-        if let Some(request_err) = request_err {
-            result = Err(errors::join([result.err(), Some(request_err)])
-                .expect("the request error is non-nil"));
-        }
+        self.join_request_error(&mut result);
         result
+    }
+
+    /// PORT: not in Go. One turn of `run`, for an owner that reads the
+    /// messages itself and has other work on this thread between them: the LSP
+    /// server has one dispatch thread for all its connections. It handles the
+    /// message that the owner read (`None`: a `call` took it). `Some`: the read
+    /// loop ended with this result, and the owner cancels `ctx` (Go
+    /// `cancelHandlers`). A panic is one of Go's `Run`: the owner then calls
+    /// `close_pending_calls`.
+    pub fn run_turn(
+        &self,
+        ctx: &Context,
+        read: Option<Result<Message, GoError>>,
+    ) -> Option<Result<(), GoError>> {
+        self.running.set(true);
+        let mut result = match read {
+            Some(Err(err)) => read_loop_result(err),
+            read => {
+                if let Some(Ok(msg)) = read {
+                    self.dispatch(ctx, msg, None);
+                }
+                self.loop_end(ctx)?
+            }
+        };
+        self.close_pending_calls(result.as_ref().err());
+        self.join_request_error(&mut result);
+        Some(result)
+    }
+
+    /// The end of the deferred function of Go `Run`: the error of a request
+    /// goes to the result.
+    fn join_request_error(&self, result: &mut Result<(), GoError>) {
+        if let Some(request_err) = self.request_errors.borrow_mut().take() {
+            let err = std::mem::replace(result, Ok(())).err();
+            *result =
+                Err(errors::join([err, Some(request_err)]).expect("the request error is non-nil"));
+        }
     }
 
     /// The loop of Go `Run`, without its deferred function. Requests and
@@ -232,18 +268,7 @@ impl AsyncConn {
     fn run_loop(&self, ctx: &Context, handler_ctx: &Context) -> Result<(), GoError> {
         self.running.set(true);
         loop {
-            // PORT: a read in `call` panicked. Go's `Run` panicked at that
-            // read, before it checked `ctx` again.
-            if let Some(payload) = self.read_panic.take() {
-                resume_unwind(payload);
-            }
-            if let Some(err) = ctx.err() {
-                return Err(err);
-            }
-
-            // PORT: when a read in `call` ended the read loop, there is
-            // nothing more to read.
-            if let Some(end) = self.read_loop_end.borrow().clone() {
+            if let Some(end) = self.loop_end(ctx) {
                 return end;
             }
             let result = self.protocol.borrow_mut().read_message();
@@ -254,6 +279,21 @@ impl AsyncConn {
 
             self.dispatch(handler_ctx, msg, None);
         }
+    }
+
+    /// The end of the loop of Go `Run` before its next read, if it ends there.
+    fn loop_end(&self, ctx: &Context) -> Option<Result<(), GoError>> {
+        // PORT: a read in `call` panicked. Go's `Run` panicked at that read,
+        // before it checked `ctx` again.
+        if let Some(payload) = self.read_panic.take() {
+            resume_unwind(payload);
+        }
+        if let Some(err) = ctx.err() {
+            return Some(Err(err));
+        }
+        // PORT: when a read in `call` ended the read loop, there is nothing
+        // more to read.
+        self.read_loop_end.borrow().clone()
     }
 
     /// The loop of Go `Run` when `run` reads on its thread: the dispatch
@@ -388,7 +428,7 @@ impl AsyncConn {
     // PORT: Go closes each pending response channel, and the `Call` that
     // waits on it returns `terminal`. Here a call whose entry is gone
     // without a response returns `terminal` when it looks again.
-    fn close_pending_calls(&self, run_err: Option<&GoError>) {
+    pub fn close_pending_calls(&self, run_err: Option<&GoError>) {
         self.record_terminal_error_locked(run_err);
         self.close_pending_calls_locked();
     }

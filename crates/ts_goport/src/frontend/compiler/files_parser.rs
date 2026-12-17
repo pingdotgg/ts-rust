@@ -2230,8 +2230,8 @@ struct PrefetchQueue {
     /// (`PrefetchJob::cached`), unless the cached parse does not fit the
     /// job's options (`CachedFile::fits`).
     cached: FxHashMap<String, CachedFile>,
-    /// The paths whose new parse is freeable (`ast::freeable_path`, which
-    /// reads the state of the loading thread). Empty in the CLI.
+    /// The `ast::published_paths` of the loading thread: a new parse of
+    /// them is freeable, as `ast::freeable_path` says. Empty in the CLI.
     freeable: Arc<FxHashSet<String>>,
     /// The source files of the project references whose output `.d.ts`
     /// file the loader loads in their place, by source file name, and the
@@ -2275,7 +2275,8 @@ impl PrefetchQueue {
                 mapped.is_none() && cached.fits(|| opts.external_module_indicator_options)
             })
             .map(|cached| cached.file.clone());
-        let freeable = !self.freeable.is_empty() && self.freeable.contains(&*opts.path);
+        let freeable = crate::ast::frees_first_parse(&opts.path)
+            || !self.freeable.is_empty() && self.freeable.contains(&*opts.path);
         let job = Arc::new(PrefetchJob {
             cached,
             freeable,

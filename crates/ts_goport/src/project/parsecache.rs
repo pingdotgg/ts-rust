@@ -110,7 +110,13 @@ pub fn new_parse_cache(options: RefCountCacheOptions) -> Rc<ParseCache> {
             // holder (`ast/file_version.rs`).
             let path = &key.options.path;
             let freeable = crate::ast::freeable_path(path);
-            let _freeable = freeable.then(crate::ast::enter_freeable_parse);
+            let _freeable = freeable.then(|| {
+                if fh.is_overlay() {
+                    crate::ast::enter_edited_parse()
+                } else {
+                    crate::ast::enter_freeable_parse()
+                }
+            });
             crate::ast::note_published_path(path);
             let content = fh.content();
             // PORT: during a program load a parse worker (`FilesParser`

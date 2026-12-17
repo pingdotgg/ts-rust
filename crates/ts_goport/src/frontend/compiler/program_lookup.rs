@@ -375,11 +375,7 @@ impl NewProgram {
     fn collect_package_names(&self) -> &PackageNamesInfo {
         self.package_names.get_value(|| {
             let mut package_names = PackageNamesInfo::default();
-            let resolver = self
-                .processed_files
-                .resolver
-                .as_ref()
-                .expect("program has a resolver");
+            let resolver = self.new_resolver();
             for file in self.processed_files.files.iter() {
                 if self.is_source_file_default_library(file.path())
                     || self.is_source_file_from_external_library(file)
@@ -497,21 +493,11 @@ impl NewProgram {
             .clone()
     }
 
-    /// The symlink cache when the program has computed it (Go
-    /// `knownSymlinks.initialized`).
-    pub fn symlink_cache_if_built(&self) -> Option<Arc<KnownSymlinks>> {
-        self.known_symlinks.get().cloned()
-    }
-
     /// The value that Go `GetSymlinkCache` computes on first use, without
     /// storing it in the program.
-    // Go: program.go:2344 (the getValue callback)
+    // Go: program.go:2617 (the getValue callback)
     pub fn build_symlink_cache(&self) -> KnownSymlinks {
-        let resolver = self
-            .processed_files
-            .resolver
-            .as_ref()
-            .expect("program has a resolver");
+        let resolver = self.new_resolver();
         self.symlink_cache_seed().finish(|dep, package_json_name| {
             resolver.resolve_package_directory(
                 dep,
