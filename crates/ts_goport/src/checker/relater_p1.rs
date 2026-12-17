@@ -1973,11 +1973,11 @@ impl Checker {
             return false;
         }
         let mut diagnostic = diags.swap_remove(0);
-        let mut property_name = String::new();
+        let mut property_name = Name::EMPTY;
         let mut target_prop = SymbolId::NIL;
         if self.is_type_usable_as_property_name(name_type) {
-            property_name = self.get_property_name_from_type(name_type);
-            target_prop = self.get_property_of_type(target, &property_name);
+            property_name = self.get_property_name_from_type_as_name(name_type);
+            target_prop = self.get_property_of_type(target, property_name);
         }
         let mut issued_elaboration = false;
         if target_prop.is_nil() {
@@ -2011,10 +2011,13 @@ impl Checker {
             } else {
                 target_symbol.declarations()[0]
             };
-            if property_name.is_empty() || name_type.flags().intersects(TypeFlags::UNIQUE_ES_SYMBOL)
+            let property_name = if property_name.is_empty()
+                || name_type.flags().intersects(TypeFlags::UNIQUE_ES_SYMBOL)
             {
-                property_name = self.type_to_string(name_type);
-            }
+                self.type_to_string(name_type)
+            } else {
+                self.go_name(property_name).into_owned()
+            };
             if !is_source_file_default_library(
                 &source_file_info(get_source_file_of_node(target_node)).path(),
             ) {
