@@ -731,6 +731,51 @@ export function open() {
     assert_eq!(text_in_each_order("finally", &files, &["b.ts"], "16"), "");
 }
 
+/// The types that a walk leaves in an open loop stay in a checker of Go. So they are
+/// the ones of the first file that asks: `run.ts` itself, or `use.ts` when `run.ts`
+/// imports it.
+#[test]
+fn the_first_file_in_a_loop_decides_its_types() {
+    let run = "export interface Idle { kind: 'idle' }
+export interface Busy { kind: 'busy' }
+export interface Done { kind: 'done' }
+export type State = Idle | Busy | Done;
+type Next<T> = T extends Idle ? Busy : T extends Busy ? Done | Idle : Idle;
+declare function next<T>(state: T): Next<T>;
+declare function queue<T>(state: T): T[];
+declare function isIdle(state: unknown): state is Idle;
+declare const idle: Idle;
+declare const first: State;
+export function run(count: number) {
+    let seen;
+    seen = first;
+    let state: State = idle;
+    seen = next(state);
+    while (count-- > 0) {
+        for (const each of queue(seen)) {
+            seen = each;
+            if (!isIdle(seen)) state = next<typeof state>(state);
+        }
+    }
+    return [seen, state];
+}
+";
+    let asks = "import { run } from './run';\nexport const states: string = run(2);\n";
+    let args = ["run.ts", "use.ts", "--checkers", "1"];
+    let files = [("run.ts", run), ("use.ts", asks)];
+    let text = text_in_each_order("loop-walked", &files, &args, "1");
+    let own = "use.ts(2,14): error TS2322: Type '(Busy | Idle)[]' is not";
+    assert!(text.contains(own), "{text}");
+
+    let run =
+        format!("import type {{ Mode }} from './use';\nexport const mode: Mode = run(1);\n{run}");
+    let asks = format!("{asks}export type Mode = string;\n");
+    let files = [("run.ts", &*run), ("use.ts", &*asks)];
+    let text = text_in_each_order("loop-asked", &files, &args, "1");
+    let of_use = "run.ts(2,14): error TS2322: Type 'State[]' is not";
+    assert!(text.contains(of_use), "{text}");
+}
+
 /// Go gives the names of a pattern the type of the default value. It gives them the
 /// wider type of the parameter only when the same checker has asked for that before.
 /// Here `b.ts` asks for it, and its checker can be the first one in the store. In

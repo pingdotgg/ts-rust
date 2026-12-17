@@ -1435,7 +1435,7 @@ impl Checker {
             };
         }
         if self.frames.values.is_from_loop() {
-            self.never_final();
+            self.keep_from_loop();
         }
         self.close_inference_contexts(self.frames.values.start());
         // Another thread was faster. A computation of the same slot inside of
@@ -2399,6 +2399,20 @@ impl Checker {
         }
     }
 
+    /// The caller keeps a value that has read an open loop. In Go it stays, too:
+    /// the first file that walks the loops of a file decides what the later files
+    /// of its checker find there. `current_node` is in the file of the loop: only
+    /// an expression reads one.
+    #[cold]
+    #[inline(never)]
+    fn keep_from_loop(&self) {
+        let (file, node) = (self.job_order.file, self.current_node);
+        if file.is_some() && node.is_some() {
+            self.note_first((get_source_file_of_node(node), "loops"), file);
+        }
+        self.never_final();
+    }
+
     /// The running computation has stopped at a limit, or its result is right
     /// for this checker only.
     #[inline]
@@ -2616,7 +2630,7 @@ impl Checker {
             return either(self.publish_one(slot, value, None));
         }
         if self.frames.values.is_from_loop() {
-            self.never_final();
+            self.keep_from_loop();
         }
         // Another thread was faster, or a computation inside of this one. The
         // caller can take that value, because nobody has seen the own one.
