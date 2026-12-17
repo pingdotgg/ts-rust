@@ -1,5 +1,6 @@
 //! Port of checker/symbolaccessibility.go.
 
+use crate::checker::costs::ForMemo;
 use crate::prelude::*;
 use crate::printer::{SymbolAccessibility, SymbolAccessibilityResult};
 
@@ -253,13 +254,14 @@ impl Checker {
         // PORT: Go keys `extendedContainersByFile` by the node id of the file.
         // PORT: Go stores a nil slice under a key as "no entry" (`existing != nil`).
         // An empty Vec here plays the same role.
-        if let Some(existing) = self
+        if let Some((existing, made_for)) = self
             .symbol_container_links(symbol)
             .extended_containers_by_file
             .get(&containing_file)
+            .cloned()
         {
-            if !existing.is_empty() {
-                return existing.clone();
+            if !existing.is_empty() && self.read_from_memo(&made_for) {
+                return existing;
             }
         }
         let mut results: Vec<SymbolId> = Vec::new();
@@ -276,8 +278,10 @@ impl Checker {
             && !(keep_import_miss
                 && self
                     .alternative_module_import_misses
-                    .contains(&import_miss_key))
+                    .get(&import_miss_key)
+                    .is_some_and(|made_for| self.read_from_memo(made_for)))
         {
+            let mark = self.begin_for_memo();
             // Try to make an import using an import already in the enclosing file, if possible
             for import_ref in imports {
                 if node_is_synthesized(import_ref) {
@@ -303,32 +307,43 @@ impl Checker {
                 }
                 results.push(resolved_module);
             }
+            let made_for = self.end_for_memo(mark);
             if !results.is_empty() {
                 self.symbol_container_links(symbol)
                     .extended_containers_by_file
-                    .insert(lasting(containing_file), results.clone());
+                    .insert(lasting(containing_file), (results.clone(), made_for));
                 return results;
             }
             if keep_import_miss {
                 let _ = lasting(enclosing_declaration);
                 self.alternative_module_import_misses
-                    .insert(import_miss_key);
+                    .insert(import_miss_key, made_for);
             }
         }
 
-        if let Some(existing) = &self.symbol_container_links(symbol).extended_containers {
-            return existing.clone();
+        let existing = self
+            .symbol_container_links(symbol)
+            .extended_containers
+            .clone();
+        if let Some((existing, made_for)) = existing
+            && self.read_from_memo(&made_for)
+        {
+            return existing;
         }
+        let mark = self.begin_for_memo();
         // No results from files already being imported by this file - expand search (not location-specific, so cached)
         // ts#64469, Go N' symbolaccessibility.go:211
         let results = self.get_external_module_containers(symbol);
-        self.symbol_container_links(symbol).extended_containers = Some(results.clone());
+        let made_for = self.end_for_memo(mark);
+        self.symbol_container_links(symbol).extended_containers = Some((results.clone(), made_for));
         results
     }
 
     // Go: checker/symbolaccessibility.go:229 getExternalModuleContainers (ts#64469)
     pub fn get_external_module_containers(&mut self, symbol: SymbolId) -> Vec<SymbolId> {
-        if self.external_module_containers.is_none() {
+        // An index that another file has made can be of no use for this one.
+        let index = self.external_module_containers.as_ref();
+        if !index.is_some_and(|index| self.read_from_memo(&index.made_for)) {
             self.build_external_module_container_index();
         }
         let complete = self
@@ -373,7 +388,9 @@ impl Checker {
             complete: false,
             containers_by_target: FxHashMap::default(),
             module_order: FxHashMap::with_capacity_and_hasher(files.len(), Default::default()),
+            made_for: ForMemo::only(self.checking_file),
         }));
+        let mark = self.begin_for_memo();
         for file in files {
             if !is_external_module(file) {
                 continue;
@@ -393,7 +410,10 @@ impl Checker {
                     .add(target, container);
             }
         }
-        self.external_module_container_index().complete = true;
+        let made_for = self.end_for_memo(mark);
+        let index = self.external_module_container_index();
+        index.made_for = made_for;
+        index.complete = true;
     }
 
     // PORT: Go `c.externalModuleContainers` after the build set it.
@@ -690,14 +710,18 @@ impl Checker {
             location: first_relevant_location.id(),
             meaning: ctx.meaning,
         };
-        if let Some(existing) = self
+        let existing = self
             .symbol_container_links(ctx.symbol)
             .accessible_chain_cache
             .get(&link_key)
+            .cloned();
+        if let Some((existing, made_for)) = existing
+            && self.read_from_memo(&made_for)
         {
-            return existing.clone();
+            return existing;
         }
 
+        let mark = self.begin_for_memo();
         let mut result = Vec::new();
         self.some_symbol_table_in_scope(
             ctx.enclosing_declaration,
@@ -716,9 +740,10 @@ impl Checker {
                 false
             },
         );
+        let made_for = self.end_for_memo(mark);
         self.symbol_container_links(ctx.symbol)
             .accessible_chain_cache
-            .insert(link_key, result.clone());
+            .insert(link_key, (result.clone(), made_for));
         result
     }
 
@@ -1421,6 +1446,7 @@ pub struct ExternalModuleContainerIndex {
     pub complete: bool,
     pub containers_by_target: FxHashMap<SymbolId, Vec<SymbolId>>,
     pub module_order: FxHashMap<SymbolId, usize>,
+    pub made_for: ForMemo,
 }
 
 impl ExternalModuleContainerIndex {
