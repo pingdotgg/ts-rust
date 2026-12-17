@@ -306,15 +306,22 @@ pub(super) fn ask_backwards(checker: &mut Checker, file: Node) {
 }
 
 /// Checks `file` in the job of `checker` with another order of the types of other
-/// jobs (`Checker::order_is_open`).
-fn check_in_other_order(checker: &mut Checker, file: Node, check: Check) -> Vec<Diagnostic> {
+/// jobs (`Checker::order_is_open`). None when that needs a sign: a comparison of
+/// what it infers now depends on their order, too.
+fn check_in_other_order(
+    checker: &mut Checker,
+    file: Node,
+    check: Check,
+) -> Option<Vec<Diagnostic>> {
     let mut other = Box::new(checker.worker());
     other.is_stopped.clone_from(&checker.is_stopped);
     other.begin_file_in_other_order(file, checker);
     let others = &mut checker.job.outputs().others.0;
     others.push(other);
     let other = others.last_mut().expect("the new one");
-    with_lookups(|| check(other, file)).0
+    let diagnostics = with_lookups(|| check(other, file)).0;
+    let has_sign = other.has_sign() || other.job_order.own_order_decides.get();
+    (!has_sign).then_some(diagnostics)
 }
 
 /// One check of files by all checkers of a program.
@@ -397,8 +404,6 @@ struct State {
     next_look: usize,
     /// The files whose answer is the same in each order of open types.
     known_order: FxHashSet<usize>,
-    /// The files with an open order in the values of imports.
-    open_orders: Vec<(usize, Vec<usize>)>,
     /// The errors that jobs found in other files.
     later_errors: Vec<LaterError>,
     /// The files that have any (`Checker::note_first`).
@@ -653,25 +658,17 @@ impl Pass {
         self.works_after_check() && !source_file_info(file).is_declaration_file
     }
 
-    /// The order of types is open in the values of `imports`. False when file
-    /// `i` has to find out itself if that shows.
-    fn know_order(&self, i: usize, imports: FxHashSet<Node>) -> bool {
-        let mut state = self.lock();
-        let imports = imports.into_iter();
-        let imports: Vec<usize> = imports
-            .filter_map(|it| self.position[it.file_index()])
-            .collect();
-        let is_known = |import| state.known_order.contains(import);
-        if imports
-            .iter()
-            .any(|import| state.results[*import].is_some() && !is_known(import))
-        {
-            return false;
+    /// The order of types is open in the values of `imports`. Do their checks
+    /// answer it? Else a file that has these values has to find out itself if it
+    /// shows, also when an import is not checked yet.
+    fn know_order(&self, imports: &FxHashSet<Node>) -> bool {
+        if imports.is_empty() {
+            return true;
         }
-        if !imports.iter().all(is_known) {
-            state.open_orders.push((i, imports));
-        }
-        true
+        let state = self.lock();
+        let is_known = |import| state.known_order.contains(&import);
+        let mut imports = imports.iter();
+        imports.all(|it| self.position[it.file_index()].is_none_or(is_known))
     }
 
     fn name(&self, i: usize) -> &'static str {
@@ -684,6 +681,9 @@ impl Pass {
         checker.forget_signs();
         let (diagnostics, lookups) = with_lookups(|| check(checker, file));
         checker.end_restrictive_forms();
+        if checker.has_passed_last_level() {
+            checker.first_decides();
+        }
         let firsts = checker.job_order.firsts.take();
         let has_limit = checker.limit_decides.take();
         let own_order_decides = checker.job_order.own_order_decides.take();
@@ -692,7 +692,9 @@ impl Pass {
         has_sign |= checker.job_order.has_told.get();
         let open_imports = checker.job_order.open_imports.take();
         let by_order = checker.job_order.is_open_by_order.take();
-        let is_open = checker.has_open_order.take() || !self.know_order(i, open_imports);
+        let is_open = checker.has_open_order.take() || !self.know_order(&open_imports);
+        // Two checks have only two of the answers then.
+        has_sign |= checker.job_order.open_questions.take().len() > 1;
         let mut has_doubt = is_open && !has_sign;
         let has_private = checker.private_values() > 0;
         checker.tell_private_values();
@@ -734,13 +736,16 @@ impl Pass {
         if has_late_cycle && self.disagrees_with_others(i, &cycle_errors) {
             (has_late_cycle, order_shows) = (false, true);
         }
+        let mut order_prints = false;
         if has_doubt {
             // The outputs are of the types of one order.
-            has_doubt = self.emit.is_some()
-                || !is_equal(
-                    &check_in_other_order(checker, file, check),
-                    &checked.diagnostics,
-                );
+            has_doubt = self.emit.is_some();
+            if !has_doubt {
+                let other = check_in_other_order(checker, file, check);
+                let is_same = |other: &Vec<_>| is_equal(other, &checked.diagnostics);
+                order_prints = other.as_ref().is_some_and(|other| !is_same(other));
+                has_doubt = order_prints || other.is_none();
+            }
             has_sign = has_doubt;
         }
         has_sign |= has_late_cycle;
@@ -751,7 +756,7 @@ impl Pass {
             checked.own.retain(is_shown);
             checked.has_silent_error = checked.own.len() < count;
         }
-        let first = is_open.then(|| checked.diagnostics.clone());
+        let first = order_prints.then(|| checked.diagnostics.clone());
         // Before the file counts as checked (`State::open`).
         if has_sign {
             self.add_errors_for_others(i, checker.job.public_errors());
@@ -792,6 +797,7 @@ impl Pass {
         }
         #[cfg(debug_assertions)]
         self.recheck(checker, cause.is_some());
+        // When both orders print the same, a value can still be another one.
         let is_known = first.is_some_and(|first| is_equal(&first, &checked.diagnostics));
         // The later work of the file is for the checker that has its types.
         set_checker_of(file, me);
@@ -1331,11 +1337,6 @@ impl Pass {
                 if again.len() > count {
                     again.extend([job, file]);
                 }
-            }
-        }
-        for (file, imports) in std::mem::take(&mut state.open_orders) {
-            if !(imports.iter()).all(|import| state.known_order.contains(import)) {
-                again.insert(file);
             }
         }
         drop(state);
