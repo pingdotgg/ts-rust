@@ -123,8 +123,8 @@ has 119). tsc-rs does not have the newer ones yet. See the
 
 npm, pnpm and bun install only the platform package of your platform: `@tsc-rs/<os>-<arch>`. It gets two names,
 `@tsc-rs/typescript-<os>-<arch>` and `@typescript/typescript-<os>-<arch>`, because the versions of the VS Code extension
-look for one or the other. npm makes two copies of it, so this package then takes about 39 MB on the disk. With pnpm and
-bun it takes about 22 MB. The `typescript` package of the same version takes 35 MB. `tsc-rs` and this package use the same
+look for one or the other. npm makes two copies of it, so this package then takes about 40 MB on the disk. With pnpm and
+bun it takes about 20 MB. The `typescript` package of the same version takes 35 MB. `tsc-rs` and this package use the same
 platform packages.
 
 ## License
