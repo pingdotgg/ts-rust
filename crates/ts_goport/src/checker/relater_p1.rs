@@ -1528,6 +1528,7 @@ impl Checker {
         head_message: Option<&'static Message>,
         mut diagnostic_output: Option<&mut Vec<Diagnostic>>,
     ) -> bool {
+        self.job_order.decides_error.set((source, target));
         if self.is_type_related_to(source, target, relation) {
             return true;
         }
