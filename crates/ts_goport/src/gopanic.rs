@@ -755,6 +755,25 @@ mod tests {
         go_panic_lines(panic)
     }
 
+    #[test]
+    fn a_panic_in_a_drop_goes_on_at_the_end_of_the_catch() {
+        struct Guard;
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                in_drop(|| panic!("in a drop"));
+            }
+        }
+        let mut goes_on = false;
+        let result = catch(|| {
+            drop(Guard);
+            // Another catch does not take it.
+            goes_on = catch(|| ()).is_ok();
+        });
+        assert!(goes_on);
+        let payload = result.expect_err("the panic of the drop");
+        assert_eq!(payload.downcast_ref::<&str>(), Some(&"in a drop"));
+    }
+
     // The parts/ crates' sites print as before the crate split.
     #[test]
     fn go_site_file_drops_dir_dot_dot_pairs() {
