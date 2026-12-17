@@ -82,7 +82,7 @@ impl Release {
 impl Drop for Release {
     fn drop(&mut self) {
         if let Some(f) = self.0.take() {
-            f();
+            in_drop(f);
         }
     }
 }
@@ -335,7 +335,7 @@ impl Drop for ProgramGuard {
         });
         crate::core::set_thread_program(current);
         if !still_entered && !is_held(self.version) {
-            release_if_pending(self.version);
+            in_drop(|| release_if_pending(self.version));
         }
     }
 }
@@ -388,7 +388,7 @@ impl Drop for ProgramHold {
             last
         });
         if last && !is_entered(self.version) {
-            release_if_pending(self.version);
+            in_drop(|| release_if_pending(self.version));
         }
     }
 }

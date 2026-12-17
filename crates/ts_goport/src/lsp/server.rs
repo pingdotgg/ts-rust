@@ -2011,7 +2011,7 @@ impl Server {
             }));
         }
         let result = loop {
-            if let Err(err) = self.dispatch_next(&ctx, &lsp_exit) {
+            if let Err(err) = raise_kept(|| self.dispatch_next(&ctx, &lsp_exit)) {
                 break Err(err);
             }
         };
@@ -3115,7 +3115,7 @@ impl Server {
                 &req,
                 || Ok(()),
                 || {
-                    let resp = f(&s, &ctx)?;
+                    let resp = raise_kept(|| f(&s, &ctx))?;
                     if let Some(err) = ctx.err() {
                         return Err(err);
                     }
@@ -5170,9 +5170,9 @@ impl ipc::Protocol for ApiConnProtocol {
                 return msg;
             }
             if let Some(req) = server.shared.wait_during_api_call(&ctx, &self.inbox) {
-                let served = catch_unwind(AssertUnwindSafe(|| {
+                let served = catch(|| {
                     server.dispatch_request(&ctx, &lsp_exit, &Rc::new(req));
-                }));
+                });
                 if let Err(payload) = served {
                     *server.lsp_panic.borrow_mut() = Some(payload);
                 }

@@ -12,7 +12,6 @@ use crate::project::prelude::*;
 use crate::contentmapper;
 use crate::frontend::core_ext::ProjectReference;
 use std::cell::{Cell, OnceCell};
-use std::panic::AssertUnwindSafe;
 use std::time::Instant;
 
 // Go: project/snapshot.go:31 Snapshot
@@ -774,7 +773,7 @@ fn fmt_uris(uris: &[lsproto::DocumentUri]) -> String {
 impl Snapshot {
     // Go: project/snapshot.go:436 Clone
     // PORT: Go `Clone` is `clone_` (Rust `Clone::clone` copies a value).
-    // The deferred `recover()` is `catch_unwind` around the body
+    // The deferred `recover()` is `core::catch` around the body
     // (`clone_body`); the panic is logged and raised again, as in Go
     // (`go_repanic`: the runtime line ends with `[recovered, repanicked]`).
     pub fn clone_(
@@ -799,9 +798,8 @@ impl Snapshot {
         if store.options.logging_enabled
             && let Some(session_logger) = session_logger
         {
-            let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
-                self.clone_body(ctx, change, overlays, true, client.clone(), &mut logger)
-            }));
+            let result =
+                catch(|| self.clone_body(ctx, change, overlays, true, client.clone(), &mut logger));
             return match result {
                 Ok(new_snapshot) => new_snapshot,
                 Err(r) => {

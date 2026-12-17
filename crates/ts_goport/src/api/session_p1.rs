@@ -2194,7 +2194,7 @@ impl Session {
     }
 
     // Go: api/session.go handleBatchRequest (ts#63937)
-    // PORT: Go recovers a panic in a deferred function; `catch_unwind` covers
+    // PORT: Go recovers a panic in a deferred function; `core::catch` covers
     // the same call. Go `debug.Stack()` is the backtrace at the recover point.
     pub fn handle_batch_request(&self, ctx: &Context, request: &BatchRequest) -> BatchResponse {
         let mut response = BatchResponse {
@@ -2206,9 +2206,9 @@ impl Session {
             response.error = format!("{}: batchRequests cannot be nested", *ERR_INVALID_REQUEST);
             return response;
         }
-        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let outcome = catch(|| {
             ipc::Handler::handle_request(self, ctx, &request.method.0, request.params.clone())
-        }));
+        });
         match outcome {
             Ok(Ok(result)) => response.result = result,
             Ok(Err(err)) => response.error = err.error(),

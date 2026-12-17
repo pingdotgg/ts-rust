@@ -265,7 +265,7 @@ thread_local! {
 // stderr. The `goport` dev bin prints it with its port site.
 pub fn go_recover<R>(f: impl FnOnce() -> R) -> std::thread::Result<R> {
     GO_RECOVER_DEPTH.with(|depth| depth.set(depth.get() + 1));
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+    let result = catch(f);
     GO_RECOVER_DEPTH.with(|depth| depth.set(depth.get() - 1));
     result
 }
@@ -287,6 +287,42 @@ pub fn go_work_group_task<R>(f: impl FnOnce() -> R) -> R {
     } else {
         go_wait_group_task(f)
     }
+}
+
+thread_local! {
+    /// `Some` while this thread is in a `catch`: the panic that `in_drop`
+    /// kept for it.
+    static KEPT_PANIC: std::cell::Cell<Option<Option<Box<dyn std::any::Any + Send>>>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Runs `f`, the work of a `Drop` that can panic. The panic does not leave the
+/// drop, which would end the process at once in the release build
+/// (`-Zpanic-in-drop=abort`): it goes on at the end of the `catch` that the
+/// drop is in.
+pub fn in_drop(f: impl FnOnce()) {
+    if let Err(panic) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+        if KEPT_PANIC.take().is_none() {
+            std::panic::resume_unwind(panic);
+        }
+        KEPT_PANIC.set(Some(Some(panic)));
+    }
+}
+
+/// `catch_unwind` that also returns a panic that a drop in `f` kept
+/// (`in_drop`).
+pub fn catch<R>(f: impl FnOnce() -> R) -> std::thread::Result<R> {
+    let outer = KEPT_PANIC.replace(Some(None));
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+    match KEPT_PANIC.replace(outer) {
+        Some(Some(panic)) => Err(panic),
+        _ => result,
+    }
+}
+
+/// Runs `f`. A panic that a drop in `f` kept (`in_drop`) goes on at its end.
+pub fn raise_kept<R>(f: impl FnOnce() -> R) -> R {
+    catch(f).unwrap_or_else(|panic| std::panic::resume_unwind(panic))
 }
 
 /// The Go runtime when the OS refuses a new thread (runtime/os_linux.go
