@@ -121,9 +121,10 @@ changed some inputs, for all tools in the same way:
 ## Builds and watch mode
 
 **[modes.v.vcpu: not measured yet]** vCPUs (**[modes.v.cpu: not measured yet]**), **[modes.v.ram: not
-measured yet]**, **[modes.v.date: not measured yet]**, `tsc-rs` commit `**[modes.v.commit: not measured
-yet]**`, `tsrs` **[modes.v.tsrs: not measured yet]**, Bun **[modes.v.bun: not measured yet]**. The
-medians are in [README.md](../../README.md#builds-and-watch-mode).
+measured yet]**, **[modes.v.date: not measured yet]**, `tsc-rs` commit
+`**[modes.v.commit: not measured yet]**`, `tsrs` **[modes.v.tsrs: not measured yet]**, Bun
+**[modes.v.bun: not measured yet]**. The medians are in
+[README.md](../../README.md#builds-and-watch-mode).
 
 ### Fastest and slowest run in seconds
 

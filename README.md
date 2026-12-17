@@ -65,6 +65,7 @@ Everything below this was written by my LLMs, not me.
 
 > **Draft.** This page describes commit `a04476180`. The final numbers are not there yet. In this draft:
 >
+> - fast-open.md, programs: of commit `d1046ee0e`, not of commit a04476180
 > - platforms.txt is missing: only Linux x64 has a size (native.txt)
 > - tests.txt: FAIL: retained 186778, recovered 0, lost 0, absent 2, unrun 0, removedByMap 216, new names 6014 (0 failed)
 > - by hand: realtime.text
@@ -183,23 +184,33 @@ have not proved it. When `--fast` and a run without it do not agree, the run wit
   `2a5ef8dd5`, 2026-12-16). Each run had the errors of `tsc` 7.
 - On the 11 projects of [the benchmark](#benchmark-real-world-apps), 220 of 220 runs had the errors of
   `tsc` 7.
-- We have 205 small programs that were hard for an older build, from our own tests and from random
-  generators. Their types refer to each other in circles over several files, or they are very deep. The
-  default mode is right in all of them. They are too small for the shared store, so in this test a
-  switch turns it on. There, `--fast` gives a wrong answer in 2 of them, in some or all of 30 runs each.
+- We have 702 small programs that were hard for an older build, from our own tests and from random
+  generators (measured with commit `d1046ee0e`). In many of them, types refer to each other in circles
+  over several files, or are very deep. The default mode is right in all of them. Most are too small for
+  the shared store, so in this test a switch turns it on. There, `--fast` gives an answer that `tsc` 7
+  does not give in 34 of them, in some or all of 30 runs each. In 21 its text changes from run to run.
 
 **What is still wrong.** In rare programs `--fast` prints an error too many, loses an error, or prints
-another text of an error. In the programs that we know, types over several files need each other in
-circles. What we know about this build (2026-12-16):
+another text of an error. We know these cases in this build (2026-12-16). They come from random
+generators and from our own tests:
 
-- An error text can show a type guard as `boolean`. `tsc` 7 prints `value is string` there with 1 to 5
-  checkers, and `boolean` with 6 or more. The program has a type alias of a generic interface with a
-  type guard, and another file spreads a value of this type.
-- A correct program of 67 files got a false TS2367 ("this comparison appears to be unintentional") in 19
-  of 20 runs. A conditional type that needs itself through other files must be compared there. The
-  repair is in work.
-- About 1 of 3,000 to 6,000 very dense random programs got a false error. Such a program has five
-  generic types that need each other in circles.
+- A parameter with a binding pattern and a default value, when another file uses the function. An error
+  is lost, is false, or shows another type. Correct code can get an error, too:
+  `const size = ({ range = big ? tup : {} } = {}) => range` gets a false TS2322 when `tup` has a tuple
+  type.
+- JavaScript files whose functions and classes need the inferred types of each other in circles. An
+  error is lost or is false.
+- A tuple type alias whose elements need an interface that extends this alias. In some runs TS4110 is
+  lost, or TS2430 shows another type.
+- A comparison with a type like `Exclude<keyof T, symbol>`, when another file uses this type first.
+  TS2322 is lost.
+- Two chains of generic types that one file compares, when other files have compared parts of them.
+  TS2322 is there in place of TS2345.
+- Generic types that need each other in circles over several files. One of our programs got a false
+  TS2322 in 2 of 600 runs. About 1 of 3,000 to 6,000 very dense random programs got a false error.
+- The text of an error is different, and the error itself is right. It has the name of a type alias in
+  place of the type, or two properties in another order. For a type guard it can have `boolean`, where
+  `tsc` 7 prints `value is string` with 1 to 5 checkers, and `boolean` with 6 or more.
 
 Please report a program where the two modes do not agree.
 
@@ -248,8 +259,8 @@ Details:
 - It also works with emit, `--incremental`, `--composite`, `--watch` and the Effect rules.
 - The language server, the API and the WebAssembly module do not have it.
 - It starts one worker (a thread that checks files) for each hardware thread that the process can use,
-  at most 16. CPU affinity and cgroup limits count. A small program gets fewer workers. With `--checkers
-  N` it starts N.
+  at most 16. CPU affinity and cgroup limits count. A small program gets fewer workers. With
+  `--checkers N` it starts N.
 
 ## Other options for speed
 
