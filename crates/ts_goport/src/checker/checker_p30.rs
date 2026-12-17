@@ -2,6 +2,7 @@
 
 use super::checker_p32::as_strs;
 use crate::checker::job_order::ConstraintOfJob;
+use crate::checker::shared_rules::WORK_OF_ONE;
 use crate::diagnostics::Message;
 use crate::jsnum::Number;
 use crate::prelude::*;
@@ -49,6 +50,10 @@ struct ConstraintChain {
     first_note: usize,
     /// A note from before the chain decides what the open step gets.
     needs_order: bool,
+    /// The chain was cut at a type whose constraint another file has asked for.
+    is_open: bool,
+    /// It goes on there with that constraint.
+    takes_known: bool,
 }
 
 impl Checker {
@@ -913,8 +918,8 @@ impl Checker {
     #[inline]
     pub fn get_base_constraint_of_type(&mut self, t: TypeId) -> TypeId {
         if t.flags().intersects(BASE_CONSTRAINT_FLAGS) {
-            let resolved = self.get(t.as_constrained_type().resolved_base_constraint());
-            if resolved.is_some() && !self.is_constraint_noted(t) {
+            let (resolved, is_late) = self.known_base_constraint(t);
+            if resolved.is_some() && !is_late && !self.is_constraint_noted(t) {
                 if resolved != self.no_constraint_type && resolved != self.circular_constraint_type
                 {
                     return resolved;
@@ -967,8 +972,8 @@ impl Checker {
         if !has_base_constraint(t) {
             return (t, false);
         }
-        let known = self.get(t.resolved_base_constraint());
-        if known.is_some() && !self.is_constraint_noted(t) {
+        let (known, is_late) = self.known_base_constraint(t);
+        if known.is_some() && !is_late && !self.is_constraint_noted(t) {
             return (known, false);
         }
         let mut chain = ConstraintChain {
@@ -984,7 +989,53 @@ impl Checker {
         if (chain.deepest >= CUT || chain.needs_order) && self.has_frames() && is_small_program() {
             self.note_first(t.resolved_base_constraint(), constraint);
         }
+        if chain.is_open {
+            self.test_open_chain(t);
+        }
         (constraint, chain.needs_order)
+    }
+
+    /// Go has another base constraint of `t` when its checker has asked for the
+    /// constraint where the chain was cut. This job may have taken a value that
+    /// has asked for it. A sign when that changes the result.
+    #[cold]
+    #[inline(never)]
+    fn test_open_chain(&mut self, t: TypeId) {
+        // PERF: a trial in a trial would make each level cost twice.
+        if self.job_order.tries_constraint {
+            self.never_final();
+            self.job_order.trial_fails = true;
+            return;
+        }
+        let Some((_, own)) = self.job_order.constraints.find(t) else {
+            return;
+        };
+        let chain = ConstraintChain {
+            takes_known: true,
+            ..ConstraintChain::default()
+        };
+        if self.try_chain(t, chain).0 != own.constraint {
+            self.first_decides();
+        }
+    }
+
+    /// `get` of the base constraint of `t`, and if Go does not have this one here:
+    /// it comes from a constraint of a conditional type that this job does not get
+    /// (`Checker::has_late`). Then the job computes its own one.
+    #[inline(always)]
+    pub(super) fn known_base_constraint(&self, t: TypeId) -> (TypeId, bool) {
+        let slot = t.resolved_base_constraint();
+        let mut is_late = false;
+        let known = slot.look(self, |id| {
+            is_late = !self.job_order.looks_for_others && self.has_late(id.get().asks);
+            if !is_late {
+                self.read_cost(slot.code(), id);
+            }
+        });
+        match known {
+            Some(known) if known.is_some() => (known, is_late),
+            _ => (self.get(slot), false),
+        }
     }
 
     /// Does this job note that it reads the base constraint of `t`, which is
@@ -1020,15 +1071,15 @@ impl Checker {
         let level = chain.stack.len();
         if let Some((index, own)) = self.job_order.constraints.find(t) {
             // The note does not say what its value has read.
-            let _ = self.get(t.resolved_base_constraint());
+            let _ = self.known_base_constraint(t);
             let deepest = level + usize::from(own.depth);
             chain.deepest = chain.deepest.max(deepest);
             chain.needs_order |=
                 index < chain.first_note && (own.needs_order || deepest >= TESTED_LEVEL);
             return own.constraint;
         }
-        let known = self.get(t.resolved_base_constraint());
-        if known.is_some() {
+        let (known, is_late) = self.known_base_constraint(t);
+        if known.is_some() && !is_late {
             let depth = t.base_constraint_depth();
             let deepest = level + usize::from(depth);
             if deepest < TESTED_LEVEL && !self.job_order.has_own_constraints
@@ -1043,11 +1094,12 @@ impl Checker {
                 return known;
             }
         }
-        // A known value is made again only for its stack: it is in no cycle.
         let frame = known
             .is_nil()
             .then(|| self.begin_fact(t.resolved_base_constraint()));
-        if known.is_nil()
+        // A value that is made again only for its stack is in no cycle.
+        let is_new = known.is_nil() || is_late;
+        if is_new
             && !self.push_type_resolution(
                 TypeSystemEntity::Type(t),
                 TypeSystemPropertyName::RESOLVED_BASE_CONSTRAINT,
@@ -1060,16 +1112,14 @@ impl Checker {
         let needs_order = std::mem::take(&mut chain.needs_order);
         let mut constraint = self.base_constraint_from_next(t, chain);
         // The chain was cut below `t`. In Go it ends at `t` when `t` has a value.
-        if known.is_some() && constraint != known && self.is_on_way_of_known(t) {
+        if !is_new && constraint != known && self.is_on_way_of_known(t) {
             constraint = known;
             chain.deepest = level + usize::from(t.base_constraint_depth());
             chain.needs_order = true;
         }
         let depth = chain.deepest - level;
         chain.deepest = chain.deepest.max(deepest);
-        let is_for_job = constraint != known && (chain.needs_order || level > 0 && depth >= CUT);
-        chain.needs_order |= needs_order;
-        if known.is_nil() && !self.pop_type_resolution() {
+        if is_new && !self.pop_type_resolution() {
             if t.flags().intersects(TypeFlags::TYPE_PARAMETER) {
                 let error_node = self.get_constraint_declaration(t);
                 if error_node.is_some() {
@@ -1100,6 +1150,9 @@ impl Checker {
             }
             constraint = self.circular_constraint_type;
         }
+        chain.needs_order |= is_late && constraint != known;
+        let is_for_job = constraint != known && (chain.needs_order || level > 0 && depth >= CUT);
+        chain.needs_order |= needs_order;
         if self.shared_rules.depth {
             // A call can hide this run from the stack of resolutions, and then
             // `t` is asked for inside of itself. Go keeps the value of the inner
@@ -1120,16 +1173,35 @@ impl Checker {
                 return constraint;
             }
             // Before the value: other threads read both.
-            t.set_base_constraint_depth(depth.min(CUT) as u8);
+            t.raise_base_constraint_depth(depth.min(CUT) as u8);
         } else if depth >= CUT {
             // The value is for the start of this chain only.
             self.never_final();
         }
-        if self.get(t.resolved_base_constraint()).is_nil() {
-            return self.finish(frame, t.resolved_base_constraint(), constraint);
+        let slot = t.resolved_base_constraint();
+        let (faster, is_late) = self.known_base_constraint(t);
+        let result = if faster.is_nil() {
+            self.finish(frame, slot, constraint)
+        } else if is_late {
+            self.end(frame);
+            faster
+        } else {
+            self.end_known(frame, slot)
+        };
+        if result.is_nil() {
+            return constraint;
         }
-        let winner = self.end_known(frame, t.resolved_base_constraint());
-        if winner.is_some() { winner } else { constraint }
+        if self.shared_rules.depth
+            && result != constraint
+            && (is_late || usize::from(t.base_constraint_depth()) >= CUT)
+        {
+            // Another thread was faster. It has asked in another order, or its
+            // chain was cut, and this one was not.
+            self.note_constraint(t, constraint, depth, true);
+            chain.needs_order = true;
+            return constraint;
+        }
+        result
     }
 
     /// Go makes each constraint in this checker, also one that this job only read.
@@ -1184,7 +1256,7 @@ impl Checker {
         if self.shared_rules.alone {
             return;
         }
-        let mut known = self.get(t.resolved_base_constraint());
+        let (mut known, _) = self.known_base_constraint(t);
         // PERF: a trial in a trial would make each level cost twice.
         if known.is_nil()
             && self.has_frames()
@@ -1216,25 +1288,34 @@ impl Checker {
     /// job has asked for nothing else. Others can have it. Nil when that is not
     /// known.
     fn try_constraint_of_start(&mut self, t: TypeId) -> TypeId {
-        let constraints = std::mem::take(&mut self.job_order.constraints);
-        let has_own = std::mem::take(&mut self.job_order.has_own_constraints);
-        self.job_order.tries_constraint = true;
-        // What it finds on its way is right only for such a job.
-        let ((constraint, is_final), _) = self.try_out(|c| {
-            let constraint = c.base_constraint_in_chain(t, &mut ConstraintChain::default());
-            (constraint, !c.has_read_unfinished())
-        });
-        self.job_order.tries_constraint = false;
-        self.job_order.trial_fails = false;
-        self.job_order.constraints = constraints;
-        self.job_order.has_own_constraints = has_own;
+        let (constraint, is_final) = self.try_chain(t, ConstraintChain::default());
         if !is_final {
             self.job_order.vain_trials += 1;
             return TypeId::NIL;
         }
         // Before the value: other threads read both.
-        t.set_base_constraint_depth(CUT as u8);
+        t.raise_base_constraint_depth(CUT as u8);
         self.set_final(t.resolved_base_constraint(), constraint)
+    }
+
+    /// The base constraint of `t` for a job that has asked for nothing else, or
+    /// nil when that is not known, and if others can have it.
+    fn try_chain(&mut self, t: TypeId, mut chain: ConstraintChain) -> (TypeId, bool) {
+        let constraints = std::mem::take(&mut self.job_order.constraints);
+        let has_own = std::mem::take(&mut self.job_order.has_own_constraints);
+        self.job_order.tries_constraint = true;
+        // What it finds on its way is right only for such a job.
+        let (result, _) = self.try_out(|c| {
+            let constraint = c.base_constraint_in_chain(t, &mut chain);
+            (constraint, !c.has_read_unfinished())
+        });
+        self.job_order.tries_constraint = false;
+        self.job_order.constraints = constraints;
+        self.job_order.has_own_constraints = has_own;
+        if std::mem::take(&mut self.job_order.trial_fails) {
+            return (TypeId::NIL, false);
+        }
+        result
     }
 
     /// The base constraint of `t` or nil, which Go does not ask for here: a
@@ -1289,6 +1370,13 @@ impl Checker {
             }
             // More than `CUT` at each level above.
             chain.deepest = level + CUT;
+            if self.shared_rules.depth && !self.shared_rules.alone {
+                let known = self.look(t.resolved_base_constraint(), |_| ());
+                chain.is_open |= known.is_some();
+                if chain.takes_known && known.is_some() {
+                    return known;
+                }
+            }
             return self.no_constraint_type;
         }
         let simplified = self.get_simplified_type(t, false /*writing*/);
@@ -1399,12 +1487,12 @@ impl Checker {
             self.conditional_constraint_depth -= 1;
             let base = self.get_next_base_constraint(constraint, chain);
             // A checker of other files can have this one.
-            if self.has_other_constraint(t)
-                && self.ask_more(|c| {
+            let is_same = !self.has_other_constraint(t)
+                || self.find_for_others(WORK_OF_ONE, |c| {
                     let other = c.constraint_in_other_order(t);
-                    other.is_nil() || c.try_base_constraint(other) == base
-                }) != Some(true)
-            {
+                    other.is_nil() || c.base_constraint_for_others(other) == base
+                }) == Some(true);
+            if !is_same {
                 self.never_final();
             }
             return base;

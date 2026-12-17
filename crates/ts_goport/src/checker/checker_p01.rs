@@ -428,8 +428,11 @@ pub struct SymbolTableID(pub u64);
 pub struct ActiveMapperCache {
     pub plain: ClearMap<TypeId, TypeId>,
     pub aliased: ClearMap<CacheHashKey, TypeId>,
-    /// The oldest unfinished state that a value depends on.
+    /// The oldest unfinished state that a value depends on, or `ASKED`.
     pub low: Time,
+    /// The first `Checker::asks_until` of its values. Only for a `low` that is
+    /// not `FINAL`.
+    pub asked: Time,
     /// The type parameters that `plain` does not have, but Go's cache has:
     /// bit `i` is the place `i` of `MapperId::map_plain`.
     pub sources: u64,

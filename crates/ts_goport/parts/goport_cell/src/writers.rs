@@ -84,7 +84,10 @@ mod on {
 
     /// A new worker starts on this thread.
     pub fn begin() {
-        IS_ON.store(true, Relaxed);
+        // An object that gets the place of another one can be in the page of
+        // another thread.
+        use crate::reuse::{Reuse, mode};
+        IS_ON.store(!matches!(mode(), Reuse::Now | Reuse::Last), Relaxed);
         IS_WORKER.set(true);
     }
 

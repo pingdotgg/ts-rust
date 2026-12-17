@@ -8,6 +8,7 @@ use crate::checker::relater_p2::{OpenAnswer, OrderTest, SMALL};
 use crate::checker::tables::{Shared, Table};
 use crate::diagnostics::Message;
 use crate::prelude::*;
+use goport_cell::cost::{CostId, MAX_VALUE, value_of};
 use goport_cell::shared::PairMap;
 use goport_cell::store_only::StoreOnly;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -365,7 +366,7 @@ const FAILURE_DEPTH: u32 = 6;
 /// result with `REPORTS_MASK`.
 const MAKER_SHIFT: u32 = FAILURE_DEPTH + 7;
 
-fn without_maker(result: RelationComparisonResult) -> RelationComparisonResult {
+pub(super) fn without_maker(result: RelationComparisonResult) -> RelationComparisonResult {
     RelationComparisonResult(result.0 & ((1 << MAKER_SHIFT) - 1))
 }
 
@@ -479,6 +480,16 @@ impl Relation {
     // Go: checker/relater.go:102 Relation.get
     #[inline]
     pub fn get(&self, key: RelationKey) -> RelationComparisonResult {
+        self.get_with_cost(key, |_| ())
+    }
+
+    /// `get`. In a store `read` gets the cost of the result.
+    #[inline(always)]
+    pub fn get_with_cost(
+        &self,
+        key: RelationKey,
+        read: impl FnOnce(CostId),
+    ) -> RelationComparisonResult {
         #[cfg(debug_assertions)]
         if let Some((again, result)) = self.again
             && again == key
@@ -486,7 +497,7 @@ impl Relation {
             return result;
         }
         if self.store.is_some() {
-            return without_maker(self.get_shared(key));
+            return without_maker(self.get_shared(key, read));
         }
         self.get_own(key)
     }
@@ -502,18 +513,20 @@ impl Relation {
 
     /// The result of `key` as the store has it.
     #[inline]
-    fn get_shared(&self, key: RelationKey) -> RelationComparisonResult {
+    fn get_shared(&self, key: RelationKey, read: impl FnOnce(CostId)) -> RelationComparisonResult {
         let known = match self.store.get() {
             Some(store) if key.hi == 0 => store.plain.get(key.lo),
-            _ => self.wide.get(key.words()),
+            _ => return (self.wide.get_with_cost(key.words(), read)).unwrap_or_default(),
         };
-        known.unwrap_or_default()
+        let word = known.unwrap_or_default().0;
+        CostId::of(word).map(read);
+        RelationComparisonResult(value_of(word))
     }
 
     /// The check of the file with the number `file` begins.
     pub fn start_job(&mut self, file: usize) {
         if self.store.is_some() {
-            self.maker = (file as u32 + 1) & (u32::MAX >> MAKER_SHIFT);
+            self.maker = (file as u32 + 1) % (MAX_VALUE >> MAKER_SHIFT);
         }
     }
 
@@ -524,7 +537,7 @@ impl Relation {
             return false;
         }
         // Each checker has the ones of the start.
-        let maker = self.get_shared(key).0 >> MAKER_SHIFT;
+        let maker = self.get_shared(key, |_| ()).0 >> MAKER_SHIFT;
         maker != 0 && maker != self.maker
     }
 
@@ -544,7 +557,7 @@ impl Relation {
     }
 
     /// `result` as the store has it.
-    fn with_maker(&self, result: RelationComparisonResult) -> RelationComparisonResult {
+    pub(super) fn with_maker(&self, result: RelationComparisonResult) -> RelationComparisonResult {
         let has_maker = RelationComparisonResult::FAILED | RelationComparisonResult::REPORTS_MASK;
         if result.intersects(has_maker) {
             RelationComparisonResult(result.0 | self.maker << MAKER_SHIFT)
@@ -555,7 +568,7 @@ impl Relation {
 
     // Go: checker/relater.go:106 Relation.set
     /// Returns the result that the key then has: in a store the first one,
-    /// else `result`.
+    /// else `result`. That can be the word of a cost, with `with_maker`.
     #[inline]
     pub fn set(
         &mut self,
@@ -567,17 +580,26 @@ impl Relation {
         if let Some((again, first)) = &mut self.again
             && *again == key
         {
-            *first = result;
+            *first = without_maker(RelationComparisonResult(value_of(result.0)));
             return result;
         }
         if let Some(store) = self.store.get() {
             store.count(&mut self.counted, 1);
-            let result = self.with_maker(result);
-            return without_maker(if key.hi == 0 {
+            let has_cost = CostId::of(result.0).is_some();
+            let result = if has_cost {
+                result
+            } else {
+                self.with_maker(result)
+            };
+            let first = if key.hi == 0 {
                 store.plain.insert(key.lo, result)
             } else {
                 self.wide.insert(heap, key.words(), result)
-            });
+            };
+            if has_cost && first == result {
+                return result;
+            }
+            return without_maker(RelationComparisonResult(value_of(first.0)));
         }
         self.set_own(key, result);
         result
