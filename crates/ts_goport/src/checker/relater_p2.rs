@@ -464,7 +464,8 @@ impl Checker {
         match_discriminant_properties: bool,
         mut props_out: Option<&mut Vec<SymbolId>>,
     ) -> SymbolId {
-        let target_props = self.lazy_properties_of_type(target);
+        let seen = self.changes();
+        let (target_props, is_same) = self.walked_properties(target);
         let mut next = 0;
         for (i, declared) in target_props.declared().enumerate() {
             if require_optional_properties || is_required_property(declared) {
@@ -479,7 +480,11 @@ impl Checker {
                 if source_prop.is_some() && !match_discriminant_properties {
                     continue;
                 }
-                let target_prop = self.walked_property_at(target, target_props, i, declared);
+                let target_prop = if is_same && self.changes() == seen {
+                    self.property_at(target_props, i, declared)
+                } else {
+                    self.get_property_of_type(target, declared.name())
+                };
                 if source_prop.is_nil() {
                     match props_out.as_deref_mut() {
                         None => return target_prop,
@@ -506,22 +511,31 @@ impl Checker {
         SymbolId::NIL
     }
 
-    /// Go `getPropertyOfType(target, targetProp.Name())` for property `i` of the
-    /// walk over `lazy_properties_of_type(target)`.
-    // Only an object type has the same property in both: for `string & T` the walk
-    // reads another type.
-    fn walked_property_at(
-        &mut self,
-        target: TypeId,
-        target_props: Properties,
-        i: usize,
-        declared: SymbolId,
-    ) -> SymbolId {
-        if target.flags().intersects(TypeFlags::OBJECT) {
-            self.property_at(target_props, i, declared)
+    /// `lazy_properties_of_type(t)`. True when `get_property_of_type(t, ..)` finds
+    /// the same properties by their names, as long as `changes` does not move.
+    // PERF: Go looks each name up in `t` again. For a type parameter each lookup
+    // begins with its base constraint. This finds the apparent type once.
+    fn walked_properties(&mut self, t: TypeId) -> (Properties, bool) {
+        let apparent = self.get_reduced_apparent_type(t);
+        let has_layout = apparent
+            .object_flags()
+            .intersects(ObjectFlags::CLASS_OR_INTERFACE | ObjectFlags::REFERENCE);
+        let properties = if has_layout {
+            self.lazy_properties_of_type(apparent)
         } else {
-            self.get_property_of_type(target, declared.name())
+            // Go asks for the apparent type once more here. For a mapped type it
+            // can be an array, and for `string & T` its `String` gets a `this` type.
+            self.get_properties_of_type(apparent).into()
+        };
+        if t.flags().intersects(TypeFlags::OBJECT) {
+            return (properties, true);
         }
+        // A module finds nothing for a name of an `export type *`, and
+        // `is_type_only_star_export` knows only `t`.
+        let symbol = apparent.symbol();
+        let is_same = !symbol.flags().intersects(SymbolFlags::VALUE_MODULE)
+            && self.get_reduced_apparent_type(apparent) == apparent;
+        (properties, is_same)
     }
 
     /// The walk of Go `getUnmatchedProperty` for `properties_related_to`.
@@ -548,7 +562,12 @@ impl Checker {
                 source_prop =
                     c.get_property_of_type_in_order(source, target_prop.name(), &mut next);
                 if source_prop.is_nil() {
-                    return c.walked_property_at(target, target_props, i, target_prop);
+                    // The walk ends here, so it makes one lookup by name at most.
+                    return if target.flags().intersects(TypeFlags::OBJECT) {
+                        c.property_at(target_props, i, target_prop)
+                    } else {
+                        c.get_property_of_type(target, target_prop.name())
+                    };
                 }
             }
             pairs.push((i as u32, target_prop, source_prop));
