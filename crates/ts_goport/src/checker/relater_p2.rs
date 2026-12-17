@@ -799,7 +799,8 @@ impl Checker {
     /// The `discriminantMembers` of an object literal or JSX attributes with
     /// the contextual type `t`, a union: its optional discriminant properties,
     /// without those for which `skip` is true and those that would exclude no
-    /// constituent.
+    /// constituent. `properties` are those of `t`: Go makes all of them for
+    /// JSX attributes, and none for an object literal.
     // PERF: a JSX element type has hundreds of optional properties, and Go
     // looks up each name in `t` again. In a union that is its own reduced
     // type the answer is the property itself, and its flags mostly say that
@@ -808,11 +809,12 @@ impl Checker {
     pub fn get_optional_discriminants(
         &mut self,
         t: TypeId,
+        properties: Properties,
         skip: impl Fn(Name) -> bool,
     ) -> Vec<SymbolId> {
         let is_reduced = self.get_reduced_type(t) == t;
         let mut result = Vec::new();
-        for s in self.get_properties_of_type(t) {
+        for s in properties.declared() {
             let flags = s.check_flags();
             let has_no_effect = !flags.intersects(CheckFlags::SYNTHETIC_PROPERTY)
                 || flags.intersects(CheckFlags::ACCEPTS_UNDEFINED)
