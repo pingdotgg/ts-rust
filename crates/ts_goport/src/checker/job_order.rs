@@ -1368,15 +1368,24 @@ impl Checker {
         self.job_order.distributive.borrow().get(t) == Some(true)
     }
 
-    pub(super) fn note_distributive_constraint(&self, t: TypeId) {
+    /// True when this job asks here for the first time about `t`.
+    pub(super) fn note_distributive_constraint(&self, t: TypeId) -> bool {
         let mut asked = self.job_order.distributive.borrow_mut();
-        if asked.get(t).is_none() {
-            let is_first = self.asked_form(t).is_none();
-            asked.insert(t, is_first, self.now());
-            if is_first {
-                self.note_first_early((t, FORM_FIRST), false);
-            }
+        if asked.get(t).is_some() {
+            return false;
         }
+        let is_first = self.asked_form(t).is_none();
+        asked.insert(t, is_first, self.now());
+        if is_first {
+            self.note_first_early((t, FORM_FIRST), false);
+        }
+        is_first
+    }
+
+    /// Has this job asked for the constraint of `t` and for `t` as a restrictive
+    /// form?
+    pub(super) fn has_asked_both(&self, t: TypeId) -> bool {
+        self.has_other_constraint(t) && self.job_order.distributive.borrow().get(t).is_some()
     }
 
     /// The check of the file has ended. A file before it can have asked in another
@@ -1385,7 +1394,7 @@ impl Checker {
     pub(super) fn note_needed_constraints(&mut self) {
         let asked: Vec<TypeId> = self.job_order.distributive.get_mut().since(0).collect();
         for t in asked {
-            if self.can_have_both_answers(t) && !self.has_one_constraint(t, true) {
+            if self.can_have_both_answers(t) && !self.has_one_constraint(t, false) {
                 self.note_who_asks_first(t);
             }
         }

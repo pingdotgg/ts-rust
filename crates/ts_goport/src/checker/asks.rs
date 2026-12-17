@@ -24,7 +24,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 pub(super) const CONSTRAINT: u64 = 1;
 pub(super) const FORM: u64 = 2;
 /// Its constraint, and there was none because the file had asked for the form. The
-/// value is the same with the constraint.
+/// value is the same with the constraint, but a file that computes the constraint
+/// asks more (`Checker::asks_of_constraint`).
 pub(super) const NO_CONSTRAINT: u64 = 4;
 /// With `FORM`: later a value with the constraint came from another file. In Go
 /// there is none then.
@@ -217,6 +218,16 @@ impl Checker {
             return;
         }
         let (set, now) = (own.set(asks), self.now());
+        if set.iter().any(|question| question & NO_CONSTRAINT != 0) {
+            drop(own);
+            for t in set.iter().filter(|&question| question & NO_CONSTRAINT != 0) {
+                let t = type_of(*t);
+                if self.note_distributive_constraint(t) {
+                    self.take_asks(self.asks_of_constraint(t));
+                }
+            }
+            own = self.frames.asks.borrow_mut();
+        }
         let late = set.iter().filter(|&&question| self.is_late(question));
         let before = own.taken.len();
         own.taken.extend(late.map(|&question| (question, now)));
@@ -236,6 +247,24 @@ impl Checker {
                 self.note_who_asks_first(type_of(question));
             }
         }
+    }
+
+    /// What the computation of the distributive constraint of `t` has asked for.
+    fn asks_of_constraint(&self, t: TypeId) -> u32 {
+        let slot = t
+            .as_conditional_type()
+            .resolved_constraint_of_distributive();
+        let mut asks = 0;
+        self.look(slot, |cost| asks = cost.get().asks);
+        asks
+    }
+
+    /// The file took a value with the constraint of `t`, and Go does not compute
+    /// that here. Has the file an answer from what that computation asks for?
+    fn has_answer_of_constraint(&self, t: TypeId) -> bool {
+        let asks = self.asks_of_constraint(t);
+        let set = (asks != 0).then(|| self.frames.asks.borrow().set(asks));
+        set.is_some_and(|set| set.iter().any(|&other| self.has_asked_both(type_of(other))))
     }
 
     /// Has a computation with this question got a distributive constraint that Go
@@ -270,7 +299,11 @@ impl Checker {
             self.note_needed_constraints();
         }
         for (question, _) in std::mem::take(&mut self.frames.asks.get_mut().taken) {
-            if question & NEEDED != 0 || self.constraint_decides_base(type_of(question)) {
+            let t = type_of(question);
+            if question & NEEDED != 0
+                || self.has_answer_of_constraint(t)
+                || self.constraint_decides_base(t)
+            {
                 self.first_decides();
                 return;
             }

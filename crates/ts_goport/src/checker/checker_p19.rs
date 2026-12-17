@@ -786,6 +786,13 @@ impl Checker {
         let mut constraint = self.get_simplified_type(check_type, false /*writing*/);
         if constraint == check_type {
             constraint = self.get_constraint_of_type(constraint);
+            // This constraint goes into another type, so its base is not enough.
+            if check_type.flags().intersects(TypeFlags::CONDITIONAL)
+                && self.has_asked_constraint(check_type)
+                && self.get_distributive_constraint(check_type).is_some()
+            {
+                self.need_distributive_constraint(check_type, false);
+            }
         }
         if constraint == check_type {
             return TypeId::NIL;
