@@ -41,7 +41,7 @@ use crate::checker::store_stats::Stats;
 use crate::checker::tables::ObjectIds;
 use crate::checker::utilities_p1::GIVEN_OBJECT_FLAGS;
 use crate::prelude::*;
-use crate::program::{files_to_check_before, goes_before, line_before};
+use crate::program::{files_to_check_before, goes_before};
 use crate::switch::OfThreads;
 
 /// What the rules know about the job that runs. A new job starts with nothing.
@@ -137,6 +137,9 @@ pub struct JobOrder {
     pub own_order_decides: Cell<bool>,
     /// `Checker::has_files_before`.
     has_files_before: OnceCell<bool>,
+    /// The types of the last comparison that decides if there is an error
+    /// (`Checker::check_type_related_to_and_optionally_elaborate`).
+    pub decides_error: Cell<(TypeId, TypeId)>,
     /// `files_to_check_before`: the check of only this file says what Go says.
     is_like_go: OnceCell<bool>,
     /// `Checker::note_first`.
@@ -788,9 +791,8 @@ impl Checker {
     // ── The files before this one ─────────────────────────────────────
 
     /// The order of this job decides a result. Another file can have made the
-    /// types in another order. So when a checker of Go has files before this
-    /// one, a new checker checks them and then this file
-    /// (`fast_check::Pass::check_alone`).
+    /// types in another order. So when there are files before this one, a new
+    /// checker checks them and then this file (`fast_check::Pass::check_alone`).
     #[cold]
     #[inline(never)]
     #[track_caller]
@@ -803,10 +805,10 @@ impl Checker {
         self.never_final();
     }
 
-    /// Does the checker of Go that checks this file have others before it?
+    /// Does the check of only this file check others before it?
     pub fn has_files_before(&self) -> bool {
         let file = self.job_order.file;
-        let has_files = || file.is_some() && !line_before(file).is_empty();
+        let has_files = || file.is_some() && !files_to_check_before(file).0.is_empty();
         *self.job_order.has_files_before.get_or_init(has_files)
     }
 

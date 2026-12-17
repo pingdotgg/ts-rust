@@ -914,14 +914,23 @@ impl Checker {
     /// When the order of this job answers all questions (`is_own`), and it is the
     /// one of Go, only others need it. Mostly there are none, so the second job
     /// that has the doubt does it. Nobody does it when another job has had no
-    /// answer.
-    fn is_guess_useful(&self, source: TypeId, target: TypeId, is_own: bool) -> bool {
-        if self.is_checked_again() {
+    /// answer. A comparison that decides if there is an error (`decides`) always
+    /// needs it when a check of only this file does not tell what Go says
+    /// (`Checker::order_shows`).
+    fn is_guess_useful(
+        &self,
+        source: TypeId,
+        target: TypeId,
+        is_own: bool,
+        decides: bool,
+    ) -> bool {
+        let shows = decides && !self.is_like_go();
+        if self.is_checked_again() && !shows {
             return false;
         }
         let job = (self.checked_file_index() as u32 + 1) << 1;
         let first = self.doubts.insert(pair(source, target), job);
-        first & IN_VAIN == 0 && (!is_own || first != job || self.has_files_before())
+        first & IN_VAIN == 0 && (!is_own || first != job || shows || self.has_files_before())
     }
 
     /// Something in a guess needs a sign: then the guess has no answer, and the
@@ -995,7 +1004,9 @@ impl Checker {
         let shows =
             error_node.is_some() || !self.variance_stack.is_empty() || self.computes_member();
         let fails = answer == Ternary::FALSE;
-        let is_useful = self.is_guess_useful(source, target, is_own);
+        let decides =
+            error_node.is_some() || self.job_order.decides_error.get() == (source, target);
+        let is_useful = self.is_guess_useful(source, target, is_own, decides);
         let (least, more) = match self.variance_stack.is_empty() {
             true => (WORK_OF_ONE, MORE_FOR_ONE),
             false => (WORK_OF_VARIANCE, WORK_OF_VARIANCE),
@@ -1068,7 +1079,7 @@ impl Checker {
             is_settled = below.is_none_or(|run| run.is_same(&first));
         }
         let mut others = less.iter().chain(&more).flatten();
-        if error_node.is_some() && others.any(|it| (it.answer == Ternary::FALSE) != fails) {
+        if decides && others.any(|it| (it.answer == Ternary::FALSE) != fails) {
             self.order_shows();
         }
         if is_settled {
