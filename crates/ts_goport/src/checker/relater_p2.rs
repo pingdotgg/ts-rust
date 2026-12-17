@@ -70,7 +70,7 @@ pub(crate) struct OpenVariances {
     /// The variances that the running test has computed, also in a run that is
     /// forgotten, each once (`Checker::begin_with`, `Checker::take_others`).
     tested: Others,
-    /// What the running test has compared: two references to one generic type
+    /// What the running test has compared: two types of one generic type or alias
     /// (`Checker::add_odd_failures`).
     compared: Vec<(TypeId, TypeId)>,
     /// What the running proof of a circle has found for types outside of it
@@ -198,6 +198,8 @@ struct ComparedPair {
     target: TypeId,
     key: RelationKey,
     result: RelationComparisonResult,
+    /// The variances say something else.
+    is_odd: bool,
 }
 
 /// How long `Checker::variance_group` gets at most when it stays in this job. It has
@@ -216,11 +218,27 @@ fn knows_all(known: u32, len: usize) -> bool {
     known.count_ones() as usize >= len
 }
 
+/// Not how deep the failure is: a comparison in a doubt does not know that.
+fn has_same_result(a: &ComparedPair, b: &ComparedPair) -> bool {
+    let flags = RelationComparisonResult::FAILED | RelationComparisonResult::REPORTS_MASK;
+    a.key == b.key && a.result & flags == b.result & flags
+}
+
 fn has_equal_pairs(a: &[ComparedPair], b: &[ComparedPair]) -> bool {
-    let has = |it: &ComparedPair| {
-        (b.iter()).any(|other| other.key == it.key && other.result == it.result)
-    };
+    let has = |it: &ComparedPair| b.iter().any(|other| has_same_result(it, other));
     a.len() == b.len() && a.iter().all(has)
+}
+
+/// `a` and `b` are for two orders of the types. Has a later comparison the same
+/// result with both? When Go knows none, it finds what the variances say.
+fn say_the_same_later(a: &[ComparedPair], b: &[ComparedPair]) -> bool {
+    let fits = |a: &[ComparedPair], b: &[ComparedPair]| {
+        a.iter().all(|it| {
+            let other = b.iter().find(|other| other.key == it.key);
+            other.map_or(!it.is_odd, |other| has_same_result(it, other))
+        })
+    };
+    fits(a, b) && fits(b, a)
 }
 
 /// What `Checker::settle_variances` tries.
@@ -2169,7 +2187,7 @@ impl Checker {
                 || self.is_right_with_each_end(|c| {
                     let new = begin(c, kind);
                     known &= new.2;
-                    new.0 && has_equal_pairs(&new.1, &pairs)
+                    new.0 && say_the_same_later(&new.1, &pairs)
                 }));
         self.test_columns(kind, |c, kind| {
             let new = begin(c, kind);
@@ -2187,39 +2205,55 @@ impl Checker {
             target,
             key,
             result,
+            is_odd: false,
         }
     }
 
-    /// The failures of the running test that do not fit to the variances.
+    /// Finds the results in `pairs` that do not fit to the variances (`is_odd`), and adds
+    /// the other failures of the running test that do not.
     ///
     /// Go keeps each failure, also one from the time when a type of the circle had
     /// another result: `readonly Panel<SUB>[]` is no `readonly Panel<SUPER>[]`, but
     /// `Panel` is covariant. It finds it when it computes other variances after that.
     fn add_odd_failures(&mut self, pairs: &mut Vec<ComparedPair>) {
+        for it in &mut *pairs {
+            let has_failed = it.result.intersects(RelationComparisonResult::FAILED);
+            it.is_odd = has_failed == self.is_related_by_variances(it.source, it.target);
+        }
         for (source, target) in std::mem::take(&mut self.open_variances.compared) {
             let pair = self.known_pair(source, target);
             if pair.result.intersects(RelationComparisonResult::FAILED)
                 && pairs.iter().all(|it| it.key != pair.key)
                 && self.is_related_by_variances(source, target)
             {
-                pairs.push(pair);
+                pairs.push(ComparedPair {
+                    is_odd: true,
+                    ..pair
+                });
             }
         }
     }
 
     /// Do the known variances and the known results for the type arguments say that
-    /// these references to one generic type are related?
+    /// these types of one generic type or alias are related?
     fn is_related_by_variances(&mut self, source: TypeId, target: TypeId) -> bool {
-        let mut variances = self.get(self.find_variance_links(source.symbol()).variances());
+        let Some(symbol) = Self::generic_of(source, target) else {
+            return false;
+        };
+        let mut variances = self.get(self.find_variance_links(symbol).variances());
         if variances.is_nil() && self.is_array_or_tuple_type(source) {
             variances = self.array_variances;
         }
-        let arguments = |t: TypeId| t.as_type_reference().resolved_type_arguments();
-        let (sources, targets) = (self.get(arguments(source)), self.get(arguments(target)));
+        let arguments = |t: TypeId| match t.alias().is_some() && t.alias().symbol() == symbol {
+            true => t.alias().type_arguments(),
+            false => self.get(t.as_type_reference().resolved_type_arguments()),
+        };
+        let (sources, targets) = (arguments(source), arguments(target));
         let mut is_related = |source, target| {
-            let is_known =
-                |it: ComparedPair| it.result.intersects(RelationComparisonResult::SUCCEEDED);
-            source == target || is_known(self.known_pair(source, target))
+            source == target || {
+                let result = self.known_pair(source, target).result;
+                result.intersects(RelationComparisonResult::SUCCEEDED)
+            }
         };
         let mut arguments = sources.iter().zip(&targets).zip(&variances);
         !variances.is_empty()
@@ -2400,21 +2434,15 @@ impl Checker {
         source: TypeId,
         target: TypeId,
     ) -> RelationComparisonResult {
-        if self.open_variances.test != VarianceTest::None {
-            self.note_compared(source, target);
+        if self.open_variances.test != VarianceTest::None
+            && Self::generic_of(source, target).is_some()
+        {
+            self.open_variances.compared.push((source, target));
         }
         if self.open_variances.tables.is_empty() {
             return RelationComparisonResult::NONE;
         }
         self.find_in_tables(source, target)
-    }
-
-    #[cold]
-    fn note_compared(&mut self, source: TypeId, target: TypeId) {
-        let is_reference = |t: TypeId| t.object_flags().intersects(ObjectFlags::REFERENCE);
-        if is_reference(source) && is_reference(target) && source.target() == target.target() {
-            self.open_variances.compared.push((source, target));
-        }
     }
 
     #[inline(never)]
