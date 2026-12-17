@@ -10,6 +10,9 @@
 //! The fact of such a value has the number of the cost as its word. These
 //! numbers are next to `BUSY`, larger than all handles. So the fast path of a
 //! read has no test more, and the slow one finds the value in the cost.
+//!
+//! In the same way a value says what its computation has asked for, when the
+//! reader must know that. Such a cost can have no steps.
 
 use crate::fact::{BUSY, NIL};
 use crate::store_only::HAS_STORE;
@@ -40,6 +43,8 @@ pub struct Cost {
     pub parts: Box<[u32]>,
     /// `total_of(parts)`.
     total: u32,
+    /// What the computation has asked for, as in `Frames::asks`.
+    pub asks: u32,
 }
 
 /// Go begins to count at 0 here.
@@ -109,7 +114,7 @@ impl CostId {
     ///
     /// When `value` is nil.
     #[must_use]
-    pub fn new(value: u32, slot: u64, parts: Vec<u32>) -> Option<Self> {
+    pub fn new(value: u32, slot: u64, parts: Vec<u32>, asks: u32) -> Option<Self> {
         assert!(value != NIL && value < FIRST, "only a value has a cost");
         let total = total_of(parts.iter().copied());
         let number = NEXT.fetch_add(1, Relaxed);
@@ -124,6 +129,7 @@ impl CostId {
             slot,
             parts: parts.into(),
             total,
+            asks,
         };
         chunk[at % CHUNK].set(cost).expect("each number comes once");
         Some(Self(FIRST + number))
@@ -170,8 +176,8 @@ mod tests {
 
     #[test]
     fn a_fact_with_a_cost_has_its_value() {
-        let part = CostId::new(7, 1, vec![100]).unwrap();
-        let id = CostId::new(9, 2, vec![50, part.word(), RESTART, 1]).unwrap();
+        let part = CostId::new(7, 1, vec![100], 0).unwrap();
+        let id = CostId::new(9, 2, vec![50, part.word(), RESTART, 1], 3).unwrap();
         assert_eq!(CostId::of(id.word()), Some(id));
         assert_eq!((value_of(id.word()), value_of(9)), (9, 9));
         assert_eq!((id.get().total, part.get().total), (151, 100));

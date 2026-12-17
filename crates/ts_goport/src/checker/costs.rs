@@ -214,11 +214,20 @@ impl Checker {
     #[cold]
     pub(super) fn read_cost<S: Slot>(&self, slot: S, id: CostId) {
         Stats::add(|stats| &stats.cost_reads, 1);
-        self.note(id.word());
         // Another thread was faster than this one, which has done the work,
         // too.
         let is_own = self.frames.values.place(slot.code()).is_some();
-        self.pay(id, !is_own);
+        self.take(id, !is_own);
+    }
+
+    /// The running computation takes a value with this cost. `counts`: see `pay`.
+    fn take(&self, id: CostId, counts: bool) {
+        let cost = id.get();
+        self.take_asks(cost.asks);
+        if !cost.parts.is_empty() {
+            self.note(id.word());
+            self.pay(id, counts);
+        }
     }
 
     /// Moves when a value with a cost is read. Each file must pay for it. So a
@@ -283,20 +292,20 @@ impl Checker {
     }
 
     /// The running computation ends with `value`. Gives back the cost of the
-    /// value when it took many instantiations, or has read a value with a cost.
+    /// value when it took many instantiations, or has read a value with a cost,
+    /// or has asked for something (`asks.rs`).
     #[inline]
     pub(super) fn end_cost<S: Slot>(&mut self, slot: S, value: S::Value) -> Option<CostId> {
-        if !self.frames.values.has_notes() {
-            return None;
-        }
-        let mut cost = None;
-        if value.to_bits() != 0 && slot.keeps_cost(self) {
-            cost = self.make_cost(slot.code(), value.to_bits());
-        }
-        if cost.is_none() {
+        if self.frames.values.has_notes() {
+            if value.to_bits() != 0
+                && slot.keeps_cost(self)
+                && let Some(cost) = self.make_cost(slot.code(), value.to_bits())
+            {
+                return Some(cost);
+            }
             self.end_marks();
         }
-        cost
+        self.cost_of_asks(slot, value)
     }
 
     /// The notes of a computation without a cost go to the one around it. Its
@@ -331,13 +340,15 @@ impl Checker {
             }
         }
         Stats::add(|stats| &stats.costs, 1);
-        CostId::new(value, slot, parts)
+        CostId::new(value, slot, parts, self.asked())
     }
 
     /// The computation has ended. The one around it has read the value.
     #[inline]
     pub(super) fn note_cost(&self, cost: Option<CostId>) {
-        if let Some(id) = cost {
+        if let Some(id) = cost
+            && !id.get().parts.is_empty()
+        {
             self.note(id.word());
         }
     }
@@ -348,8 +359,7 @@ impl Checker {
         let mut cost = None;
         let _ = self.look(slot, |id| cost = Some(id));
         if let Some(id) = cost {
-            self.note(id.word());
-            self.pay(id, false);
+            self.take(id, false);
         }
     }
 
@@ -357,7 +367,11 @@ impl Checker {
     // PERF: a word with a cost is larger than all others, so this is one test.
     #[inline]
     pub(super) fn read_word(&self, word: u32) -> u32 {
-        self.note_cost(CostId::of(word));
+        let cost = CostId::of(word);
+        self.note_cost(cost);
+        if let Some(cost) = cost {
+            self.take_asks(cost.get().asks);
+        }
         value_of(word)
     }
 }

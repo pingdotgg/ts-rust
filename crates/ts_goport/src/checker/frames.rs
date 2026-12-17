@@ -47,6 +47,7 @@
 //! - `GOPORT_STORE_LOSE=<count>`, in the same build: one of `count` statements
 //!   is lost for no reason. It runs again and must find the same errors.
 
+use crate::checker::asks::Asks;
 use crate::checker::checker_p01::{
     AssignmentReducedKey, CachedSignatureKey, CachedTypeKey, DiscriminatedContextualTypeKey,
     EnumRelationKey, FlowLoopKey, InstantiationExpressionKey, IterationTypesKey, NarrowedTypeKey,
@@ -56,7 +57,7 @@ use crate::checker::checker_p21::SHOWS_PART;
 use crate::checker::costs::Costs;
 use crate::checker::file_job::Visible;
 use crate::checker::nodebuilder_impl_p1::CompositeTypeCacheIdentity;
-use crate::checker::relater_p1::{CacheKeyMap, RelationKey, RelationKind, fold_mul};
+use crate::checker::relater_p1::{CacheKeyMap, RelationKey, RelationKind, fold_mul, without_maker};
 use crate::checker::store_stats::Stats;
 use crate::checker::tables::{Instantiations, Table};
 use crate::modulespecifiers::host::{forget_lookups, lookup_count};
@@ -121,6 +122,26 @@ pub trait Slot: Copy {
     /// True when the slot can have a cost with its value (`costs.rs`).
     fn keeps_cost(self, _: &Checker) -> bool {
         false
+    }
+    /// Who reads the value must know what its computation has asked for
+    /// (`asks.rs`).
+    const HAS_READERS: bool = true;
+    /// False when the slot has no word for the value, and so none for a cost.
+    const HAS_ROOM: bool = true;
+    /// The value as its cost has it.
+    #[inline(always)]
+    fn word_in_cost(self, _: &Checker, value: Self::Value) -> u32 {
+        value.to_bits()
+    }
+    /// `publish`, for a value with a cost and a slot without room for it.
+    fn publish_apart(
+        self,
+        c: &mut Checker,
+        value: Self::Value,
+        cost: CostId,
+    ) -> Result<Self::Value, Self::Value> {
+        c.keep_apart(self.code(), cost);
+        Ok(value)
     }
 
     /// The slot, as a value for the private list.
@@ -260,6 +281,14 @@ macro_rules! slot_kinds {
                 match self {
                     Self::Field(fact) => c.settled(fact),
                     $(Self::$kind(slot) => c.settled(slot).to_bits(),)*
+                }
+            }
+
+            /// `Slot::HAS_ROOM`.
+            fn has_room(self) -> bool {
+                match self {
+                    Self::Field(_) => true,
+                    $(Self::$kind(_) => $kind::HAS_ROOM,)*
                 }
             }
 
@@ -500,6 +529,7 @@ pub struct Members(pub TypeId);
 
 impl Slot for Members {
     type Value = ResolvedMembers;
+    const HAS_ROOM: bool = false;
     #[inline(always)]
     fn look(self, _: &Checker, _: impl FnOnce(CostId)) -> Option<ResolvedMembers> {
         // None, and not a nil value: then `Checker::look` asks `is_held`.
@@ -525,8 +555,13 @@ impl Slot for Members {
     fn is_held(self, _: &Checker) -> bool {
         self.0.has_claimed_members()
     }
-    fn wait(self, _: &Checker, _: impl FnOnce(CostId)) -> ResolvedMembers {
-        wait_for(|| Some(self.0.known_members()).filter(|members| members.is_some()))
+    fn wait(self, c: &Checker, read: impl FnOnce(CostId)) -> ResolvedMembers {
+        let cost = wait_for(|| match self.0.known_members() {
+            ResolvedMembers::NIL => c.cost_apart(self.code()).map(Some),
+            _ => Some(None),
+        });
+        cost.map(read);
+        ResolvedMembers::of(self.0.bits())
     }
     fn write(self, _: &Checker, value: ResolvedMembers) -> Option<Write<'static>> {
         Some(value.claim(self.0))
@@ -549,6 +584,19 @@ impl Slot for Members {
         pause_at(Pause::Values);
         self.complete(c, value);
         Ok(self.0.known_members())
+    }
+    fn publish_apart(
+        self,
+        c: &mut Checker,
+        value: ResolvedMembers,
+        cost: CostId,
+    ) -> Result<ResolvedMembers, ResolvedMembers> {
+        if !commit(&mut [value.claim(self.0)], || value.fill(self.0)) {
+            return Err(self.wait(c, |_| ()));
+        }
+        pause_at(Pause::Values);
+        c.keep_apart(self.code(), cost);
+        Ok(ResolvedMembers::of(self.0.bits()))
     }
     #[inline(always)]
     fn place(self) -> Place {
@@ -616,6 +664,7 @@ pub struct ReducedIntersection(pub TypeId);
 
 impl Slot for ReducedIntersection {
     type Value = TypeId;
+    const HAS_ROOM: bool = false;
     #[inline(always)]
     fn look(self, c: &Checker, _: impl FnOnce(CostId)) -> Option<TypeId> {
         let flags = self.0.object_flags();
@@ -626,6 +675,12 @@ impl Slot for ReducedIntersection {
         } else {
             Some(self.0)
         }
+    }
+    fn is_held(self, c: &Checker) -> bool {
+        c.cost_apart(self.code()).is_some()
+    }
+    fn wait(self, c: &Checker, read: impl FnOnce(CostId)) -> TypeId {
+        c.look_apart(self, read)
     }
     fn store(self, c: &mut Checker, value: TypeId) {
         self.fill(c, value);
@@ -725,6 +780,8 @@ flag_words! { ObjectFlags CheckFlags NodeCheckFlags RelationComparisonResult }
 /// An object with a word of flags.
 trait Flagged: Copy {
     type Flags;
+    /// `Slot::HAS_READERS`.
+    const HAS_READERS: bool = true;
     fn load_flags(self, c: &Checker) -> Self::Flags;
     /// It only stores, after `make_flags`.
     fn or_flags(self, c: &Checker, flags: Self::Flags);
@@ -763,6 +820,8 @@ impl Flagged for SymbolId {
 
 impl Flagged for Node {
     type Flags = NodeCheckFlags;
+    // They say what the check has done there.
+    const HAS_READERS: bool = false;
     #[inline(always)]
     fn load_flags(self, c: &Checker) -> NodeCheckFlags {
         c.find_node_links(self).flags()
@@ -790,9 +849,17 @@ macro_rules! bit_slots {
 
         impl Slot for $kind {
             type Value = $flags;
+            const HAS_READERS: bool = <$key as Flagged>::HAS_READERS;
+            const HAS_ROOM: bool = false;
             #[inline(always)]
             fn look(self, c: &Checker, _: impl FnOnce(CostId)) -> Option<$flags> {
-                Some(self.0.load_flags(c) & Self::BITS)
+                Some(self.0.load_flags(c) & Self::BITS).filter(|&value| value != $flags::NONE)
+            }
+            fn is_held(self, c: &Checker) -> bool {
+                Self::HAS_READERS && c.cost_apart(self.code()).is_some()
+            }
+            fn wait(self, c: &Checker, read: impl FnOnce(CostId)) -> $flags {
+                c.look_apart(self, read)
             }
             #[inline(always)]
             fn store(self, c: &mut Checker, value: $flags) {
@@ -925,8 +992,11 @@ pub struct Related(pub RelationKind, pub RelationKey);
 impl Slot for Related {
     type Value = RelationComparisonResult;
     #[inline(always)]
-    fn look(self, c: &Checker, _: impl FnOnce(CostId)) -> Option<RelationComparisonResult> {
-        Some(c.relation_of(self.0).borrow().get(self.1))
+    fn look(self, c: &Checker, read: impl FnOnce(CostId)) -> Option<RelationComparisonResult> {
+        Some((c.relation_of(self.0).borrow()).get_with_cost(self.1, read))
+    }
+    fn word_in_cost(self, c: &Checker, value: RelationComparisonResult) -> u32 {
+        c.relation_of(self.0).borrow().with_maker(value).to_bits()
     }
     #[inline(always)]
     fn store(self, c: &mut Checker, value: RelationComparisonResult) {
@@ -943,7 +1013,7 @@ impl Slot for Related {
         value: RelationComparisonResult,
     ) -> Result<RelationComparisonResult, RelationComparisonResult> {
         let mut relation = c.relation_of(self.0).borrow_mut();
-        Ok(relation.set(&c.heap, self.1, value))
+        first(relation.set(&c.heap, self.1, value), value)
     }
     #[inline(always)]
     fn place(self) -> Place {
@@ -989,6 +1059,7 @@ impl Word for Found {
 
 impl Slot for Report {
     type Value = Found;
+    const HAS_READERS: bool = false;
     fn look(self, _: &Checker, _: impl FnOnce(CostId)) -> Option<Found> {
         None
     }
@@ -1012,6 +1083,7 @@ impl Slot for Report {
 pub struct Frames {
     pub(super) values: goport_cell::frames::Frames<Place>,
     pub(super) costs: RefCell<Costs>,
+    pub(super) asks: RefCell<Asks>,
     /// The time of the last `begin_count`.
     pub(super) count_start: Time,
     /// The inference contexts of the running computations and their starts.
@@ -1196,7 +1268,7 @@ pub(crate) struct JobEnds;
 
 /// What the computation around a light one has read (`begin_light`).
 #[must_use = "`end_light` gives it back"]
-pub(crate) struct Light(Time);
+pub(crate) struct Light((Time, usize));
 
 /// Finds a forgotten `end`.
 #[cfg(debug_assertions)]
@@ -1212,6 +1284,7 @@ impl Frames {
         Self {
             values: goport_cell::frames::Frames::new(on),
             costs: RefCell::default(),
+            asks: RefCell::default(),
             count_start: 0,
             contexts: Vec::new(),
             read_loop: Cell::new(0),
@@ -1229,6 +1302,7 @@ impl Frames {
         Self {
             maps: self.maps.share(),
             instantiations: self.instantiations.share(),
+            asks: RefCell::new(self.asks.borrow().share()),
             ..Self::new(self.values.is_on())
         }
     }
@@ -1248,6 +1322,7 @@ impl Frames {
     pub(super) fn drop_private_values(&mut self) {
         let left = self.values.take_all();
         self.costs.get_mut().forget();
+        self.asks.get_mut().forget();
         let left = left.iter().flat_map(|left| &left.values);
         Stats::add_left(left.map(|it| it.place.kind_name()));
         if self.has_own_kinds {
@@ -1377,7 +1452,7 @@ impl Checker {
         Light(if self.shares() {
             self.frames.values.begin_light()
         } else {
-            FINAL
+            (FINAL, 0)
         })
     }
 
@@ -1753,17 +1828,22 @@ impl Checker {
     fn publish(&mut self, values: &[Private<Place>]) -> bool {
         let is_own =
             |c: &Self, it: &Private<Place>| c.frames.has_own_kinds && own_kinds().has(it.place);
+        // The cost of a value that must be in `keep_apart`.
+        let cost_apart =
+            |it: &Private<Place>| CostId::of(it.value).filter(|_| !it.place.has_room());
+        let is_member = |it: &&Private<Place>| matches!(it.place, Place::Members(_));
         let mut group = Vec::with_capacity(values.len());
         for it in values {
             if !is_own(self, it) {
-                group.extend(it.place.write(self, it.value));
+                let word = cost_apart(it).map_or(it.value, |cost| cost.get().value);
+                group.extend(it.place.write(self, word));
             }
         }
         pause_at(Pause::Commit);
         let c = &*self;
         let fill = || {
             for it in values {
-                if !is_own(c, it) {
+                if !is_own(c, it) && (cost_apart(it).is_none() || is_member(&it)) {
                     it.place.fill(c, value_of(it.value));
                 }
             }
@@ -1774,15 +1854,19 @@ impl Checker {
         pause_at(Pause::Values);
         // The results of comparisons are the last: they say something about
         // types, which must have their members then.
-        let is_member = |it: &&Private<Place>| matches!(it.place, Place::Members(_));
-        for it in values.iter().filter(is_member) {
-            if !is_own(self, it) {
-                it.place.complete(self, value_of(it.value));
-            }
-        }
-        for it in values.iter().filter(|it| !is_member(it)) {
-            if !is_own(self, it) {
-                it.place.complete(self, value_of(it.value));
+        for is_first in [true, false] {
+            for it in values.iter().filter(|it| is_member(it) == is_first) {
+                if is_own(self, it) {
+                    continue;
+                }
+                if let Some(cost) = cost_apart(it) {
+                    self.keep_apart(it.code, cost);
+                } else if let Place::Related(slot) = it.place {
+                    // The other slots have their cost since `commit`.
+                    slot.complete(self, RelationComparisonResult(it.value));
+                } else {
+                    it.place.complete(self, value_of(it.value));
+                }
             }
         }
         for it in values {
@@ -1913,6 +1997,7 @@ impl Checker {
         if self.job_order.lose(start) {
             self.infer_memo.end_job();
         }
+        self.frames.asks.get_mut().lose(start);
         self.forget_printed_types(start);
         if self.frames.values.has_cached(start) {
             self.clear_unfinished_caches(start);
@@ -2285,12 +2370,18 @@ impl Checker {
         self.frames.values.len()
     }
 
-    /// Moves when unfinished state is read. A cache that is not a fact and
-    /// lives longer than a computation keeps a value only when this did not
+    /// Moves when unfinished state is read, and when the computation asks for
+    /// something that its value must say (`asks.rs`). A cache that is not a fact
+    /// and lives longer than a computation keeps a value only when this did not
     /// move while the value was computed: a time says nothing later.
     #[inline(always)]
     pub(crate) fn unfinished_reads(&self) -> u64 {
         self.frames.values.reads()
+    }
+
+    /// Moves only when unfinished state is read.
+    pub(crate) fn open_reads(&self) -> u64 {
+        self.frames.values.open_reads()
     }
 
     /// The running computation has read unfinished state that was made at
@@ -2445,6 +2536,16 @@ impl Checker {
         }
     }
 
+    /// The value of `keep_apart`, or nil.
+    #[inline(never)]
+    fn look_apart<S: Slot>(&self, slot: S, read: impl FnOnce(CostId)) -> S::Value {
+        let Some(cost) = self.cost_apart(slot.code()) else {
+            return S::Value::from_bits(0);
+        };
+        read(cost);
+        S::Value::from_bits(cost.get().value)
+    }
+
     /// As `get`, but a value that this thread has made for itself comes first.
     /// With `get` the value of another thread hides it.
     #[inline(always)]
@@ -2557,7 +2658,8 @@ impl Checker {
 
     #[inline(never)]
     fn set_shared<S: Slot>(&mut self, slot: S, value: S::Value) -> S::Value {
-        if self.low() == FINAL && value.to_bits() != 0 && self.is_only_for_slot(slot) {
+        let is_unread = self.frames.values.is_unread();
+        if is_unread && value.to_bits() != 0 && self.is_only_for_slot(slot) {
             return either(self.publish_to_slot(slot, value));
         }
         self.set_slowly(slot, value)
@@ -2565,8 +2667,9 @@ impl Checker {
 
     #[inline(never)]
     fn set_slowly<S: Slot>(&mut self, slot: S, value: S::Value) -> S::Value {
+        let cost = self.cost_of_asks(slot, value);
         if self.low() == FINAL && value.to_bits() != 0 {
-            return either(self.publish_one(slot, value, None));
+            return either(self.publish_one(slot, value, cost));
         }
         if self.frames.values.is_from_loop() {
             self.never_final();
@@ -2580,7 +2683,8 @@ impl Checker {
             self.note_twice(slot.code(), known.to_bits(), value.to_bits(), true);
             return known;
         }
-        values.put(slot.code(), slot.place(), value.to_bits());
+        let word = cost.map_or(value.to_bits(), CostId::word);
+        values.put(slot.code(), slot.place(), word);
         value
     }
 
@@ -2639,6 +2743,11 @@ impl Checker {
         let Some(id) = cost else {
             return self.publish_to_slot(slot, value);
         };
+        if !S::HAS_ROOM {
+            #[cfg(debug_assertions)]
+            self.note_final(slot.place(), slot.code(), false);
+            return slot.publish_apart(self, value, id);
+        }
         // `value` is no value for another thread before it is in the slot.
         match self.publish_to_slot(slot, S::Value::from_bits(id.word())) {
             Err(winner) => first(winner, value),
@@ -2712,9 +2821,10 @@ impl Checker {
     // by value writes it to the stack again. So only a private value has one.
     #[inline(always)]
     pub fn related(&self, kind: RelationKind, key: RelationKey) -> RelationComparisonResult {
-        let result = self.relation_of(kind).borrow().get(key);
+        let read = |id| self.read_cost(Related(kind, key), id);
+        let result = (self.relation_of(kind).borrow()).get_with_cost(key, read);
         if result == RelationComparisonResult::NONE && self.shares() {
-            return self.get_private(Related(kind, key));
+            return without_maker(self.get_private(Related(kind, key)));
         }
         result
     }

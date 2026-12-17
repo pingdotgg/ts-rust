@@ -213,6 +213,8 @@ pub struct Frames<P> {
     first_low: Time,
     /// See `reads`.
     reads: Cell<u64>,
+    /// How often `note_asks` has moved it.
+    asks_noted: Cell<u64>,
     /// `get` has read the mark of a cycle (`take_circle`).
     has_circle: Cell<bool>,
     /// The start of the newest computation.
@@ -243,6 +245,12 @@ pub struct Frames<P> {
     notes: RefCell<Vec<(Time, u32)>>,
     /// Where the marks of `mark_notes` are in `notes` (`last_mark`).
     marked: RefCell<Vec<usize>>,
+    /// What the running computations have asked for (`note_asks`), with the time
+    /// of each, oldest first.
+    asks: RefCell<Vec<(Time, u32)>>,
+    /// The number of `asks` from before the light computation that runs
+    /// (`begin_light`).
+    light: Cell<usize>,
     /// Final values that no other thread gets, by code (`keep_own`). When
     /// there are any, all of `filled` is true.
     own: Option<PairMap>,
@@ -281,6 +289,7 @@ impl<P: Copy + PartialEq> Frames<P> {
             read_loop: Cell::new(FINAL),
             first_low: FINAL,
             reads: Cell::new(0),
+            asks_noted: Cell::new(0),
             has_circle: Cell::new(false),
             time: if on { 0 } else { FINAL },
             cached: Cell::new(0),
@@ -293,6 +302,8 @@ impl<P: Copy + PartialEq> Frames<P> {
             filled: vec![false; CHAINS],
             notes: RefCell::default(),
             marked: RefCell::default(),
+            asks: RefCell::default(),
+            light: Cell::new(0),
             own: None,
         }
     }
@@ -318,7 +329,8 @@ impl<P: Copy + PartialEq> Frames<P> {
         if low == NOTED { FINAL } else { low }
     }
 
-    /// True when `low` is `FINAL` and the running computation has no notes.
+    /// True when `low` is `FINAL` and the running computation has no notes and
+    /// has asked for nothing.
     #[inline(always)]
     #[must_use]
     pub fn is_unread(&self) -> bool {
@@ -380,6 +392,50 @@ impl<P: Copy + PartialEq> Frames<P> {
         let notes = self.notes.get_mut();
         let first = notes.partition_point(|&(time, _)| time < start);
         notes.drain(first..).map(|(_, note)| note).collect()
+    }
+
+    /// The running computation has asked for `asks`, which is not 0. Its user
+    /// knows what the number says.
+    pub fn note_asks(&self, asks: u32) {
+        self.reads.set(self.reads.get() + 1);
+        self.asks_noted.set(self.asks_noted.get() + 1);
+        if !self.has_asked(|last| last == asks) {
+            self.asks.borrow_mut().push((self.time, asks));
+            self.low.set(self.low.get().min(NOTED));
+        }
+    }
+
+    /// True when the running computation has asked for something, and the last of
+    /// it `is` that.
+    #[inline]
+    fn has_asked(&self, is: impl FnOnce(u32) -> bool) -> bool {
+        let asks = self.asks.borrow();
+        let start = self.running.last().map_or(0, |running| running.start);
+        asks.len() > self.light.get()
+            && (asks.last()).is_some_and(|&(time, last)| time >= start && is(last))
+    }
+
+    /// All that the running computation has asked for, or 0. `join` makes one
+    /// number of what comes first and of what comes then.
+    #[inline]
+    pub fn asks(&self, join: impl FnMut(u32, u32) -> u32) -> u32 {
+        if self.has_asked(|_| true) {
+            self.join_asks(join)
+        } else {
+            0
+        }
+    }
+
+    // PERF: one entry stays, so nobody joins the others again.
+    #[inline(never)]
+    fn join_asks(&self, mut join: impl FnMut(u32, u32) -> u32) -> u32 {
+        let mut all = 0;
+        while self.has_asked(|_| true) {
+            let (_, asks) = self.asks.borrow_mut().pop().expect("there is one");
+            all = if all == 0 { asks } else { join(asks, all) };
+        }
+        self.asks.borrow_mut().push((self.time, all));
+        all
     }
 
     /// `low`, for a cache that keeps it with a value. Who reads the value calls
@@ -472,11 +528,17 @@ impl<P: Copy + PartialEq> Frames<P> {
         running.is_some_and(|running| self.read_loop.get().max(self.low()) < running.start)
     }
 
-    /// Moves when unfinished state is read.
+    /// Moves when unfinished state is read, and at `note_asks`.
     #[inline(always)]
     #[must_use]
     pub fn reads(&self) -> u64 {
         self.reads.get()
+    }
+
+    /// Moves when unfinished state is read.
+    #[must_use]
+    pub fn open_reads(&self) -> u64 {
+        self.reads.get() - self.asks_noted.get()
     }
 
     /// A computation starts. Before it makes unfinished state. The caller gets
@@ -515,16 +577,18 @@ impl<P: Copy + PartialEq> Frames<P> {
     /// `running`. Gives what the one around it has read, for `end_light`.
     #[inline(always)]
     #[must_use]
-    pub fn begin_light(&self) -> Time {
+    pub fn begin_light(&self) -> (Time, usize) {
         stress::pause_at(stress::Place::Begin);
-        self.low.replace(self.first_low)
+        let light = self.light.replace(self.asks.borrow().len());
+        (self.low.replace(self.first_low), light)
     }
 
     /// The computation around it goes on, and depends on what this one has
     /// read.
     #[inline(always)]
-    pub fn end_light(&self, outer: Time) {
+    pub fn end_light(&self, (outer, light): (Time, usize)) {
         self.low.set(self.low.get().min(outer));
+        self.light.set(light);
     }
 
     /// `begin` or `begin_place`, after `running` has grown.
@@ -687,15 +751,17 @@ impl<P: Copy + PartialEq> Frames<P> {
     }
 
     /// After `pop`: `low` is again the one of the computation around it, which
-    /// gets the notes. Gives back the `low` of the one that has ended.
+    /// gets the notes, and has asked for the same. Gives back the `low` of the
+    /// one that has ended.
     #[inline]
     fn end_low(&mut self, running: &Running) -> Time {
-        let notes = self.notes.get_mut();
+        let (notes, asks) = (self.notes.get_mut(), self.asks.get_mut());
         if self.running.is_empty() {
             notes.clear();
+            asks.clear();
         }
-        let has_notes = notes.last().is_some_and(|&(time, _)| time >= running.start);
-        let outer = if has_notes {
+        let is_new = |&(time, _): &(Time, u32)| time >= running.start;
+        let outer = if notes.last().is_some_and(is_new) || asks.last().is_some_and(is_new) {
             running.outer.get().min(NOTED)
         } else {
             running.outer.get()
@@ -842,8 +908,9 @@ impl<P: Copy + PartialEq> Frames<P> {
     fn leave_nothing(&mut self, start: Time, older: usize) {
         self.losses += 1;
         self.drop_from(older);
-        let notes = self.notes.get_mut();
-        notes.truncate(notes.partition_point(|&(time, _)| time < start));
+        for notes in [self.notes.get_mut(), self.asks.get_mut()] {
+            notes.truncate(notes.partition_point(|&(time, _)| time < start));
+        }
         // What was lost inside of it does not matter any more.
         if self.lost >= start {
             self.lost = FINAL;
@@ -1072,6 +1139,8 @@ impl<P: Copy + PartialEq> Frames<P> {
         debug_assert!(self.is_idle(), "a computation runs");
         self.low.set(FINAL);
         self.notes.get_mut().clear();
+        self.asks.get_mut().clear();
+        self.light.set(0);
         let all = Running {
             start: 0,
             outer: Cell::new(FINAL),

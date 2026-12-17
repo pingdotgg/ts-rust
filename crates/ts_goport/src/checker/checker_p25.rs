@@ -244,12 +244,12 @@ impl Checker {
             // parameters that are in scope (and therefore potentially referenced). For type literals that
             // aren't the right hand side of a generic type alias declaration we optimize by reducing the
             // set of type parameters to those that are possibly referenced in the literal.
-            let reads = self.unfinished_reads();
+            let reads = self.open_reads();
             let mut type_parameters =
                 self.get_outer_type_parameters(declaration, true /*includeThisTypes*/);
             // A function around the declaration can get type parameters from
             // its context. Then the list comes with the context.
-            let is_final = reads == self.unfinished_reads();
+            let is_final = reads == self.open_reads();
             if target.alias().type_arguments().is_empty() {
                 if t_object_flags
                     .intersects(ObjectFlags::REFERENCE | ObjectFlags::INSTANTIATION_EXPRESSION_TYPE)

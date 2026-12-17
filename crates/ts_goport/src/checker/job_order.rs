@@ -36,6 +36,7 @@ use rustc_hash::FxBuildHasher;
 
 use goport_cell::small::SmallVec;
 
+use crate::checker::asks::{CONSTRAINT, FORM};
 use crate::checker::shared_rules::OtherCreator;
 use crate::checker::store_stats::Stats;
 use crate::prelude::*;
@@ -50,7 +51,7 @@ pub struct JobOrder {
     /// Rule `known`: the conditional types that are the restrictive form of a
     /// type, when this job has asked for that form. True when it has asked for
     /// their distributive constraint before: Go keeps that one.
-    restrictive: Notes<bool>,
+    restrictive: RefCell<Notes<bool>>,
     /// The restrictive forms that only a lost computation has asked for. The next
     /// one can find what it has made, and then it does not ask. Not the ones that
     /// keep their constraint (`distributive`).
@@ -59,7 +60,7 @@ pub struct JobOrder {
     /// job has asked for. The ones without a constraint are not here. True when
     /// nobody had asked for the type as a restrictive form then: so this job is
     /// the first, and no value of another one hides that Go asks for the form.
-    distributive: Notes<bool>,
+    distributive: RefCell<Notes<bool>>,
     /// Rule `known`: the types whose alias can be another one, if this job has
     /// asked for the type of a member before (`Checker::type_with_alias`).
     aliases: Notes<()>,
@@ -127,6 +128,15 @@ pub struct JobOrder {
     parts: RefCell<FxHashMap<TypeId, Box<[u32]>>>,
     /// PERF: what `Checker::size_of_type` has counted.
     sizes: RefCell<FxHashMap<TypeId, u32>>,
+}
+
+/// Has an `infer T` made the type parameter `t`? It can get a constraint without a
+/// declaration of one.
+fn is_infer_type(t: TypeId) -> bool {
+    let is_infer = |it: Node| is_infer_type_node(it.parent());
+    !t.is_restrictive()
+        && t.symbol().is_some()
+        && t.symbol().declarations().into_iter().any(is_infer)
 }
 
 /// The questions that a job was the first to ask, and what it got as the first
@@ -334,19 +344,25 @@ impl JobOrder {
     /// All computations since `start` are lost, and what they have noted, too.
     /// True when that was something.
     pub fn lose(&mut self, start: Time) -> bool {
-        let lost = self.restrictive.since(start);
-        let changes = lost.filter(|&form| self.distributive.get(form) != Some(true));
+        let (restrictive, distributive) = (self.restrictive.get_mut(), self.distributive.get_mut());
+        let lost = restrictive.since(start);
+        let changes = lost.filter(|&form| distributive.get(form) != Some(true));
         self.lost_forms.extend(changes);
-        self.restrictive.lose(start)
-            | self.distributive.lose(start)
+        restrictive.lose(start)
+            | distributive.lose(start)
             | self.aliases.lose(start)
             | self.constraints.lose(start)
     }
 }
 
 /// What the job knows about types, in the order in which it noted them.
-#[derive(Default)]
 pub struct Notes<T>(FxIndexMap<TypeId, (T, Time)>);
+
+impl<T> Default for Notes<T> {
+    fn default() -> Self {
+        Notes(FxIndexMap::default())
+    }
+}
 
 impl<T: Copy> Notes<T> {
     #[inline]
@@ -1151,12 +1167,10 @@ impl Checker {
             return;
         }
         self.count_ask();
-        if self.job_order.restrictive.get(form).is_none() {
-            let keeps_constraint = self.job_order.distributive.get(form).is_some();
-            let now = self.now();
-            (self.job_order.restrictive).insert(form, keeps_constraint, now);
+        if self.note_restrictive_form(form) {
             self.test_restrictive_form(form);
         }
+        self.ask_with_value(form, FORM);
     }
 
     /// This job asks for the constraint of the distributive conditional type `t`,
@@ -1167,15 +1181,98 @@ impl Checker {
             return;
         }
         self.count_ask();
-        if self.job_order.restrictive.get(t).is_none()
-            && self.job_order.distributive.get(t).is_none()
-        {
-            let form = self.get(CachedType(CachedTypeKey {
+        self.note_distributive_constraint(t);
+        if !self.is_restrictive_in_job(t) {
+            self.ask_with_value(t, CONSTRAINT);
+        }
+    }
+
+    /// False when the job has asked for it before.
+    pub(super) fn note_restrictive_form(&self, form: TypeId) -> bool {
+        let mut forms = self.job_order.restrictive.borrow_mut();
+        let is_new = forms.get(form).is_none();
+        if is_new {
+            let keeps_constraint = self.job_order.distributive.borrow().get(form).is_some();
+            forms.insert(form, keeps_constraint, self.now());
+        }
+        is_new
+    }
+
+    pub(super) fn note_distributive_constraint(&self, t: TypeId) {
+        if self.asked_form(t).is_none() && self.job_order.distributive.borrow().get(t).is_none() {
+            let form = CachedType(CachedTypeKey {
                 kind: CachedTypeKind::RESTRICTIVE_INSTANTIATION,
                 type_id: t,
-            }));
-            let now = self.now();
-            self.job_order.distributive.insert(t, form != t, now);
+            });
+            let form = self.look(form, |_| ());
+            let mut asked = self.job_order.distributive.borrow_mut();
+            asked.insert(t, form != t, self.now());
+        }
+    }
+
+    /// `JobOrder::restrictive` of `form`.
+    #[inline]
+    fn asked_form(&self, form: TypeId) -> Option<bool> {
+        self.job_order.restrictive.borrow().get(form)
+    }
+
+    /// Can the distributive conditional type `t` have a constraint, and also be a
+    /// restrictive form, which has none?
+    pub(super) fn can_have_both_answers(&mut self, t: TypeId) -> bool {
+        // There is a constraint only when the check type has one
+        // (checker.go:17456).
+        let check_type = t.as_conditional_type().check_type();
+        let has_constraint = if check_type.flags().intersects(TypeFlags::TYPE_PARAMETER) {
+            check_type.as_type_parameter().is_distributed() || is_infer_type(check_type)
+        } else {
+            (check_type.flags())
+                .intersects(TypeFlags::INSTANTIABLE | TypeFlags::UNION_OR_INTERSECTION)
+                || self.is_generic_tuple_type(check_type)
+        };
+        has_constraint && self.can_be_form(t, &mut BUDGET.clone())
+    }
+
+    /// Can `t` be a restrictive form, or a part of one? Not when a type parameter in
+    /// it has a constraint (checker.go:25083).
+    fn can_be_form(&mut self, t: TypeId, budget: &mut u32) -> bool {
+        let Some(left) = budget.checked_sub(1) else {
+            return true;
+        };
+        *budget = left;
+        let flags = t.flags();
+        let mut can_all = |types: &[TypeId]| types.iter().all(|&t| self.can_be_form(t, budget));
+        if flags.intersects(TypeFlags::TYPE_PARAMETER) {
+            let t = self.get_non_distributed_type_parameter(t);
+            let constraint = self.look(t.as_type_parameter().type_parameter_constraint(), |_| ());
+            constraint == self.no_constraint_type
+                || is_infer_type(t)
+                || constraint.is_nil() && self.get_constraint_declaration(t).is_nil()
+        } else if flags.intersects(TypeFlags::INDEX | TypeFlags::STRING_MAPPING) {
+            can_all(&[t.target()])
+        } else if flags.intersects(TypeFlags::INDEXED_ACCESS) {
+            can_all(&[t.object_type(), t.index_type()])
+        } else if flags.intersects(TypeFlags::SUBSTITUTION) {
+            can_all(&[t.base_type(), t.constraint()])
+        } else if flags.intersects(TypeFlags::UNION_OR_INTERSECTION | TypeFlags::TEMPLATE_LITERAL) {
+            can_all(&t.types())
+        } else if flags.intersects(TypeFlags::CONDITIONAL) {
+            // The type arguments decide if an instantiation is another type.
+            let mapper = t.mapper();
+            let mut parameters = t
+                .as_conditional_type()
+                .root()
+                .outer_type_parameters()
+                .into_iter();
+            parameters.all(|parameter| {
+                let argument = if mapper.is_some() {
+                    self.get_mapped_type(parameter, mapper)
+                } else {
+                    parameter
+                };
+                self.can_be_form(argument, budget)
+            })
+        } else {
+            true
         }
     }
 
@@ -1183,7 +1280,7 @@ impl Checker {
     /// a sign when it is another answer without the constraint, and this job can
     /// have none.
     fn test_restrictive_form(&mut self, form: TypeId) {
-        if self.job_order.distributive.get(form) == Some(true) {
+        if self.job_order.distributive.borrow().get(form) == Some(true) {
             return;
         }
         let conditional = form.as_conditional_type();
@@ -1211,7 +1308,7 @@ impl Checker {
             kind: CachedTypeKind::RESTRICTIVE_INSTANTIATION,
             type_id: t,
         };
-        if self.job_order.restrictive.get(t).is_some()
+        if self.asked_form(t).is_some()
             || self.shared_rules.known && self.get(CachedType(form)) == t
         {
             // Another job has asked for the form, or can have asked for it first.
@@ -1231,14 +1328,14 @@ impl Checker {
     /// before it asked for the constraint of `t`?
     #[inline]
     pub fn is_restrictive_in_job(&self, t: TypeId) -> bool {
-        self.job_order.restrictive.get(t) == Some(false)
+        self.asked_form(t) == Some(false)
     }
 
     /// The constraint that the conditional type `t` has in a job that asked in
     /// the other order for it and for `t` as a restrictive form. Nil when this
     /// job has not asked for both.
     pub fn constraint_in_other_order(&mut self, t: TypeId) -> TypeId {
-        match self.job_order.restrictive.get(t) {
+        match self.asked_form(t) {
             None => TypeId::NIL,
             Some(false) => self.get_distributive_constraint(t),
             Some(true) => self.get_default_constraint_of_conditional_type(t),
@@ -1249,8 +1346,9 @@ impl Checker {
     /// since `ask_restrictive_form`.
     pub fn end_restrictive_forms(&mut self) {
         let mut forms = std::mem::take(&mut self.job_order.lost_forms);
-        forms.extend(self.job_order.restrictive.since(0));
-        self.job_order.restrictive.0.clear();
+        let restrictive = self.job_order.restrictive.get_mut();
+        forms.extend(restrictive.since(0));
+        restrictive.0.clear();
         for form in forms {
             self.test_restrictive_form(form);
         }

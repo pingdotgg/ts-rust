@@ -993,10 +993,10 @@ impl Checker {
                 let frame = self.begin();
                 // The flag can be seen before the answer.
                 self.show_part(ReducedIntersection(t), t);
-                let reads = self.unfinished_reads();
+                let reads = self.open_reads();
                 let is_never = !self.is_mapping_of_same_object_type(&t.types())
                     && self.some_property_reduces_to_never(t);
-                if is_never && self.unfinished_reads() != reads {
+                if is_never && self.open_reads() != reads {
                     // Who has seen the flag has another answer.
                     self.never_final();
                 }

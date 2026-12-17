@@ -693,6 +693,23 @@ fn a_circle_in_the_check_of_a_type_loses_no_error() {
     }
 }
 
+/// The type of `p` asks for a conditional type without its constraint. Each file
+/// takes that type from the store, and the comparison has an error when the
+/// type has its constraint. Go has no error.
+#[test]
+fn the_type_of_another_file_has_no_other_constraint() {
+    let types = r#"export type D2<S> = S extends "a" ? 1 : 2;
+export type C1<T> = T extends string ? "a" : "b";
+export type C2<T, U> = T extends string ? T : U;
+export type G1<S> = [S] extends [string] ? S : 1;
+export type K = <T, U>(p: C2<C2<D2<T>, (U extends 1 ? 1 : U)>, G1<C1<U>>>) => void;
+"#;
+    let user = "import type { K } from './a';\nexport const f: K = (p) => { if (p === 2) {} };\n";
+    let files = [("a.ts", types), ("f0.ts", user), ("f1.ts", user)];
+    let text = text_in_each_order("constraint", &files, &["f0.ts", "f1.ts"], "4");
+    assert_eq!(text, "");
+}
+
 /// The variances of `Obj` and `Val` depend on which of them is asked first. A
 /// checker of Go with both files has them from the check of `lib.ts`. (Angular
 /// has this in `ast_value.ts`.)
