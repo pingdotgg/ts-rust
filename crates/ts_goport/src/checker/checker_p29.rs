@@ -1147,10 +1147,15 @@ impl Checker {
             return self.filter_type(t, &mut |_c: &mut Checker, t: TypeId| t != target_type);
         }
         let types = t.types();
+        if types.len() == 2 {
+            // Two pointer comparisons decide a 2-member union.
+            return match target_type {
+                _ if target_type == types[0] => types[1],
+                _ if target_type == types[1] => types[0],
+                _ => t,
+            };
+        }
         if let Some(i) = self.find_type(&types, target_type) {
-            if types.len() == 2 {
-                return types[1 - i];
-            }
             // Remove the target type from the slice.
             // PORT: Go borrows a temporary type set here. A stack `TypeSet`
             // measured slower than this `Vec` on most perf cells.
