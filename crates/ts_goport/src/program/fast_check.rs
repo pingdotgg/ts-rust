@@ -408,6 +408,8 @@ struct State {
     /// The errors of cycles: the file of the job that found it, the file with
     /// the error, the code and the position.
     cycle_errors: FxHashSet<(usize, usize, i32, i32)>,
+    /// `FileJob::asked_returns` of each job.
+    asked_returns: Vec<(usize, Node)>,
     /// The files in which the order shows: `check_backwards` has found other
     /// errors, or an earlier file finds an error there.
     order_shows: Vec<usize>,
@@ -839,6 +841,8 @@ impl Pass {
             self.early_signs.doubt(Doubt::Perhaps);
         }
         state.cycle_errors.extend(cycle_errors);
+        let functions = std::mem::take(&mut checker.job.asked_returns).into_iter();
+        (state.asked_returns).extend(functions.map(|function| (i, function)));
         if is_known {
             state.known_order.insert(i);
         }
@@ -988,6 +992,33 @@ impl Pass {
         let with_cycle: FxHashSet<usize> = files.iter().map(|&file| parts[file]).collect();
         let cycles = state.cycles.iter().copied();
         files.extend(cycles.filter(|&file| with_cycle.contains(&parts[file])));
+        files
+    }
+
+    /// The files that have asked for the return type of a function outside of the
+    /// circle that others have found in it, and these. In Go one checker keeps the
+    /// `any` of the circle also for a later file (`Checker::wait_for_context`: here
+    /// each job makes the type itself).
+    fn files_after_circle(&self, state: &State) -> Vec<(usize, usize)> {
+        let errors = &state.cycle_errors;
+        if errors.is_empty() {
+            return Vec::new();
+        }
+        let mut files = Vec::new();
+        for &(job, function) in &state.asked_returns {
+            let name = get_name_of_declaration(function);
+            let place = if name.is_some() { name } else { function };
+            let error = new_diagnostic_for_node(place, diag::X_0_expected, Vec::new());
+            let Some(file) = self.place_of(&error) else {
+                continue;
+            };
+            let found = errors.iter().filter(|it| (it.1, it.3) == (file, error.pos));
+            let found: Vec<usize> = found.map(|it| it.0).collect();
+            if !found.contains(&job) {
+                let first = found.into_iter().filter(|&it| self.goes_before(it, job));
+                files.extend(first.map(|first| (job, first)));
+            }
+        }
         files
     }
 
@@ -1349,7 +1380,8 @@ impl Pass {
         for file in self.files_with_cycles(&state) {
             before.entry(file).or_default();
         }
-        for (file, job) in after_others {
+        let after_others = after_others.into_iter();
+        for (file, job) in after_others.chain(self.files_after_circle(&state)) {
             before.entry(file).or_default().insert(job);
         }
         // In Go the check of the file can lose the error, too. Also when the job
