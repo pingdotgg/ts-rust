@@ -24,18 +24,20 @@ ports (7.2.0-dev.20261208.1), not the npm version.
 npx tsc-rs -p tsconfig.json --fast
 ```
 
-`--fast` checks with more threads, and all of them use one store of types. It starts one worker for each
-CPU, at most 16, and fewer for a small program. When two threads share one core of the CPU, a project with
-many declaration files gets fewer workers. It is an option of `tsc-rs` only, and it is off by default.
+`--fast` checks with more threads, and all of them share one store of types. It starts one worker for each
+hardware thread, at most 16. It is an option of `tsc-rs` only, and it is off by default.
 
-`--fast` is new. Our aim is that it prints the errors of a run without it in each program where TypeScript has
-one answer. We have not proved this. When the two do not agree, the run without `--fast` is right. Some
-projects take longer with it. The counts of `--extendedDiagnostics` are different.
+`--fast` is new. Its aim is the same errors and files as without it, in less time. We test this, but we have not
+proved it. In rare programs it prints a wrong error. When the two do not agree, the run without `--fast` is right.
+
+It saves time in the full check of a large program. A small program takes the time of a run without it. So do most
+runs after an edit with `--incremental`, `tsc -b` or `--watch`. Some projects take longer with it. The counts of
+`--extendedDiagnostics` are different.
 
 With `tsc -b`, put `-b` first: `tsc-rs -b --fast`. The language server and the API do not have `--fast`.
 
+- [What it promises, when it saves time, and what is still wrong](https://github.com/pingdotgg/ts-rust#the-fast-mode)
 - [How `--fast` works](https://github.com/pingdotgg/ts-rust#how---fast-works)
-- [What we know about its faults](https://github.com/pingdotgg/ts-rust#known-problems)
 - [Times](https://github.com/pingdotgg/ts-rust#benchmark-real-world-apps)
 
 ## Effect diagnostics
@@ -55,6 +57,9 @@ features: the Effect hover (with the Layer summary), inlay hints, the auto-impor
 document symbols, completions and refactors. All the editor features of 0.51.1 are ported. The lightbulb,
 the quick fix menu and the editor's Refactor menu show the Effect refactors: as in 0.51.1, the server lists
 `refactor.rewrite` in its code action kinds.
+
+Newer plugins have more rules: `tsc-rs` does not have the ones that came after 0.51.1. See
+[Effect diagnostics](https://github.com/pingdotgg/ts-rust#effect-diagnostics) in the repository.
 
 The API stability rules of 0.51.1 read the `@stability` JSDoc tags of Effect 4.
 `unstableApiUsage` (TS377136) and `experimentalApiUsage` (TS377135) report each use of an

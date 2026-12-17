@@ -113,8 +113,8 @@ tsconfig has the plugin, as with `@effect/language-service`:
 ```
 
 The rules, options and `@effect-diagnostics` comments are a port of
-[Effect-TS/tsgo](https://github.com/Effect-TS/tsgo) 0.51.1. See the
-[tsc-rs README](https://www.npmjs.com/package/tsc-rs#effect-diagnostics).
+[Effect-TS/tsgo](https://github.com/Effect-TS/tsgo) 0.51.1. Newer plugins have more rules, which tsc-rs
+does not have yet. See the [tsc-rs README](https://www.npmjs.com/package/tsc-rs#effect-diagnostics).
 
 ## Platforms
 
