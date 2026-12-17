@@ -1460,7 +1460,7 @@ impl Checker {
             let answer = |it: RelationComparisonResult| it & RelationComparisonResult::SUCCEEDED;
             if answer(known) != answer(result) {
                 self.first_decides();
-                self.lose();
+                self.lose_to(Related(kind, key), known);
             }
         } else {
             let _ = self.set(Related(kind, key), result);

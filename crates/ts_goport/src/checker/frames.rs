@@ -1104,6 +1104,10 @@ pub struct Frames {
     pub(super) asks: RefCell<Asks>,
     /// The time of the last `begin_count`.
     pub(super) count_start: Time,
+    /// How many times a lost statement has begun again.
+    rounds: u32,
+    /// The last comparison with two answers, and `rounds` then (`Checker::lose_to`).
+    other_answer: Option<(Related, u32)>,
     /// The inference contexts of the running computations and their starts.
     contexts: Vec<(Time, InferenceContextId)>,
     /// The newest loop that was read (`Checker::reads_loop`).
@@ -1310,6 +1314,8 @@ impl Frames {
             costs: RefCell::default(),
             asks: RefCell::default(),
             count_start: 0,
+            rounds: 0,
+            other_answer: None,
             contexts: Vec::new(),
             read_loop: Cell::new(0),
             open_links: Vec::new(),
@@ -2259,6 +2265,7 @@ impl Checker {
             self.forget_lookups(lookups);
             // The statement counts from 0 again, also what it has paid.
             self.frames.costs.get_mut().forget();
+            self.frames.rounds += 1;
         }
     }
 
@@ -2302,6 +2309,7 @@ impl Checker {
             self.job.outputs().visible = emit.visible;
             self.forget_lookups(emit.lookups);
             self.frames.costs.get_mut().forget();
+            self.frames.rounds += 1;
         }
         is_good
     }
@@ -2529,18 +2537,27 @@ impl Checker {
         }
     }
 
-    /// The running statement is lost, and it runs again: a comparison has found
-    /// another answer than the one of another thread. So one of the two has
-    /// read values that do not fit together.
+    /// The running statement is lost, and it runs again: the comparison `pair` has
+    /// found another answer than `known`, the one of another thread. So one of the
+    /// two has read values that do not fit together.
+    ///
+    /// A comparison that has failed runs again for the text of its error, and then it
+    /// can succeed. In Go the last answer counts. Here the statement finds both each
+    /// time, so it does not run for a third time: the program is checked as Go does.
     #[cold]
-    pub(crate) fn lose(&mut self) {
-        if self.has_frames() {
-            debug_assert!(
-                !crate::fast_mode::is_one_thread() || self.limit_decides.get(),
-                "two answers in one thread"
-            );
-            Stats::add(|stats| &stats.other_answers, 1);
-            self.frames.values.lose();
+    pub(super) fn lose_to(&mut self, pair: Related, known: RelationComparisonResult) {
+        debug_assert!(
+            !crate::fast_mode::is_one_thread()
+                || self.limit_decides.get()
+                || known.intersects(RelationComparisonResult::FAILED),
+            "two answers in one thread"
+        );
+        Stats::add(|stats| &stats.other_answers, 1);
+        self.frames.values.lose();
+        let rounds = self.frames.rounds;
+        let before = self.frames.other_answer.replace((pair, rounds));
+        if before.is_some_and(|(last, round)| last == pair && round != rounds) {
+            self.reach_limit();
         }
     }
 
