@@ -948,11 +948,11 @@ impl BuildInfo {
             }
             // Go: tsoptions/rawcompileroptions.go:39 UnmarshalRawCompilerOptions
             // Only the object of "paths" is an ordered map.
-            let value = match value {
+            let value = match value.clone() {
                 CompilerOptionsValue::Map(map) if option != "paths" => {
-                    CompilerOptionsValue::GoMap(map.clone())
+                    CompilerOptionsValue::GoMap(map)
                 }
-                value => value.clone(),
+                value => value,
             };
             parse_compiler_options(option, value, &mut options);
         }

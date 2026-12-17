@@ -3317,36 +3317,38 @@ pub fn number_literal_value_from_json(value: &LspAny) -> Result<Number, GoError>
 /// Writes Go `%v` of a decoded JSON value.
 // PORT: Go writes a number below 0.0001 as `1e-05`.
 fn write_go_value(out: &mut String, value: &LspAny) {
-    match value {
-        LspAny::Null => out.push_str("<nil>"),
-        LspAny::Bool(v) => out.push_str(if *v { "true" } else { "false" }),
-        LspAny::Number(v) => out.push_str(&Number(*v).to_string()),
-        LspAny::String(v) => out.push_str(v),
+    let number;
+    let text = match value {
+        LspAny::Null => "<nil>",
+        LspAny::Bool(true) => "true",
+        LspAny::Bool(false) => "false",
+        LspAny::Number(v) => {
+            number = Number(*v).to_string();
+            &number
+        }
+        LspAny::String(v) => v,
         LspAny::Array(v) => {
-            out.push('[');
+            out.push_str("[");
             for (i, element) in v.iter().enumerate() {
-                if i > 0 {
-                    out.push(' ');
-                }
+                out.push_str(if i == 0 { "" } else { " " });
                 write_go_value(out, element);
             }
-            out.push(']');
+            "]"
         }
         LspAny::Object(v) => {
-            let mut keys: Vec<&String> = v.keys().collect();
-            crate::gostd::slices::stable_sort_by(&mut keys, Ord::cmp);
+            let mut entries: Vec<(&String, &LspAny)> = v.iter().collect();
+            crate::gostd::slices::stable_sort_by(&mut entries, |a, b| a.0.cmp(b.0));
             out.push_str("map[");
-            for (i, key) in keys.into_iter().enumerate() {
-                if i > 0 {
-                    out.push(' ');
-                }
+            for (i, (key, element)) in entries.into_iter().enumerate() {
+                out.push_str(if i == 0 { "" } else { " " });
                 out.push_str(key);
-                out.push(':');
-                write_go_value(out, &v[key]);
+                out.push_str(":");
+                write_go_value(out, element);
             }
-            out.push(']');
+            "]"
         }
-    }
+    };
+    out.push_str(text);
 }
 
 // Go: proto.go ConstantValueResponse (ts#64241)
