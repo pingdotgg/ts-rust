@@ -356,6 +356,8 @@ heap_bits! {
     generic_arguments_known, set_generic_arguments_known, put_generic_arguments_known = 8;
     has_generic_arguments, set_has_generic_arguments, put_has_generic_arguments = 9;
     has_type_parameters, set_has_type_parameters, put_has_type_parameters = 4;
+    /// PERF: no Go field. Each of these type parameters has its base constraint.
+    constraints_known, set_constraints_known, put_constraints_known = 12;
     /// PERF: no Go field. A copy of another type reference (`clone_type_reference`).
     is_clone, set_is_clone = 5;
     /// PERF: no Go field. `go_plain` is true when the text of a string

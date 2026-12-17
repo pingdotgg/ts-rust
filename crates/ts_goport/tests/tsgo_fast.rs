@@ -1417,6 +1417,54 @@ fn what_a_checker_knows_already_counts_for_each_file() {
     }
 }
 
+/// Go asks for the constraints of the type parameters of a reference at each comparison.
+/// The question for `R<T>` in `q` closes a circle, although `p` has asked before. In the
+/// second program another file has asked for `V`.
+#[test]
+fn each_comparison_asks_for_the_constraints() {
+    let key = "interface R<U> { a: U }
+interface N { a: unknown }
+declare function need(n: N): number;
+declare function need(n: number): string;
+class C<T extends C<any>['p'] | C<any>['q']> {
+  declare r: R<T>;
+  get p() { return need(this.r); }
+  get q() { return need(this.r); }
+}
+type X = C<number>['q'];
+";
+    let text = text_in_each_order("key", &[("key.ts", key)], &["key.ts"], "4");
+    for error in [
+        "key.ts(5,19): error TS2313",
+        "key.ts(7,7): error TS7023",
+        "key.ts(8,7): error TS7023",
+    ] {
+        assert!(text.contains(error), "{text}");
+    }
+
+    let reader = "import { A1 } from './m2';\nexport const x: A1<number> = null as any;\n";
+    let files = [
+        (
+            "m1.ts",
+            "export class C0<T, S> { b: string }\nexport type A4<T, W extends any[]> = C0<[], W> extends { b: W } ? 1 : 2;\n",
+        ),
+        (
+            "m2.ts",
+            "import { A4 } from './m1';\nexport type A1<T> = 1 extends A4<T, infer V> ? true : {};\n",
+        ),
+        ("m3.ts", reader),
+        ("m4.ts", reader),
+        ("m5.ts", reader),
+        ("m6.ts", reader),
+    ];
+    let options = ["--strict", "false", "--skipLibCheck"];
+    let args = [&files.map(|(name, _)| name)[..], &options].concat();
+    assert_eq!(
+        text_in_each_order("infer-v", &files, &args, "4"),
+        "m2.ts(2,37): error TS2344: Type 'V' does not satisfy the constraint 'any[]'.\n"
+    );
+}
+
 /// `this.get` and `p.get` are subtypes of each other. Go keeps the one of the instance,
 /// which can be written outside of the class.
 #[test]

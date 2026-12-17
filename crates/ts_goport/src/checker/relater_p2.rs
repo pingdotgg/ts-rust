@@ -463,13 +463,11 @@ impl Checker {
     /// that `source` does not have, and returns what `target` finds for its
     /// name. A module finds nothing for a name of an `export type *`. So the
     /// result is nil there: no property is unmatched.
-    pub fn is_type_only_star_export(&self, target: TypeId, property: SymbolId) -> bool {
+    pub fn is_type_only_star_export(&mut self, target: TypeId, property: SymbolId) -> bool {
         let module = target.symbol();
         module.is_some()
             && module.flags().intersects(SymbolFlags::VALUE_MODULE)
-            && self
-                .type_only_export_star(module, property.name().into())
-                .is_some()
+            && self.is_seen_as_type_only(module, property.name().into())
     }
 
     // Go: checker/relater.go:993 getUnmatchedProperties

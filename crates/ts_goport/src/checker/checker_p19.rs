@@ -1405,6 +1405,15 @@ pub fn get_conditional_type_key(
     get_type_instantiation_key(type_arguments, alias, for_constraint)
 }
 
+/// What `Checker::is_type_reference_with_generic_arguments` finds.
+#[derive(Default)]
+struct Parameters {
+    /// A type argument is a type parameter, or a reference that has one.
+    any: bool,
+    /// The base constraint of one of them is not known yet.
+    lacks_constraint: bool,
+}
+
 impl Checker {
     // Go: checker/checker.go:18146 getRelationKey
     // PORT: perf. A plain key is returned as its key bytes, not hashed (see
@@ -1535,33 +1544,34 @@ impl Checker {
         // PORT: memo, no Go counterpart. A non-deferred reference keeps its
         // non-empty resolved list for good, and the result depends only on
         // that list, so the walk runs once per type. Relation keys ask this
-        // on every comparison.
-        if t.generic_arguments_known() {
+        // on every comparison. But Go asks for the constraints each time, and
+        // that shows until they are there: this can close the circle of one.
+        if t.generic_arguments_known() && (ignore_constraints || t.constraints_known()) {
             return t.has_generic_arguments().then(|| t.has_type_parameters());
         }
         self.find_generic_arguments(t, ignore_constraints)
     }
 
-    /// The first question of `generic_arguments` for `t`.
+    /// The first question of `generic_arguments` for `t`, and each one until the
+    /// constraints are known.
     #[inline(never)]
     fn find_generic_arguments(&mut self, t: TypeId, ignore_constraints: bool) -> Option<bool> {
-        let mut has_parameter = false;
-        let result = self.is_type_reference_with_generic_arguments(
-            t,
-            4,
-            ignore_constraints,
-            &mut has_parameter,
-        );
+        let mut found = Parameters::default();
+        let result =
+            self.is_type_reference_with_generic_arguments(t, 4, ignore_constraints, &mut found);
         if !self
             .get(t.as_type_reference().resolved_type_arguments())
             .is_empty()
         {
             let shared = self.has_frames();
             t.put_has_generic_arguments(result, shared);
-            t.put_has_type_parameters(has_parameter, shared);
+            t.put_has_type_parameters(found.any, shared);
             t.put_generic_arguments_known(true, shared);
+            if !found.lacks_constraint {
+                t.put_constraints_known(true, shared);
+            }
         }
-        result.then_some(has_parameter)
+        result.then_some(found.any)
     }
 
     // Go: checker/checker.go:18168 isTypeReferenceWithGenericArguments
@@ -1576,15 +1586,16 @@ impl Checker {
         t: TypeId,
         max_depth: i32,
         ignore_constraints: bool,
-        has_parameter: &mut bool,
+        found: &mut Parameters,
     ) -> bool {
         self.is_non_deferred_type_reference(t)
             && self.get_type_arguments(t).into_iter().all(|t| {
                 if t.flags().intersects(TypeFlags::TYPE_PARAMETER) {
-                    *has_parameter = true;
+                    found.any = true;
                     if !ignore_constraints {
                         self.get_constraint_of_type_parameter(t);
                     }
+                    found.lacks_constraint |= t.resolved_base_constraint().ready().is_none();
                     return true;
                 }
                 !self.could_contain_type_variables(t)
@@ -1593,7 +1604,7 @@ impl Checker {
                             t,
                             max_depth - 1,
                             ignore_constraints,
-                            has_parameter,
+                            found,
                         )
             })
     }

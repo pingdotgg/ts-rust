@@ -771,7 +771,7 @@ impl Checker {
     /// The type of a copy of a module (`clone_type_as_module_type`) has its members
     /// from the start. Go knows where they come from only after a use like `ns.T` has
     /// asked for the exports of the copy. So the files before this one decide.
-    fn is_seen_as_type_only(&mut self, module: SymbolId, name: TableKey<'_>) -> bool {
+    pub(super) fn is_seen_as_type_only(&mut self, module: SymbolId, name: TableKey<'_>) -> bool {
         if self.has_frames() {
             let original = self.find_export_type_links(module).target();
             if original.is_some() && self.type_only_export_star(original, name).is_some() {
