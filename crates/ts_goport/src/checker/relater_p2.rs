@@ -70,6 +70,9 @@ pub(crate) struct OpenVariances {
     /// The variances that the running test has computed, also in a run that is
     /// forgotten, each once (`Checker::begin_with`, `Checker::take_others`).
     tested: Others,
+    /// What the running test has compared: two references to one generic type
+    /// (`Checker::add_odd_failures`).
+    compared: Vec<(TypeId, TypeId)>,
     /// What the running proof of a circle has found for types outside of it
     /// (`Checker::note_others`).
     pub(super) others: Others,
@@ -188,7 +191,8 @@ pub(super) struct AskedTable {
     time: Time,
 }
 
-/// The result for two marker types (`Checker::compared_markers`).
+/// The result for two marker types (`Checker::compared_markers`), or an odd failure
+/// (`Checker::add_odd_failures`).
 struct ComparedPair {
     source: TypeId,
     target: TypeId,
@@ -2099,16 +2103,9 @@ impl Checker {
             for (_, target) in
                 others.filter(|&(j, it)| i != j && (it.symbol, it.parameter) == group)
             {
-                let state = IntersectionState::NONE;
-                let (key, _) = self.get_relation_key(source.t, target.t, state, false, false);
-                let result = self.related(RelationKind::Assignable, key);
-                if result != RelationComparisonResult::NONE {
-                    pairs.push(ComparedPair {
-                        source: source.t,
-                        target: target.t,
-                        key,
-                        result,
-                    });
+                let pair = self.known_pair(source.t, target.t);
+                if pair.result != RelationComparisonResult::NONE {
+                    pairs.push(pair);
                 }
             }
         }
@@ -2145,6 +2142,7 @@ impl Checker {
                 });
                 c.take_others(group);
                 pairs = c.compared_markers(&c.open_variances.markers.clone());
+                c.add_odd_failures(&mut pairs);
                 for (it, i) in group.iter().zip(0..u32::BITS) {
                     let slot = c.find_variance_links(it.symbol).variances();
                     known |= u32::from(!c.get(slot).is_nil()) << i;
@@ -2178,6 +2176,60 @@ impl Checker {
             new.0 == is_same && has_equal_pairs(&new.1, &pairs)
         });
         (is_right, pairs, known)
+    }
+
+    fn known_pair(&mut self, source: TypeId, target: TypeId) -> ComparedPair {
+        let state = IntersectionState::NONE;
+        let (key, _) = self.get_relation_key(source, target, state, false, false);
+        let result = self.related(RelationKind::Assignable, key);
+        ComparedPair {
+            source,
+            target,
+            key,
+            result,
+        }
+    }
+
+    /// The failures of the running test that do not fit to the variances.
+    ///
+    /// Go keeps each failure, also one from the time when a type of the circle had
+    /// another result: `readonly Panel<SUB>[]` is no `readonly Panel<SUPER>[]`, but
+    /// `Panel` is covariant. It finds it when it computes other variances after that.
+    fn add_odd_failures(&mut self, pairs: &mut Vec<ComparedPair>) {
+        for (source, target) in std::mem::take(&mut self.open_variances.compared) {
+            let pair = self.known_pair(source, target);
+            if pair.result.intersects(RelationComparisonResult::FAILED)
+                && pairs.iter().all(|it| it.key != pair.key)
+                && self.is_related_by_variances(source, target)
+            {
+                pairs.push(pair);
+            }
+        }
+    }
+
+    /// Do the known variances and the known results for the type arguments say that
+    /// these references to one generic type are related?
+    fn is_related_by_variances(&mut self, source: TypeId, target: TypeId) -> bool {
+        let mut variances = self.get(self.find_variance_links(source.symbol()).variances());
+        if variances.is_nil() && self.is_array_or_tuple_type(source) {
+            variances = self.array_variances;
+        }
+        let arguments = |t: TypeId| t.as_type_reference().resolved_type_arguments();
+        let (sources, targets) = (self.get(arguments(source)), self.get(arguments(target)));
+        let mut is_related = |source, target| {
+            let is_known =
+                |it: ComparedPair| it.result.intersects(RelationComparisonResult::SUCCEEDED);
+            source == target || is_known(self.known_pair(source, target))
+        };
+        let mut arguments = sources.iter().zip(&targets).zip(&variances);
+        !variances.is_empty()
+            && arguments.all(|((&source, &target), variance)| {
+                variance.contains(VarianceFlags::INDEPENDENT)
+                    || (variance.contains(VarianceFlags::CONTRAVARIANT)
+                        || is_related(source, target))
+                        && (variance.contains(VarianceFlags::COVARIANT)
+                            || is_related(target, source))
+            })
     }
 
     /// The variances of types outside of `group` that the running test has computed.
@@ -2348,10 +2400,21 @@ impl Checker {
         source: TypeId,
         target: TypeId,
     ) -> RelationComparisonResult {
+        if self.open_variances.test != VarianceTest::None {
+            self.note_compared(source, target);
+        }
         if self.open_variances.tables.is_empty() {
             return RelationComparisonResult::NONE;
         }
         self.find_in_tables(source, target)
+    }
+
+    #[cold]
+    fn note_compared(&mut self, source: TypeId, target: TypeId) {
+        let is_reference = |t: TypeId| t.object_flags().intersects(ObjectFlags::REFERENCE);
+        if is_reference(source) && is_reference(target) && source.target() == target.target() {
+            self.open_variances.compared.push((source, target));
+        }
     }
 
     #[inline(never)]
@@ -2574,6 +2637,7 @@ impl Checker {
         let restarts = self.open_variances.restarts.len();
         let settled = self.open_variances.settled.len();
         let tested = std::mem::take(&mut self.open_variances.tested);
+        let compared = std::mem::take(&mut self.open_variances.compared);
         let counts = (self.instantiation_count, self.total_instantiation_count);
         let last_type = self.last_type_id();
         let frame = self.begin();
@@ -2591,6 +2655,7 @@ impl Checker {
         self.open_variances.restarts.truncate(restarts);
         self.open_variances.settled.truncate(settled);
         self.open_variances.tested = tested;
+        self.open_variances.compared = compared;
         self.open_variances.marker_answers = answers_of_markers;
         self.open_variances.test = outer;
         self.unsettled = unsettled;
