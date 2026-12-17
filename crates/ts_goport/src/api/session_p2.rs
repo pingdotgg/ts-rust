@@ -988,12 +988,13 @@ impl Session {
         program: &compiler::NewProgram,
         options: EmitOptions,
     ) -> Result<Vec<EmitResult>, GoError> {
+        let sd = self.get_snapshot_data(snapshot)?;
         // The next emit of a program has the same checkers, as in Go: they know
         // the modules that they have named.
         let id = ls_program::program_version(program).id;
         let on_threads = match self.emits_on_threads.get() {
             Some((known, on_threads)) if known == id => on_threads,
-            _ => self.can_emit_on_threads(&self.get_snapshot_data(snapshot)?, program),
+            _ => self.can_emit_on_threads(&sd, program),
         };
         self.emits_on_threads.set(Some((id, on_threads)));
         if on_threads {
