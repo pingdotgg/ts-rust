@@ -775,9 +775,9 @@ impl Checker {
         // The answer can change while a type of the symbol is not known.
         let links = self.value_symbol_links_without_id(symbol);
         let is_final = shared
-            || self.get_final(links.resolved_type()).is_some()
+            || self.settled(links.resolved_type()).is_some()
                 && (!symbol.flags().intersects(SymbolFlags::SET_ACCESSOR)
-                    || self.get_final(links.write_type()).is_some());
+                    || self.settled(links.write_type()).is_some());
         (shared, is_final && reads == self.unfinished_reads())
     }
 

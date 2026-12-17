@@ -29,7 +29,8 @@
 //! all jobs: an error of a cycle or of a limit, one that only who asks finds,
 //! or one that belongs to the first place in a file (`Checker::only_for_job`).
 
-use crate::checker::frames::{Found, PropertyReported, Report};
+use crate::checker::costs::{FOUND_CALLBACK, FOUND_DROPPED, FOUND_ERROR};
+use crate::checker::frames::{Found, Report, Reported};
 use crate::checker::store_stats::Stats;
 use crate::checker::worker::keep_heap;
 use crate::effect::RelationError;
@@ -40,7 +41,7 @@ use goport_cell::index_map::Entry;
 use goport_cell::list::Word;
 use goport_cell::once::OnceLock;
 use goport_cell::store_only::StoreOnly;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -118,6 +119,12 @@ pub struct FileJob {
     /// Nodes that other jobs have left came last here (`take_foreign_nodes`). Go
     /// checks them between the others.
     pub(crate) has_late_nodes: bool,
+    pub(crate) doubts: RefCell<Vec<FileDoubt>>,
+    /// How many facts were computed when each of the open texts began
+    /// (`serialization_level`).
+    pub(super) texts: Vec<usize>,
+    /// The files for which the facts of this job have found something.
+    found_for: FxHashSet<Node>,
     /// A circle goes through a function in the body of another function of this
     /// file. Go defers its check when it checks the outer one. That is earlier
     /// when a statement asks for the return type of the outer one first, and this
@@ -128,9 +135,6 @@ pub struct FileJob {
     pub(super) has_silent_cycle: bool,
     /// `expect_cycle_error` was called, and no error of a cycle came after it.
     expects_cycle_error: bool,
-    /// The files that get an error from a callback of this job with a text that
-    /// only this job knows. The text in Go is the one of their own check.
-    pub(crate) open_texts: Vec<Node>,
     /// A callback of a public fact has read what only this job knows. In Go who
     /// needs the fact makes that text itself. So it also finds there what only a
     /// reader finds (`report_to_reader`).
@@ -240,6 +244,45 @@ enum Reach {
     All,
 }
 
+/// Why the check of another file can have another result than its job. The job
+/// does not see it when it takes the fact from this one.
+#[derive(Clone, Debug)]
+pub(crate) enum FileDoubt {
+    /// The file has an error from a callback of this job, with a text that only
+    /// this job knows. The text in Go is the one of its own check.
+    Text(Node),
+    /// The text of such an error has met this one. So who needs the first one
+    /// has both.
+    Error(Diagnostic),
+    /// This declaration has a use in a text, or in an expression that the check
+    /// of the file leaves to the readers (`Checker::symbol_referenced`).
+    Use(Node),
+    /// Go drops an error of the first file when the check of the second one is
+    /// the first that needs its fact. No second one: that can be any file.
+    Dropped(Node, Node),
+}
+
+/// The files for which the computation of a fact has found something
+/// (`Checker::note_in_facts`).
+#[derive(Clone, Default)]
+struct FoundInFact {
+    /// For the errors: how many texts of other errors of the computation they
+    /// have been in. Go drops the ones in two and more.
+    errors: [FxHashSet<Node>; 3],
+    /// For the callbacks. Go drops them when another callback is the first to ask
+    /// for the fact.
+    callbacks: FxHashSet<Node>,
+}
+
+impl FoundInFact {
+    /// `texts` of this computation have read what has found `other`.
+    fn add_errors(&mut self, other: &FoundInFact, texts: usize) {
+        for (at, errors) in other.errors.iter().enumerate() {
+            self.errors[(at + texts).min(2)].extend(errors);
+        }
+    }
+}
+
 /// Go `deferredDiagnosticCallbacks`. It belongs to the computation that has
 /// added it, as an error does.
 pub struct Callback {
@@ -277,7 +320,7 @@ enum Undo {
     Helpers(Node, ExternalEmitHelpers, ExternalEmitHelpers),
     /// A new relation error in the file.
     RelationError(Node),
-    /// An error that Go loses (`Checker::keeps_errors`).
+    /// An error that Go loses (`Checker::keeps_error`).
     Hidden,
     /// The signature of a function has got more from the context. It had these
     /// type parameters and this `this` before (`FileJob::late_signatures`).
@@ -331,8 +374,11 @@ pub(crate) struct ForeignNodes {
     /// True for each of `files` that the running pass does not check, as the
     /// ones that an incremental check leaves out.
     without_job: Vec<AtomicBool>,
-    /// The facts with an error, by `Slot::code` (`Checker::read_in_text`).
-    facts_with_error: Mutex<FxHashSet<u64>>,
+    /// The facts that have found something, by `Slot::code`.
+    found: Mutex<FxHashMap<u64, FoundInFact>>,
+    /// A fact has asked for the type of the `exports` of a JS file
+    /// (`Checker::ask_module_exports`).
+    asks_for_exports: AtomicBool,
 }
 
 #[derive(Default)]
@@ -368,7 +414,8 @@ impl ForeignNodes {
         let nodes = Self {
             without_job: nodes.iter().map(|_| AtomicBool::new(false)).collect(),
             files: nodes,
-            facts_with_error: Mutex::default(),
+            found: Mutex::default(),
+            asks_for_exports: AtomicBool::new(false),
         };
         for file in files {
             if let Some(links) = start.files.find(file)
@@ -381,9 +428,8 @@ impl ForeignNodes {
         nodes
     }
 
-    fn facts_with_error(&self) -> MutexGuard<'_, FxHashSet<u64>> {
-        let facts = self.facts_with_error.lock();
-        facts.unwrap_or_else(PoisonError::into_inner)
+    fn found(&self) -> MutexGuard<'_, FxHashMap<u64, FoundInFact>> {
+        self.found.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// A pass starts that checks the files with a `has_job` of true. Each of its
@@ -447,6 +493,10 @@ impl ForeignNodes {
 }
 
 impl FileJob {
+    fn note_doubt(&self, doubt: FileDoubt) {
+        self.doubts.borrow_mut().push(doubt);
+    }
+
     /// True when Go can report another error than the job, because it does the
     /// same work in another order: one that the job has dropped, or one of
     /// `report_first` at another place.
@@ -924,6 +974,8 @@ impl Checker {
         self.job.special = old.special;
         self.job.has_ended = old.has_ended;
         self.job.has_lost_hidden = old.has_lost_hidden || old.hides_errors;
+        // The facts that they are about can be public.
+        self.job.doubts = std::mem::take(&mut old.doubts);
         // As for a lost statement (`FileJob::undo`, `FileJob::log`).
         let callbacks = old.deferred_diagnostic_callbacks.into_iter();
         let callbacks = callbacks.filter(|callback| callback.reach == Reach::All);
@@ -1018,15 +1070,29 @@ impl Checker {
         self.with_special_errors(Reach::Later, compute)
     }
 
-    /// True when only this job finds that `symbol`, of another file, is used
-    /// (`report_to_reader`). The check of that file does not count the use.
-    pub(crate) fn is_use_of_reader(&self, symbol: SymbolId) -> bool {
+    /// True when only this job finds that `symbol`, of another file, is used: in
+    /// a text, or in what only a reader evaluates (`report_to_reader`). Then it
+    /// is a doubt about that file.
+    pub(crate) fn leaves_use(&mut self, symbol: SymbolId, meaning: SymbolFlags) -> bool {
+        let is_printed = std::mem::take(&mut self.job.prints_name);
         // `job.special` is set without a store, too, and there nobody evaluates
         // the declaration again.
-        self.has_frames()
-            && self.job.special == Some(Reach::Later)
-            && self.reference_kinds(symbol).is_empty()
-            && self.is_foreign_name(symbol)
+        if !is_printed && (self.job.special != Some(Reach::Later) || !self.has_frames())
+            || self.reference_kinds(symbol).contains(meaning)
+        {
+            return false;
+        }
+        let declarations = symbol.declarations();
+        let first = declarations.first().copied();
+        let first = first.filter(|&it| get_source_file_of_node(it) != self.checking_file);
+        let Some(declaration) = first else {
+            return false;
+        };
+        self.job.note_doubt(FileDoubt::Use(declaration));
+        if !is_printed {
+            self.only_for_job();
+        }
+        true
     }
 
     /// True when only this job finds what the running code finds in `file`,
@@ -1036,12 +1102,6 @@ impl Checker {
         self.job.special == Some(Reach::Later)
             && file != self.checking_file
             && file != self.job_order.file
-    }
-
-    pub(crate) fn is_foreign_name(&self, symbol: SymbolId) -> bool {
-        let declarations = symbol.declarations();
-        let first = declarations.first();
-        first.is_some_and(|&it| get_source_file_of_node(it) != self.checking_file)
     }
 
     /// `resolve` looks for a name of a node that a text or an output copies. When
@@ -1055,6 +1115,39 @@ impl Checker {
         let symbol = resolve(self);
         self.job.prints_name = false;
         symbol
+    }
+
+    /// Go asks for the type of a comment on an assignment, a property or an
+    /// export, and does not check the type node. So only who needs the members of
+    /// that type evaluates the nodes in a function type or a literal in it.
+    pub(crate) fn is_type_for_reader(&self, node: Node) -> bool {
+        if get_source_file_of_node(node) == self.checking_file {
+            return false;
+        }
+        let (mut node, mut is_in_members) = (node, false);
+        loop {
+            let parent = node.parent();
+            match parent.kind() {
+                SyntaxKind::BinaryExpression
+                | SyntaxKind::PropertyAssignment
+                | SyntaxKind::ShorthandPropertyAssignment
+                | SyntaxKind::ExportAssignment => {
+                    return is_in_members && parent.type_() == node;
+                }
+                SyntaxKind::FunctionType
+                | SyntaxKind::ConstructorType
+                | SyntaxKind::TypeLiteral
+                | SyntaxKind::MappedType => is_in_members = true,
+                _ if parent.is_nil()
+                    || is_statement(parent)
+                    || is_declaration_statement(parent) =>
+                {
+                    return false;
+                }
+                _ => {}
+            }
+            node = parent;
+        }
     }
 
     /// Runs `check` for a parameter or a part of its pattern. Without a body the
@@ -1086,8 +1179,15 @@ impl Checker {
     /// property declares. That is not the one of the parameter when the member
     /// has another declaration before this one. For a binding pattern it asks
     /// only for the types of the parts, and it leaves out a parameter with an
-    /// initializer in a function without a body (checker.go:6038 to 6072).
+    /// initializer in a function without a body (checker.go:6038 to 6072). The
+    /// check of `Object.defineProperty(exports, "a", ..)` is the one of a call.
     fn only_readers_ask(&mut self, declaration: Node) -> bool {
+        if is_call_expression(declaration) {
+            return true;
+        }
+        if is_binary_expression(declaration) {
+            return false;
+        }
         if is_parameter_property_declaration(declaration, declaration.parent())
             && (self.get_symbol_of_declaration(declaration)).value_declaration() != declaration
         {
@@ -1187,19 +1287,19 @@ impl Checker {
     fn share_error(&mut self, at: usize) {
         let error = &self.job.diagnostics.all()[at];
         let (file, code) = (error.file(), error.code);
-        let job = &mut self.job;
-        job.expects_cycle_error &= !CYCLE_CODES.contains(&code);
-        job.reach.resize(job.diagnostics.all().len(), Reach::Job);
+        self.job.expects_cycle_error &= !CYCLE_CODES.contains(&code);
         // PERF: nobody looks for the errors of a library that is not checked,
         // and one of them can keep most types private.
-        if job.reach[at] == Reach::All
-            || file.is_some() && crate::program::skip_type_checking(file, false)
-        {
-            return;
+        let is_checked = file.is_nil() || !crate::program::skip_type_checking(file, false);
+        if is_checked {
+            self.find_in_facts(file, |found, texts| {
+                found.errors[texts.min(2)].insert(file);
+            });
         }
-        if let Some(foreign) = self.foreign_nodes.get() {
-            let facts = self.frames.values.running_codes();
-            foreign.facts_with_error().extend(facts);
+        let job = &mut self.job;
+        job.reach.resize(job.diagnostics.all().len(), Reach::Job);
+        if job.reach[at] == Reach::All || !is_checked {
+            return;
         }
         let is_foreign = file.is_some() && file != self.checking_file;
         // Each checker of Go that needs a missing global type has the error. A
@@ -1218,11 +1318,15 @@ impl Checker {
         // of the first place again when the computation around it is lost.
         if let Some(reach) = special.filter(|&reach| is_foreign || reach == Reach::Job) {
             job.reach[at] = job.reach[at].max(reach);
+            if is_foreign && job.callback == Some(Reach::All) {
+                let error = job.diagnostics.all()[at].clone();
+                job.note_doubt(FileDoubt::Error(error));
+            }
             self.only_for_job();
         } else if in_statement && job.callback == Some(Reach::All) {
             job.reported.push(at);
             if is_foreign && self.has_read_unfinished() {
-                self.job.open_texts.push(file);
+                self.job.note_doubt(FileDoubt::Text(file));
             }
             return;
         } else if in_statement && is_foreign {
@@ -1262,14 +1366,43 @@ impl Checker {
     /// of the name goes out with the error. So who takes the fact from another
     /// job, and checks the name again with another type, is silent.
     pub(crate) fn report_once(&mut self, name: Node, report: impl FnOnce(&mut Self)) {
-        let mark = PropertyReported(name);
+        let mark = Reported(name);
         if self.has_frames() && self.get(mark) != NodeCheckFlags::NONE {
-            return;
+            self.job.finds += 1;
+            return self.find_again(mark);
         }
         let reports = self.job.reports;
         report(self);
         if self.has_frames() && self.job.reports != reports {
+            self.keep_finds(mark);
             let _ = self.set(mark, NodeCheckFlags::TYPE_CHECKED);
+        }
+    }
+
+    /// Who meets `mark` has found what the running fact has.
+    fn keep_finds(&self, mark: Reported) {
+        self.is_new_slot(mark.code());
+        let fact = self.frames.values.running_codes().last();
+        if let (Some(foreign), Some(fact)) = (self.foreign_nodes.get(), fact) {
+            let mut all = foreign.found();
+            if let Some(found) = all.get(&fact).cloned() {
+                all.insert(mark.code(), found);
+            }
+        }
+    }
+
+    /// The running code meets `mark` in place of an error.
+    fn find_again(&self, mark: Reported) {
+        if self.is_new_slot(mark.code()) || self.who_drops().is_nil() {
+            self.meet_finds(&[mark.code()]);
+        }
+        let foreign = self.foreign_nodes.get();
+        let found = foreign.and_then(|foreign| foreign.found().get(&mark.code()).cloned());
+        if let Some(found) = found {
+            self.note_in_facts(|fact, texts| {
+                fact.add_errors(&found, texts);
+                fact.callbacks.extend(&found.callbacks);
+            });
         }
     }
 
@@ -1318,53 +1451,152 @@ impl Checker {
         self.log_change(Undo::RelationError(file));
     }
 
-    /// The text of an error has read `slot`. When the running fact has this
-    /// error, and the slot has one, too, Go drops that second one if a text is
-    /// the first to ask for the fact. So each job must compute the fact itself.
-    // The slots that a text reads through others are not known here.
-    pub(super) fn read_in_text<S: Slot>(&self, slot: S) {
-        if self.serialization_level > 0
-            && let Some(foreign) = self.foreign_nodes.get()
+    /// The running facts have found something for `file`.
+    fn find_in_facts(&mut self, file: Node, note: impl Fn(&mut FoundInFact, usize)) {
+        if self.foreign_nodes.is_some() && !self.frames.runs_only_statements() {
+            self.job.found_for.insert(file);
+            self.note_in_facts(note);
+        }
+    }
+
+    /// Who takes one of the running facts from this job meets there what it has
+    /// found (`meet_finds`). `note` gets the number of texts of the fact that it is
+    /// in.
+    fn note_in_facts(&self, note: impl Fn(&mut FoundInFact, usize)) {
+        if let Some(foreign) = self.foreign_nodes.get()
             && !self.frames.runs_only_statements()
-            && foreign.facts_with_error().contains(&slot.code())
         {
-            self.only_for_job();
+            let mut all = foreign.found();
+            for (at, fact) in self.frames.values.running_codes().enumerate() {
+                let texts = self.job.texts.iter().filter(|&&facts| facts > at);
+                note(all.entry(fact).or_default(), texts.count());
+            }
+            drop(all);
+            self.note(FOUND_ERROR);
         }
     }
 
-    /// `read_in_text` for the declared types that `t` has its name from.
-    pub(super) fn read_name_in_text(&mut self, t: TypeId) {
-        if self.serialization_level > 0 && self.has_frames() {
-            let alias = t.alias();
-            if alias.is_some() {
-                let links = self.type_alias_links(alias.symbol());
-                self.read_in_text(links.declared_type());
-            }
-            let mut symbol = t.symbol();
-            if symbol.is_some() && symbol.flags().intersects(SymbolFlags::ENUM_MEMBER) {
-                symbol = symbol.parent();
-            }
-            if symbol.is_some() && symbol.flags().intersects(SymbolFlags::TYPE) {
-                let links = self.declared_type_links(symbol);
-                self.read_in_text(links.declared_type());
+    /// The bits for the cost of a fact.
+    pub(super) fn finds_of_fact(&self, slot: u64) -> Option<u32> {
+        let all = self.foreign_nodes.get()?.found();
+        let found = all.get(&slot)?;
+        let bit = |bit, files: &FxHashSet<Node>| if files.is_empty() { 0 } else { bit };
+        let [errors, in_text, dropped] = &found.errors;
+        let errors = bit(FOUND_ERROR, errors) | bit(FOUND_ERROR, in_text);
+        let finds = errors | bit(FOUND_DROPPED, dropped);
+        Some(finds | bit(FOUND_CALLBACK, &found.callbacks)).filter(|&finds| finds != 0)
+    }
+
+    /// A text or a callback reads a value. `slots`: the ones that it was made of,
+    /// whose computations have found something.
+    pub(super) fn read_in_text(&self, slots: impl FnOnce() -> Vec<u64>) {
+        let is_in_fact = self.job.texts.iter().any(|&facts| facts > 0);
+        let is_for_all = self.who_drops().is_nil();
+        let Some(foreign) = self.foreign_nodes.get() else {
+            return;
+        };
+        if !is_in_fact && !is_for_all {
+            return;
+        }
+        let slots = slots();
+        if is_in_fact {
+            let all = foreign.found();
+            let found = slots.iter().filter_map(|slot| all.get(slot).cloned());
+            let found: Vec<FoundInFact> = found.collect();
+            drop(all);
+            self.note_in_facts(|fact, texts| {
+                if texts > 0 {
+                    found.iter().for_each(|found| fact.add_errors(found, texts));
+                }
+            });
+        }
+        if is_for_all {
+            // What this job knows says nothing about that file.
+            self.meet_finds(&slots);
+        }
+    }
+
+    /// The first time that somebody (`who_drops`) needs `slots`, whose
+    /// computations have found something. A checker of Go computes them here, and
+    /// drops what it finds in a text inside of a text, or a callback in a callback.
+    pub(super) fn meet_finds(&self, slots: &[u64]) {
+        let Some(foreign) = self.foreign_nodes.get().filter(|_| !slots.is_empty()) else {
+            return;
+        };
+        let reader = self.who_drops();
+        let texts = 2_usize.saturating_sub(self.job.texts.len());
+        let all = foreign.found();
+        for found in slots.iter().filter_map(|slot| all.get(slot)) {
+            let callbacks = self.job.callback.map(|_| &found.callbacks);
+            let dropped = found.errors[texts..].iter().chain(callbacks);
+            for &file in dropped.flatten() {
+                self.job.note_doubt(FileDoubt::Dropped(file, reader));
             }
         }
     }
 
-    /// `read_in_text` for the type of `symbol`.
-    pub(super) fn read_type_in_text(&mut self, symbol: SymbolId) {
-        if self.serialization_level > 0 && self.has_frames() {
-            let links = self.value_symbol_links(symbol);
-            self.read_in_text(links.resolved_type());
+    /// A callback of a public fact has read a value that only this job knows. In
+    /// Go who needs the fact runs it, and can make the value there. So all that
+    /// this job has found or met can be in a text inside of a text then.
+    fn doubt_all_finds(&self) {
+        let mut files = self.job.found_for.clone();
+        if let Some(foreign) = self.foreign_nodes.get() {
+            let all = foreign.found();
+            for found in (self.frames.costs.borrow().met.iter()).filter_map(|slot| all.get(slot)) {
+                files.extend(found.errors.iter().flatten());
+                files.extend(&found.callbacks);
+            }
+        }
+        let doubts = files.into_iter();
+        let doubts = doubts.map(|file| FileDoubt::Dropped(file, Node::NIL));
+        self.job.doubts.borrow_mut().extend(doubts);
+    }
+
+    /// Does Go drop something that is found now? The text of an error drops what
+    /// a text in it finds, and a callback the callbacks that it adds.
+    pub(super) fn is_in_text(&self) -> bool {
+        self.serialization_level > 0 || self.job.callback.is_some()
+    }
+
+    /// The file whose check drops what is found now. Nobody when the callback
+    /// belongs to a public fact: any file can be the first that needs it.
+    fn who_drops(&self) -> Node {
+        if self.job.callback == Some(Reach::All) {
+            Node::NIL
+        } else {
+            self.checking_file
         }
     }
 
-    /// The caller drops an error, as Go does. Each job must have the chance to
+    pub(super) fn note_exports_in_fact(&self) {
+        if let Some(foreign) = self.foreign_nodes.get()
+            && !self.frames.runs_only_statements()
+        {
+            foreign.asks_for_exports.store(true, Ordering::Relaxed);
+        }
+    }
+
+    pub(super) fn asks_for_exports_in_fact(&self) -> bool {
+        let foreign = self.foreign_nodes.get();
+        foreign.is_some_and(|foreign| foreign.asks_for_exports.load(Ordering::Relaxed))
+    }
+
+    /// The caller drops `error`, as Go does. Each job must have the chance to
     /// report it.
-    pub(super) fn hide_error(&mut self) {
+    pub(super) fn hide_error(&mut self, error: &Diagnostic) {
         self.job.drops_errors = true;
+        self.note_dropped(error.file());
         self.only_for_job();
         self.log_change(Undo::Hidden);
+    }
+
+    /// This job has dropped something of `file`, as Go does. The job of `file`
+    /// finds it.
+    fn note_dropped(&mut self, file: Node) {
+        if self.is_for_other_job(file) {
+            let doubt = FileDoubt::Dropped(file, self.who_drops());
+            self.job.note_doubt(doubt);
+        }
     }
 
     fn log_more_text(&mut self, at: usize) {
@@ -1390,8 +1622,20 @@ impl Checker {
     }
 
     // Go: checker/checker.go:14243 addDeferredDiagnostic
-    pub fn add_deferred_diagnostic(&mut self, callback: Rc<dyn Fn(&mut Checker)>) {
+    // PORT: `place` is not in Go, the node that gets the error.
+    pub fn add_deferred_diagnostic(&mut self, place: Node, callback: Rc<dyn Fn(&mut Checker)>) {
         self.job.finds += 1;
+        let file = get_source_file_of_node(place);
+        // Go drops a callback that another one adds. So who needs the same fact
+        // in a statement must add it again.
+        let is_lost = self.job.callback.is_some();
+        if is_lost {
+            self.note_dropped(file);
+        } else {
+            self.find_in_facts(file, |found, _| {
+                found.callbacks.insert(file);
+            });
+        }
         let at = self.job.deferred_diagnostic_callbacks.len();
         let in_statement = self.frames.runs_only_statements();
         // As an error in the text of another error (`share_error`).
@@ -1405,9 +1649,7 @@ impl Checker {
             },
         });
         self.log_change(Undo::Callback);
-        // Go drops a callback that another one adds. So who needs the same fact
-        // in a statement must add it again.
-        if in_statement || self.job.callback.is_some() || self.job.has_ended || self.finds_alone() {
+        if in_statement || is_lost || self.job.has_ended || self.finds_alone() {
             self.only_for_job();
         } else if self.foreign_nodes.is_some() {
             self.wait_to_share(Found::Callback(at));
@@ -1440,17 +1682,18 @@ impl Checker {
             for at in std::mem::take(&mut self.job.reported) {
                 self.job.reach[at] = Reach::All;
             }
-            self.job.has_private_text |= is_private.get() && callback.reach == Reach::All;
+            if is_private.get() && callback.reach == Reach::All {
+                self.job.has_private_text = true;
+                self.doubt_all_finds();
+            }
         }
         self.job.callback = None;
         if self.job.is_lost {
             return;
         }
         // The errors that these callbacks added are lost, as in Go.
-        if !self.job.deferred_diagnostic_callbacks.is_empty() {
-            self.job.hides_errors = true;
-            self.job.deferred_diagnostic_callbacks = Vec::new();
-        }
+        let lost = std::mem::take(&mut self.job.deferred_diagnostic_callbacks);
+        self.job.hides_errors |= !lost.is_empty();
     }
 
     /// True when the job meets the loop for the first time (`flow_order.rs`).

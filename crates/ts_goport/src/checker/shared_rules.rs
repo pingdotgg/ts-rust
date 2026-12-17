@@ -960,7 +960,9 @@ impl Checker {
             ..
         } = first.doubt;
         let is_own = has_own && !has_unsure && !has_failure;
-        let shows = r.borrow().error_node.is_some() || !self.variance_stack.is_empty();
+        let shows = r.borrow().error_node.is_some()
+            || !self.variance_stack.is_empty()
+            || self.computes_member();
         let fails = answer == Ternary::FALSE;
         let is_useful = self.is_guess_useful(source, target, is_own);
         let (least, more) = match self.variance_stack.is_empty() {
@@ -1015,8 +1017,9 @@ impl Checker {
             run
         };
         // Only the text of an error or the flags of a variance can change when
-        // nested types are not related. Without a yes of this job the first run
-        // has related as less as a run can.
+        // nested types are not related, or the run asks for a member that is
+        // computed around it. Without a yes of this job the first run has
+        // related as less as a run can.
         let less = (has_unsure && (!fails || shows) || has_own_yes && !fails).then(|| run(false));
         let more = (fails && (has_own || knows_failure)).then(|| run(true));
         let mut runs = less.iter().chain(&more);
@@ -1088,6 +1091,17 @@ impl Checker {
             }
         }
         self.unsettled = Some(unsettled);
+    }
+
+    /// Is the type of a member computed now? A comparison of types that have it
+    /// can ask for it again.
+    fn computes_member(&self) -> bool {
+        self.type_resolutions.iter().any(|it| match it.target {
+            TypeSystemEntity::Symbol(symbol) => {
+                it.result && symbol.flags().intersects(SymbolFlags::CLASS_MEMBER)
+            }
+            _ => false,
+        })
     }
 
     /// How many comparisons a test of the variances that this job has just

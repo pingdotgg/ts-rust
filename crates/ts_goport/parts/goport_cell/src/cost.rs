@@ -40,10 +40,25 @@ pub struct Cost {
     pub parts: Box<[u32]>,
     /// `total_of(parts)`.
     total: u32,
+    /// `has_finds(parts)`.
+    pub has_finds: bool,
 }
 
 /// Go begins to count at 0 here.
 pub const RESTART: u32 = 0;
+
+/// A part from 1 to here is no number of steps. Its bits say what the computation
+/// has found. No computation has so few steps.
+pub const FINDS: u32 = 7;
+
+/// Does one of these parts of a cost say what a computation has found, or a part
+/// of the other costs?
+pub fn has_finds(mut parts: impl Iterator<Item = u32>) -> bool {
+    parts.any(|part| match CostId::of(part) {
+        Some(id) => id.get().has_finds,
+        None => part != RESTART && part <= FINDS,
+    })
+}
 
 /// `total_of` does not count further.
 pub const MANY: u32 = 1 << 16;
@@ -112,6 +127,7 @@ impl CostId {
     pub fn new(value: u32, slot: u64, parts: Vec<u32>) -> Option<Self> {
         assert!(value != NIL && value < FIRST, "only a value has a cost");
         let total = total_of(parts.iter().copied());
+        let has_finds = has_finds(parts.iter().copied());
         let number = NEXT.fetch_add(1, Relaxed);
         if number >= LEN {
             NEXT.store(LEN, Relaxed);
@@ -124,6 +140,7 @@ impl CostId {
             slot,
             parts: parts.into(),
             total,
+            has_finds,
         };
         chunk[at % CHUNK].set(cost).expect("each number comes once");
         Some(Self(FIRST + number))
@@ -171,14 +188,18 @@ mod tests {
     #[test]
     fn a_fact_with_a_cost_has_its_value() {
         let part = CostId::new(7, 1, vec![100]).unwrap();
-        let id = CostId::new(9, 2, vec![50, part.word(), RESTART, 1]).unwrap();
+        let id = CostId::new(9, 2, vec![50, part.word(), RESTART, 10]).unwrap();
         assert_eq!(CostId::of(id.word()), Some(id));
         assert_eq!((value_of(id.word()), value_of(9)), (9, 9));
-        assert_eq!((id.get().total, part.get().total), (151, 100));
-        let many = [id.word(), part.word(), MANY - 151];
-        assert_eq!(total_of(many[..2].iter().copied()), 251, "at most");
+        assert_eq!((id.get().total, part.get().total), (160, 100));
+        let found = CostId::new(8, 3, vec![id.word(), FINDS]).unwrap();
+        let outer = CostId::new(8, 4, vec![100, found.word()]).unwrap();
+        assert_eq!((id.get().has_finds, found.get().has_finds), (false, true));
+        assert!(outer.get().has_finds, "a part of it has found something");
+        let many = [id.word(), part.word(), MANY - 160];
+        assert_eq!(total_of(many[..2].iter().copied()), 260, "at most");
         assert_eq!(total_of(many.iter().copied()), MANY);
-        let fewer = [many[0], many[1], MANY - 152];
+        let fewer = [many[0], many[1], MANY - 161];
         assert_eq!(total_of(fewer.into_iter()), MANY - 1);
         assert_eq!(
             [CostId::of(NIL), CostId::of(BUSY), CostId::of(9)],

@@ -548,13 +548,9 @@ impl Checker {
 
     // Go: checker/checker.go:1566 symbolReferenced
     pub fn symbol_referenced(&mut self, symbol: SymbolId, meaning: SymbolFlags) {
-        if std::mem::take(&mut self.job.prints_name) && self.is_foreign_name(symbol) {
-            return;
+        if !self.leaves_use(symbol, meaning) {
+            self.add_reference_kinds(symbol, meaning);
         }
-        if self.is_use_of_reader(symbol) {
-            return self.only_for_job();
-        }
-        self.add_reference_kinds(symbol, meaning);
     }
 
     // Go: checker/checker.go:1570 getRequiresScopeChangeCache

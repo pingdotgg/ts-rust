@@ -319,7 +319,7 @@ impl Checker {
                         };
                         c.report_nonexistent_property(right, containing_type, is_unchecked_js);
                     });
-                    self.report_once(right, |c| c.add_deferred_diagnostic(report));
+                    self.report_once(right, |c| c.add_deferred_diagnostic(right, report));
                 }
                 return self.error_type;
             }
