@@ -138,6 +138,9 @@ pub struct First {
     pub answer: u64,
     /// The answer can be in a public value. Who reads that one does not ask.
     pub is_public: bool,
+    /// The file needs the answer. Else only the later files of its line need to
+    /// know that it has asked.
+    pub is_needed: bool,
 }
 
 /// What the checks that follow a sign cost together (`Checker::all_work`). The
@@ -163,7 +166,9 @@ impl Budget {
 
     fn paid(&self) -> u64 {
         let spent = self.spent.load(Ordering::Acquire);
-        spent - self.largest.load(Ordering::Relaxed)
+        // Another check can have become the largest one since this load, and
+        // then it is larger than `spent`.
+        spent.saturating_sub(self.largest.load(Ordering::Relaxed))
     }
 
     #[must_use]
@@ -762,10 +767,35 @@ impl Checker {
             FxBuildHasher.hash_one(answer),
         ];
         let mut firsts = self.job_order.firsts.borrow_mut();
-        let new = First { answer, is_public };
+        let new = First {
+            answer,
+            is_public,
+            is_needed: true,
+        };
         let first = firsts.entry(question).or_insert(new);
         first.is_public |= is_public;
+        first.is_needed = true;
         first.answer != answer
+    }
+
+    /// `note_first`, before the file needs the answer.
+    pub fn note_first_early(&self, question: impl Hash, answer: impl Hash) {
+        if self.job_order.guess.get().is_none() {
+            let [question, answer] = [
+                FxBuildHasher.hash_one(question),
+                FxBuildHasher.hash_one(answer),
+            ];
+            let new = First {
+                answer,
+                is_public: false,
+                is_needed: false,
+            };
+            self.job_order
+                .firsts
+                .borrow_mut()
+                .entry(question)
+                .or_insert(new);
+        }
     }
 
     // ── The order of two types ────────────────────────────────────────

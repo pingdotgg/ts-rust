@@ -190,7 +190,9 @@ impl Checker {
         // checker stays at maxSerializationLevel and every later type prints
         // as "?". The port also catches port-only `unported!` panics per
         // request, so it lowers the level before any panic continues. This
-        // differs from Go only after a Go panic inside TypeToTypeNode.
+        // differs from Go only after a Go panic inside TypeToTypeNode. Not
+        // with `--generateTrace`: Go catches the panic of one `display`
+        // (`tracing::display`), and later types print as "?".
         let type_node = match catch_unwind(AssertUnwindSafe(|| {
             self.node_builder_type_to_type_node(
                 &node_builder,
@@ -203,7 +205,9 @@ impl Checker {
         })) {
             Ok(type_node) => type_node,
             Err(payload) => {
-                self.serialization_level -= 1;
+                if self.tracer.is_none() {
+                    self.serialization_level -= 1;
+                }
                 resume_unwind(payload);
             }
         };

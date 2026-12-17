@@ -676,6 +676,10 @@ impl<'a> ExistingNodeTreeVisitor<'a> {
                 c.resolve_entity_name(leftmost, meaning, true, true, ctx_enclosing)
             });
             let unknown_symbol = self.c.unknown_symbol;
+            let mapper = nb_ctx(b).borrow().mapper;
+            if sym.is_some() && self.c.is_parameter_by_order(sym, mapper) {
+                self.c.first_decides();
+            }
             let mismatch = if sym_at_location.is_some() && sym.is_some() {
                 let exported = self
                     .c

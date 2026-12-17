@@ -787,6 +787,7 @@ impl Checker {
                 // with the simplified source.
                 if apparent_source != source
                     && !apparent_source
+                        .go_read(0x0)
                         .flags()
                         .intersects(TypeFlags::OBJECT | TypeFlags::INTERSECTION)
                 {

@@ -652,6 +652,9 @@ impl Checker {
         let mut entry = self.related(kind, id);
         if entry == RelationComparisonResult::NONE && self.has_frames() {
             entry = self.related_in_run(&mut r.borrow_mut(), id);
+            if entry == RelationComparisonResult::NONE && kind == RelationKind::Assignable {
+                entry = self.result_in_table(source, target);
+            }
         } else if entry.intersects(RelationComparisonResult::FAILED)
             && !report_errors
             && self.shared_rules.failures
@@ -2196,7 +2199,7 @@ impl Checker {
             }
             let source_is_primitive = source_flags.intersects(TypeFlags::PRIMITIVE);
             if !relation_is(r, RelationKind::Identity) {
-                source = self.get_apparent_type(source);
+                source = self.get_apparent_type_read(source, 0x4);
             } else if self.is_generic_mapped_type(source) {
                 return Ternary::FALSE;
             }

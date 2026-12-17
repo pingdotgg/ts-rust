@@ -220,7 +220,7 @@ heap_struct! {
     // Links for variances of type aliases and interface types
 
     // Go: checker/types.go:362 VarianceLinks
-    pub struct VarianceLinks: (24) [
+    pub struct VarianceLinks: (44) [
         variances: List<VarianceFlags> = 8;
         /// Not in Go. The variances depend on which type of a group is asked
         /// first. These are right after this one (`Checker::settle_variances`).
@@ -230,6 +230,20 @@ heap_struct! {
         /// Not in Go. 1: the group has the same variances when this type is
         /// asked first, and not `first`.
         same_as_first: u32 = 20;
+        /// Not in Go. For whose variances this computation has asked, beside its
+        /// own (`Checker::last_ask`).
+        asks: List<SymbolId> = 24;
+        /// Not in Go. The comparisons of marker types give other results when
+        /// another type of the group is asked first. This type has the results of
+        /// all of them (`pairs`).
+        table_at: SymbolId = 28;
+        /// The column of `pairs` that is right when this type was asked first.
+        column: u32 = 32;
+        /// The number of columns. Then for each pair of marker types: the two types
+        /// and the result in each column (`Checker::set_table`).
+        pairs: List<u32> = 36;
+        /// Not in Go. The types of the group, when there is a `first`.
+        group: List<SymbolId> = 40;
     ] {}
 
     // Go: checker/types.go:380 MarkedAssignmentSymbolLinks

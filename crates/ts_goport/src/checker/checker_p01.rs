@@ -21,7 +21,7 @@ use crate::switch::OfThreads;
 use goport_cell::heap::Bump;
 use goport_cell::list::List;
 use goport_cell::map::HMap;
-use goport_cell::once::LazyLock;
+use goport_cell::once::{LazyLock, OnceLock};
 use goport_cell::shared::PairMap;
 use goport_cell::store_only::StoreOnly;
 use std::cell::Cell;
@@ -502,6 +502,8 @@ pub struct Fixed {
     pub can_collect_symbol_alias_accessibility_data: bool,
     pub array_variances: List<VarianceFlags>,
     pub globals: SymbolTable,
+    /// For the literal types of private names (`get_literal_type_of_name`).
+    pub private_numbers: Arc<OnceLock<PrivateNumbers>>,
     pub undefined_symbol: SymbolId,
     pub arguments_symbol: SymbolId,
     pub require_symbol: SymbolId,
@@ -662,6 +664,7 @@ impl Fixed {
                 .is_false_or_unknown(),
             array_variances: List::NIL,
             globals: SymbolTable::NIL,
+            private_numbers: Arc::default(),
             undefined_symbol: SymbolId::NIL,
             arguments_symbol: SymbolId::NIL,
             require_symbol: SymbolId::NIL,

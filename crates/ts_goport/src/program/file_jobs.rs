@@ -30,6 +30,9 @@ pub(super) struct FileJobs<R> {
     state: Mutex<State<R>>,
     /// Signals the last result, or `State::failed`.
     done: Condvar,
+    /// `Checker::is_stopped` of the workers that run only these jobs. After a
+    /// limit nobody needs what they do, and it can have no end.
+    stopped: OfThreads<AtomicBool>,
 }
 
 struct State<R> {
@@ -62,6 +65,7 @@ impl<R> FileJobs<R> {
                 globals: Vec::new(),
             }),
             done: Condvar::new(),
+            stopped: OfThreads::new(AtomicBool::new(false)),
             files,
         }
     }
@@ -120,6 +124,7 @@ impl<R> FileJobs<R> {
 
     /// Nobody waits for the files that are left.
     pub(super) fn fail(&self) {
+        self.stopped.store(true, Ordering::Relaxed);
         self.lock().failed = true;
         self.done.notify_all();
     }
@@ -158,7 +163,12 @@ impl<R: Send + 'static> FileJobs<R> {
         for me in 0..checker_count().min(jobs.files.len()) {
             let jobs = jobs.clone();
             drop(send_thread_job(me, move || {
-                let run = std::panic::AssertUnwindSafe(|| jobs.run_rest(me, |_| false));
+                let run = std::panic::AssertUnwindSafe(|| {
+                    let stopped = OfThreads::clone(&jobs.stopped);
+                    with_checker_at(me, |checker| checker.is_stopped = Some(stopped));
+                    jobs.run_rest(me, |_| false);
+                    with_checker_at(me, |checker| checker.is_stopped = None);
+                });
                 // The checkers of Go's split then come to the same panic.
                 if std::panic::catch_unwind(run).is_err() {
                     jobs.fail();
