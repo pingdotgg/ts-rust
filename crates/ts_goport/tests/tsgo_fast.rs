@@ -377,6 +377,26 @@ export const name: number = get(names, \"a\", true);
   Type 'undefined' is not assignable to type 'number'.
 ",
     ),
+    // `T` is a subtype of `Bad`, and each part of `Bad` of the other: no type
+    // is left in the union. Go gives `any` then.
+    (
+        "emptied-union",
+        &[
+            (
+                "a.ts",
+                "type Named = { name: string } | { id: number };
+type Bad = Named & { kind: \"circle\" } & { kind: \"square\" };
+function pick<T extends Bad>(first: T, rest: Bad, useFirst: boolean) {
+  return useFirst ? first : rest;
+}
+declare const given: any;
+export const size: number = pick(given, given, true).length;
+",
+            ),
+            ("b.ts", "export {};\n"),
+        ],
+        "",
+    ),
 ];
 
 /// Each mode gives the output of Go on `LOOKUPS`.

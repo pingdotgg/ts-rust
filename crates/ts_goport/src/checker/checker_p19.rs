@@ -1419,8 +1419,13 @@ impl Checker {
         // The order of the ids, as in Go, and not of the places in memory: a
         // generic key names the type parameters by their position, so the order
         // decides which pairs have one key.
-        if is_identity && source.number() > target.number() {
-            std::mem::swap(&mut source, &mut target);
+        if is_identity {
+            if source.number() > target.number() {
+                std::mem::swap(&mut source, &mut target);
+            }
+            if self.has_frames() && self.is_one_constraint_open(source, target) {
+                self.first_decides();
+            }
         }
         let (mut source_id, mut target_id) = (source.id(), target.id());
         if let Some(source_has_parameter) = self.generic_arguments(source, ignore_constraints)
@@ -1449,6 +1454,25 @@ impl Checker {
             ),
             false,
         )
+    }
+
+    /// Has one of the two a type parameter whose base constraint is open, and the
+    /// other one not? Go asks the older one first for its constraints, and the
+    /// other one only when both are generic. To ask for an open constraint is an
+    /// error. So the file that has made the older one decides if there is one.
+    fn is_one_constraint_open(&mut self, source: TypeId, target: TypeId) -> bool {
+        let mut has_open = |t: TypeId| {
+            self.is_non_deferred_type_reference(t)
+                && self.get_type_arguments(t).into_iter().any(|argument| {
+                    argument.flags().intersects(TypeFlags::TYPE_PARAMETER)
+                        && self.type_resolutions.iter().any(|open| {
+                            open.target == TypeSystemEntity::Type(argument)
+                                && open.property_name
+                                    == TypeSystemPropertyName::RESOLVED_BASE_CONSTRAINT
+                        })
+                })
+        };
+        has_open(source) != has_open(target)
     }
 
     /// The branch of Go `getRelationKey` for references with a type parameter,

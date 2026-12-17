@@ -1718,7 +1718,9 @@ impl Checker {
         self.note_call(slot, Call::Subtypes(types.to_vec(), has_object_types));
         let frame = self.begin_fact(slot);
         let done = self.remove_subtypes_worker(types, has_object_types);
-        if !done {
+        // Go clones the list into an arena, which gives nil when no type is
+        // left. So the caller returns its error type, as after an error.
+        if !done || types.is_empty() {
             self.end(frame);
             return false;
         }
