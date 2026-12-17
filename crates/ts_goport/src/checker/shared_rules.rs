@@ -1002,8 +1002,6 @@ impl Checker {
             ..
         } = first.doubt;
         let is_own = has_own && !has_unsure && !has_failure;
-        let shows =
-            error_node.is_some() || !self.variance_stack.is_empty() || self.computes_member();
         let fails = answer == Ternary::FALSE;
         let decides =
             error_node.is_some() || self.job_order.decides_error.get() == (source, target);
@@ -1069,11 +1067,12 @@ impl Checker {
             }
             run
         };
-        // Only the text of an error or the flags of a variance can change when
-        // nested types are not related, or the run asks for a member that is
-        // computed around it. Without a yes of this job the first run has
-        // related as less as a run can.
-        let less = (has_unsure && (!fails || shows) || has_own_yes && !fails).then(|| run(false));
+        // When nested types are not related, the run looks into them. Types that
+        // are not related stay so, but the text of the error or the flags of a
+        // variance can change, or the run finds an error (TS2589) or asks for
+        // a member that is computed around it. Without a yes of this job the
+        // first run has related as less as a run can.
+        let less = (has_unsure || has_own_yes && !fails).then(|| run(false));
         let more = (fails && (has_own || knows_failure)).then(|| run(true));
         let mut runs = less.iter().chain(&more);
         let mut is_settled = runs.all(|run| run.as_ref().is_some_and(|run| run.is_same(&first)));
@@ -1160,17 +1159,6 @@ impl Checker {
             }
         }
         self.unsettled = Some(unsettled);
-    }
-
-    /// Is the type of a member computed now? A comparison of types that have it
-    /// can ask for it again.
-    fn computes_member(&self) -> bool {
-        self.type_resolutions.iter().any(|it| match it.target {
-            TypeSystemEntity::Symbol(symbol) => {
-                it.result && symbol.flags().intersects(SymbolFlags::CLASS_MEMBER)
-            }
-            _ => false,
-        })
     }
 
     /// How many comparisons a test of the variances that this job has just
