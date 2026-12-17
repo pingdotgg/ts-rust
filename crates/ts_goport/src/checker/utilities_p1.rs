@@ -1247,8 +1247,15 @@ impl Checker {
                 self.compare_mapper_parts(t1.mapper(), t2.mapper())
             }
             kind if kind.is_object() => {
+                // `f<string>` and `f<number>`: Go makes them when it checks them.
+                if kind == TypeKind::InstantiationExpression && t1.node() != t2.node() {
+                    return self.compare_nodes(t1.node(), t2.node());
+                }
                 if t1.has_given_members() && t2.has_given_members() {
-                    return self.compare_made_types(t1, t2);
+                    return match kind {
+                        TypeKind::Object => self.compare_made_types(t1, t2),
+                        _ => self.compare_given_members(t1, t2),
+                    };
                 }
                 let given = |t: TypeId| i32::from(t.has_given_members());
                 let c = given(t1) - given(t2);
@@ -1343,7 +1350,9 @@ impl Checker {
             if from.is_nil() {
                 return (0, 0, t);
             }
-            let own = |s: TypeId| s.is_some() && s.symbol() == t.symbol() && s.has_given_members();
+            let own = |s: TypeId| {
+                s.kind() == TypeKind::Object && s.symbol() == t.symbol() && s.has_given_members()
+            };
             let left = own(from.left()).then(|| origin(from.left()));
             if from.place() == 0 {
                 return left.map_or((0, 0, t), |(checks, copies, t)| (checks, copies + 1, t));

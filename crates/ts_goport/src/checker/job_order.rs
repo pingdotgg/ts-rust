@@ -39,7 +39,7 @@ use goport_cell::small::SmallVec;
 use crate::checker::shared_rules::OtherCreator;
 use crate::checker::store_stats::Stats;
 use crate::prelude::*;
-use crate::program::{goes_before, line_before};
+use crate::program::{goes_before, is_small_program, line_before};
 use crate::switch::OfThreads;
 
 /// What the rules know about the job that runs. A new job starts with nothing.
@@ -85,6 +85,8 @@ pub struct JobOrder {
     /// `Checker::guess` runs until the job has done so much work. 0: it has no
     /// answer.
     pub guess: Cell<Option<u32>>,
+    /// How much of `MORE_OF_JOB` its guesses have used.
+    pub more_work: u32,
     /// Where the order of the types of other jobs decides, this check takes them
     /// as nested (`Checker::order_is_open`).
     pub in_other_order: bool,
@@ -128,6 +130,10 @@ pub struct JobOrder {
     /// PERF: what `Checker::size_of_type` has counted.
     sizes: RefCell<FxHashMap<TypeId, u32>>,
 }
+
+/// A question of `Checker::note_first` about a conditional type: did a file ask
+/// for it as a restrictive form before it asked for its distributive constraint?
+const FORM_FIRST: &str = "form first";
 
 /// The questions that a job was the first to ask, and what it got as the first
 /// (`Checker::note_first`). Both are hashes.
@@ -872,6 +878,13 @@ impl Checker {
         if let Some(is_newer) = answer(Order::Any) {
             return is_newer;
         }
+        // Neither is a part of the other, so the walk from `types` has made `t`. It
+        // is older only when a file has asked for it before, in another way.
+        // PERF: a large program does not look for that. 48 files of one ask here
+        // (TanStack Router), and each would need a second check.
+        if self.has_frames() && !is_small_program() {
+            return true;
+        }
         if (!self.shared_rules.values || self.import_in_evaluation().is_nil())
             && let Some(is_newer) = answer(Order::OfJob)
         {
@@ -1191,6 +1204,7 @@ impl Checker {
             let keeps_constraint = self.job_order.distributive.get(form).is_some();
             let now = self.now();
             (self.job_order.restrictive).insert(form, keeps_constraint, now);
+            self.note_first_early((form, FORM_FIRST), true);
             self.test_restrictive_form(form);
         }
     }
@@ -1212,6 +1226,7 @@ impl Checker {
             }));
             let now = self.now();
             self.job_order.distributive.insert(t, form != t, now);
+            self.note_first_early((t, FORM_FIRST), false);
         }
     }
 
@@ -1247,13 +1262,17 @@ impl Checker {
             kind: CachedTypeKind::RESTRICTIVE_INSTANTIATION,
             type_id: t,
         };
-        if self.job_order.restrictive.get(t).is_some()
-            || self.shared_rules.known && self.get(CachedType(form)) == t
-        {
+        let has_asked = self.job_order.restrictive.get(t).is_some();
+        if has_asked || self.shared_rules.known && self.get(CachedType(form)) == t {
             // Another job has asked for the form, or can have asked for it first.
             // PERF: with the mark all later jobs that ask would get a sign, and
             // each keeps what it finds for itself.
             self.never_final();
+            if !has_asked && !self.has_one_constraint(t) {
+                // Go asks for the form when it makes a conditional type that
+                // checks `t`. This job can have found such a type.
+                self.first_decides();
+            }
         } else if self.shared_rules.known
             && !t.needs_constraint()
             // A guess leaves nothing.
@@ -1261,6 +1280,23 @@ impl Checker {
         {
             t.put_needs_constraint(true, self.has_frames());
         }
+    }
+
+    /// Has the conditional type `t` the same base constraint with and without its
+    /// distributive constraint? None, or `unknown`, tells nothing: a part of a union
+    /// can have a better one.
+    fn has_one_constraint(&mut self, t: TypeId) -> bool {
+        let default = self.get_default_constraint_of_conditional_type(t);
+        let distributive = self.get_distributive_constraint(t);
+        let base = self.try_base_constraint(default);
+        let has_base = base.is_some() && base != self.unknown_type;
+        default == distributive || has_base && base == self.try_base_constraint(distributive)
+    }
+
+    /// Without the distributive constraint of `t` a comparison would fail. In Go it
+    /// does when a file before this one has asked for `t` as a restrictive form.
+    pub fn note_related_by_constraint(&self, t: TypeId) {
+        self.note_first((t, FORM_FIRST), false);
     }
 
     /// Has this job asked for the restrictive form of a type, and it was `t`,
