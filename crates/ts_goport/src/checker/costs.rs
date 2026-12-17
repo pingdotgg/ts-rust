@@ -469,6 +469,7 @@ impl Checker {
     #[cold]
     fn make_cost(&mut self, slot: u64, value: u32) -> Option<CostId> {
         self.frames.costs.get_mut().known.insert(slot);
+        let asks = self.asked();
         if self.frames.values.low() == 0 {
             // No other file gets the value.
             return None;
@@ -496,7 +497,7 @@ impl Checker {
             parts.extend(self.finds_of_fact(slot));
         }
         Stats::add(|stats| &stats.costs, 1);
-        let cost = CostId::new(value, slot, parts, self.asked());
+        let cost = CostId::new(value, slot, parts, asks);
         if cost.is_none() {
             // Nobody can count the work for this value.
             self.reach_limit();

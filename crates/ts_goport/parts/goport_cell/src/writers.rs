@@ -96,6 +96,12 @@ mod on {
         IS_WORKER.set(false);
     }
 
+    /// True between `begin` and `end`.
+    #[must_use]
+    pub fn is_worker() -> bool {
+        IS_WORKER.get()
+    }
+
     /// The store has ended.
     pub fn stop() {
         IS_ON.store(false, Relaxed);
@@ -214,6 +220,11 @@ mod on {
     #[inline(always)]
     pub fn end() {}
     #[inline(always)]
+    #[must_use]
+    pub fn is_worker() -> bool {
+        false
+    }
+    #[inline(always)]
     pub fn stop() {}
     #[inline(always)]
     pub(crate) fn take(_first_page: u32, _pages: u32) {}
@@ -232,7 +243,7 @@ mod on {
     }
 }
 
-pub use on::{begin, end, stop};
+pub use on::{begin, end, is_worker, stop};
 pub(crate) use on::{check, give, note, take};
 
 #[cfg(all(test, debug_assertions, target_pointer_width = "64"))]
