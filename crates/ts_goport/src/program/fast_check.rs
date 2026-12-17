@@ -728,9 +728,12 @@ impl Pass {
             || has_cycle
                 && (checker.job.has_inner_cycle
                     || !is_equal(&check_backwards(checker, file, check), &checked.diagnostics));
-        // The cycle can begin at another place in Go then. Only a check as Go does
-        // it tells if that shows.
-        let has_late_cycle = has_cycle && !order_shows && checker.job.has_late_nodes;
+        // The cycle can begin at another place in Go then. When the jobs agree
+        // about it, only a check as Go does it tells if that shows.
+        let mut has_late_cycle = has_cycle && !order_shows && checker.job.has_late_nodes;
+        if has_late_cycle && self.disagrees_with_others(i, &cycle_errors) {
+            (has_late_cycle, order_shows) = (false, true);
+        }
         if has_doubt {
             // The outputs are of the types of one order.
             has_doubt = self.emit.is_some()
@@ -951,6 +954,17 @@ impl Pass {
         let cycles = state.cycles.iter().copied();
         files.extend(cycles.filter(|&file| with_cycle.contains(&parts[file])));
         files
+    }
+
+    /// The job of file `i` has found these `errors` of cycles
+    /// (`State::cycle_errors`). True when one is in another file, or when others
+    /// have found one in `i` that is not there: so the jobs did not enter the
+    /// cycles at the same places.
+    fn disagrees_with_others(&self, i: usize, errors: &[(usize, usize, i32, i32)]) -> bool {
+        let state = self.lock();
+        let mut others = state.cycle_errors.iter().filter(|error| error.1 == i);
+        errors.iter().any(|error| error.1 != i)
+            || others.any(|&(_, file, code, pos)| !errors.contains(&(i, file, code, pos)))
     }
 
     /// PERF: true when the files with cycles until now are too many for
