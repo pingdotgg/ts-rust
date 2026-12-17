@@ -74,7 +74,10 @@
 //! A job can find errors in other files. After the last job they go to the
 //! results of their files (`Pass::change_errors`). A private member of a class
 //! that only another file uses is unused in Go, but not when the same checker
-//! checks that file first (`ForeignNodes::hidden_uses`).
+//! checks that file first (`ForeignNodes::hidden_uses`). A module that exports a
+//! name of two modules has an error for each such name. Each job that reads the
+//! module finds all of them, so a job only leaves the places, and most files with
+//! such an error have it from their own check (`Pass::files_with_repeats`).
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
