@@ -574,7 +574,7 @@ impl Checker {
             if expanding_flags.intersects(ExpandingFlags::CUT) {
                 self.first_decides();
             } else if expanding_flags.is_only_here() {
-                self.never_final();
+                self.stops_only_here(n, source, target, action);
             }
             n.inference_priority = InferencePriority::CIRCULARITY;
             self.walk_counts()
@@ -594,6 +594,46 @@ impl Checker {
         n.visited.close(visit, first, n.inference_priority, is_same);
         n.inference_priority = n.inference_priority.lower(save_inference_priority);
         n.nested = end.minus(&start.minus(&caller));
+    }
+
+    /// Go stops at this level of `n` because of the order in which this job has made
+    /// the types. When it goes on in another order and an argument of `source` gives
+    /// a new candidate there, that order decides about the inference.
+    ///
+    /// PERF: this does not look at the levels below. A walk through them took more
+    /// than a minute for a config of Angular.
+    #[cold]
+    #[inline(never)]
+    fn stops_only_here(
+        &self,
+        n: &InferenceState,
+        source: TypeId,
+        target: TypeId,
+        action: InferenceAction,
+    ) {
+        let arguments = |t: TypeId| match action {
+            InferenceAction::AliasArguments => t.alias().type_arguments(),
+            InferenceAction::ReferenceArguments => self.get(t.resolved_type_arguments()),
+            _ => List::default(),
+        };
+        let is_new = |(source, target): (TypeId, TypeId)| {
+            n.inferences.iter().any(|it| {
+                let candidates = match n.contravariant && !n.bivariant {
+                    true => it.contra_candidates(),
+                    false => it.candidates(),
+                };
+                let is_known = n.priority == it.priority() && candidates.contains(&source);
+                it.type_parameter() == target
+                    && !it.is_fixed()
+                    && n.priority <= it.priority()
+                    && !is_known
+            })
+        };
+        let mut pairs = arguments(source).into_iter().zip(arguments(target));
+        if pairs.any(is_new) {
+            self.own_order_decides();
+        }
+        self.never_final();
     }
 
     /// Go stops at this level of `n` or goes on: only the files that were

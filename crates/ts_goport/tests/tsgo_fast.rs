@@ -1040,6 +1040,40 @@ export function b(from: Page<Date>): Page<Date | undefined> { return from; }
     assert_eq!(text.matches("error TS").count(), 1, "{text}");
 }
 
+/// `Repo` is asked first in `a.ts`, and `Page` in `b.ts`. Go computes other types of the
+/// circle with each of them, so what one says is not known for all.
+#[test]
+fn a_circle_of_generic_types_says_only_what_go_finds_with_its_first_type() {
+    let files = [
+        (
+            "types.ts",
+            "export interface Repo<T> { load: Store<T>; tables: Table<T> }
+export interface Table<T> { rows: Row<T> }
+export type Page<K, X, V> = { get: (value: Store<X>) => 1; find: Row<X> };
+export type Store<T> = { load: { [P in keyof T]: string } };
+export type Row<T> = { previous: Page<string, T, number> };
+",
+        ),
+        (
+            "a.ts",
+            "import type { Repo } from './types';
+export function a(from: Repo<Date>): Repo<object> { return from; }
+",
+        ),
+        (
+            "b.ts",
+            "import type { Page } from './types';
+export function b(from: Page<1, 1, 1>): Page<1, string, 1> { return from; }
+",
+        ),
+    ];
+    let args = ["types.ts", "a.ts", "b.ts"];
+    let text = text_in_each_order("asked_first", &files, &args, "4");
+    assert!(text.contains("a.ts(2,53): error TS2322:"), "{text}");
+    assert!(text.contains("b.ts(2,62): error TS2322:"), "{text}");
+    assert_eq!(text.matches("error TS").count(), 2, "{text}");
+}
+
 /// The check of the type in `f0` closes a circle, and nothing in the value of
 /// `f0` tells it. `m1.ts` is the first file. `S` and the type of `f0` must not be
 /// known to the others then: they lose the errors of the circle.
