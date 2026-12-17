@@ -940,8 +940,10 @@ process (bin/tsgo.rs `unblock_go_signals`, `go_runtime_start`).
   binds only its new files.
 - Each program has its own checker pool. Without `--fast` each checker is
   made on its own worker thread and stays there (Go `checkerPool`: 4
-  checkers, file `i` goes to checker `i % 4`). With `--fast` the checkers are
-  workers of one store of types and take the files from one queue: see
+  checkers). The weight of a file and its imports decide which checker gets it
+  (Go `getCheckerAssociationsInOrder`, here `ls_program::GoSplit`). With
+  `--fast` the checkers are workers of one store of types and take the files
+  from one queue: see
   [The store of `--fast`](#the-store-of---fast). The loading thread sends jobs
   and merges the results in file order. `program::release_program` joins the workers of
   the pool; the released program must not be current on the calling thread.
@@ -1108,10 +1110,17 @@ The code of the checker is the same in both modes. Without `--fast` (*exact mode
 and each value goes to its field at once, as in Go. So new checker code always follows the rules below. To test
 the mode, ask `self.is_fast()`, not `fast_mode::enabled()`: a second check runs in exact mode.
 
-**`--fast` is exact mode for a small program**, and in some other cases. Three functions decide: `Size::pays_for_store`
-(`fast_mode.rs`: how large is the program), `has_files_to_share` (`program.rs`: options, `tsc -b`, Effect rules) and
-`leave_store` (`program.rs`: an edit with old build state). A small test program with `--fast` shows nothing about the
-store. Set `GOPORT_STORE_THREADS` for it: this and two other switches below turn the store on for each size.
+**`--fast` is exact mode for a small program**, and in some other cases. Five places decide:
+
+- `Size::pays_for_store` (`fast_mode.rs`): how large is the program, and how large is its largest file.
+- `has_files_to_share` (`program.rs`): the options `--singleThreaded`, `--checkers 1` and `--generateTrace`.
+- `depends_on_split` (`effect/rulerunner.rs`): the Effect rule `apiStabilityLeak`, and the option `skipDisabledOptimization`.
+- `note_busy_depths` (`execute/build/orchestrator.rs`) with `Size::pays_beside_others`: in `tsc -b`, a project that is not
+  large, when it runs beside three others.
+- `leave_store` (`program.rs`): the program leaves the store later, for example after an edit with old build state.
+
+A small test program with `--fast` shows nothing about the store. Set `GOPORT_STORE_THREADS` for it: this and two other
+switches below turn the store on for each size.
 
 Four words:
 
@@ -1198,6 +1207,15 @@ back. When the results differ:
 | Only who reads a value finds an error, for example while it makes a text | `report_to_reader(compute)` | each reader finds it. For another file it is a doubt |
 | Go drops an error that it finds inside of another error | `hide_error(error)` | a doubt about the file of the error |
 | The result is right only for this job | `never_final()` | nobody else gets it |
+
+Three questions of this kind are easy to forget, because Go does not show them in one place:
+
+- Go asks for the restrictive form of a conditional type when it makes an outer conditional type. A job that *finds* the
+  outer type has not asked. So a comparison that uses the constraint of the inner type is a sign
+  (`need_distributive_constraint`, `note_related_by_constraint` in `job_order.rs`).
+- The first file decides where a chain of constraints is cut (`base_constraint_of_start`).
+- Go gives the names of a parameter pattern the type of the parameter, when this checker has asked for it before, and the
+  type of the default value if not. In a store another job can have asked (`has_type_of_initializer`).
 
 A *doubt* (`FileDoubt`) is about another file. This job has found an error or a use there, and the check of that file can
 find something else. When the job of that file does not settle it, the file is checked again.

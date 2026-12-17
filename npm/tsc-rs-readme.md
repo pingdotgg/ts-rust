@@ -18,6 +18,22 @@ npx tsc-rs -p tsconfig.json
 `tsc-rs` takes the same options as `tsc`. `tsc-rs --version` prints the TypeScript version that it
 ports (7.2.0-dev.20261208.1), not the npm version.
 
+The package has a small install script. With it, `tsc-rs` starts without Node on Linux and macOS, about 20 ms
+faster. Without it, `tsc-rs` works too.
+
+- **pnpm 11 and newer** install the package, but the command ends with exit code 1 (`ERR_PNPM_IGNORED_BUILDS`).
+  This is so until `pnpm-workspace.yaml` names the package:
+
+  ```yaml
+  allowBuilds:
+    tsc-rs: true
+  ```
+
+- **npm 12** does not run the script, and prints a warning. To run it: `npm install-scripts approve tsc-rs`, then
+  `npm rebuild`.
+- **bun** does not run it either. To run it, put `"trustedDependencies": ["tsc-rs"]` into `package.json` before the
+  install.
+
 ## Faster with `--fast`
 
 ```sh
@@ -27,18 +43,16 @@ npx tsc-rs -p tsconfig.json --fast
 `--fast` checks with more threads, and all of them share one store of types. It starts one worker for each
 hardware thread, at most 16. It is an option of `tsc-rs` only, and it is off by default.
 
-`--fast` is new. Its aim is the same errors and files as without it, in less time. We test this, but we have not
-proved it. In rare programs it prints a wrong error. When the two do not agree, the run without `--fast` is right.
+- It works in a new way since this version. Its aim is the same errors and files as without it, in less time. We test
+  this, but we have not proved it. In rare programs it prints a wrong error, or loses one. When the two runs do not
+  agree, the one without `--fast` is right.
+- It saves time in the full check of a large program. A small program takes the time of a run without it. So do most
+  runs after an edit with `--incremental`, `tsc -b` or `--watch`. Some projects take longer with it.
+- The counts of `--extendedDiagnostics` are different.
+- With `tsc -b`, put `-b` first: `tsc-rs -b --fast`. The language server and the API do not have `--fast`.
 
-It saves time in the full check of a large program. A small program takes the time of a run without it. So do most
-runs after an edit with `--incremental`, `tsc -b` or `--watch`. Some projects take longer with it. The counts of
-`--extendedDiagnostics` are different.
-
-With `tsc -b`, put `-b` first: `tsc-rs -b --fast`. The language server and the API do not have `--fast`.
-
-- [What it promises, when it saves time, and what is still wrong](https://github.com/pingdotgg/ts-rust#the-fast-mode)
-- [How `--fast` works](https://github.com/pingdotgg/ts-rust#how---fast-works)
-- [Times](https://github.com/pingdotgg/ts-rust#benchmark-real-world-apps)
+More: [what it promises, when it saves time, and what is still wrong](https://github.com/pingdotgg/ts-rust/blob/main/docs/fast-mode.md),
+and [the times](https://github.com/pingdotgg/ts-rust#benchmark-real-world-apps).
 
 ## Effect diagnostics
 
@@ -55,10 +69,9 @@ The rules, options and `@effect-diagnostics` comments are a port of
 [Effect-TS/tsgo](https://github.com/Effect-TS/tsgo) 0.51.1. The language server also has its editor
 features: the Effect hover (with the Layer summary), inlay hints, the auto-import style, quick fixes,
 document symbols, completions and refactors. All the editor features of 0.51.1 are ported. The lightbulb,
-the quick fix menu and the editor's Refactor menu show the Effect refactors: as in 0.51.1, the server lists
-`refactor.rewrite` in its code action kinds.
+the quick fix menu and the editor's Refactor menu show the Effect refactors.
 
-Newer plugins have more rules: `tsc-rs` does not have the ones that came after 0.51.1. See
+Newer plugins have more rules: 0.76.2 has 156, and 0.51.1 has 119. `tsc-rs` does not have the newer ones yet. See
 [Effect diagnostics](https://github.com/pingdotgg/ts-rust#effect-diagnostics) in the repository.
 
 The API stability rules of 0.51.1 read the `@stability` JSDoc tags of Effect 4.
@@ -72,11 +85,11 @@ effect-tsgo 0.51.1. See [the Effect diagnostics doc](https://github.com/pingdotg
 ## VS Code
 
 The TypeScript 7 extension looks for the `typescript` package, so it does not find `tsc-rs` by
-itself. Install tsc-rs as the `typescript` package with
-[@tsc-rs/typescript](https://www.npmjs.com/package/@tsc-rs/typescript):
+itself. The simple way is the drop-in
+[@tsc-rs/typescript](https://www.npmjs.com/package/@tsc-rs/typescript). It is tsc-rs under the name `typescript`:
 
-```json
-{ "devDependencies": { "typescript": "npm:@tsc-rs/typescript@<version>" } }
+```sh
+npm install -D typescript@npm:@tsc-rs/typescript
 ```
 
 Then set this in `.vscode/settings.json`, and allow it when VS Code asks:
@@ -85,20 +98,17 @@ Then set this in `.vscode/settings.json`, and allow it when VS Code asks:
 { "js/ts.tsdk.path": "node_modules/typescript/lib" }
 ```
 
-With only `tsc-rs` installed, point the extension at the dir of the `tsc` in the platform package.
-With npm that is:
+When only `tsc-rs` is installed, the path is the `lib` folder of the platform package. With npm:
 
 ```json
 { "js/ts.tsdk.path": "node_modules/@tsc-rs/linux-x64/lib" }
 ```
 
-pnpm does not put the platform package there: use
-`node_modules/.pnpm/node_modules/@tsc-rs/linux-x64/lib`. When the path names no `tsc`, the
-extension runs its own bundled TypeScript 7 without an error, so check the server path in its
-output. The drop-in above needs neither path.
-
-On Linux arm64, use `@tsc-rs/linux-arm64`. On macOS, use `@tsc-rs/darwin-arm64` (Apple silicon) or
-`@tsc-rs/darwin-x64` (Intel). On Windows, use `@tsc-rs/win32-x64` or `@tsc-rs/win32-arm64`.
+- pnpm has it in another place: `node_modules/.pnpm/node_modules/@tsc-rs/linux-x64/lib`.
+- On Linux arm64, use `@tsc-rs/linux-arm64`. On macOS, use `@tsc-rs/darwin-arm64` (Apple silicon) or
+  `@tsc-rs/darwin-x64` (Intel). On Windows, use `@tsc-rs/win32-x64` or `@tsc-rs/win32-arm64`.
+- When there is no `tsc` at the path, the extension runs its own TypeScript 7 and gives no error. So look at the path
+  of the server in the output of the extension.
 
 ## Platforms
 
@@ -117,8 +127,7 @@ On Linux arm64, use `@tsc-rs/linux-arm64`. On macOS, use `@tsc-rs/darwin-arm64` 
 - In `tsc -b`, when one project imports the output of another project without a project reference,
   `tsc-rs` can report TS2307 (cannot find module) where `tsc` happens to build the other project
   first. Add the reference to fix it.
-- `--fast` is new, and it can print a wrong error. Please report it when `--fast` and a run without it do
-  not agree.
+- `--fast` can print a wrong error, or lose one. Please report it when `--fast` and a run without it do not agree.
 
 The [repository](https://github.com/pingdotgg/ts-rust#known-problems) has the full list.
 

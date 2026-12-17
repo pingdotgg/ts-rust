@@ -20,8 +20,10 @@
 //! (`check_as_go`). Such a run takes longer than one without fast mode.
 //!
 //! A small program is checked as without fast mode (`Size::pays_for_store`), and
-//! some others are, too (`program::has_files_to_share`). A test of the store on
-//! a small program needs one of the switches of `tests_store`.
+//! some others are, too (`program::has_files_to_share`,
+//! `effect::rulerunner::depends_on_split`, and `Orchestrator::note_busy_depths`
+//! for `tsc -b`). A test of the store on a small program needs one of the
+//! switches of `tests_store`.
 //!
 //! An incremental run after an edit is as one without fast mode, when Go prints
 //! the declarations of a changed file before its check (`program::leave_store`).

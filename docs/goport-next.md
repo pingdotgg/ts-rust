@@ -8,7 +8,7 @@ Paths that begin with `target/`, and the names of reports such as `perf11/decisi
 
 ## New core and TypeScript 7.2 (2026-12-16)
 
-Nodes, symbols, types, links and names are now objects in one heap with 4-byte handles. The port has its own allocator, and one copy of the table code. `--fast` has one store of types for all threads. The port follows TypeScript 7.2.0-dev.20261208.1 (pin `37bcb0e907ba`, `"target"` in `UPSTREAM.json`), the version that T3 Code uses. The rules for code are in [PORTING.md](../crates/ts_goport/PORTING.md#the-heap), and the numbers are in the [README](../README.md#status). The sections below are older. Their items name code that can be gone: read the code before you start one.
+Nodes, symbols, types, links and names are now objects in one heap with 4-byte handles. The port has its own allocator, and one copy of the table code. `--fast` has one store of types for all threads. The port follows TypeScript 7.2.0-dev.20261208.1 (pin `37bcb0e907ba`, `"target"` in `UPSTREAM.json`). That is 7.1.1-rc and 17 more changes. T3 Code checks with 7.1.0-beta and its editor uses 7.1.1-rc. The rules for code are in [PORTING.md](../crates/ts_goport/PORTING.md#the-heap), and the numbers are in the [README](../README.md#status). The sections below are older. Their items name code that can be gone: read the code before you start one.
 
 The checks of a commit at this pin run on Boat with the tools in `scripts/goal`: `goport-tests.sh`, `diff-corpus.py`, `real.py`, `fuzz.py`, `lsp-api.sh`, `gate-rest.sh` and `go-answers.sh`. The head of each file has its usage.
 

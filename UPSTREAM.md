@@ -5,12 +5,15 @@ The port tracks the Go code of [`microsoft/TypeScript`](https://github.com/micro
 
 - Commit: [`37bcb0e907ba`](https://github.com/microsoft/TypeScript/commit/37bcb0e907ba5311a7f012e9d105a3fbe6da7922)
 - Commit date: 2026-12-08
-- Same commit as the npm build `typescript@7.2.0-dev.20261208.1` (its `gitHead`). T3 Code uses
-  this TypeScript, through `@effect/tsgo`.
+- Same commit as the npm build `typescript@7.2.0-dev.20261208.1` (its `gitHead`). That is 7.1.1-rc
+  (`752806420946`) and 17 more changes in `tsc/internal` and `tsc/cmd`.
+- T3 Code is behind this TypeScript (its `main` of 2026-12-16): it checks with 7.1.0-beta, and its editor
+  uses 7.1.1-rc. `@effect/tsgo` 0.76.2 has a build for this pin too, but T3 Code does not start it.
 - Version: `tsc-rs --version` and the build info print `7.2.0-dev.20261208.1`, as the npm build
   does. A `tsc` that you build from the commit prints `7.2.0-dev`: the npm build sets the rest.
 - Oracle: `tsc/cmd/tsc` built with Go 1.27.1 (`~/.local/bin/tsgo-oracle-37bcb0e907ba`), or `lib/tsc`
-  of the npm package `@typescript/typescript-linux-x64@7.2.0-dev.20261208.1` (built with Go 1.27.4).
+  of the npm package `@typescript/typescript-linux-x64@7.2.0-dev.20261208.1` (built with Go 1.27.4). The test
+  boxes have the first one. `scripts/upstream/pin.py add` makes it on another machine.
   `"target"` in `UPSTREAM.json` names this pin.
 - Not ported: Go's `wasip1` platform and its API for wasm hosts (`internal/api/wasmreactor`,
   microsoft/TypeScript#64174), which are the npm package `@typescript/typescript-wasip1-wasm`. Our wasm
@@ -206,10 +209,8 @@ the module path `github.com/microsoft/TypeScript/tsc`. Pin B (`16c25522e123`) is
   `record.py corpus` maps the old sample paths. `cmd/tsgo` is now `cmd/tsc`.
 - `record.py typesyms` rewrites the module path in its overlay main. `drift.py` reads the new repo
   with `--repo <clone> --subdir tsc`.
-- Not adapted yet: the fourslash trace recorder (`fourslash-record`, not in git),
-  `np-suite.sh` (the client moved to `packages/typescript` at the repo root) and the
-  `tests/go_baselines` submodule runner. Bump C ports them (see
-  `target/continuation-r97-goport/upstream/bumpC/plan.md`).
+- `np-suite.sh` and the `tests/go_baselines` harness read both layouts. Not adapted: the fourslash trace
+  recorder (`fourslash-record`, not in git).
 
 Some pin caches are inputs, not oracle outputs, because they come from the pin's Go tests or
 API: the API traces (`tests2/api/traces`, built by `scripts/goport/api_oracle.py build` under
