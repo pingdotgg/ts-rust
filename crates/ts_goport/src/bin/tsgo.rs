@@ -709,16 +709,19 @@ fn go_runtime_start() -> Option<GoSignals> {
             let hup = (!ignored_at_start(SIGHUP)).then_some(SIGHUP);
             taken.chain(thrown).chain(hup)
         };
-        let signals = GoSignals::new(taken).ok()?;
+        let signals = GoSignals::new(std::iter::empty::<i32>()).ok()?;
+        let handle = signals.handle();
         let last = Arc::new(AtomicUsize::new(0));
+        // The handler sets `last` before it writes to the pipe: a run that ends
+        // at the same time must see the signal (`end_of_run`).
         for signal in [SIGINT, SIGTERM] {
             let number = usize::try_from(signal).unwrap_or_default();
             let _ = signal_hook::flag::register_usize(signal, last.clone(), number);
         }
-        let _ = INTERRUPTS.set(Interrupts {
-            last,
-            handle: signals.handle(),
-        });
+        for signal in taken {
+            handle.add_signal(signal).ok()?;
+        }
+        let _ = INTERRUPTS.set(Interrupts { last, handle });
         #[cfg(target_os = "linux")]
         if let Some(flag) = DEFAULT_ACTIONS.get() {
             flag.store(false, Ordering::SeqCst);
@@ -811,13 +814,15 @@ fn wait_signals(mut signals: GoSignals, cancel: &context::CancelFunc) {
 /// thread ends the process by the signal, and the status is lost, as in Go.
 fn end_of_run() {
     #[cfg(unix)]
-    if let Some(interrupts) = INTERRUPTS.get()
-        && interrupts.last.load(Ordering::SeqCst) != 0
-    {
-        let _ = std::io::stdout().flush();
-        interrupts.handle.close();
-        loop {
-            std::thread::park();
+    if let Some(interrupts) = INTERRUPTS.get() {
+        // One that came as the run ended can still wait for its thread.
+        goport_cell::signal::take_waiting(&[SIGINT, SIGTERM]);
+        if interrupts.last.load(Ordering::SeqCst) != 0 {
+            let _ = std::io::stdout().flush();
+            interrupts.handle.close();
+            loop {
+                std::thread::park();
+            }
         }
     }
     #[cfg(windows)]
