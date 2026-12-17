@@ -28,6 +28,7 @@
 
 use std::cell::{Cell, OnceCell};
 use std::hash::{BuildHasher, Hash};
+use std::ops::Range;
 use std::panic::Location;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
@@ -65,7 +66,7 @@ pub struct JobOrder {
     aliases: Notes<()>,
     /// Rule `depth`: the base constraints that this job has asked for
     /// (`Checker::base_constraint_in_chain`).
-    pub constraints: Notes<ConstraintOfJob>,
+    pub constraints: ConstraintNotes,
     /// One of `constraints` has `needs_order`.
     pub has_own_constraints: bool,
     /// Where a chain of base constraints came to the last level of Go
@@ -388,6 +389,56 @@ pub struct ConstraintOfJob {
     pub depth: u8,
     /// Where the chains of this job began decides it.
     pub needs_order: bool,
+}
+
+impl ConstraintOfJob {
+    /// The bit of `ConstraintNotes::depths`.
+    fn depth_bit(self) -> u32 {
+        u32::from(!self.needs_order && self.depth < 32) << (self.depth % 32)
+    }
+}
+
+/// The notes with the base constraints of types.
+#[derive(Default)]
+pub struct ConstraintNotes {
+    notes: Notes<ConstraintOfJob>,
+    /// The depths of those without `needs_order`: a bit for each one below 32.
+    // PERF: a chain can leave thousands of notes, and none has a depth that
+    // `types_with_depth` looks for.
+    depths: u32,
+}
+
+impl ConstraintNotes {
+    pub fn find(&self, t: TypeId) -> Option<(usize, ConstraintOfJob)> {
+        self.notes.find(t)
+    }
+
+    pub fn len(&self) -> usize {
+        self.notes.len()
+    }
+
+    pub fn insert(&mut self, t: TypeId, note: ConstraintOfJob, now: Time) {
+        self.depths |= note.depth_bit();
+        self.notes.insert(t, note, now);
+    }
+
+    /// The types whose note has one of `depths` and no `needs_order`.
+    pub fn types_with_depth(&self, depths: Range<u8>) -> Vec<TypeId> {
+        if !depths.clone().any(|depth| self.depths >> depth & 1 != 0) {
+            return Vec::new();
+        }
+        let is_one = |note: &ConstraintOfJob| !note.needs_order && depths.contains(&note.depth);
+        self.notes.types_with(is_one).collect()
+    }
+
+    fn lose(&mut self, start: Time) -> bool {
+        let has_lost = self.notes.lose(start);
+        if has_lost {
+            let bits = self.notes.0.values().map(|(note, _)| note.depth_bit());
+            self.depths = bits.fold(0, |all, bit| all | bit);
+        }
+        has_lost
+    }
 }
 
 impl JobOrder {
