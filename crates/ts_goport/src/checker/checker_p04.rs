@@ -1185,7 +1185,8 @@ impl Checker {
     ) -> ModifierFlags {
         let mut flags = self.get_combined_modifier_flags_cached(n);
         // PORT: a source file has no parent. `export as namespace foo` beside a
-        // function `foo` brings one here, and Go ends with a nil dereference.
+        // function `foo` brings one here, and Go ends with a nil dereference. Here
+        // the check goes on, as for a parent of another kind.
         // children of classes (even ambient classes) should not be marked as ambient or export
         // because those flags have no useful semantics there.
         if !is_interface_declaration(n.parent())
