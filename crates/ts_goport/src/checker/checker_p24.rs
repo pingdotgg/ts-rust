@@ -38,12 +38,15 @@ pub(crate) type TemporaryPropertyCounts = FxIndexMap<u32, i32>;
 /// True when the properties of `t` have the order of `get_named_members`. So
 /// this is also the order for a type that is made from them. The properties of
 /// a class, an interface or a reference have the order of their declarations
-/// (`Checker::create_member_layout`).
+/// (`Checker::create_member_layout`). A module can have members that a type
+/// made from it leaves out, such as those of an `export type *`.
 pub(crate) fn has_sorted_properties(t: TypeId) -> bool {
+    let module = SymbolFlags::VALUE_MODULE | SymbolFlags::NAMESPACE_MODULE;
     t.flags().intersects(TypeFlags::OBJECT)
         && !t
             .object_flags()
             .intersects(ObjectFlags::CLASS_OR_INTERFACE | ObjectFlags::REFERENCE)
+        && !t.symbol().flags().intersects(module)
 }
 
 /// Reusable buffers of `get_named_members` (the `Checker` field

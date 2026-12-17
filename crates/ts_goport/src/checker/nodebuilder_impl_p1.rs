@@ -1342,7 +1342,7 @@ impl Checker {
                 return lhs;
             }
             symbol_name = self.get_name_of_symbol_as_written(b, symbol);
-            export_name = Some(go_symbol_name(symbol));
+            export_name = Some(self.go_name(symbol.name()).into_owned());
         }
         let export_name = export_name.as_deref().unwrap_or(&symbol_name);
         p1_add_length(b, go_len(&symbol_name) + 1);
