@@ -102,8 +102,9 @@ In October T3 Code used none of them. Now its lint runs through `effect-tsgo`.
 ## Incremental runs
 
 With `incremental: true`, a run after an edit of an exported type was slower than a cold run. For `config.ts` of apps/server,
-which about 200 files import, it took 1.45 times as long with 0.7.0. Go wants to know if the change spreads. So its
-`getFilesAffectedBy` prints the `.d.ts` text of each file that imports the changed one, one at a time. tsc-rs did the same.
+which about 200 files import, it took 1.45 times as long with 0.7.0. Go wants to know if the change spreads. So it
+prints the `.d.ts` text of each file that imports the changed one (`collectFilesAffectedBy`). At that time it took one file
+after the other, and tsc-rs did the same.
 
 With `noEmit`, Go checks all these files again in any case. So tsc-rs now skips this walk in a `noEmit` program of more than
 32 files. It also skips the `.d.ts` text of the changed file itself, when three things are true:

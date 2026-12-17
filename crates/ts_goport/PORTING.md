@@ -556,7 +556,7 @@ it is not accepted until Theo approves.
 - An incremental `noEmit` program of more than 32 files skips Go's d.ts
   walk (t3inc1, not in Go; `incremental/affected_files.rs`
   `skips_dts_walk`). When a changed file gets a new d.ts signature, Go's
-  `getFilesAffectedBy` emits the d.ts of each importer to
+  `collectFilesAffectedBy` emits the d.ts of each importer to
   see if its signature changed too (on its threads since ts#64659, one at a
   time when this was measured). After a fresh build every stored
   signature is a version, so the walk goes through the whole importer
@@ -679,6 +679,13 @@ exit `execute::tsc::EXIT_UNPORTED` (70, `EX_SOFTWARE`). Go uses 0 to 6 (3
 in cmd/tsc/sys.go:128, 4 in build mode, 5 NotImplemented, 6 cancelled), so a
 harness must treat a goport exit of 70 as a crash, never as a tsgo status.
 
+Two ends have no Rust panic:
+
+- Out of memory: the text `error: out of memory`, and the limit when there is one (`ulimit -v`, `ulimit -d`). Then exit
+  code 2, as Go. The heap has a limit of its own, 32 GiB, which Go does not have (`goport_cell/src/heap.rs`).
+- A full stack: Rust prints `thread .. has overflowed its stack` and aborts, so a shell shows 134. Go exits 2. The frames
+  of the port are smaller, so it needs deeper code for that (`gostd/stack.rs`).
+
 `panic!` in the crates of the port is a macro of `gopanic.rs`: Go
 `panic(text)` for a state that Go does not expect either. The guards treat
 it as a port gap, so a server goes on, but a run of `tsgo` that it ends
@@ -773,6 +780,35 @@ process. The recover logs the port site of a Go panic in place of Go's
 `debug.Stack()` text (`core::go_recovered_stack`), and so does the
 recover of a cross-project queued function
 (`ls::crossproject::panic_occured_text`).
+
+## Where Go stops and the port goes on
+
+For a few rare inputs the pinned Go ends with a panic. Most of these places stop the port in the same way, with
+`core::go_panic` or `core::go_nil_dereference_at`. In the places below the port has an answer, and we keep it. We know
+these. The lines are the ones of `37bcb0e907ba`.
+
+`tsc`, where Go exits 2 with the text of the panic:
+
+| Go | Input | The port |
+|---|---|---|
+| `checker/checker.go:12012` | `static b = globalThis.a` in a class | TS2729 |
+| `checker/checker.go:19169` | without `strictNullChecks`: `class C { static x; static { this.x = 1; } static y = this.x; }` | no error |
+| `checker/relater.go:1007` | a value without a name of `export type *`, assigned to the type of this module | TS2739 |
+| `checker.go`, `resolveAlias` | `class B { b = { ...n } }` and `new B().b.x`, where `n` is `import * as n` of a module with `export = SomeClass` (`esModuleInterop`) | no error |
+| `tspath/rooted_path.go:34` | an import such as `"./a https://example.com/?x/y"` | TS2307 |
+| `modulespecifiers/util.go:348` | a `.d.ts` file that names a type in a folder `^` of a linked package | `import("pkg/^/x")` |
+| `incremental/buildInfo.go:493` | a build info with `null` in one of its lists | goes on |
+| `build/buildtask.go:118` | `tsc -b -w` with a project that has no config file, and then an edit in another project | builds |
+| `tsoptions/tsconfigparsing.go:1812` | an error about an option of a content mapper, with a negative index | the place of the option |
+
+The language server and the API, where Go answers with an error:
+
+| Go | Request | The port |
+|---|---|---|
+| `checker/services.go:1024` | `getPropertySymbolOfDestructuringAssignment` for a node without a grandparent | `null` |
+| `transpile/fs.go:24`, `:39` | `transpileDeclaration` and `transpileModule`, when the compiler looks for another file or folder | the text |
+| `ls/codeactions_fixmissingtypeannotation.go:332` | a code action with an old TS9011 that fits no node | no action, or another one |
+| `checker/jsx.go:744` | completions in the JSX of an `@example` | a list |
 
 ## Process start
 
@@ -1048,7 +1084,11 @@ process (bin/tsgo.rs `unblock_go_signals`, `go_runtime_start`).
 - The pool is off with `--singleThreaded`, `--generateTrace`, an emit
   called on a checker thread and `GOPORT_EMIT_THREADS=0` (the variable
   sets the thread count, also when no core is spare). The language server
-  does not emit through `program_emit`.
+  does not emit through `program_emit`. An emit of the API does, with checkers of its own, when its threads can know the
+  files of the client (`can_emit_on_threads` in `api/session_p2.rs`). It runs on one thread, with the checkers of the project,
+  when the client has callbacks or a full file system, or when its layer has links, removed paths or a package.json. For
+  TypeORM that takes 1.7 to 1.9 s (Go: 1.0 to 1.2 s), and 0.37 to 0.43 s with threads (Go: 0.82 to 1.07 s; commit
+  `8af8b0b57`).
 - The content mapper host is dispatch-thread state (`contentmapper`
   module docs). Each mapper connection (`contentmapper::muxconn::MuxConn`)
   reads on its own thread, as Go's `AsyncConn.Run` goroutine does, and
@@ -1126,9 +1166,11 @@ The code of the checker is the same in both modes. Without `--fast` (*exact mode
 and each value goes to its field at once, as in Go. So new checker code always follows the rules below. To test
 the mode, ask `self.is_fast()`, not `fast_mode::enabled()`: a second check runs in exact mode.
 
-**`--fast` is exact mode for a small program**, and in some other cases. Five places decide:
+**`--fast` is exact mode for a small program**, and in some other cases. Six places decide:
 
 - `Size::pays_for_store` (`fast_mode.rs`): how large is the program, and how large is its largest file.
+- `has_cores_for_store` (`fast_mode.rs`): a process with 4 or fewer CPUs has no store. The affinity mask and the limit of
+  the cgroup count. `--checkers N` with N over 1 has one all the same.
 - `has_files_to_share` (`program.rs`): the options `--singleThreaded`, `--checkers 1` and `--generateTrace`, and a
   process that has used more than half of its table of costs (a long `--watch`).
 - `depends_on_split` (`effect/rulerunner.rs`): the Effect rule `apiStabilityLeak`, and the option `skipDisabledOptimization`.
@@ -1137,8 +1179,8 @@ the mode, ask `self.is_fast()`, not `fast_mode::enabled()`: a second check runs 
 - `leave_store` (`program.rs`): the program leaves the store later, for example after an edit with old build state, or
   when a syntax error or an option error means that no file is checked.
 
-A small test program with `--fast` shows nothing about the store. Set `GOPORT_STORE_THREADS` for it: this and two other
-switches below turn the store on for each size.
+A small test program with `--fast` shows nothing about the store, and on a small machine no program does. Set
+`GOPORT_STORE_THREADS` in each test of the store: this and two other switches below turn it on for each size and each machine.
 
 Four words:
 
@@ -1208,6 +1250,10 @@ if t.is_nil() {
      computed. (`asks()` counts what a job notes about its own order.) `infer_memo`, `union_calls` and
      `applicable_index_infos` are of this kind.
 13. A cache that gives back an instantiation must count it (`checker/costs.rs`), or TS2589 gets lost.
+14. An early answer that comes from a counter or from a depth of this job looks at no type. So it calls `never_final()`, or
+   another job takes it for a fact.
+15. A note such as "I have asked this before" is right for another job only when the value of the question is public. So
+   look at the slot of the value (`ready()`), not at the note.
 
 ### When the answer can depend on other files
 
@@ -1230,7 +1276,8 @@ Three questions of this kind are easy to forget, because Go does not show them i
 
 - Go asks for the restrictive form of a conditional type when it makes an outer conditional type. A job that *finds* the
   outer type has not asked. So a comparison that uses the constraint of the inner type is a sign
-  (`need_distributive_constraint`, `note_related_by_constraint` in `job_order.rs`).
+  (`need_distributive_constraint`, `note_who_asks_first` in `job_order.rs`). Each value says what its computation has asked
+  for (`asks.rs`). A value with more than 1,000 questions stays in its file.
 - The first file decides where a chain of constraints is cut (`base_constraint_of_start`).
 - Go gives the names of a parameter pattern the type of the parameter, when this checker has asked for it before, and the
   type of the default value if not. In a store another job can have asked (`has_type_of_initializer`).
@@ -1240,8 +1287,9 @@ find something else. When the job of that file does not settle it, the file is c
 
 The checks after a sign or a doubt are in `program/fast_check.rs`:
 
-- `check_alone`: a new checker first checks the files that one checker of Go has before this one (`line_before`), then the
-  file. It shares nothing.
+- `check_alone`: a new checker first checks the files that one checker of Go has before this one, then the file. It shares
+  nothing. When these are too many, it takes only a few of them (`files_to_check_before`). Then its answer only tells if the
+  order shows: when it is another one, the whole program is checked again.
 - `check_in_lines`: the same for all files with a circle in one part of the program, and for a file with a doubt.
 - `most_work` is the budget of these checks. It counts types, symbols and instantiations, not time, so it is the same in
   each run. When it is used up, or when an output depends on the order, the whole program is checked in exact mode
@@ -1733,7 +1781,8 @@ each message and after each wake-up. Go `WaitForBackgroundTasks` runs
   Windows drops changes). `fsevents_darwin.rs` lists what `notify` changes: its
   stream flags and latency, no event IDs (the event list's own sequence),
   one event per flag (every remove and rename checks with lstat) and no
-  stream for a root that is gone. The server makes the in-process LSP
+  stream for a root that is gone. The two known faults of this watcher are
+  there too (Go is right in both). The server makes the in-process LSP
   watcher (`lsp/lspwatcher`) only when the default watcher has a fast
   recursive backend: on macOS and Windows, never on Linux (as in Go).
 - Native path folding in fswatch (ts#64210, `pathcompare.rs`). Go ignores
@@ -1741,6 +1790,17 @@ each message and after each wake-up. Go `WaitForBackgroundTasks` runs
   `pathconf` reports as case-insensitive, and folds with CoreFoundation.
   The port has no safe `pathconf` and no CoreFoundation, so its path
   comparer compares bytes on every target, as Go does on Linux.
+- On Windows, a file or folder that is marked for deletion is gone in Go. In
+  `frontend/vfs/osvfs.rs` it is still there until its last handle closes. The
+  watcher knows it (`fswatch/windows.rs`, `is_directory`).
+- Small differences of the API:
+  - An error text about a field with a path has the type `string`, where Go
+    has `tspath.RootedFilePath`.
+  - `symbolToParameterDeclaration` of a private member shows the key that our
+    symbol tables have for it, not Go's name with a number.
+  - A package.json that changes on the disk after the program was made, and
+    before the first emit: Go names modules with the old text, the port with
+    the new one.
 - One dispatch thread (see "Threads"): the server answers requests in
   arrival order, where Go runs the async part of a request on a goroutine
   and answers in finish order. Timers and background tasks run at message
