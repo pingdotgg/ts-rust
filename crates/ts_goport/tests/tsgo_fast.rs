@@ -914,6 +914,36 @@ export function c(from: Page<never, never, never>): Page<string, string, string>
     let text = text_in_each_order("pages", &files, &args, "4");
     assert!(!text.contains("c.ts"), "{text}");
     assert_eq!(text.matches("error TS").count(), 2, "{text}");
+
+    // The test of this circle needs too many comparisons. What it has found by then must
+    // not go out to other files.
+    let files = [
+        (
+            "types.ts",
+            "export interface Repo<T> { first: Store<Table<T>>; load: (item: Page<Repo<T>>) => void; tables: Table<Table<T>> }
+export interface Table<T> { rows: Partial<T> }
+export type Page<V> = { rows: Partial<V>; parent: Row<Store<V>> };
+export interface Store<T> { repo: Repo<T>; load: (from: Repo<T>) => void }
+export interface Row<T> { table: Store<T>; value: T }
+",
+        ),
+        (
+            "a.ts",
+            "import type { Table } from './types';
+export function a(from: Table<string>): Table<undefined> { return from; }
+",
+        ),
+        (
+            "b.ts",
+            "import type { Page } from './types';
+export function b(from: Page<Date>): Page<Date | undefined> { return from; }
+",
+        ),
+    ];
+    let args = ["--lib", "es2022", "types.ts", "a.ts", "b.ts"];
+    let text = text_in_each_order("limit", &files, &args, "4");
+    assert!(text.starts_with("a.ts(2,60): error TS2322:"), "{text}");
+    assert_eq!(text.matches("error TS").count(), 1, "{text}");
 }
 
 /// The check of the type in `f0` closes a circle, and nothing in the value of
