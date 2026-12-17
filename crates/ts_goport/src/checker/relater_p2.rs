@@ -168,6 +168,8 @@ pub(super) struct AskedTable {
 
 /// The result for two marker types (`Checker::compared_markers`).
 struct ComparedPair {
+    /// Whose marker types they are.
+    symbol: SymbolId,
     key: RelationKey,
     result: RelationComparisonResult,
 }
@@ -1851,7 +1853,9 @@ impl Checker {
             // With the variances the same comparison gives the same result, but not
             // the flags. A type that refers to these types gets them in Go.
             for it in pairs {
-                if it.result.intersects(RelationComparisonResult::REPORTS_MASK) {
+                let has_flags = it.result.intersects(RelationComparisonResult::REPORTS_MASK);
+                // Not the ones of the open types around this circle.
+                if has_flags && group.iter().any(|member| member.symbol == it.symbol) {
                     let _ = self.set(Related(RelationKind::Assignable, it.key), it.result);
                 }
             }
@@ -1897,7 +1901,11 @@ impl Checker {
                 let (key, _) = self.get_relation_key(source.t, target.t, state, false, false);
                 let result = self.related(RelationKind::Assignable, key);
                 if result != RelationComparisonResult::NONE {
-                    pairs.push(ComparedPair { key, result });
+                    pairs.push(ComparedPair {
+                        symbol: source.symbol,
+                        key,
+                        result,
+                    });
                 }
             }
         }
