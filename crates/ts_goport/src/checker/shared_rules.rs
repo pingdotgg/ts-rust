@@ -917,13 +917,7 @@ impl Checker {
     /// answer. A comparison that decides if there is an error (`decides`) always
     /// needs it when a check of only this file does not tell what Go says
     /// (`Checker::order_shows`).
-    fn is_guess_useful(
-        &self,
-        source: TypeId,
-        target: TypeId,
-        is_own: bool,
-        decides: bool,
-    ) -> bool {
+    fn is_guess_useful(&self, source: TypeId, target: TypeId, is_own: bool, decides: bool) -> bool {
         let shows = decides && !self.is_like_go();
         if self.is_checked_again() && !shows {
             return false;

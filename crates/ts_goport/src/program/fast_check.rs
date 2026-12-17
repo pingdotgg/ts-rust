@@ -1012,8 +1012,7 @@ impl Pass {
         let own = errors.iter().filter(|(job, file, ..)| job == file);
         let in_cycle: FxHashSet<usize> = own.map(|&(job, ..)| job).collect();
         let shared = errors.iter().filter_map(|&(job, file, code, pos)| {
-            let is_shared =
-                job != file && (in_cycle.contains(&job) || self.goes_before(job, file));
+            let is_shared = job != file && (in_cycle.contains(&job) || self.goes_before(job, file));
             let is_checked = || state.open == 0 || state.results[file].is_some();
             let is_lost = || !errors.contains(&(file, file, code, pos)) && is_checked();
             (is_shared || is_lost()).then_some(file)
