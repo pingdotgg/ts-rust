@@ -785,6 +785,22 @@ impl Checker {
         }
     }
 
+    /// Has the module of a type the export `name` from an `export type *`, as far as
+    /// the checker knows?
+    ///
+    /// The type of a copy of a module (`clone_type_as_module_type`) has its members
+    /// from the start. Go knows where they come from only after a use like `ns.T` has
+    /// asked for the exports of the copy. So the files before this one decide.
+    fn is_seen_as_type_only(&mut self, module: SymbolId, name: TableKey<'_>) -> bool {
+        if self.has_frames() {
+            let original = self.find_export_type_links(module).target();
+            if original.is_some() && self.type_only_export_star(original, name).is_some() {
+                self.first_decides();
+            }
+        }
+        self.type_only_export_star(module, name).is_some()
+    }
+
     /// The body of `get_property_of_type_ex`, for a `Name` or a `&str`.
     fn get_property_of_type_ex_body<'a>(
         &mut self,
@@ -804,7 +820,7 @@ impl Checker {
                 if !include_type_only_members
                     && t_symbol.is_some()
                     && t_symbol.flags().intersects(SymbolFlags::VALUE_MODULE)
-                    && self.type_only_export_star(t_symbol, name).is_some()
+                    && self.is_seen_as_type_only(t_symbol, name)
                 {
                     // If this is the type of a module, `resolved.members.get(name)` might have effectively skipped over
                     // an `export type * from './foo'`, leaving `symbolIsValue` unable to see that the symbol is being

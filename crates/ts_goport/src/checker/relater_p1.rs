@@ -819,6 +819,7 @@ impl Checker {
             target = target.regular_type();
         }
         if source == target {
+            self.read_alias(source);
             return true;
         }
         let is_identity = kind == RelationKind::Identity;
@@ -867,6 +868,10 @@ impl Checker {
                     // same variances can be faster. When this job has made the
                     // result, a circle has started again, and Go adds nothing.
                     self.reliability_flags |= flags;
+                }
+                if self.has_frames() && Self::generic_of(source, target).is_some() {
+                    self.read_alias(source);
+                    self.read_alias(target);
                 }
                 return related.intersects(RelationComparisonResult::SUCCEEDED);
             }

@@ -513,8 +513,8 @@ impl Relater {
 /// How many comparisons a test of variances makes at most, and how many more than
 /// the variances themselves have taken.
 const TEST_SIZE: i32 = 20_000;
-/// PERF: how many comparisons follow the first open question of a comparison. The
-/// benchmark projects have less than 7,000.
+/// PERF: how many comparisons follow the first open question of a comparison, and
+/// how many a run in another order makes. The benchmark projects have less than 7,000.
 const MOST_IN_DOUBT: i32 = 20_000;
 const MORE_THAN_VARIANCES: u32 = 1_000;
 
@@ -1021,7 +1021,8 @@ impl Checker {
                     let rb = &mut *r.borrow_mut();
                     c.reliability_flags = rb.flags_before;
                     let size = c.relation_of(kind).borrow().size();
-                    rb.relation_count = (16_000_000 - size) / 8;
+                    rb.relation_count = ((16_000_000 - size) / 8).min(MOST_IN_DOUBT);
+                    rb.overflow = false;
                     rb.doubt = Some(Box::new(Doubt {
                         is_guess: true,
                         relates_more,
@@ -1255,6 +1256,21 @@ impl Checker {
         }
     }
 
+    /// `r` may compare no more types. A guess has no answer then. In doubt another
+    /// order can need less, so the file is checked again (`limit_doubt`).
+    #[cold]
+    #[inline(never)]
+    pub fn end_comparisons(&self, r: &mut Relater) {
+        if r.fails_test() {
+            return;
+        }
+        if r.doubt.is_none() {
+            self.reach_limit();
+        } else if !self.fails_guess() {
+            self.first_decides();
+        }
+    }
+
     /// `open_doubt` or `open_own_doubt` for a comparison with `flags`. The second
     /// run has answers, but a result of it is still only for this run.
     #[cold]
@@ -1326,6 +1342,7 @@ impl Checker {
         };
         let is_guess = |doubt: &Doubt| doubt.is_guess && !doubt.relates_more;
         r.questions += 1;
+        self.limit_doubt(r);
         let doubt = r.doubt.get_or_insert_default();
         doubt.has_unsure = true;
         match is_guess(doubt) {
@@ -1491,6 +1508,7 @@ impl Checker {
                 if is_deep {
                     r.knows_deep_failure = true;
                     r.questions += 1;
+                    self.limit_doubt(r);
                     r.doubt.get_or_insert_default().has_failure = true;
                 }
                 result
