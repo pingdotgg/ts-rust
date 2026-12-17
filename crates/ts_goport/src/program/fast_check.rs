@@ -213,10 +213,6 @@ const MOST_NODES_AGAIN: u64 = 20_000;
 /// (`Pass::ask_who_is_first`).
 type FilesBefore = BTreeMap<usize, BTreeSet<usize>>;
 
-/// With so few files that are no declaration files each one is alone in its line
-/// (`line_before`), or nearly.
-const FEW_FILES: usize = 16;
-
 /// Why `check_alone` has no answer.
 const ENDS_EARLY: &str = "the check has ended";
 const TOO_MUCH: &str = "the checks of single files cost too much";
@@ -747,7 +743,9 @@ impl Pass {
                 early.unwrap_or_else(|| self.check_alone(me, checker, i, most_types, check));
             match found {
                 // Both answers are of some order. This one is the same in each run.
-                Err(ENDS_EARLY) if is_limited && !self.is_stopped() => {}
+                Err(ENDS_EARLY) if is_limited && !self.is_stopped() => {
+                    Stats::add_sign(|| format!("{} keeps an open order", self.name(i)));
+                }
                 Ok(found) if has_limit => {
                     let mut globals = checker.start_global_diagnostics();
                     globals.extend_from_slice(&checked.globals);
@@ -1023,7 +1021,7 @@ impl Pass {
                 questions.entry(question).or_default().push((*file, answer));
             }
         }
-        let is_small = self.is_small();
+        let is_small = is_small_program();
         let place = if is_small { place_in_line } else { place_in_go };
         let place = |it: &(usize, First)| place(self.files[it.0]);
         let (mut late, mut before) = (BTreeSet::new(), FilesBefore::new());
@@ -1049,13 +1047,6 @@ impl Pass {
         }
         before.retain(|file, _| late.contains(file));
         Some(before)
-    }
-
-    /// `FEW_FILES`.
-    fn is_small(&self) -> bool {
-        let files = self.position.iter().flatten().map(|&i| self.files[i]);
-        let files = files.filter(|&file| !source_file_info(file).is_declaration_file);
-        files.count() <= FEW_FILES
     }
 
     /// The results of `files` after the files before them in their lines, and of
@@ -1254,9 +1245,9 @@ impl Pass {
             return None;
         };
         // A check alone needs its line. In a small program all have theirs.
-        let needs_line = |i: &usize| self.is_small() || results[*i].is_as_go;
+        let needs_line = |i: &usize| is_small_program() || results[*i].is_as_go;
         let mut again: BTreeSet<usize> = asked.keys().copied().filter(needs_line).collect();
-        if self.is_small() {
+        if is_small_program() {
             asked.clear();
         }
         let limits = std::mem::take(&mut state.limits);
