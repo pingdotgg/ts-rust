@@ -69,7 +69,7 @@ impl Checker {
         let related = maybe_missing_await.then(|| {
             create_diagnostic_for_node(location, diag::Did_you_forget_to_use_await, args![])
         });
-        if self.keeps_errors() {
+        if self.keeps_error(&diagnostic) {
             let stored = self.add_error(diagnostic);
             stored.add_related_info(related);
             return stored.clone();
@@ -128,7 +128,7 @@ impl Checker {
             }
         }
         // Inlined `c.addSuggestionDiagnostic`, so the discarded diagnostic can be returned.
-        if self.keeps_errors() {
+        if self.keeps_error(&diagnostic) {
             return self.add_suggestion(diagnostic).clone();
         }
         diagnostic

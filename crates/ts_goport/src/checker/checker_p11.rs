@@ -1,5 +1,6 @@
 //! Port of Go `checker/checker.go` lines 9355-10268.
 
+use crate::checker::frames::Reported;
 use crate::diagnostics::Message;
 use crate::prelude::*;
 use goport_cell::small::{SmallVec, smallvec};
@@ -972,6 +973,9 @@ impl Checker {
             diag::Cannot_invoke_an_object_which_is_possibly_null
         };
         self.error(node, message, args![]);
+        if self.has_frames() {
+            let _ = self.set(Reported(node), NodeCheckFlags::TYPE_CHECKED);
+        }
     }
 
     // Go: checker/checker.go:10124 resolveUntypedCall

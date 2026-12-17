@@ -1189,7 +1189,6 @@ impl Checker {
         let parameter_declaration = get_effective_parameter_declaration(parameter_symbol);
 
         let parameter_type = self.get_type_of_symbol(parameter_symbol);
-        self.read_type_in_text(parameter_symbol);
         let parameter_type_node = self.serialize_type_for_declaration(
             b,
             parameter_declaration,
@@ -1623,7 +1622,6 @@ impl Checker {
             let rest_index = sig_parameters.len() - 1;
             let rest_symbol = sig_parameters[rest_index];
             let rest_type = self.get_type_of_symbol(rest_symbol);
-            self.read_type_in_text(rest_symbol);
 
             if self.is_tuple_type(rest_type) {
                 return vec![self.get_expanded_parameters_expand_tuple_members(
@@ -1806,14 +1804,12 @@ impl Checker {
                 Some(t) if t.is_some() => return_type = t,
                 _ => {
                     let signature_return_type = self.get_return_type_of_signature(signature);
-                    self.read_in_text(signature.resolved_return_type());
                     let mapper = nb_mapper(b);
                     return_type = self.instantiate_type(signature_return_type, mapper);
                 }
             }
         } else {
             return_type = self.get_return_type_of_signature(signature);
-            self.read_in_text(signature.resolved_return_type());
         }
         if !(suppress_any && self.is_type_any(return_type)) {
             if !self.is_actively_expanding(b)

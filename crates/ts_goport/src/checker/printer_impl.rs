@@ -184,6 +184,8 @@ impl Checker {
         if self.serialization_level == MAX_SERIALIZATION_LEVEL {
             self.job.hides_errors = true;
         }
+        let facts = self.frames.values.running_codes().count();
+        self.job.texts.push(facts);
         // PORT: Go does not restore serializationLevel when TypeToTypeNode
         // panics. Go recovers a panic per LSP request (`lsp/server.go:1513`
         // `recover`) and keeps the checker, so after two such panics a Go
@@ -208,10 +210,12 @@ impl Checker {
                 if self.tracer.is_none() {
                     self.serialization_level -= 1;
                 }
+                self.job.texts.pop();
                 resume_unwind(payload);
             }
         };
         self.serialization_level -= 1;
+        self.job.texts.pop();
         if type_node.is_nil() {
             panic!("should always get typenode");
         }
