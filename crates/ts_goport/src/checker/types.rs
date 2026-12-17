@@ -228,8 +228,9 @@ heap_struct! {
         first: SymbolId = 12;
         /// Not in Go. 1 or 2: `Checker::marker_matters` says no or yes.
         marker: u32 = 16;
-        /// Not in Go. 1: the group has the same variances when this type is
-        /// asked first, and not `first`.
+        /// Not in Go. The types of `group` that Go knows after it was asked for this
+        /// one first, a bit for each. 0: then the group has other variances than
+        /// after `first`.
         same_as_first: u32 = 20;
         /// Not in Go. For whose variances this computation has asked, beside its
         /// own (`Checker::last_ask`).
@@ -243,7 +244,7 @@ heap_struct! {
         /// The number of columns. Then for each pair of marker types: the two types
         /// and the result in each column (`Checker::set_table`).
         pairs: List<u32> = 36;
-        /// Not in Go. The types of the group, when there is a `first`.
+        /// Not in Go. The types of the group, when there is a `first` or a table.
         group: List<SymbolId> = 40;
     ] {}
 
