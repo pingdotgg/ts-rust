@@ -752,6 +752,10 @@ struct Interrupts {
 #[cfg(unix)]
 static INTERRUPTS: goport_cell::once::OnceLock<Interrupts> = goport_cell::once::OnceLock::new();
 
+/// Completed by the main thread when the run has ended and no signal came.
+#[cfg(unix)]
+static NO_SIGNAL: std::sync::Once = std::sync::Once::new();
+
 // Go: cmd/tsc/main.go:26 runWithSignals (ts#64085), the loop
 /// Waits for the signals of `go_runtime_start` and ends the process by them.
 /// The first SIGINT or SIGTERM cancels the context of the run. The run then
@@ -805,26 +809,32 @@ fn wait_signals(mut signals: GoSignals, cancel: &context::CancelFunc) {
     if let Some(signal) = interrupted.or(last.filter(|&last| last != 0)) {
         die_from_signal(signal);
     }
+    NO_SIGNAL.call_once(|| ());
 }
 
 // Go: cmd/tsc/main.go:26 runWithSignals (ts#64085), the case of `done`
 /// The run has ended. Returns when no SIGINT or SIGTERM came. Else the main
 /// thread ends the process by the signal, and the status is lost, as in Go.
-fn end_of_run() {
+/// A client can end a server with a signal and close its stdin at the same
+/// moment. The main thread can then have the signal while its handler has not
+/// run yet, so this thread sees nothing. For a `server` the main thread says
+/// that no signal came: it runs the handler before all else. Other runs do
+/// not wait for it (about 0.1 ms).
+fn end_of_run(server: bool) {
     #[cfg(unix)]
     if let Some(interrupts) = INTERRUPTS.get() {
         // One that came as the run ended can still wait for its thread.
         goport_cell::signal::take_waiting(&[SIGINT, SIGTERM]);
-        if interrupts.last.load(Ordering::SeqCst) != 0 {
+        if server || interrupts.last.load(Ordering::SeqCst) != 0 {
             let _ = std::io::stdout().flush();
             interrupts.handle.close();
-            loop {
-                std::thread::park();
-            }
+            NO_SIGNAL.wait();
         }
     }
     #[cfg(windows)]
     interrupts_windows::end_of_run();
+    #[cfg(not(unix))]
+    let _ = server;
 }
 
 /// `wait_signals` and `end_of_run` for Windows, which has no signals: Ctrl+C,
@@ -1025,8 +1035,14 @@ fn run_main(ctx: &Context, start: Instant) -> i32 {
 
     if let Some(first) = args.first() {
         match first.as_str() {
-            "--lsp" => return finish(catch_unwind(AssertUnwindSafe(|| run_lsp(ctx, &args[1..])))),
-            "--api" => return finish(catch_unwind(AssertUnwindSafe(|| run_api(ctx, &args[1..])))),
+            "--lsp" => {
+                let run = || run_lsp(ctx, &args[1..]);
+                return finish(catch_unwind(AssertUnwindSafe(run)), true);
+            }
+            "--api" => {
+                let run = || run_api(ctx, &args[1..]);
+                return finish(catch_unwind(AssertUnwindSafe(run)), true);
+            }
             _ => {}
         }
     }
@@ -1048,14 +1064,14 @@ fn run_main(ctx: &Context, start: Instant) -> i32 {
     // `--showConfig` output has no trailing newline, and
     // `std::process::exit` runs no destructors, so flush here.
     let _ = sys.writer().borrow_mut().flush();
-    finish(result)
+    finish(result, false)
 }
 
 /// Prints a Go panic and the unported counts and returns the exit code:
 /// `EXIT_UNPORTED` when the run panicked or reached unported code,
 /// `EXIT_GO_PANIC` after a Go panic, else `result`. When a signal came and
 /// the run ended by itself, the signal ends the process (`end_of_run`).
-fn finish(result: std::thread::Result<i32>) -> i32 {
+fn finish(result: std::thread::Result<i32>, server: bool) -> i32 {
     let ended = result.is_ok();
     let code = match result {
         Ok(code) => code,
@@ -1069,7 +1085,7 @@ fn finish(result: std::thread::Result<i32>) -> i32 {
         return EXIT_UNPORTED;
     }
     if ended {
-        end_of_run();
+        end_of_run(server);
     }
     code
 }
