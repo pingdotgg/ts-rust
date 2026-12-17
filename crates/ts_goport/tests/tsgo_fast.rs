@@ -739,9 +739,10 @@ export const g = (o: Obj<{ a: 1 }>) => f(o);
 
 /// `Control` and `Form` are a circle, and most jobs compute its variances only for
 /// themselves. In Go a file has them from the first file of its checker that asks.
-/// `use01.ts` asks for `Control` first, and the others ask for `Form` first. Then
-/// `Control` loses a mark, and with it the errors. (react-hook-form has this in
-/// `useFormContext.tsx`. With 16 files or less each one decides for itself.)
+/// `use01.ts` asks for `Control` first, and the others ask for `Form` first. Before
+/// ts#65030 `Control` lost a mark then, and with it the errors. Now each file has
+/// them. (react-hook-form has this in `useFormContext.tsx`. With 16 files or less
+/// each one decides for itself.)
 #[test]
 fn the_first_file_of_a_checker_decides_variances_that_stay_in_a_job() {
     let lib = "export type Values = Record<string, any>;
@@ -776,8 +777,7 @@ export const g = <T extends Values, C, V>(a: Control<T, C, V>) => a as Control;
     let text = stdout(&tsgo(&dir, &args, &[]));
     let later = text.lines().filter(|line| !line.starts_with("use01.ts"));
     let later = later.filter(|line| line.contains(": error TS")).count();
-    // Some files are after `use01.ts` in its checker, and others are not.
-    assert!((1..2 * names.len() - 2).contains(&later), "{text}");
+    assert_eq!(later, 2 * (names.len() - 1), "{text}");
     args.push("--fast");
     for order in ["rev", "1", "2", "3"] {
         for threads in ["1", "4", "16"] {
