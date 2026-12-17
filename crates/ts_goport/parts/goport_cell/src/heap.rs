@@ -30,7 +30,7 @@
 //! public). After that only these change, with atomic operations:
 //! - a slot (a field in brackets in `heap_struct!`, `fact.rs`);
 //! - a word of bits (`bits`, `heap_bits!`, `raw::or32`);
-//! - a field with the word `shared`.
+//! - a field with the word `shared` or `max`.
 //!
 //! Every other field is a plain number, so LLVM can keep it in a register,
 //! read it once for two uses and move the read out of a loop. A write that
@@ -1008,6 +1008,14 @@ pub mod raw {
     pub fn or16(h: u32, offset: usize, bits: u16) {
         debug_assert!(h > EMPTY, "write to a nil object");
         at16(h, offset).fetch_or(bits, Ordering::Release);
+    }
+
+    /// Raises a number that other threads can raise too. A thread that sees what
+    /// this one writes later sees at least `value`.
+    #[inline(always)]
+    pub fn max8(h: u32, offset: usize, value: u8) {
+        debug_assert!(h > EMPTY, "write to a nil object");
+        at8(h, offset).fetch_max(value, Ordering::Release);
     }
 
     /// Clears `bits` in a word of `or32`.

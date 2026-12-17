@@ -120,9 +120,10 @@ kind_fields! {
 
     // Go: checker/types.go:1106 ConstrainedType
     /// Not in Go. Shared rule `depth`: how many levels of constraints are
-    /// below this type (`base_constraint_in_chain`). The offset of
+    /// below this type (`base_constraint_in_chain`). Two threads can find
+    /// different chains at one time: it is the greatest number. The offset of
     /// `literal_kind`.
-    base_constraint_depth, set_base_constraint_depth: u8 = 21, K::is_constrained, shared;
+    base_constraint_depth, raise_base_constraint_depth: u8 = 21, K::is_constrained, max;
 
     // Go: checker/types.go:1074 LiteralType
     /// Regular version of type.

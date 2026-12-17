@@ -1104,16 +1104,29 @@ impl Checker {
                 return constraint;
             }
             // Before the value: other threads read both.
-            t.set_base_constraint_depth(depth.min(CUT) as u8);
+            t.raise_base_constraint_depth(depth.min(CUT) as u8);
         } else if depth >= CUT {
             // The value is for the start of this chain only.
             self.never_final();
         }
-        if self.get(t.resolved_base_constraint()).is_nil() {
-            return self.finish(frame, t.resolved_base_constraint(), constraint);
+        let slot = t.resolved_base_constraint();
+        let result = if self.get(slot).is_nil() {
+            self.finish(frame, slot, constraint)
+        } else {
+            self.end_known(frame, slot)
+        };
+        if result.is_nil() {
+            return constraint;
         }
-        let winner = self.end_known(frame, t.resolved_base_constraint());
-        if winner.is_some() { winner } else { constraint }
+        if self.shared_rules.depth
+            && result != constraint
+            && usize::from(t.base_constraint_depth()) >= CUT
+        {
+            // Another thread was faster. Its chain was cut, and this one was not.
+            chain.needs_order = true;
+            return constraint;
+        }
+        result
     }
 
     /// This job has asked for the base constraint of `t`.
@@ -1172,7 +1185,7 @@ impl Checker {
             return TypeId::NIL;
         }
         // Before the value: other threads read both.
-        t.set_base_constraint_depth(CUT as u8);
+        t.raise_base_constraint_depth(CUT as u8);
         self.set_final(t.resolved_base_constraint(), constraint)
     }
 
