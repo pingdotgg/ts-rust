@@ -114,7 +114,8 @@ With `noEmit`, Go checks all these files again in any case. So tsc-rs now skips 
 
 The details are in `crates/ts_goport/PORTING.md` (`skips_dts_walk`). `GOPORT_DTS_WALK_FALLBACK=0` brings Go's walk back.
 
-The output is the same. The build info has the version of a file where Go has a hash of its `.d.ts` text.
+The errors are the same, with one exception: after a file is deleted, Go can print an old error that a run without build info
+does not have, and tsc-rs does not print it. The build info has the version of a file where Go has a hash of its `.d.ts` text.
 
 The setup of T3 Code, 5 runs, time after an edit / time of a cold run, 0.7.0 and 0.8.0-dev.21 (2026-10-21):
 
