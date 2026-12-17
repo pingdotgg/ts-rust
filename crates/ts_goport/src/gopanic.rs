@@ -166,6 +166,20 @@ pub fn go_panic_fmt(message: std::fmt::Arguments<'_>) -> ! {
     go_panic(message.to_string())
 }
 
+/// Go `s[i]` where a user can give an index that is out of range: a request, or
+/// a bad `.tsbuildinfo`. It panics with the text of the Go runtime.
+#[track_caller]
+pub fn go_index<T>(s: &[T], i: i64) -> &T {
+    match usize::try_from(i).ok().and_then(|at| s.get(at)) {
+        Some(item) => item,
+        None if i < 0 => go_panic(format!("runtime error: index out of range [{i}]")),
+        None => go_panic(format!(
+            "runtime error: index out of range [{i}] with length {}",
+            s.len()
+        )),
+    }
+}
+
 /// Go `if r := recover(); r != nil { ...; panic(r) }`: raises a caught
 /// panic again. A `go_panic` value is marked, so the runtime line gets
 /// ` [recovered, repanicked]`. Any other payload continues as it is.

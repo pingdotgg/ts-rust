@@ -280,8 +280,8 @@ impl BuildInfoFileInfo {
     pub fn get_file_info(&self) -> &FileInfo {
         match &self.0 {
             Some(file_info) => file_info,
-            // Go loads `b.fileInfo.Version` (offset 0) of a nil `fileInfo`.
-            None => crate::core::go_nil_dereference_at(0x0),
+            // Go loads `b.fileInfo.signature` of a nil `fileInfo`.
+            None => crate::core::go_nil_dereference_at(0x18),
         }
     }
 
@@ -655,8 +655,7 @@ impl BuildInfoEmitSignature {
 
     // Go: incremental/buildInfo.go:361 toEmitSignature
     // PORT: Go `collections.SyncMap[tspath.Path, *emitSignature]` is a plain
-    // map. Go dereferences a missing entry (nil pointer panic); so does the
-    // `expect`.
+    // map. Go loads `info.signature` of a missing entry, a nil pointer.
     #[must_use]
     pub fn to_emit_signature(
         &self,
@@ -666,7 +665,7 @@ impl BuildInfoEmitSignature {
         let signature = if self.differs_only_in_dts_map {
             emit_signatures
                 .get(path)
-                .expect("emit signature for differsOnlyInDtsMap")
+                .unwrap_or_else(|| crate::core::go_nil_dereference_at(0x8))
                 .same_options_signature()
         } else {
             &self.signature
@@ -947,7 +946,15 @@ impl BuildInfo {
                     continue;
                 }
             }
-            parse_compiler_options(option, value.clone(), &mut options);
+            // Go: tsoptions/rawcompileroptions.go:39 UnmarshalRawCompilerOptions
+            // Only the object of "paths" is an ordered map.
+            let value = match value.clone() {
+                CompilerOptionsValue::Map(map) if option != "paths" => {
+                    CompilerOptionsValue::GoMap(map)
+                }
+                value => value,
+            };
+            parse_compiler_options(option, value, &mut options);
         }
         // Effect-TS/tsgo patch 028.
         options.effect = self

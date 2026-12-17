@@ -1856,14 +1856,20 @@ fn new_emit_host(p: &NewProgram, ctx: &Context, file: Node) -> (Rc<EmitHost>, Re
 // no trace event. Go returns nil when `ctx` is done; here that is
 // `EmitResult::default()`.
 pub fn emit(p: &NewProgram, ctx: &Context, options: EmitOptions) -> EmitResult {
+    // collect results from emit, preserving input order
+    combine_emit_results(emit_file_results(p, ctx, options))
+}
+
+/// `emit` before it combines the results, as `program_emit::emit_file_results`.
+pub fn emit_file_results(p: &NewProgram, ctx: &Context, options: EmitOptions) -> Vec<EmitResult> {
     if ctx.err().is_some() {
-        return EmitResult::default();
+        return Vec::new();
     }
     let _program = enter(p);
     if !options.force_emit && options.emit_only != EmitOnly::BuilderSignature {
         let result = handle_no_emit_options(p, ctx, options.target_source_files.as_deref());
         if result.is_some() || ctx.err().is_some() {
-            return result.unwrap_or_default();
+            return result.into_iter().collect();
         }
     }
 
@@ -1887,11 +1893,9 @@ pub fn emit(p: &NewProgram, ctx: &Context, options: EmitOptions) -> EmitResult {
         })
         .collect();
     if ctx.err().is_some() {
-        return EmitResult::default();
+        return Vec::new();
     }
-
-    // collect results from emit, preserving input order
-    combine_emit_results(results)
+    results
 }
 
 // Go: compiler/program.go:2240 HandleNoEmitOptions

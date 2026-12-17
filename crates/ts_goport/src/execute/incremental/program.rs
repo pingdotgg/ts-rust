@@ -555,13 +555,17 @@ impl Program {
             let global_diagnostics = get_global_diagnostics();
             self.started.borrow_mut().global_diagnostics = Some(global_diagnostics);
         }
+        // Go takes the nested emit time between the check and the emit. So the
+        // nested emits of this one do not count (`take_nested_emit_time`).
+        let nested_emit_time = self.nested_emit_time.get();
         if with_store {
             plan_affected_emit(self);
             crate::program::start_planned_emit();
-            return;
+        } else {
+            let emit = start_emit_files(self, options);
+            self.started.borrow_mut().emit = Some(emit);
         }
-        let emit = start_emit_files(self, options);
-        self.started.borrow_mut().emit = Some(emit);
+        self.nested_emit_time.set(nested_emit_time);
     }
 
     /// Go `ctx.Err() != nil` in the methods of the program. Go passes the

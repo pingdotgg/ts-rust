@@ -942,7 +942,8 @@ impl Tracker {
             options.prefix = self.new_line.clone();
         }
         let text = source_file_text(source_file);
-        if text.is_empty() || !is_line_break(char::from(text.as_bytes()[pos as usize])) {
+        let bytes = text.as_bytes();
+        if text.is_empty() || !is_line_break(char::from(*go_index(bytes, i64::from(pos)))) {
             options.suffix = self.new_line.clone();
         }
         if blank_line_between {

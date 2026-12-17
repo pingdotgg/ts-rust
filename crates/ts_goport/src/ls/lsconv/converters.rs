@@ -883,7 +883,7 @@ impl Converters {
             return text_len;
         }
 
-        let start = line_map.line_starts[line as usize].min(text_len);
+        let start = (*go_index(&line_map.line_starts, i64::from(line))).min(text_len);
 
         // Determine the end of this line (start of next line, or end of text).
         let line_end = if i64::from(line) + 1 < line_map.line_starts.len() as i64 {

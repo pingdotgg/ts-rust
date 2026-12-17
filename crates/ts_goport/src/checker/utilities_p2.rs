@@ -219,18 +219,20 @@ impl Checker {
 
 // Go: checker/utilities.go:1208 isInAmbientOrTypeNode
 pub fn is_in_ambient_or_type_node(node: Node) -> bool {
+    let is_type_node = |n: Node| {
+        matches!(
+            n.kind(),
+            SyntaxKind::InterfaceDeclaration
+                | SyntaxKind::TypeAliasDeclaration
+                | SyntaxKind::JsTypeAliasDeclaration
+                | SyntaxKind::TypeLiteral
+        )
+    };
     node.flags().intersects(NodeFlags::AMBIENT)
+        // The name of the declaration has no mark (`may_be_in`).
+        || is_type_node(node.parent())
         || may_be_in(node, NodeFlags::IN_TYPE_OR_PROPERTY)
-            && find_ancestor(node, |n| {
-                matches!(
-                    n.kind(),
-                    SyntaxKind::InterfaceDeclaration
-                        | SyntaxKind::TypeAliasDeclaration
-                        | SyntaxKind::JsTypeAliasDeclaration
-                        | SyntaxKind::TypeLiteral
-                )
-            })
-            .is_some()
+            && find_ancestor(node, is_type_node).is_some()
 }
 
 /// PERF (not in Go): false when `node` is not in one of the nodes that

@@ -14,22 +14,10 @@ pub(crate) fn relative_file_name_from_directory(
     file_name: &str,
     program: &NewProgram,
 ) -> String {
-    let directory_root = &directory[..get_root_length(directory)];
-    let file_root = &file_name[..get_root_length(file_name)];
-    if directory_root.is_empty()
-        || !directory_root
-            .trim_end_matches('/')
-            .eq_ignore_ascii_case(file_root.trim_end_matches('/'))
-    {
-        return file_name.to_string();
-    }
-    get_relative_path_from_directory(
+    relative_name_from_directory(
         directory,
         file_name,
-        &ComparePathsOptions {
-            use_case_sensitive_file_names: program.use_case_sensitive_file_names(),
-            current_directory: directory.to_string(),
-        },
+        program.use_case_sensitive_file_names(),
     )
 }
 

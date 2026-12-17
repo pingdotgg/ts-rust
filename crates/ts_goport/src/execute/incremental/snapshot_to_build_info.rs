@@ -102,8 +102,18 @@ struct ToBuildInfo<'a> {
 }
 
 impl ToBuildInfo<'_> {
-    // Go: incremental/snapshottobuildinfo.go:71 relativeToBuildInfo
+    // Go: incremental/snapshottobuildinfo.go:71 relativeToBuildInfo and
+    // :78 fileNameRelativeToBuildInfo
     fn relative_to_build_info(&self, path: &str) -> String {
+        ensure_path_is_non_module_name(&relative_name_from_directory(
+            &self.build_info_directory,
+            path,
+            self.compare_paths_options.use_case_sensitive_file_names,
+        ))
+    }
+
+    // Go: incremental/snapshottobuildinfo.go:85 serializedPathKeyRelativeToBuildInfo
+    fn path_key_relative_to_build_info(&self, path: &Path) -> String {
         ensure_path_is_non_module_name(&get_relative_path_from_directory(
             &self.build_info_directory,
             path,
@@ -121,7 +131,7 @@ impl ToBuildInfo<'_> {
         if file_id.0 == 0 {
             let name = match get_default_lib_file(path) {
                 Some(lib_file) if !lib_file.replaced => lib_file.name.clone(),
-                _ => self.relative_to_build_info(path),
+                _ => self.path_key_relative_to_build_info(path),
             };
             let file_names = self.build_info.file_names.get_or_insert_with(Vec::new);
             file_names.push(name);
@@ -492,7 +502,7 @@ impl ToBuildInfo<'_> {
             .file_names()
             .iter()
             .map(|file_name| BuildInfoRoot {
-                non_incremental: self.relative_to_build_info(&to_path(
+                non_incremental: self.path_key_relative_to_build_info(&to_path(
                     file_name,
                     &self.compare_paths_options.current_directory,
                     self.compare_paths_options.use_case_sensitive_file_names,
