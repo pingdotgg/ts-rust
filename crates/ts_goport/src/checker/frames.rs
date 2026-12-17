@@ -2003,6 +2003,9 @@ impl Checker {
     #[inline(never)]
     pub(crate) fn take_flow_type(&mut self, node: Node, t: TypeId, low: Time, asked: Time) {
         self.depends_on(low);
+        if asked != FINAL {
+            self.frames.values.repeat_asks();
+        }
         if self.is_unheard(asked) {
             let now = self.now();
             self.flow_type_cache.insert(node, t, low, now, now);
@@ -2948,8 +2951,14 @@ impl Checker {
         kind: RelationKind,
         key: RelationKey,
     ) -> RelationComparisonResult {
-        let read = |id| self.read_cost(Related(kind, key).code(), id);
+        let read = |id| self.read_cost_of_result(kind, key, id);
         (self.relation_of(kind).borrow()).get_with_cost(key, read)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn read_cost_of_result(&self, kind: RelationKind, key: RelationKey, id: CostId) {
+        self.read_cost(Related(kind, key).code(), id);
     }
 
     /// Go `relation.get(key)`, as `get(Related(kind, key))`.

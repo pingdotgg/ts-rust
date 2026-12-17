@@ -430,8 +430,8 @@ pub struct ActiveMapperCache {
     pub aliased: ClearMap<CacheHashKey, TypeId>,
     /// The oldest unfinished state that a value depends on, or `ASKED`.
     pub low: Time,
-    /// The first `Checker::asks_until` of its values. Only for a `low` that is
-    /// not `FINAL`.
+    /// Until when the first of its values has asked for something (`asks.rs`), or
+    /// `FINAL`.
     pub asked: Time,
     /// The type parameters that `plain` does not have, but Go's cache has:
     /// bit `i` is the place `i` of `MapperId::map_plain`.
@@ -443,6 +443,7 @@ impl ActiveMapperCache {
     pub fn new() -> Self {
         Self {
             low: FINAL,
+            asked: FINAL,
             ..Self::default()
         }
     }
@@ -456,7 +457,7 @@ impl ActiveMapperCache {
     pub fn clear(&mut self) {
         self.plain.clear();
         self.aliased.clear();
-        self.low = FINAL;
+        (self.low, self.asked) = (FINAL, FINAL);
         self.sources = 0;
     }
 }

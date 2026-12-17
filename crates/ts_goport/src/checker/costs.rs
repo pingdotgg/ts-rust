@@ -293,23 +293,25 @@ impl Checker {
     /// `Slot::code`, which has this cost.
     #[cold]
     pub(super) fn read_cost(&self, slot: u64, id: CostId) {
+        // PERF: most values with a cost have only asked for something.
+        if id.get().parts.is_empty() {
+            self.take_asks(id.get().asks);
+        } else {
+            self.read_steps(slot, id);
+        }
+    }
+
+    #[inline(never)]
+    fn read_steps(&self, slot: u64, id: CostId) {
         Stats::add(|stats| &stats.cost_reads, 1);
         if id.get().has_finds && self.is_in_text() {
             self.read_in_text(|| slots_with_finds(id));
         }
+        self.take_asks(id.get().asks);
+        self.note_id(id);
         // Another thread was faster than this one, which has done the work,
         // too.
-        self.take(id, || self.frames.values.place(slot).is_none());
-    }
-
-    /// The running computation takes a value with this cost. `counts`: see `pay`.
-    fn take(&self, id: CostId, counts: impl FnOnce() -> bool) {
-        self.take_asks(id.get().asks);
-        // PERF: most values with a cost have only asked for something.
-        if !id.get().parts.is_empty() {
-            self.note_id(id);
-            self.pay(id, counts());
-        }
+        self.pay(id, self.frames.values.place(slot).is_none());
     }
 
     /// The running computation makes something for a memo of this thread now, which
@@ -519,17 +521,24 @@ impl Checker {
         let mut cost = None;
         let _ = place.look(self, &mut |id| cost = Some(id));
         if let Some(id) = cost {
-            self.take(id, || false);
+            self.take_asks(id.get().asks);
+            if !id.get().parts.is_empty() {
+                self.note_id(id);
+                self.pay(id, false);
+            }
         }
     }
 
     /// The running computation reads a private value, which has this word.
     // PERF: a word with a cost is larger than all others, so this is one test.
-    #[inline]
+    #[inline(always)]
     pub(super) fn read_word(&self, word: u32) -> u32 {
-        let Some(id) = CostId::of(word) else {
-            return word;
-        };
+        CostId::of(word).map_or(word, |id| self.read_own_cost(id))
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn read_own_cost(&self, id: CostId) -> u32 {
         self.note_id(id);
         self.take_asks(id.get().asks);
         id.get().value
