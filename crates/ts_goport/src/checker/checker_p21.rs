@@ -1362,8 +1362,12 @@ impl Checker {
                 self.instantiate_shared_list(index_infos, mapper, Checker::instantiate_index_info);
         }
         let mut base_types = self.get_base_types(source);
-        if base_types.is_empty() && mapper.is_nil() && !self.merge_can_follow(source.symbol()) {
-            // The type shares the declared table.
+        if base_types.is_empty()
+            && !t.object_flags().intersects(ObjectFlags::REFERENCE)
+            && !self.merge_can_follow(source.symbol())
+        {
+            // The type shares the declared table. A reference does not: a type with
+            // the same target can have an older layout (`member_layout_key`).
             let members = declared.members();
             let properties = self.named_members(members, false /*sorted*/);
             resolved.set_members(members);

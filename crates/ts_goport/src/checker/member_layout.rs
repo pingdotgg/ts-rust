@@ -9,9 +9,9 @@
 //! `lazy_properties_of_type` none. Every other type has its table and its
 //! property list.
 //!
-//! PORT: a type without a mapper and without bases also has the declared table
-//! and a list, when no merge can change the table any more
-//! (`Checker::merge_can_follow`). Its members are the declared ones.
+//! PORT: a class or an interface without type parameters and without bases also
+//! has the declared table and a list, when no merge can change the table any
+//! more (`Checker::merge_can_follow`). Its members are the declared ones.
 //!
 //! All reads and writes of the two fields go through this file.
 
@@ -653,6 +653,8 @@ impl Checker {
     /// `resolved` gets its lazy members, with those that were asked for since
     /// `open_object_type`.
     // Go: checker/checker.go:19795 propagateResolvedDeclaredMembers
+    // PERF: out of line, so a type without an end needs less of the stack.
+    #[inline(never)]
     pub(super) fn set_object_type_members(
         &mut self,
         resolved: ResolvedMembers,
@@ -792,9 +794,13 @@ impl Checker {
         base_types: List<TypeId>,
     ) -> SmallVec<[u32; 8]> {
         // Late binding may add new declared members, so include the declared member count in the key.
-        // PORT: and the table, because two threads of a store can make one each.
-        let mut key: SmallVec<[u32; 8]> =
-            smallvec![source.bits(), declared.bits(), declared.len() as u32];
+        // PORT: a late member can also take the place of an early one. Then the count stays, and Go
+        // keeps the layout with the early one. In a store who reads the early table reaches a limit, but
+        // two threads can make a table each, with their own late symbols. So there it is in the key.
+        let mut key: SmallVec<[u32; 8]> = smallvec![source.bits(), declared.len() as u32];
+        if self.has_frames() {
+            key.push(declared.bits());
+        }
         for base_type in base_types {
             key.push(
                 if base_type.object_flags().intersects(ObjectFlags::REFERENCE) {
@@ -949,6 +955,7 @@ mod tests {
             case!("mergeAfterResolve", errors),
             case!("lateBindingAfterResolve", errors),
             case!("lateBindingOfSharedMembers", errors),
+            case!("lateMemberOfEarlyLayout", errors),
         ];
         for (name, text, errors) in cases {
             // The option lines at the top are not a part of the file, and the
