@@ -2050,12 +2050,14 @@ impl Checker {
     }
 
     /// One part of the proof that no order gives other variances than `found`: the
-    /// comparisons for `group[i]`, with the variances of all types open or known.
+    /// comparisons for `group[i]`, with the variances of all other types open or
+    /// known. Its own ones are open in both, as in Go. When they were known, a
+    /// comparison would find the result of another one that has used them.
     ///
     /// With all types open, each gets the largest variances that it can have. When
-    /// these are also right for the group itself, no order in which the types are
-    /// asked gives others. The ends of the order of the types fit to these two
-    /// rounds: in the first one more types are related than in all others.
+    /// it gets the same with the known ones, no order in which the types are asked
+    /// gives others. The ends of the order of the types fit to these two rounds: in
+    /// the first one more types are related than in all others.
     pub(super) fn is_right_variance(
         &mut self,
         group: &[VarianceStackEntry],
@@ -2068,9 +2070,9 @@ impl Checker {
         let reads_older = std::cell::Cell::new(false);
         let is_right = |c: &mut Self, kind| {
             let is_right = c.try_variances(kind, |c| {
-                for (it, &variances) in group.iter().zip(found) {
+                for (j, (it, &variances)) in group.iter().zip(found).enumerate() {
                     let slot = c.find_variance_links(it.symbol).variances();
-                    if all_open {
+                    if all_open || i == j {
                         c.set_unfinished(slot, c.list_non_nil(&[]));
                     } else {
                         let _ = c.set(slot, variances);
