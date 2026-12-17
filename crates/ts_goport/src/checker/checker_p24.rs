@@ -1974,8 +1974,11 @@ impl Checker {
             if let Some(cached_type) = cached {
                 // The cache ends with the mapper: a later call counts.
                 lazy::touch();
-                let (low, asked) = (cache.low, cache.asked);
-                if asked == FINAL || self.hears_mapper_cache(cache_index) {
+                let low = cache.low;
+                if low == FINAL {
+                    return cached_type;
+                }
+                if cache.asked == FINAL || self.hears_mapper_cache(cache_index) {
                     self.depends_on(low);
                     return cached_type;
                 }

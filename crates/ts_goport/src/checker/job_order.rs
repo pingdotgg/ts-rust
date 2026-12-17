@@ -413,17 +413,17 @@ impl JobOrder {
 }
 
 /// What the job knows about types, in the order in which it noted them.
-pub struct Notes<T>(FxIndexMap<TypeId, (T, Time)>);
+pub struct Notes<T, K = TypeId>(FxIndexMap<K, (T, Time)>);
 
-impl<T> Default for Notes<T> {
+impl<T, K> Default for Notes<T, K> {
     fn default() -> Self {
         Notes(FxIndexMap::default())
     }
 }
 
-impl<T: Copy> Notes<T> {
+impl<T: Copy, K: Copy + Eq + Hash> Notes<T, K> {
     #[inline]
-    pub fn get(&self, t: TypeId) -> Option<T> {
+    pub fn get(&self, t: K) -> Option<T> {
         if self.0.is_empty() {
             return None;
         }
@@ -432,7 +432,7 @@ impl<T: Copy> Notes<T> {
 
     /// The note of `t`, and how many notes are older than it.
     #[inline]
-    pub fn find(&self, t: TypeId) -> Option<(usize, T)> {
+    pub fn find(&self, t: K) -> Option<(usize, T)> {
         if self.0.is_empty() {
             return None;
         }
@@ -446,24 +446,24 @@ impl<T: Copy> Notes<T> {
     }
 
     /// The types whose note is as `is_one` says.
-    pub fn types_with(&self, is_one: impl Fn(&T) -> bool) -> impl Iterator<Item = TypeId> {
+    pub fn types_with(&self, is_one: impl Fn(&T) -> bool) -> impl Iterator<Item = K> {
         let notes = self.0.iter();
         notes.filter_map(move |(&t, (note, _))| is_one(note).then_some(t))
     }
 
     /// `now`: `Checker::now`. False when `t` had a note.
-    pub fn insert(&mut self, t: TypeId, value: T, now: Time) -> bool {
+    pub fn insert(&mut self, t: K, value: T, now: Time) -> bool {
         self.0.insert(t, (value, now)).is_none()
     }
 
     /// The types that were noted since `start`.
-    fn since(&self, start: Time) -> impl Iterator<Item = TypeId> {
+    fn since(&self, start: Time) -> impl Iterator<Item = K> {
         let notes = self.0.iter().rev();
         let lost = notes.take_while(move |(_, (_, made))| *made >= start);
         lost.map(|(&t, _)| t)
     }
 
-    fn lose(&mut self, start: Time) -> bool {
+    pub(super) fn lose(&mut self, start: Time) -> bool {
         let lost = self.since(start).count();
         self.0.truncate(self.0.len() - lost);
         lost != 0
@@ -1567,6 +1567,9 @@ impl Checker {
         } else if flags.intersects(TypeFlags::UNION_OR_INTERSECTION | TypeFlags::TEMPLATE_LITERAL) {
             can_all(&t.types())
         } else if flags.intersects(TypeFlags::CONDITIONAL) {
+            if let Some(&can) = self.frames.asks.get_mut().forms.get(&t) {
+                return can;
+            }
             // The type arguments decide if an instantiation is another type.
             let mapper = t.mapper();
             let mut parameters = t
@@ -1574,14 +1577,19 @@ impl Checker {
                 .root()
                 .outer_type_parameters()
                 .into_iter();
-            parameters.all(|parameter| {
+            let can = parameters.all(|parameter| {
                 let argument = if mapper.is_some() {
                     self.get_mapped_type(parameter, mapper)
                 } else {
                     parameter
                 };
                 self.can_be_form(argument, budget)
-            })
+            });
+            // At the end of the budget it is a guess.
+            if *budget > 0 {
+                self.frames.asks.get_mut().forms.insert(t, can);
+            }
+            can
         } else {
             true
         }

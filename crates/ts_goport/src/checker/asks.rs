@@ -11,12 +11,15 @@
 //! set of questions is a number, and a file looks at each set once.
 
 use crate::checker::frames::Slot;
+use crate::checker::job_order::Notes;
 use crate::prelude::*;
 use crate::program::is_small_program;
 use goport_cell::cost::CostId;
 use goport_cell::frames::Time;
 use goport_cell::list::Word;
 use goport_cell::shared::PairMap;
+use goport_cell::small::SmallVec;
+use std::cmp::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// What a file asks for about a conditional type: its constraint, or the type
@@ -66,14 +69,24 @@ fn both(first: u64, then: u64) -> u64 {
 }
 
 /// The questions of `first` and then the ones of `then`.
-fn join(first: &[u64], then: &[u64]) -> Vec<u64> {
-    let mut all = first.to_vec();
-    for &question in then {
-        match all.binary_search_by_key(&(question >> BITS), |known| known >> BITS) {
-            Ok(at) => all[at] = both(all[at], question),
-            Err(at) => all.insert(at, question),
+fn join(mut first: &[u64], mut then: &[u64]) -> Vec<u64> {
+    let mut all = Vec::with_capacity(first.len() + then.len());
+    while let ([a, after_a @ ..], [b, after_b @ ..]) = (first, then) {
+        let order = (a >> BITS).cmp(&(b >> BITS));
+        all.push(match order {
+            Ordering::Less => *a,
+            Ordering::Equal => both(*a, *b),
+            Ordering::Greater => *b,
+        });
+        if order.is_le() {
+            first = after_a;
+        }
+        if order.is_ge() {
+            then = after_b;
         }
     }
+    all.extend_from_slice(first);
+    all.extend_from_slice(then);
     all
 }
 
@@ -111,6 +124,10 @@ pub(super) struct Asks {
     known: Vec<Time>,
     /// The sets that are `known`, in the order of their times.
     in_order: Vec<u32>,
+    /// The questions of these sets. True: late, too.
+    // PERF: in a chain of types each one asks for all that the one before it asks
+    // for, and one more.
+    noted: Notes<bool, u64>,
     /// The sets with a constraint that Go does not have in this file
     /// (`Checker::is_late`), with the time when it saw that.
     late: FxHashMap<u32, Time>,
@@ -121,6 +138,8 @@ pub(super) struct Asks {
     ones: FxHashMap<u64, u32>,
     /// The results of `join`, by `pair`.
     joins: FxHashMap<u64, u32>,
+    /// Can each conditional type be a restrictive form (`Checker::can_be_form`)?
+    pub(super) forms: FxHashMap<TypeId, bool>,
     /// The costs without steps, by the `pair` of value and set.
     // PERF: many slots have the same ones.
     costs: FxHashMap<u64, u32>,
@@ -139,10 +158,12 @@ impl Asks {
             apart,
             known: Vec::new(),
             in_order: Vec::new(),
+            noted: Notes::default(),
             late: FxHashMap::default(),
             taken: Vec::new(),
             ones: FxHashMap::default(),
             joins: FxHashMap::default(),
+            forms: FxHashMap::default(),
             costs: FxHashMap::default(),
         }
     }
@@ -166,6 +187,7 @@ impl Asks {
             self.known[asks as usize] = NEVER;
             self.in_order.pop();
         }
+        self.noted.lose(start);
         self.late.retain(|_, time| *time < start);
         self.taken.retain(|(_, time)| *time < start);
     }
@@ -210,8 +232,13 @@ impl Asks {
         if let Some(&both) = self.joins.get(&pair(first, then)) {
             return both;
         }
-        let both = join(&self.set(first), &self.set(then));
-        let both = if both.len() > MOST {
+        let [a, b] = [first, then].map(|number| self.set(number));
+        let both = join(&a, &b);
+        let both = if *both == *a {
+            first
+        } else if *both == *b {
+            then
+        } else if both.len() > MOST {
             TOO_MANY
         } else {
             self.number(both)
@@ -274,9 +301,17 @@ impl Checker {
     fn note_new_set(&self, asks: u32) {
         let mut own = self.frames.asks.borrow_mut();
         let (set, now) = (own.set(asks), self.now());
-        if set.iter().any(|question| question & NO_CONSTRAINT != 0) {
+        let mut is_late = false;
+        let mut new: SmallVec<[u64; 8]> = SmallVec::new();
+        for &question in &*set {
+            match own.noted.get(question) {
+                Some(late) => is_late |= late,
+                None => new.push(question),
+            }
+        }
+        if new.iter().any(|question| question & NO_CONSTRAINT != 0) {
             drop(own);
-            for t in set.iter().filter(|&question| question & NO_CONSTRAINT != 0) {
+            for t in new.iter().filter(|&question| question & NO_CONSTRAINT != 0) {
                 let t = type_of(*t);
                 if self.note_distributive_constraint(t) {
                     self.take_asks(self.asks_of_constraint(t));
@@ -284,10 +319,15 @@ impl Checker {
             }
             own = self.frames.asks.borrow_mut();
         }
-        let late = set.iter().filter(|&&question| self.is_late(question));
-        let before = own.taken.len();
-        own.taken.extend(late.map(|&question| (question, now)));
-        if own.taken.len() > before {
+        for &question in &new {
+            let late = self.is_late(question);
+            if late {
+                own.taken.push((question, now));
+            }
+            is_late |= late;
+            own.noted.insert(question, late, now);
+        }
+        if is_late {
             own.late.insert(asks, now);
         }
         let place = asks as usize;
@@ -297,7 +337,7 @@ impl Checker {
         own.known[place] = now;
         own.in_order.push(asks);
         drop(own);
-        for &question in &*set {
+        for question in new {
             if question & (CONSTRAINT | NO_CONSTRAINT) != 0 {
                 self.note_distributive_constraint(type_of(question));
             }
