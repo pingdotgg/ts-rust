@@ -815,8 +815,10 @@ impl Pass {
         if order_shows {
             state.order_shows.push(i);
         }
-        if order_shows || cycle_errors.iter().any(|&(_, place, ..)| place != i) {
-            // Then the files with a cycle are checked again.
+        // The files with a cycle are checked again then (`files_with_cycles`). A file
+        // without one that finds the error of a cycle in another file says nothing:
+        // most times that file has the error, too.
+        if order_shows || has_cycle && cycle_errors.iter().any(|&(_, place, ..)| place != i) {
             self.early_signs.doubt(Doubt::Perhaps);
         }
         state.cycle_errors.extend(cycle_errors);
