@@ -39,6 +39,7 @@ use goport_cell::small::SmallVec;
 use crate::checker::shared_rules::OtherCreator;
 use crate::checker::store_stats::Stats;
 use crate::checker::tables::ObjectIds;
+use crate::checker::utilities_p1::GIVEN_OBJECT_FLAGS;
 use crate::prelude::*;
 use crate::program::{goes_before, line_before};
 use crate::switch::OfThreads;
@@ -947,19 +948,23 @@ impl Checker {
     /// - Two forms of `T[K]`. The form of an expression has
     ///   `AccessFlags::INCLUDE_UNDEFINED` with `noUncheckedIndexedAccess`, the one of
     ///   a type node does not.
-    /// - Two types of one object literal, of which one is fresh. In
-    ///   `do { x = c() ? f(x) : {} } while (c())` the walk of the loop checks the
-    ///   literal and widens its type. The check of the statement makes a fresh type
-    ///   later. The order of the types in the union says nothing about that
-    ///   (`compare_made_types`). When the literal is the default of a name in a
-    ///   pattern, as in `({ a = {} } = {}) => a`, the fresh one is always later:
-    ///   the type of the pattern, which has the other one, comes before the type
-    ///   of the name (`get_binding_element_type_from_parent_type`).
+    /// - Two types of one object literal with other flags: fresh, regular or
+    ///   widened. In `do { x = c() ? f(x) : {} } while (c())` the walk of the loop
+    ///   checks the literal and widens its type. The check of the statement makes a
+    ///   fresh type later. The order of the types in the union says nothing about
+    ///   that (`compare_made_types`). A regular type in a union can still get the
+    ///   properties of the other members (`{ b?: undefined }`), a widened one can
+    ///   not. So the older one decides which properties the union has.
+    ///   When the literal is the default of a name in a pattern, as in
+    ///   `({ a = {} } = {}) => a`, the fresh one is always later: the type of the
+    ///   pattern, which has the other one, comes before the type of the name
+    ///   (`get_binding_element_type_from_parent_type`).
     pub fn is_older_form(&mut self, source: TypeId, target: TypeId) -> bool {
         if !self.shared_rules.type_order || source.kind() != target.kind() {
             return false;
         }
         let is_fresh = |t: TypeId| t.object_flags().intersects(ObjectFlags::FRESH_LITERAL);
+        let flags = |t: TypeId| t.object_flags() & GIVEN_OBJECT_FLAGS;
         let are_forms = match source.kind() {
             TypeKind::IndexedAccess => {
                 source.object_type() == target.object_type()
@@ -967,7 +972,7 @@ impl Checker {
             }
             TypeKind::Object => {
                 source.symbol() == target.symbol()
-                    && is_fresh(source) != is_fresh(target)
+                    && flags(source) != flags(target)
                     && self.is_type_strict_subtype_of(target, source)
             }
             _ => false,
@@ -975,7 +980,10 @@ impl Checker {
         if !are_forms {
             return false;
         }
-        if source.kind() == TypeKind::Object && is_default_in_pattern(source.symbol()) {
+        if source.kind() == TypeKind::Object
+            && is_fresh(source) != is_fresh(target)
+            && is_default_in_pattern(source.symbol())
+        {
             return !is_fresh(source);
         }
         let is_newer = self.is_newer(source, target, Order::OfJob);
