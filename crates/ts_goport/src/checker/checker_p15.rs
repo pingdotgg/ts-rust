@@ -1471,8 +1471,11 @@ impl Checker {
                             self.sees_unfinished(time);
                         } else {
                             self.in_check_identifier.push((parent, self.now()));
-                            let parent_type =
-                                self.get_type_for_binding_element_parent(parent, CheckMode::NORMAL);
+                            let parent_type = self.get_type_for_binding_element_parent(
+                                parent,
+                                Node::NIL,
+                                CheckMode::NORMAL,
+                            );
                             let mut parent_type_constraint = TypeId::NIL;
                             if parent_type.is_some() {
                                 parent_type_constraint = self.map_type(

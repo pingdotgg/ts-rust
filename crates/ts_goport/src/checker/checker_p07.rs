@@ -164,7 +164,8 @@ impl Checker {
             } else {
                 CheckMode::NORMAL
             };
-            let parent_type = self.get_type_for_binding_element_parent(parent, parent_check_mode);
+            let parent_type =
+                self.get_type_for_binding_element_parent(parent, node, parent_check_mode);
             let prop_name_name = node.property_name_or_name();
             if parent_type.is_some() && !is_binding_pattern(prop_name_name) {
                 let expr_type = self.get_literal_type_from_property_name(prop_name_name);
