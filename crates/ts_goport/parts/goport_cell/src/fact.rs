@@ -345,8 +345,8 @@ impl FactIn<'_> {
 /// the group and is no fact: the other words of a place whose guard is in the
 /// group (`with_first`), and single bits. It runs only when the group is not
 /// lost. Then the facts get their values. A reader waits while a fact is
-/// `BUSY`. So who sees a value, a word or a bit of the group finds no fact of
-/// it in its old state.
+/// `BUSY`. So who sees a value, a word or a bit of the group with an acquire
+/// load finds no fact of it in its old state.
 ///
 /// Others wait for `fill`. So it only stores: it takes no lock, waits for
 /// nobody, reads no fact and makes no object.

@@ -641,8 +641,11 @@ pub(crate) struct VersionTables {
     /// `go_split` by file index, with the place of the file in the program
     /// (`place_in_go`).
     places_in_go: OnceLock<Vec<(usize, usize)>>,
-    /// As `places_in_go`, for Go with more checkers (`line_before`).
-    places_in_lines: OnceLock<Vec<(usize, usize)>>,
+    /// As `places_in_go`, for Go with more checkers (`line_before`). None when
+    /// the lines are the ones of `places_in_go`.
+    places_in_lines: OnceLock<Option<Vec<(usize, usize)>>>,
+    /// `is_small_program`.
+    is_small: OnceLock<bool>,
     /// `has_rare_import`.
     rare_imports: OnceLock<FxHashSet<Node>>,
     /// Go `Program.declarationDiagnosticCache`.
@@ -695,6 +698,7 @@ impl VersionTables {
             go_split: Default::default(),
             places_in_go: OnceLock::new(),
             places_in_lines: OnceLock::new(),
+            is_small: OnceLock::new(),
             rare_imports: OnceLock::new(),
             planned_emit: Mutex::default(),
             host_fs_cache: Default::default(),
@@ -2810,10 +2814,14 @@ pub fn pays_beside_others(np: &crate::frontend::compiler::NewProgram) -> bool {
 
 /// PORT: not in Go. False when fast mode has nothing to share out: one checker,
 /// or a program that is too small for a store (`Size::pays_for_store`). Then it
-/// is checked as in default mode.
+/// is checked as in default mode. So is one in a process that has made so many
+/// stores that the costs of values can run out (`are_scarce`).
 fn has_files_to_share(np: &crate::frontend::compiler::NewProgram) -> bool {
-    if crate::fast_mode::enabled() && crate::tracing::get().is_some() {
-        // A trace tells what each checker of Go does, and with which types.
+    if crate::fast_mode::enabled()
+        && (goport_cell::cost::are_scarce()
+            // A trace tells what each checker of Go does, and with which types.
+            || crate::tracing::get().is_some())
+    {
         return false;
     }
     crate::fast_mode::enabled() && crate::fast_mode::tests_store()
@@ -2928,25 +2936,50 @@ fn places_with(tables: &VersionTables, checkers: &[usize]) -> Vec<(usize, usize)
 /// more.
 const FILES_IN_LINE: usize = 16;
 
+/// Fast mode: with fewer nodes to check, the lines are the ones of Go. Its
+/// checkers need about 30 ms for each. So the pass and the check of the whole
+/// program (`second_check.rs`) give one answer.
+const NODES_FOR_LINES: usize = 100_000;
+
 /// Fast mode: as `place_in_go`, when Go has many checkers: 16, or more in a large
 /// program. Then a checker has few files, and they belong together. This is its
 /// line. In a program for which Go gives one answer with each number of
-/// checkers, no other file can change what it says about `file`. With
-/// `--checkers` the lines are the ones of that number.
+/// checkers, no other file can change what it says about `file`. In a small
+/// program, and with `--checkers`, the lines are the ones of `place_in_go`.
 fn place_in_line(file: Node) -> (usize, usize) {
-    with_tables(|tables| {
-        let places = tables.places_in_lines.get_or_init(|| {
-            if options().checkers.is_some() {
-                return places_with(tables, tables.go_split.checkers());
-            }
-            let files = tables.source_files.iter();
-            let count = files
-                .filter(|&&file| !skip_type_checking(file, false))
-                .count();
-            let count = (count / FILES_IN_LINE).clamp(16, 256);
-            places_with(tables, &tables.go_split.split(count))
+    let place = |tables: &VersionTables| Some(places_in_lines(tables)?[file.file_index()]);
+    with_tables(place).unwrap_or_else(|| place_in_go(file))
+}
+
+/// Fast mode: true when the line of a file has all files that can ask before it:
+/// the lines are the ones of `place_in_go`, or there are few files.
+fn is_in_line_of_go() -> bool {
+    with_tables(|tables| places_in_lines(tables).is_none()) || is_small_program()
+}
+
+fn places_in_lines(tables: &VersionTables) -> Option<&Vec<(usize, usize)>> {
+    let places = || {
+        let files = tables.source_files.iter();
+        let checked = files.filter(|&&file| !skip_type_checking(file, false));
+        let (count, nodes) = checked.fold((0, 0), |(count, nodes), &file| {
+            (count + 1, nodes + source_file_info(file).node_count)
         });
-        places[file.file_index()]
+        let count = (count / FILES_IN_LINE).clamp(16, 256);
+        (options().checkers.is_none() && nodes >= NODES_FOR_LINES)
+            .then(|| places_with(tables, &tables.go_split.split(count)))
+    };
+    tables.places_in_lines.get_or_init(places).as_ref()
+}
+
+/// Fast mode: the program has so few files that are no declaration files that each
+/// one is alone in its line, or nearly.
+pub(crate) fn is_small_program() -> bool {
+    with_tables(|tables| {
+        *tables.is_small.get_or_init(|| {
+            let files = checked_files().into_iter();
+            let files = files.filter(|&file| !source_file_info(file).is_declaration_file);
+            files.count() <= FILES_IN_LINE
+        })
     })
 }
 
@@ -2990,6 +3023,12 @@ pub fn has_rare_import(module: Node) -> bool {
 pub fn goes_before(file: Node, other: Node) -> bool {
     let ((checker, at), (other_checker, other_at)) = (place_in_go(file), place_in_go(other));
     checker == other_checker && at < other_at
+}
+
+/// Fast mode: true when `file` is checked before `other` in the line of both.
+pub fn comes_before(file: Node, other: Node) -> bool {
+    let ((line, at), (other_line, other_at)) = (place_in_line(file), place_in_line(other));
+    line == other_line && at < other_at
 }
 
 /// True when the checkers of the current program are workers of a store
@@ -4935,10 +4974,20 @@ pub fn get_diagnostics_of_any_program(
     }
     all_diagnostics.extend(syntactic_diagnostics);
 
+    if all_diagnostics.len() != config_file_parsing_diagnostics_length {
+        // PORT: not in Go. Without a check, the outputs of a file can depend on
+        // the outputs that its checker has made before, so no store makes them.
+        leave_store();
+    }
+
     // If we didn't have any syntactic errors, then also try getting the program (options),
     // global and semantic errors.
     if all_diagnostics.len() == config_file_parsing_diagnostics_length {
         all_diagnostics.extend(get_program_diagnostics());
+        if all_diagnostics.len() != config_file_parsing_diagnostics_length {
+            // PORT: as above.
+            leave_store();
+        }
 
         // Do binding early so we can track the time.
         bind_source_files();

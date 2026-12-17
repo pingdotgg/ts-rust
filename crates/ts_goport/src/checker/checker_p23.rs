@@ -503,7 +503,7 @@ impl Checker {
     #[inline]
     pub(crate) fn is_unaffected_by_instantiation(&mut self, symbol: SymbolId, m: MapperId) -> bool {
         let links = self.value_symbol_links(symbol);
-        let resolved_type = self.get(links.resolved_type());
+        let resolved_type = self.peek(links.resolved_type());
         if m.is_some() && m.maps_this_only() && self.is_thisless(symbol) {
             return true;
         }
@@ -519,7 +519,7 @@ impl Checker {
                 return true;
             }
             // If we're a setter, check writeType.
-            let write_type = self.get(links.write_type());
+            let write_type = self.peek(links.write_type());
             if write_type.is_some() && !self.could_contain_type_variables(write_type) {
                 return true;
             }

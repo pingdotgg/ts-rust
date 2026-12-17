@@ -164,7 +164,8 @@ impl Checker {
             } else {
                 CheckMode::NORMAL
             };
-            let parent_type = self.get_type_for_binding_element_parent(parent, parent_check_mode);
+            let parent_type =
+                self.get_type_for_binding_element_parent(parent, node, parent_check_mode);
             let prop_name_name = node.property_name_or_name();
             if parent_type.is_some() && !is_binding_pattern(prop_name_name) {
                 let expr_type = self.get_literal_type_from_property_name(prop_name_name);
@@ -212,7 +213,12 @@ impl Checker {
             let need_check_initializer = initializer.is_some()
                 && node.parent().parent().kind() != SyntaxKind::ForInStatement;
             let need_check_widened_type = !name.elements().iter().any(|n| n.name().is_some());
-            if need_check_initializer || need_check_widened_type {
+            if self.comes_after_call(node) {
+                // The job with the call has done the rest, with the context that Go has.
+                if need_check_initializer {
+                    self.check_expression_cached(initializer);
+                }
+            } else if need_check_initializer || need_check_widened_type {
                 // Don't validate for-in initializer as it is already an error
                 let widened_type = self.get_widened_type_for_variable_like_declaration(
                     node, false, /*reportErrors*/
@@ -1018,13 +1024,16 @@ impl Checker {
                 );
                 if !iteration_types.has_types() {
                     if error_node.is_some() {
-                        self.add_deferred_diagnostic(Rc::new(move |c: &mut Checker| {
-                            c.report_type_not_iterable_error(
-                                error_node,
-                                t,
-                                use_.intersects(IterationUse::ALLOWS_ASYNC_ITERABLES_FLAG),
-                            );
-                        }));
+                        self.add_deferred_diagnostic(
+                            error_node,
+                            Rc::new(move |c: &mut Checker| {
+                                c.report_type_not_iterable_error(
+                                    error_node,
+                                    t,
+                                    use_.intersects(IterationUse::ALLOWS_ASYNC_ITERABLES_FLAG),
+                                );
+                            }),
+                        );
                     }
                     return IterationTypes::default();
                 }
@@ -1091,14 +1100,17 @@ impl Checker {
         if error_node.is_some() {
             // We defer the diagnostic because TypeToString may attempt to resolve symbols that are already being
             // resolved, possibly causing circularities.
-            self.add_deferred_diagnostic(Rc::new(move |c: &mut Checker| {
-                let diagnostic = c.report_type_not_iterable_error(
-                    error_node,
-                    t,
-                    use_.intersects(IterationUse::ALLOWS_ASYNC_ITERABLES_FLAG),
-                );
-                c.add_related_info_to_reported_diagnostic(&diagnostic, diags.clone());
-            }));
+            self.add_deferred_diagnostic(
+                error_node,
+                Rc::new(move |c: &mut Checker| {
+                    let diagnostic = c.report_type_not_iterable_error(
+                        error_node,
+                        t,
+                        use_.intersects(IterationUse::ALLOWS_ASYNC_ITERABLES_FLAG),
+                    );
+                    c.add_related_info_to_reported_diagnostic(&diagnostic, diags.clone());
+                }),
+            );
         }
         IterationTypes::default()
     }

@@ -2,9 +2,11 @@
 
 use super::checker_p32::as_strs;
 use crate::checker::job_order::ConstraintOfJob;
+use crate::checker::shared_rules::WORK_OF_ONE;
 use crate::diagnostics::Message;
 use crate::jsnum::Number;
 use crate::prelude::*;
+use crate::program::is_small_program;
 use goport_cell::small::SmallVec;
 
 /// The flags of the types whose base constraint Go
@@ -978,6 +980,13 @@ impl Checker {
             ..ConstraintChain::default()
         };
         let constraint = self.base_constraint_in_chain(t, &mut chain);
+        // In Go a file before this one can have asked for a part of the chain,
+        // which ends there then and is not cut.
+        // PERF: not in a large program. The types of TanStack Router have two
+        // answers in 12 files of one, which says the same with both.
+        if (chain.deepest >= CUT || chain.needs_order) && self.has_frames() && is_small_program() {
+            self.note_first(t.resolved_base_constraint(), constraint);
+        }
         if chain.is_open {
             self.test_open_chain(t);
         }
@@ -1222,6 +1231,19 @@ impl Checker {
         }
     }
 
+    /// Go ends a chain at level 50, and this job has done it at a type for which
+    /// another job has a constraint, because it has asked for less of the chain.
+    /// This file can have taken what that job has made with it. (From level 10 on a
+    /// chain also ends at an identity that repeats. There nobody looks: in a web app
+    /// with typed routes many files have another constraint than others, and none
+    /// of them needs it.)
+    pub fn has_passed_last_level(&self) -> bool {
+        self.job_order.last_levels.iter().any(|t| {
+            let known = t.resolved_base_constraint().published();
+            known.is_some() && known != self.no_constraint_type
+        })
+    }
+
     /// The base constraint of `t` when `t` is the start of the chain and this
     /// job has asked for nothing else. Others can have it. Nil when that is not
     /// known.
@@ -1256,11 +1278,28 @@ impl Checker {
         result
     }
 
-    /// The base constraint of `t` or nil. A cycle through the open type resolutions
-    /// is none.
-    pub fn base_constraint_for_others(&mut self, t: TypeId) -> TypeId {
-        let constraint = self.find_for_others(|c| c.get_resolved_base_constraint(t));
+    /// The base constraint of `t` or nil, which Go does not ask for here: a
+    /// cycle through the open type resolutions is none.
+    #[cold]
+    #[inline(never)]
+    pub fn try_base_constraint(&mut self, t: TypeId) -> TypeId {
+        let results: Vec<bool> = self.type_resolutions.iter().map(|r| r.result).collect();
+        let constraint = self.get_resolved_base_constraint(t);
+        for (resolution, result) in self.type_resolutions.iter_mut().zip(results) {
+            resolution.result = result;
+        }
         self.base_constraint_or_nil(constraint)
+    }
+
+    /// `try_base_constraint` for a job that has asked for no constraint yet. So the
+    /// answer can be compared with one that others have.
+    pub fn base_constraint_for_others(&mut self, t: TypeId) -> TypeId {
+        let constraints = std::mem::take(&mut self.job_order.constraints);
+        let has_own = std::mem::take(&mut self.job_order.has_own_constraints);
+        let constraint = self.try_base_constraint(t);
+        self.job_order.constraints = constraints;
+        self.job_order.has_own_constraints = has_own;
+        constraint
     }
 
     /// Nil when `constraint` says that a type has no base constraint.
@@ -1283,6 +1322,12 @@ impl Checker {
         let identity = self.get_recursion_identity(t);
         let level = chain.stack.len();
         if level >= TESTED_LEVEL && (level >= 50 || chain.stack.contains(&identity)) {
+            if self.shared_rules.depth
+                && !self.job_order.tries_constraint
+                && !chain.stack.contains(&identity)
+            {
+                self.job_order.last_levels.push(t);
+            }
             // More than `CUT` at each level above.
             chain.deepest = level + CUT;
             if self.shared_rules.depth && !self.shared_rules.alone {
@@ -1402,8 +1447,12 @@ impl Checker {
             self.conditional_constraint_depth -= 1;
             let base = self.get_next_base_constraint(constraint, chain);
             // A checker of other files can have this one.
-            let other = self.constraint_in_other_order(t);
-            if other.is_some() && self.base_constraint_for_others(other) != base {
+            let is_same = !self.has_other_constraint(t)
+                || self.find_for_others(WORK_OF_ONE, |c| {
+                    let other = c.constraint_in_other_order(t);
+                    other.is_nil() || c.base_constraint_for_others(other) == base
+                }) == Some(true);
+            if !is_same {
                 self.never_final();
             }
             return base;

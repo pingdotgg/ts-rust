@@ -1,6 +1,7 @@
 //! Port of typescript-go `checker/relater.go` lines 1827-2795.
 
 use super::checker_p32::as_strs;
+use super::failed_parts::{FailedPart, KindCounts, Levels};
 use super::relater_p2::last_parameter;
 use super::shared_rules::Doubt;
 use crate::diagnostics::Message;
@@ -337,7 +338,7 @@ impl Checker {
 
     /// Does the body give it? After `can_infer_type_predicate`.
     fn infers_type_predicate(&mut self, sig: SignatureId) -> bool {
-        let resolved_return_type = self.get(sig.resolved_return_type());
+        let resolved_return_type = self.peek(sig.resolved_return_type());
         // Another job can have found that a function returns `never`, because it
         // only calls itself. Then Go can check this call here, and that can be the
         // start of a circle.
@@ -522,7 +523,7 @@ impl Checker {
                 return true;
             }
         }
-        if self.get(signature.resolved_return_type()).is_some() {
+        if self.peek(signature.resolved_return_type()).is_some() {
             return false;
         }
         let start = self.find_resolution_cycle_start_index(
@@ -1461,6 +1462,14 @@ pub struct Relater {
     /// Not in Go, for a store: the deepest level at which a part of the
     /// running comparison has failed (`Checker::failed_at`).
     pub deepest_failure: usize,
+    /// The same: the parts that have failed, first the ones of the outer
+    /// comparisons.
+    pub failed_parts: Vec<FailedPart>,
+    /// For `Checker::can_be_cut`: the levels of `source_stack` and
+    /// `target_stack`, as far as the types are the same.
+    pub levels: [Levels; 2],
+    /// `Checker::count_kinds` by the handle of the parts.
+    pub counts: FxHashMap<u32, Rc<[KindCounts; 2]>>,
     /// Not in Go: the texts of `Checker::relation_text` in this run.
     pub texts: FxHashMap<(u32, u32), (u64, Rc<[String; 2]>)>,
     /// Not in Go, for `Checker::settle_doubt`: the flags of the checker before
@@ -1482,6 +1491,10 @@ pub struct Relater {
     pub knows_failure: bool,
     /// Not in Go: the types below that failure can be nested too deep.
     pub knows_deep_failure: bool,
+    /// Not in Go: the distributive constraint of this source is not related to the
+    /// union at this level of `target_stack`, so to no member
+    /// (`Checker::is_constraint_related`).
+    pub unrelated_source: (TypeId, usize),
 }
 
 // PORT: perf. Up to this many maybe keys, membership is a linear scan of
@@ -1509,6 +1522,12 @@ fn clear_maybe_key_places(places: &mut RelationKeyPlaces) {
 }
 
 impl Relater {
+    /// Are the types that it compares now parts of two others?
+    #[inline]
+    pub fn has_levels(&self) -> bool {
+        !(self.source_stack.is_empty() && self.target_stack.is_empty())
+    }
+
     /// Go `r.isRelatedToWorker` as a func value.
     pub fn comparer(&self, intersection_state: IntersectionState) -> TypeComparer {
         TypeComparer::Related {
@@ -1628,6 +1647,9 @@ impl Checker {
             overflow,
             relation_count,
             deepest_failure,
+            failed_parts,
+            levels: _,
+            counts: _,
             texts,
             // The next user sets them first.
             flags_before: _,
@@ -1637,6 +1659,7 @@ impl Checker {
             questions: _,
             knows_failure,
             knows_deep_failure,
+            unrelated_source,
         } = &mut *rb;
         *error_node = Node::NIL;
         *error_chain = None;
@@ -1655,6 +1678,7 @@ impl Checker {
         *overflow = false;
         *relation_count = 0;
         *deepest_failure = 0;
+        failed_parts.clear();
         if !texts.is_empty() {
             *texts = FxHashMap::default();
         }
@@ -1662,6 +1686,7 @@ impl Checker {
         *low_of_target = None;
         *knows_failure = false;
         *knows_deep_failure = false;
+        *unrelated_source = Default::default();
     }
 }
 

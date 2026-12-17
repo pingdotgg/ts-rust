@@ -363,6 +363,8 @@ pub struct LastWalk {
     pub priority: InferencePriority,
     pub contravariant: bool,
     pub visits: Visits,
+    /// `InferenceState::questions` at its end.
+    pub questions: Vec<u64>,
     /// The calls outside of all actions, as `Visit::calls`.
     calls: u32,
 }

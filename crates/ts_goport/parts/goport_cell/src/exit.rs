@@ -44,8 +44,9 @@ pub fn unmap_after_exit() {
     let stack = Box::leak(vec![0u128; STACK / 16].into_boxed_slice());
     let mut pipe = [0; 2];
     // SAFETY: the child runs on a stack of its own that is never freed. It
-    // only makes system calls: it uses no thread-local data and no lock. All
-    // signals are blocked in it, so no handler runs there.
+    // only makes system calls: it uses no lock and no thread-local data but
+    // `errno`, which it shares with this thread, and nothing reads it here
+    // before the exit. All signals are blocked in it, so no handler runs there.
     unsafe {
         let mut signals = std::mem::zeroed();
         libc::sigfillset(&raw mut signals);
@@ -71,6 +72,10 @@ pub fn can_unmap_after_exit() -> bool {
 /// Whether process 1 reaps a process that outlives its parent. In a container
 /// it is often an application that does not, and then each such process is a
 /// zombie until the container ends. So this knows the programs that do.
+///
+/// A parent can have asked for such processes itself (`PR_SET_CHILD_SUBREAPER`:
+/// `systemd --user`, containerd). Nothing here can see that. To reap them is
+/// what it asked for.
 #[must_use]
 pub fn orphans_are_reaped() -> bool {
     const REAPERS: [&str; 9] = [

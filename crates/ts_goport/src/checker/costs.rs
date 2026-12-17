@@ -24,11 +24,19 @@
 //! before it, they go away: the sum can be too small by these once.
 //! A small value has no cost. So the sum is a little too small when an
 //! expression reads many small values that other threads have made.
+//!
+//! # What a computation has found
+//!
+//! A computation that has found an error, or has added a callback, leaves a note,
+//! too (`Checker::note_in_facts`). Then its value has a cost, also when it is
+//! small. So a file meets what the computation has found where it first needs the
+//! value. There a checker of Go makes the value, and can drop some of it
+//! (`Checker::meet_finds`).
 
 use crate::checker::frames::{Place, Slot};
 use crate::checker::store_stats::Stats;
 use crate::prelude::*;
-use goport_cell::cost::{Cost, CostId, MANY, RESTART, total_of};
+use goport_cell::cost::{Cost, CostId, FINDS, MANY, RESTART, has_finds, total_of};
 use goport_cell::frames::Time;
 use goport_cell::list::Word;
 
@@ -55,16 +63,52 @@ const SMALL: u32 = 2048;
 /// See `Checker::pay`.
 const END: u32 = u32::MAX;
 
+/// What the computation of a value has found: errors, callbacks, and errors that
+/// Go drops for each reader. These bits are the last part of its cost.
+pub(super) const FOUND_ERROR: u32 = 1;
+pub(super) const FOUND_CALLBACK: u32 = 2;
+pub(super) const FOUND_DROPPED: u32 = 4;
+
+/// The last part of `cost` when it says what the computation has found, else 0.
+fn finds_of(cost: &Cost) -> u32 {
+    (cost.parts.last().copied())
+        .filter(|&part| part <= FINDS)
+        .unwrap_or(0)
+}
+
+/// The slots of this value, and of the ones that its computation has read, with
+/// `finds_of` their cost.
+fn slots_with_finds(id: CostId) -> Vec<u64> {
+    let (mut slots, mut open) = (Vec::new(), vec![id]);
+    let mut known = FxHashSet::default();
+    while let Some(id) = open.pop() {
+        let cost = id.get();
+        if cost.has_finds && known.insert(cost.slot) {
+            if finds_of(cost) != 0 {
+                slots.push(cost.slot);
+            }
+            open.extend(cost.parts.iter().filter_map(|&part| CostId::of(part)));
+        }
+    }
+    slots
+}
+
 const RECENT: usize = 64;
 
 fn total_of_notes(notes: &[(Time, u32)]) -> u32 {
     total_of(notes.iter().map(|&(_, note)| note))
 }
 
+fn have_finds(notes: &[(Time, u32)]) -> bool {
+    has_finds(notes.iter().map(|&(_, note)| note))
+}
+
 /// What the check of one file knows about costs.
 pub(super) struct Costs {
     /// The slots whose cost the file has paid, or made itself.
     known: FxHashSet<u64>,
+    /// The ones that the file has met, with `finds_of` their cost.
+    pub(super) met: Vec<u64>,
     /// Costs of slots in `known`, each at the place of its number.
     // PERF: a file reads most costs many times.
     recent: [u32; RECENT],
@@ -77,17 +121,49 @@ pub(super) struct Costs {
     ticked: u32,
     /// `Checker::cost_reads`.
     reads: u64,
+    /// The costs with finds since the first of the running `begin_for_memo`.
+    finds: Vec<CostId>,
+    /// How many `begin_for_memo` run now.
+    keepers: u32,
+    /// Moves when something is read that a memo has for this file only.
+    own_reads: u64,
+}
+
+/// What a memo of this thread keeps with a thing that lives longer than the check
+/// of a file (`Checker::end_for_memo`).
+#[derive(Clone, Debug, Default)]
+pub struct ForMemo {
+    /// The only file that can take the thing: its making has read something
+    /// unfinished. Nil: each file can.
+    file: Node,
+    /// The costs with finds of the values that its making has read or made. Who
+    /// takes the thing needs these values, too.
+    finds: Box<[CostId]>,
+}
+
+impl ForMemo {
+    /// For a thing that is not complete.
+    pub(super) fn only(file: Node) -> Self {
+        Self {
+            file,
+            finds: Box::default(),
+        }
+    }
 }
 
 impl Default for Costs {
     fn default() -> Self {
         Self {
             known: FxHashSet::default(),
+            met: Vec::new(),
             recent: [0; RECENT],
             expression: 0,
             paid: 0,
             ticked: 0,
             reads: 0,
+            finds: Vec::new(),
+            keepers: 0,
+            own_reads: 0,
         }
     }
 }
@@ -96,6 +172,9 @@ impl Costs {
     /// All costs are new again, for the check of another file.
     pub(super) fn forget(&mut self) {
         self.known.clear();
+        self.met.clear();
+        self.finds.clear();
+        self.keepers = 0;
         self.recent = [0; RECENT];
     }
 
@@ -200,12 +279,12 @@ impl Checker {
         if costs.expression != expression {
             costs.expression = expression;
             (self.frames.values).mark_notes(RESTART, self.frames.count_start, |notes| {
-                total_of_notes(notes) == MANY
+                total_of_notes(notes) == MANY || have_finds(notes)
             });
         }
     }
 
-    fn note(&self, note: u32) {
+    pub(super) fn note(&self, note: u32) {
         self.end_old_notes();
         self.frames.values.note(note);
     }
@@ -213,22 +292,83 @@ impl Checker {
     /// The running computation reads the value of the slot with this
     /// `Slot::code`, which has this cost.
     #[cold]
-    pub(super) fn read_cost(&self, code: u64, id: CostId) {
+    pub(super) fn read_cost(&self, slot: u64, id: CostId) {
         Stats::add(|stats| &stats.cost_reads, 1);
+        if id.get().has_finds && self.is_in_text() {
+            self.read_in_text(|| slots_with_finds(id));
+        }
         // Another thread was faster than this one, which has done the work,
         // too.
-        let is_own = self.frames.values.place(code).is_some();
+        let is_own = self.frames.values.place(slot).is_some();
         self.take(id, !is_own);
     }
 
     /// The running computation takes a value with this cost. `counts`: see `pay`.
     fn take(&self, id: CostId, counts: bool) {
+        self.note_id(id);
+        self.take_asks(id.get().asks);
+        self.pay(id, counts);
+    }
+
+    /// The running computation makes something for a memo of this thread now, which
+    /// lives longer than the check of a file. For `end_for_memo`.
+    pub(super) fn begin_for_memo(&self) -> (usize, u64) {
+        let mut costs = self.frames.costs.borrow_mut();
+        costs.keepers += 1;
+        (costs.finds.len(), costs.own_reads + self.unfinished_reads())
+    }
+
+    /// The thing is complete. It goes into the memo with this.
+    pub(super) fn end_for_memo(&self, (start, reads): (usize, u64)) -> ForMemo {
+        let mut costs = self.frames.costs.borrow_mut();
+        costs.keepers -= 1;
+        let mut finds = costs.finds[start..].to_vec();
+        if costs.keepers == 0 {
+            costs.finds.clear();
+        }
+        finds.sort_unstable_by_key(|id| id.word());
+        finds.dedup();
+        let is_final = costs.own_reads + self.unfinished_reads() == reads;
+        ForMemo {
+            file: if is_final {
+                Node::NIL
+            } else {
+                self.checking_file
+            },
+            finds: finds.into(),
+        }
+    }
+
+    /// Can the running computation take the thing with `made_for` from the memo? Then it
+    /// has read the values that the thing is made of.
+    pub(super) fn read_from_memo(&self, made_for: &ForMemo) -> bool {
+        if made_for.file.is_some() {
+            if made_for.file != self.checking_file {
+                return false;
+            }
+            self.frames.costs.borrow_mut().own_reads += 1;
+        }
+        for &id in &made_for.finds {
+            self.read_cost(id.get().slot, id);
+        }
+        true
+    }
+
+    fn note_id(&self, id: CostId) {
         let cost = id.get();
-        self.take_asks(cost.asks);
         if !cost.parts.is_empty() {
             self.note(id.word());
-            self.pay(id, counts);
         }
+        let mut costs = self.frames.costs.borrow_mut();
+        if costs.keepers != 0 && (cost.has_finds || cost.asks != 0) {
+            costs.finds.push(id);
+        }
+    }
+
+    /// The running computation asks for something that the reader of its value must
+    /// know (`asks.rs`). So a memo keeps its result only for this file.
+    pub(super) fn ask_for_memo(&self) {
+        self.frames.costs.borrow_mut().own_reads += 1;
     }
 
     /// Moves when a value with a cost is read. Each file must pay for it. So a
@@ -252,6 +392,9 @@ impl Checker {
     /// After `note`. `counts` is false when this file has done the same work
     /// itself.
     fn pay(&self, id: CostId, counts: bool) {
+        if id.get().parts.is_empty() {
+            return;
+        }
         let mut costs = self.frames.costs.borrow_mut();
         costs.reads += 1;
         let recent = costs.recent(id);
@@ -264,11 +407,16 @@ impl Checker {
         // The next part is the last one. `END`: the ones of a cost end here,
         // and `before` has the count that it began with.
         let (mut parts, mut before) = (Vec::new(), Vec::new());
+        let (met, mut finds) = (costs.met.len(), 0);
         let mut next = id.word();
         loop {
             if let Some(id) = CostId::of(next) {
                 let cost = id.get();
                 if costs.known.insert(cost.slot) {
+                    if finds_of(cost) != 0 {
+                        finds |= finds_of(cost);
+                        costs.met.push(cost.slot);
+                    }
                     before.push(count);
                     parts.push(END);
                     parts.extend(cost.parts.iter().rev());
@@ -278,7 +426,7 @@ impl Checker {
             } else if next == END {
                 // As in `end_inner_count`.
                 count = count.max(before.pop().unwrap_or(0));
-            } else {
+            } else if next > FINDS {
                 count += i64::from(next);
                 most = most.max(count);
             }
@@ -287,9 +435,17 @@ impl Checker {
         }
         if counts {
             costs.paid = count - own;
+            if finds & FOUND_DROPPED != 0 || finds != 0 && self.is_in_text() {
+                self.meet_finds(&costs.met[met..]);
+            }
             drop(costs);
             self.test_limit(most);
         }
+    }
+
+    /// This job has not computed or paid `slot` before. Now it has.
+    pub(super) fn is_new_slot(&self, slot: u64) -> bool {
+        self.frames.costs.borrow_mut().known.insert(slot)
     }
 
     /// The running computation ends with `value`. Gives back the cost of the
@@ -322,7 +478,8 @@ impl Checker {
             // No other file gets the value.
             return None;
         }
-        if self.frames.values.read_notes(total_of_notes) < SMALL {
+        let has_finds = self.frames.values.read_notes(have_finds);
+        if !has_finds && self.frames.values.read_notes(total_of_notes) < SMALL {
             // The notes stay with the computation around this one.
             return None;
         }
@@ -336,30 +493,28 @@ impl Checker {
                     }
                     _ => parts.push(TICK),
                 }
-            } else if note == RESTART || known.insert(note) {
+            } else if note == RESTART || note > FINDS && known.insert(note) {
                 parts.push(note);
             }
         }
+        if has_finds {
+            parts.extend(self.finds_of_fact(slot));
+        }
         Stats::add(|stats| &stats.costs, 1);
-        CostId::new(value, slot, parts, self.asked())
+        let cost = CostId::new(value, slot, parts, self.asked());
+        if cost.is_none() {
+            // Nobody can count the work for this value.
+            self.reach_limit();
+        }
+        cost
     }
 
     /// The computation has ended. The one around it has read the value.
     #[inline]
     pub(super) fn note_cost(&self, cost: Option<CostId>) {
         if let Some(id) = cost {
-            self.note_steps(id);
+            self.note_id(id);
         }
-    }
-
-    /// Gives back the cost.
-    #[inline(never)]
-    fn note_steps(&self, id: CostId) -> &'static Cost {
-        let cost = id.get();
-        if !cost.parts.is_empty() {
-            self.note(id.word());
-        }
-        cost
     }
 
     /// The computation of this slot is lost. Its work was the same as the one
@@ -379,8 +534,8 @@ impl Checker {
         let Some(id) = CostId::of(word) else {
             return word;
         };
-        let cost = self.note_steps(id);
-        self.take_asks(cost.asks);
-        cost.value
+        self.note_id(id);
+        self.take_asks(id.get().asks);
+        id.get().value
     }
 }

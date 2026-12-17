@@ -337,7 +337,7 @@ slot_kinds! {
     Discriminant
     // Of a node.
     NodeType NodeSignature NodeSymbol ContextChecked InitializerIsUndefined EnumValues
-    AssignmentsMarked PropertyReported
+    AssignmentsMarked Reported
     // Of the job of a file.
     Report
 }
@@ -922,8 +922,10 @@ bit_slots! {
     /// The assignments in a function or a file are in the links of their
     /// symbols.
     AssignmentsMarked(Node) = NodeCheckFlags ASSIGNMENTS_MARKED;
-    /// The name of a missing property has its error (`Checker::report_once`).
-    PropertyReported(Node) = NodeCheckFlags TYPE_CHECKED;
+    /// The name of a missing property has its error (`Checker::report_once`), or
+    /// the callee of a call the one that it can be null. Or the type of the
+    /// expression is a fact that has found something.
+    Reported(Node) = NodeCheckFlags TYPE_CHECKED;
 }
 
 /// Facts of nodes with a table of their own.
@@ -1423,8 +1425,8 @@ impl Checker {
     /// Go comes to this place with other types, or it ends like that, too.
     #[inline(never)]
     pub(crate) fn end_deep_job(&self) {
-        if HAS_STORE && self.is_stopped.is_some() && crate::gostd::stack::is_half_full() {
-            self.stop_workers("the stack is half full");
+        if HAS_STORE && self.is_stopped.is_some() && crate::gostd::stack::is_deep() {
+            self.stop_workers("the stack is deep");
             self.leave_job();
         }
     }
@@ -2110,9 +2112,12 @@ impl Checker {
     fn set_back(&mut self, older: OlderState) {
         (self.instantiation_count, self.total_instantiation_count) = older.instantiations;
         self.drop_lost_resolutions(older.mark);
+        let mut closes_cycle = false;
         for (resolution, result) in self.type_resolutions.iter_mut().zip(older.resolutions) {
+            closes_cycle |= resolution.result != result;
             resolution.result = result;
         }
+        self.job_order.closes_cycle |= closes_cycle;
         let mut words = older.inferences.into_iter();
         for (_, context) in &self.frames.contexts {
             let mut next = || words.next().expect("each context has it");
@@ -2445,6 +2450,17 @@ impl Checker {
         self.depends_on(time);
     }
 
+    /// As `sees_unfinished`, for state that gives the running fact another value
+    /// than a question from outside. The computation that has made the state at
+    /// `time` gets the same answer each time. But a fact that has begun since
+    /// then, as the type of `[b]` in `{ [b]: b }`, belongs to who asks first.
+    pub(crate) fn sees_context(&self, time: Time) {
+        self.sees_unfinished(time);
+        if self.has_frames() && self.frames.values.start() > time {
+            self.close_cycle(time);
+        }
+    }
+
     /// True when other threads see the slots, so `depends_on` has an effect.
     #[inline(always)]
     pub(crate) fn has_frames(&self) -> bool {
@@ -2500,13 +2516,28 @@ impl Checker {
     pub fn get<S: Slot>(&self, slot: S) -> S::Value {
         match slot.load(self) {
             Some(value) if value.to_bits() != 0 => value,
-            _ => {
-                if S::COUNTS_NIL && !self.has_frames() {
-                    lazy::touch();
-                }
-                self.get_private(slot)
-            }
+            _ => self.get_not_public(slot),
         }
+    }
+
+    /// As `get`, where Go only looks if the value is there, and does not make it.
+    /// So the file has not needed it yet: it does not pay for it, and does not
+    /// meet what its computation has found (`costs.rs`).
+    #[inline(always)]
+    pub(crate) fn peek<S: Slot>(&self, slot: S) -> S::Value {
+        let value = self.look(slot, |_| ());
+        if value.to_bits() != 0 {
+            return value;
+        }
+        self.get_not_public(slot)
+    }
+
+    #[inline(always)]
+    fn get_not_public<S: Slot>(&self, slot: S) -> S::Value {
+        if S::COUNTS_NIL && !self.has_frames() {
+            lazy::touch();
+        }
+        self.get_private(slot)
     }
 
     /// As `get`, for a fact that most objects never get: no value does not
@@ -2542,7 +2573,7 @@ impl Checker {
     /// `get_final`, and it waits when another thread commits the fact now. It
     /// is no read: the running computation asks if another thread was faster.
     #[inline]
-    fn settled<S: Slot>(&self, slot: S) -> S::Value {
+    pub(super) fn settled<S: Slot>(&self, slot: S) -> S::Value {
         self.look(slot, |_| ())
     }
 
@@ -2576,6 +2607,13 @@ impl Checker {
             }
         }
         self.get(slot)
+    }
+
+    /// The value that this thread has made for itself, or nil: not the one of
+    /// another thread.
+    #[inline]
+    pub(super) fn get_unshared<S: Slot>(&self, slot: S) -> S::Value {
+        S::Value::from_bits(self.read_word(self.frames.values.get(slot.code())))
     }
 
     /// What the running computation finds in its slot before it ends: its own
