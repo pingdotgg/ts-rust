@@ -225,6 +225,11 @@ pub struct EarlySigns {
     /// on it again: 1,000 values for each file and more. Sentry has 10, most
     /// projects 0 to 2, and one with many open orders 50.
     private: AtomicU64,
+    /// The most of these values that one job has. Go makes them too, so a job
+    /// alone does no work again.
+    // PERF: a test file of TanStack's Vue router has 79,000 of the 103,000 values
+    // of its program.
+    most_of_job: AtomicU64,
     most_private: u64,
 }
 
@@ -255,6 +260,7 @@ impl EarlySigns {
             }),
             changed: Condvar::new(),
             private: AtomicU64::new(0),
+            most_of_job: AtomicU64::new(0),
             most_private: 30_000 + 100 * files as u64,
         }
     }
@@ -700,9 +706,9 @@ impl Checker {
     }
 
     /// A statement has ended. Tells how many values only this job knows. When
-    /// all jobs have too many, the way of Go is faster, so the pass ends. Their
-    /// number at the end of the jobs is the same in each run, and until then it
-    /// only grows.
+    /// all jobs but the one with the most have too many, the way of Go is faster,
+    /// so the pass ends. Their number at the end of the jobs is the same in each
+    /// run, and until then it only grows.
     pub(crate) fn tell_private_values(&self) {
         let count = self.private_values() as u64;
         let before = self.job_order.told_private.get();
@@ -711,7 +717,10 @@ impl Checker {
         {
             self.job_order.told_private.set(count);
             let new = count - before;
-            let all = signs.private.fetch_add(new, Ordering::Relaxed) + new;
+            // In this order, so that the number is never too large for a moment.
+            signs.most_of_job.fetch_max(count, Ordering::Relaxed);
+            let all = signs.private.fetch_add(new, Ordering::AcqRel) + new;
+            let all = all.saturating_sub(signs.most_of_job.load(Ordering::Relaxed));
             let most = signs.most_private;
             // PERF: of the configs with such a job, 41 of 46 with half of the most
             // have no result, and 53 of 90 with an eighth. Many jobs with some each
