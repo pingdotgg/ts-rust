@@ -812,7 +812,11 @@ impl Pass {
                     order_shows |=
                         has_late_cycle && !found.cycle_errors().eq(checked.cycle_errors());
                     if !found.is_like_go {
-                        if checked.own.iter().any(|error| !has_error(&found.own, error)) {
+                        if checked
+                            .own
+                            .iter()
+                            .any(|error| !has_error(&found.own, error))
+                        {
                             self.early_signs.doubt(Doubt::Probably);
                         }
                         replaced = Some(std::mem::take(&mut checked.own));
@@ -1438,7 +1442,14 @@ impl Pass {
             Stats::add_redo(|| TOO_MUCH.to_string());
             return None;
         };
-        for (file, AsGo { mut checked, others }) in found {
+        for (
+            file,
+            AsGo {
+                mut checked,
+                others,
+            },
+        ) in found
+        {
             checked.is_like_go = is_in_line_of_go() || before.contains_key(&file);
             if !checked.is_like_go {
                 let own = std::mem::take(&mut results[file].own);
