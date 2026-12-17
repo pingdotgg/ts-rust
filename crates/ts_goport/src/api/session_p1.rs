@@ -911,9 +911,9 @@ pub struct Session {
     /// PORT: not in Go. The file system asks the client (`--callbacks`). Only
     /// the thread of the session can do that (`emit_file_results`).
     pub has_callbacks: Cell<bool>,
-    /// PORT: not in Go. The last answer of `can_emit_on_threads`, for a
-    /// snapshot and the id of a program.
-    pub emits_on_threads: Cell<Option<(SnapshotID, u32, bool)>>,
+    /// PORT: not in Go. The id of the last program that `emit_file_results`
+    /// got, and whether threads emit it.
+    pub emits_on_threads: Cell<Option<(u32, bool)>>,
 }
 
 // Go: api/session.go batchResponsePage (ts#64061)
