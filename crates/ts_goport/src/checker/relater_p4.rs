@@ -698,8 +698,10 @@ impl Checker {
             relation.compare_template(source, target);
         }
         let mut entry = self.related(kind, id);
-        if entry.intersects(RelationComparisonResult::FAILED)
-            && self.is_failure_of_others(source, target)
+        if entry != RelationComparisonResult::NONE
+            && !self.variance_stack.is_empty()
+            && self.has_frames()
+            && self.is_too_early(kind, id, source, target)
         {
             entry = RelationComparisonResult::NONE;
         }

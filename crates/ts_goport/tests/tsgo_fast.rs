@@ -840,9 +840,7 @@ if (found?.text) console.log(found.text.length);
 }
 
 /// The variances of these types depend on the order in which a checker comes to them.
-/// A job must see that also when the question arises in a trial of another order. In
-/// `page.ts` the types of `sort` are compared by the arguments of their alias. The type
-/// of `Page<string>` has the ones of `Page<T>` when `sort` had its type before.
+/// A job must see that also when the question arises in a trial of another order.
 #[test]
 fn circles_of_generic_types_have_the_errors_of_go() {
     let assigns = |name: &str| {
@@ -878,25 +876,11 @@ export interface Store<T> { load: (from: Repo<T>) => void; repo: () => Store<T |
 export function change(from: Store<string>): Store<number> { return from; }
 ",
         ),
-        (
-            "page.ts",
-            "export interface Sort<K> { by: K; order: 'asc' | 'desc' }
-export type SortOf<T> = Pick<Sort<keyof T>, 'by'>;
-export interface Row<T> { id: string; value: T }
-export type Page<T> = { sort: SortOf<Row<T>> };
-export function change(from: Page<string>): Page<number> { return from; }
-export interface User { id: string; value: string }
-export type UserPage = { sort: SortOf<User> };
-export function open(from: UserPage): Page<string> { return from; }
-",
-        ),
     ];
-    let args = ["a.ts", "b.ts", "c.ts", "page.ts"];
+    let args = ["a.ts", "b.ts", "c.ts"];
     let text = text_in_each_order("variances", &files, &args, "4");
-    for error in ["c.ts(2,62)", "page.ts(8,54)"] {
-        assert!(text.contains(&format!("{error}: error TS2322:")), "{text}");
-    }
-    assert_eq!(text.matches("error TS").count(), 2, "{text}");
+    assert!(text.starts_with("c.ts(2,62): error TS2322:"), "{text}");
+    assert_eq!(text.matches("error TS").count(), 1, "{text}");
 }
 
 /// The check of the type in `f0` closes a circle, and nothing in the value of
@@ -1025,6 +1009,23 @@ export const g = <T extends Values, C, V>(a: Control<T, C, V>) => a as Control;
         }
     }
     fs::remove_dir_all(&dir).unwrap();
+}
+
+/// `SortOf<Row<T>>` has no `T` in its type, only in its alias. So in Go
+/// `Page<string>` and `Page<number>` keep `SortOf<Row<T>>` for `sort`, and a
+/// comparison reads the arguments of the alias.
+#[test]
+fn a_comparison_reads_the_arguments_of_an_alias() {
+    let page = "interface Sort<K> { by: K; order: 'asc' | 'desc' }
+type SortOf<T> = Pick<Sort<keyof T>, 'by'>;
+interface Row<T> { id: string; value: T }
+type Page<T> = { sort: SortOf<Row<T>> };
+interface User { id: string; value: string }
+export function change(from: Page<string>): Page<number> { return from; }
+export function open(from: { sort: SortOf<User> }): Page<string> { return from; }
+";
+    let text = text_in_each_order("alias", &[("page.ts", page)], &["page.ts"], "4");
+    assert!(text.starts_with("page.ts(7,68): error TS2322:"), "{text}");
 }
 
 /// `index.ts` gives `ApiModules` a second symbol. Go adds the member with the
