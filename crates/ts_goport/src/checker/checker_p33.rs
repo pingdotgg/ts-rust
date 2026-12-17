@@ -1357,7 +1357,7 @@ impl Discriminator for ObjectLiteralDiscriminator {
 }
 
 impl Checker {
-    // Go: checker/checker.go:31399 discriminateContextualTypeByObjectMembers
+    // Go: checker/checker.go:31882 discriminateContextualTypeByObjectMembers
     pub fn discriminate_contextual_type_by_object_members(
         &mut self,
         node: Node,
@@ -1400,9 +1400,11 @@ impl Checker {
                 }
             }
             let node_members = node.symbol().members();
-            let discriminant_members = self.get_optional_discriminants(contextual_type, |name| {
-                node_members.get(name).is_some()
-            });
+            let properties = self.lazy_properties_of_type(contextual_type);
+            let discriminant_members =
+                self.get_optional_discriminants(contextual_type, properties, |name| {
+                    node_members.get(name).is_some()
+                });
             let mut discriminator = ObjectLiteralDiscriminator {
                 props: discriminant_properties,
                 members: discriminant_members,

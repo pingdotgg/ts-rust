@@ -418,14 +418,16 @@ impl Checker {
                 discriminant_properties.push(p);
             }
         }
-        let discriminant_members = self.get_optional_discriminants(contextual_type, |name| {
-            let element = node.parent().parent();
-            node.symbol().is_nil()
-                || name == jsx_children_property_name
-                    && is_jsx_element(element)
-                    && !get_semantic_jsx_children(&element.children().nodes()).is_empty()
-                || node.symbol().members().get(name).is_some()
-        });
+        let properties = self.get_properties_of_type(contextual_type).into();
+        let discriminant_members =
+            self.get_optional_discriminants(contextual_type, properties, |name| {
+                let element = node.parent().parent();
+                node.symbol().is_nil()
+                    || name == jsx_children_property_name
+                        && is_jsx_element(element)
+                        && !get_semantic_jsx_children(&element.children().nodes()).is_empty()
+                    || node.symbol().members().get(name).is_some()
+            });
         let mut discriminator = ObjectLiteralDiscriminator {
             props: discriminant_properties,
             members: discriminant_members,
