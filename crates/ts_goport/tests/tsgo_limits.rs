@@ -4,7 +4,6 @@
 //! the ranges changes nothing. And tsgo with a limit of open files.
 #![cfg(target_os = "linux")]
 
-use std::os::unix::process::ExitStatusExt;
 use std::process::{Command, Output};
 
 #[test]
@@ -33,10 +32,7 @@ fn a_check_runs_under_a_memory_limit() {
     }
     // Too small for the first part of the object heap.
     let small = check("-c 0; ulimit -d", "40960");
-    assert_eq!(
-        small.status.signal(),
-        Some(rustix::process::Signal::ABORT.as_raw())
-    );
+    assert_eq!(small.status.code(), Some(2));
     assert_eq!(
         String::from_utf8_lossy(&small.stderr),
         "error: out of memory: the limit is 40 MiB (ulimit -d)\n"

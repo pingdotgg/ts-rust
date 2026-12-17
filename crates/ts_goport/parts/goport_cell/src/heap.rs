@@ -13,7 +13,8 @@
 //!   mapped memory for each handle that comes from a `Bump`. A list element
 //!   is inside its list. A stale list handle can give a wrong length, but
 //!   nothing is mapped after the used part of the region up to 16 GiB after
-//!   its end (`GUARD`), so the process stops;
+//!   its end (`GUARD`), so the process stops. macOS maps the whole region at
+//!   the start, so there it stops at the end of the region;
 //! - handle 0 is a part of the region of its own (`NIL_BYTES`), which can only
 //!   be read. A write through it stops the process with the text of Go's nil
 //!   dereference (`check_nil_write`). wasm32 has no such memory: there the
@@ -183,8 +184,8 @@ pub(crate) mod region {
 
     /// The bytes that a `u32` handle can reach.
     pub const SIZE: usize = 1 << (32 + super::UNIT_SHIFT);
-    /// Nothing is mapped here after the region: a list of 2^32 words that
-    /// starts at the last handle ends in it.
+    /// Nothing is mapped here after the region: a list of 2^32 elements of 4
+    /// bytes that starts at the last handle ends in it.
     const GUARD: usize = 16 << 30;
 
     /// Linux: 1.5 GiB. The static, non-PIE tsc is below it, and its `brk`
@@ -319,11 +320,12 @@ pub(crate) mod region {
     }
 }
 
+/// Go ends with this exit code too when it gets no more memory.
 #[cold]
 #[inline(never)]
 pub(crate) fn fail(message: &dyn std::fmt::Display) -> ! {
     eprintln!("error: {message}");
-    std::process::abort()
+    std::process::exit(2)
 }
 
 /// Ends the process when the system gives no more memory. Names the limit
@@ -335,7 +337,7 @@ pub(crate) fn out_of_memory() -> ! {
     static TOLD: AtomicU32 = AtomicU32::new(0);
     if TOLD.swap(1, Ordering::Relaxed) != 0 {
         std::thread::sleep(std::time::Duration::from_secs(1));
-        std::process::abort();
+        std::process::exit(2);
     }
     #[cfg(any(target_os = "linux", target_os = "android"))]
     {
