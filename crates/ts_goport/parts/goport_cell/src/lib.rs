@@ -29,6 +29,7 @@ pub mod list;
 pub mod map;
 pub mod once;
 pub mod record;
+mod reuse;
 pub mod shape;
 pub mod shared;
 pub mod small;

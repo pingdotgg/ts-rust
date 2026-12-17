@@ -175,9 +175,9 @@ impl Checker {
         let result = evaluate(self);
         // The end notes a read when the frame depends on an older one, or when
         // another thread was the first with one of its values.
-        let reads = self.unfinished_reads();
+        let (reads, asks) = (self.unfinished_reads(), self.asked());
         self.end(frame);
-        let is_final = reads == self.unfinished_reads();
+        let is_final = reads == self.unfinished_reads() && asks == 0;
         let deepest = self.deepest_instantiation;
         self.deepest_instantiation = deepest.max(outer);
         let is_reliable = self.reliability_flags == RelationComparisonResult::NONE;

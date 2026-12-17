@@ -1,6 +1,7 @@
 //! Dense numbers for objects of the heap, for side tables that are arrays.
 
 use crate::heap::{self, raw};
+use crate::reuse::{self, Reuse};
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -82,7 +83,14 @@ impl Ids {
     /// on. Call it with the end of the memory of the objects: a side table that
     /// has an entry for one of them must not be read again.
     pub fn free(&self, blocks: &mut Vec<u32>) {
-        self.free_blocks().append(blocks);
+        match reuse::mode() {
+            Reuse::Never | Reuse::Fill => return,
+            _ => self.free_blocks().append(blocks),
+        }
+        // The nodes of the next version of a file get the ids of the last one.
+        if reuse::mode() == Reuse::Now {
+            self.free_blocks().sort_unstable_by(|a, b| b.cmp(a));
+        }
     }
 
     fn free_blocks(&self) -> MutexGuard<'_, Vec<u32>> {

@@ -727,7 +727,7 @@ impl Pass {
         let file = self.files[i];
         checker.forget_signs();
         let (diagnostics, lookups) = with_lookups(|| check(checker, file));
-        checker.end_restrictive_forms();
+        checker.end_constraints();
         let fails = !diagnostics.is_empty();
         // PERF: most files with a chain that was cut have no error.
         if checker.has_passed_last_level() || fails && checker.job_order.has_cut_chain {

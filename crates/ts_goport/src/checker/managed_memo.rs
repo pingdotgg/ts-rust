@@ -41,6 +41,8 @@ const RELATIONS: [RelationKind; 5] = [
 struct Evaluation {
     result: TypeId,
     work: Work,
+    /// `Checker::asked` of it.
+    asks: u32,
     /// The `lazy::changes` before it.
     changes: u64,
     /// The one before it was the same.
@@ -131,6 +133,7 @@ impl Checker {
             && last.repeats
             && self.add_counts(&last.work)
         {
+            self.take_asks(last.asks);
             return last.result;
         }
         // An evaluation in an open computation can see a circle or a part of
@@ -142,6 +145,7 @@ impl Checker {
         let flags = std::mem::take(&mut self.reliability_flags);
         let frame = self.begin();
         let result = evaluate(self);
+        let asks = self.asked();
         // The end notes a read when the frame depends on an older one, or when
         // another thread was the first with one of its values.
         let reads = self.unfinished_reads();
@@ -158,6 +162,7 @@ impl Checker {
             let evaluation = Evaluation {
                 result,
                 work,
+                asks,
                 changes,
                 repeats,
             };

@@ -651,7 +651,7 @@ impl Checker {
     // answer is kept when a repeat would read the same final values, make
     // nothing and ask for nothing that the job notes. In a store all threads
     // have it, and who makes something for it has made it for all.
-    pub(super) fn branch_type(&mut self, root: ConditionalRootId, of_true: bool) -> TypeId {
+    fn branch_type(&mut self, root: ConditionalRootId, of_true: bool) -> TypeId {
         let changes = lazy::changes() as u32;
         if !self.has_frames() && root.branch_changes() != changes {
             root.set_branch_changes(changes);
@@ -695,8 +695,6 @@ impl Checker {
             let true_type = self.branch_type(d.root(), true);
             resolved = self.instantiate_type(true_type, d.mapper());
             resolved = self.finish(frame, d.resolved_true_type(), resolved);
-        } else if self.has_forms_to_ask(t) {
-            self.ask_as_true_type(t, d.mapper());
         }
         resolved
     }
@@ -727,14 +725,6 @@ impl Checker {
                 self.get_true_type_from_conditional_type(t)
             };
             resolved = self.finish(frame, d.resolved_inferred_true_type(), resolved);
-        } else if self.has_forms_to_ask(t) {
-            let combined = d.combined_mapper();
-            let mapper = if combined.is_some() {
-                combined
-            } else {
-                d.mapper()
-            };
-            self.ask_as_true_type(t, mapper);
         }
         resolved
     }
