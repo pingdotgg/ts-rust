@@ -27,9 +27,15 @@ pub(super) struct FileJobs<R> {
     /// The place of each file in `files`.
     places: FxHashMap<Node, usize>,
     work: Box<dyn Fn(Node) -> R + Send + Sync>,
+    /// False in a program with a syntax error: nobody asks for its global
+    /// diagnostics (`get_diagnostics_of_any_program`).
+    has_globals: bool,
     state: Mutex<State<R>>,
     /// Signals the last result, or `State::failed`.
     done: Condvar,
+    /// `Checker::is_stopped` of the workers that run only these jobs. After a
+    /// limit nobody needs what they do, and it can have no end.
+    stopped: OfThreads<AtomicBool>,
 }
 
 struct State<R> {
@@ -54,6 +60,9 @@ impl<R> FileJobs<R> {
                 .map(|(i, &file)| (file, i))
                 .collect(),
             work: Box::new(work),
+            has_globals: !prog()
+                .source_files()
+                .any(|file| has_syntactic_diagnostics(&file, &prog().options)),
             state: Mutex::new(State {
                 results: files.iter().map(|_| None).collect(),
                 next: 0,
@@ -62,6 +71,7 @@ impl<R> FileJobs<R> {
                 globals: Vec::new(),
             }),
             done: Condvar::new(),
+            stopped: OfThreads::new(AtomicBool::new(false)),
             files,
         }
     }
@@ -79,8 +89,13 @@ impl<R> FileJobs<R> {
         let result = (!skip).then(|| with_lookups(|| (self.work)(file)));
         let (failed, globals) = with_worker_checker(|checker| {
             // Go runs the checks that an output defers at the next question for
-            // the global diagnostics (`late_globals`).
-            let globals = checker.get_global_diagnostics();
+            // the global diagnostics (`late_globals`). Without that question they
+            // do not run, and one of them can have no end.
+            let globals = if self.has_globals {
+                checker.get_global_diagnostics()
+            } else {
+                Vec::new()
+            };
             (checker.has_sign() && !skip, globals)
         });
         let mut state = self.lock();
@@ -120,6 +135,7 @@ impl<R> FileJobs<R> {
 
     /// Nobody waits for the files that are left.
     pub(super) fn fail(&self) {
+        self.stopped.store(true, Ordering::Relaxed);
         self.lock().failed = true;
         self.done.notify_all();
     }
@@ -158,7 +174,12 @@ impl<R: Send + 'static> FileJobs<R> {
         for me in 0..checker_count().min(jobs.files.len()) {
             let jobs = jobs.clone();
             drop(send_thread_job(me, move || {
-                let run = std::panic::AssertUnwindSafe(|| jobs.run_rest(me, |_| false));
+                let run = std::panic::AssertUnwindSafe(|| {
+                    let stopped = OfThreads::clone(&jobs.stopped);
+                    with_checker_at(me, |checker| checker.is_stopped = Some(stopped));
+                    jobs.run_rest(me, |_| false);
+                    with_checker_at(me, |checker| checker.is_stopped = None);
+                });
                 // The checkers of Go's split then come to the same panic.
                 if std::panic::catch_unwind(run).is_err() {
                     jobs.fail();

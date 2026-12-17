@@ -303,7 +303,8 @@ impl Checker {
             _ => true,
         };
         if decides {
-            self.cycle_decides();
+            self.cycle_decides = true;
+            self.never_final();
             let mut cycle = self.type_resolutions[start..].iter();
             let is_inner = cycle.any(|it| self.is_in_deferred_code(it.target));
             self.job.has_inner_cycle |= is_inner;
@@ -360,6 +361,9 @@ impl Checker {
             .type_resolutions
             .pop()
             .expect("popTypeResolution on empty stack");
+        if !last.result && last.property_name != TypeSystemPropertyName::RESOLVED_BASE_CONSTRAINT {
+            self.job.expect_cycle_error();
+        }
         last.result
     }
 
