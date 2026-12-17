@@ -1689,7 +1689,7 @@ impl Checker {
         self.depends_on(time);
         if first != self.unknown_symbol {
             for AskedTable { at, column, .. } in needed {
-                self.note_first(at, column);
+                self.note_first((at, "table"), column);
                 self.never_final();
             }
         }
@@ -1817,7 +1817,7 @@ impl Checker {
                 self.open_variances
                     .tables
                     .push(AskedTable { at, column, time });
-                self.note_first_early(at, column);
+                self.note_first_early((at, "table"), column);
             }
         }
         let mut table = vec![lists.len() as u32];
@@ -1847,7 +1847,7 @@ impl Checker {
         self.open_variances
             .tables
             .push(AskedTable { at, column, time });
-        self.note_first_early(at, column);
+        self.note_first_early((at, "table"), column);
     }
 
     /// What Go knows of two marker types since it has computed the variances of
