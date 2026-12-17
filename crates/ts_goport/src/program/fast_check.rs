@@ -772,12 +772,6 @@ impl Pass {
             state.cycles.push(i);
         }
         if order_shows {
-            Stats::add_sign(|| {
-                let job = &checker.job;
-                let (silent, late) = (job.has_silent_cycle(), job.has_late_nodes);
-                let name = self.name(i);
-                format!("a cycle shows its order: {name}, silent {silent}, late {late}")
-            });
             state.order_shows.push(i);
         }
         if order_shows || cycle_errors.iter().any(|&(_, place, ..)| place != i) {
@@ -1098,10 +1092,7 @@ impl Pass {
             .into_values()
             .flat_map(BTreeMap::into_values)
             .collect();
-        Stats::add_sign(|| {
-            let names: Vec<_> = files.iter().take(3).map(|&i| self.name(i)).collect();
-            format!("{} files after the check, {}", files.len(), names.join(" "))
-        });
+        Stats::add_sign(|| format!("{} files after the check", files.len()));
         let results = self.check_lines(jobs, check)?;
         // A check that has ended early has fewer.
         (results.len() == files.len()).then(|| files.into_iter().zip(results).collect())

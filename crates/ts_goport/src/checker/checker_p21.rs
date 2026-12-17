@@ -319,7 +319,7 @@ impl Checker {
         };
         node.is_some()
             && get_source_file_of_node(node) == self.checking_file
-            && deferred_place(node).0.is_some()
+            && deferred_place(node).is_none()
     }
 
     /// The part of Go `pushTypeResolution` for a cycle. Who asks first decides
