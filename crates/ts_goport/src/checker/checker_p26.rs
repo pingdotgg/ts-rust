@@ -1107,6 +1107,11 @@ impl Checker {
                     for member in declaration.members() {
                         if !has_dynamic_name(member) {
                             let member_symbol = self.get_symbol_of_declaration(member);
+                            if is_shared && self.get_parent_of_symbol(member_symbol) != symbol {
+                                // `export enum E` beside `enum E` (TS2395). Two enums
+                                // have the member, and each one gives it a type.
+                                self.first_decides();
+                            }
                             let value = self.get_enum_member_value(member).value;
                             let member_type = if let Some(value) = value {
                                 let owner = if is_shared {
