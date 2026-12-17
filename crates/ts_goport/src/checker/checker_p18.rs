@@ -504,7 +504,7 @@ impl Checker {
                 self.check_computed_property_name(decl_name)
             };
             if self.is_type_usable_as_property_name(t) {
-                let member_name = self.get_property_name_from_type(t);
+                let member_name = self.get_property_name_from_type_as_name(t);
                 let symbol_flags = decl.symbol().flags();
                 // Get or add a late-bound symbol for the member. This allows us to merge late-bound accessor declarations.
                 let mut late_symbol = late_symbols.get(&member_name);
@@ -523,7 +523,7 @@ impl Checker {
                     // report an error at each declaration.
                     let declarations =
                         self.concat_lists(early_symbol.declarations(), late_symbol.declarations());
-                    let mut name = member_name.clone();
+                    let mut name = self.go_name(member_name).into_owned();
                     if t.flags().intersects(TypeFlags::UNIQUE_ES_SYMBOL) {
                         name = declaration_name_to_string(decl_name);
                     }

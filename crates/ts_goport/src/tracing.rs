@@ -913,7 +913,7 @@ fn write_type_descriptor(
 
     // Symbol name - escape the internal symbol name prefix for valid JSON
     if name_symbol.is_some() {
-        let name = escape_all_internal_symbol_names(&go_symbol_name(name_symbol));
+        let name = escape_all_internal_symbol_names(&checker.go_name(name_symbol.name()));
         fields.text("symbolName", &name);
     }
 
