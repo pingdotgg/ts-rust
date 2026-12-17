@@ -19,26 +19,46 @@ use goport_cell::shared::PairMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// What a file asks for about a conditional type: its constraint, or the type
-/// as a restrictive form. With both bits the constraint came first. When the form
-/// came first there is only that one: then Go has no constraint.
+/// as a restrictive form. With both bits the constraint came first.
 pub(super) const CONSTRAINT: u64 = 1;
 pub(super) const FORM: u64 = 2;
+/// Its constraint, and there was none because the file had asked for the form. The
+/// value is the same with the constraint.
+pub(super) const NO_CONSTRAINT: u64 = 4;
+/// With `FORM`: later a value with the constraint came from another file. In Go
+/// there is none then.
+const LATE: u64 = 8;
+const BITS: u32 = 4;
 
 /// Questions about types, each a type and the bits above, in the order of the
 /// types.
 type Set = Arc<[u64]>;
 
 fn question(t: TypeId, asked: u64) -> u64 {
-    u64::from(t.bits()) << 2 | asked
+    u64::from(t.bits()) << BITS | asked
+}
+
+fn type_of(question: u64) -> TypeId {
+    TypeId::of((question >> BITS) as u32)
+}
+
+/// A question, and then another one about the same type.
+fn both(first: u64, then: u64) -> u64 {
+    if first & (CONSTRAINT | NO_CONSTRAINT) != 0 {
+        (first | then) & !LATE
+    } else if then & (CONSTRAINT | LATE) != 0 {
+        first | LATE
+    } else {
+        first
+    }
 }
 
 /// The questions of `first` and then the ones of `then`.
 fn join(first: &[u64], then: &[u64]) -> Vec<u64> {
     let mut all = first.to_vec();
     for &question in then {
-        match all.binary_search_by_key(&(question >> 2), |known| known >> 2) {
-            Ok(at) if all[at] & FORM == 0 => all[at] |= question,
-            Ok(_) => {}
+        match all.binary_search_by_key(&(question >> BITS), |known| known >> BITS) {
+            Ok(at) => all[at] = both(all[at], question),
             Err(at) => all.insert(at, question),
         }
     }
@@ -64,6 +84,9 @@ pub(super) struct Asks {
     apart: Arc<PairMap>,
     /// The sets that this file has asked for, with the time of each.
     known: FxHashMap<u32, Time>,
+    /// The sets with a constraint that Go does not have in this file
+    /// (`Checker::is_late`), with the time when it saw that.
+    late: FxHashMap<u32, Time>,
     /// The sets of one question, or 0 when no answer depends on it.
     ones: FxHashMap<u64, u32>,
     /// The results of `join`, by `pair`.
@@ -85,6 +108,7 @@ impl Asks {
             sets,
             apart,
             known: FxHashMap::default(),
+            late: FxHashMap::default(),
             ones: FxHashMap::default(),
             joins: FxHashMap::default(),
             costs: FxHashMap::default(),
@@ -99,12 +123,14 @@ impl Asks {
     /// The check of another file begins.
     pub(super) fn forget(&mut self) {
         self.known.clear();
+        self.late.clear();
     }
 
     /// All computations since `start` are lost, and what the file has noted
     /// there (`JobOrder::lose`). So it must ask again.
     pub(super) fn lose(&mut self, start: Time) {
         self.known.retain(|_, time| *time < start);
+        self.late.retain(|_, time| *time < start);
     }
 
     fn sets(&self) -> MutexGuard<'_, Sets> {
@@ -185,14 +211,43 @@ impl Checker {
         let set = own.set(asks);
         drop(own);
         for question in &*set {
-            let t = TypeId::of((question >> 2) as u32);
+            let t = type_of(*question);
             if question & CONSTRAINT != 0 {
+                self.take_distributive_constraint(t);
+            }
+            if question & NO_CONSTRAINT != 0 {
                 self.note_distributive_constraint(t);
             }
             if question & FORM != 0 {
                 self.note_restrictive_form(t);
             }
+            if question & LATE != 0 {
+                self.take_distributive_constraint(t);
+            }
         }
+    }
+
+    /// Has a computation that asked for `asks` a distributive constraint that Go
+    /// does not have here? Then this job has asked for the restrictive form first.
+    pub(super) fn is_late(&self, asks: u32) -> bool {
+        if asks == 0 || self.job_order.looks_for_others {
+            return false;
+        }
+        let mut own = self.frames.asks.borrow_mut();
+        if own.late.contains_key(&asks) {
+            return true;
+        }
+        if own.known.contains_key(&asks) {
+            return false;
+        }
+        let is_late = own.set(asks).iter().any(|&question| {
+            question & LATE != 0 && !self.has_asked_constraint(type_of(question))
+                || question & CONSTRAINT != 0 && self.is_restrictive_in_job(type_of(question))
+        });
+        if is_late {
+            own.late.insert(asks, self.now());
+        }
+        is_late
     }
 
     /// The set of all that the running computation has asked for, or 0.

@@ -36,7 +36,7 @@ use rustc_hash::FxBuildHasher;
 
 use goport_cell::small::SmallVec;
 
-use crate::checker::asks::{CONSTRAINT, FORM};
+use crate::checker::asks::{CONSTRAINT, FORM, NO_CONSTRAINT};
 use crate::checker::shared_rules::OtherCreator;
 use crate::checker::store_stats::Stats;
 use crate::prelude::*;
@@ -52,15 +52,16 @@ pub struct JobOrder {
     /// type, when this job has asked for that form. True when it has asked for
     /// their distributive constraint before: Go keeps that one.
     restrictive: RefCell<Notes<bool>>,
-    /// The restrictive forms that only a lost computation has asked for. The next
-    /// one can find what it has made, and then it does not ask. Not the ones that
-    /// keep their constraint (`distributive`).
-    lost_forms: Vec<TypeId>,
     /// Rule `known`: the conditional types whose distributive constraint this
-    /// job has asked for. The ones without a constraint are not here. True when
-    /// nobody had asked for the type as a restrictive form then: so this job is
-    /// the first, and no value of another one hides that Go asks for the form.
-    distributive: RefCell<Notes<bool>>,
+    /// job has asked for, before it asked for them as a restrictive form. The
+    /// ones without a constraint are not here.
+    distributive: RefCell<Notes<()>>,
+    /// Rule `known`: as `distributive`, but this job has asked for the form
+    /// first, and then it took a value of another job that has asked for the
+    /// constraint.
+    late_constraints: RefCell<Notes<()>>,
+    /// `Checker::find_for_others` runs.
+    pub looks_for_others: bool,
     /// Rule `known`: the types whose alias can be another one, if this job has
     /// asked for the type of a member before (`Checker::type_with_alias`).
     aliases: Notes<()>,
@@ -344,12 +345,9 @@ impl JobOrder {
     /// All computations since `start` are lost, and what they have noted, too.
     /// True when that was something.
     pub fn lose(&mut self, start: Time) -> bool {
-        let (restrictive, distributive) = (self.restrictive.get_mut(), self.distributive.get_mut());
-        let lost = restrictive.since(start);
-        let changes = lost.filter(|&form| distributive.get(form) != Some(true));
-        self.lost_forms.extend(changes);
-        restrictive.lose(start)
-            | distributive.lose(start)
+        self.restrictive.get_mut().lose(start)
+            | self.distributive.get_mut().lose(start)
+            | self.late_constraints.get_mut().lose(start)
             | self.aliases.lose(start)
             | self.constraints.lose(start)
     }
@@ -469,14 +467,12 @@ impl Checker {
         let is_new = before.file != file;
         self.job_order = JobOrder {
             file,
-            lost_forms: before.lost_forms,
             has_told: before.has_told,
             has_outputs: before.has_outputs,
             told_private: before.told_private,
             ..JobOrder::default()
         };
         if is_new {
-            self.job_order.lost_forms.clear();
             self.job_order.has_told.set(false);
             self.job_order.has_outputs = false;
             self.job_order.told_private.set(0);
@@ -1167,11 +1163,8 @@ impl Checker {
             return;
         }
         self.count_ask();
-        let is_new = self.note_restrictive_form(form);
+        self.note_restrictive_form(form);
         self.ask_with_value(form, FORM);
-        if is_new {
-            self.test_restrictive_form(form);
-        }
     }
 
     /// This job asks for the constraint of the distributive conditional type `t`,
@@ -1183,30 +1176,37 @@ impl Checker {
         }
         self.count_ask();
         self.note_distributive_constraint(t);
-        // Also when this job has asked for the form before: others have not.
-        self.ask_with_value(t, CONSTRAINT);
+        let has_none = self.is_restrictive_in_job(t);
+        self.ask_with_value(t, if has_none { NO_CONSTRAINT } else { CONSTRAINT });
     }
 
-    /// False when the job has asked for it before.
-    pub(super) fn note_restrictive_form(&self, form: TypeId) -> bool {
+    pub(super) fn note_restrictive_form(&self, form: TypeId) {
         let mut forms = self.job_order.restrictive.borrow_mut();
-        let is_new = forms.get(form).is_none();
-        if is_new {
+        if forms.get(form).is_none() {
             let keeps_constraint = self.job_order.distributive.borrow().get(form).is_some();
             forms.insert(form, keeps_constraint, self.now());
         }
-        is_new
+    }
+
+    /// Has this job asked for the constraint of `t` before it asked for `t` as a
+    /// restrictive form?
+    pub(super) fn has_asked_constraint(&self, t: TypeId) -> bool {
+        self.job_order.distributive.borrow().get(t).is_some()
     }
 
     pub(super) fn note_distributive_constraint(&self, t: TypeId) {
-        if self.asked_form(t).is_none() && self.job_order.distributive.borrow().get(t).is_none() {
-            let form = CachedType(CachedTypeKey {
-                kind: CachedTypeKind::RESTRICTIVE_INSTANTIATION,
-                type_id: t,
-            });
-            let form = self.look(form, |_| ());
-            let mut asked = self.job_order.distributive.borrow_mut();
-            asked.insert(t, form != t, self.now());
+        let mut asked = self.job_order.distributive.borrow_mut();
+        if self.asked_form(t).is_none() && asked.get(t).is_none() {
+            asked.insert(t, (), self.now());
+        }
+    }
+
+    /// This job takes a value that has asked for the constraint of `t`.
+    pub(super) fn take_distributive_constraint(&self, t: TypeId) {
+        self.note_distributive_constraint(t);
+        let mut late = self.job_order.late_constraints.borrow_mut();
+        if self.is_restrictive_in_job(t) && late.get(t).is_none() {
+            late.insert(t, (), self.now());
         }
     }
 
@@ -1276,34 +1276,29 @@ impl Checker {
         }
     }
 
-    /// What others compared with the constraint of `form` is known here. That is
-    /// a sign when it is another answer without the constraint, and this job can
-    /// have none.
-    fn test_restrictive_form(&mut self, form: TypeId) {
-        if self.job_order.distributive.borrow().get(form) == Some(true) {
-            return;
-        }
-        let conditional = form.as_conditional_type();
+    /// Can a value have another answer when its computation gets no constraint of
+    /// the distributive conditional type `t`?
+    fn constraint_decides(&mut self, t: TypeId) -> bool {
         // This only looks. So the job has not asked what these values say.
-        let constraint = self.look(conditional.resolved_constraint_of_distributive(), |_| ());
+        let slot = t
+            .as_conditional_type()
+            .resolved_constraint_of_distributive();
+        let constraint = self.look(slot, |_| ());
         if constraint.is_nil() || constraint == self.no_constraint_type {
-            return;
+            return false;
         }
-        let known = self.look(form.resolved_base_constraint(), |_| ());
-        if form.needs_constraint()
+        let known = self.look(t.resolved_base_constraint(), |_| ());
+        t.needs_constraint()
             || known.is_some() && {
                 let default =
-                    self.find_for_others(|c| c.get_default_constraint_of_conditional_type(form));
+                    self.find_for_others(|c| c.get_default_constraint_of_conditional_type(t));
                 self.base_constraint_for_others(default) != self.base_constraint_or_nil(known)
             }
-        {
-            self.first_decides();
-        }
     }
 
     /// The constraint of the distributive conditional type `t` decides a
-    /// result. A job that asks for `t` as a restrictive form has another one
-    /// (`test_restrictive_form`).
+    /// result. A job that has asked for `t` as a restrictive form before has
+    /// another one (`end_late_constraints`).
     #[inline(never)]
     pub fn need_distributive_constraint(&mut self, t: TypeId) {
         let form = CachedTypeKey {
@@ -1366,25 +1361,26 @@ impl Checker {
     #[cold]
     #[inline(never)]
     pub fn find_for_others<T>(&mut self, run: impl FnOnce(&mut Self) -> T) -> T {
+        let looks = std::mem::replace(&mut self.job_order.looks_for_others, true);
         let ((result, is_final), _) = self.try_out(|c| {
             let result = run(c);
             (result, !c.has_read_unfinished())
         });
+        self.job_order.looks_for_others = looks;
         if !is_final {
             self.never_final();
         }
         result
     }
 
-    /// The check of the file has ended. Another job can have made a constraint
-    /// since `ask_restrictive_form`.
-    pub fn end_restrictive_forms(&mut self) {
-        let mut forms = std::mem::take(&mut self.job_order.lost_forms);
-        let restrictive = self.job_order.restrictive.get_mut();
-        forms.extend(restrictive.since(0));
-        restrictive.0.clear();
-        for form in forms {
-            self.test_restrictive_form(form);
+    /// The check of the file has ended. It is a sign when it took a value that Go
+    /// computes without a constraint here (`JobOrder::late_constraints`).
+    pub fn end_late_constraints(&mut self) {
+        let late = std::mem::take(self.job_order.late_constraints.get_mut());
+        for t in late.since(0) {
+            if self.constraint_decides(t) {
+                self.first_decides();
+            }
         }
     }
 

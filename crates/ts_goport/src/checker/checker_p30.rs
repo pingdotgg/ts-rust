@@ -915,8 +915,8 @@ impl Checker {
     #[inline]
     pub fn get_base_constraint_of_type(&mut self, t: TypeId) -> TypeId {
         if t.flags().intersects(BASE_CONSTRAINT_FLAGS) {
-            let resolved = self.get(t.as_constrained_type().resolved_base_constraint());
-            if resolved.is_some() && !self.is_constraint_noted(t) {
+            let (resolved, is_late) = self.known_base_constraint(t);
+            if resolved.is_some() && !is_late && !self.is_constraint_noted(t) {
                 if resolved != self.no_constraint_type && resolved != self.circular_constraint_type
                 {
                     return resolved;
@@ -969,8 +969,8 @@ impl Checker {
         if !has_base_constraint(t) {
             return (t, false);
         }
-        let known = self.get(t.resolved_base_constraint());
-        if known.is_some() && !self.is_constraint_noted(t) {
+        let (known, is_late) = self.known_base_constraint(t);
+        if known.is_some() && !is_late && !self.is_constraint_noted(t) {
             return (known, false);
         }
         let mut chain = ConstraintChain {
@@ -1008,6 +1008,25 @@ impl Checker {
         }
     }
 
+    /// `get` of the base constraint of `t`, and if Go does not have this one here:
+    /// it comes from a constraint of a conditional type that this job does not get
+    /// (`Checker::is_late`). Then the job computes its own one.
+    #[inline(always)]
+    pub(super) fn known_base_constraint(&self, t: TypeId) -> (TypeId, bool) {
+        let slot = t.resolved_base_constraint();
+        let mut is_late = false;
+        let known = slot.look(self, |id| {
+            is_late = self.is_late(id.get().asks);
+            if !is_late {
+                self.read_cost(slot.code(), id);
+            }
+        });
+        match known {
+            Some(known) if known.is_some() => (known, is_late),
+            _ => (self.get(slot), false),
+        }
+    }
+
     /// Does this job note that it reads the base constraint of `t`, which is
     /// known?
     #[inline]
@@ -1041,15 +1060,15 @@ impl Checker {
         let level = chain.stack.len();
         if let Some((index, own)) = self.job_order.constraints.find(t) {
             // The note does not say what its value has read.
-            let _ = self.get(t.resolved_base_constraint());
+            let _ = self.known_base_constraint(t);
             let deepest = level + usize::from(own.depth);
             chain.deepest = chain.deepest.max(deepest);
             chain.needs_order |=
                 index < chain.first_note && (own.needs_order || deepest >= TESTED_LEVEL);
             return own.constraint;
         }
-        let known = self.get(t.resolved_base_constraint());
-        if known.is_some() {
+        let (known, is_late) = self.known_base_constraint(t);
+        if known.is_some() && !is_late {
             let depth = t.base_constraint_depth();
             let deepest = level + usize::from(depth);
             if deepest < TESTED_LEVEL && !self.job_order.has_own_constraints
@@ -1064,11 +1083,12 @@ impl Checker {
                 return known;
             }
         }
-        // A known value is made again only for its stack: it is in no cycle.
         let frame = known
             .is_nil()
             .then(|| self.begin_fact(t.resolved_base_constraint()));
-        if known.is_nil()
+        // A value that is made again only for its stack is in no cycle.
+        let is_new = known.is_nil() || is_late;
+        if is_new
             && !self.push_type_resolution(
                 TypeSystemEntity::Type(t),
                 TypeSystemPropertyName::RESOLVED_BASE_CONSTRAINT,
@@ -1082,9 +1102,7 @@ impl Checker {
         let mut constraint = self.base_constraint_from_next(t, chain);
         let depth = chain.deepest - level;
         chain.deepest = chain.deepest.max(deepest);
-        let is_for_job = constraint != known && (chain.needs_order || level > 0 && depth >= CUT);
-        chain.needs_order |= needs_order;
-        if known.is_nil() && !self.pop_type_resolution() {
+        if is_new && !self.pop_type_resolution() {
             if t.flags().intersects(TypeFlags::TYPE_PARAMETER) {
                 let error_node = self.get_constraint_declaration(t);
                 if error_node.is_some() {
@@ -1115,6 +1133,9 @@ impl Checker {
             }
             constraint = self.circular_constraint_type;
         }
+        chain.needs_order |= is_late && constraint != known;
+        let is_for_job = constraint != known && (chain.needs_order || level > 0 && depth >= CUT);
+        chain.needs_order |= needs_order;
         if self.shared_rules.depth {
             // A call can hide this run from the stack of resolutions, and then
             // `t` is asked for inside of itself. Go keeps the value of the inner
@@ -1141,8 +1162,12 @@ impl Checker {
             self.never_final();
         }
         let slot = t.resolved_base_constraint();
-        let result = if self.get(slot).is_nil() {
+        let (faster, is_late) = self.known_base_constraint(t);
+        let result = if faster.is_nil() {
             self.finish(frame, slot, constraint)
+        } else if is_late {
+            self.end(frame);
+            faster
         } else {
             self.end_known(frame, slot)
         };
@@ -1151,9 +1176,11 @@ impl Checker {
         }
         if self.shared_rules.depth
             && result != constraint
-            && usize::from(t.base_constraint_depth()) >= CUT
+            && (is_late || usize::from(t.base_constraint_depth()) >= CUT)
         {
-            // Another thread was faster. Its chain was cut, and this one was not.
+            // Another thread was faster. It has asked in another order, or its
+            // chain was cut, and this one was not.
+            self.note_constraint(t, constraint, depth, true);
             chain.needs_order = true;
             return constraint;
         }
@@ -1180,7 +1207,7 @@ impl Checker {
         if self.shared_rules.alone {
             return;
         }
-        let mut known = self.get(t.resolved_base_constraint());
+        let (mut known, _) = self.known_base_constraint(t);
         // PERF: a trial in a trial would make each level cost twice.
         if known.is_nil()
             && self.has_frames()
