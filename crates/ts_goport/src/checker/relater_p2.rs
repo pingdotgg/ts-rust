@@ -2473,8 +2473,13 @@ impl Checker {
                 if !read.contains(&(asked, i)) {
                     read.push((asked, i));
                 }
-                // Go asks for their variances here when it has no result.
-                if let Some(symbol) = Self::generic_of(source, target) {
+                // Go asks for their variances here when it has no result. When this job does
+                // not know them, the comparison computes them next, and until then the two
+                // types are no markers (`is_marker_in_store`).
+                if let Some(symbol) = Self::generic_of(source, target)
+                    && (result != RelationComparisonResult::NONE
+                        || !(self.get(self.find_variance_links(symbol).variances())).is_nil())
+                {
                     self.sees_variances(symbol);
                 }
                 return result;
