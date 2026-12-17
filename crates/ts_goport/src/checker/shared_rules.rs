@@ -509,6 +509,9 @@ impl Relater {
 /// How many comparisons a test of variances makes at most, and how many more than
 /// the variances themselves have taken.
 const TEST_SIZE: i32 = 20_000;
+/// PERF: how many comparisons follow the first open question of a comparison. The
+/// benchmark projects have less than 7,000.
+const MOST_IN_DOUBT: i32 = 20_000;
 const MORE_THAN_VARIANCES: u32 = 1_000;
 
 impl Doubt {
@@ -1068,6 +1071,10 @@ impl Checker {
         if error_node.is_some() && others.any(|it| (it.answer == Ternary::FALSE) != fails) {
             self.order_shows();
         }
+        if is_settled {
+            let variances_before = r.borrow().variances_before;
+            self.note_settled(variances_before);
+        }
         {
             let rb = &mut *r.borrow_mut();
             (rb.overflow, rb.doubt) = (false, None);
@@ -1209,10 +1216,26 @@ impl Checker {
     pub fn open_doubt(&mut self, r: &mut Relater) {
         if self.has_frames() {
             r.questions += 1;
+            self.limit_doubt(r);
             r.doubt.get_or_insert_default().has_unsure = true;
             self.unsettled.get_or_insert_default();
         } else {
             self.first_decides();
+        }
+    }
+
+    /// The relater `r` has its first question. In another order than the one of Go
+    /// the comparison can look at many more types: two generic types with a member
+    /// of their own type took 20 seconds. So it ends after some of them, and the file
+    /// is checked again.
+    fn limit_doubt(&self, r: &mut Relater) {
+        if r.doubt.is_none() {
+            let most = if self.is_checked_again() {
+                MOST_IN_DOUBT / 10
+            } else {
+                MOST_IN_DOUBT
+            };
+            r.relation_count = r.relation_count.min(most);
         }
     }
 
@@ -1249,6 +1272,7 @@ impl Checker {
     fn open_own_doubt(&mut self, r: &mut Relater, is_nested: bool) {
         if self.has_frames() {
             r.questions += 1;
+            self.limit_doubt(r);
             let doubt = r.doubt.get_or_insert_default();
             doubt.has_own = true;
             doubt.has_own_yes |= is_nested;

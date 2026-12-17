@@ -769,7 +769,11 @@ impl Checker {
             let mut rb = r.borrow_mut();
             if rb.relation_count <= 0 {
                 rb.overflow = true;
-                if !rb.fails_test() {
+                let is_test = rb.fails_test();
+                if !is_test && rb.doubt.is_some() {
+                    // `Checker::limit_doubt`.
+                    self.first_decides();
+                } else if !is_test {
                     self.reach_limit();
                 }
                 return Ternary::FALSE;

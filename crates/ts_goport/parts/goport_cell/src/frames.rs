@@ -683,6 +683,10 @@ impl<P: Copy + PartialEq> Frames<P> {
                 .all(|made| made.value == 0 || made.low != FINAL),
             "a final value is in the list"
         );
+        debug_assert!(
+            self.waits_since(running.older as usize) == FINAL,
+            "a value waits that was made in a final one"
+        );
         running
     }
 
@@ -1106,6 +1110,16 @@ impl<P: Copy + PartialEq> Frames<P> {
         let ready = self.privates.iter();
         let ready = ready.filter(|made| made.value != 0 && !made.unfinished);
         ready.map(|made| (made.place, made.value))
+    }
+
+    /// What the private values wait for that were made after the first `older`
+    /// ones: the start of the oldest such computation, or `FINAL`. A value that
+    /// is never final waits for nothing.
+    #[must_use]
+    pub fn waits_since(&self, older: usize) -> Time {
+        let made = self.privates.get(older..).unwrap_or_default().iter();
+        let waits = made.filter(|made| made.value != 0 && made.low != 0 && !made.unfinished);
+        waits.map(|made| made.low).min().unwrap_or(FINAL)
     }
 
     /// False when `get` finds nothing. The answer takes a few instructions.

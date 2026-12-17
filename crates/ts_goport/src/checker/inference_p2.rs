@@ -684,6 +684,7 @@ impl Checker {
             rb.relation_count = (16_000_000 - relation_size) / 8;
             rb.flags_before = self.reliability_flags;
             rb.work_before = self.job_order.work;
+            rb.variances_before = self.variance_group.len();
         }
         self.trace_unions_or_intersections_too_large(&r, normalized_source, normalized_target);
         let result = self.recursive_type_related_to(
@@ -694,7 +695,8 @@ impl Checker {
             IntersectionState::NONE,
             RecursionFlags::BOTH,
         );
-        if r.borrow().doubt.is_some() {
+        let has_doubt = r.borrow().doubt.is_some();
+        if has_doubt {
             self.settle_doubt(&r, source, target, Node::NIL, None, result);
         }
         let (overflow, has_error_chain) = {
@@ -730,7 +732,9 @@ impl Checker {
                     ],
                 );
             }
-            self.reach_limit();
+            if !has_doubt {
+                self.reach_limit();
+            }
             let source_string = self.type_to_string(source);
             let target_string = self.type_to_string(target);
             let diagnostic = new_diagnostic_for_node(
