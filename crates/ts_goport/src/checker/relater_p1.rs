@@ -580,7 +580,7 @@ impl Relation {
         if let Some((again, first)) = &mut self.again
             && *again == key
         {
-            *first = result;
+            *first = without_maker(RelationComparisonResult(value_of(result.0)));
             return result;
         }
         if let Some(store) = self.store.get() {
