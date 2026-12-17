@@ -919,17 +919,35 @@ impl Checker {
         }
     }
 
-    /// Rule `type_order`: is `source` the older one of two forms of `T[K]`? The
-    /// form of an expression has `AccessFlags::INCLUDE_UNDEFINED` with
-    /// `noUncheckedIndexedAccess`, the one of a type node does not. Each is a
-    /// subtype of the other, so a union keeps the one that Go made first.
-    pub fn is_older_form(&self, source: TypeId, target: TypeId) -> bool {
-        if !self.shared_rules.type_order
-            || source.kind() != TypeKind::IndexedAccess
-            || target.kind() != TypeKind::IndexedAccess
-            || source.object_type() != target.object_type()
-            || source.index_type() != target.index_type()
-        {
+    /// Rule `type_order`: `source` is a subtype of `target`. Is it the older one of
+    /// two types that are subtypes of each other? A union keeps the one that Go made
+    /// first.
+    /// - Two forms of `T[K]`. The form of an expression has
+    ///   `AccessFlags::INCLUDE_UNDEFINED` with `noUncheckedIndexedAccess`, the one of
+    ///   a type node does not.
+    /// - Two types of one object literal, of which one is fresh. In
+    ///   `do { x = c() ? f(x) : {} } while (c())` the walk of the loop checks the
+    ///   literal and widens its type. The check of the statement makes a fresh type
+    ///   later. The order of the types in the union says nothing about that
+    ///   (`compare_made_types`).
+    pub fn is_older_form(&mut self, source: TypeId, target: TypeId) -> bool {
+        if !self.shared_rules.type_order || source.kind() != target.kind() {
+            return false;
+        }
+        let is_fresh = |t: TypeId| t.object_flags().intersects(ObjectFlags::FRESH_LITERAL);
+        let are_forms = match source.kind() {
+            TypeKind::IndexedAccess => {
+                source.object_type() == target.object_type()
+                    && source.index_type() == target.index_type()
+            }
+            TypeKind::Object => {
+                source.symbol() == target.symbol()
+                    && is_fresh(source) != is_fresh(target)
+                    && self.is_type_strict_subtype_of(target, source)
+            }
+            _ => false,
+        };
+        if !are_forms {
             return false;
         }
         let is_newer = self.is_newer(source, target, Order::OfJob);

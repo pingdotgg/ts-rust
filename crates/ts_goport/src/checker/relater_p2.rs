@@ -1482,6 +1482,9 @@ impl Checker {
                 let type_with_super = self.create_marker_type(symbol, tp, marker_super_type);
                 let type_with_sub = self.create_marker_type(symbol, tp, marker_sub_type);
                 let mut is_assignable = |c: &mut Self, source, target| {
+                    if c.tests_variances() {
+                        c.forget_result(source, target);
+                    }
                     c.open_variances.order = order.filter(|_| c.has_frames());
                     let is_assignable = c.is_type_assignable_to(source, target);
                     c.open_variances.order = None;
@@ -2154,6 +2157,20 @@ impl Checker {
     /// is for a checker that has found nothing.
     pub(super) fn tests_variances(&self) -> bool {
         self.open_variances.is_round
+    }
+
+    /// A round of a proof compares two marker types. For `Repo<A, B>` they have the
+    /// same key as `Repo<B, MARKER>`, and with the known variances of `Repo` another
+    /// comparison can have its result. That is what the round has to prove.
+    fn forget_result(&mut self, source: TypeId, target: TypeId) {
+        let kind = RelationKind::Assignable;
+        let state = IntersectionState::NONE;
+        let (key, _) = self.get_relation_key(source, target, state, false, false);
+        self.open_variances.results.remove(&key);
+        let is_public = self.relation_of(kind).borrow().get(key) != RelationComparisonResult::NONE;
+        if !is_public && self.related(kind, key) != RelationComparisonResult::NONE {
+            self.set_unfinished(Related(kind, key), RelationComparisonResult::NONE);
+        }
     }
 
     /// Runs a test and forgets all that it did. Go does not make it, so its
