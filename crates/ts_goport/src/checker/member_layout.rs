@@ -9,19 +9,21 @@
 //! `lazy_properties_of_type` none. Every other type has its table and its
 //! property list.
 //!
-//! PORT: a type without a mapper and without bases also has the declared table
-//! and a list, when no merge can change the table any more
-//! (`Checker::merge_can_follow`). Its members are the declared ones.
+//! PORT: a class or an interface without type parameters and without bases also
+//! has the declared table and a list, when no merge can change the table any
+//! more (`Checker::merge_can_follow`). Its members are the declared ones.
 //!
 //! All reads and writes of the two fields go through this file.
 
 use crate::prelude::*;
 use goport_cell::fact::Fact;
+use goport_cell::heap::raw;
 use goport_cell::list::{Column, Scalar, Slots, Word};
 use goport_cell::map::{HashIndex, hash_words};
 use goport_cell::shared::HandleSet;
 use goport_cell::small::{SmallVec, smallvec};
 use goport_cell::store_only::StoreOnly;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// The places of the two fields of `ResolvedMembers`. With `has_lazy_members` the
@@ -31,15 +33,15 @@ const PROPERTIES: usize = 44;
 
 goport_cell::heap_struct! {
     /// The names and places of the members. Nothing in it is of one
-    /// instantiation, and no field changes after the layout was made.
+    /// instantiation. After it was made, it only gets more `PLAIN` bits.
     // Go: checker/types.go:1323 MemberLayout
     pub struct MemberLayout: (goport_cell::table::BYTES + 8) {
         // At 0: `members`.
-        /// For each base type the place of its first member. The members of a
-        /// base follow those of the base before it, and the declared members
-        /// are first.
+        /// Where each member is from: the number of its base type + 1 from bit
+        /// `BASE` on, or 0 for a declared member. Then the place that it has in
+        /// the layout of that base, and `PLAIN`.
         // PORT: Go `baseIndices` has the number of the base for each member.
-        base_starts, set_base_starts: List<u32> = goport_cell::table::BYTES;
+        origins, set_origins: Slots<u32> = goport_cell::table::BYTES;
         /// `Checker::member_layout_key`. Nil when the layout is of one type.
         key, set_key: List<u32> = goport_cell::table::BYTES + 4;
     }
@@ -48,8 +50,9 @@ goport_cell::heap_struct! {
     // Go: checker/types.go:1316 LazyState
     pub struct LazyMembers: (16) [
         /// The members in the order of the layout. A slot is nil until its
-        /// member is made, and does not change after that. A checker of a
-        /// store also makes members of types of the others.
+        /// member is made, and does not change after that. The one of a `PLAIN`
+        /// member can stay nil. A checker of a store also makes members of types
+        /// of the others.
         slots: Slots<SymbolId> = 12;
     ] {
         layout, set_layout: MemberLayout = 0;
@@ -59,6 +62,23 @@ goport_cell::heap_struct! {
         base_types, set_base_types: List<TypeId> = 8;
     }
 }
+
+goport_cell::heap_bits! {
+    ResolvedMembers at 22:
+    /// PORT: no Go field. `resolve_object_type_members` runs for the type.
+    is_in_work, set_is_in_work = 12;
+}
+
+/// The bit of `MemberLayout::origins` for a member that is the declared symbol in
+/// each type with the layout: the source of the symbol has no type parameters, or
+/// only `this`, which the declaration does not use.
+// PERF: such a member needs no slot. Most members of the DOM types are PLAIN.
+const PLAIN: u32 = 1;
+const BASE: u32 = 22;
+/// The place is not known, or it is too large: the name tells the member.
+const ANY_PLACE: u32 = (1 << (BASE - 1)) - 1;
+/// This base type or a later one.
+const LAST_BASE: u32 = (1 << (32 - BASE)) - 1;
 
 /// The properties of a type in the order of Go `getPropertiesOfType`. The
 /// members of a type with lazy members are made one by one, by
@@ -140,13 +160,14 @@ impl From<List<SymbolId>> for Properties {
 type Instances = FxHashMap<SymbolId, Vec<SymbolId>>;
 
 /// The layouts of one checker (Go `memberLayoutCache`), and the reused
-/// buffers of `create_member_layout`.
+/// buffers of `join_members`.
 #[derive(Default)]
 pub struct MemberLayouts {
     by_key: HashIndex,
-    /// In a store, instead of `by_key` and `instances`.
+    /// In a store, instead of `by_key`, `instances` and `asks_bases`.
     store: StoreOnly<Arc<StoreLayouts>>,
     instances: Instances,
+    asks_bases: bool,
     scratch: LayoutScratch,
     /// The symbols with members that another symbol has too
     /// (`Checker::mark_shared_members`).
@@ -158,6 +179,8 @@ struct StoreLayouts {
     by_key: HandleSet<MemberLayout>,
     /// For a merge of any checker.
     instances: Mutex<Instances>,
+    /// `MemberLayouts::ask_bases`.
+    asks_bases: AtomicBool,
 }
 
 /// Go `layoutMembers` and `layoutBaseIndices`.
@@ -165,7 +188,7 @@ struct StoreLayouts {
 struct LayoutScratch {
     symbols: Vec<SymbolId>,
     names: ClearMap<Name, ()>,
-    base_starts: Vec<u32>,
+    origins: Vec<u32>,
 }
 
 impl MemberLayouts {
@@ -174,6 +197,7 @@ impl MemberLayouts {
         let store = || StoreLayouts {
             by_key: HandleSet::shared(),
             instances: Mutex::default(),
+            asks_bases: AtomicBool::new(false),
         };
         Self {
             store: StoreOnly::new(shared, || Arc::new(store())),
@@ -198,6 +222,25 @@ impl MemberLayouts {
                 run(&mut instances.unwrap_or_else(PoisonError::into_inner))
             }
             None => run(&mut self.instances),
+        }
+    }
+
+    #[inline]
+    fn asks_bases(&self) -> bool {
+        match self.store.get() {
+            Some(store) => store.asks_bases.load(Relaxed),
+            None => self.asks_bases,
+        }
+    }
+
+    /// A type is resolved once more inside of its own resolve. In the end it can
+    /// get other members than those that the types see which have it as a base
+    /// and are resolved in between. So each type asks its bases from now on.
+    #[cold]
+    fn ask_bases(&mut self) {
+        match self.store.get() {
+            Some(store) => store.asks_bases.store(true, Relaxed),
+            None => self.asks_bases = true,
         }
     }
 
@@ -234,13 +277,11 @@ impl MemberLayout {
         SymbolTable::from_bits(self.bits())
     }
 
-    /// The number of the base type that member `i` is from, and the number of
-    /// the member among those from that base. None for a declared member.
-    #[inline]
-    fn base_of(self, i: usize) -> Option<(usize, usize)> {
-        let starts = self.base_starts();
-        let base = starts.iter().rposition(|&start| start as usize <= i)?;
-        Some((base, i - starts[base] as usize))
+    /// Member `i` is a `PLAIN` one.
+    fn set_plain(self, i: usize) {
+        // Other checkers of a store can do the same now.
+        let origins = self.origins().to_bits();
+        raw::or32(origins, List::<u32>::FIRST + i * 4, PLAIN);
     }
 }
 
@@ -402,11 +443,16 @@ impl Checker {
         if n == 0 {
             return List::NIL;
         }
+        let slots = self.member_slots(lazy);
         let mut has_all = true;
         for i in 0..n {
-            has_all &= self.lazy_member_at(lazy, i).is_some();
+            let mut member = slots.get(i);
+            if member.is_nil() {
+                member = self.make_lazy_member(lazy, i);
+                member = self.keep_member(lazy, i, member);
+            }
+            has_all &= member.is_some();
         }
-        let slots = lazy.slots().plain();
         if !has_all {
             // A base has lost a member in a circle.
             let made = (0..n).map(|i| slots.get(i));
@@ -463,70 +509,95 @@ impl Checker {
         self.make_lazy_member(lazy, i)
     }
 
+    /// Member number `i`, when its slot is nil.
     #[inline(never)]
     fn make_lazy_member(&mut self, lazy: LazyMembers, i: usize) -> SymbolId {
         let layout = lazy.layout();
         let symbol = layout.members().symbol_at(i);
-        let member = match layout.base_of(i) {
-            None if lazy.mapper().is_nil() => symbol,
-            None => {
-                let source = TypeId::from_bits(layout.key()[0]);
-                self.instantiate_member(source, symbol, lazy.mapper())
+        let origin = layout.origins().get(i);
+        let is_declared = origin >> BASE == 0;
+        if origin & PLAIN != 0 && (is_declared || !self.member_layouts.asks_bases()) {
+            return symbol;
+        }
+        let member = if is_declared {
+            let mapper = lazy.mapper();
+            if mapper.is_nil() {
+                return symbol;
             }
-            Some((base, place)) => {
-                let name = layout.members().name_at(i);
-                self.inherited_member(lazy.base_types()[base], name, symbol, place as u32)
+            let source = TypeId::from_bits(layout.key()[0]);
+            let member = self.instantiate_member(source, symbol, mapper);
+            // The first time is as in Go: it gives the symbol its id.
+            if member == symbol
+                && mapper.maps_this_only()
+                && self.is_thisless(symbol)
+                && !self.merge_can_follow(source.symbol())
+            {
+                layout.set_plain(i);
+            }
+            member
+        } else {
+            let base = (origin >> BASE) as usize - 1;
+            let place = origin >> 1 & ANY_PLACE;
+            let name = layout.members().name_at(i);
+            let known = lazy.base_types()[base].known_members().lazy_members();
+            // The base can have another layout than when this one was made.
+            if known.layout().members().get_at(place, name) == symbol {
+                let place = place as usize;
+                let member = self.lazy_member_at(known, place);
+                if known.layout().origins().get(place) & PLAIN != 0 {
+                    layout.set_plain(i);
+                }
+                member
+            } else {
+                self.inherited_member(lazy.base_types(), base, name)
             }
         };
-        if !self.links.is_shared() {
-            // The work above can come to this member again and make it. As in
-            // Go, the last one to end wins.
-            self.member_slots(lazy).set(i, member);
-            return member;
-        }
-        if member.is_nil() {
-            return member;
-        }
-        // Another checker can make the same member now.
-        self.member_slots(lazy).publish(i, member)
+        self.keep_member(lazy, i, member)
     }
 
-    /// `get_property_of_type(t, name)` for a base `t` of a type whose layout
-    /// has `symbol` with this name. The layout of `t` has it at `place`, or
-    /// later when the type declares members that `t` has too.
-    // PERF: a type that makes an inherited member asks each base in the chain.
-    #[inline(always)]
-    fn inherited_member(
-        &mut self,
-        t: TypeId,
-        name: Name,
-        symbol: SymbolId,
-        place: u32,
-    ) -> SymbolId {
-        if t.object_flags()
-            .intersects(ObjectFlags::CLASS_OR_INTERFACE | ObjectFlags::REFERENCE)
-            && t.flags().intersects(TypeFlags::OBJECT)
-            && !t.symbol().flags().intersects(SymbolFlags::VALUE_MODULE)
-        {
-            let resolved = t.known_members();
-            if resolved.is_some() {
-                let members = resolved.layout_members();
-                for i in place..place + 4 {
-                    if members.get_at(i, name) == symbol {
-                        return self.member_at(resolved, i, symbol);
-                    }
+    /// `get_property_of_type` for the base type with this number (`LAST_BASE`).
+    fn inherited_member(&mut self, base_types: List<TypeId>, base: usize, name: Name) -> SymbolId {
+        let mut member = self.get_property_of_type(base_types[base], name);
+        if base + 1 == LAST_BASE as usize {
+            for &base_type in &base_types[base + 1..] {
+                if member.is_nil() {
+                    member = self.get_property_of_type(base_type, name);
                 }
             }
         }
-        self.get_property_of_type(t, name)
+        member
+    }
+
+    /// Puts member number `i` into its slot. Returns the one that it then has.
+    #[inline]
+    fn keep_member(&self, lazy: LazyMembers, i: usize, member: SymbolId) -> SymbolId {
+        let slots = self.member_slots(lazy);
+        if !self.links.is_shared() {
+            // The work for a member can come to the same member again and make
+            // it. As in Go, the last one to end wins.
+            slots.set(i, member);
+            return member;
+        }
+        let known = slots.get(i);
+        if known.is_some() || member.is_nil() {
+            return known;
+        }
+        // Another checker can make the same member now.
+        slots.publish(i, member)
     }
 
     /// The slots of `lazy`, made when there are none.
+    #[inline]
     fn member_slots(&self, lazy: LazyMembers) -> Slots<SymbolId> {
         let slots = lazy.slots().plain();
         if slots.is_some() {
             return slots;
         }
+        self.new_member_slots(lazy)
+    }
+
+    #[inline(never)]
+    fn new_member_slots(&self, lazy: LazyMembers) -> Slots<SymbolId> {
         let new = Slots::new(&self.heap, lazy.layout().members().len());
         lazy.slots().put(new, self.links.is_shared())
     }
@@ -580,6 +651,7 @@ impl Checker {
 
 /// Is `symbol` the result of a merge? A late bound symbol is not, and no
 /// merge changes it after its late binding.
+#[inline]
 fn can_change_in_place(symbol: SymbolId) -> bool {
     symbol.flags().intersects(SymbolFlags::TRANSIENT)
         && !symbol.check_flags().intersects(CheckFlags::LATE)
@@ -608,6 +680,32 @@ const FEW_OBJECT_TYPES: usize = 32;
 
 // The parts of `resolve_object_type_members`.
 impl Checker {
+    /// Its first call. True when the type is resolved once more inside of its own
+    /// resolve.
+    #[inline]
+    pub(super) fn begin_object_type(&mut self, resolved: ResolvedMembers) -> bool {
+        let is_nested = if self.has_frames() {
+            self.in_itself_since().is_some()
+        } else {
+            resolved.is_in_work()
+        };
+        if is_nested {
+            self.member_layouts.ask_bases();
+        }
+        resolved.set_is_in_work(true);
+        is_nested
+    }
+
+    /// Its last call, with the result of `begin_object_type`.
+    #[inline]
+    pub(super) fn end_object_type(&self, resolved: ResolvedMembers, is_nested: bool) {
+        resolved.set_is_in_work(is_nested);
+        if is_nested && !self.has_frames() {
+            // Who has read a member of the outer one gets another symbol now.
+            goport_cell::lazy::change();
+        }
+    }
+
     /// The base types of `t`, with the type arguments and the `this` type of
     /// `t`. The members of `t` that are declared are there from now on, because
     /// the base types can ask for them. `set_object_type_members` ends that.
@@ -653,6 +751,8 @@ impl Checker {
     /// `resolved` gets its lazy members, with those that were asked for since
     /// `open_object_type`.
     // Go: checker/checker.go:19795 propagateResolvedDeclaredMembers
+    // PERF: out of line, so a type without an end needs less of the stack.
+    #[inline(never)]
     pub(super) fn set_object_type_members(
         &mut self,
         resolved: ResolvedMembers,
@@ -673,19 +773,23 @@ impl Checker {
                     None => self.deep_object_types.remove(&resolving.t),
                 };
             }
-            let slots = self.member_slots(lazy);
             for (name, member) in resolving.resolved_members {
-                let Some(i) = layout.members().position(name) else {
-                    continue;
-                };
-                if self.links.is_shared() {
-                    let _ = slots.publish(i, member);
-                } else {
-                    slots.set(i, member);
+                if let Some(i) = layout.members().position(name) {
+                    self.keep_member(lazy, i, member);
                 }
             }
         }
         resolved.set_lazy_members(lazy);
+    }
+
+    /// The last entry of `resolving_object_types` with `t`.
+    #[inline]
+    fn resolving_place(&self, t: TypeId) -> Option<usize> {
+        self.deep_object_types.get(&t).copied().or_else(|| {
+            let entries = &self.resolving_object_types;
+            let few = &entries[..entries.len().min(FEW_OBJECT_TYPES)];
+            few.iter().rposition(|entry| entry.t == t)
+        })
     }
 
     /// We allow accessing declared members of a class or interface while building its member layout. This
@@ -699,13 +803,7 @@ impl Checker {
         t: TypeId,
         name: TableKey<'_>,
     ) -> SymbolId {
-        let deep = self.deep_object_types.get(&t).copied();
-        let place = deep.or_else(|| {
-            let entries = &self.resolving_object_types;
-            let few = &entries[..entries.len().min(FEW_OBJECT_TYPES)];
-            few.iter().rposition(|entry| entry.t == t)
-        });
-        let Some(place) = place else {
+        let Some(place) = self.resolving_place(t) else {
             return SymbolId::NIL;
         };
         if self.get(Members(t)).is_some() {
@@ -772,7 +870,7 @@ impl Checker {
         base_types: List<TypeId>,
     ) -> MemberLayout {
         if !t.object_flags().intersects(ObjectFlags::REFERENCE) {
-            return self.create_member_layout(declared, base_types);
+            return self.create_member_layout(declared, base_types, true /*hasNoMapper*/);
         }
         let key = self.member_layout_key(source, declared, base_types);
         let hash = hash_words(key.iter().copied());
@@ -781,7 +879,7 @@ impl Checker {
             return found;
         }
         let reads = self.unfinished_reads();
-        let layout = self.create_member_layout(declared, base_types);
+        let layout = self.create_member_layout(declared, base_types, false /*hasNoMapper*/);
         layout.set_key(self.list(&key));
         if self.has_frames() && reads != self.unfinished_reads() {
             // A base is not complete yet. No other type gets this layout.
@@ -798,9 +896,13 @@ impl Checker {
         base_types: List<TypeId>,
     ) -> SmallVec<[u32; 8]> {
         // Late binding may add new declared members, so include the declared member count in the key.
-        // PORT: and the table, because two threads of a store can make one each.
-        let mut key: SmallVec<[u32; 8]> =
-            smallvec![source.bits(), declared.bits(), declared.len() as u32];
+        // PORT: a late member can also take the place of an early one. Then the count stays, and Go
+        // keeps the layout with the early one. In a store who reads the early table reaches a limit, but
+        // two threads can make a table each, with their own late symbols. So there it is in the key.
+        let mut key: SmallVec<[u32; 8]> = smallvec![source.bits(), declared.len() as u32];
+        if self.has_frames() {
+            key.push(declared.bits());
+        }
         for base_type in base_types {
             key.push(
                 if base_type.object_flags().intersects(ObjectFlags::REFERENCE) {
@@ -822,20 +924,53 @@ impl Checker {
         &mut self,
         declared: SymbolTable,
         base_types: List<TypeId>,
+        has_no_mapper: bool,
     ) -> MemberLayout {
-        // A base can need a layout, too. That one uses new buffers.
+        // PERF: a base can need a layout, too. So a type without an end needs less
+        // of the stack when all of them have their members before the work here.
+        for base_type in base_types {
+            if self.members_so_far(base_type).is_some() {
+                // Go keeps this type without the members that the base gets
+                // later. It has them when it is asked for before the base.
+                self.reach_limit();
+            }
+            self.properties_of_base(base_type);
+        }
+        self.join_members(declared, base_types, has_no_mapper)
+    }
+
+    /// The properties of a base type, not made when the base has a layout.
+    fn properties_of_base(&mut self, base_type: TypeId) -> Properties {
+        if base_type
+            .object_flags()
+            .intersects(ObjectFlags::REFERENCE | ObjectFlags::CLASS_OR_INTERFACE)
+        {
+            self.resolve_structured_type_members(base_type).properties()
+        } else {
+            self.get_properties_of_type(base_type).into()
+        }
+    }
+
+    #[inline(never)]
+    fn join_members(
+        &mut self,
+        declared: SymbolTable,
+        base_types: List<TypeId>,
+        has_no_mapper: bool,
+    ) -> MemberLayout {
         let mut scratch = std::mem::take(&mut self.member_layouts.scratch);
         let LayoutScratch {
             symbols,
             names,
-            base_starts,
+            origins,
         } = &mut scratch;
         symbols.clear();
         names.clear();
-        base_starts.clear();
+        origins.clear();
         for (id, symbol) in declared {
             if self.is_named_member(symbol, &id) {
                 symbols.push(symbol);
+                origins.push(u32::from(has_no_mapper));
             }
         }
         if !base_types.is_empty() {
@@ -843,35 +978,42 @@ impl Checker {
                 names.insert(symbol.name(), ());
             }
         }
-        for base_type in base_types {
-            if self.members_so_far(base_type).is_some() {
-                // Go keeps this type without the members that the base gets
-                // later. It has them when it is asked for before the base.
-                self.reach_limit();
-            }
-            base_starts.push(symbols.len() as u32);
-            let has_layout = base_type
-                .object_flags()
-                .intersects(ObjectFlags::REFERENCE | ObjectFlags::CLASS_OR_INTERFACE);
-            let properties = if has_layout {
-                self.resolve_structured_type_members(base_type).properties()
-            } else {
-                self.get_properties_of_type(base_type).into()
-            };
-            for symbol in properties.declared() {
+        for (base, base_type) in base_types.into_iter().enumerate() {
+            let properties = self.properties_of_base(base_type);
+            let base_layout = properties.lazy.layout();
+            // An intersection makes a new symbol when it is asked for a property,
+            // and a module does not give all that it lists.
+            let gives_declared = base_type.flags().intersects(TypeFlags::OBJECT)
+                && !base_type
+                    .symbol()
+                    .flags()
+                    .intersects(SymbolFlags::VALUE_MODULE);
+            let asks_bases = self.member_layouts.asks_bases();
+            let base = (base as u32 + 1).min(LAST_BASE);
+            for (place, symbol) in properties.declared().enumerate() {
                 let name = symbol.name();
-                if names.get(&name).is_none() && !self.is_static_private_identifier_property(symbol)
+                if names.get(&name).is_some() || self.is_static_private_identifier_property(symbol)
                 {
-                    names.insert(name, ());
-                    symbols.push(symbol);
+                    continue;
                 }
+                names.insert(name, ());
+                symbols.push(symbol);
+                let mut origin = base << BASE | ANY_PLACE << 1;
+                if gives_declared {
+                    let is_plain =
+                        base_layout.is_nil() || base_layout.origins().get(place) & PLAIN != 0;
+                    let place = (place as u32).min(ANY_PLACE);
+                    origin = base << BASE | place << 1 | u32::from(is_plain && !asks_bases);
+                }
+                origins.push(origin);
             }
         }
         let layout = MemberLayout::alloc(&self.heap);
         layout
             .members()
             .fill(&self.heap, symbols.len(), |i| symbols[i]);
-        layout.set_base_starts(self.list(base_starts));
+        let origins: List<u32> = List::new(&self.heap, origins);
+        layout.set_origins(Slots::from_bits(origins.to_bits()));
         self.member_layouts.scratch = scratch;
         layout
     }
@@ -955,6 +1097,7 @@ mod tests {
             case!("mergeAfterResolve", errors),
             case!("lateBindingAfterResolve", errors),
             case!("lateBindingOfSharedMembers", errors),
+            case!("lateMemberOfEarlyLayout", errors),
         ];
         for (name, text, errors) in cases {
             // The option lines at the top are not a part of the file, and the
@@ -1095,6 +1238,21 @@ type T1 = Derived<string>;
             assert_eq!(c.get_properties(members).len(), 3);
             assert_eq!(c.symbol_count, count + 2);
         });
+    }
+
+    /// A comparison resolves `T12` once more inside of its own resolve. Then `T12`
+    /// has a new `d`, and the comparison reads that one. Go makes 59 symbols.
+    #[test]
+    fn a_nested_resolve_gives_new_members() {
+        let count = |text: &str| {
+            with_diagnostics_of_a(&[("a.ts", text.into())], OPTIONS, |c, _, _| c.symbol_count)
+        };
+        let nested = count(
+            "interface T9<A> { d; a: A }
+type T11<A> = T9<((A) extends { a: infer X extends T9<any> } ? any : never)>
+interface T12<A extends T12<A>> extends T11<T9<A>> { d }",
+        );
+        assert_eq!(nested - count("export {}"), 59);
     }
 
     /// A type with no type arguments and no bases has the declared table, as
