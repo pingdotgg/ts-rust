@@ -319,12 +319,18 @@ it is not accepted until Theo approves.
   tokens, API and language service data: `SourceFile::caches`), so all of
   it goes with the file. A read of a node does not ask the registry, so a
   thread reads the nodes of a freeable file only while a holder lives. Two
-  guards help: a thread that reads a freeable file pins it until the next
-  pin release (`release_file_version_pins`: when a `ReleasedProgram` drops,
-  and after the answer when a lease ends) or its own end, and the memory of
-  a dead file stays until the second pin release after its death. A read
-  of a dead file by its id panics ("file version N is released"). File ids
-  are never used again.
+  guards help: a thread that reads a freeable file pins it, and the memory of
+  a dead file stays until the second pin release after its death
+  (`end_pin_epoch`: when a `ReleasedProgram` drops, and after the answer when
+  a lease or a parse for auto-import ends). A pin release drops only the pins
+  of the files that are in no live program (`Pin::is_old`), so an edit in one
+  project does not make the next one pin its files again. A read of a dead
+  file by its id panics ("file version N is released"). File ids are never
+  used again.
+  The nodes of a freeable file get their ids from the file (`node.rs`
+  `FileIds`), in runs of 64, on first use as in a static file. The nodes of a
+  new version of an open file get them at once. The runs come back with the
+  memory of the file.
   `GOPORT_FREE_FILE_VERSIONS=0` makes all files static, and `=1` makes
   later parses freeable in any process (`goport_multiprog`).
 - Parses that watch mode keeps (not in Go, for time). Go `tsc --watch`

@@ -1192,22 +1192,37 @@ pub fn bind_all() {
             .unwrap_or_else(PoisonError::into_inner)
             .take();
         // PERF: a file of `bind_after_parse` is not read again, unless it has
-        // a class for `give_private_name_class_ids`.
-        let mut notes = vec![None; tables.file_id_limit()];
-        for note in std::mem::take(&mut *bound_after_parse()) {
-            if let Some(slot) = notes.get_mut(note.file.file_index()) {
+        // a class for `give_private_name_class_ids`. A file of an earlier
+        // program is read once.
+        let after_parse = std::mem::take(&mut *bound_after_parse());
+        let ids = if after_parse.is_empty() {
+            0
+        } else {
+            tables.file_id_limit()
+        };
+        let mut by_id = vec![None; ids];
+        for note in after_parse {
+            if let Some(slot) = by_id.get_mut(note.file.file_index()) {
                 *slot = Some(note);
             }
         }
-        let note = |file: Node| -> Option<BindNote> { notes[file.file_index()] };
-        let all = || tables.source_files.iter().copied();
-        let new_files: Vec<Node> = all()
-            .filter(|&file| {
-                note(file).map_or_else(|| !source_file_is_bound(file), |n| n.private_names)
-            })
-            .collect();
-        let mut files = new_files.clone();
-        files.retain(|&file| note(file).is_none());
+        let mut new_files = Vec::new();
+        let mut files = Vec::new();
+        let note = |&file: &Node| -> Option<BindNote> {
+            if let Some(&Some(note)) = by_id.get(file.file_index()) {
+                if note.private_names {
+                    new_files.push(file);
+                }
+                return Some(note);
+            }
+            let note = BindNote::known(file);
+            if note.is_none() && !source_file_is_bound(file) {
+                new_files.push(file);
+                files.push(file);
+            }
+            note
+        };
+        let notes: Vec<Option<BindNote>> = tables.source_files.iter().map(note).collect();
         if files.is_empty() && early.is_none() {
             // All are bound.
         } else if program.single_threaded() || cfg!(target_family = "wasm") {
@@ -1228,7 +1243,8 @@ pub fn bind_all() {
             }
         }
         give_private_name_class_ids(&new_files);
-        BoundFiles::of(all().map(|file| note(file).unwrap_or_else(|| BindNote::of(file))))
+        let notes = tables.source_files.iter().zip(notes);
+        BoundFiles::of(notes.map(|(&file, note)| note.unwrap_or_else(|| BindNote::of(file))))
     });
 }
 
@@ -1270,9 +1286,9 @@ pub(crate) fn bound_files() -> BoundFiles {
 /// What the steps after the bind look for in a file.
 // PERF: the thread that binds the file notes it, when the file is in its cache.
 // To read each file again took one thread 2 ms for the 5,000 files of a web app,
-// before the first check.
-#[derive(Clone, Copy)]
-struct BindNote {
+// before the first check. The file keeps it for the program of the next edit.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct BindNote {
     file: Node,
     /// `give_private_name_class_ids` finds a class.
     private_names: bool,
@@ -1283,15 +1299,22 @@ struct BindNote {
 }
 
 impl BindNote {
+    /// The note of a file that an earlier program had.
+    fn known(file: Node) -> Option<Self> {
+        with_go_file(file.file_index(), |data| data.bind_note.get().copied())
+    }
+
     /// The note of a bound file.
     fn of(file: Node) -> Self {
-        BindNote {
-            file,
-            private_names: !file_bind_data(file).private_name_classes.is_empty(),
-            changes_globals: crate::checker::changes_globals(file),
-            is_js: is_source_file_js(file),
-            is_declaration_file: source_file_info(file).is_declaration_file,
-        }
+        with_go_file(file.file_index(), |data| {
+            *data.bind_note.get_or_init(|| BindNote {
+                file,
+                private_names: !file_bind_data(file).private_name_classes.is_empty(),
+                changes_globals: crate::checker::changes_globals(file),
+                is_js: data.is_js(),
+                is_declaration_file: data.is_declaration_file,
+            })
+        })
     }
 }
 
@@ -2181,12 +2204,11 @@ pub struct ReleasedProgram {
 }
 
 impl Drop for ReleasedProgram {
-    // This thread drops its file pins, and the other threads drop theirs at
-    // their next pinned read, so a freeable file of the released program
-    // dies with its other holders (the fields below, the parse cache entry).
-    // The live files are pinned again when they are read.
     fn drop(&mut self) {
-        crate::ast::release_file_version_pins();
+        drop(self.tables.take());
+        crate::ast::end_pin_epoch();
+        // The last holder of the program drops the pins (`ast::DropOldPins`).
+        drop(self.frontend.take());
     }
 }
 

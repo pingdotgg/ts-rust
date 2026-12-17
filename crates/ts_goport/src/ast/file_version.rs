@@ -14,8 +14,10 @@
 //!
 //! A node of a file is in the memory of the file, and a read of the node does
 //! not ask the registry. So a thread reads the nodes of a freeable file only
-//! while a holder of the file lives. As a second guard, the memory of a dead
-//! file stays until the second `release_file_version_pins` after its death.
+//! while a holder of the file lives. Each thread holds the freeable files that
+//! it reads (`Pin`) while they are in a live program. As a second guard, the
+//! memory of a dead file stays until the second pin release (`end_pin_epoch`)
+//! after its death.
 
 use super::node::FileIds;
 use crate::prelude::*;
@@ -59,8 +61,8 @@ pub(super) type FileMemory = (
 /// The memory of the dead files, with the pin epoch of the death.
 static DEAD_MEMORY: Mutex<Vec<(usize, FileMemory)>> = Mutex::new(Vec::new());
 
-/// The number of pin releases (`release_file_version_pins`). A thread whose
-/// pins are from an older epoch drops them at its next pinned read.
+/// The number of pin releases (`end_pin_epoch`). A thread whose pins are from
+/// an older epoch drops the old ones (`Pin::is_old`) at its next pinned read.
 static PIN_EPOCH: AtomicUsize = AtomicUsize::new(0);
 
 /// Set by `project::new_session`: this process runs the language server or
@@ -178,31 +180,52 @@ pub(crate) fn frees_first_parse(path: &str) -> bool {
         && !crate::frontend::bundled::is_bundled(path)
 }
 
+/// How long a parsed file lives.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FileLife {
+    /// Until the process ends.
+    Static,
+    /// Until the drop of its last `Arc`.
+    Freeable,
+    /// As `Freeable`. A checker reads nearly all nodes of the file next: it is
+    /// open in an editor.
+    Edited,
+}
+
 thread_local! {
-    static FREEABLE_PARSE: Cell<bool> = const { Cell::new(false) };
+    static PARSE_LIFE: Cell<FileLife> = const { Cell::new(FileLife::Static) };
 }
 
 /// From `enter_freeable_parse`.
 #[must_use = "a parse is freeable only while the scope lives"]
-pub struct FreeableParseScope(bool);
+pub struct FreeableParseScope(FileLife);
 
 impl Drop for FreeableParseScope {
     fn drop(&mut self) {
-        FREEABLE_PARSE.set(self.0);
+        PARSE_LIFE.set(self.0);
     }
 }
 
 /// The files that this thread parses while the scope lives are freeable.
 /// The parse caches and the parse workers open it for a `freeable_path`.
 pub fn enter_freeable_parse() -> FreeableParseScope {
-    FreeableParseScope(FREEABLE_PARSE.replace(true))
+    FreeableParseScope(PARSE_LIFE.replace(FileLife::Freeable))
 }
 
-/// True while `enter_freeable_parse` is open on this thread. The parse of
-/// such a file leaks nothing.
+/// `enter_freeable_parse` for a file that is open in an editor.
+pub fn enter_edited_parse() -> FreeableParseScope {
+    FreeableParseScope(PARSE_LIFE.replace(FileLife::Edited))
+}
+
+/// The life of a file that this thread parses now. The parse of a freeable
+/// file leaks nothing.
 #[must_use]
-pub fn is_freeable_parse() -> bool {
-    CAN_FREE_FILES && FREEABLE_PARSE.get()
+pub fn parse_life() -> FileLife {
+    if CAN_FREE_FILES {
+        PARSE_LIFE.get()
+    } else {
+        FileLife::Static
+    }
 }
 
 // ── The registry ──────────────────────────────────────────────────────
@@ -217,15 +240,15 @@ pub fn new_file_id() -> usize {
 }
 
 /// Adds the parsed file whose SourceFile node is `root`. `nodes` is from
-/// `NodeFactory::take_file_nodes`. `freeable`: the last holder frees the file,
-/// else it lives until the process ends.
+/// `NodeFactory::take_file_nodes`, and `life` from `NodeFactory::for_file`.
 #[must_use]
 pub fn register_source_file(
     root: Node,
     info: SourceFileInfo,
     nodes: FileNodes,
-    freeable: bool,
+    life: FileLife,
 ) -> Arc<SourceFile> {
+    let freeable = life != FileLife::Static;
     let id = root.file_index();
     let file = Arc::new(SourceFile::new(root, Arc::new(info), nodes, freeable));
     if freeable {
@@ -253,6 +276,14 @@ pub(super) fn note_dead_file(file: usize, memory: FileMemory) {
     lock(&DEAD_MEMORY).push((PIN_EPOCH.load(Ordering::Acquire), memory));
 }
 
+/// `read` on the file of `node`, when that is a live freeable file.
+pub(super) fn with_freeable_file<R>(node: Node, read: impl FnOnce(&SourceFile) -> R) -> Option<R> {
+    let file = node.file_index();
+    let freeable =
+        any_freeable_published() && file != SYNTHETIC_NODE_FILE && static_go_file(file).is_none();
+    freeable.then(|| pinned(file))?.map(|file| read(&file))
+}
+
 /// The static file `file` (a file id), or `None`.
 #[inline]
 #[must_use]
@@ -273,7 +304,7 @@ pub fn try_go_file(file: usize) -> Option<FileRef<SourceFile>> {
     if let Some(file) = static_go_file(file) {
         return Some(FileRef::Static(file));
     }
-    pinned(file).map(FileRef::pinned)
+    pinned(file).map(FileRef::of)
 }
 
 /// The parsed file `file` (`Node::file_index`).
@@ -296,10 +327,15 @@ pub fn with_go_file<R>(file: usize, read: impl FnOnce(&SourceFile) -> R) -> R {
 /// `with_go_file` that gives `None` when `try_go_file` does.
 #[inline]
 pub fn try_with_go_file<R>(file: usize, read: impl FnOnce(&SourceFile) -> R) -> Option<R> {
-    match static_go_file(file) {
-        Some(file) => Some(read(file)),
-        None => pinned(file).map(|file| read(&file)),
-    }
+    let pin;
+    let file = match static_go_file(file) {
+        Some(file) => file,
+        None => {
+            pin = pinned(file)?;
+            &pin
+        }
+    };
+    Some(read(file))
 }
 
 /// True when file `file` is registered and alive.
@@ -319,61 +355,152 @@ fn no_file(file: usize) -> ! {
 
 // ── Pins ──────────────────────────────────────────────────────────────
 
+/// A freeable file that this thread reads. The table and the guards of the
+/// thread share it, so a read writes no count that other threads use too.
+pub struct Pin(Arc<SourceFile>);
+
+impl Pin {
+    fn new(file: Arc<SourceFile>) -> Rc<Self> {
+        file.pins.fetch_add(1, Ordering::Relaxed);
+        Rc::new(Pin(file))
+    }
+
+    /// True when the file is in no live program: such a program has it in two
+    /// lists, and the parse cache has it too. Two holders can be left when the
+    /// last program goes: the parse cache, which lets go of the file next, and
+    /// the tables of the program on another thread. The file must not wait for
+    /// this pin then.
+    fn is_old(&self) -> bool {
+        Arc::strong_count(&self.0) <= self.0.pins.load(Ordering::Relaxed) + 2
+    }
+}
+
+impl Drop for Pin {
+    fn drop(&mut self) {
+        self.0.pins.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+impl Deref for Pin {
+    type Target = SourceFile;
+
+    #[inline]
+    fn deref(&self) -> &SourceFile {
+        &self.0
+    }
+}
+
+/// Files of one part of `Pins::files`.
+const PART: usize = 256;
+
+/// The freeable files that a thread read. It keeps each one until the file is
+/// in no live program (`Pin::is_old`).
+// PERF: after each edit a checker reads all files of the program, most of them
+// some 20 times. So a pin stays over the edits, and a read is two loads from a
+// table and no atomic write.
 struct Pins {
     epoch: usize,
-    files: FxHashMap<usize, Arc<SourceFile>>,
+    /// By file id.
+    files: Vec<Option<Box<[Option<Rc<Pin>>]>>>,
 }
 
 thread_local! {
-    /// The freeable files that this thread read since the last pin release.
-    static PINS: RefCell<Pins> = const {
-        RefCell::new(Pins { epoch: 0, files: FxHashMap::with_hasher(rustc_hash::FxBuildHasher) })
-    };
+    static PINS: RefCell<Pins> = const { RefCell::new(Pins { epoch: 0, files: Vec::new() }) };
+}
+
+impl Pins {
+    #[inline]
+    fn find(&self, file: usize) -> Option<&Rc<Pin>> {
+        self.files.get(file / PART)?.as_ref()?[file % PART].as_ref()
+    }
+
+    fn add(&mut self, file: usize, pin: Rc<Pin>) {
+        let part = file / PART;
+        if part >= self.files.len() {
+            self.files.resize_with(part + 1, || None);
+        }
+        let part = self.files[part].get_or_insert_with(|| (0..PART).map(|_| None).collect());
+        part[file % PART] = Some(pin);
+    }
+
+    /// Takes the pins of the files that are in no live program.
+    fn take_old(&mut self) -> Vec<Rc<Pin>> {
+        let mut old = Vec::new();
+        for part in &mut self.files {
+            let mut is_empty = true;
+            for slot in part.iter_mut().flatten() {
+                match slot {
+                    Some(pin) if pin.is_old() => old.extend(slot.take()),
+                    Some(_) => is_empty = false,
+                    None => {}
+                }
+            }
+            if is_empty {
+                *part = None;
+            }
+        }
+        old
+    }
 }
 
 /// Freeable file `file`, if it is alive. The first read of a thread pins the
-/// file: the next reads take no lock, and the file lives until the thread
-/// drops the pin.
+/// file: the next reads take no lock.
 #[inline(never)]
-fn pinned(file: usize) -> Option<Arc<SourceFile>> {
+fn pinned(file: usize) -> Option<Rc<Pin>> {
     if !CAN_FREE_FILES {
         return None;
     }
-    let find = |pins: &Pins| pins.files.get(&file).cloned();
-    let epoch = PIN_EPOCH.load(Ordering::Acquire);
-    let (found, old) = PINS.with(|pins| {
-        let pins = &mut *pins.borrow_mut();
-        if pins.epoch == epoch {
-            return (find(pins), FxHashMap::default());
+    let found = PINS.with(|pins| {
+        let pins = pins.borrow();
+        if pins.epoch != PIN_EPOCH.load(Ordering::Acquire) {
+            return None;
         }
-        pins.epoch = epoch;
-        (None, std::mem::take(&mut pins.files))
+        pins.find(file).cloned()
     });
-    let found = found.or_else(|| {
-        let file = FREEABLE_FILES
+    found.or_else(|| pin(file))
+}
+
+/// `pinned` for a file that has no pin, or after a pin release.
+#[cold]
+#[inline(never)]
+fn pin(file: usize) -> Option<Rc<Pin>> {
+    let epoch = PIN_EPOCH.load(Ordering::Acquire);
+    let (old, found) = PINS.with(|pins| {
+        let pins = &mut *pins.borrow_mut();
+        let is_new = std::mem::replace(&mut pins.epoch, epoch) != epoch;
+        let old = if is_new { pins.take_old() } else { Vec::new() };
+        (old, pins.find(file).cloned())
+    });
+    // Outside the borrow: the last drop of a file runs code.
+    drop(old);
+    found.or_else(|| {
+        let live = FREEABLE_FILES
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .get(&file)?
             .upgrade()?;
-        PINS.with(|pins| pins.borrow_mut().files.insert(file.id(), Arc::clone(&file)));
-        Some(file)
-    });
-    // Outside the borrow: the last drop of a file runs code.
-    drop(old);
-    found
+        let pin = Pin::new(live);
+        PINS.with(|pins| pins.borrow_mut().add(file, Rc::clone(&pin)));
+        Some(pin)
+    })
 }
 
-/// Drops the pins of this thread, makes every other thread drop its pins at
-/// its next pinned read, and frees the memory of the files that died before
-/// the last call. A program release calls it (`program::ReleasedProgram`).
-/// The files that the live programs read are pinned again on their next read.
+/// `end_pin_epoch`, and drops the old pins of this thread now.
 pub fn release_file_version_pins() {
+    end_pin_epoch();
+    if CAN_FREE_FILES {
+        drop_old_pins();
+    }
+}
+
+/// The release of a program calls it (`program::ReleasedProgram`): each thread
+/// drops its pins of the files that are in no live program, at its next pinned
+/// read. It frees the memory of the files that died before the last call.
+pub fn end_pin_epoch() {
     if !CAN_FREE_FILES {
         return;
     }
     let epoch = PIN_EPOCH.fetch_add(1, Ordering::AcqRel) + 1;
-    let pins = PINS.try_with(|pins| Some(std::mem::take(&mut pins.try_borrow_mut().ok()?.files)));
-    drop(pins);
     let old = {
         let mut memory = lock(&DEAD_MEMORY);
         let live = memory.iter().position(|(death, ..)| death + 2 > epoch);
@@ -383,9 +510,36 @@ pub fn release_file_version_pins() {
     drop(old);
 }
 
+/// Drops the pins of this thread for the files that are in no live program.
+fn drop_old_pins() {
+    let old = PINS.try_with(|pins| {
+        let mut pins = pins.try_borrow_mut().ok()?;
+        pins.epoch = PIN_EPOCH.load(Ordering::Acquire);
+        Some(pins.take_old())
+    });
+    // Outside the borrow: the last drop of a file runs code.
+    drop(old);
+}
+
+/// The last field of a program (`NewProgram`): when the program and its files
+/// go, it drops the old pins of this thread. This can be after the release of
+/// the program (`program::ReleasedProgram`): a snapshot has it too.
+#[derive(Debug, Default)]
+pub struct DropOldPins(());
+
+impl Drop for DropOldPins {
+    fn drop(&mut self) {
+        if any_freeable_published() {
+            drop_old_pins();
+        }
+    }
+}
+
 /// `release_file_version_pins` after the answer to the client
-/// (`gostd::local::drop_later`). The release of a source file lease calls it
-/// (`project::SourceFileLease::release`). One release waits at a time.
+/// (`gostd::local::drop_later`), for a release of files that no program
+/// release follows: that of a source file lease
+/// (`project::SourceFileLease::release`) and of the parses for auto-import
+/// (`AutoImportRegistryCloneHost::dispose`). One release waits at a time.
 pub fn release_file_version_pins_later() {
     struct Release;
     thread_local! {
@@ -507,18 +661,49 @@ pub fn dead_file_versions() -> usize {
 pub enum FileRef<T: ?Sized + 'static> {
     Static(&'static T),
     Pinned {
-        file: Arc<SourceFile>,
+        file: Rc<Pin>,
         key: usize,
         get: fn(&SourceFile, usize) -> &T,
     },
 }
 
+/// A file that lives as long as this (`FileRef::share`).
+pub enum SharedFile {
+    Static(&'static SourceFile),
+    Freeable(Arc<SourceFile>),
+}
+
+impl Deref for SharedFile {
+    type Target = SourceFile;
+
+    #[inline]
+    fn deref(&self) -> &SourceFile {
+        match self {
+            SharedFile::Static(file) => file,
+            SharedFile::Freeable(file) => file,
+        }
+    }
+}
+
 impl FileRef<SourceFile> {
-    pub(super) fn pinned(file: Arc<SourceFile>) -> Self {
+    fn of(file: Rc<Pin>) -> Self {
         FileRef::Pinned {
             file,
             key: 0,
             get: |file, _| file,
+        }
+    }
+
+    pub(super) fn pinned(file: Arc<SourceFile>) -> Self {
+        Self::of(Pin::new(file))
+    }
+
+    /// The file, for another thread too.
+    #[must_use]
+    pub fn share(&self) -> SharedFile {
+        match self {
+            FileRef::Static(file) => SharedFile::Static(file),
+            FileRef::Pinned { file, .. } => SharedFile::Freeable(Arc::clone(&file.0)),
         }
     }
 
@@ -561,7 +746,7 @@ impl<T: ?Sized + 'static> Clone for FileRef<T> {
         match self {
             FileRef::Static(data) => FileRef::Static(data),
             FileRef::Pinned { file, key, get } => FileRef::Pinned {
-                file: Arc::clone(file),
+                file: Rc::clone(file),
                 key: *key,
                 get: *get,
             },

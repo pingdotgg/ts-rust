@@ -159,7 +159,7 @@ fn read_json_config_file(
     let source_file = if !text.is_empty() {
         parse_source_file(&parse_options, FileText::new(text, false), ScriptKind::JSON)
     } else {
-        let mut factory = NodeFactory::for_file(new_file_id(), false);
+        let mut factory = NodeFactory::for_file(new_file_id(), FileLife::Static);
         let source_file = factory.new_parsed_source_file(
             factory.new_node_list(&[]),
             factory.new_token(SyntaxKind::EndOfFile),
@@ -169,7 +169,12 @@ fn read_json_config_file(
             diagnostics: diagnostic.clone(),
             ..Default::default()
         };
-        register_source_file(source_file, info, factory.take_file_nodes(), false)
+        register_source_file(
+            source_file,
+            info,
+            factory.take_file_nodes(),
+            FileLife::Static,
+        )
     };
     let file = TsConfigSourceFile {
         source_file: source_file.root,

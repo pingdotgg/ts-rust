@@ -180,6 +180,7 @@ pub struct NewProgram {
     pub has_ts_file: OnceCell<bool>,
     // Go `sourceFilesByNodeIDOnce` plus `sourceFilesByNodeID`: the roots of the files.
     pub source_files_by_node_id: OnceCell<FxHashMap<u64, Node>>,
+    _drop_old_pins: DropOldPins,
 }
 
 impl std::ops::Deref for NewProgram {
@@ -574,6 +575,7 @@ fn new_program_of_parts(
         package_names: LazyValue::default(),
         has_ts_file: OnceCell::new(),
         source_files_by_node_id: OnceCell::new(),
+        _drop_old_pins: DropOldPins::default(),
     };
     p.init_checker_pool();
     p.verify_compiler_options();
@@ -737,6 +739,7 @@ impl NewProgram {
             package_names: LazyValue::default(),
             has_ts_file: OnceCell::new(),
             source_files_by_node_id: OnceCell::new(),
+            _drop_old_pins: DropOldPins::default(),
         };
         result
             .unresolved_imports

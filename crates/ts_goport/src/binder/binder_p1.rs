@@ -96,18 +96,16 @@ pub fn bind_source_file(file: Node) {
 #[must_use]
 pub struct BoundFile {
     /// `None` when the output is taken.
-    file: Option<FileRef<SourceFile>>,
+    file: Option<SharedFile>,
     data: FileBindData,
 }
 
 impl BoundFile {
     /// Gives the output to the file. Panics when the file is bound.
-    pub fn install(self) {
-        let file = self.file.clone().expect("the output is not taken");
-        assert!(
-            file.file_bind.set(self.take()).is_ok(),
-            "file already bound"
-        );
+    pub fn install(mut self) {
+        let file = self.file.take().expect("the output is not taken");
+        let data = std::mem::take(&mut self.data);
+        assert!(file.file_bind.set(data).is_ok(), "file already bound");
     }
 
     fn take(mut self) -> FileBindData {
@@ -166,7 +164,7 @@ fn bind_source_file_above(file: Node, stack_end: usize) -> BoundFile {
     let source = source_file(file);
     assert!(source.file_bind.get().is_none(), "file already bound");
     let mut bound = BoundFile {
-        file: Some(source.clone()),
+        file: Some(source.share()),
         data: FileBindData::default(),
     };
     let mut b = Binder::new(&source);

@@ -288,15 +288,14 @@ pub struct ParsedFile {
     pub root: Node,
     pub info: SourceFileInfo,
     nodes: FileNodes,
-    /// `enter_freeable_parse` was open.
-    freeable: bool,
+    life: FileLife,
 }
 
 impl ParsedFile {
     /// Makes the file readable by its nodes (`source_file`).
     #[must_use]
     pub fn register(self) -> Arc<SourceFile> {
-        register_source_file(self.root, self.info, self.nodes, self.freeable)
+        register_source_file(self.root, self.info, self.nodes, self.life)
     }
 }
 
@@ -329,8 +328,8 @@ fn parse_text(
     let mut p = new_parser();
     p.initialize_state(opts, &source_text, script_kind);
     p.jsdoc_cut_text = Some(&jsdoc_cut_text);
-    let freeable = is_freeable_parse();
-    p.factory = NodeFactory::for_file(new_file_id(), freeable);
+    let life = parse_life();
+    p.factory = NodeFactory::for_file(new_file_id(), life);
     p.scanner.names = Some(NameCache::take());
     p.next_token();
     let (root, mut info) = if script_kind == ScriptKind::JSON {
@@ -348,7 +347,7 @@ fn parse_text(
         root,
         info,
         nodes,
-        freeable,
+        life,
     }
 }
 

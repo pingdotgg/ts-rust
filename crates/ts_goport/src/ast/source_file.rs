@@ -4,16 +4,18 @@
 //! SourceFile (`NodeFactory::new_source_file`) has one too. So every
 //! `source_file_*` function works for both kinds of SourceFile node.
 
-use super::file_version::{CAN_FREE_FILES, note_dead_file};
+use super::file_version::{CAN_FREE_FILES, FileNodes, note_dead_file};
+use super::node::FileIds;
 use super::source_file_ls::FileCaches;
 use crate::frontend::parser::SourceFileParseOptions;
 use crate::frontend::tspath::Path;
 use crate::prelude::*;
 use crate::switch::THREADS;
+use goport_cell::heap::Pages;
 use goport_cell::once::OnceLock;
 use std::ops::Deref;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, RwLock, Weak};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, Weak};
 
 /// Go `ast.PragmaArgument`.
 #[derive(Clone, Debug, Default)]
@@ -177,6 +179,8 @@ pub struct SourceFile {
     pub info: Arc<SourceFileInfo>,
     /// The fields that the binder sets. Set once, by the bind of the file.
     pub file_bind: OnceLock<FileBindData>,
+    /// Set after the bind, by the first program that has the file.
+    pub(crate) bind_note: OnceLock<crate::program::BindNote>,
     /// Go `SourceFile.Hash`, for the parse caches of the language server.
     pub hash: OnceLock<u128>,
     content_mapper: OnceLock<&'static ContentMapperFileInfo>,
@@ -189,22 +193,27 @@ pub struct SourceFile {
     /// Made by the first reader that caches something.
     pub(super) caches: OnceLock<Box<Mutex<FileCaches>>>,
     /// The memory of the nodes. Empty for a factory SourceFile.
-    nodes: FileNodes,
+    nodes: Pages,
+    /// The ids of the nodes of a freeable file.
+    node_ids: Mutex<FileIds>,
     /// In `FREEABLE_FILES` of the registry.
     freeable: bool,
+    /// How many of its `Arc`s are in a `file_version::Pin`.
+    pub(super) pins: AtomicUsize,
 }
 
 impl SourceFile {
     pub(super) fn new(
         root: Node,
         info: Arc<SourceFileInfo>,
-        nodes: FileNodes,
+        (nodes, node_ids): FileNodes,
         freeable: bool,
     ) -> Self {
         Self {
             root,
             info,
             file_bind: OnceLock::new(),
+            bind_note: OnceLock::new(),
             hash: OnceLock::new(),
             content_mapper: OnceLock::new(),
             content_mapper_links: OnceLock::new(),
@@ -215,8 +224,14 @@ impl SourceFile {
             has_go_string_marker: OnceLock::new(),
             caches: OnceLock::new(),
             nodes,
+            node_ids: Mutex::new(node_ids),
             freeable,
+            pins: AtomicUsize::new(0),
         }
+    }
+
+    pub(super) fn node_ids(&self) -> MutexGuard<'_, FileIds> {
+        self.node_ids.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The file id (`Node::file_index` of its nodes).
@@ -281,7 +296,8 @@ impl Deref for SourceFile {
 impl Drop for SourceFile {
     fn drop(&mut self) {
         if CAN_FREE_FILES && self.freeable {
-            let nodes = std::mem::take(&mut self.nodes);
+            let ids = std::mem::take(&mut *self.node_ids());
+            let nodes = (std::mem::take(&mut self.nodes), ids);
             let memory = (nodes, self.file_bind.take(), self.caches.take());
             note_dead_file(self.id(), memory);
         }
