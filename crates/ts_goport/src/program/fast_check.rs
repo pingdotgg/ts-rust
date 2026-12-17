@@ -177,8 +177,8 @@ struct Checked {
 }
 
 /// A doubt about the first creators of types (`JobOrder::is_open_by_order`) is
-/// not worth more. Files that use Effect have many of them, and a check of one
-/// can take some seconds. The number is the same in each run.
+/// not worth more in a large program. Files that use Effect have many of them,
+/// and a check of one can take some seconds. The number is the same in each run.
 const MOST_TYPES: u32 = 8_000;
 
 /// How much `Checker::all_work` the checks after a sign can do in a program with
@@ -737,7 +737,10 @@ impl Pass {
         let mut cause = None;
         if has_sign {
             let is_limited = has_doubt && !by_order;
-            let most_types = if is_limited { MOST_TYPES } else { 0 };
+            let most_types = match is_limited && !is_small_program() {
+                true => MOST_TYPES,
+                false => 0,
+            };
             let early = self.wait_for_early(checker, i);
             let found =
                 early.unwrap_or_else(|| self.check_alone(me, checker, i, most_types, check));
