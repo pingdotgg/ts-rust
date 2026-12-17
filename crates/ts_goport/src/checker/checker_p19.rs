@@ -685,13 +685,16 @@ impl Checker {
     // Go: checker/checker.go:17657 getConstraintOfConditionalType
     pub fn get_constraint_of_conditional_type(&mut self, t: TypeId) -> TypeId {
         if self.has_non_circular_base_constraint(t) {
+            if self.has_forms_to_ask(t) {
+                self.ask_as_simplified(t);
+            }
             if self.is_restrictive_in_job(t) {
                 if self.get_distributive_constraint(t).is_some() {
                     // Another job can get that one.
                     self.never_final();
                 }
             } else if self.get_distributive_constraint(t).is_some() {
-                self.need_distributive_constraint(t);
+                self.need_distributive_constraint(t, true);
             }
             return self.get_constraint_from_conditional_type(t);
         }

@@ -343,6 +343,12 @@ heap_bits! {
     /// PORT: no Go field. The distributive constraint of the type decided a
     /// result (`Checker::need_distributive_constraint`).
     needs_constraint, set_needs_constraint, put_needs_constraint = 0;
+    /// PORT: no Go field. A job has asked for the type as a restrictive form, and
+    /// `keeps_constraint`: it had asked for its distributive constraint before
+    /// (`Checker::ask_form_again`). The bits of `has_given_members` and
+    /// `contains_error`.
+    is_asked_form, set_is_asked_form, put_is_asked_form = 1;
+    keeps_constraint, set_keeps_constraint, put_keeps_constraint = 2;
     // Object
     /// PORT: no Go field. The constructor of the type set its members, so they
     /// are not lazy (`Checker::for_each_part`). The bit of `is_distributed`.

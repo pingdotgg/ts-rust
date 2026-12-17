@@ -1159,8 +1159,114 @@ impl Checker {
             let keeps_constraint = self.job_order.distributive.get(form).is_some();
             let now = self.now();
             (self.job_order.restrictive).insert(form, keeps_constraint, now);
+            if !form.is_asked_form() && self.job_order.guess.get().is_none() {
+                form.put_keeps_constraint(keeps_constraint, self.has_frames());
+                form.put_is_asked_form(true, self.has_frames());
+            }
             self.note_first_early((form, FORM_FIRST), true);
             self.test_restrictive_form(form);
+        }
+    }
+
+    /// Rule `known`: does a conditional type around another one tell more than its
+    /// value (`ask_as_true_type`, `ask_as_simplified`)?
+    #[inline]
+    pub fn has_forms_to_ask(&self, t: TypeId) -> bool {
+        self.shared_rules.known && {
+            let d = t.as_conditional_type();
+            let check_type = d.check_type();
+            (check_type.flags() | d.extends_type().flags()).intersects(TypeFlags::CONDITIONAL)
+                || check_type.flags().intersects(TypeFlags::OBJECT) && d.root().checks_tuples()
+        }
+    }
+
+    /// This job reads the true type of `t` that another one has made with `mapper`. In
+    /// Go this checker makes it, and asks for the restrictive forms of both parts of
+    /// each substitution type in the true branch (checker.go:22814).
+    #[inline(never)]
+    pub fn ask_as_true_type(&mut self, t: TypeId, mapper: MapperId) {
+        let true_type = self.branch_type(t.as_conditional_type().root(), true);
+        self.ask_for_substitutions(true_type, mapper);
+    }
+
+    /// The questions of an instantiation of `t` with `mapper`, without those of
+    /// types that it leaves for later.
+    fn ask_for_substitutions(&mut self, t: TypeId, mapper: MapperId) {
+        let flags = t.flags();
+        let mut parts: SmallVec<[TypeId; 8]> = SmallVec::new();
+        if t.alias().is_some() {
+            parts.extend(t.alias().type_arguments());
+        }
+        if flags.intersects(TypeFlags::SUBSTITUTION) {
+            let d = t.as_substitution_type();
+            parts.push(d.base_type());
+            if !self.is_no_infer_type(t) {
+                let base = self.instantiate_type(d.base_type(), mapper);
+                let constraint = self.instantiate_type(d.constraint(), mapper);
+                if !constraint.flags().intersects(TypeFlags::ANY_OR_UNKNOWN) {
+                    self.ask_form_again(base);
+                    self.ask_form_again(constraint);
+                }
+            }
+        } else if flags.intersects(TypeFlags::UNION_OR_INTERSECTION) {
+            parts.extend(t.types());
+        } else if flags.intersects(TypeFlags::INDEX) {
+            parts.push(t.target());
+        } else if flags.intersects(TypeFlags::INDEXED_ACCESS) {
+            parts.extend([t.object_type(), t.index_type()]);
+        } else if flags.intersects(TypeFlags::TEMPLATE_LITERAL) {
+            parts.extend(t.as_template_literal_type().types());
+        } else if flags.intersects(TypeFlags::STRING_MAPPING) {
+            parts.push(t.as_string_mapping_type().target());
+        } else if t.object_flags().intersects(ObjectFlags::REFERENCE) && t.node().is_nil() {
+            parts.extend(self.get_type_arguments(t));
+        }
+        for part in parts {
+            self.ask_for_substitutions(part, mapper);
+        }
+    }
+
+    /// `ask_as_true_type` for the simplified type of `t` (checker.go:28631).
+    #[inline(never)]
+    pub fn ask_as_simplified(&mut self, t: TypeId) {
+        let true_type = self.get_true_type_from_conditional_type(t);
+        let false_type = self.get_false_type_from_conditional_type(t);
+        let d = t.as_conditional_type();
+        let kept = if false_type.flags().intersects(TypeFlags::NEVER) {
+            true_type
+        } else if true_type.flags().intersects(TypeFlags::NEVER) {
+            false_type
+        } else {
+            return;
+        };
+        if self.get_actual_type_variable(kept) == self.get_actual_type_variable(d.check_type()) {
+            self.ask_form_again(d.check_type());
+            self.ask_form_again(d.extends_type());
+        }
+    }
+
+    /// `ask_restrictive_form` for the conditional type `t`, in a fact that another job
+    /// has made. That job knows whether the form keeps its constraint: this one does
+    /// not see the questions for constraints in facts that it finds.
+    fn ask_form_again(&mut self, t: TypeId) {
+        if !t.flags().intersects(TypeFlags::CONDITIONAL) {
+            return;
+        }
+        let form = self.get(CachedType(CachedTypeKey {
+            kind: CachedTypeKind::RESTRICTIVE_INSTANTIATION,
+            type_id: t,
+        }));
+        if form.is_nil()
+            || !form.flags().intersects(TypeFlags::CONDITIONAL)
+            || self.job_order.restrictive.get(form).is_some()
+        {
+            return;
+        }
+        if form.is_asked_form() && form.keeps_constraint() {
+            let now = self.now();
+            self.job_order.restrictive.insert(form, true, now);
+        } else {
+            self.ask_restrictive_form(form);
         }
     }
 
@@ -1210,9 +1316,10 @@ impl Checker {
 
     /// The constraint of the distributive conditional type `t` decides a
     /// result. A job that asks for `t` as a restrictive form has another one
-    /// (`test_restrictive_form`).
+    /// (`test_restrictive_form`). `by_base`: the result is the same when the
+    /// default constraint has the same base.
     #[inline(never)]
-    pub fn need_distributive_constraint(&mut self, t: TypeId) {
+    pub fn need_distributive_constraint(&mut self, t: TypeId, by_base: bool) {
         let form = CachedTypeKey {
             kind: CachedTypeKind::RESTRICTIVE_INSTANTIATION,
             type_id: t,
@@ -1223,9 +1330,9 @@ impl Checker {
             // PERF: with the mark all later jobs that ask would get a sign, and
             // each keeps what it finds for itself.
             self.never_final();
-            if !has_asked && !self.has_one_constraint(t) {
-                // Go asks for the form when it makes a conditional type that
-                // checks `t`. This job can have found such a type.
+            if !has_asked && !self.has_one_constraint(t, by_base) {
+                // A file before this one that asks for the form takes the
+                // constraint away.
                 self.first_decides();
             }
         } else if self.shared_rules.known
@@ -1237,15 +1344,19 @@ impl Checker {
         }
     }
 
-    /// Has the conditional type `t` the same base constraint with and without its
-    /// distributive constraint? None, or `unknown`, tells nothing: a part of a union
-    /// can have a better one.
-    fn has_one_constraint(&mut self, t: TypeId) -> bool {
+    /// Has the conditional type `t` the same constraint with and without its
+    /// distributive constraint, or the same base of it? No base, or `unknown`, tells
+    /// nothing: a part of a union can have a better one.
+    fn has_one_constraint(&mut self, t: TypeId, by_base: bool) -> bool {
         let default = self.get_default_constraint_of_conditional_type(t);
         let distributive = self.get_distributive_constraint(t);
+        if default == distributive || !by_base {
+            return default == distributive;
+        }
         let base = self.try_base_constraint(default);
-        let has_base = base.is_some() && base != self.unknown_type;
-        default == distributive || has_base && base == self.try_base_constraint(distributive)
+        base.is_some()
+            && base != self.unknown_type
+            && base == self.try_base_constraint(distributive)
     }
 
     /// Without the distributive constraint of `t` a comparison would fail. In Go it
