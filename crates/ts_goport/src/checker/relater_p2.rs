@@ -65,6 +65,8 @@ pub(crate) struct OpenVariances {
     settled: Vec<SymbolId>,
     /// All comparisons for variances take this end of the order.
     with_order: Option<OrderTest>,
+    /// How many comparisons such a test makes at most (`Checker::size_of_order_test`).
+    order_size: i32,
     /// The variances that the running test has computed, also in a run that is
     /// forgotten, each once (`Checker::begin_with`, `Checker::take_others`).
     tested: Others,
@@ -1820,7 +1822,7 @@ impl Checker {
     /// too.
     #[cold]
     fn is_right_with_each_end(&mut self, mut test: impl FnMut(&mut Self) -> bool) -> bool {
-        let size = self.size_of_order_test();
+        let size = self.open_variances.order_size;
         let outer_size = std::mem::replace(&mut self.job_order.test_size, size);
         let is_right = [OrderTest::Fewest, OrderTest::Most]
             .into_iter()
@@ -1916,6 +1918,7 @@ impl Checker {
         // it is a part of the circle there.
         let start = self.now();
         let is_inner = |c: &Self| c.open_variances.tests_low <= start;
+        self.open_variances.order_size = self.size_of_order_test();
         let mut is_proved = self.prove_variances(tests(self));
         if !is_proved && !is_inner(self) {
             if has_question {
@@ -1984,12 +1987,17 @@ impl Checker {
         let is_right_first = !has_changed
             && !is_inner
             && (is_proved
-                || (!has_settled
-                    || self.is_right_with_each_end(|c| {
-                        (c.begin_with(&group[0], group, &found, VarianceTest::First)).0
-                    }))
-                    && other_answers(&about_markers)
-                        .all(|kind| self.begin_with(&group[0], group, &found, kind).0));
+                || match pairs_after.is_empty() {
+                    // The first test repeats the computation.
+                    false => right_after[0],
+                    true => {
+                        !has_settled
+                            || self.is_right_with_each_end(|c| {
+                                (c.begin_with(&group[0], group, &found, VarianceTest::First)).0
+                            })
+                    }
+                } && other_answers(&about_markers)
+                    .all(|kind| self.begin_with(&group[0], group, &found, kind).0));
         if !is_right_first {
             right_after.fill(false);
             // Nobody asks for its variances.
@@ -2021,9 +2029,7 @@ impl Checker {
         let is_tested = first != self.unknown_symbol && (!is_proved || !about_markers.is_empty());
         if is_tested {
             let is_public = |it: &VarianceStackEntry| !slot(self, it).published().is_nil();
-            // The first test repeats the computation.
-            let is_same = pairs_after.is_empty() || right_after[0];
-            if !is_right && (is_mixed || !is_same) || group.iter().any(is_public) {
+            if !is_right && is_mixed || group.iter().any(is_public) {
                 self.lose_mixed_group();
             }
         }
