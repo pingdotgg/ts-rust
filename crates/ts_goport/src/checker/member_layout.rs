@@ -714,6 +714,12 @@ impl Checker {
         }
         let entry = &self.resolving_object_types[place];
         self.sees_unfinished(entry.time);
+        let last = self.type_resolutions.last();
+        if last.is_some_and(|last| last.time > entry.time) {
+            // A base of `t` needs a type that asks for this member. Who asks for
+            // that type before `t` finds a circle and an error (TS4110, TS7022).
+            self.reach_limit();
+        }
         if self.members_in_progress > entry.members_in_progress {
             // The members of a base of `t` ask. When that base comes first, `t`
             // does not get what the base has only later, as an index signature.

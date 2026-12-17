@@ -600,6 +600,35 @@ fn a_circle_of_two_files_has_the_outputs_of_go() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
+/// While a checker of Go is at a method of a literal, `typeof this` in its
+/// parameters has the type that the literal has so far. The declaration file
+/// shows both types: that one, and in it the one of the ended literal.
+#[test]
+fn the_type_of_this_in_a_literal_is_printed_as_in_go() {
+    let make = "export const make = () => ({
+    get(cb: (d: typeof this.a) => void) {}, run(cb: (self: typeof this) => void) {}, set(other: typeof this) {},
+});
+";
+    let use_ = "import { make } from './make';\nexport function f() { const api = { inner: make() }; return { api }; }\n";
+    let files = [("make.ts", make), ("use.ts", use_)];
+    let files = files.map(|(name, text)| (name.into(), text.into()));
+    let dir = scratch("this_dts", &files);
+    let dts = |out: &str, more: &[&str], threads: &str| {
+        let args = "use.ts --declaration --emitDeclarationOnly --noCheck --strict --target esnext";
+        let args: Vec<_> = args.split(' ').chain(["--outDir", out]).collect();
+        let vars = [("GOPORT_STORE_THREADS", threads)];
+        let output = tsgo(&dir, &[&args[..], more].concat(), &vars);
+        assert_eq!(output.status.code(), Some(0), "{}", stdout(&output));
+        fs::read_to_string(dir.join(out).join("use.d.ts")).unwrap()
+    };
+    let go = dts("out", &[], "4");
+    assert_eq!(go.matches("get(cb").count(), 5, "{go}");
+    for threads in ["1", "2", "4", "8"] {
+        assert_eq!(dts("fast", &["--fast"], threads), go, "{threads} threads");
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}
+
 /// The text of a program without `--fast`, with `checkers`. With `--fast` the
 /// text is the same in the order of the program, in the other order and in
 /// random orders of the files, with 1 and 4 threads.
@@ -930,6 +959,47 @@ fn a_circle_in_the_check_of_a_type_loses_no_error() {
     for error in ["m0.ts(3,13): error TS2456", "m0.ts(4,26): error TS7022"] {
         assert!(text.contains(error), "{text}");
     }
+}
+
+/// The base of `Row` needs a type that asks for a member of `Row`: an element of
+/// a tuple, the type of `made`. For `use.ts`, which asks for `Row` first, that is no
+/// circle, because Go knows the declared members of `Row` then. For the file of that
+/// type it is one, and no other file must take the error away.
+#[test]
+fn a_member_that_the_base_of_its_type_asks_for_loses_no_error() {
+    let check = |files: [(&str, &str); 3], errors: &[&str]| {
+        let names = files.map(|file| file.0);
+        let text = text_in_each_order("base_asks", &files, &names, "4");
+        assert_eq!(text.lines().count(), errors.len(), "{text}");
+        for error in errors {
+            assert!(text.contains(error), "{text}");
+        }
+    };
+    let pair = "type Named = { id: number };
+type Pair = [name: Named, kind: Row extends Named ? 1 : 2];
+";
+    check(
+        [
+            ("row.ts", "interface Row extends Pair { id: string }\n"),
+            ("pair.ts", pair),
+            ("use.ts", "declare const row: Row;\nrow.id;\n"),
+        ],
+        &["pair.ts(2,13): error TS4110"],
+    );
+    let row = "interface Base<Q> { q: Q }
+type Kind<T> = T extends { made: { id: number } } ? 1 : 2;
+interface Row<T> extends Base<Kind<T>> { id: string }
+interface Has { made: typeof made }
+";
+    let made = "declare const given: Row<Has>;\nconst made = { id: given.id };\n";
+    check(
+        [
+            ("row.ts", row),
+            ("made.ts", made),
+            ("use.ts", "declare const row: Row<Has>;\nrow.id;\n"),
+        ],
+        &["row.ts(4,17): error TS2502", "made.ts(2,7): error TS7022"],
+    );
 }
 
 /// The variances of `Obj` and `Val` depend on which of them is asked first. A
