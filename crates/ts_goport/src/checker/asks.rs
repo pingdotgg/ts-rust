@@ -38,6 +38,13 @@ const BITS: u32 = 5;
 /// types.
 type Set = Arc<[u64]>;
 
+/// The number in place of a set with more than `MOST` questions. No other file
+/// gets a value with it: each file computes the value itself, as in Go.
+// PERF: a type that runs into the limits of Go asks for 16,000, and each step of
+// it makes a new set. The largest set of vscode has less than 256.
+const TOO_MANY: u32 = u32::MAX;
+const MOST: usize = 1000;
+
 fn question(t: TypeId, asked: u64) -> u64 {
     u64::from(t.bits()) << BITS | asked
 }
@@ -164,13 +171,18 @@ impl Asks {
     }
 
     fn join(&mut self, first: u32, then: u32) -> u32 {
-        if first == then {
-            return first;
+        if first == then || first.max(then) == TOO_MANY {
+            return first.max(then);
         }
         if let Some(&both) = self.joins.get(&pair(first, then)) {
             return both;
         }
-        let both = self.number(join(&self.set(first), &self.set(then)));
+        let both = join(&self.set(first), &self.set(then));
+        let both = if both.len() > MOST {
+            TOO_MANY
+        } else {
+            self.number(both)
+        };
         self.joins.insert(pair(first, then), both);
         both
     }
@@ -329,10 +341,15 @@ impl Checker {
         asked < self.frames.values.asks_start()
     }
 
-    /// The set of all that the running computation has asked for, or 0.
+    /// The set of all that the running computation has asked for, or 0. After
+    /// `TOO_MANY` the computation is not final.
     pub(super) fn asked(&self) -> u32 {
         let join = |first, then| self.frames.asks.borrow_mut().join(first, then);
-        self.frames.values.asks(join)
+        let asks = self.frames.values.asks(join);
+        if asks == TOO_MANY {
+            self.never_final();
+        }
+        asks
     }
 
     /// The cost of a value that the running computation gives to `slot`, when the
@@ -349,7 +366,7 @@ impl Checker {
     #[inline(never)]
     fn cost_of_word(&self, value: u32) -> Option<CostId> {
         let asks = self.asked();
-        if asks == 0 || value == 0 {
+        if asks == 0 || asks == TOO_MANY || value == 0 {
             return None;
         }
         let key = pair(value, asks);
