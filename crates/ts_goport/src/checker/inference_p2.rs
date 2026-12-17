@@ -530,7 +530,7 @@ impl Checker {
                 true,  /*isIdentity*/
                 false, /*ignoreConstraints*/
             );
-            let related = self.identity_relation.borrow().get(id);
+            let related = self.related_in_store(RelationKind::Identity, id);
             if related != RelationComparisonResult::NONE {
                 return related.intersects(RelationComparisonResult::SUCCEEDED);
             }
@@ -880,8 +880,9 @@ impl Checker {
         }
         let count = n.inferences().len();
         let bytes = InferenceContextId::conditional_bytes(count);
-        self.heap.free_bytes(n.bits(), bytes);
-        self.free_contexts.push((n, count));
+        if self.heap.free_bytes(n.bits(), bytes) {
+            self.free_contexts.push((n, count));
+        }
     }
 
     /// Go `[]*InferenceInfo` for `type_parameters`, without a context.

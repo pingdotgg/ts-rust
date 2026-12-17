@@ -993,10 +993,10 @@ impl Checker {
                 let frame = self.begin();
                 // The flag can be seen before the answer.
                 self.show_part(ReducedIntersection(t), t);
-                let reads = self.unfinished_reads();
+                let reads = self.open_reads();
                 let is_never = !self.is_mapping_of_same_object_type(&t.types())
                     && self.some_property_reduces_to_never(t);
-                if is_never && self.unfinished_reads() != reads {
+                if is_never && self.open_reads() != reads {
                     // Who has seen the flag has another answer.
                     self.never_final();
                 }
@@ -1963,8 +1963,10 @@ impl Checker {
             };
             if let Some(cached_type) = cached {
                 // The cache ends with the mapper: a later call counts.
-                self.sees_unfinished(cache.low);
-                return cached_type;
+                lazy::touch();
+                if cache.low == FINAL || self.hears_mapper_cache(cache_index) {
+                    return cached_type;
+                }
             }
             cache_key = Some((cache_index, alias_key));
         }
@@ -1983,10 +1985,10 @@ impl Checker {
             None => self.pop_active_mapper(),
             Some((cache_index, alias_key)) => {
                 let low = self.low_for_cache();
-                let cache = &mut self.active_type_mappers_caches[cache_index];
                 if low != FINAL {
-                    cache.low = cache.low.min(low);
+                    self.lower_mapper_cache(cache_index, low);
                 }
+                let cache = &mut self.active_type_mappers_caches[cache_index];
                 match alias_key {
                     None => cache.plain.insert(t, result),
                     Some(key) => cache.aliased.insert(key, result),
@@ -2081,6 +2083,36 @@ impl Checker {
             self.active_type_mappers_caches
                 .push(ActiveMapperCache::new());
         }
+    }
+
+    /// The cache of the active mapper at `index` gets a value with this
+    /// `low_for_cache`.
+    #[inline(never)]
+    fn lower_mapper_cache(&mut self, index: usize, low: Time) {
+        let asked = self.asks_until(low);
+        let cache = &mut self.active_type_mappers_caches[index];
+        cache.asked = if cache.low == FINAL {
+            asked
+        } else {
+            cache.asked.min(asked)
+        };
+        cache.low = cache.low.min(low);
+    }
+
+    /// The running computation takes a value from the cache of the active mapper
+    /// at `index`. False when it began after a value there has asked for
+    /// something: its own value would not say that. Then the cache is empty now,
+    /// and it computes the value itself.
+    #[cold]
+    #[inline(never)]
+    fn hears_mapper_cache(&mut self, index: usize) -> bool {
+        let cache = &self.active_type_mappers_caches[index];
+        if self.is_unheard(cache.asked) {
+            self.active_type_mappers_caches[index].clear();
+            return false;
+        }
+        self.depends_on(cache.low);
+        true
     }
 
     // Go: checker/checker.go:22687 popActiveMapper

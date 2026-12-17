@@ -465,7 +465,7 @@ impl Checker {
             true => shared_rules::WORK_OF_UNION,
             false => shared_rules::WORK_OF_ONE,
         };
-        let is_related = self.guess(most, |c| {
+        let is_related = self.find_for_others(most, |c| {
             let constraint = c.get_distributive_constraint(source);
             let recursion = RecursionFlags::SOURCE;
             constraint.is_some()
@@ -2211,12 +2211,14 @@ impl Checker {
             {
                 let is_restrictive = self.is_restrictive_in_job(source);
                 if is_restrictive {
+                    self.ask_distributive_constraint(source);
                     // Go has no constraint here. A checker of other files can
                     // have one.
                     let level = r.borrow().target_stack.len();
                     let is_known = r.borrow().unrelated_source == (source, level.wrapping_sub(1));
                     if !is_known && self.is_constraint_related(r, source, target) != Some(false) {
                         self.never_final();
+                        self.note_who_asks_first(source);
                     }
                 }
                 let distributive_constraint = match is_restrictive {
@@ -2234,7 +2236,7 @@ impl Checker {
                     );
                     if result != Ternary::FALSE {
                         self.need_distributive_constraint(source, false);
-                        self.note_related_by_constraint(source);
+                        self.note_who_asks_first(source);
                         return result;
                     }
                 }
