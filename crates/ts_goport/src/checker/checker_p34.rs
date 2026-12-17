@@ -997,9 +997,10 @@ impl Checker {
                         args![type_string, this_string],
                     ));
                 }
-                // PORT: Go passes a possibly nil message; callers that pass an error node always pass one.
+                // `yield*` of an array of thenables in an async generator has no
+                // message (`get_async_from_sync_iteration_types`). Go ends there.
                 let message =
-                    diagnostic_message.expect("diagnostic message required with error node");
+                    diagnostic_message.unwrap_or_else(|| crate::core::go_nil_dereference_at(0x0));
                 self.add_diagnostic(new_diagnostic_chain_for_node(
                     diagnostic, error_node, message, args,
                 ));
