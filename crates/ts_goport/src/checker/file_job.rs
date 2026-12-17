@@ -1096,9 +1096,12 @@ impl Checker {
     }
 
     /// True when only this job finds what the running code finds in `file`,
-    /// another one (`report_to_reader`).
+    /// another one (`report_to_reader`). The emit of a file that was not checked
+    /// (it has a syntax error) is a job of this file, too.
     pub(crate) fn finds_for_reader(&self, file: Node) -> bool {
-        self.job.special == Some(Reach::Later) && file != self.checking_file
+        self.job.special == Some(Reach::Later)
+            && file != self.checking_file
+            && file != self.job_order.file
     }
 
     /// `resolve` looks for a name of a node that a text or an output copies. When
