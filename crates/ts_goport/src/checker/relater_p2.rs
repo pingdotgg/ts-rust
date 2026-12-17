@@ -2161,6 +2161,8 @@ impl Checker {
     fn try_variances(&mut self, kind: VarianceTest, test: impl FnOnce(&mut Self) -> bool) -> bool {
         let outer = std::mem::replace(&mut self.open_variances.test, kind);
         let answers_of_markers = std::mem::take(&mut self.open_variances.marker_answers);
+        // They are of the computation that the test repeats.
+        let unsettled = self.unsettled.take();
         let group_len = self.variance_group.len();
         let questions = self.open_variances.questions.len();
         let answers = self.open_variances.answers.len();
@@ -2179,6 +2181,7 @@ impl Checker {
         self.open_variances.circles.truncate(circles);
         self.open_variances.marker_answers = answers_of_markers;
         self.open_variances.test = outer;
+        self.unsettled = unsettled;
         result
     }
 
