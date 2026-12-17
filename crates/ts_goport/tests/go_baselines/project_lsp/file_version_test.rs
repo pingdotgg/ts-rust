@@ -26,7 +26,7 @@ use ts_goport::lsp::lsproto;
 use ts_goport::program::{self, ls_program};
 use ts_goport::project::Session;
 
-use super::projecttestutil::{FileMap, files, wrapped_map_fs};
+use super::projecttestutil::{self, FileMap, files, wrapped_map_fs};
 use super::util::*;
 
 const CONFIG: &str = "/home/projects/TS/p1/tsconfig.json";
@@ -672,6 +672,52 @@ child_test! {
             session.wait_for_background_tasks();
             assert_eq!((file_versions_made(), dead_file_versions()), counts, "after {project}");
         }
+    }
+}
+
+child_test! {
+    // The auto-import registry keeps the parses of a node_modules directory
+    // for its next build. The files of a package that is gone must not stay:
+    // each round here puts a new package in the place of the last one.
+    fn auto_imports_free_the_files_of_a_package_that_is_gone() {
+        let dir = "/home/projects/TS/p1";
+        let (session, utils) = projecttestutil::setup(p1_files());
+        open(&session, INDEX_URI, INDEX_TEXT);
+        let _ = language_service(&session, INDEX_URI);
+        body_edit(&session, 2, "2");
+        let live_after = |round: i32| {
+            let dep = format!("{dir}/node_modules/dep{round}");
+            let gone = format!("{dir}/node_modules/dep{}", round - 1);
+            for (path, text) in [
+                (format!("{dep}/package.json"), r#"{"types":"index.d.ts"}"#.into()),
+                (format!("{dep}/index.d.ts"), "export declare const dep: number;".into()),
+                (
+                    format!("{dir}/package.json"),
+                    format!(r#"{{"dependencies":{{"dep{round}":"*"}}}}"#),
+                ),
+            ] {
+                utils.fs().write_file(&path, &text).expect("the file is written");
+            }
+            if round > 1 {
+                utils.fs().remove(&gone).expect("the package goes");
+            }
+            watch(
+                &session,
+                &[
+                    (CREATED, &format!("file://{dep}/index.d.ts")),
+                    (DELETED, &format!("file://{gone}/index.d.ts")),
+                    (CHANGED, &format!("file://{dir}/package.json")),
+                ],
+            );
+            let _ = session
+                .get_current_language_service_with_auto_imports(&bg(), &uri(INDEX_URI))
+                .unwrap_or_else(|err| panic!("auto imports of round {round}: {}", err.error()));
+            session.wait_for_background_tasks();
+            file_versions_made() - dead_file_versions()
+        };
+        let live: Vec<usize> = (1..=6).map(live_after).collect();
+        assert!(file_versions_made() >= 7, "each round parses its package");
+        assert_eq!(live[1..], [live[1]; 5], "the live file versions of each round");
     }
 }
 

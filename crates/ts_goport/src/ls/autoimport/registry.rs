@@ -795,6 +795,10 @@ pub trait RegistryCloneHost: module::ResolutionHost {
     fn get_package_json(&self, file_name: &str) -> Option<Arc<packagejson::InfoCacheEntry>>;
     fn get_source_file(&self, file_name: &str, path: &tspath::Path) -> Node;
     fn dispose(&self);
+    /// A build of the whole node_modules bucket of `directory` is complete: it
+    /// read each file of each package of the bucket.
+    // PORT: not in Go (see `AutoImportRegistryCloneHost::dispose`).
+    fn note_full_build(&self, _directory: &tspath::Path) {}
 }
 
 // Go: ls/autoimport/registry.go:510 registryBuilder
@@ -1813,6 +1817,12 @@ impl RegistryBuilder {
                         index.borrow_mut().insert_as_words(exp);
                     }
                 }
+            }
+        }
+
+        for (task, br) in node_modules_tasks.iter().zip(&all_results) {
+            if !task.is_update && br.err.is_none() {
+                self.host.note_full_build(&task.dir_path);
             }
         }
 
