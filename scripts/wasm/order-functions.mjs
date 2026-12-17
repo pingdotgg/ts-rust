@@ -21,7 +21,7 @@
 // 29 KB gzip and 5 KB brotli against an order by the path in the name.
 //
 // The script writes the module itself. After another read and write by
-// wasm-opt (--reorder-functions-by-name) it is 18 KB larger.
+// wasm-opt it is 45 KB larger (27 KB with gzip, 17 KB with brotli).
 import fs from 'node:fs';
 
 // Gives the module other numbers for its locals and a new order.
