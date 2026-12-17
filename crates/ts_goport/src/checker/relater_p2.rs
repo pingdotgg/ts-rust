@@ -2112,6 +2112,7 @@ impl Checker {
     ) -> (bool, Vec<ComparedPair>, u32) {
         let begin = |c: &mut Self, kind| {
             let (mut pairs, mut known) = (Vec::new(), 0);
+            let has_sign = c.first_file_decides.replace(false);
             let is_same = c.try_variances(kind, |c| {
                 let outer = std::mem::replace(&mut c.open_variances.settles_each, true);
                 let _ = c.get_variances_worker(first.symbol, &first.type_parameters);
@@ -2138,7 +2139,10 @@ impl Checker {
                 c.open_variances.settles_each = outer;
                 is_same
             });
-            (is_same, pairs, known)
+            // With a sign the test can end in another way when the types have another order.
+            let is_open = c.first_file_decides.get();
+            c.first_file_decides.set(has_sign || is_open);
+            (is_same && !is_open, pairs, known)
         };
         self.open_variances.read_rows.clear();
         let (is_same, pairs, known) = begin(self, kind);
@@ -2152,11 +2156,11 @@ impl Checker {
     /// The variances of types outside of `group` that the running test has computed.
     fn take_others(&mut self, group: &[VarianceStackEntry]) {
         for i in 0..self.open_variances.tested.len() {
-            let symbol = self.open_variances.tested[i].0;
+            let (symbol, variances) = self.open_variances.tested[i];
             let slot = self.find_variance_links(symbol).variances();
             let is_member = group.iter().any(|it| it.symbol == symbol);
-            if !is_member && slot.published().is_nil() && !self.get(slot).is_empty() {
-                self.open_variances.others.push((symbol, self.get(slot)));
+            if !is_member && slot.published().is_nil() {
+                self.open_variances.others.push((symbol, variances));
             }
         }
     }
