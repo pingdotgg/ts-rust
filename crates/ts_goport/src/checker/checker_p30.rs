@@ -1236,6 +1236,17 @@ impl Checker {
         self.base_constraint_or_nil(constraint)
     }
 
+    /// `try_base_constraint` for a job that has asked for no constraint yet. So the
+    /// answer can be compared with one that others have.
+    pub fn base_constraint_for_others(&mut self, t: TypeId) -> TypeId {
+        let constraints = std::mem::take(&mut self.job_order.constraints);
+        let has_own = std::mem::take(&mut self.job_order.has_own_constraints);
+        let constraint = self.try_base_constraint(t);
+        self.job_order.constraints = constraints;
+        self.job_order.has_own_constraints = has_own;
+        constraint
+    }
+
     /// Nil when `constraint` says that a type has no base constraint.
     pub fn base_constraint_or_nil(&self, constraint: TypeId) -> TypeId {
         if constraint == self.no_constraint_type || constraint == self.circular_constraint_type {

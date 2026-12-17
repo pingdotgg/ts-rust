@@ -2798,10 +2798,14 @@ pub fn pays_beside_others(np: &crate::frontend::compiler::NewProgram) -> bool {
 
 /// PORT: not in Go. False when fast mode has nothing to share out: one checker,
 /// or a program that is too small for a store (`Size::pays_for_store`). Then it
-/// is checked as in default mode.
+/// is checked as in default mode. So is one in a process that has made so many
+/// stores that the costs of values can run out (`are_scarce`).
 fn has_files_to_share(np: &crate::frontend::compiler::NewProgram) -> bool {
-    if crate::fast_mode::enabled() && crate::tracing::get().is_some() {
-        // A trace tells what each checker of Go does, and with which types.
+    if crate::fast_mode::enabled()
+        && (goport_cell::cost::are_scarce()
+            // A trace tells what each checker of Go does, and with which types.
+            || crate::tracing::get().is_some())
+    {
         return false;
     }
     crate::fast_mode::enabled() && crate::fast_mode::tests_store()

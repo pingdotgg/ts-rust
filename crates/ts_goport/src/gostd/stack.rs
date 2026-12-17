@@ -40,10 +40,15 @@ pub fn max_stack_size() -> usize {
     *SIZE.get_or_init(|| stack_size_for(address_space_limit()))
 }
 
+/// How much of the stack a job of the shared store can use (`begin_depth`). No
+/// real program comes near this. A circle that has no end comes here in some
+/// tenths of a second, and to half of the stack in a minute.
+pub const DEPTH_OF_JOB: usize = 32 << 20;
+
 thread_local! {
-    /// The place in the stack of this thread where it is half full. Zero before
+    /// The place in the stack of this thread where `is_deep` begins. Zero before
     /// `begin_depth`.
-    static HALF: Cell<usize> = const { Cell::new(0) };
+    static DEEP: Cell<usize> = const { Cell::new(0) };
 }
 
 /// A place in the frame of the caller.
@@ -53,14 +58,14 @@ fn here() -> usize {
     std::ptr::from_ref(std::hint::black_box(&local)).addr()
 }
 
-/// `is_half_full` counts from here.
-pub fn begin_depth() {
-    HALF.set(here().saturating_sub(max_stack_size() / 2));
+/// `is_deep` counts from here. `most` is at most half of the stack.
+pub fn begin_depth(most: usize) {
+    DEEP.set(here().saturating_sub(most.min(max_stack_size() / 2)));
 }
 
-/// Do the calls since `begin_depth` use half of the stack of this thread?
-pub fn is_half_full() -> bool {
-    here() < HALF.get()
+/// Do the calls since `begin_depth` use more of the stack than its `most`?
+pub fn is_deep() -> bool {
+    here() < DEEP.get()
 }
 
 /// The stack size under the address space limit `limit` (`None`: no limit).
