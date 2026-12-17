@@ -42,7 +42,7 @@ use crate::checker::store_stats::Stats;
 use crate::checker::tables::ObjectIds;
 use crate::checker::utilities_p1::GIVEN_OBJECT_FLAGS;
 use crate::prelude::*;
-use crate::program::{files_to_check_before, goes_before, is_small_program, line_before};
+use crate::program::{files_to_check_before, goes_before, is_small_program};
 use crate::switch::OfThreads;
 
 /// What the rules know about the job that runs. A new job starts with nothing.
