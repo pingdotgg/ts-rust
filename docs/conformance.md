@@ -11,13 +11,13 @@ This page has the results of commit `a04476180` against Go at the pin `37bcb0e90
 | Check | What it compares with Go | Result |
 | --- | --- | --- |
 | Test cases and command line | 88,612 runs of `tsc`: 15,796 configurations of all test cases of TypeScript in 5 modes, the build and watch scenarios of Go, 13 languages, 18 real projects | 88,511 same, 81 with the lines in another order, 20 known differences, 0 others |
-| Test cases with `--fast` | 104,431 runs with 16 threads, and again with 2 threads. A switch turns the shared store on for small programs, too | With 16 threads: 104,271 same, 112 with the lines in another order, 48 known differences, 0 others. With 2 threads: 104,271 same, 112 with the lines in another order, 48 known differences, 0 others. |
+| Test cases with `--fast` | 104,431 runs with 16 threads, and again with 2 threads. A switch turns the shared store on for small programs, too | With 16 threads: 104,271 same, 112 with the lines in another order, 29 known differences, 19 others. With 2 threads: 104,271 same, 112 with the lines in another order, 29 known differences, 19 others. |
 | Real projects | **[real.projects: not measured yet]** open-source repositories, **[real.configs: not measured yet]** configurations, **[real.compares: not measured yet]** comparisons: check, strict, emit, `.d.ts`, incremental and `tsc -b` | **[real.result: not measured yet]** |
 | Real projects with `--fast` | The same configurations, **[real.fast_compares: not measured yet]** comparisons: check, strict and `.d.ts`, several runs each | **[real.fast_result: not measured yet]** |
 | Benchmark projects with `--fast` | The errors of 11 projects, 20 runs each | 220 of 220 runs right |
 | Counts | The files, symbols, types and instantiations of `--extendedDiagnostics` on the same projects, with 1, 4 and 16 checkers | Same |
 | Random programs | Test cases with random changes, random code and small random projects, in the default mode and with other numbers of checkers: **[fuzz.exact: not measured yet]** | **[fuzz.result: not measured yet]** |
-| Small programs that were hard for an older build | 2,141 programs: the default mode once, and `--fast` with 1, 2, 4 and 16 threads, 3 runs each | The default mode is wrong in 6, and `--fast` in 51 |
+| Small programs that were hard for an older build | 2,496 programs: the default mode once, and `--fast` with 1, 2, 4 and 16 threads, 3 runs each | The default mode is wrong in 0, and `--fast` in 45 |
 | Test suite | Go's tests and baselines (ported), and our own tests | 192,792 pass, 0 fail |
 | API client tests | The tests of `packages/typescript` | 1,265 of 1,267 pass. The other 2 fail with `tsc` 7 from npm too: they need the lib files inside of the binary |
 | Language server | 231,334 requests on Query core, Hono, zod and Effect, and in the editor tests of TypeScript | 230,018 same, 1,186 not judged (Go has more than one answer), 130 known differences |
@@ -35,10 +35,10 @@ This page has the results of commit `a04476180` against Go at the pin `37bcb0e90
   - In 1 run a line of `--traceResolution` says that an answer comes from the cache.
 - **Lines in another order.** In 81 more runs our lines have another order than Go's, or a trace has
   other words about cached lookups. Go's own output changes there from run to run.
-- **Test cases with `--fast`.** There are 48. 21 are of the kinds above, and 5 are other counts of
-  symbols. In the other 22 runs (8 test cases) the answer of Go depends on the number of checkers or on
-  the order of the files. There, `--fast` gives an answer that Go gives with another number. Many of
-  these cases are Go's own tests for this.
+- **Test cases with `--fast`.** There are 29. 21 are of the kinds above. In the other 8 runs (6 test
+  cases) the answer of Go depends on the number of checkers or on the order of the files. There,
+  `--fast` gives an answer that Go gives with another number. Many of these cases are Go's own tests for
+  this.
 - **Real projects.** **[real.known: not measured yet]** comparisons have a known difference.
   **[real.known_info: not measured yet]** of them are the build info after an edit. The other
   **[real.known_other: not measured yet]** are a count of `--extendedDiagnostics`, a line about a file,
@@ -51,9 +51,9 @@ This page has the results of commit `a04476180` against Go at the pin `37bcb0e90
 - **Builds.** 13 steps on Hono are "same", but their build info has the known difference of a project
   with `noEmit`. In 1 editor session, some completion lists have an import from another module: Go's
   list changes there from run to run too.
-- **Small programs.** `--fast` gives an answer that `tsc` 7 does not give in 51 of them, in some or all
-  of 12 runs each. The default mode does that in 6: see [Known problems](../README.md#known-problems).
-  [The fast mode](fast-mode.md#what-is-still-wrong) has the kinds.
+- **Small programs.** `--fast` gives an answer that `tsc` 7 does not give in 45 of them, in some or all
+  of 12 runs each. One of these did not end in 30 s. The default mode does that in none. [The fast
+  mode](fast-mode.md#what-is-still-wrong) has the kinds.
 
 ## What this does not show
 

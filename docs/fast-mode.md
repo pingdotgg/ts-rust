@@ -13,9 +13,9 @@ npx tsc-rs -b --fast
 - **The default mode is the reference.** It does what `tsc` 7 does, step by step.
 - `--fast` has one aim: the same errors and the same files in less time, and the same text on each run.
 - We test this, but we have not proved it. In rare programs `--fast` prints a wrong error, loses an
-  error, or prints another text.
-- When the two modes do not agree, the run without `--fast` is right. Please
-  [report](https://github.com/pingdotgg/ts-rust/issues) such a program.
+  error, prints another text, or writes a `.d.ts` file with another text.
+- When the two modes do not agree, the run without `--fast` is right: it has the answer of `tsc` 7 with
+  the same options. Please [report](https://github.com/pingdotgg/ts-rust/issues) such a program.
 
 ## What we measured
 
@@ -23,74 +23,74 @@ npx tsc-rs -b --fast
   commit, `2a5ef8dd5`, 2026-12-16). Each run had the errors of `tsc` 7.
 - **The projects of [the benchmark](../README.md#benchmark-real-world-apps).** 220 of 220 runs had the
   errors of `tsc` 7.
-- **Small programs that were hard for an older build.** There are 2,141 of them, from our own tests and
-  from random generators (measured with commit `9ad382833`). In many of them, types refer to each other
+- **Small programs that were hard for an older build.** There are 2,496 of them, from our own tests and
+  from random generators (measured with commit `d48b95c44`). In many of them, types refer to each other
   in circles over several files, or are very deep. Most are too small for the shared store, so in this
-  test a switch turns it on. `--fast` gives an answer that `tsc` 7 does not give in 51 of them, in some
-  or all of 12 runs each. The default mode does that in 6: see [Known
-  problems](../README.md#known-problems).
+  test a switch turns it on. `--fast` gives an answer that `tsc` 7 does not give in 45 of them, in some
+  or all of 12 runs each. One of these did not end in 30 s. The default mode does that in none.
 
 ## What is still wrong
 
 Each case is rare. There can be more cases that we do not know.
 
-In code that a person could write, we know these in commit `9ad382833` (2026-12-16):
+In code that a person could write, we know these in commit `d48b95c44` (2026-12-17):
 
-- **A loop in a `finally` block**, in a function without a written return type that another file uses.
-  Correct code can get a false TS2339 or TS2367, or an error is lost.
-- **Generic types that need each other in a circle**, with other type arguments on the way: for example
-  `interface Repo<A, B> { table: Table<B, B>; parent?: Repo<B, A> }` and
-  `interface Table<A, B> { makeRepo(): Repo<A, A> }`. TS2345 or TS2322 can be false or lost, and a type
-  in a `.d.ts` file can be another one.
-- **A parameter with a binding pattern and a default value**, as in
-  `function f({ p, title } = options ?? {})`. An error about a name of the pattern can be lost or false,
-  or its text shows another type.
-- **A variable without a written type that a loop assigns**, as in
-  `let x; do { x = maybe() ? pick(1, x) : {}; } while (maybe());`. Its type can be `number | {}` where
-  `tsc` 7 has `{}`. Then an error has another text, or there is an error more or less.
-- **Fragments (`<>..</>`) in a project with its own fragment factory** (`jsxFragmentFactory`). When the
-  factory is not in scope, the TS2879 can be lost.
+- **Generic types that need each other in a circle over several files.** For example, a method of
+  `Thread<T>` returns `User<T | null>`, a method of `User<T>` takes `Drive<T>[]`, and `Drive<T>` needs
+  `User<T>` again through `Tag<T>`. A TS2345 or TS2322 can be false or lost, in some runs or in all of
+  them.
 - **JavaScript files with `checkJs`** whose functions and classes need the inferred types of each other
   in circles. An error is lost or false.
-- **A tuple type alias whose elements need an interface that extends this alias.** TS4110 can be lost,
-  or TS2430 shows another type.
-- **Memory for `export *`.** When two modules behind an `export *` have the same name, each thread makes
-  its own table of the exports. A test with 200 modules and 1,000 files that import them needs 925 MB
-  with `--fast`, 85 MB without it and 172 MB with `tsc` 7.
+- **A type alias that gives itself to another alias**, as in
+  `type Tree<T> = { items: T; next: Keys<Tree<T>> }`. An assignment to such a type can get a false
+  TS2322. `tsc` 7 prints such an error only when the files have another order.
+- **The order of the members of a union.** `B | A` can stand in the place of `A | B`, in a message or in
+  a `.d.ts` file. The types are the same. One form is a generic function that copies a value of a union
+  type and returns the copy, as in `const seen = { ...state, at: Date.now() }`.
+- **Many generic types in one large circle, or the typed paths of a form library.** The check can take
+  much longer than in the default mode. The slowest one takes 12 s.
 
 In random programs and in programs that we made to break it, we know these:
 
-- **Random modules that re-export each other in circles** with `export *`. A TS2308, TS1362 or TS2339
-  can be false or lost.
 - **The text of an error is different**, and the error itself is right. It has the name of a type alias
-  in place of the type, two properties in another order, or other lines below the first line. In one of
-  these programs an error of the next line was lost too.
-- **A chain of 9 or more types in which each type is larger than the one before**, when the code names
-  the last type first. An example is
-  `type Step<N, Path> = { next: N extends 12 ? End : Step<Next[N], [...Path, N]> }`. A TS2322 can be
-  lost, or correct code gets a false TS2571.
+  in place of the type, another type, two properties in another order, or other lines below the first
+  line. With `--pretty`, the second place of a TS2313
+  (`Circularity originates in type at this location.`) can be missing.
+- **A type parameter that needs itself through `Awaited`**, as in `A extends Awaited<Map<A, A>>`. Its
+  TS2313 can be lost when another file uses `Awaited`, too. `tsc` 7 also loses it when the files have
+  another order.
 - **Random programs with very deep types, or with many types that need each other.** An error can be
   false or lost, and an output file can be different.
 - **A check that takes much longer.** Some random programs take more than 3 times as long as in the
-  default mode, in some or in all runs. The slowest one takes more than 30 s.
+  default mode, in some or in all runs. One of them did not end in 30 s, and the test stopped there.
 - **Very dense random programs**: generic types that need each other in circles over several files.
   About 1 of 3,000 to 6,000 of them got a false error (an older commit, 2026-12-16).
+- **A TS2589 for a very large type can be lost.** `tsc` 7 stops an expression after 5,000,000 type
+  instantiations. With `--fast`, the work of another thread on the same types does not count. We know
+  one such program, and we made it to test this limit (commit `d48b95c44`, 2026-12-17).
+- **An import that is not needed can stay in the output.** We know one such program: it has errors, and
+  two of its modules import each other with `import * as` and `import type`, one with `export =`. In 9
+  of 12 runs its `.cjs` file had one more `require` (commit `d48b95c44`, 2026-12-17).
 
 ## When Go has more than one answer
 
-The errors of `tsc` 7 can change with the value of `--checkers` or with the order of the files. There,
-`--fast` prints one of Go's answers, and the default mode can print another one.
+For some programs, the errors of `tsc` 7 change with the value of `--checkers` or with the order of the
+files. Such a program has two or more answers of `tsc` 7.
 
-- We aim at the same text on each run of `--fast`, but in a few of these programs it can still change.
-- Some files are checked again (see [How it works](#how-it-works)). In a program of 100,000 syntax nodes
-  or more (about 25,000 lines), such a file gets an answer of `tsc` 7 with 16 or more checkers. With
-  `--checkers N` it gets the answer of N checkers.
+- There, `--fast` can print one answer in one run and another answer in the next run. We aim at one
+  answer for all runs, but we do not always reach it.
+- The answer can be another one than the answer of the default mode. In 56 of the small programs above,
+  `--fast` printed an answer that `tsc` 7 gives only with another value of `--checkers`, or a mix of
+  such answers. We do not count these as wrong.
 - The counts of `--extendedDiagnostics` are other ones with `--fast`, and they change from run to run.
 
 ## When it works as the default mode
 
 In these cases the checkers of the default mode do the work, and `--fast` saves no time:
 
+- A process that can use 4 or fewer CPUs (hardware threads), as on a small CI machine. CPU affinity and
+  cgroup limits count. `--checkers N` with N over 1 turns this rule off: see [Where it is
+  slower](#where-it-is-slower).
 - A small program: its files have fewer than 20,000 syntax nodes. That is about 5,000 lines. Declaration
   files do not count.
 - A program in which one file has more than a quarter of these nodes.
@@ -134,8 +134,17 @@ Prisma, Drizzle ORM, TanStack Router and zod. The sum of all is 261 s with `--fa
 it. The two sums are close, because about two thirds of the configurations are small, and `--fast` works
 as the default mode there.
 
-The usual reason is that files are checked again: see the rules below. A build of many small projects
-also takes the same time or longer: see [Builds and watch mode](../README.md#builds-and-watch-mode).
+- **The whole program is checked again** in some projects (rule 7 [below](#how-it-works)). This is the
+  usual reason. With 8 CPUs we timed 292 configurations of real projects that are large enough for the
+  store (commit `d48b95c44`, 2026-12-17). 64 of them were checked again: they took 54.1 s with `--fast`
+  and 40.8 s without it. The other 228 took 74.6 s and 94.0 s.
+- **With 4 CPUs the store costs more than it saves.** 314 such configurations took about 139 s with the
+  store and about 110 s without it (commits `edf09fe08` and `fcf106167`, 2026-12-17). So `--fast` works
+  as the default mode there. Some projects are an exception: the five projects of T3 Code use many types
+  of Effect, and took 22 to 32% less time with the store (commit `1c4a9634e`, 2026-12-17). For such a
+  project, use `--fast --checkers 4`.
+- **A build of many small projects** takes the same time or longer: see
+  [Builds and watch mode](../README.md#builds-and-watch-mode).
 
 ## CPU time and memory
 
@@ -174,7 +183,8 @@ With one store and many threads the order changes from run to run. So `--fast` h
    same result. Then that is the result.
 3. If not, the file has a sign: its answer can depend on other files. Then a new checker that shares
    nothing checks the file again, as Go does. First it checks the files that one checker of Go has
-   before this one.
+   before this one. In a program of 100,000 syntax nodes or more (about 25,000 lines) these can be too
+   many. Then it checks only some of them. When the answer is another one then, rule 7 applies.
 4. A type that needs itself (a circle) can have another error where the check enters the circle. So a
    file with a circle is checked again from its last statement to its first. When that finds other
    errors, the order decides. Then the files with a circle in this part of the program are checked
@@ -185,7 +195,9 @@ With one store and many threads the order changes from run to run. So `--fast` h
 6. A value that is right only for one file (because of a circle, a limit or the order) stays with the
    worker that made it. The others do not get it.
 7. Sometimes the whole program is checked again, as in the default mode:
-   - when a limit such as TS2589 decides an error
+   - when a limit decides: a limit of `tsc` 7 (such as TS2589), or the limit of `--fast` for one very
+     large comparison
+   - when a file with a sign gets another answer, and not all files before it were checked (rule 3)
    - when too many files have a sign, or keep too many values of their own
    - when an output of a file changes with the order
 

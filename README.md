@@ -65,8 +65,10 @@ Everything below this was written by my LLMs, not me.
 
 > **Draft.** This page describes commit `a04476180`. The final numbers are not there yet. In this draft:
 >
-> - suite, barrel: of commit `9ad382833`, not of commit a04476180
+> - suite, barrel: of commit `d48b95c44`, not of commit a04476180
 > - platforms.txt is missing: only Linux x64 has a size (native.txt)
+> - corpus-st16.txt: 19 new differences: FAIL: 48 new differences, 0 known, 0 known differences are gone. 104,431 runs (full), 534 s, tsc 3312d7a2c25b, results in /home/user/out
+> - corpus-st2.txt: 19 new differences: FAIL: 48 new differences, 0 known, 0 known differences are gone. 104,431 runs (full), 279 s, tsc 3312d7a2c25b, results in /home/user/out
 > - tests.txt: FAIL: retained 186778, recovered 0, lost 0, absent 2, unrun 0, removedByMap 216, new names 6014 (0 failed)
 > - by hand: realtime.text
 > - by hand: real.fast_wrong
@@ -189,12 +191,16 @@ npx tsc-rs -b --fast
 
 - **Use it for the full check of a large project.** With 16 vCPUs, VS Code needs 0.760 s with `--fast`
   and 1.90 s without it.
-- **It saves no time in a small project, and mostly none after an edit.** It works as the default mode
-  there.
+- **It saves no time with 4 or fewer CPUs, in a small project, and in most runs after an edit.** It
+  works as the default mode there. With 4 CPUs, `--fast --checkers 4` turns the shared store on.
 - **The default mode is the reference.** `--fast` has one aim: the same errors and the same files. We
-  test this, but we have not proved it. In rare programs it prints a wrong error or loses one. When the
-  two modes do not agree, the run without `--fast` is right. Please
+  test this, but we have not proved it. In rare programs it prints a wrong error, loses one, or writes
+  another text into an error or a `.d.ts` file. When the two modes do not agree, use the run without
+  `--fast`: it has the answer of `tsc` 7 with the same options. Please
   [report](https://github.com/pingdotgg/ts-rust/issues) such a program.
+- **For some programs `tsc` 7 has more than one answer**: it changes with `--checkers`, or with the
+  order of the files. There `--fast` can print another one than the default mode, and another one in the
+  next run ([details](docs/fast-mode.md#when-go-has-more-than-one-answer)).
 
 `tsc` 7 has 4 checkers, and each one makes its own copy of the types that it needs. With `--fast`, most
 types are computed one time for all threads. When an answer can depend on the order of the threads, the
@@ -263,7 +269,7 @@ same exit code and the same bytes in each written file.
 
 | What we compare | Default mode | `--fast` |
 | --- | --- | --- |
-| All test cases of TypeScript, builds, watch mode, 13 languages | 88,612 runs: 20 known differences, 0 others | 104,431 runs with 16 threads and again with 2: 48 and 48 known differences, 0 and 0 others |
+| All test cases of TypeScript, builds, watch mode, 13 languages | 88,612 runs: 20 known differences, 0 others | 104,431 runs with 16 threads and again with 2: 29 and 29 known differences, 19 and 19 others |
 | **[real.configs: not measured yet]** configurations of **[real.projects: not measured yet]** open-source projects | **[real.short: not measured yet]** | **[real.fast_short: not measured yet]** |
 | The 11 projects of the benchmark | The counts of `--extendedDiagnostics`: same | 220 of 220 runs right |
 | Random programs | **[fuzz.exact: not measured yet]**: **[fuzz.short: not measured yet]** | not measured |
@@ -394,13 +400,6 @@ With and without `--fast`:
   errors are the same, but after a file is deleted `tsc` 7 can print an old error that a run without
   build info does not have. The file is right for the next run of `tsc-rs` and of `tsc`.
   `GOPORT_DTS_WALK_FALLBACK=0` turns this off.
-- **A spread of a module**, as in `{ ...M }` after `import * as M`, when M has an `export type *` or
-  re-exports names in another order. The type can have a member more, or the members in another order.
-  So a TS2741 can be false, and a `.d.ts` file can be different. We know this only from programs that we
-  made to break it.
-- **Rare random programs.** For example, a class whose own member has a name such as `[x.k]`, where the
-  type of `x` needs the class. The text or the code of an error is different, or an error is there two
-  times.
 - **`tsc -b` without a project reference.** When one project imports the output of another project and
   has no reference to it, the two can build at the same time. Then the time decides if `tsc` reads the
   old or the new output, so its result changes between runs. `tsc-rs` writes the outputs of a project
@@ -413,8 +412,19 @@ With and without `--fast`:
   `tsc-rs` gives the same result in each run (the one of TypeScript 6).
 - **The type of a private member has a number in its text** (`C["\uFFFD#1@#secret"]`). In `tsc -b` and
   `tsc -w` the number depends on the order of the checks, as in `tsc`. So it can change between runs.
-- **A program can use at most 32 GiB for its types and syntax trees.** Then `tsc-rs` ends with an error.
-  `tsc` 7 has no such limit.
+- **A program can use at most 32 GiB for its types and syntax trees.** Then `tsc-rs` ends with an error
+  and exit code 2. `tsc` 7 has no such limit.
+- **For a few rare inputs `tsc` 7 ends with a panic, and `tsc-rs` has an answer.** An example is
+  `{ ...n }` in a class, when `n` is `import * as n` of a module with `export = SomeClass`. [The
+  list](crates/ts_goport/PORTING.md#where-go-stops-and-the-port-goes-on) has the inputs that we know.
+- **The language server and the API do all requests on one thread**, and only parts of the work use
+  more. `tsc` 7 can answer several requests at the same time. When two API sessions share one language
+  server, a client must not wait for an answer of one session before it answers a callback of the other
+  one: it waits without an end. [The limits](crates/ts_goport/PORTING.md#not-ported) are in the rules
+  for the port.
+- **On macOS, the file watcher gets no event for a folder whose name has another case than on the
+  disk**, as after `cd ~/code` for `~/Code`. So `tsc -w` can miss each change there. Go into the folder
+  with its right name.
 - **On Linux, `tsc-rs` ends before its memory is free.** A small helper process gives the memory back
   and then ends by itself, so you can see it for a moment. The times in our tables do not contain this
   work.

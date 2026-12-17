@@ -98,11 +98,11 @@ on a very long expression: see [The stack](#the-stack).
   (`program.rs` `send_thread_job`), as Go's `--singleThreaded` runs its work groups inline.
 - Each run uses a new instance of the compiled module, because the compiler keeps one program per
   process. The module is compiled once. Memory goes back when a run ends.
-- A module can use up to 4 GiB of memory. A run that needs more ends with exit code 70. A project that
-  needs more than 2 GiB works in Node, Deno, Bun, Chrome, Firefox and WebKit (tested on 2026-12-15 with
-  an older commit). A value gives its memory back when nothing uses it any more, but the memory of a
-  wasm module does not shrink before the run ends. The peak memory with the module of commit
-  `a04476180`:
+- A module can use up to 4 GiB of memory. A run that needs more ends with exit code 2 and the line
+  `error: out of memory` on stderr. A project that needs more than 2 GiB works in Node, Deno, Bun,
+  Chrome, Firefox and WebKit (tested on 2026-12-15 with an older commit). A value gives its memory back
+  when nothing uses it any more, but the memory of a wasm module does not shrink before the run ends.
+  The peak memory with the module of commit `a04476180`:
 
 | Input | Module in Node | Native `tsc-rs` |
 | --- | ---: | ---: |
@@ -116,9 +116,9 @@ on a very long expression: see [The stack](#the-stack).
 - `scripts/wasm/diff.mjs` compares the module with the native tsgo on Query core, Hono, the
   multiprog fixtures and more, and `scripts/wasm/corpus.mjs` on the TypeScript compiler test cases.
   Exit codes, output and emitted files are the same, byte for byte.**[wasm.paths: not measured yet]**
-- wasm cannot unwind, and the module has no text for a Rust panic. A run that ends in one gives exit code
-  70, and so does a run that has no more memory. Then stderr shows the memory in use and the wasm stack. A
-  panic that Go has too keeps the text and the exit code 2 of tsgo.
+- wasm cannot unwind, and the module has no text for a Rust panic. A run that ends in one gives exit
+  code 70, and stderr shows the memory in use and the wasm stack. A panic that Go has too keeps the text
+  and the exit code 2 of tsgo.
 - Not supported: `--watch`, `--pprofDir`, `--lsp`, `--api`, diagnostics as JSON with `--build`, and
   plugins or content mappers that start processes. There is no `--fast`: the module has one thread, so
   there is nothing to share. `--locale` gives English: the module has no
