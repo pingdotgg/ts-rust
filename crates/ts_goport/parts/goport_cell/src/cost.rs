@@ -117,6 +117,13 @@ type Chunk = Box<[OnceLock<Cost>]>;
 static COSTS: [OnceLock<Chunk>; CHUNKS] = [const { OnceLock::new() }; CHUNKS];
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
+/// Does this process have few costs left? None is free again before its end. So
+/// after some hundred rebuilds of a `--watch`, a program must do without them.
+#[must_use]
+pub fn are_scarce() -> bool {
+    HAS_STORE && NEXT.load(Relaxed) > LEN / 2
+}
+
 impl CostId {
     /// `None` after some millions of them: then the value has no cost.
     ///
