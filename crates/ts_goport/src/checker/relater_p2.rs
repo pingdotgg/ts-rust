@@ -196,6 +196,14 @@ struct ComparedPair {
     result: RelationComparisonResult,
 }
 
+/// How long `Checker::variance_group` gets at most when it stays in this job. It has
+/// a type once for each time that it was computed.
+///
+/// PERF: each job computes such a circle itself. For one of 220 classes that took
+/// longer than the check of the whole program as Go does it (7.3 and 1.6 s). The
+/// largest one of 11 real projects has 44 entries.
+const LARGEST_PRIVATE_GROUP: usize = 300;
+
 /// Go knows all types of a group (`VarianceLinks::same_as_first`).
 const ALL_KNOWN: u32 = u32::MAX;
 
@@ -1334,6 +1342,12 @@ impl Checker {
                     type_parameters: type_parameters.to_vec(),
                 });
                 let low = self.low();
+                if low == 0
+                    && self.variance_group.len() > LARGEST_PRIVATE_GROUP
+                    && self.open_variances.test == VarianceTest::None
+                {
+                    self.reach_limit();
+                }
                 let is_last = self.variance_stack.is_empty();
                 if low == 0 && is_last && self.open_variances.questions.iter().any(|it| it.is_open)
                 {
