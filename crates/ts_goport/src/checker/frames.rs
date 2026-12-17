@@ -65,8 +65,8 @@ use crate::prelude::*;
 use crate::switch::OfThreads;
 use goport_cell::cost::{CostId, value_of};
 use goport_cell::fact::{Fact, Write, commit, wait_for};
+pub use goport_cell::frames::{ASKED, FINAL, Time};
 use goport_cell::frames::{Ended, Group, Private, Statement};
-pub use goport_cell::frames::{FINAL, Time};
 use goport_cell::list::{Grow, List, Word};
 use goport_cell::store_only::HAS_STORE;
 use goport_cell::stress::{Place as Pause, pause_at};
@@ -1169,9 +1169,10 @@ fn own_kinds() -> &'static Kinds {
     &KINDS
 }
 
-/// Values that a job keeps with their `low`, for a cache that is not a fact.
+/// Values that a job keeps, for a cache that is not a fact. Each is with its
+/// `low_for_cache` and its `asks_until`.
 pub struct TimedCache<K, V> {
-    values: FxHashMap<K, (V, Time)>,
+    values: FxHashMap<K, (V, Time, Time)>,
     /// The keys with a value that is not final (`insert_made`: of each value),
     /// and when each was made. Empty when no computation runs.
     unfinished: Vec<(K, Time)>,
@@ -1197,12 +1198,13 @@ impl<K, V> Default for TimedCache<K, V> {
 }
 
 impl<K: Copy + Eq + std::hash::Hash, V: Copy> TimedCache<K, V> {
-    pub(crate) fn get(&self, key: K) -> Option<(V, Time)> {
+    /// The value, its `low` and its `asked`.
+    pub(crate) fn get(&self, key: K) -> Option<(V, Time, Time)> {
         self.values.get(&key).copied()
     }
 
-    fn insert(&mut self, key: K, value: V, low: Time, now: Time) {
-        self.values.insert(key, (value, low));
+    fn insert(&mut self, key: K, value: V, low: Time, asked: Time, now: Time) {
+        self.values.insert(key, (value, low, asked));
         if low != FINAL {
             self.unfinished.push((key, now));
         }
@@ -1210,8 +1212,8 @@ impl<K: Copy + Eq + std::hash::Hash, V: Copy> TimedCache<K, V> {
 
     /// `insert` for a value that goes away with the computation that has made
     /// it, also when it is final (`take_since`).
-    fn insert_made(&mut self, key: K, value: V, low: Time, now: Time) {
-        self.values.insert(key, (value, low));
+    fn insert_made(&mut self, key: K, value: V, low: Time, asked: Time, now: Time) {
+        self.values.insert(key, (value, low, asked));
         self.unfinished.push((key, now));
     }
 
@@ -1235,7 +1237,11 @@ impl<K: Copy + Eq + std::hash::Hash, V: Copy> TimedCache<K, V> {
             && made >= start
         {
             self.unfinished.pop();
-            if self.values.get(&key).is_some_and(|&(_, low)| low != FINAL) {
+            if self
+                .values
+                .get(&key)
+                .is_some_and(|&(_, low, _)| low != FINAL)
+            {
                 self.values.remove(&key);
             }
         }
@@ -1246,8 +1252,8 @@ impl<K: Copy + Eq + std::hash::Hash, V: Copy> TimedCache<K, V> {
             if *made < start {
                 break;
             }
-            if let Some((_, old)) = self.values.get_mut(key)
-                && *old != FINAL
+            if let Some((_, old, _)) = self.values.get_mut(key)
+                && *old < ASKED
             {
                 *old = low.min(*old);
             }
@@ -1257,10 +1263,10 @@ impl<K: Copy + Eq + std::hash::Hash, V: Copy> TimedCache<K, V> {
     /// No computation runs any more. What is not `never_final` is final.
     fn settle(&mut self) {
         for (key, _) in self.unfinished.drain(..) {
-            if let Some((_, low)) = self.values.get_mut(&key)
+            if let Some((_, low, asked)) = self.values.get_mut(&key)
                 && *low != 0
             {
-                *low = FINAL;
+                *low = if *asked == FINAL { FINAL } else { ASKED };
             }
         }
     }
@@ -1285,7 +1291,7 @@ pub(crate) struct JobEnds;
 
 /// What the computation around a light one has read (`begin_light`).
 #[must_use = "`end_light` gives it back"]
-pub(crate) struct Light((Time, usize));
+pub(crate) struct Light((Time, Time));
 
 /// Finds a forgotten `end`.
 #[cfg(debug_assertions)]
@@ -1465,7 +1471,7 @@ impl Checker {
     /// computation around it has read. `set` gives its value to the slot, and
     /// `end_light` comes after it. It costs a third of a frame.
     #[inline(always)]
-    pub(crate) fn begin_light(&self) -> Light {
+    pub(crate) fn begin_light(&mut self) -> Light {
         Light(if self.shares() {
             self.frames.values.begin_light()
         } else {
@@ -1984,21 +1990,38 @@ impl Checker {
     /// `flow_type_cache` gets the type of `node`.
     pub(crate) fn keep_flow_type(&mut self, node: Node, t: TypeId) {
         let (low, now) = (self.low_for_cache(), self.now());
-        self.flow_type_cache.insert(lasting(node), t, low, now);
+        let asked = self.asks_until(low);
+        (self.flow_type_cache).insert(lasting(node), t, low, asked, now);
+    }
+
+    /// The running computation takes `t`, the type of `node`, from
+    /// `flow_type_cache`. When it does not say what `t` has asked for, it computes
+    /// the type again, for the questions alone: two types of one object literal
+    /// are not the same.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn take_flow_type(&mut self, node: Node, t: TypeId, low: Time, asked: Time) {
+        self.depends_on(low);
+        if self.is_unheard(asked) {
+            let now = self.now();
+            self.flow_type_cache.insert(node, t, low, now, now);
+            self.check_expression_ex(node, CheckMode::TYPE_ONLY);
+        }
     }
 
     /// The node builder keeps the text that the running print has made.
     pub(super) fn keep_text(&mut self, key: TextKey) {
         if self.has_frames() {
             let (low, now) = (self.low_for_cache(), self.now());
-            self.frames.texts.insert_made(key, (), low, now);
+            let asked = self.asks_until(low);
+            self.frames.texts.insert_made(key, (), low, asked, now);
         }
     }
 
     /// The running print takes a text that the node builder has kept.
     pub(super) fn take_text(&self, key: TextKey) {
         if self.has_frames()
-            && let Some(((), low)) = self.frames.texts.get(key)
+            && let Some(((), low, _)) = self.frames.texts.get(key)
         {
             self.depends_on(low);
         }
@@ -2048,13 +2071,13 @@ impl Checker {
         self.frames.texts.lower(start, low);
         let active = self.active_mappers.len();
         for cache in &mut self.active_type_mappers_caches[..active] {
-            if cache.low != FINAL {
+            if cache.low < ASKED {
                 cache.low = low.min(cache.low);
             }
         }
         self.popped_contextual_info = Default::default();
         for info in &mut self.contextual_infos {
-            if info.low != FINAL {
+            if info.low < ASKED {
                 info.low = low.min(info.low);
             }
         }
@@ -2386,8 +2409,8 @@ impl Checker {
         self.has_frames() && self.low() != FINAL
     }
 
-    /// `low`, for a cache that is not a fact and ends with its computation. It
-    /// keeps it with its values, for `depends_on`. It must be in
+    /// `low`, or `ASKED`, for a cache that is not a fact and ends with its
+    /// computation. It keeps it with its values, for `depends_on`. It must be in
     /// `clear_unfinished_caches`.
     #[inline(always)]
     pub(crate) fn low_for_cache(&self) -> Time {

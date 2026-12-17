@@ -277,6 +277,25 @@ impl Checker {
         }
     }
 
+    /// The running computation gives a value to a cache of this job, with this
+    /// `low_for_cache`. When it has asked for something, this is the time until
+    /// which it did, else `FINAL`. For `is_unheard`.
+    #[inline]
+    pub(super) fn asks_until(&self, low: Time) -> Time {
+        if low != FINAL && self.frames.values.has_asks() {
+            self.now()
+        } else {
+            FINAL
+        }
+    }
+
+    /// Has the running computation begun after a value with this `asks_until` was
+    /// made? Then its own value would not say those questions. A computation
+    /// around both has them.
+    pub(super) fn is_unheard(&self, asked: Time) -> bool {
+        asked < self.frames.values.asks_start()
+    }
+
     /// The set of all that the running computation has asked for, or 0.
     pub(super) fn asked(&self) -> u32 {
         let join = |first, then| self.frames.asks.borrow_mut().join(first, then);

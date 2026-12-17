@@ -109,6 +109,11 @@ pub const FINAL: Time = Time::MAX;
 /// The `low` of a computation that has read nothing unfinished and has notes.
 const NOTED: Time = FINAL - 1;
 
+/// The `low` of a final value in a cache whose computation has asked for
+/// something (`note_asks`). Who began after that must not take it, or must ask
+/// for the same.
+pub const ASKED: Time = NOTED;
+
 /// `first_mixed` has found no value.
 const NONE: usize = usize::MAX;
 
@@ -248,9 +253,8 @@ pub struct Frames<P> {
     /// What the running computations have asked for (`note_asks`), with the time
     /// of each, oldest first.
     asks: RefCell<Vec<(Time, u32)>>,
-    /// The number of `asks` from before the light computation that runs
-    /// (`begin_light`).
-    light: Cell<usize>,
+    /// The start of the light computation that runs (`begin_light`), or 0.
+    light: Cell<Time>,
     /// Final values that no other thread gets, by code (`keep_own`). When
     /// there are any, all of `filled` is true.
     own: Option<PairMap>,
@@ -410,16 +414,30 @@ impl<P: Copy + PartialEq> Frames<P> {
     #[inline]
     fn has_asked(&self, is: impl FnOnce(u32) -> bool) -> bool {
         let asks = self.asks.borrow();
+        (asks.last()).is_some_and(|&(time, last)| time >= self.asks_start() && is(last))
+    }
+
+    /// When the running computation has begun, also a light one. What it has
+    /// asked for is not older.
+    #[inline]
+    #[must_use]
+    pub fn asks_start(&self) -> Time {
         let start = self.running.last().map_or(0, |running| running.start);
-        asks.len() > self.light.get()
-            && (asks.last()).is_some_and(|&(time, last)| time >= start && is(last))
+        start.max(self.light.get())
+    }
+
+    /// True when the running computation has asked for something.
+    #[inline]
+    #[must_use]
+    pub fn has_asks(&self) -> bool {
+        self.has_asked(|_| true)
     }
 
     /// All that the running computation has asked for, or 0. `join` makes one
     /// number of what comes first and of what comes then.
     #[inline]
     pub fn asks(&self, join: impl FnMut(u32, u32) -> u32) -> u32 {
-        if self.has_asked(|_| true) {
+        if self.has_asks() {
             self.join_asks(join)
         } else {
             0
@@ -430,7 +448,7 @@ impl<P: Copy + PartialEq> Frames<P> {
     #[inline(never)]
     fn join_asks(&self, mut join: impl FnMut(u32, u32) -> u32) -> u32 {
         let mut all = 0;
-        while self.has_asked(|_| true) {
+        while self.has_asks() {
             let (_, asks) = self.asks.borrow_mut().pop().expect("there is one");
             all = if all == 0 { asks } else { join(asks, all) };
         }
@@ -438,14 +456,22 @@ impl<P: Copy + PartialEq> Frames<P> {
         all
     }
 
-    /// `low`, for a cache that keeps it with a value. Who reads the value calls
-    /// `depends_on` with it.
+    /// `low`, for a cache that keeps it with a value, or `ASKED`. Who reads the
+    /// value calls `depends_on` with it.
     #[inline(always)]
     #[must_use]
     pub fn low_for_cache(&self) -> Time {
         // PERF: exact mode comes here often, and the first test is all.
+        if self.low.get() == FINAL {
+            return FINAL;
+        }
+        self.low_with_asks()
+    }
+
+    #[inline(never)]
+    fn low_with_asks(&self) -> Time {
         let low = self.low.get();
-        if low == FINAL || low == NOTED {
+        if low == NOTED && !self.has_asks() {
             return FINAL;
         }
         self.cached.set(self.time);
@@ -559,8 +585,7 @@ impl<P: Copy + PartialEq> Frames<P> {
 
     #[inline(always)]
     fn begin_with(&mut self, code: u64, previous: u32, mark: u32, count: u32) {
-        self.time += 1;
-        assert!(self.time < NOTED, "too many computations");
+        self.tick();
         self.running.push(Running {
             start: self.time,
             outer: Cell::new(self.low.replace(self.first_low)),
@@ -573,20 +598,27 @@ impl<P: Copy + PartialEq> Frames<P> {
         stress::pause_at(stress::Place::Begin);
     }
 
+    #[inline(always)]
+    fn tick(&mut self) {
+        self.time += 1;
+        assert!(self.time < NOTED, "too many computations");
+    }
+
     /// A computation starts that makes no unfinished state, so it is not in
     /// `running`. Gives what the one around it has read, for `end_light`.
     #[inline(always)]
     #[must_use]
-    pub fn begin_light(&self) -> (Time, usize) {
+    pub fn begin_light(&mut self) -> (Time, Time) {
         stress::pause_at(stress::Place::Begin);
-        let light = self.light.replace(self.asks.borrow().len());
+        self.tick();
+        let light = self.light.replace(self.time);
         (self.low.replace(self.first_low), light)
     }
 
     /// The computation around it goes on, and depends on what this one has
     /// read.
     #[inline(always)]
-    pub fn end_light(&self, (outer, light): (Time, usize)) {
+    pub fn end_light(&self, (outer, light): (Time, Time)) {
         self.low.set(self.low.get().min(outer));
         self.light.set(light);
     }
