@@ -7,6 +7,7 @@ use crate::execute::incremental::build_info::{
     BuildInfoRootInfoReader, build_info_version, content_mapper_identities,
     is_build_info_file_name_default_library,
 };
+use crate::execute::incremental::build_info_to_snapshot::go_index;
 use crate::execute::incremental::emit_files::{
     buffer_early_emit_writes, flush_writes_on_this_thread, fs_error_text,
 };
@@ -1651,7 +1652,8 @@ impl BuildTask {
                 }
                 // Lib files bundled with the compiler can change only with the version of the compiler,
                 // which is already verified with buildInfo.Version
-                if is_build_info_file_name_default_library(&file_names[index]) {
+                let file_name = go_index(file_names, index as i64);
+                if is_build_info_file_name_default_library(file_name) {
                     continue;
                 }
                 let (input_file, input_path) = &parts.file_names[index];

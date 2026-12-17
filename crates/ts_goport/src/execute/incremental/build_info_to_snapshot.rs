@@ -267,7 +267,7 @@ impl ToSnapshot<'_> {
 /// Go `s[i]`. An id of a bad `.tsbuildinfo` can be out of range, and Go
 /// panics with the runtime text.
 #[track_caller]
-fn go_index<T>(s: &[T], i: i64) -> &T {
+pub(crate) fn go_index<T>(s: &[T], i: i64) -> &T {
     match usize::try_from(i).ok().and_then(|at| s.get(at)) {
         Some(item) => item,
         None if i < 0 => go_panic(format!("runtime error: index out of range [{i}]")),
