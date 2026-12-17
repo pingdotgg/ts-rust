@@ -1816,6 +1816,15 @@ impl Checker {
                     .into_iter()
                     .any(|a| self.could_contain_type_variables(a)))
         {
+            // In Go `t` has type variables for the one who asks first. Then it
+            // gets the new alias. A reference with no node has no alias.
+            let has_mark = |t: TypeId| t.object_flags().intersects(ObjectFlags::OF_GENERIC_MAPPED);
+            if alias.is_some()
+                && (has_mark(t) && !t.object_flags().intersects(ObjectFlags::REFERENCE)
+                    || t.alias().type_arguments().into_iter().any(has_mark))
+            {
+                self.first_decides();
+            }
             return t;
         }
         // PORT: Go tests for a depth of 100 here, which is the greatest

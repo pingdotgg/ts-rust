@@ -1698,6 +1698,10 @@ impl Checker {
                     // This job has other ones, and nobody knows them.
                     self.note_first((member, "variances"), symbol);
                 }
+            } else if first == self.unknown_symbol && Self::is_of_checked_file(member) {
+                // This file is checked again. But a later one of its line can have made
+                // its own ones, and in Go it has those of this file.
+                self.note_first_early((member, "variances"), symbol);
             }
             if is_right || asks_itself {
                 let _ = self.first_check(Once::Variances, member);

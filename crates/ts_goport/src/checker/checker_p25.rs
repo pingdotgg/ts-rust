@@ -162,6 +162,21 @@ impl Checker {
 
     /// The last part of Go `getObjectTypeInstantiation`.
     fn carry_type_variable_flags(&mut self, result: TypeId, type_arguments: &[TypeId]) {
+        let object_flags = result.object_flags();
+        if self.has_frames()
+            && result.flags().intersects(TypeFlags::OBJECT)
+            && object_flags.intersects(ObjectFlags::REFERENCE)
+            && result.node().is_nil()
+        {
+            // An array that a mapped type became. Other threads can have it, too,
+            // so its own type arguments decide the flag.
+            if !self.could_contain_type_variables(result)
+                && (type_arguments.iter()).any(|&a| self.could_contain_type_variables(a))
+            {
+                result.add_object_flags(ObjectFlags::OF_GENERIC_MAPPED, true);
+            }
+            return;
+        }
         if result.flags().intersects(TypeFlags::OBJECT_FLAGS_TYPE)
             && !result
                 .object_flags()
@@ -173,21 +188,15 @@ impl Checker {
                 .any(|&a| self.could_contain_type_variables(a));
             let object_flags = result.object_flags();
             if !object_flags.intersects(ObjectFlags::COULD_CONTAIN_TYPE_VARIABLES_COMPUTED) {
-                // Other threads can have a reference with no node, too: an array
-                // that a mapped type became. `could_contain` says nothing sure
-                // about it, so its first reader computes the flag.
-                let is_shared = self.has_frames()
-                    && object_flags.intersects(ObjectFlags::REFERENCE)
-                    && result.node().is_nil();
-                let extra = if !is_shared
-                    && object_flags.intersects(
-                        ObjectFlags::MAPPED | ObjectFlags::ANONYMOUS | ObjectFlags::REFERENCE,
-                    ) {
+                let extra = if object_flags.intersects(
+                    ObjectFlags::MAPPED | ObjectFlags::ANONYMOUS | ObjectFlags::REFERENCE,
+                ) {
                     ObjectFlags::COULD_CONTAIN_TYPE_VARIABLES_COMPUTED
                         | if could_contain {
                             ObjectFlags::COULD_CONTAIN_TYPE_VARIABLES
                         } else {
-                            ObjectFlags::NONE
+                            self.get_propagating_flags_of_types(type_arguments, TypeFlags::NONE)
+                                & ObjectFlags::OF_GENERIC_MAPPED
                         }
                 } else if !could_contain {
                     // If none of the type arguments for the outer type parameters contain type variables, it follows

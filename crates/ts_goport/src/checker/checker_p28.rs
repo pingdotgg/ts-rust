@@ -399,7 +399,7 @@ impl Checker {
                 result |= t.object_flags();
             }
         }
-        result & ObjectFlags::PROPAGATING_FLAGS
+        result & (ObjectFlags::PROPAGATING_FLAGS | ObjectFlags::OF_GENERIC_MAPPED)
     }
 
     /// The member mask of a new union or intersection with these members
