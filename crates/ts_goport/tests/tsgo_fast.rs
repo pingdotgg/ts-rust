@@ -1170,6 +1170,27 @@ export const text: string = flag;
     assert!(text.contains("Type 'Flag' is not assignable"), "{text}");
 }
 
+/// `root` and the result of `child` are one type for us. In Go the type of `root` is
+/// known before `Node<string>` is made, so it stays `Keys<Leaf<T>>` there, and that
+/// is an error. A comparison that is known already must not hide it.
+#[test]
+fn a_member_keeps_the_open_alias_of_its_type() {
+    let main = "export {};
+interface Box<T> { value: T }
+type Keys<T> = Omit<Box<keyof T>, 'id'>;
+type Leaf<T> = { next: () => Keys<T> };
+type UserLeaf = { next: () => Keys<'x'> };
+interface Node<T> { child: () => Keys<Leaf<T>>; root: Keys<Leaf<T>> }
+interface UserNode { child: () => Keys<UserLeaf>; root: Keys<UserLeaf> }
+declare function read<T>(key: Keys<T>, node: Node<T>): T;
+declare const key: Keys<string>;
+declare const node: UserNode;
+read(key, node);
+";
+    let text = text_in_each_order("open-alias", &[("main.ts", main)], &["main.ts"], "4");
+    assert!(text.contains("main.ts(11,11): error TS2345"), "{text}");
+}
+
 /// `index.ts` gives `ApiModules` a second symbol. Go adds the member with the
 /// computed name to the symbol that is asked first. (The packages of
 /// `@reduxjs/toolkit` have this form.)

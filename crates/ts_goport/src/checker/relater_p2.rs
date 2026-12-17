@@ -2549,16 +2549,19 @@ impl Checker {
 
     /// This job reads the result for two types, which another job can have made.
     /// Go compares them itself, and asks for the variances when they are of one
-    /// generic type.
+    /// generic type. It can also have another type of the same alias here, for which
+    /// it knows no result (`read_alias`).
     #[inline]
     pub(super) fn note_ask_of_known(&mut self, source: TypeId, target: TypeId) {
         if let Some(symbol) = Self::generic_of(source, target) {
             self.note_ask(symbol, self.now());
+            self.read_alias(source);
+            self.read_alias(target);
         }
     }
 
     /// The generic type or alias when both types are of one.
-    fn generic_of(source: TypeId, target: TypeId) -> Option<SymbolId> {
+    pub(super) fn generic_of(source: TypeId, target: TypeId) -> Option<SymbolId> {
         let (alias, other) = (source.alias(), target.alias());
         let is_reference = |t: TypeId| t.object_flags().intersects(ObjectFlags::REFERENCE);
         let symbol = if alias.is_some() && other.is_some() && alias.symbol() == other.symbol() {

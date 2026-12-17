@@ -1729,7 +1729,8 @@ impl Checker {
     }
 
     /// A text has the alias of `t`, or a comparison or an inference reads the
-    /// arguments of it, or the age of `t` decides (`nesting`).
+    /// arguments of it, or the age of `t` decides (`nesting`). Go also has two types
+    /// where this checker compares `t` with itself.
     #[inline]
     pub fn read_alias(&self, t: TypeId) {
         if self.job_order.aliases.get(t).is_some() {
