@@ -47,8 +47,8 @@ pub(crate) struct OpenVariances {
     pub(super) has_failed: bool,
     /// The last test has read unfinished state from before it.
     pub(super) reads_older: bool,
-    /// The oldest open variances that the tests of the running proof have read
-    /// (`VarianceStackEntry::time`), or `FINAL`.
+    /// The oldest state of this job that the tests of the running proof have needed
+    /// (`Checker::tests_outside`), or `FINAL`.
     tests_low: Time,
     /// The ends of the order gave no proof: each comparison has to say itself if
     /// the order matters (`Checker::settle_doubt`).
@@ -65,9 +65,14 @@ pub(crate) struct OpenVariances {
     settled: Vec<SymbolId>,
     /// All comparisons for variances take this end of the order.
     with_order: Option<OrderTest>,
-    /// The types for which the running test has computed variances
-    /// (`Checker::take_others`).
-    tested: Vec<SymbolId>,
+    /// How many comparisons such a test makes at most (`Checker::size_of_order_test`).
+    order_size: i32,
+    /// The variances that the running test has computed, also in a run that is
+    /// forgotten, each once (`Checker::begin_with`, `Checker::take_others`).
+    tested: Others,
+    /// What the running test has compared: two types of one generic type or alias
+    /// (`Checker::add_odd_failures`).
+    compared: Vec<(TypeId, TypeId)>,
     /// What the running proof of a circle has found for types outside of it
     /// (`Checker::note_others`).
     pub(super) others: Others,
@@ -186,13 +191,24 @@ pub(super) struct AskedTable {
     time: Time,
 }
 
-/// The result for two marker types (`Checker::compared_markers`).
+/// The result for two marker types (`Checker::compared_markers`), or an odd failure
+/// (`Checker::add_odd_failures`).
 struct ComparedPair {
     source: TypeId,
     target: TypeId,
     key: RelationKey,
     result: RelationComparisonResult,
+    /// The variances say something else.
+    is_odd: bool,
 }
+
+/// How long `Checker::variance_group` gets at most when it stays in this job. It has
+/// a type once for each time that it was computed.
+///
+/// PERF: each job computes such a circle itself. For one of 220 classes that took
+/// longer than the check of the whole program as Go does it (7.3 and 1.6 s). The
+/// largest one of 11 real projects has 44 entries.
+const LARGEST_PRIVATE_GROUP: usize = 300;
 
 /// Go knows all types of a group (`VarianceLinks::same_as_first`).
 const ALL_KNOWN: u32 = u32::MAX;
@@ -202,11 +218,27 @@ fn knows_all(known: u32, len: usize) -> bool {
     known.count_ones() as usize >= len
 }
 
+/// Not how deep the failure is: a comparison in a doubt does not know that.
+fn has_same_result(a: &ComparedPair, b: &ComparedPair) -> bool {
+    let flags = RelationComparisonResult::FAILED | RelationComparisonResult::REPORTS_MASK;
+    a.key == b.key && a.result & flags == b.result & flags
+}
+
 fn has_equal_pairs(a: &[ComparedPair], b: &[ComparedPair]) -> bool {
-    let has = |it: &ComparedPair| {
-        (b.iter()).any(|other| other.key == it.key && other.result == it.result)
-    };
+    let has = |it: &ComparedPair| b.iter().any(|other| has_same_result(it, other));
     a.len() == b.len() && a.iter().all(has)
+}
+
+/// `a` and `b` are for two orders of the types. Has a later comparison the same
+/// result with both? When Go knows none, it finds what the variances say.
+fn say_the_same_later(a: &[ComparedPair], b: &[ComparedPair]) -> bool {
+    let fits = |a: &[ComparedPair], b: &[ComparedPair]| {
+        a.iter().all(|it| {
+            let other = b.iter().find(|other| other.key == it.key);
+            other.map_or(!it.is_odd, |other| has_same_result(it, other))
+        })
+    };
+    fits(a, b) && fits(b, a)
 }
 
 /// What `Checker::settle_variances` tries.
@@ -1278,6 +1310,12 @@ impl Checker {
                     type_parameters: type_parameters.to_vec(),
                 });
                 let low = self.low();
+                if low == 0
+                    && self.variance_group.len() > LARGEST_PRIVATE_GROUP
+                    && self.open_variances.test == VarianceTest::None
+                {
+                    self.reach_limit();
+                }
                 let is_last = self.variance_stack.is_empty();
                 if low == 0 && is_last && self.open_variances.questions.iter().any(|it| it.is_open)
                 {
@@ -1347,8 +1385,11 @@ impl Checker {
                     self.set_asks(symbol, &asked);
                 }
                 let _ = self.finish(frame, slot, variances);
-                if self.open_variances.test != VarianceTest::None || self.open_variances.is_round {
-                    self.open_variances.tested.push(symbol);
+                if self.runs_proof() {
+                    let mut tested = self.open_variances.tested.iter();
+                    if !tested.any(|it| it.0 == symbol && say_the_same(&it.1, &variances)) {
+                        self.open_variances.tested.push((symbol, variances));
+                    }
                 }
             } else {
                 self.end(frame);
@@ -1394,6 +1435,9 @@ impl Checker {
         if is_public && self.has_begun_before(symbol) {
             self.lose_mixed_group();
             return;
+        }
+        if !is_public {
+            self.tests_outside(symbol);
         }
         self.note_ask(symbol, self.now());
         let first = if is_public {
@@ -1586,17 +1630,46 @@ impl Checker {
     /// variances, and that is an error (`classVarianceResolveCircularity2.ts`).
     /// So each file has to find out itself.
     fn sees_open_variances(&mut self, symbol: SymbolId) {
+        self.tests_outside(symbol);
         let open = (self.variance_stack.iter()).rfind(|entry| entry.symbol == symbol);
-        if let Some(open) = open {
-            let low = &mut self.open_variances.tests_low;
-            *low = open.time.min(*low);
-        }
         let resolution = self.type_resolutions.last();
         if let (Some(open), Some(resolution)) = (open, resolution)
             && resolution.time > open.time
         {
             self.close_cycle(open.time);
         }
+    }
+
+    /// A proof of `settle_variances` runs: this job asks as another one would.
+    fn runs_proof(&self) -> bool {
+        self.open_variances.test != VarianceTest::None || self.open_variances.is_round
+    }
+
+    /// The running test needs the variances of `symbol`, or knows a marker type for
+    /// them, and no other job has them. When they are not from this test, a checker
+    /// that asks for the circle first has no such ones: it computes them, too, and
+    /// they can lead back to the circle (`OpenVariances::tests_low`).
+    fn tests_outside(&mut self, symbol: SymbolId) {
+        if !self.runs_proof() {
+            return;
+        }
+        let open = (self.variance_stack.iter()).rfind(|entry| entry.symbol == symbol);
+        let low = if let Some(open) = open {
+            open.time
+        } else {
+            let slot = self.find_variance_links(symbol).variances();
+            let mut tested = self.open_variances.tested.iter();
+            if tested.any(|it| it.0 == symbol) || !slot.published().is_nil() {
+                return;
+            }
+            let frame = self.begin();
+            let _ = self.get(slot);
+            let low = self.low();
+            self.end(frame);
+            low
+        };
+        let tests_low = &mut self.open_variances.tests_low;
+        *tests_low = low.min(*tests_low);
     }
 
     /// True when another thread was faster: a computation of variances that runs
@@ -1727,30 +1800,24 @@ impl Checker {
         }
     }
 
-    /// Does the circle `group` have the variances `found` with both ends of the order of
-    /// the types? A proof has tested that, too.
+    /// Is `test` right with both ends of the order of the types? A proof has tested that,
+    /// too.
     #[cold]
-    fn is_same_with_each_end(
-        &mut self,
-        group: &[VarianceStackEntry],
-        found: &[List<VarianceFlags>],
-    ) -> bool {
-        let size = self.size_of_order_test();
+    fn is_right_with_each_end(&mut self, mut test: impl FnMut(&mut Self) -> bool) -> bool {
+        let size = self.open_variances.order_size;
         let outer_size = std::mem::replace(&mut self.job_order.test_size, size);
-        let is_same = [OrderTest::Fewest, OrderTest::Most]
+        let is_right = [OrderTest::Fewest, OrderTest::Most]
             .into_iter()
             .all(|order| {
                 self.open_variances.with_order = Some(order);
                 self.open_variances.results.clear();
-                let is_same = self
-                    .begin_with(&group[0], group, found, VarianceTest::First)
-                    .0;
+                let is_right = test(self);
                 self.open_variances.with_order = None;
                 self.open_variances.results.clear();
-                is_same && !std::mem::take(&mut self.open_variances.has_failed)
+                is_right && !std::mem::take(&mut self.open_variances.has_failed)
             });
         self.job_order.test_size = outer_size;
-        is_same
+        is_right
     }
 
     /// The types of a computation of variances that go out together, when there
@@ -1829,10 +1896,11 @@ impl Checker {
         let outer_needed = std::mem::take(&mut self.open_variances.needed);
         let outer_low = std::mem::replace(&mut self.open_variances.tests_low, FINAL);
         self.open_variances.others.clear();
-        // This circle needed nothing from outside. But a test has read variances
-        // that are open there, so in another order it is a part of that circle.
-        let open = self.variance_stack.last().map_or(0, |it| it.time);
-        let is_inner = |c: &Self| c.open_variances.tests_low <= open;
+        // This circle needed nothing from outside. But a test did, so in another order
+        // it is a part of the circle there.
+        let start = self.now();
+        let is_inner = |c: &Self| c.open_variances.tests_low <= start;
+        self.open_variances.order_size = self.size_of_order_test();
         let mut is_proved = self.prove_variances(tests(self));
         if !is_proved && !is_inner(self) {
             if has_question {
@@ -1863,7 +1931,8 @@ impl Checker {
         let is_inner = is_inner(self);
         let tests_low = self.open_variances.tests_low;
         self.open_variances.tests_low = tests_low.min(outer_low);
-        if is_inner {
+        if let Some(open) = self.variance_stack.last().filter(|_| is_inner) {
+            let low = tests_low.min(open.time);
             self.open_variances.read_rows = outer_rows;
             self.open_variances.needed = outer_needed;
             self.open_variances.markers = markers;
@@ -1876,7 +1945,7 @@ impl Checker {
                 });
             }
             let frame = self.begin();
-            self.depends_on(tests_low);
+            self.depends_on(low);
             for it in pairs {
                 let _ = self.set(Related(RelationKind::Assignable, it.key), it.result);
             }
@@ -1895,11 +1964,22 @@ impl Checker {
         let is_member = |it: &mut SymbolId| group.iter().any(|entry| entry.symbol == *it);
         let settled = self.open_variances.settled.extract_if(.., is_member);
         let has_settled = settled.count() > 0;
+        // Without a circle outside, `is_inner` says that a test has used what only this
+        // job knows.
         let is_right_first = !has_changed
+            && !is_inner
             && (is_proved
-                || (!has_settled || self.is_same_with_each_end(group, &found))
-                    && other_answers(&about_markers)
-                        .all(|kind| self.begin_with(&group[0], group, &found, kind).0));
+                || match pairs_after.is_empty() {
+                    // The first test repeats the computation.
+                    false => right_after[0],
+                    true => {
+                        !has_settled
+                            || self.is_right_with_each_end(|c| {
+                                (c.begin_with(&group[0], group, &found, VarianceTest::First)).0
+                            })
+                    }
+                } && other_answers(&about_markers)
+                    .all(|kind| self.begin_with(&group[0], group, &found, kind).0));
         if !is_right_first {
             right_after.fill(false);
             // Nobody asks for its variances.
@@ -1926,12 +2006,12 @@ impl Checker {
         }
         self.note_others(others);
         let is_right = right_after.iter().all(|&is_right| is_right);
-        if !is_right && first != self.unknown_symbol {
+        // The tests that begin with one type take the variances that another thread has
+        // published meanwhile. Then they find the same ones, and that says nothing.
+        let is_tested = first != self.unknown_symbol && (!is_proved || !about_markers.is_empty());
+        if is_tested {
             let is_public = |it: &VarianceStackEntry| !slot(self, it).published().is_nil();
-            // The first test repeats the computation.
-            let is_same =
-                pairs_after.is_empty() || right_after[0] || crate::fast_mode::is_one_thread();
-            if is_mixed || !is_same || group.iter().any(is_public) {
+            if !is_right && is_mixed || group.iter().any(is_public) {
                 self.lose_mixed_group();
             }
         }
@@ -1966,7 +2046,7 @@ impl Checker {
                 let _ = self.set(links.same_as_first(), known);
             }
         }
-        if was_faster && !is_right && first != self.unknown_symbol {
+        if was_faster && is_tested {
             // Another thread has published some of them since the test above. A type
             // would have `first` of its circle and the rest of this one.
             self.lose_mixed_group();
@@ -1987,16 +2067,9 @@ impl Checker {
             for (_, target) in
                 others.filter(|&(j, it)| i != j && (it.symbol, it.parameter) == group)
             {
-                let state = IntersectionState::NONE;
-                let (key, _) = self.get_relation_key(source.t, target.t, state, false, false);
-                let result = self.related(RelationKind::Assignable, key);
-                if result != RelationComparisonResult::NONE {
-                    pairs.push(ComparedPair {
-                        source: source.t,
-                        target: target.t,
-                        key,
-                        result,
-                    });
+                let pair = self.known_pair(source.t, target.t);
+                if pair.result != RelationComparisonResult::NONE {
+                    pairs.push(pair);
                 }
             }
         }
@@ -2014,42 +2087,139 @@ impl Checker {
         found: &[List<VarianceFlags>],
         kind: VarianceTest,
     ) -> (bool, Vec<ComparedPair>, u32) {
+        let has_settled = std::cell::Cell::new(false);
         let begin = |c: &mut Self, kind| {
             let (mut pairs, mut known) = (Vec::new(), 0);
+            let has_sign = c.first_file_decides.replace(false);
             let is_same = c.try_variances(kind, |c| {
                 let outer = std::mem::replace(&mut c.open_variances.settles_each, true);
+                let settled = c.open_variances.settled.len();
                 let _ = c.get_variances_worker(first.symbol, &first.type_parameters);
+                // Go keeps the first ones that it finds. Here a comparison with a question
+                // forgets them (`Checker::settle_doubt`), and this job can find others when
+                // it asks again.
+                let mut tested = c.open_variances.tested.iter();
+                let is_same = tested.all(|(symbol, new)| {
+                    let mut members = group.iter().zip(found);
+                    members
+                        .all(|(it, variances)| it.symbol != *symbol || say_the_same(new, variances))
+                });
                 c.take_others(group);
                 pairs = c.compared_markers(&c.open_variances.markers.clone());
+                c.add_odd_failures(&mut pairs);
                 for (it, i) in group.iter().zip(0..u32::BITS) {
                     let slot = c.find_variance_links(it.symbol).variances();
                     known |= u32::from(!c.get(slot).is_nil()) << i;
                 }
-                let is_same = group.iter().zip(found).all(|(it, variances)| {
-                    let new = c.get_variances_worker(it.symbol, &it.type_parameters);
-                    say_the_same(&new, variances)
-                });
+                let is_same = is_same
+                    && group.iter().zip(found).all(|(it, variances)| {
+                        let new = c.get_variances_worker(it.symbol, &it.type_parameters);
+                        say_the_same(&new, variances)
+                    });
                 c.open_variances.settles_each = outer;
+                has_settled.set(c.open_variances.settled.len() > settled);
                 is_same
             });
-            (is_same, pairs, known)
+            // With a sign the test can end in another way when the types have another order.
+            let is_open = c.first_file_decides.get();
+            c.first_file_decides.set(has_sign || is_open);
+            (is_same && !is_open, pairs, known)
         };
         self.open_variances.read_rows.clear();
-        let (is_same, pairs, known) = begin(self, kind);
+        let (is_same, pairs, mut known) = begin(self, kind);
+        let has_question = has_settled.get() && self.open_variances.with_order.is_none();
+        let is_right = is_same
+            && (!has_question
+                || self.is_right_with_each_end(|c| {
+                    let new = begin(c, kind);
+                    known &= new.2;
+                    new.0 && say_the_same_later(&new.1, &pairs)
+                }));
         self.test_columns(kind, |c, kind| {
             let new = begin(c, kind);
             new.0 == is_same && has_equal_pairs(&new.1, &pairs)
         });
-        (is_same, pairs, known)
+        (is_right, pairs, known)
+    }
+
+    fn known_pair(&mut self, source: TypeId, target: TypeId) -> ComparedPair {
+        let state = IntersectionState::NONE;
+        let (key, _) = self.get_relation_key(source, target, state, false, false);
+        let result = self.related(RelationKind::Assignable, key);
+        ComparedPair {
+            source,
+            target,
+            key,
+            result,
+            is_odd: false,
+        }
+    }
+
+    /// Finds the results in `pairs` that do not fit to the variances (`is_odd`), and adds
+    /// the other failures of the running test that do not.
+    ///
+    /// Go keeps each failure, also one from the time when a type of the circle had
+    /// another result: `readonly Panel<SUB>[]` is no `readonly Panel<SUPER>[]`, but
+    /// `Panel` is covariant. It finds it when it computes other variances after that.
+    fn add_odd_failures(&mut self, pairs: &mut Vec<ComparedPair>) {
+        for it in &mut *pairs {
+            let has_failed = it.result.intersects(RelationComparisonResult::FAILED);
+            it.is_odd = has_failed == self.is_related_by_variances(it.source, it.target);
+        }
+        for (source, target) in std::mem::take(&mut self.open_variances.compared) {
+            let pair = self.known_pair(source, target);
+            if pair.result.intersects(RelationComparisonResult::FAILED)
+                && pairs.iter().all(|it| it.key != pair.key)
+                && self.is_related_by_variances(source, target)
+            {
+                pairs.push(ComparedPair {
+                    is_odd: true,
+                    ..pair
+                });
+            }
+        }
+    }
+
+    /// Do the known variances and the known results for the type arguments say that
+    /// these types of one generic type or alias are related?
+    fn is_related_by_variances(&mut self, source: TypeId, target: TypeId) -> bool {
+        let Some(symbol) = Self::generic_of(source, target) else {
+            return false;
+        };
+        let mut variances = self.get(self.find_variance_links(symbol).variances());
+        if variances.is_nil() && self.is_array_or_tuple_type(source) {
+            variances = self.array_variances;
+        }
+        let arguments = |t: TypeId| match t.alias().is_some() && t.alias().symbol() == symbol {
+            true => t.alias().type_arguments(),
+            false => self.get(t.as_type_reference().resolved_type_arguments()),
+        };
+        let (sources, targets) = (arguments(source), arguments(target));
+        let mut is_related = |source, target| {
+            source == target || {
+                let result = self.known_pair(source, target).result;
+                result.intersects(RelationComparisonResult::SUCCEEDED)
+            }
+        };
+        let mut arguments = sources.iter().zip(&targets).zip(&variances);
+        !variances.is_empty()
+            && arguments.all(|((&source, &target), variance)| {
+                variance.contains(VarianceFlags::INDEPENDENT)
+                    || (variance.contains(VarianceFlags::CONTRAVARIANT)
+                        || is_related(source, target))
+                        && (variance.contains(VarianceFlags::COVARIANT)
+                            || is_related(target, source))
+            })
     }
 
     /// The variances of types outside of `group` that the running test has computed.
     fn take_others(&mut self, group: &[VarianceStackEntry]) {
-        for symbol in std::mem::take(&mut self.open_variances.tested) {
+        for i in 0..self.open_variances.tested.len() {
+            let (symbol, variances) = self.open_variances.tested[i];
             let slot = self.find_variance_links(symbol).variances();
             let is_member = group.iter().any(|it| it.symbol == symbol);
-            if !is_member && slot.published().is_nil() && !self.get(slot).is_empty() {
-                self.open_variances.others.push((symbol, self.get(slot)));
+            if !is_member && slot.published().is_nil() {
+                self.open_variances.others.push((symbol, variances));
             }
         }
     }
@@ -2210,6 +2380,11 @@ impl Checker {
         source: TypeId,
         target: TypeId,
     ) -> RelationComparisonResult {
+        if self.open_variances.test != VarianceTest::None
+            && Self::generic_of(source, target).is_some()
+        {
+            self.open_variances.compared.push((source, target));
+        }
         if self.open_variances.tables.is_empty() {
             return RelationComparisonResult::NONE;
         }
@@ -2435,7 +2610,8 @@ impl Checker {
         let circles = self.open_variances.circles.len();
         let restarts = self.open_variances.restarts.len();
         let settled = self.open_variances.settled.len();
-        self.open_variances.tested.clear();
+        let tested = std::mem::take(&mut self.open_variances.tested);
+        let compared = std::mem::take(&mut self.open_variances.compared);
         let counts = (self.instantiation_count, self.total_instantiation_count);
         let last_type = self.last_type_id();
         let frame = self.begin();
@@ -2452,6 +2628,8 @@ impl Checker {
         self.open_variances.circles.truncate(circles);
         self.open_variances.restarts.truncate(restarts);
         self.open_variances.settled.truncate(settled);
+        self.open_variances.tested = tested;
+        self.open_variances.compared = compared;
         self.open_variances.marker_answers = answers_of_markers;
         self.open_variances.test = outer;
         self.unsettled = unsettled;
@@ -2680,6 +2858,7 @@ impl Checker {
         let known = markers.rfind(|it| it.t == source || it.t == target);
         if let Some(&OpenMarker { symbol, time, .. }) = known {
             self.depends_on(time);
+            self.tests_outside(symbol);
             let _ = self.get(self.find_variance_links(symbol).variances());
             return true;
         }
