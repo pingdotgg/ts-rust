@@ -129,12 +129,15 @@ fi
 # --flatten --rereloop builds the control flow of each function again from
 # its basic blocks, and -O1 -Oz then shrink it.
 # No local-cse: a value in a local in place of a second load makes the module
-# 17 KB smaller, but 6 KB larger with gzip and with brotli.
+# 19 KB smaller, but 3 KB larger with gzip and with brotli.
 # --generate-global-effects: the next passes know what a function changes.
-# -ocimfs 20: a function with one caller stays a function, unless it is very
-# small. gzip and brotli then find more matches.
+# -ocimfs 80: a function with one caller stays a function, unless it is small.
+# gzip and brotli then find more matches.
+# No memory-packing: it leaves out the zeros in the data. That makes the module
+# 12 KB smaller, but 3 KB larger with gzip and 2 KB with brotli.
+# --dealign: all alignment hints are 0. No engine for 64 bits reads them.
 opt="${WASM_OPT:--lmu --generate-global-effects -Oz --flatten --rereloop -O1 --generate-global-effects -Oz
-  -ocimfs 20 --skip-pass=local-cse}"
+  -ocimfs 80 --skip-pass=local-cse --skip-pass=memory-packing --dealign}"
 if [[ "$opt" != none && "$(wasm-opt --version 2>/dev/null)" != "wasm-opt version 134"* ]]; then
   binaryen=version_134.a
   case "$(uname -sm)" in
