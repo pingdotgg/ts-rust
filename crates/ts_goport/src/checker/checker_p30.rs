@@ -1191,15 +1191,16 @@ impl Checker {
         if result.is_nil() {
             return constraint;
         }
-        if self.shared_rules.depth
-            && result != constraint
-            && (is_late || usize::from(t.base_constraint_depth()) >= CUT)
-        {
+        if self.shared_rules.depth && result != constraint {
             // Another thread was faster. It has asked in another order, or its
             // chain was cut, and this one was not.
-            self.note_constraint(t, constraint, depth, true);
-            chain.needs_order = true;
-            return constraint;
+            if is_late || usize::from(t.base_constraint_depth()) >= CUT {
+                self.note_constraint(t, constraint, depth, true);
+                chain.needs_order = true;
+                return constraint;
+            }
+            // Or it has closed a circle. This one took a value of that circle.
+            self.note_constraint(t, result, depth, false);
         }
         result
     }

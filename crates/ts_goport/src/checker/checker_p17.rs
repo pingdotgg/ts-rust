@@ -1559,13 +1559,16 @@ impl Checker {
         module_specifier: Node,
     ) -> TypeId {
         if t.is_some() && !self.is_error_type(t) {
-            let shared = self.shared_rules.creators;
+            // In the start of the checker, as in Go, each checker is the first asker.
+            let shared = self.shared_rules.creators && self.start_type_count != 0;
             let slot = CachedType(CachedTypeKey {
                 kind: CachedTypeKind::SYNTHETIC_TYPE,
                 type_id: t,
             });
             let cached = self.get(slot);
-            if cached.is_some() && !shared {
+            // Only the start keeps `t` itself, the answer without a default.
+            let is_of_start = cached == t || cached.number() <= self.start_type_count;
+            if cached.is_some() && (!shared || is_of_start) {
                 return cached;
             }
             let file = original_symbol

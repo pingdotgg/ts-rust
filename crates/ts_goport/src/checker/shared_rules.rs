@@ -1257,17 +1257,14 @@ impl Checker {
     }
 
     /// `r` may compare no more types. A guess has no answer then. In doubt another
-    /// order can need less, so the file is checked again (`limit_doubt`).
+    /// order can need less, so the program is checked again (`limit_doubt`).
+    // PERF: a sign for the file is no help. Such files are large, and with 4 threads
+    // they took longer than all files of the program (prettier, nest).
     #[cold]
     #[inline(never)]
     pub fn end_comparisons(&self, r: &mut Relater) {
-        if r.fails_test() {
-            return;
-        }
-        if r.doubt.is_none() {
+        if !r.fails_test() {
             self.reach_limit();
-        } else if !self.fails_guess() {
-            self.first_decides();
         }
     }
 
