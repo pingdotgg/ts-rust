@@ -27,7 +27,7 @@ what you chose and why.
   `debug.FailBadSyntaxKind`) with `gostd/debug.rs` (`go_assert!` and
   `debug::*`): the check stays on in release builds and fails with Go's
   "panic: Debug failure. ..." text and exit 2. A check that only the port
-  has stays `debug_assert!`. 26 older sites still have `debug_assert!` for a Go
+  has stays `debug_assert!`. About 50 older sites still have `debug_assert!` for a Go
   `debug.Assert`: change them when you touch the function.
 - Do not edit a generated file by hand. Its first lines name the generator (`ast/ast_generated.rs`,
   `astdata/syntax_kind.rs`, `diagnostics/catalog.rs`, `diag.rs`, the protocol types and others).
@@ -791,11 +791,12 @@ these. The lines are the ones of `37bcb0e907ba`.
 
 | Go | Input | The port |
 |---|---|---|
-| `checker/checker.go:12012` | `static b = globalThis.a` in a class | TS2729 |
+| `checker/checker.go:3775` | `export as namespace foo` in a `.d.ts` file that comes first, and a global function `foo` with an overload in a second file and its body in a third one | TS2394, or no error |
+| `checker/checker.go:12012` | a script with `class C { static b = globalThis.a; }` and then `var a = 1;`, when `useDefineForClassFields` is off (the default before ES2022) | TS2729 |
 | `checker/checker.go:19169` | without `strictNullChecks`: `class C { static x; static { this.x = 1; } static y = this.x; }` | no error |
 | `checker/relater.go:1007` | a value without a name of `export type *`, assigned to the type of this module | TS2739 |
-| `checker.go`, `resolveAlias` | `class B { b = { ...n } }` and `new B().b.x`, where `n` is `import * as n` of a module with `export = SomeClass` (`esModuleInterop`) | no error |
-| `tspath/rooted_path.go:34` | an import such as `"./a https://example.com/?x/y"` | TS2307 |
+| `checker.go`, `resolveAlias` | `class B { b = { ...n } }` and `new B().b.x`, where `n` is `import * as n` of a module with `export = SomeClass`, and `SomeClass` has a static member `x` or its namespace has an `x`. Without this `x` both stop | no error |
+| `tspath/rooted_path.go:34` | an import such as `"./a https://example.com/?x/y"` | TS2307, or TS2882 for an import without names |
 | `modulespecifiers/util.go:348` | a `.d.ts` file that names a type in a folder `^` of a linked package | `import("pkg/^/x")` |
 | `incremental/buildInfo.go:493` | a build info with `null` in one of its lists | goes on |
 | `build/buildtask.go:118` | `tsc -b -w` with a project that has no config file, and then an edit in another project | builds |
@@ -806,6 +807,7 @@ The language server and the API, where Go answers with an error:
 | Go | Request | The port |
 |---|---|---|
 | `checker/services.go:1024` | `getPropertySymbolOfDestructuringAssignment` for a node without a grandparent | `null` |
+| `checker/emitresolver.go:243` | `isImplementationOfOverload` for a function declaration, after `getContextualTypeForArgument` for the same node | `true` |
 | `transpile/fs.go:24`, `:39` | `transpileDeclaration` and `transpileModule`, when the compiler looks for another file or folder | the text |
 | `ls/codeactions_fixmissingtypeannotation.go:332` | a code action with an old TS9011 that fits no node | no action, or another one |
 | `checker/jsx.go:744` | completions in the JSX of an `@example` | a list |
@@ -1181,6 +1183,8 @@ the mode, ask `self.is_fast()`, not `fast_mode::enabled()`: a second check runs 
 
 A small test program with `--fast` shows nothing about the store, and on a small machine no program does. Set
 `GOPORT_STORE_THREADS` in each test of the store: this and two other switches below turn it on for each size and each machine.
+The training of the release build (`scripts/goport/pgo-train.sh`) sets it too, because it runs on one CPU. Without it the code
+of the store has no profile, and the build makes it small and slow. So look there when you change one of these places.
 
 Four words:
 
@@ -1312,7 +1316,11 @@ first, does a walk of constraints repeat. In a store a type of another job has n
 - A chain of types that grows, such as `Box<Box<Box<..>>>`, is nested when enough of its levels stand in the order in
   which this checker made them (`levels_in_seen_order`). Go counts in this order, too.
 - A test of the variances of a circle of types begins with no open results (`try_variances`). Two lists of variances say
-  the same when they differ only at a parameter that relates each type (`say_the_same`).
+  the same when they differ only at a parameter that relates each type (`say_the_same`). Go keeps each failure of such a
+  test, also one from the time when a type of the circle had another result: `add_odd_failures` adds these.
+- A run with other answers is a *guess* (`guess` in `shared_rules.rs`). A function that asks again inside of a guess counts
+  this as work (`is_guess`, `count_work`) and gives no answer at the limit. Without this the work doubles with each level of a
+  chain, and the check does not end.
 
 Each new place where Go compares two ids needs one of these calls.
 
@@ -1718,7 +1726,7 @@ each message and after each wake-up. Go `WaitForBackgroundTasks` runs
   - A string enum is `pub struct MarkupKind(pub Cow<'static, str>)` with consts such as `MarkupKind::PLAIN_TEXT`. An
     int enum is `pub struct CompletionItemKind(pub i32)` with consts.
   - Method consts are `Method::TEXT_DOCUMENT_HOVER`. `TextDocumentHoverInfo` is
-    `TEXT_DOCUMENT_HOVER_INFO: RequestInfo<HoverParams, TextDocumentHoverResponse>`.
+    `TEXT_DOCUMENT_HOVER_INFO: RequestInfo<HoverParams, HoverResponse>`.
   - A union is a struct of `Option` fields (all `None` is null). A literal is a unit struct. `*Response` aliases are
     `pub type`. `(v *X) resolve()` is `X::resolve(v: Option<&X>)`.
 - Go `any` in `RequestMessage.Params` and `ResponseMessage.Result` is
@@ -1772,20 +1780,17 @@ each message and after each wake-up. Go `WaitForBackgroundTasks` runs
 
 - Go's `wasip1` platform and its API for wasm hosts (`internal/api/wasmreactor`, ts#64174). Our module
   (`crates/ts_wasm`) runs the command line, and the JavaScript host gives it the files.
-- Go's FSEvents FFI (macOS). The file watchers are ported with safe crates
-  (D-W1, no `libc`, no `unsafe`): inotify and fanotify
-  (`src/fswatch/{inotify,fanotify}_linux.rs` on the `unix.rs` shim:
-  `nix::sys::fanotify`, `name-to-handle-at`, `rustix`, `std`), kqueue
-  (`kqueue.rs` on `unix_bsd.rs`), FSEvents (`fsevents_darwin.rs` on the
-  `notify` crate's `FsEventWatcher`) and Windows (`windows.rs` on
-  `goport_cell::windows::FolderChanges`, because `notify` does not tell when
-  Windows drops changes). `fsevents_darwin.rs` lists what `notify` changes: its
-  stream flags and latency, no event IDs (the event list's own sequence),
-  one event per flag (every remove and rename checks with lstat) and no
-  stream for a root that is gone. The two known faults of this watcher are
-  there too (Go is right in both). The server makes the in-process LSP
-  watcher (`lsp/lspwatcher`) only when the default watcher has a fast
-  recursive backend: on macOS and Windows, never on Linux (as in Go).
+- Go's FSEvents FFI (macOS). The file watchers are ported with safe crates (D-W1, no `libc`, no `unsafe`):
+  inotify and fanotify (`src/fswatch/{inotify,fanotify}_linux.rs` on the `unix.rs` shim: `nix::sys::fanotify`,
+  `name-to-handle-at`, `rustix`, `std`), kqueue (`kqueue.rs` on `unix_bsd.rs`), FSEvents (`fsevents_darwin.rs`
+  on the `notify` crate's `FsEventWatcher`) and Windows (`windows.rs` on `goport_cell::windows::FolderChanges`,
+  because `notify` does not tell when Windows drops changes). `fsevents_darwin.rs` lists what `notify` changes:
+  its stream flags and latency, no event IDs (the event list's own sequence), one event per flag (every remove
+  and rename checks with lstat) and no stream for a root that is gone. This watcher has two known faults, and Go
+  is right in both. A root whose name has another case than on the disk gets no events. A root that goes away
+  just when another watch starts or ends can get no delete event. The server makes the in-process LSP watcher
+  (`lsp/lspwatcher`) only when the default watcher has a fast recursive backend: on macOS and Windows, never on
+  Linux (as in Go).
 - Native path folding in fswatch (ts#64210, `pathcompare.rs`). Go ignores
   case only for fsevents and kqueue watches on a darwin volume that
   `pathconf` reports as case-insensitive, and folds with CoreFoundation.
