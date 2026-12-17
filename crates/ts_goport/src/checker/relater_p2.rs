@@ -60,6 +60,14 @@ pub(crate) struct OpenVariances {
     pub(super) in_work: u32,
     /// `Checker::is_right_variance` runs.
     is_round: bool,
+    /// The marker types that the open computations have compared, and when
+    /// (`Checker::keep_first_flags`).
+    compared: Vec<(Time, RelationKey)>,
+    /// How often a circle has asked for its own variances.
+    own_asks: u32,
+    /// A round of the proof has found that a circle which starts again can lose
+    /// flags (`Checker::settle_variances`).
+    pub(super) can_lose_flags: bool,
 }
 
 /// How a comparison for variances answers a question about the order of the types
@@ -136,6 +144,7 @@ impl OpenVariances {
         self.tables.retain(|it| it.time < start);
         self.questions.retain(|it| it.time < start);
         self.answers.retain(|&(time, _)| time < start);
+        self.compared.retain(|&(time, _)| time < start);
     }
 }
 
@@ -1289,6 +1298,7 @@ impl Checker {
                     self.open_variances.answers.clear();
                     self.open_variances.marker_answers.clear();
                     self.open_variances.read_rows.clear();
+                    self.open_variances.compared.clear();
                 }
             }
             if let Some(variances) = computed {
@@ -1338,6 +1348,7 @@ impl Checker {
         // notes are public then (`published` waits for them), and before that the
         // ones of this job count.
         let is_public = !links.variances().published().is_nil();
+        self.open_variances.own_asks += u32::from(!is_public);
         if is_public && self.has_begun_before(symbol) {
             self.lose_mixed_group();
             return;
@@ -1425,6 +1436,7 @@ impl Checker {
         });
         let mut variances: Vec<VarianceFlags> =
             vec![VarianceFlags::default(); type_parameters.len()];
+        let mut has_flags = false;
         for (i, &tp) in type_parameters.iter().enumerate() {
             let modifiers = self.get_type_parameter_modifiers(tp);
             let mut variance: VarianceFlags;
@@ -1447,9 +1459,17 @@ impl Checker {
                 let type_with_super = self.create_marker_type(symbol, tp, marker_super_type);
                 let type_with_sub = self.create_marker_type(symbol, tp, marker_sub_type);
                 let mut is_assignable = |c: &mut Self, source, target| {
-                    c.open_variances.order = order.filter(|_| c.has_frames());
+                    if !c.has_frames() {
+                        return c.is_type_assignable_to(source, target);
+                    }
+                    let (flags, asks) = (c.reliability_flags, c.open_variances.own_asks);
+                    c.open_variances.order = order;
                     let is_assignable = c.is_type_assignable_to(source, target);
                     c.open_variances.order = None;
+                    c.keep_first_flags(source, target, flags);
+                    c.open_variances.can_lose_flags |=
+                        has_flags && c.open_variances.own_asks != asks;
+                    has_flags |= c.reliability_flags != RelationComparisonResult::NONE;
                     is_assignable
                 };
                 variance = (if is_assignable(self, type_with_sub, type_with_super) {
@@ -1500,6 +1520,30 @@ impl Checker {
         variances
     }
 
+    /// `compute_variances` has compared two marker types, with `flags` before it.
+    ///
+    /// Go gets the flags of the result only when it compares the types. A circle
+    /// that starts again at its smallest type finds the results of its first start,
+    /// and its variances are without these flags. In a store the first comparison
+    /// can find a result, too: of another job, or of a computation that is lost.
+    fn keep_first_flags(
+        &mut self,
+        source: TypeId,
+        target: TypeId,
+        flags: RelationComparisonResult,
+    ) {
+        let state = IntersectionState::NONE;
+        let (key, _) = self.get_relation_key(source, target, state, false, false);
+        if self.open_variances.compared.iter().any(|it| it.1 == key) {
+            self.reliability_flags = flags;
+            return;
+        }
+        let result = self.related(RelationKind::Assignable, key);
+        self.reliability_flags |= result & RelationComparisonResult::REPORTS_MASK;
+        let time = self.now();
+        self.open_variances.compared.push((time, key));
+    }
+
     /// A computation of a store reads the variances of `symbol` while they are
     /// open.
     ///
@@ -1509,6 +1553,7 @@ impl Checker {
     /// variances, and that is an error (`classVarianceResolveCircularity2.ts`).
     /// So each file has to find out itself.
     fn sees_open_variances(&mut self, symbol: SymbolId) {
+        self.open_variances.own_asks += 1;
         let open = (self.variance_stack.iter()).rfind(|entry| entry.symbol == symbol);
         if let Some(open) = open {
             let low = &mut self.open_variances.tests_low;
@@ -1692,21 +1737,29 @@ impl Checker {
         // that are open there, so in another order it is a part of that circle.
         let open = self.variance_stack.last().map_or(0, |it| it.time);
         let is_inner = |c: &Self| c.open_variances.tests_low <= open;
+        let outer_flags = std::mem::take(&mut self.open_variances.can_lose_flags);
         let mut is_proved = self.prove_variances(tests(self));
         if !is_proved && !is_inner(self) {
             if has_question {
                 self.open_variances.read_rows = outer_rows;
                 self.open_variances.needed = outer_needed;
                 self.open_variances.tests_low = outer_low;
+                self.open_variances.can_lose_flags = outer_flags;
                 return Settled::Again(self.begin());
             }
+            self.open_variances.can_lose_flags = false;
             is_proved = is_proved_with(self);
         }
+        // The proof says that each comparison gives the same in each order. But the
+        // order can decide which ones a circle that starts again does not make.
+        let loses_flags =
+            std::mem::replace(&mut self.open_variances.can_lose_flags, outer_flags) && is_proved;
         let mut right_after = vec![is_proved; group.len()];
         // Few groups need this. A large one takes too long: 20 ms for 17 types
         // of a table library, 200 ms for 27 of a server.
         let mut pairs_after = Vec::new();
-        if !is_proved && !has_changed && group.len() <= 20 && !is_inner(self) {
+        let has_order = !is_proved || loses_flags;
+        if has_order && !has_changed && group.len() <= 20 && !is_inner(self) {
             for (it, is_right) in group.iter().zip(&mut right_after) {
                 let (is_same, pairs) = self.begin_with(it, group, &found, VarianceTest::First);
                 *is_right = is_same;
@@ -1738,6 +1791,7 @@ impl Checker {
             }
             return Settled::Inner(frame);
         }
+        is_proved &= right_after.iter().all(|&is_right| is_right);
         // Has somebody asked for one of the group before? The test that begins with it
         // has an answer to that, too. (When it is another one, a file has to know if
         // it has asked before, and a comparison of another file can hide that.)
@@ -2126,6 +2180,7 @@ impl Checker {
     fn try_variances(&mut self, kind: VarianceTest, test: impl FnOnce(&mut Self) -> bool) -> bool {
         let outer = std::mem::replace(&mut self.open_variances.test, kind);
         let answers_of_markers = std::mem::take(&mut self.open_variances.marker_answers);
+        let compared = std::mem::take(&mut self.open_variances.compared);
         // They are of the computation that the test repeats.
         let unsettled = self.unsettled.take();
         let group_len = self.variance_group.len();
@@ -2145,6 +2200,7 @@ impl Checker {
         self.open_variances.answers.truncate(answers);
         self.open_variances.circles.truncate(circles);
         self.open_variances.marker_answers = answers_of_markers;
+        self.open_variances.compared = compared;
         self.open_variances.test = outer;
         self.unsettled = unsettled;
         result

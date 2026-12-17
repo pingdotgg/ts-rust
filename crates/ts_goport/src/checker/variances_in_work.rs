@@ -99,6 +99,8 @@ pub(super) struct CircleTests {
     has_failed: AtomicBool,
     /// How many other threads make a part now. It changes only with the lock.
     helpers: AtomicUsize,
+    /// `OpenVariances::can_lose_flags`.
+    can_lose_flags: AtomicBool,
     /// The parts that no helper can make: the test has read something that the
     /// helper computes now, and that says nothing about the circle.
     for_owner: Mutex<Vec<usize>>,
@@ -138,6 +140,7 @@ impl CircleTests {
             next: AtomicUsize::new(0),
             has_failed: AtomicBool::new(false),
             helpers: AtomicUsize::new(0),
+            can_lose_flags: AtomicBool::new(false),
             for_owner: Mutex::default(),
         }
     }
@@ -278,6 +281,7 @@ impl Checker {
         let needed = tests.needed.lock().unwrap_or_else(PoisonError::into_inner);
         self.open_variances.needed.extend(needed.iter());
         drop(needed);
+        self.open_variances.can_lose_flags |= tests.can_lose_flags.load(Relaxed);
         !tests.has_failed.load(Relaxed)
     }
 
@@ -302,6 +306,7 @@ impl Checker {
             Some(at)
         };
         let outer_size = std::mem::replace(&mut self.job_order.test_size, tests.size);
+        let outer_flags = std::mem::take(&mut self.open_variances.can_lose_flags);
         let mut last_round = None;
         while let Some(at) = next() {
             let (round, i) = (at / group.len(), at % group.len());
@@ -323,6 +328,9 @@ impl Checker {
             } else if !is_right || has_failed {
                 tests.has_failed.store(true, Relaxed);
             }
+        }
+        if std::mem::replace(&mut self.open_variances.can_lose_flags, outer_flags) {
+            tests.can_lose_flags.store(true, Relaxed);
         }
         self.open_variances.results.clear();
         self.open_variances.has_failed = false;
