@@ -18,7 +18,9 @@
 //! - When the order of types decides (`Checker::first_file_decides`), its answer
 //!   is the result. When only the order of this job decides
 //!   (`Checker::own_order_decides`), the pass has this answer for a file without
-//!   others in its line.
+//!   others in its line. When nobody knows which one of two types is older, the
+//!   job checks its file again with the other answers first
+//!   (`check_in_other_order`). The same end is no sign.
 //! - Near a limit (`Checker::limit_decides`) Go mostly has more than one
 //!   answer. When the new checker finds other errors, the pass gives no result.
 //! - The first file that asks for some values decides them for all later files of
