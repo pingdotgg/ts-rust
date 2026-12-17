@@ -481,6 +481,8 @@ pub struct FilesParser {
     pub single_threaded: bool,
     /// The parse workers whose loads this parser waits for.
     workers: Option<OfThreads<PrefetchShared>>,
+    /// The end of the time in which the loader works alone (`ALONE`).
+    alone_until: Option<std::time::Instant>,
     /// The number of references of all tasks.
     references: usize,
     /// The index of each package id. A file of a package mostly has its own.
@@ -498,6 +500,16 @@ pub struct FilesParser {
 /// The index of the task of the roots in `FilesParser::tasks`.
 const ROOTS: usize = 0;
 
+/// A later program of `tsc -b` gets the lib files and the outputs of its
+/// references from the host. When at most `FEW_ROOTS` other root files are left,
+/// the loader begins alone, and the parse workers start only when it has more to do
+/// after the time `ALONE`.
+// PERF: the workers of a small program cost more than they do: their start, and the
+// wait of the loader for each file. 200 projects with 6 files each: 1.54 s with
+// workers and 1.18 s without. With 40 files each they are even.
+const FEW_ROOTS: usize = 24;
+const ALONE: std::time::Duration = std::time::Duration::from_millis(10);
+
 impl FilesParser {
     pub fn new(max_depth: i32, single_threaded: bool) -> Self {
         FilesParser {
@@ -514,6 +526,7 @@ impl FilesParser {
             max_depth,
             single_threaded,
             workers: None,
+            alone_until: None,
             case_hashes: FxHashSet::default(),
             may_differ_in_case: false,
             load_stats: None,
@@ -634,6 +647,20 @@ impl FilesParser {
             self.run_queue(loader, None);
             return;
         }
+        let is_new = |task: &&SubTask| !cached.contains_key(task.file_name.as_str());
+        let begins_alone = !cached.is_empty()
+            && early.is_none()
+            && parse_threads_from_env().is_none()
+            && roots.iter().filter(is_new).nth(FEW_ROOTS).is_none();
+        if begins_alone {
+            self.alone_until = Some(std::time::Instant::now() + ALONE);
+            self.start(loader, ROOTS, 0);
+            self.run_queue(loader, None);
+            self.alone_until = None;
+            if self.queue.is_empty() {
+                return;
+            }
+        }
         POOL_LOADS.fetch_add(1, AtomicOrdering::Relaxed);
         let config = PrefetchConfig::of_loader(loader);
         // The workers use the cache of the loader's file system
@@ -708,7 +735,8 @@ impl FilesParser {
             // the order of the loads. With `libReplacement` a file can be a
             // lib and a normal file, and only a normal file has package.json
             // lookups (for the build info): `start_in_order` cannot undo them.
-            self.in_order = loader.shared_resolution.is_none()
+            self.in_order = begins_alone
+                || loader.shared_resolution.is_none()
                 || loader.content_mapper_file_matcher.is_some()
                 || loader
                     .opts
@@ -717,7 +745,11 @@ impl FilesParser {
                     .lib_replacement
                     .is_true();
         }
-        self.start(loader, ROOTS, 0);
+        if begins_alone {
+            pool.shared.queue_batch(self.waiting_requests(loader));
+        } else {
+            self.start(loader, ROOTS, 0);
+        }
         if !roots_queued {
             pool.shared.rank_roots(
                 &self.tasks[ROOTS].sub_tasks,
@@ -779,6 +811,9 @@ impl FilesParser {
                 {
                     self.queue_mapped_prefetch(loader, pool);
                 }
+                if (self.alone_until).is_some_and(|end| std::time::Instant::now() > end) {
+                    return;
+                }
             }
             let Some(workers) = self.workers.as_ref().filter(|_| self.waiting > 0) else {
                 return;
@@ -836,10 +871,19 @@ impl FilesParser {
     /// imports reach).
     // PORT: not in Go (see `PrefetchJob::mapped`).
     fn queue_mapped_prefetch(&self, loader: &FileLoader, pool: &mut PrefetchPool) {
+        let mut requests = self.waiting_requests(loader);
+        requests.retain(|request| matches!(request, PrefetchRequest::Mapped(..)));
+        pool.shared.queue_batch(requests);
+        if !pool.mapped_workers {
+            pool.mapped_workers = true;
+            pool.add_mapped_workers(mapped_worker_count());
+        }
+    }
+
+    /// The worker jobs of the queued tasks that are not loaded.
+    fn waiting_requests(&self, loader: &FileLoader) -> Vec<PrefetchRequest> {
         let mut seen = FxHashSet::default();
-        let requests: Vec<PrefetchRequest> = self
-            .queue
-            .iter()
+        (self.queue.iter())
             .map(|queued| match queued {
                 Queued::Reference { data, .. } | Queued::Path(data) => *data,
             })
@@ -848,13 +892,7 @@ impl FilesParser {
             .map(|task| &self.tasks[task])
             .filter(|task| !task.loaded)
             .filter_map(|task| self.prefetch_request(loader, task))
-            .filter(|request| matches!(request, PrefetchRequest::Mapped(..)))
-            .collect();
-        pool.shared.queue_batch(requests);
-        if !pool.mapped_workers {
-            pool.mapped_workers = true;
-            pool.add_mapped_workers(mapped_worker_count());
-        }
+            .collect()
     }
 
     /// Queues the references of the task `parent`.

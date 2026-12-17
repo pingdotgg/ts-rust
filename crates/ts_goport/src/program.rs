@@ -454,28 +454,45 @@ fn emit_thread_count() -> usize {
     if cfg!(target_family = "wasm") {
         return 0;
     }
-    let set = match SET_EMIT_THREADS.load(Ordering::Relaxed) {
+    set_emit_thread_count()
+        .unwrap_or_else(|| {
+            let cores = available_cores();
+            let checkers = checker_count();
+            if cores <= checkers {
+                return 0;
+            }
+            let programs = EMIT_PROGRAMS.load(Ordering::Relaxed);
+            if cores >= WIDE_CORES
+                && let Some(physical) = physical_core_count()
+                && physical < cores
+            {
+                return physical.saturating_sub(checkers).div_ceil(programs);
+            }
+            cores.div_ceil(programs)
+        })
+        .min(MAX_EMIT_THREADS)
+}
+
+/// The thread count that `set_emit_threads` or `GOPORT_EMIT_THREADS` sets.
+fn set_emit_thread_count() -> Option<usize> {
+    match SET_EMIT_THREADS.load(Ordering::Relaxed) {
         usize::MAX => crate::read_once!(Option<usize>, {
             crate::switch::var("GOPORT_EMIT_THREADS").and_then(|value| value.parse::<usize>().ok())
         }),
         count => Some(count),
-    };
-    set.unwrap_or_else(|| {
-        let cores = available_cores();
-        let checkers = checker_count();
-        if cores <= checkers {
-            return 0;
-        }
-        let programs = EMIT_PROGRAMS.load(Ordering::Relaxed);
-        if cores >= WIDE_CORES
-            && let Some(physical) = physical_core_count()
-            && physical < cores
-        {
-            return physical.saturating_sub(checkers).div_ceil(programs);
-        }
-        cores.div_ceil(programs)
-    })
-    .min(MAX_EMIT_THREADS)
+    }
+}
+
+/// True when `files` are all files of a small program that `tsc -b` compiles beside
+/// others: its checker threads emit them in less time than an emit pool takes
+/// to start.
+// PERF: 200 projects with 6 files each 1.24 s with the pools and 1.14 s without, 20
+// projects with 40 files each (13,000 nodes) 153 and 148 ms.
+pub fn is_small_emit(files: &[Node]) -> bool {
+    let nodes = files.iter().map(|&file| source_file_info(file).node_count);
+    EMIT_PROGRAMS.load(Ordering::Relaxed) > 1
+        && set_emit_thread_count().is_none()
+        && nodes.sum::<usize>() < 20_000
 }
 
 /// What `set_emit_threads` set. `usize::MAX`: nothing.
@@ -1220,7 +1237,7 @@ pub fn bind_all() {
             }
         } else {
             early
-                .get_or_insert_with(|| BindThreads::start(&files))
+                .get_or_insert_with(|| BindThreads::start_by_size(&files))
                 .finish();
             // The files that an early bind did not have.
             for &file in &files {
@@ -1664,9 +1681,20 @@ impl BindThreads {
     /// Starts the bind of `files` on `bind_thread_count` threads, less the
     /// thread that calls `finish`.
     fn start(files: &[Node]) -> Self {
+        Self::start_on(bind_thread_count(files.len()), files)
+    }
+
+    /// As `start`, with fewer threads for a small program.
+    // PERF: a new thread helps only when 10,000 nodes are left for it.
+    fn start_by_size(files: &[Node]) -> Self {
+        let nodes = files.iter().map(|&file| source_file_info(file).node_count);
+        let most = nodes.sum::<usize>() / 10_000 + 1;
+        Self::start_on(bind_thread_count(files.len()).min(most), files)
+    }
+
+    fn start_on(count: usize, files: &[Node]) -> Self {
         let queue = OfThreads::new(BindQueue::new(files));
-        let count = bind_thread_count(files.len()).min(files.len());
-        let threads = (1..count)
+        let threads = (1..count.min(files.len()))
             .map(|_| {
                 let queue = queue.clone();
                 let seed = WorkerSeed::take_unbuilt();
@@ -1831,7 +1859,7 @@ pub(crate) fn start_early_bind(program_files: &[Arc<SourceFile>]) {
     if bind_thread_count(files.len()).min(files.len()) < 2 {
         return;
     }
-    let early = BindThreads::start(&files);
+    let early = BindThreads::start_by_size(&files);
     let old = EARLY_BIND
         .lock()
         .unwrap_or_else(PoisonError::into_inner)

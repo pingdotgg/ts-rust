@@ -700,7 +700,7 @@ fn start_emit_files_with_pool(
     target: impl Fn(Node) -> EmitterOptions,
     wrap: Wrap,
 ) -> Option<PendingPoolEmit> {
-    if files.is_empty() || !emit_pool_enabled() {
+    if files.is_empty() || !emit_pool_enabled() || is_small_emit(files) {
         return None;
     }
     // `file_emit` reads the binder data.

@@ -100,6 +100,8 @@ box_split() {
   group effect effect_cases
   group core goport_core_lib ts_goport_lib
   group rest "${rest[@]}"
+  # The first pin.py run on a new box makes a folder. Two at the same time stop there (FileExistsError).
+  python3 scripts/upstream/pin.py exec -- true || true
   for g in baselines effect core rest; do instance $g & done
   wait
   for g in "${timing[@]}"; do group "$g" "$g"; done

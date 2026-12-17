@@ -522,22 +522,27 @@ fn version_text(file: Node) -> FileText {
 // bind and the checker start in `compute_program_file_changes`. One thread
 // is enough: it reads each text once (about 16 MB for Effect), which takes
 // much less time than the bind.
+// The hashes of a small program take less time than the start of a thread.
 fn start_text_hashes(
     files: &[Node],
     hash_with_text: bool,
 ) -> goport_cell::channel::Receiver<String> {
     let texts: Vec<FileText> = files.iter().map(|&file| version_text(file)).collect();
     let (sender, receiver) = goport_cell::channel::channel();
-    crate::core::GoThread::new()
-        .name("goport-text-hash".to_string())
-        .spawn(move || {
-            for text in texts {
-                // A send fails only when the loop stopped (it panicked).
-                if sender.send(compute_hash(&text, hash_with_text)).is_err() {
-                    return;
-                }
+    let bytes: usize = texts.iter().map(|text| text.len()).sum();
+    let send_all = move || {
+        for text in texts {
+            // A send fails only when the loop stopped (it panicked).
+            if sender.send(compute_hash(&text, hash_with_text)).is_err() {
+                return;
             }
-        });
+        }
+    };
+    if bytes < 500_000 {
+        send_all();
+    } else {
+        (crate::core::GoThread::new().name("goport-text-hash".to_string())).spawn(send_all);
+    }
     receiver
 }
 
