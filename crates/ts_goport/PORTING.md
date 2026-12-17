@@ -547,7 +547,8 @@ it is not accepted until Theo approves.
   signature (Go's global path): on T3 Code apps/web, after an export change
   of a utils.ts that skips the walk (2.40 s; Go's walk 4.70 s), the next
   body edit of a file with `declare global` took 4.74 s (Go's walk 0.29 s).
-  The diagnostics stay Go's. When an emitting build without declarations
+  The diagnostics stay Go's, but Go can keep an old error after a file is
+  deleted, and ours does not. When an emitting build without declarations
   came in between (one with declarations stores the d.ts hashes again), that
   later run takes Go's walk from the versions, so `affectedFilesPendingEmit`
   also holds the files that import the changed file, and the next emitting
@@ -556,7 +557,9 @@ it is not accepted until Theo approves.
   emitting builds on 91 files (EMIT7 to EMIT9: body edits next to a file
   that affects the global scope), the emitting builds write the same files
   as with Go's walk (`GOPORT_DTS_WALK_FALLBACK=0`) in 43 of 45 cells, and
-  never fewer files in any cell. The other 2 have no declarations (with and
+  never fewer files in any cell. (In 1,250 random projects with edits, 19
+  runs wrote another set of files, one of them fewer files. No old file
+  stayed on the disk.) The other 2 have no declarations (with and
   without `sourceMap`) and run a fresh `--noEmit` build, a `--noEmit` change
   of `Shape` that skips the walk, an emitting build, and a `--noEmit` body
   edit of b5.ts (it imports a.ts). The next emitting build then writes c5.js

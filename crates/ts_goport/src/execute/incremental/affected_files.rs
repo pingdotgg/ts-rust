@@ -389,7 +389,9 @@ impl<'a> AffectedFilesHandler<'a> {
     /// the whole closure of a changed file with a new signature. Under
     /// `noEmit` it only sets the stored signatures, and the full pending
     /// emit kind of each file that it visits. So with this rule:
-    /// - the diagnostics are the same;
+    /// - the diagnostics are the same, or better: after a file is deleted, Go
+    ///   can print an old error of a file that uses it only through another
+    ///   one, which a run without build info does not have;
     /// - the files of the closure store their version as signature, as after
     ///   Go's `handleDtsMayChangeOf` (a later change of one of them always
     ///   counts as a new signature);
