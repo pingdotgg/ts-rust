@@ -2,6 +2,7 @@
 //! exhaustiveness, effects signatures, dotted names, initial and assigned
 //! types, reachability, post-super analysis and assignment marking.
 
+use crate::checker::frames::Reported;
 use crate::prelude::*;
 
 impl Checker {
@@ -646,12 +647,33 @@ impl Checker {
         // from its initializer, we'll already have cached the type. Otherwise we compute it now
         // without caching such that transient types are reflected.
         let t = self.linked_type(node);
-        if t.is_some() {
+        if t.is_some() && !self.has_null_callee(node) {
             return t;
         }
-        // It can report an error that the check of the variable does not have
-        // (`getQuickTypeOfExpression`), and only who comes before that check.
-        self.report_first(|c| c.get_type_of_expression(node))
+        // The quick way reports another error for a callee that can be null than
+        // the check of the variable. So only who comes before that check finds
+        // it: in Go each file that is not the one of the variable.
+        if get_source_file_of_node(node) != self.checking_file {
+            return self.report_to_reader(|c| c.get_type_of_expression(node));
+        }
+        if t.is_nil() {
+            return self.report_first(|c| c.get_type_of_expression(node));
+        }
+        self.only_for_job();
+        self.is_not_first();
+        t
+    }
+
+    /// True when the check of the call in the initializer `node` has found that
+    /// the callee can be null. Only in a store.
+    fn has_null_callee(&self, node: Node) -> bool {
+        let mut call = skip_parentheses(node);
+        while is_await_expression(call) {
+            call = skip_parentheses(call.expression());
+        }
+        self.has_frames()
+            && is_call_expression(call)
+            && self.get(Reported(call.expression())) != NodeCheckFlags::NONE
     }
 
     // Go: checker/flow.go:2273 getInitialTypeOfBindingElement

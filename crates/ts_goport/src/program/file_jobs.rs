@@ -27,6 +27,9 @@ pub(super) struct FileJobs<R> {
     /// The place of each file in `files`.
     places: FxHashMap<Node, usize>,
     work: Box<dyn Fn(Node) -> R + Send + Sync>,
+    /// False in a program with a syntax error: nobody asks for its global
+    /// diagnostics (`get_diagnostics_of_any_program`).
+    has_globals: bool,
     state: Mutex<State<R>>,
     /// Signals the last result, or `State::failed`.
     done: Condvar,
@@ -57,6 +60,9 @@ impl<R> FileJobs<R> {
                 .map(|(i, &file)| (file, i))
                 .collect(),
             work: Box::new(work),
+            has_globals: !prog()
+                .source_files()
+                .any(|file| has_syntactic_diagnostics(&file, &prog().options)),
             state: Mutex::new(State {
                 results: files.iter().map(|_| None).collect(),
                 next: 0,
@@ -83,8 +89,13 @@ impl<R> FileJobs<R> {
         let result = (!skip).then(|| with_lookups(|| (self.work)(file)));
         let (failed, globals) = with_worker_checker(|checker| {
             // Go runs the checks that an output defers at the next question for
-            // the global diagnostics (`late_globals`).
-            let globals = checker.get_global_diagnostics();
+            // the global diagnostics (`late_globals`). Without that question they
+            // do not run, and one of them can have no end.
+            let globals = if self.has_globals {
+                checker.get_global_diagnostics()
+            } else {
+                Vec::new()
+            };
             (checker.has_sign() && !skip, globals)
         });
         let mut state = self.lock();

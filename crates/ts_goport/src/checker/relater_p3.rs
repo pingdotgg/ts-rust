@@ -337,7 +337,7 @@ impl Checker {
 
     /// Does the body give it? After `can_infer_type_predicate`.
     fn infers_type_predicate(&mut self, sig: SignatureId) -> bool {
-        let resolved_return_type = self.get(sig.resolved_return_type());
+        let resolved_return_type = self.peek(sig.resolved_return_type());
         // Another job can have found that a function returns `never`, because it
         // only calls itself. Then Go can check this call here, and that can be the
         // start of a circle.
@@ -522,7 +522,7 @@ impl Checker {
                 return true;
             }
         }
-        if self.get(signature.resolved_return_type()).is_some() {
+        if self.peek(signature.resolved_return_type()).is_some() {
             return false;
         }
         let start = self.find_resolution_cycle_start_index(

@@ -1186,7 +1186,7 @@ impl Checker {
     // Go: checker/checker.go:31307 isCircularMappedProperty
     pub fn is_circular_mapped_property(&mut self, symbol: SymbolId) -> bool {
         if symbol.check_flags().intersects(CheckFlags::MAPPED) {
-            let resolved_type = self.get(self.value_symbol_links(symbol).resolved_type());
+            let resolved_type = self.peek(self.value_symbol_links(symbol).resolved_type());
             return resolved_type.is_nil()
                 && self.find_resolution_cycle_start_index(
                     TypeSystemEntity::Symbol(symbol),

@@ -584,8 +584,9 @@ fn a_circle_of_two_files_has_the_outputs_of_go() {
 /// text is the same in the order of the program, in the other order and in
 /// random orders of the files, with 1 and 4 threads.
 ///
-/// Where the answer of Go depends on the number of checkers, it is 16 for a
-/// second check of some files (`place_in_line`), and 4 for one of all files.
+/// Where the answer of Go depends on the number of checkers, it is 4 for a file
+/// that is checked again (`place_in_line`), and 16 for the other ones: then no
+/// file has another one before it.
 fn text_in_each_order(name: &str, files: &[(&str, &str)], args: &[&str], checkers: &str) -> String {
     let files: Vec<(String, String)> = files
         .iter()
@@ -739,9 +740,10 @@ export const g = (o: Obj<{ a: 1 }>) => f(o);
 
 /// `Control` and `Form` are a circle, and most jobs compute its variances only for
 /// themselves. In Go a file has them from the first file of its checker that asks.
-/// `use01.ts` asks for `Control` first, and the others ask for `Form` first. Then
-/// `Control` loses a mark, and with it the errors. (react-hook-form has this in
-/// `useFormContext.tsx`. With 16 files or less each one decides for itself.)
+/// `use01.ts` asks for `Control` first, and the others ask for `Form` first. Before
+/// ts#65030 `Control` lost a mark then, and with it the errors. Now each file has
+/// them. (react-hook-form has this in `useFormContext.tsx`. With 16 files or less
+/// each one decides for itself.)
 #[test]
 fn the_first_file_of_a_checker_decides_variances_that_stay_in_a_job() {
     let lib = "export type Values = Record<string, any>;
@@ -776,8 +778,7 @@ export const g = <T extends Values, C, V>(a: Control<T, C, V>) => a as Control;
     let text = stdout(&tsgo(&dir, &args, &[]));
     let later = text.lines().filter(|line| !line.starts_with("use01.ts"));
     let later = later.filter(|line| line.contains(": error TS")).count();
-    // Some files are after `use01.ts` in its checker, and others are not.
-    assert!((1..2 * names.len() - 2).contains(&later), "{text}");
+    assert_eq!(later, 2 * (names.len() - 1), "{text}");
     args.push("--fast");
     for order in ["rev", "1", "2", "3"] {
         for threads in ["1", "4", "16"] {

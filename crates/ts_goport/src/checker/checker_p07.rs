@@ -1017,13 +1017,16 @@ impl Checker {
                     self.get_iteration_types_of_iterable_worker(constituent, use_, Node::NIL);
                 if !iteration_types.has_types() {
                     if error_node.is_some() {
-                        self.add_deferred_diagnostic(Rc::new(move |c: &mut Checker| {
-                            c.report_type_not_iterable_error(
-                                error_node,
-                                t,
-                                use_.intersects(IterationUse::ALLOWS_ASYNC_ITERABLES_FLAG),
-                            );
-                        }));
+                        self.add_deferred_diagnostic(
+                            error_node,
+                            Rc::new(move |c: &mut Checker| {
+                                c.report_type_not_iterable_error(
+                                    error_node,
+                                    t,
+                                    use_.intersects(IterationUse::ALLOWS_ASYNC_ITERABLES_FLAG),
+                                );
+                            }),
+                        );
                     }
                     return IterationTypes::default();
                 }
@@ -1090,14 +1093,17 @@ impl Checker {
         if error_node.is_some() {
             // We defer the diagnostic because TypeToString may attempt to resolve symbols that are already being
             // resolved, possibly causing circularities.
-            self.add_deferred_diagnostic(Rc::new(move |c: &mut Checker| {
-                let diagnostic = c.report_type_not_iterable_error(
-                    error_node,
-                    t,
-                    use_.intersects(IterationUse::ALLOWS_ASYNC_ITERABLES_FLAG),
-                );
-                c.add_related_info_to_reported_diagnostic(&diagnostic, diags.clone());
-            }));
+            self.add_deferred_diagnostic(
+                error_node,
+                Rc::new(move |c: &mut Checker| {
+                    let diagnostic = c.report_type_not_iterable_error(
+                        error_node,
+                        t,
+                        use_.intersects(IterationUse::ALLOWS_ASYNC_ITERABLES_FLAG),
+                    );
+                    c.add_related_info_to_reported_diagnostic(&diagnostic, diags.clone());
+                }),
+            );
         }
         IterationTypes::default()
     }
