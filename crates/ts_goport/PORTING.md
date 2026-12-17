@@ -176,15 +176,13 @@ counts bytes.
   - `goport_cell::shared::{HandleSet, PairMap}` are for many threads: a read takes no lock.
   - `goport_cell::index_map::{IndexMap, IndexSet}` keep the order of insertion: for output.
   - `goport_cell::sorted_map::SortedMap` is a small map in the order of its keys.
+  - The heap of a checker frees nothing before its end. So a temporary `NameMap` or symbol table ends with
+    `clear(heap)` (Go `clear(m)`): the next map that grows takes its memory.
 - **Memory outside of the heap** (`Vec`, `String`, `Box`, `Rc`) comes from the allocator in `alloc.rs`.
-- **The wasm module frees almost nothing**, because its memory goes away with the run (`scripts/wasm/std.patch`).
-  There a `Vec`, `Box`, `Rc`, `Arc` or `BTreeMap` has no drop code: it does not free its memory, and it does not
-  drop what it holds. For your code this means:
-  - Memory that a run must have back is a `Frees`, or goes through `give_back` (`goport_cell`). Use it for a large
-    table, and for a list that each file or each project makes again.
-  - A `Drop` that does more than free memory must not be inside of one of these types.
-  - `Rc::get_mut`, `make_mut`, `try_unwrap` and `strong_count` say "shared" after the first clone, and
-    `Weak::upgrade` gives the value also after the last owner is gone. `RefMut::map_split` is not there.
+- **The wasm module** has a changed standard library (`scripts/wasm/std.patch`), because its code is smaller. Memory
+  goes back at each drop, as in the native build, so no value needs a call of its own for that. Two things are different:
+  - A drop gives the allocator only the pointer. So the global allocator must be the one of `alloc.rs` (`Alloc`).
+  - `RefMut::map_split` is not there, and a thread local has no destructor.
 - `unsafe` is only in `goport_cell`. The other crates of the port (`ts_goport` and `parts`) forbid it in
   `Cargo.toml`. Outside of the port, `crates/ts_wasm` and `crates/vendor/hashbrown` have some, too.
 
@@ -1110,6 +1108,11 @@ The code of the checker is the same in both modes. Without `--fast` (*exact mode
 and each value goes to its field at once, as in Go. So new checker code always follows the rules below. To test
 the mode, ask `self.is_fast()`, not `fast_mode::enabled()`: a second check runs in exact mode.
 
+**`--fast` is exact mode for a small program**, and in some other cases. Three functions decide: `Size::pays_for_store`
+(`fast_mode.rs`: how large is the program), `has_files_to_share` (`program.rs`: options, `tsc -b`, Effect rules) and
+`leave_store` (`program.rs`: an edit with old build state). A small test program with `--fast` shows nothing about the
+store. Set `GOPORT_STORE_THREADS` for it: this and two other switches below turn the store on for each size.
+
 Four words:
 
 - A **fact** is a value that the checker computes at the first read and then keeps. Examples are the type of a
@@ -1162,26 +1165,46 @@ if t.is_nil() {
 6. A change of open state that is older than the computation (an inference in the context of an outer call) needs
    `changes_older(time)` before it.
 7. Where Go writes a field in several steps, a run inside of the computation changes the same field. Keep that.
-8. Nothing is ordered by `id()` or by a handle, and no text shows one. Where Go does this, see `shared_rules.rs`.
-9. A cache that is not a fact is one of two kinds:
+8. Nothing is ordered by `id()` or by a handle (`bits()`), and no text shows one. This is so for the key of a table too,
+   when its order decides something. Where Go orders by id, see `shared_rules.rs`. For two types that this job made,
+   `number()` is their order.
+9. An error that Go gives one time for each name goes through `report_once`. Whether a circle is an error is
+   `reports_circles()`, not `no_implicit_any`.
+10. A run that replaces a value which somebody can have read calls `lazy::change()` before and after it, as
+   `run_with_inference_blocked_from_source_node` does. An object that keeps a mapper counts in `mapper_owners`.
+11. Ask the checker with a node of the parse tree (`emit_context.most_original(node)`) when it keeps the answer. A node
+   of an emit tree dies with the emit.
+12. A cache that is not a fact is one of two kinds:
    - It ends with the computation: it keeps `low_for_cache()` with its value, gives it to `depends_on` at each
      hit, and is in `clear_unfinished_caches`.
-   - It lives longer: it keeps a value only when `unfinished_reads()` did not move while the value was computed.
-     `infer_memo`, `union_calls` and `applicable_index_infos` are of this kind.
-10. A cache that gives back an instantiation must count it (`checker/costs.rs`), or TS2589 gets lost.
+   - It lives longer: it keeps a value only when `unfinished_reads()` and `asks()` did not move while the value was
+     computed. (`asks()` counts what a job notes about its own order.) `infer_memo`, `union_calls` and
+     `applicable_index_infos` are of this kind.
+13. A cache that gives back an instantiation must count it (`checker/costs.rs`), or TS2589 gets lost.
 
 ### When the answer can depend on other files
 
-First try to settle the question where it is. When both answers end in the same result, there is no question.
-`settle_doubt` does this, and `try_out` runs a computation and takes it back. When the results differ:
+A second check costs time. So first try to settle the question where it is. When both answers end in the same
+result, there is no question. `settle_doubt` does this for a comparison, and `try_out` runs a computation and takes it
+back. When the results differ:
 
 | Case | Call | What happens |
 |---|---|---|
 | A limit of Go, or an error that only the first asker gets | `reach_limit()` | all workers stop, and the whole program is checked again as in exact mode |
-| A limit where Go reports no error | `reach_silent_limit()` | this file is checked again, alone, by a new checker |
+| A limit where Go reports no error | `reach_silent_limit()` | this file is checked again by a new checker |
 | Which file asked first, or made an object first, decides | `first_decides()` | the same |
+| The same, but no error and no limit shows it | `note_first(question, answer)`, from **each** file that asks, also when its value stays private | when the files got two answers, new checkers ask in the order of Go |
 | A value needs itself | `cycle_decides()` | the file is checked again from the end, see `fast_check.rs` |
 | The result is right only for this job | `never_final()` | nobody else gets it |
+
+The checks after a sign are in `program/fast_check.rs`:
+
+- `check_alone`: a new checker first checks the files that one checker of Go has before this one (`line_before`), then the
+  file. It shares nothing.
+- `check_in_lines`: the same for all files with a circle in one part of the program.
+- `most_work` is the budget of these checks. It counts types, symbols and instantiations, not time, so it is the same in
+  each run. When it is used up, or when an output depends on the order, the whole program is checked in exact mode
+  (`program/second_check.rs`), with the 4 checkers of Go or with `--checkers N`.
 
 ### Find a wrong fact
 
@@ -1193,17 +1216,23 @@ an object that others can see.
    here is a missing call, not a race.
 2. `GOPORT_STORE_THREADS=1 GOPORT_STORE_WORKERS=2`: two workers take turns in one thread, so each run is the same.
 3. `GOPORT_STORE_THREADS=16`, at least 20 runs. A fault only here is a race. With `--features stress`,
-   `GOPORT_STORE_PAUSE=<seed>` stops the threads at random places, and `GOPORT_STORE_LOSE=<n>` loses one of `n`
-   statements.
+   `GOPORT_STORE_PAUSE=<seed>` stops the threads at random places, `GOPORT_STORE_LOSE=<n>` loses one of `n`
+   statements, and `GOPORT_STORE_REDO=1` checks each program a second time, as after a limit.
 4. `GOPORT_STORE_PRIVATE=<kind>,<kind>` keeps the values of these kinds in each worker. Take half of the kinds,
    then half of that, until you have the kind that is wrong. The kinds are the names of `Place` in `frames.rs`.
 5. `GOPORT_RECHECK=<part>:<seed>` computes one of `part` final facts again at the end and compares it.
-6. `GOPORT_STORE_STATS=1` prints the lost computations, the private values, and why a file or the program was
-   checked again.
+6. `GOPORT_STORE_ASK=<seed>:<count>` (a debug build) asks random questions before each file, as another thread does. The
+   output must be the same as without it.
+7. `GOPORT_STORE_STATS=1` prints the lost computations, the private values, and why a file or the program was
+   checked again. `GOPORT_SHARED_RULES=<names>` turns on only these rules of `shared_rules.rs`.
 
 The real projects of the benchmark are not enough to test a change here. Random programs with circles of types over
 several files found faults that no project showed. So also run all test cases of TypeScript with
-`GOPORT_STORE_THREADS=16` (a program of one file uses no store without it), and random programs against Go.
+`GOPORT_STORE_THREADS=16` and `=2`, and random programs against Go. A wrong answer is one that Go gives with no number
+of checkers. Go's own answer can change with `--checkers` or with the order of the files.
+
+A change of code that exact mode runs too must not change its counts: compare `--extendedDiagnostics` with Go for 1, 4
+and 16 checkers.
 
 ## Release builds
 
@@ -1633,6 +1662,8 @@ each message and after each wake-up. Go `WaitForBackgroundTasks` runs
 
 ### Not ported
 
+- Go's `wasip1` platform and its API for wasm hosts (`internal/api/wasmreactor`, ts#64174). Our module
+  (`crates/ts_wasm`) runs the command line, and the JavaScript host gives it the files.
 - Go's FSEvents FFI (macOS). The file watchers are ported with safe crates
   (D-W1, no `libc`, no `unsafe`): inotify and fanotify
   (`src/fswatch/{inotify,fanotify}_linux.rs` on the `unix.rs` shim:
