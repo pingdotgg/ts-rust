@@ -4,6 +4,7 @@ use crate::checker::inference_p2::NormalizedSlot;
 use crate::checker::relater_p2::OpenAnswer;
 use crate::prelude::*;
 use goport_cell::small::{SmallVec, smallvec};
+use goport_cell::store_only::HAS_STORE;
 
 // PORT: Go `*InferenceState` is pooled on the checker
 // (`Checker::freeinference_state: Option<Rc<RefCell<InferenceState>>>`).
@@ -1396,7 +1397,7 @@ impl Checker {
                     }
                 }
                 if !unmatched.is_empty() {
-                    if lowest_priority.intersects(InferencePriority::UNSURE) {
+                    if HAS_STORE && lowest_priority.intersects(InferencePriority::UNSURE) {
                         if !n.is_guess {
                             let by_creator = InferencePriority::BY_CREATOR;
                             let by_creator = lowest_priority.intersects(by_creator);

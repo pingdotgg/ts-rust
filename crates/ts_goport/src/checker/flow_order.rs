@@ -42,6 +42,7 @@ use crate::checker::frames::{FlowLoopTrail, FlowLoopType, Frame};
 use crate::prelude::*;
 use goport_cell::frames::Time;
 use goport_cell::list::{List, Word};
+use goport_cell::store_only::HAS_STORE;
 
 /// How a walk takes the loops that have a trail.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -125,7 +126,7 @@ impl MetLoops {
     /// The walk comes to a flow node that more than one node leads to.
     #[inline(always)]
     pub fn meet_shared_node(&mut self) {
-        if self.has_trail {
+        if HAS_STORE && self.has_trail {
             self.can_differ_in_never = true;
             self.can_differ |= self.has_grown;
         }
@@ -412,7 +413,7 @@ impl Checker {
         found: FlowType,
         walk: impl Fn(&mut Checker, &mut FlowState) -> FlowType,
     ) {
-        if f.loops.has_trail && f.loops.can_give_another(found.t) {
+        if HAS_STORE && f.loops.has_trail && f.loops.can_give_another(found.t) {
             self.compare_loop_orders(f, found, &walk);
         }
     }

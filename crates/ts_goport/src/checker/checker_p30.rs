@@ -8,6 +8,7 @@ use crate::jsnum::Number;
 use crate::prelude::*;
 use crate::program::is_small_program;
 use goport_cell::small::SmallVec;
+use goport_cell::store_only::HAS_STORE;
 
 /// The flags of the types whose base constraint Go
 /// `getBaseConstraintOfType` resolves (with generic tuple types).
@@ -1015,7 +1016,7 @@ impl Checker {
         if (chain.deepest >= CUT || chain.needs_order) && self.has_frames() && is_small_program() {
             self.note_first(t.resolved_base_constraint(), constraint);
         }
-        if chain.is_open {
+        if HAS_STORE && chain.is_open {
             self.test_open_chain(t);
         }
         (constraint, chain.needs_order)
@@ -1087,7 +1088,7 @@ impl Checker {
         if !has_base_constraint(t) {
             return t;
         }
-        if self.job_order.trial_fails {
+        if HAS_STORE && self.job_order.trial_fails {
             self.never_final();
             return self.no_constraint_type;
         }
@@ -1095,7 +1096,7 @@ impl Checker {
             self.count_ask();
         }
         let level = chain.stack.len();
-        if let Some((index, own)) = self.job_order.constraints.find(t) {
+        if HAS_STORE && let Some((index, own)) = self.job_order.constraints.find(t) {
             // The note does not say what its value has read.
             let _ = self.known_base_constraint(t);
             let deepest = level + usize::from(own.depth);
@@ -1138,7 +1139,7 @@ impl Checker {
         let needs_order = std::mem::take(&mut chain.needs_order);
         let mut constraint = self.base_constraint_from_next(t, chain);
         // The chain was cut below `t`. In Go it ends at `t` when `t` has a value.
-        if !is_new && constraint != known && self.is_on_way_of_known(t) {
+        if HAS_STORE && !is_new && constraint != known && self.is_on_way_of_known(t) {
             constraint = known;
             chain.deepest = level + usize::from(t.base_constraint_depth());
             chain.needs_order = true;

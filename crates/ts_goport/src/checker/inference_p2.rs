@@ -3,6 +3,7 @@
 use super::mapper::{init_composite_type_mapper, init_inference_type_mapper};
 use crate::prelude::*;
 use goport_cell::small::SmallVec;
+use goport_cell::store_only::HAS_STORE;
 
 /// PERF (identmatch1, not in Go): the slot of one member in
 /// `infer_from_identical_types` (`normalize_for_matching`). `normalized` is
@@ -704,7 +705,7 @@ impl Checker {
             IntersectionState::NONE,
             RecursionFlags::BOTH,
         );
-        let has_doubt = r.borrow().doubt.is_some();
+        let has_doubt = HAS_STORE && r.borrow().doubt.is_some();
         if has_doubt {
             self.settle_doubt(&r, source, target, Node::NIL, None, result);
         }

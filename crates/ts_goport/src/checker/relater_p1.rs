@@ -10,7 +10,7 @@ use crate::diagnostics::Message;
 use crate::prelude::*;
 use goport_cell::cost::{CostId, MAX_VALUE, value_of};
 use goport_cell::shared::PairMap;
-use goport_cell::store_only::StoreOnly;
+use goport_cell::store_only::{HAS_STORE, StoreOnly};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 // PORT: the Go flag types `SignatureCheckMode`, `MinArgumentCountFlags`,
@@ -1308,7 +1308,8 @@ impl Checker {
             let rb = r.borrow();
             let has_error_chain = rb.error_chain.is_some();
             // Only the text of an error needs `knows_failure`.
-            let has_doubt = rb.doubt.is_some() || has_error_chain && rb.knows_failure;
+            let has_doubt =
+                HAS_STORE && (rb.doubt.is_some() || has_error_chain && rb.knows_failure);
             (rb.overflow, has_error_chain, has_doubt)
         };
         let (mut overflow, mut has_error_chain, has_doubt) = ends(&r);

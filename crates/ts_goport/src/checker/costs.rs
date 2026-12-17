@@ -39,6 +39,7 @@ use crate::prelude::*;
 use goport_cell::cost::{Cost, CostId, FINDS, MANY, RESTART, has_finds, total_of};
 use goport_cell::frames::Time;
 use goport_cell::list::Word;
+use goport_cell::store_only::HAS_STORE;
 
 /// The instantiations of one note.
 const PERIOD: u32 = 256;
@@ -315,6 +316,9 @@ impl Checker {
     /// The running computation makes something for a memo of this thread now, which
     /// lives longer than the check of a file. For `end_for_memo`.
     pub(super) fn begin_for_memo(&self) -> (usize, u64) {
+        if !HAS_STORE {
+            return (0, 0);
+        }
         let mut costs = self.frames.costs.borrow_mut();
         costs.keepers += 1;
         (costs.finds.len(), costs.own_reads + self.unfinished_reads())
@@ -322,6 +326,9 @@ impl Checker {
 
     /// The thing is complete. It goes into the memo with this.
     pub(super) fn end_for_memo(&self, (start, reads): (usize, u64)) -> ForMemo {
+        if !HAS_STORE {
+            return ForMemo::default();
+        }
         let mut costs = self.frames.costs.borrow_mut();
         costs.keepers -= 1;
         let mut finds = costs.finds[start..].to_vec();
@@ -344,6 +351,9 @@ impl Checker {
     /// Can the running computation take the thing with `made_for` from the memo? Then it
     /// has read the values that the thing is made of.
     pub(super) fn read_from_memo(&self, made_for: &ForMemo) -> bool {
+        if !HAS_STORE {
+            return true;
+        }
         if made_for.file.is_some() {
             if made_for.file != self.checking_file {
                 return false;

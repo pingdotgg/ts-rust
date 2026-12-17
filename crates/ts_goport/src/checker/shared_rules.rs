@@ -34,6 +34,7 @@ use crate::diagnostics::Message;
 use crate::prelude::*;
 use goport_cell::list::Word;
 use goport_cell::shared::pair;
+use goport_cell::store_only::HAS_STORE;
 use std::fmt::Display;
 use std::panic::Location;
 use std::sync::atomic::Ordering;
@@ -141,6 +142,9 @@ impl SharedRules {
     /// commas between them. With an empty value no rule is on.
     /// `scramble=<seed>` makes each order random that a rule calls arbitrary.
     pub fn of_mode(program: &crate::core::GoProgram, is_fast: bool) -> RulesOfMode {
+        if !HAS_STORE {
+            return RulesOfMode(SharedRules::NONE);
+        }
         if program.checks_again.load(Ordering::Relaxed) {
             return RulesOfMode(SharedRules::AGAIN);
         }
@@ -183,7 +187,7 @@ impl std::ops::Deref for RulesOfMode {
     type Target = SharedRules;
     #[inline(always)]
     fn deref(&self) -> &SharedRules {
-        if cfg!(target_family = "wasm") {
+        if !HAS_STORE {
             return &SharedRules::NONE;
         }
         &self.0
@@ -236,7 +240,7 @@ impl ExpandingFlags {
     pub fn is_unsure(self) -> bool {
         // Without the answers that `answer` gave.
         let sure = self.0 & !(self.0 >> 2) & 3;
-        self.0 > 3 && sure != 3 && (sure | self.0 >> 2) & 3 == 3
+        HAS_STORE && self.0 > 3 && sure != 3 && (sure | self.0 >> 2) & 3 == 3
     }
 
     /// True when the order of this job decides if this is `BOTH`.
@@ -250,14 +254,14 @@ impl ExpandingFlags {
     #[inline]
     #[must_use]
     fn asks_own_order(self) -> bool {
-        self.0 >> 5 & 3 != 0
+        HAS_STORE && self.0 >> 5 & 3 != 0
     }
 
     /// True when an answer to an open question makes this `BOTH`.
     #[inline]
     #[must_use]
     pub fn has_question(self) -> bool {
-        self.0 > 3 && (self.0 | self.0 >> 2 | self.0 >> 5) & 3 == 3
+        HAS_STORE && self.0 > 3 && (self.0 | self.0 >> 2 | self.0 >> 5) & 3 == 3
     }
 
     /// The flag that this one of `Checker::nested` is in this run of a
@@ -266,7 +270,7 @@ impl ExpandingFlags {
     #[inline]
     #[must_use]
     pub fn answer(self, doubt: &Option<Box<Doubt>>, looks_below: bool) -> ExpandingFlags {
-        if self.0 <= 3 {
+        if !HAS_STORE || self.0 <= 3 {
             return self;
         }
         let (mut asks, mut relates_more) = (self.0 >> 2 & 3, true);
@@ -421,7 +425,7 @@ impl Relater {
     pub fn doubt_since(&mut self, questions: u32) -> Option<&mut Doubt> {
         self.doubt
             .as_deref_mut()
-            .filter(|_| self.questions != questions)
+            .filter(|_| HAS_STORE && self.questions != questions)
     }
 
     fn end_run(&mut self, answer: Ternary, flags: RelationComparisonResult) -> Run {
@@ -440,7 +444,7 @@ impl Relater {
     /// A level begins, and it has added `new` to the flags.
     #[inline]
     pub fn begin_open_end(&mut self, new: ExpandingFlags) -> Option<Box<OpenEnd>> {
-        if self.expanding_flags.0 <= 3 || new == ExpandingFlags::NONE {
+        if !HAS_STORE || self.expanding_flags.0 <= 3 || new == ExpandingFlags::NONE {
             return None;
         }
         let doubt = self.doubt.as_deref_mut().filter(|it| it.looks_below)?;
@@ -490,6 +494,9 @@ impl Relater {
 
     /// Go does not look into the types with these `flags`. Is that a sign?
     pub fn is_cut_a_sign(&mut self, flags: ExpandingFlags) -> bool {
+        if !HAS_STORE {
+            return false;
+        }
         if let Some(doubt) = &mut self.doubt {
             doubt.has_cut = true;
             if doubt.looks_below && doubt.relates_more {
@@ -501,13 +508,13 @@ impl Relater {
 
     /// Does this run relate more types than another one?
     pub fn relates_more(&self) -> bool {
-        self.doubt.as_ref().is_some_and(|doubt| doubt.relates_more)
+        HAS_STORE && self.doubt.as_ref().is_some_and(|doubt| doubt.relates_more)
     }
 
     /// The comparison has reached a limit. True when it is a test, which has no
     /// result then. Else the caller has to say what the limit decides.
     pub fn fails_test(&mut self) -> bool {
-        let is_test = self.doubt.as_ref().is_some_and(|doubt| doubt.is_test);
+        let is_test = HAS_STORE && self.doubt.as_ref().is_some_and(|doubt| doubt.is_test);
         self.overflow |= is_test;
         is_test
     }
@@ -660,7 +667,7 @@ impl Checker {
     #[inline]
     pub fn known_instantiation(&mut self, key: CacheHashKey) -> TypeId {
         let (t, depth) = self.get_with_depth(key);
-        if depth > 0 {
+        if HAS_STORE && depth > 0 {
             self.count_known_depth(depth);
         }
         t
@@ -909,7 +916,7 @@ impl Checker {
     /// `guess` runs.
     #[inline]
     pub(super) fn is_guess(&self) -> bool {
-        self.job_order.guess.get().is_some()
+        HAS_STORE && self.job_order.guess.get().is_some()
     }
 
     /// PERF: this file has a sign, so it needs no more answers.
@@ -1338,7 +1345,7 @@ impl Checker {
         r: &mut Relater,
         key: RelationKey,
     ) -> RelationComparisonResult {
-        if self.unsettled.is_none() && r.doubt.is_none() {
+        if !HAS_STORE || self.unsettled.is_none() && r.doubt.is_none() {
             return RelationComparisonResult::NONE;
         }
         self.related_in_doubt(r, key)

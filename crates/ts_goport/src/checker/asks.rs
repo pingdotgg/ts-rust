@@ -17,6 +17,7 @@ use goport_cell::cost::CostId;
 use goport_cell::frames::Time;
 use goport_cell::list::Word;
 use goport_cell::shared::PairMap;
+use goport_cell::store_only::HAS_STORE;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// What a file asks for about a conditional type: its constraint, or the type
@@ -216,7 +217,7 @@ impl Checker {
     /// nothing (0).
     #[inline]
     pub(super) fn take_asks(&self, asks: u32) {
-        if asks != 0 {
+        if HAS_STORE && asks != 0 {
             self.take_some_asks(asks);
         }
     }
@@ -338,7 +339,7 @@ impl Checker {
     /// made? Then its own value would not say those questions. A computation
     /// around both has them.
     pub(super) fn is_unheard(&self, asked: Time) -> bool {
-        asked < self.frames.values.asks_start()
+        HAS_STORE && asked < self.frames.values.asks_start()
     }
 
     /// The set of all that the running computation has asked for, or 0. After

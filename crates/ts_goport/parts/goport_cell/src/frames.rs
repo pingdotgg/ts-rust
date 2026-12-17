@@ -414,7 +414,8 @@ impl<P: Copy + PartialEq> Frames<P> {
     #[inline]
     fn has_asked(&self, is: impl FnOnce(u32) -> bool) -> bool {
         let asks = self.asks.borrow();
-        (asks.last()).is_some_and(|&(time, last)| time >= self.asks_start() && is(last))
+        HAS_STORE
+            && (asks.last()).is_some_and(|&(time, last)| time >= self.asks_start() && is(last))
     }
 
     /// When the running computation has begun, also a light one. What it has

@@ -35,6 +35,7 @@ use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use rustc_hash::FxBuildHasher;
 
 use goport_cell::small::SmallVec;
+use goport_cell::store_only::HAS_STORE;
 
 use crate::checker::asks::{CONSTRAINT, FORM, NEEDED, NO_CONSTRAINT};
 use crate::checker::shared_rules::{OtherCreator, WORK_OF_ONE};
@@ -826,7 +827,7 @@ impl Checker {
     #[inline(never)]
     #[track_caller]
     pub fn own_order_decides(&self) {
-        if self.has_files_before() && !self.fails_guess() {
+        if HAS_STORE && self.has_files_before() && !self.fails_guess() {
             self.job_order.own_order_decides.set(true);
             self.tell_sign();
             Stats::add_sign_place(|| self.checked_file_index(), Location::caller());
@@ -1529,7 +1530,7 @@ impl Checker {
     /// Has this job asked for the constraint of `t` before it asked for `t` as a
     /// restrictive form?
     pub(super) fn has_asked_constraint(&self, t: TypeId) -> bool {
-        self.job_order.distributive.borrow().get(t) == Some(true)
+        HAS_STORE && self.job_order.distributive.borrow().get(t) == Some(true)
     }
 
     /// True when this job asks here for the first time about `t`.
@@ -1567,6 +1568,9 @@ impl Checker {
     /// `JobOrder::restrictive` of `form`.
     #[inline]
     fn asked_form(&self, form: TypeId) -> Option<bool> {
+        if !HAS_STORE {
+            return None;
+        }
         self.job_order.restrictive.borrow().get(form)
     }
 
@@ -1788,7 +1792,7 @@ impl Checker {
     /// where this checker compares `t` with itself.
     #[inline]
     pub fn read_alias(&self, t: TypeId) {
-        if self.job_order.aliases.get(t).is_some() {
+        if HAS_STORE && self.job_order.aliases.get(t).is_some() {
             self.first_decides();
         }
     }
