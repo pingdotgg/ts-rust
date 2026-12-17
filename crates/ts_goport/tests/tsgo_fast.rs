@@ -727,7 +727,7 @@ export const all = [open(given), size({}), first(given), names];
             "c.ts",
             "import type { Options } from './types';
 declare const given: Options, maybe: Options | undefined;
-export const title = load(given);
+load(given);
 export function load({ title } = maybe ?? {}) { return title; }
 ",
         ),
