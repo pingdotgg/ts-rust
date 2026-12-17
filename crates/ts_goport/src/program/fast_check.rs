@@ -681,7 +681,7 @@ impl Pass {
         let file = self.files[i];
         checker.forget_signs();
         let (diagnostics, lookups) = with_lookups(|| check(checker, file));
-        checker.end_late_constraints();
+        checker.end_constraints();
         if checker.has_passed_last_level() {
             checker.first_decides();
         }

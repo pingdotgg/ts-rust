@@ -2205,6 +2205,7 @@ impl Checker {
                     let is_known = r.borrow().unrelated_source == (source, level.wrapping_sub(1));
                     if !is_known && self.is_constraint_related(r, source, target) != Some(false) {
                         self.never_final();
+                        self.note_who_asks_first(source);
                     }
                 }
                 let distributive_constraint = match is_restrictive {
@@ -2222,7 +2223,7 @@ impl Checker {
                     );
                     if result != Ternary::FALSE {
                         self.need_distributive_constraint(source, false);
-                        self.note_related_by_constraint(source);
+                        self.note_who_asks_first(source);
                         return result;
                     }
                 }

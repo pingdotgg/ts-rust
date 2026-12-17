@@ -286,7 +286,10 @@ macro_rules! slot_kinds {
 
             /// `Checker::settled`.
             fn settled(self, c: &Checker) -> u32 {
-                self.look(c, &mut |_| ())
+                match self {
+                    Self::Field(fact) => c.settled(fact),
+                    $(Self::$kind(slot) => c.settled(slot).to_bits(),)*
+                }
             }
 
             /// `Slot::HAS_ROOM`.

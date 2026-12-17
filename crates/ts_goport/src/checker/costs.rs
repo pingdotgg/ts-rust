@@ -299,15 +299,17 @@ impl Checker {
         }
         // Another thread was faster than this one, which has done the work,
         // too.
-        let is_own = self.frames.values.place(slot).is_some();
-        self.take(id, !is_own);
+        self.take(id, || self.frames.values.place(slot).is_none());
     }
 
     /// The running computation takes a value with this cost. `counts`: see `pay`.
-    fn take(&self, id: CostId, counts: bool) {
-        self.note_id(id);
+    fn take(&self, id: CostId, counts: impl FnOnce() -> bool) {
         self.take_asks(id.get().asks);
-        self.pay(id, counts);
+        // PERF: most values with a cost have only asked for something.
+        if !id.get().parts.is_empty() {
+            self.note_id(id);
+            self.pay(id, counts());
+        }
     }
 
     /// The running computation makes something for a memo of this thread now, which
@@ -359,16 +361,12 @@ impl Checker {
         if !cost.parts.is_empty() {
             self.note(id.word());
         }
-        let mut costs = self.frames.costs.borrow_mut();
-        if costs.keepers != 0 && (cost.has_finds || cost.asks != 0) {
-            costs.finds.push(id);
+        if cost.has_finds {
+            let mut costs = self.frames.costs.borrow_mut();
+            if costs.keepers != 0 {
+                costs.finds.push(id);
+            }
         }
-    }
-
-    /// The running computation asks for something that the reader of its value must
-    /// know (`asks.rs`). So a memo keeps its result only for this file.
-    pub(super) fn ask_for_memo(&self) {
-        self.frames.costs.borrow_mut().own_reads += 1;
     }
 
     /// Moves when a value with a cost is read. Each file must pay for it. So a
@@ -392,9 +390,6 @@ impl Checker {
     /// After `note`. `counts` is false when this file has done the same work
     /// itself.
     fn pay(&self, id: CostId, counts: bool) {
-        if id.get().parts.is_empty() {
-            return;
-        }
         let mut costs = self.frames.costs.borrow_mut();
         costs.reads += 1;
         let recent = costs.recent(id);
@@ -523,7 +518,7 @@ impl Checker {
         let mut cost = None;
         let _ = place.look(self, &mut |id| cost = Some(id));
         if let Some(id) = cost {
-            self.take(id, false);
+            self.take(id, || false);
         }
     }
 

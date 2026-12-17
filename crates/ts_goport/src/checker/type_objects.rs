@@ -340,10 +340,6 @@ heap_bits! {
     /// PORT: no Go field. `getRestrictiveTypeParameter` made it. The bit of
     /// `contains_error`, which only a mapped type has.
     is_restrictive, set_is_restrictive = 2;
-    // Conditional
-    /// PORT: no Go field. The distributive constraint of the type decided a
-    /// result (`Checker::need_distributive_constraint`).
-    needs_constraint, set_needs_constraint, put_needs_constraint = 0;
     // Object
     /// PORT: no Go field. The constructor of the type set its members, so they
     /// are not lazy (`Checker::for_each_part`). The bit of `is_distributed`.

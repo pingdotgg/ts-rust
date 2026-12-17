@@ -1019,13 +1019,13 @@ impl Checker {
 
     /// `get` of the base constraint of `t`, and if Go does not have this one here:
     /// it comes from a constraint of a conditional type that this job does not get
-    /// (`Checker::is_late`). Then the job computes its own one.
+    /// (`Checker::has_late`). Then the job computes its own one.
     #[inline(always)]
     pub(super) fn known_base_constraint(&self, t: TypeId) -> (TypeId, bool) {
         let slot = t.resolved_base_constraint();
         let mut is_late = false;
         let known = slot.look(self, |id| {
-            is_late = self.is_late(id.get().asks);
+            is_late = !self.job_order.looks_for_others && self.has_late(id.get().asks);
             if !is_late {
                 self.read_cost(slot.code(), id);
             }

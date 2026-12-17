@@ -12,6 +12,7 @@
 
 use crate::checker::frames::Slot;
 use crate::prelude::*;
+use crate::program::is_small_program;
 use goport_cell::cost::CostId;
 use goport_cell::frames::Time;
 use goport_cell::list::Word;
@@ -28,7 +29,9 @@ pub(super) const NO_CONSTRAINT: u64 = 4;
 /// With `FORM`: later a value with the constraint came from another file. In Go
 /// there is none then.
 const LATE: u64 = 8;
-const BITS: u32 = 4;
+/// With `CONSTRAINT` or `LATE`: the constraint decided a result.
+pub(super) const NEEDED: u64 = 16;
+const BITS: u32 = 5;
 
 /// Questions about types, each a type and the bits above, in the order of the
 /// types.
@@ -47,7 +50,7 @@ fn both(first: u64, then: u64) -> u64 {
     if first & (CONSTRAINT | NO_CONSTRAINT) != 0 {
         (first | then) & !LATE
     } else if then & (CONSTRAINT | LATE) != 0 {
-        first | LATE
+        first | LATE | then & NEEDED
     } else {
         first
     }
@@ -87,6 +90,9 @@ pub(super) struct Asks {
     /// The sets with a constraint that Go does not have in this file
     /// (`Checker::is_late`), with the time when it saw that.
     late: FxHashMap<u32, Time>,
+    /// The questions with such a constraint in the values that this file has
+    /// taken.
+    taken: Vec<(u64, Time)>,
     /// The sets of one question, or 0 when no answer depends on it.
     ones: FxHashMap<u64, u32>,
     /// The results of `join`, by `pair`.
@@ -109,6 +115,7 @@ impl Asks {
             apart,
             known: FxHashMap::default(),
             late: FxHashMap::default(),
+            taken: Vec::new(),
             ones: FxHashMap::default(),
             joins: FxHashMap::default(),
             costs: FxHashMap::default(),
@@ -124,6 +131,7 @@ impl Asks {
     pub(super) fn forget(&mut self) {
         self.known.clear();
         self.late.clear();
+        self.taken.clear();
     }
 
     /// All computations since `start` are lost, and what the file has noted
@@ -131,6 +139,7 @@ impl Asks {
     pub(super) fn lose(&mut self, start: Time) {
         self.known.retain(|_, time| *time < start);
         self.late.retain(|_, time| *time < start);
+        self.taken.retain(|(_, time)| *time < start);
     }
 
     fn sets(&self) -> MutexGuard<'_, Sets> {
@@ -207,47 +216,65 @@ impl Checker {
         if own.known.contains_key(&asks) {
             return;
         }
-        own.known.insert(asks, self.now());
-        let set = own.set(asks);
+        let (set, now) = (own.set(asks), self.now());
+        let late = set.iter().filter(|&&question| self.is_late(question));
+        let before = own.taken.len();
+        own.taken.extend(late.map(|&question| (question, now)));
+        if own.taken.len() > before {
+            own.late.insert(asks, now);
+        }
+        own.known.insert(asks, now);
         drop(own);
-        for question in &*set {
-            let t = type_of(*question);
-            if question & CONSTRAINT != 0 {
-                self.take_distributive_constraint(t);
-            }
-            if question & NO_CONSTRAINT != 0 {
-                self.note_distributive_constraint(t);
+        for &question in &*set {
+            if question & (CONSTRAINT | NO_CONSTRAINT) != 0 {
+                self.note_distributive_constraint(type_of(question));
             }
             if question & FORM != 0 {
-                self.note_restrictive_form(t);
+                self.note_restrictive_form(type_of(question));
             }
-            if question & LATE != 0 {
-                self.take_distributive_constraint(t);
+            if question & NEEDED != 0 {
+                self.note_who_asks_first(type_of(question));
             }
         }
     }
 
-    /// Has a computation that asked for `asks` a distributive constraint that Go
-    /// does not have here? Then this job has asked for the restrictive form first.
-    pub(super) fn is_late(&self, asks: u32) -> bool {
-        if asks == 0 || self.job_order.looks_for_others {
+    /// Has a computation with this question got a distributive constraint that Go
+    /// does not have in this job? Then the restrictive form came first here.
+    fn is_late(&self, question: u64) -> bool {
+        let t = type_of(question);
+        question & LATE != 0 && !self.has_asked_constraint(t)
+            || question & CONSTRAINT != 0 && self.is_restrictive_in_job(t)
+    }
+
+    /// `is_late` for one of `asks`.
+    pub(super) fn has_late(&self, asks: u32) -> bool {
+        if asks == 0 {
             return false;
         }
         let mut own = self.frames.asks.borrow_mut();
-        if own.late.contains_key(&asks) {
-            return true;
+        if own.known.contains_key(&asks) || own.late.contains_key(&asks) {
+            return own.late.contains_key(&asks);
         }
-        if own.known.contains_key(&asks) {
-            return false;
-        }
-        let is_late = own.set(asks).iter().any(|&question| {
-            question & LATE != 0 && !self.has_asked_constraint(type_of(question))
-                || question & CONSTRAINT != 0 && self.is_restrictive_in_job(type_of(question))
-        });
+        let is_late = own.set(asks).iter().any(|&question| self.is_late(question));
         if is_late {
             own.late.insert(asks, self.now());
         }
         is_late
+    }
+
+    /// The check of the file has ended. It is a sign when it took a value that Go
+    /// computes without a constraint here, and that can be another value then.
+    pub fn end_constraints(&mut self) {
+        // PERF: in a large program the file is nearly alone in its line.
+        if is_small_program() {
+            self.note_needed_constraints();
+        }
+        for (question, _) in std::mem::take(&mut self.frames.asks.get_mut().taken) {
+            if question & NEEDED != 0 || self.constraint_decides_base(type_of(question)) {
+                self.first_decides();
+                return;
+            }
+        }
     }
 
     /// The set of all that the running computation has asked for, or 0.
