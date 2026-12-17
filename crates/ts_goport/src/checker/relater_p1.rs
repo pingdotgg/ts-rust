@@ -501,7 +501,9 @@ impl Relation {
             return result;
         }
         if self.store.is_some() {
-            return without_maker(self.get_shared(key, read));
+            let word = self.word(key);
+            CostId::of(word).map(read);
+            return without_maker(RelationComparisonResult(value_of(word)));
         }
         self.get_own(key)
     }
@@ -515,16 +517,16 @@ impl Relation {
         self.wide.get(key.words()).unwrap_or_default()
     }
 
-    /// The result of `key` as the store has it.
-    #[inline]
-    fn get_shared(&self, key: RelationKey, read: impl FnOnce(CostId)) -> RelationComparisonResult {
-        let known = match self.store.get() {
-            Some(store) if key.hi == 0 => store.plain.get(key.lo),
-            _ => return (self.wide.get_with_cost(key.words(), read)).unwrap_or_default(),
-        };
-        let word = known.unwrap_or_default().0;
-        CostId::of(word).map(read);
-        RelationComparisonResult(value_of(word))
+    /// The word of `key` in the store: a result with its maker, the number of a cost,
+    /// or 0.
+    // PERF: nearly all keys are plain. Then this function has no frame.
+    #[inline(never)]
+    fn word(&self, key: RelationKey) -> u32 {
+        match (self.store.get(), self.wide.shared()) {
+            (Some(store), _) if key.hi == 0 => store.plain.get(key.lo).map_or(0, |it| it.0),
+            (_, Some(wide)) => wide.word(key.words()),
+            _ => 0,
+        }
     }
 
     /// The check of the file with the number `file` begins.
@@ -541,7 +543,7 @@ impl Relation {
             return false;
         }
         // Each checker has the ones of the start.
-        let maker = self.get_shared(key, |_| ()).0 >> MAKER_SHIFT;
+        let maker = value_of(self.word(key)) >> MAKER_SHIFT;
         maker != 0 && maker != self.maker
     }
 
@@ -552,7 +554,7 @@ impl Relation {
         key: RelationKey,
         private: impl FnOnce() -> RelationComparisonResult,
     ) -> bool {
-        let mut word = self.get_shared(key, |_| ()).0;
+        let mut word = value_of(self.word(key));
         if word == 0 {
             word = private().0;
         }
