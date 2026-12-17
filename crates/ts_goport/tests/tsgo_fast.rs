@@ -9,6 +9,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::time::{Duration, Instant};
 
 /// The variables that change the work of the checkers.
 const FAST_VARS: &[&str] = &[
@@ -960,6 +961,29 @@ export function c(from: Page<never, never, never>): Page<string, string, string>
     assert!(!text.contains("c.ts"), "{text}");
     assert_eq!(text.matches("error TS").count(), 2, "{text}");
 
+    // No file has an error here. The first comparison asks for the variances of all types,
+    // and only from then on are two of them markers.
+    let files = [
+        (
+            "types.ts",
+            "type Maybe<T> = T | undefined;
+interface Repo<T> { all: (from: Table<Table<T>>) => void }
+interface Table<T> { page: Page<Repo<Maybe<T>>, Table<Row<T>>>; first: T }
+export interface Page<X, V> { find: X; get: Row<Store<X>> }
+export declare class Store<T> { load: (from: Repo<T>) => void }
+declare class Row<T> { table: Page<Repo<T>, Store<Maybe<T>>> }
+",
+        ),
+        (
+            "d.ts",
+            "import type { Page, Store } from './types';
+export function page(from: Page<string, string>): Page<unknown, unknown> { return from; }
+export function store(from: Store<number>): Store<unknown> { return from; }
+",
+        ),
+    ];
+    assert_eq!(text_in_each_order("markers", &files, &["d.ts"], "4"), "");
+
     // The test of this circle needs too many comparisons. What it has found by then must
     // not go out to other files.
     let files = [
@@ -1399,6 +1423,33 @@ export type Keys<T, K = keyof T> = { 0: []; 1: Prepend<K, Keys<T, Exclude<keyof 
 ";
     let text = text_in_each_order("keys_tuple", &[("main.ts", main)], &["main.ts"], "4");
     assert_eq!(text, "");
+}
+
+/// The type of all paths into an object asks thousands of times what a checker of other
+/// files has. A file has a limit for that (`MOST_FOR_OTHERS` in `checker/job_order.rs`):
+/// without it `--fast` takes 20 times as long as the default mode.
+#[test]
+fn the_paths_into_an_object_need_no_long_check() {
+    let main = "type Join<K, P> = K extends string | number ? P extends string | number ? `${K}${'' extends P ? '' : '.'}${P}` : never : never;
+type Prev = [never, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, ...0[]];
+export type Paths<T, D extends number = 10> = [D] extends [never] ? never : T extends object
+  ? { [K in keyof T]-?: K extends string | number ? `${K}` | Join<K, Paths<T[K], Prev[D]>> : never }[keyof T] : '';
+export function get<T extends object>(value: T, path: Paths<T>): unknown { return [value, path]; }
+";
+    let dir = scratch("paths", &[("main.ts".into(), main.into())]);
+    let time_of = |mode: &[&str]| {
+        let args = [&["main.ts", "--noEmit", "--strict"], mode].concat();
+        let start = Instant::now();
+        assert_eq!(stdout(&tsgo(&dir, &args, &[])), "");
+        start.elapsed()
+    };
+    let (check, fast) = (time_of(&[]), time_of(&["--fast"]));
+    // It needs twice the time. The rest is for a busy machine.
+    assert!(
+        fast < check * 6 + Duration::from_secs(1),
+        "{check:?}, {fast:?}"
+    );
+    fs::remove_dir_all(&dir).unwrap();
 }
 
 /// `this.get` and `p.get` are subtypes of each other. Go keeps the one of the instance,
