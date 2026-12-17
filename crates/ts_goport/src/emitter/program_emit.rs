@@ -169,21 +169,25 @@ pub fn emit_with(
     wrap: fn(&dyn Fn() -> EmitResult) -> EmitResult,
 ) -> EmitResult {
     // collect results from emit, preserving input order
-    combine_emit_results(emit_results_with(options, wrap))
+    combine_emit_results(emit_results_with(options, wrap, get_global_diagnostics))
 }
 
-/// `emit` without the final `combine_emit_results`: one result per file, in
-/// file order, or the one result of `handle_no_emit_options`. The API emit
-/// uses it to add its late write failures to the result of their file
+/// The emit of the API, without the final `combine_emit_results`: one result
+/// per file, in file order, or the one result of `handle_no_emit_options`. The
+/// API adds its late write failures to the result of their file
 /// (`add_write_failures`).
+// Go: compiler/program.go:1647 GetGlobalDiagnostics gives none for a program
+// of the project system, so its global errors do not stop a `noEmitOnError`
+// emit.
 pub fn emit_file_results(options: EmitOptions) -> Vec<EmitResult> {
-    emit_results_with(options, |emit_file| emit_file())
+    emit_results_with(options, |emit_file| emit_file(), Vec::new)
 }
 
 /// `emit_with` before it combines the results (`emit_file_results`).
 fn emit_results_with(
     options: EmitOptions,
     wrap: fn(&dyn Fn() -> EmitResult) -> EmitResult,
+    mut get_global_diagnostics: fn() -> Vec<Diagnostic>,
 ) -> Vec<EmitResult> {
     let is_cancelled = || prog().is_cancelled();
     if is_cancelled() {
@@ -192,7 +196,8 @@ fn emit_results_with(
     let _trace = trace_emit();
     if !options.force_emit && options.emit_only != EmitOnly::BuilderSignature {
         // #4407: Go `HandleNoEmitOptions(ctx, p, options.TargetSourceFiles, nil)`.
-        if let Some(result) = handle_no_emit_options(options.target_source_files.as_deref()) {
+        let files = options.target_source_files.as_deref();
+        if let Some(result) = handle_no_emit_options(files, &mut get_global_diagnostics) {
             return vec![result];
         }
         if is_cancelled() {
@@ -1010,7 +1015,7 @@ fn emit_batch_with_store(targets: &[EmitOptions]) -> Option<Vec<EmitResult>> {
     let mut results: Vec<Option<EmitResult>> = Vec::with_capacity(targets.len());
     for target in targets {
         let target_files = target.target_source_files.as_deref();
-        let result = handle_no_emit_options(target_files);
+        let result = handle_no_emit_options(target_files, &mut get_global_diagnostics);
         if result.is_some() {
             results.push(result);
             continue;
@@ -1098,7 +1103,10 @@ pub fn combine_emit_results(results: Vec<EmitResult>) -> EmitResult {
 // form, for `Program.Emit`, which passes a nil `emitBuildInfo`, so it has no
 // such parameter. The incremental program has its own form
 // (`execute::incremental::program`).
-pub fn handle_no_emit_options(files: Option<&[Node]>) -> Option<EmitResult> {
+fn handle_no_emit_options(
+    files: Option<&[Node]>,
+    get_global_diagnostics: &mut dyn FnMut() -> Vec<Diagnostic>,
+) -> Option<EmitResult> {
     let options = options();
     if !options.no_emit.is_true() {
         if !options.no_emit_on_error.is_true() {
@@ -1110,7 +1118,7 @@ pub fn handle_no_emit_options(files: Option<&[Node]>) -> Option<EmitResult> {
             true,
             &mut bind_all,
             &mut get_semantic_diagnostics,
-            &mut get_global_diagnostics,
+            get_global_diagnostics,
             &mut get_declaration_diagnostics,
             // ts#64452: Go `program.(*Program)` holds for the plain program.
             true,
