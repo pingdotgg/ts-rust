@@ -162,8 +162,17 @@ impl OpenVariances {
 pub(crate) struct OpenMarker {
     t: TypeId,
     symbol: SymbolId,
+    /// The parameter that it has the marker for. NIL when the type has at most
+    /// `MOST_PARAMETERS`.
+    parameter: TypeId,
     time: Time,
 }
+
+/// PERF: Go compares the marker types of one parameter with each other. The ones of
+/// two parameters it can only meet inside of another comparison, so
+/// `Checker::compared_markers` looks at them only when there are few. All pairs of a
+/// type with 60 parameters took 2 seconds.
+const MOST_PARAMETERS: usize = 16;
 
 /// This job has asked for a type of a group that has a table (`Checker::set_table`).
 #[derive(Clone, Copy, PartialEq)]
@@ -1973,8 +1982,11 @@ impl Checker {
     fn compared_markers(&mut self, markers: &[OpenMarker]) -> Vec<ComparedPair> {
         let mut pairs = Vec::new();
         for (i, source) in markers.iter().enumerate() {
-            let near = markers.iter().enumerate();
-            for (_, target) in near.filter(|&(j, it)| i != j && it.symbol == source.symbol) {
+            let group = (source.symbol, source.parameter);
+            let others = markers.iter().enumerate();
+            for (_, target) in
+                others.filter(|&(j, it)| i != j && (it.symbol, it.parameter) == group)
+            {
                 let state = IntersectionState::NONE;
                 let (key, _) = self.get_relation_key(source.t, target.t, state, false, false);
                 let result = self.related(RelationKind::Assignable, key);
@@ -2468,22 +2480,25 @@ impl Checker {
             return t;
         }
         let result: TypeId;
+        let type_arguments: Vec<TypeId>;
         if symbol.flags().intersects(SymbolFlags::TYPE_ALIAS) {
             let type_parameters = self.get(self.find_type_alias_links(symbol).type_parameters());
-            let type_arguments = self.instantiate_types(&type_parameters, mapper);
+            type_arguments = self.instantiate_types(&type_parameters, mapper);
             result = self.get_type_alias_instantiation(symbol, &type_arguments, TypeAliasId::NIL);
         } else {
             let type_parameters = t.as_interface_type().type_parameters();
-            let type_arguments = self.instantiate_types(&type_parameters, mapper);
+            type_arguments = self.instantiate_types(&type_parameters, mapper);
             result = self.create_type_reference(t, &type_arguments);
         }
         let _ = self.tables.marker_types.insert(&self.heap, result, result);
         if self.has_frames() {
             // It is open as long as the variances.
             let time = self.variance_stack.last().map_or(self.now(), |it| it.time);
+            let has_many = type_arguments.len() > MOST_PARAMETERS;
             let marker = OpenMarker {
                 t: result,
                 symbol,
+                parameter: if has_many { source } else { TypeId::NIL },
                 time,
             };
             self.open_variances.markers.push(marker);
