@@ -976,6 +976,7 @@ impl Checker {
             ..ConstraintChain::default()
         };
         let constraint = self.base_constraint_in_chain(t, &mut chain);
+        self.job_order.has_cut_chain |= chain.deepest >= CUT;
         // In Go a file before this one can have asked for a part of the chain,
         // which ends there then and is not cut.
         // PERF: not in a large program. The types of TanStack Router have two

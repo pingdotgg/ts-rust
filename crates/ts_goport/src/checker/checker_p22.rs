@@ -836,6 +836,9 @@ impl Checker {
         {
             self.never_final();
         }
+        if get_source_file_of_node(declaration) != self.checking_file {
+            self.job.asked_returns.push(declaration);
+        }
     }
 
     // Go: checker/checker.go:20487 getNonCircularReturnTypeOfSignature

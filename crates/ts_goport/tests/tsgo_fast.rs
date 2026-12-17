@@ -881,6 +881,39 @@ export function change(from: Store<string>): Store<number> { return from; }
     let text = text_in_each_order("variances", &files, &args, "4");
     assert!(text.starts_with("c.ts(2,62): error TS2322:"), "{text}");
     assert_eq!(text.matches("error TS").count(), 1, "{text}");
+
+    // `Page` is computed in the circle only when `Table` or `Store` is asked first.
+    let files = [
+        (
+            "types.ts",
+            "export interface Repo<T> { load: { [P in keyof T]: string }; tables: Table<T | undefined> }
+export interface Table<T> { next: T; rows: Store<T>; first: Page<string, string, T> }
+export type Page<K, X, V> = { get: Store<X | undefined> };
+export interface Store<T> { load: (from: Repo<T>) => void; history: (value: T) => void }
+",
+        ),
+        (
+            "a.ts",
+            "import type { Table } from './types';
+export function a(from: Table<1>): Table<string> { return from; }
+",
+        ),
+        (
+            "b.ts",
+            "import type { Repo } from './types';
+export function b(from: Repo<string>): Repo<1> { return from; }
+",
+        ),
+        (
+            "c.ts",
+            "import type { Page } from './types';
+export function c(from: Page<never, never, never>): Page<string, string, string> { return from; }
+",
+        ),
+    ];
+    let text = text_in_each_order("pages", &files, &args, "4");
+    assert!(!text.contains("c.ts"), "{text}");
+    assert_eq!(text.matches("error TS").count(), 2, "{text}");
 }
 
 /// The check of the type in `f0` closes a circle, and nothing in the value of
@@ -906,7 +939,7 @@ fn a_circle_in_the_check_of_a_type_loses_no_error() {
             "import * as m2 from './m2';\nexport function f0(a: null) { return null! as { y?: m2.t2 }; }\n",
         ),
     ];
-    let text = text_in_each_order("circle_in_check", &files, &["m3.ts"], "16");
+    let text = text_in_each_order("circle_in_check", &files, &["m3.ts"], "4");
     for error in ["m0.ts(3,13): error TS2456", "m0.ts(4,26): error TS7022"] {
         assert!(text.contains(error), "{text}");
     }
