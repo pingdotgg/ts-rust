@@ -497,8 +497,9 @@ impl DefaultResolver {
         }
     }
 
-    // Go: module/resolver.go:412 PackageJsonCacheEntries (tsgo#4301, ts#64519)
-    // PORT: the entries include the package.json lookups of the parse
+    // Go: module/cache.go:97 (*ResolutionData).PackageJsonCacheEntries (tsgo#4301, ts#64519)
+    // PORT: the entries of `data`, the resolution data of a program whose
+    // load used this resolver, and the package.json lookups of the parse
     // worker answers that this resolver took (`Caches::worker_package_jsons`),
     // so that they are what the one Go cache of all parse tasks holds: after
     // the cache's own entries, each lookup whose package.json the cache and
@@ -509,18 +510,18 @@ impl DefaultResolver {
     // entries is not defined, as in Go.
     pub fn package_json_cache_entries(
         &self,
+        data: &ResolutionData,
         mut f: impl FnMut(&Path, PackageJsonCacheEntry<'_>) -> bool,
     ) {
         let mut go_on = true;
-        self.resolution_data
-            .package_json_cache_entries(|key, entry| {
-                go_on = f(key, entry);
-                go_on
-            });
+        data.package_json_cache_entries(|key, entry| {
+            go_on = f(key, entry);
+            go_on
+        });
         if !go_on {
             return;
         }
-        let cache = &self.package_json_info_cache;
+        let cache = &data.package_json_info_cache;
         let worker_package_jsons = self.caches.worker_package_jsons.borrow();
         let mut seen: FxHashSet<Path> = FxHashSet::default();
         for lookup in worker_package_jsons

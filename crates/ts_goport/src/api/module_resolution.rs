@@ -191,33 +191,6 @@ impl module::Resolver for CallbackModuleResolver {
         self.fallback_resolver.get_package_scope_for_path(directory)
     }
 
-    // Go: api/module_resolution.go callbackModuleResolver.PackageJsonCacheEntries
-    fn package_json_cache_entries(
-        &self,
-        f: &mut dyn FnMut(
-            &tspath::Path,
-            crate::frontend::module::cache::PackageJsonCacheEntry<'_>,
-        ) -> bool,
-    ) {
-        self.fallback_resolver.package_json_cache_entries(f);
-    }
-
-    // Go: api/module_resolution.go callbackModuleResolver.ResolvePackageDirectory
-    fn resolve_package_directory(
-        &self,
-        module_name: &str,
-        containing_file: &str,
-        resolution_mode: ModuleKind,
-        redirected_reference: Option<&dyn module::ModuleResolvedProjectReference>,
-    ) -> Option<ResolvedModule> {
-        self.fallback_resolver.resolve_package_directory(
-            module_name,
-            containing_file,
-            resolution_mode,
-            redirected_reference,
-        )
-    }
-
     // PORT: the Rust-only `release_caches` of `module::Resolver` (program
     // lane): a wrapper forwards it.
     fn release_caches(&self) {

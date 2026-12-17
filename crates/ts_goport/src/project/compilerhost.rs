@@ -261,12 +261,6 @@ impl compiler::CompilerHost for CompilerHost {
         self.source_fs.clone()
     }
 
-    // PORT: not in Go (see `compiler::CompilerHost::without_fs_tracking`).
-    // The tracking comes back also when `f` panics (`SourceFS::without_tracking`).
-    fn without_fs_tracking(&self, f: &mut dyn FnMut()) {
-        self.source_fs.without_tracking(f);
-    }
-
     // Go: project/compilerhost.go:86 compilerHost.GetCurrentDirectory (at 673a5f17d713; removed by ts#64159)
     // GetCurrentDirectory implements compiler.CompilerHost.
     fn get_current_directory(&self) -> String {

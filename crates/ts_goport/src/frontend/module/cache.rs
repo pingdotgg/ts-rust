@@ -1606,7 +1606,7 @@ mod tests {
     /// The package.json cache entries that the build info reads, sorted.
     fn package_json_entries(resolver: &DefaultResolver) -> Vec<(String, String, bool, bool)> {
         let mut entries = Vec::new();
-        resolver.package_json_cache_entries(|key, entry| {
+        resolver.package_json_cache_entries(&resolver.resolution_data, |key, entry| {
             entries.push((
                 key.to_string(),
                 entry.package_directory.to_string(),

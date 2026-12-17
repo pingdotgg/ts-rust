@@ -17,9 +17,9 @@
 //!   (`WorkerHost`) that reads the text of a program file from its
 //!   `SourceFile`, which is the snapshot's text of that file.
 //! - The reads that this data does not hold (files outside the program,
-//!   directories, triple-slash resolutions) go to the dispatch thread
-//!   (`HostQuery`). It answers them from the item's language service while it
-//!   waits for the results (`answer_query`).
+//!   directories, triple-slash resolutions, the symlink cache) go to the
+//!   dispatch thread (`HostQuery`). It answers them from the item's language
+//!   service while it waits for the results (`answer_query`).
 //! - No `Rc` value and no checker crosses threads.
 
 use crate::ls::prelude::*;
@@ -144,6 +144,8 @@ pub enum HostQuery {
         source_file: Node,
         position: i32,
     },
+    /// Go `Program.GetSymlinkCache`, which makes the cache at its first use.
+    SymlinkCache,
 }
 
 /// The dispatch thread's answer to a `HostQuery`.
@@ -154,6 +156,7 @@ pub enum HostAnswer {
     Strings(Vec<String>),
     FileReferences(Vec<FileReference>),
     RefInfo(Option<RefInfo>),
+    SymlinkCache(Arc<crate::modulespecifiers::symlinks::KnownSymlinks>),
     /// The read panicked on the dispatch thread; the search panics again
     /// with the same payload, so a Go panic (`core::GoPanic`) stays one.
     Panic(Box<dyn std::any::Any + Send>),
@@ -332,6 +335,7 @@ pub fn answer_query(ls: &LanguageService, query: HostQuery) -> HostAnswer {
             position,
             &ls.program,
         )),
+        HostQuery::SymlinkCache => HostAnswer::SymlinkCache(crate::program::get_symlink_cache()),
     }));
     answered.unwrap_or_else(HostAnswer::Panic)
 }
@@ -344,7 +348,7 @@ fn spawn_search_thread(program: &compiler::NewProgram) -> chan::Sender<Job> {
     let data = Arc::new(SearchProgramData::new(program));
     let seed = {
         let _program = ls_program::enter(program);
-        crate::program::WorkerSeed::take()
+        crate::program::WorkerSeed::take_unbuilt()
     };
     let (jobs, receiver) = chan::channel::<Job>();
     crate::core::GoThread::new()
@@ -366,6 +370,15 @@ fn search_thread_main(
     seed.install();
     let _program = ls_program::enter_version(data.version);
     let view = Rc::new(SearchView::new(data));
+    let asks = Rc::downgrade(&view);
+    ls_program::ask_for_symlink_cache(move || {
+        let view = asks.upgrade();
+        match view.map(|view| view.query(HostQuery::SymlinkCache)) {
+            Some(HostAnswer::SymlinkCache(symlinks)) => symlinks,
+            // The result of the search is dropped.
+            _ => Arc::default(),
+        }
+    });
     loop {
         let job = if view.has_checker() {
             match jobs.recv_timeout(CHECKER_IDLE_TIMEOUT) {

@@ -47,23 +47,11 @@ pub trait Resolver {
     // Go: module/types.go:38 Resolver.GetResolutionData (ts#64519)
     fn get_resolution_data(&self) -> Rc<ResolutionData>;
 
-    // Go: module/types.go:38 GetPackageScopeForPath, :39 PackageJsonCacheEntries
-    // and :40 ResolvePackageDirectory (at 673a5f17d713; ts#64519 removes them
-    // from the interface, module/types.go:38 GetResolutionData)
-    // PORT: kept until the program takes Go N' `Program.newResolver`
-    // (program.go:191): the program still asks its loader's resolver.
+    // Go: module/types.go:38 GetPackageScopeForPath (at 673a5f17d713; removed
+    // by ts#64519)
+    // PORT: kept for the loader. Go makes a new resolver from the resolution
+    // data for each file (fileloader.go:404).
     fn get_package_scope_for_path(&self, directory: &str) -> Option<Arc<InfoCacheEntry>>;
-    fn package_json_cache_entries(
-        &self,
-        f: &mut dyn FnMut(&Path, PackageJsonCacheEntry<'_>) -> bool,
-    );
-    fn resolve_package_directory(
-        &self,
-        module_name: &str,
-        containing_file: &str,
-        resolution_mode: ResolutionMode,
-        redirected_reference: Option<&dyn ModuleResolvedProjectReference>,
-    ) -> Option<ResolvedModule>;
 
     /// Empties the resolution caches when no program uses this resolver any
     /// more (`NewProgram::release_resolver_caches`).
@@ -147,29 +135,6 @@ impl Resolver for DefaultResolver {
 
     fn get_package_scope_for_path(&self, directory: &str) -> Option<Arc<InfoCacheEntry>> {
         DefaultResolver::get_package_scope_for_path(self, directory)
-    }
-
-    fn package_json_cache_entries(
-        &self,
-        f: &mut dyn FnMut(&Path, PackageJsonCacheEntry<'_>) -> bool,
-    ) {
-        DefaultResolver::package_json_cache_entries(self, f);
-    }
-
-    fn resolve_package_directory(
-        &self,
-        module_name: &str,
-        containing_file: &str,
-        resolution_mode: ResolutionMode,
-        redirected_reference: Option<&dyn ModuleResolvedProjectReference>,
-    ) -> Option<ResolvedModule> {
-        DefaultResolver::resolve_package_directory(
-            self,
-            module_name,
-            containing_file,
-            resolution_mode,
-            redirected_reference,
-        )
     }
 
     fn release_caches(&self) {

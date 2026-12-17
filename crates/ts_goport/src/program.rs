@@ -1689,8 +1689,12 @@ impl BindThreads {
         // The bind threads do not read the shared state that the program
         // makes on first use (the symlink cache), so this thread builds it
         // while they bind. A later seed (the checker pool) finds it built.
-        // Go builds it on first use (program.go:2330).
-        go_frontend::build_lazy_shared_state();
+        // Go builds it on first use (program.go:2616), and so does a program
+        // of the language server: it can live long after the load, and the
+        // cache must see the links of its first use.
+        if go_frontend_program().is_some_and(|np| !np.host().binds_files()) {
+            go_frontend::build_lazy_shared_state();
+        }
         let own = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.queue.run()));
         let mut bound = Vec::new();
         let mut panic = None;
@@ -2730,10 +2734,11 @@ impl WorkerSeed {
     }
 
     /// `take` without building the shared state values that the program
-    /// makes on first use (`go_frontend::build_lazy_shared_state`), for a
-    /// thread that does not read them (a bind thread). The caller builds them
-    /// before it seeds any other thread.
-    fn take_unbuilt() -> Self {
+    /// makes on first use (`go_frontend::build_lazy_shared_state`): for a
+    /// bind thread, which does not read them, and for a search thread of the
+    /// language server, which asks for them
+    /// (`ls_program::ask_for_symlink_cache`).
+    pub fn take_unbuilt() -> Self {
         Self {
             program: prog(),
             tables: current_tables(),
